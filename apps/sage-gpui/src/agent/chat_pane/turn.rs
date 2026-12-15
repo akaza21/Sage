@@ -4,30 +4,29 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Entity, IntoElement, ParentElement, Styled, px};
+use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled, px};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{ItemContent, ItemProjection, PlanEntryState, TurnProjection};
+use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::display_prefs::{
-    collapsed_turn_summary_label, is_working_item_visible, render_collapsed_turn_header,
-    should_collapse_completed_turn,
+    is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
+    render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
 };
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
-use super::format::{
-    PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes, format_work_duration,
-    resolved_turn_work_bounds, should_show_plan_proceed,
-};
+use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
-use super::pending_turn::{CompactPlanProceedProps, render_compact_plan_proceed};
+use super::plan_card::is_persistent_plan_card_item;
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_working_turn_indicator;
-use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
+use super::turn_items::{
+    TurnRenderCtx, render_final_md, render_turn_plan_proceed, render_working_item,
+};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
@@ -37,6 +36,7 @@ pub(super) fn render_turn(
     vm: &TurnViewModel,
     turn: &TurnProjection,
     ctx: &TurnRenderCtx<'_>,
+    failed_attempts: Option<AnyElement>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> impl IntoElement {
@@ -109,6 +109,9 @@ pub(super) fn render_turn(
             if first_prompt_text.is_none() {
                 first_prompt_text = Some(text.as_str());
             }
+            if ctx.hide_user_bubble {
+                continue;
+            }
             let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
             let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
             let imgs: &[UserImageChip] = if pidx + 1 == vm.prompt_item_ids.len() {
@@ -134,6 +137,9 @@ pub(super) fn render_turn(
             ));
         }
     }
+    if let Some(attempts_el) = failed_attempts {
+        col = col.child(attempts_el);
+    }
 
     let rollup_ctx = RollupRenderCtx {
         chat_id: ctx.chat_id,
@@ -142,19 +148,24 @@ pub(super) fn render_turn(
         transcript_display: ctx.transcript_display,
         turn_items: turn.items.as_slice(),
     };
-    let visible_action_count = vm
+    let visible_working_items: Vec<&ItemProjection> = vm
         .working_item_ids
         .iter()
         .filter(|wid| vm.final_answer_id.as_ref() != Some(*wid))
-        .filter(|wid| {
-            by_id
-                .get(wid.as_str())
-                .is_some_and(|&(_, item)| is_working_item_visible(item, ctx.transcript_display))
+        .filter_map(|wid| by_id.get(wid.as_str()).map(|&(_, item)| item))
+        .filter(|item| {
+            is_working_item_visible(item, ctx.transcript_display)
+                && !is_persistent_plan_card_item(item)
         })
-        .count();
-    let collapse_turn =
-        should_collapse_completed_turn(ctx.transcript_display, !vm.running && vm.terminal)
-            && visible_action_count > 0;
+        .collect();
+    let visible_action_count = visible_working_items.len();
+    let has_non_text_work = visible_working_items
+        .iter()
+        .any(|item| !matches!(item.content, ItemContent::Text { .. }));
+    let collapse_turn = !ctx.read_only
+        && should_collapse_turn_work(ctx.transcript_display)
+        && visible_action_count > 0
+        && (!vm.running || has_non_text_work || visible_action_count > 1);
     let turn_key = format!("{slot_tag}-turn-{}", turn.id.as_str());
     let turn_expanded = pane_ref.expanded_turns.contains(&turn_key)
         || pane_ref.find_temp_expanded_turn.as_deref() == Some(turn_key.as_str());
@@ -182,6 +193,7 @@ pub(super) fn render_turn(
             }
             if let Some(&(idx, item)) = by_id.get(wid.as_str())
                 && is_working_item_visible(item, ctx.transcript_display)
+                && !is_persistent_plan_card_item(item)
             {
                 let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
                 working_nodes.push(render_working_item(
@@ -198,7 +210,7 @@ pub(super) fn render_turn(
     }
     if collapse_turn {
         let (turn_start, turn_end) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
-        let label = collapsed_turn_summary_label(turn_start, turn_end, visible_action_count);
+        let label = turn_work_summary_label(vm.running, turn_start, turn_end, visible_action_count);
         let mut group =
             v_flex()
                 .w_full()
@@ -208,6 +220,8 @@ pub(super) fn render_turn(
                     turn_key,
                     label,
                     turn_expanded,
+                    vm.running,
+                    ctx.shimmer_phase,
                     pane,
                     palette,
                 ));
@@ -223,11 +237,27 @@ pub(super) fn render_turn(
                 inner = inner.child(node);
             }
             group = group.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
+        } else if vm.running
+            && !turn_expanded
+            && let Some(preview) =
+                latest_working_item_preview(&visible_working_items, ctx.transcript_display)
+        {
+            group = group.child(render_live_work_preview(turn.id.as_str(), preview, palette));
         }
         col = col.child(group);
     } else {
         for node in working_nodes {
             col = col.child(node);
+        }
+    }
+    for wid in &vm.working_item_ids {
+        if let Some(&(idx, item)) = by_id.get(wid.as_str())
+            && is_persistent_plan_card_item(item)
+        {
+            let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
+            col = col.child(render_working_item(
+                pane_ref, item, false, ctx, hl, palette, pane,
+            ));
         }
     }
 
@@ -289,50 +319,8 @@ pub(super) fn render_turn(
         ));
     }
 
-    if let Some(plan_id) = &vm.plan_item_id
-        && let Some(&(_, item)) = by_id.get(plan_id.as_str())
-        && let ItemContent::Plan { entries, .. } = &item.content
-    {
-        let total = entries.as_slice().len();
-        let done = entries
-            .as_slice()
-            .iter()
-            .filter(|e| e.state == PlanEntryState::Completed)
-            .count();
-        if total > 0
-            && let Some(cid) = ctx.chat_id
-        {
-            let show_proceed = !ctx.read_only
-                && should_show_plan_proceed(PlanProceedGate {
-                    is_latest_turn: ctx.is_latest_turn,
-                    chat_running: ctx.chat_running,
-                    vm_failed: vm.failed,
-                    vm_stopped: vm.stopped,
-                    has_failure_item: vm.failure_item_id.is_some(),
-                    turn_state: turn.state,
-                    has_terminal_reason: turn.terminal_reason.is_some(),
-                    done,
-                    total,
-                });
-            let proceed_prompt = if show_proceed {
-                build_plan_proceed_prompt(entries.as_slice())
-            } else {
-                String::new()
-            };
-            col = col.child(render_compact_plan_proceed(
-                &CompactPlanProceedProps {
-                    slot_tag,
-                    plan_id: plan_id.as_str(),
-                    chat_id: cid,
-                    done,
-                    total,
-                    show_proceed,
-                    proceed_prompt,
-                },
-                &pane_ref.state,
-                palette,
-            ));
-        }
+    if let Some(el) = render_turn_plan_proceed(pane_ref, vm, turn, &by_id, ctx, palette) {
+        col = col.child(el);
     }
 
     let show_terminal_banner = should_render_turn_terminal_banner(
@@ -375,12 +363,13 @@ pub(super) fn render_turn(
                     && (vm.terminal
                         || turn.state == TurnState::Cancelled
                         || turn.terminal_reason.is_some()),
+                auth_recovered: ctx.auth_recovered,
             },
             pane,
             &pane_ref.state,
             palette,
         ));
-    } else if vm.running && vm.final_answer_id.is_none() {
+    } else if vm.running && vm.final_answer_id.is_none() && !collapse_turn {
         let (turn_start, turn_end) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
         let working_text = format_work_duration(turn_start, turn_end)
             .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));

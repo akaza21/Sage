@@ -39,12 +39,10 @@ pub fn toggle_disclosure(overrides: &mut HashMap<String, bool>, key: &str, defau
     }
 }
 
-/// Returns true when a completed turn's working items should fold into a single expandable
-/// summary row (`Worked for Xs · N actions >`).
-pub fn should_collapse_completed_turn(prefs: TranscriptDisplayPrefs, turn_completed: bool) -> bool {
-    turn_completed
-        && (prefs.tool_turn_display == ToolTurnDisplay::Collapsed
-            || prefs.collapse_completed_tool_turns)
+/// Returns true when a turn's working items (running or completed) should fold into a single
+/// expandable work group (`Working for Xs · N actions` / `Worked for Xs · N actions`).
+pub fn should_collapse_turn_work(prefs: TranscriptDisplayPrefs) -> bool {
+    prefs.tool_turn_display == ToolTurnDisplay::Collapsed || prefs.collapse_completed_tool_turns
 }
 
 /// Default open state for `ItemContent::ThoughtSummary` blocks.
@@ -178,23 +176,91 @@ pub fn is_working_item_visible(item: &ItemProjection, prefs: TranscriptDisplayPr
     }
 }
 
-/// Formats the collapsed completed-turn disclosure label (`Worked for Xs · N actions`).
-pub fn collapsed_turn_summary_label(created_at: i64, ended_at: i64, action_count: usize) -> String {
+/// Formats the work-group disclosure label for both running (`Working for Xs · N actions`)
+/// and completed (`Worked for Xs · N actions`) turns.
+pub fn turn_work_summary_label(
+    running: bool,
+    created_at: i64,
+    ended_at: i64,
+    action_count: usize,
+) -> String {
+    let verb = if running { "Working" } else { "Worked" };
     let actions = if action_count == 1 {
         "1 action".to_owned()
     } else {
         format!("{action_count} actions")
     };
     match format_work_duration(created_at, ended_at) {
-        Some(dur) => format!("Worked for {dur} · {actions}"),
-        None => format!("Worked · {actions}"),
+        Some(dur) => format!("{verb} for {dur} · {actions}"),
+        None => format!("{verb} · {actions}"),
     }
+}
+
+/// Extracts a concise single-line preview of the latest visible working item (tool, thought,
+/// subagent, or interim narration) for the collapsed live work group.
+pub fn latest_working_item_preview(
+    items: &[&ItemProjection],
+    prefs: TranscriptDisplayPrefs,
+) -> Option<String> {
+    items
+        .iter()
+        .rev()
+        .filter(|item| is_working_item_visible(item, prefs))
+        .find_map(|item| {
+            let raw = match &item.content {
+                ItemContent::ToolCall { presentation, .. } => match presentation {
+                    ToolPresentation::Read { label, .. }
+                    | ToolPresentation::Edit { label, .. }
+                    | ToolPresentation::Create { label, .. }
+                    | ToolPresentation::Delete { label, .. }
+                    | ToolPresentation::Move { label, .. }
+                    | ToolPresentation::List { label, .. }
+                    | ToolPresentation::Search { label, .. }
+                    | ToolPresentation::Execute { label, .. }
+                    | ToolPresentation::Fetch { label, .. }
+                    | ToolPresentation::WebSearch { label, .. }
+                    | ToolPresentation::ImageView { label, .. }
+                    | ToolPresentation::Think { label }
+                    | ToolPresentation::SwitchMode { label, .. }
+                    | ToolPresentation::Mcp { label, .. }
+                    | ToolPresentation::Subagent { label, .. }
+                    | ToolPresentation::Other { label, .. } => label.as_str(),
+                },
+                ItemContent::ThoughtSummary { summary, .. } => {
+                    let t = summary.as_str().trim();
+                    if t.is_empty() { "Thinking…" } else { t }
+                }
+                ItemContent::Text { text, .. } => text.as_str().trim(),
+                ItemContent::Collaboration { label, summary, .. } => {
+                    let s = summary.as_str().trim();
+                    if s.is_empty() { label.as_str() } else { s }
+                }
+                ItemContent::Error { message, .. } => message.as_str().trim(),
+                ItemContent::CompactionNotice {} => "Context compacted",
+                _ => return None,
+            };
+            let line = raw
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .trim_start_matches(['#', '*', '-', '>', '`', ' ']);
+            (!line.is_empty()).then(|| {
+                let mut out: String = line.chars().take(120).collect();
+                if line.chars().count() > 120 {
+                    out.push('…');
+                }
+                out
+            })
+        })
 }
 
 pub(super) fn render_collapsed_turn_header(
     turn_key: String,
     label: String,
     open: bool,
+    running: bool,
+    shimmer_phase: f32,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> AnyElement {
@@ -202,6 +268,17 @@ pub(super) fn render_collapsed_turn_header(
     let (toggle_pane, toggle_key) = (pane.clone(), turn_key.clone());
     let dbg_label = label.clone();
     let state_tag = if open { "open" } else { "closed" };
+    let text_color = if running {
+        let wave = 0.5 + 0.5 * (shimmer_phase * std::f32::consts::TAU).sin();
+        palette.text_secondary.opacity(0.7 + 0.3 * wave)
+    } else {
+        palette.text_muted
+    };
+    let icon_color = if running {
+        palette.accent
+    } else {
+        palette.text_muted
+    };
     h_flex()
         .id(SharedString::from(turn_key))
         .debug_selector(move || format!("turn-work-hdr:{state_tag}:{dbg_label}"))
@@ -223,12 +300,12 @@ pub(super) fn render_collapsed_turn_header(
         .child(
             Icon::new(AssetIcon::Wrench)
                 .size(px(13.5))
-                .text_color(palette.text_muted),
+                .text_color(icon_color),
         )
         .child(
             div()
                 .text_size(px(12.5))
-                .text_color(palette.text_muted)
+                .text_color(text_color)
                 .child(label),
         )
         .child(
@@ -239,6 +316,32 @@ pub(super) fn render_collapsed_turn_header(
             })
             .size(px(11.0))
             .text_color(palette.text_dim),
+        )
+        .into_any_element()
+}
+
+pub(super) fn render_live_work_preview(
+    turn_id: &str,
+    preview: String,
+    palette: &SagePalette,
+) -> AnyElement {
+    let tid_dbg = turn_id.to_owned();
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .pl(px(10.5))
+        .child(
+            div()
+                .debug_selector(move || format!("turn-work-preview-{tid_dbg}"))
+                .flex_1()
+                .min_w_0()
+                .pl(px(13.5))
+                .border_l_1()
+                .border_color(palette.hairline)
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child(preview),
         )
         .into_any_element()
 }

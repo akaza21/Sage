@@ -51,17 +51,23 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pending_approval_id = {
+        let pending_info = {
             let s = self.state.read(cx);
             chat_id
                 .and_then(|id| s.chat_pages.get(id))
                 .and_then(latest_pending_permission_item)
-                .map(|item| item.id.as_str().to_owned())
+                .map(|item| {
+                    (
+                        item.id.as_str().to_owned(),
+                        super::approval::default_selection_for_item(item),
+                    )
+                })
         };
+        let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
         if self.last_approval_request_id != pending_approval_id {
             let has_new = pending_approval_id.is_some();
             self.last_approval_request_id = pending_approval_id;
-            self.selected_approval_idx = 0;
+            self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
             self.question_choices.clear();
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));

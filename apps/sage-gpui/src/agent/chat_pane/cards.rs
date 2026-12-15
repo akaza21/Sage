@@ -8,9 +8,10 @@ use sage_domain::harness::HarnessBrand;
 use super::ChatPane;
 use super::display_prefs::{ToolRowEnv, is_tool_live};
 use super::format::{format_work_duration, is_mcp_tool_label, turn_work_bounds};
+use super::plan_card::{SwitchModeRowProps, render_switch_mode_row};
 use super::shell_card::{ShellRowProps, render_shell_row};
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
-use super::tool_extra::{render_switch_mode_row, render_think_row, resolve_subagent_child_binding};
+use super::tool_extra::{render_think_row, resolve_subagent_child_binding};
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
     effective_search_query, effective_shell_command_and_input, render_edit_row,
@@ -238,13 +239,17 @@ pub(super) fn render_tool_item(
             label,
             mode_id,
             mode_label,
-            ..
+            plan_markdown,
         } => render_switch_mode_row(
-            label.as_str(),
-            opt_str(mode_label),
-            opt_str(mode_id),
-            input_summary,
-            tool_state,
+            SwitchModeRowProps {
+                id: format!("switch-{slot_tag}-{item_id}"),
+                label: label.as_str(),
+                mode_label: opt_str(mode_label),
+                mode_id: opt_str(mode_id),
+                plan_markdown: opt_str(plan_markdown).or(output_summary),
+                detail: input_summary,
+                tool_state,
+            },
             palette,
         ),
         ToolPresentation::Other { label, raw_kind } => {

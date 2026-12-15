@@ -1,0 +1,268 @@
+//! Shared Markdown plan card & approval summary body (`L-S1`, `L-S5`) used by both the docked
+//! approval card (`approval_card.rs`) and persisted `ToolPresentation::SwitchMode` transcript rows.
+
+use gpui::{
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
+};
+use gpui_component::text::TextView;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::intent::ToolCategory;
+use sage_acp_protocol::lifecycle::ToolState;
+
+use super::approval::extract_plan_markdown_body;
+use super::format::is_mcp_tool_label;
+use super::md_style::chat_text_view_style;
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+
+pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> Icon {
+    if category == ToolCategory::Mcp || is_mcp_tool_label(summary) {
+        return Icon::new(AssetIcon::Plug);
+    }
+    match category {
+        ToolCategory::Execute => Icon::new(IconName::SquareTerminal),
+        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
+            Icon::new(AssetIcon::Pencil)
+        }
+        ToolCategory::Read
+        | ToolCategory::List
+        | ToolCategory::Search
+        | ToolCategory::ImageView => Icon::new(IconName::FileText),
+        ToolCategory::WebSearch | ToolCategory::Fetch => Icon::new(IconName::Globe),
+        _ => Icon::new(AssetIcon::ShieldCheck),
+    }
+}
+
+/// Renders either the scrollable Markdown plan preview (for `ExitPlanMode`) or the monospace
+/// command summary box (with a Deny-by-default warning when the command is hidden).
+pub(super) fn render_approval_summary_body(
+    slot_tag: &str,
+    item_id: &str,
+    summary: &str,
+    is_plan: bool,
+    is_hidden_cmd: bool,
+    palette: &SagePalette,
+) -> AnyElement {
+    if is_plan {
+        let body = extract_plan_markdown_body(summary).to_owned();
+        return div()
+            .id(SharedString::from(format!(
+                "perm-plan-{slot_tag}-{item_id}"
+            )))
+            .debug_selector(|| "perm-plan-markdown-card".into())
+            .w_full()
+            .min_w_0()
+            .px(px(12.0))
+            .py(px(10.0))
+            .max_h(px(260.0))
+            .overflow_y_scroll()
+            .rounded(px(8.0))
+            .bg(palette.card)
+            .border_1()
+            .border_color(palette.hairline)
+            .text_size(px(12.5))
+            .line_height(px(19.0))
+            .text_color(palette.text_body)
+            .child(
+                TextView::markdown(
+                    SharedString::from(format!("perm-plan-md-{slot_tag}-{item_id}")),
+                    body,
+                )
+                .style(chat_text_view_style()),
+            )
+            .into_any_element();
+    }
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(6.0))
+        .child(
+            div()
+                .id(SharedString::from(format!("perm-sum-{slot_tag}-{item_id}")))
+                .w_full()
+                .min_w_0()
+                .px(px(10.0))
+                .py(px(8.0))
+                .max_h(px(140.0))
+                .overflow_y_scroll()
+                .rounded(px(8.0))
+                .bg(palette.card)
+                .border_1()
+                .border_color(if is_hidden_cmd {
+                    palette.warning.opacity(0.45)
+                } else {
+                    palette.hairline
+                })
+                .font_family(MONO_FONT_FAMILY)
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(palette.text_body)
+                .child(summary.to_owned()),
+        )
+        .when(is_hidden_cmd, |col| {
+            col.child(
+                div()
+                    .debug_selector(|| "perm-hidden-deny-warning".into())
+                    .text_size(px(11.5))
+                    .text_color(palette.warning)
+                    .child("Deny is selected by default because Sage could not safely display this command."),
+            )
+        })
+        .into_any_element()
+}
+
+pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
+    matches!(
+        &item.content,
+        sage_acp_store::ItemContent::ToolCall {
+            presentation: sage_acp_store::ToolPresentation::SwitchMode {
+                plan_markdown: Some(md),
+                ..
+            },
+            ..
+        } if !md.as_str().trim().is_empty()
+            && !md.as_str().trim().eq_ignore_ascii_case("permission cancelled")
+    )
+}
+
+pub(super) struct SwitchModeRowProps<'a> {
+    pub id: String,
+    pub label: &'a str,
+    pub mode_label: Option<&'a str>,
+    pub mode_id: Option<&'a str>,
+    pub plan_markdown: Option<&'a str>,
+    pub detail: Option<&'a str>,
+    pub tool_state: Option<ToolState>,
+}
+
+/// Renders a persisted `ToolPresentation::SwitchMode` item as a Markdown plan card when
+/// `plan_markdown` is present (so the plan remains readable after approve or decline), or as a
+/// concise mode-switch row otherwise.
+pub(super) fn render_switch_mode_row(
+    props: SwitchModeRowProps<'_>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let SwitchModeRowProps {
+        id,
+        label,
+        mode_label,
+        mode_id,
+        plan_markdown,
+        detail,
+        tool_state,
+    } = props;
+    let plan_body = plan_markdown
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("permission cancelled"));
+    if let Some(md) = plan_body {
+        let status = match tool_state {
+            Some(ToolState::Completed) => "Started coding",
+            Some(ToolState::Failed | ToolState::Cancelled) => "Kept planning",
+            Some(ToolState::WaitingForApproval) => "Awaiting review",
+            _ => "Proposed plan",
+        };
+        let status_color = match tool_state {
+            Some(ToolState::Completed) => palette.success,
+            Some(ToolState::WaitingForApproval) => palette.accent_text,
+            _ => palette.text_muted,
+        };
+        let md_id = format!("plan-md-{id}");
+        return v_flex()
+            .debug_selector(move || format!("transcript-plan-card-{id}"))
+            .w_full()
+            .min_w_0()
+            .rounded(px(10.0))
+            .bg(palette.card)
+            .border_1()
+            .border_color(palette.hairline)
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .px(px(12.0))
+                    .py(px(7.0))
+                    .gap(px(8.0))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(palette.hairline)
+                    .child(
+                        Icon::new(IconName::FileText)
+                            .size(px(12.5))
+                            .text_color(palette.text_muted),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .child("Plan"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(status_color)
+                            .child(status),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .text_size(px(12.5))
+                    .line_height(px(19.0))
+                    .text_color(palette.text_body)
+                    .child(
+                        TextView::markdown(SharedString::from(md_id), md.to_owned())
+                            .style(chat_text_view_style()),
+                    ),
+            )
+            .into_any_element();
+    }
+    let mode = mode_label
+        .or(mode_id)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let base = match mode {
+        Some(m) if m.eq_ignore_ascii_case("ready to code?") => "Proposed plan".to_owned(),
+        Some(m) => format!("Switched mode to {m}"),
+        None if !label.trim().is_empty() => label.to_owned(),
+        None => "Switched mode".to_owned(),
+    };
+    let text = match detail
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != base)
+    {
+        Some(extra) => format!("{base}: {}", extra.lines().next().unwrap_or(extra).trim()),
+        None => base,
+    };
+    let tone = match tool_state {
+        Some(ToolState::Failed) => palette.danger,
+        Some(ToolState::InProgress | ToolState::Pending) => palette.accent,
+        _ => palette.text_muted,
+    };
+    h_flex()
+        .min_h(px(24.0))
+        .px(px(6.0))
+        .gap(px(7.0))
+        .items_center()
+        .child(
+            Icon::new(IconName::Settings)
+                .size(px(12.0))
+                .text_color(tone),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_secondary)
+                .child(text),
+        )
+        .into_any_element()
+}

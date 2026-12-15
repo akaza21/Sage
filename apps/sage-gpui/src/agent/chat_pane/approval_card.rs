@@ -3,45 +3,26 @@
 //! badges, write-in input, and Linear `Skip` / `Submit` actions.
 
 use gpui::{
-    AnyElement, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, App, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*,
     px,
 };
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{
-    PermissionTarget, build_approval_options_with_scopes, deny_and_send_alternative,
-    resolve_permission,
+    PermissionTarget, build_approval_options_for_category, deny_and_send_alternative,
+    is_hidden_command_summary, is_plan_approval, resolve_permission,
 };
 use super::approval_ui::{
     render_kbd_badge, render_primary_submit_button, render_secondary_action_button,
 };
-use super::format::is_mcp_tool_label;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-
-fn category_icon(category: ToolCategory, summary: &str) -> Icon {
-    if category == ToolCategory::Mcp || is_mcp_tool_label(summary) {
-        return Icon::new(AssetIcon::Plug);
-    }
-    match category {
-        ToolCategory::Execute => Icon::new(IconName::SquareTerminal),
-        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
-            Icon::new(AssetIcon::Pencil)
-        }
-        ToolCategory::Read
-        | ToolCategory::List
-        | ToolCategory::Search
-        | ToolCategory::ImageView => Icon::new(IconName::FileText),
-        ToolCategory::WebSearch | ToolCategory::Fetch => Icon::new(IconName::Globe),
-        _ => Icon::new(AssetIcon::ShieldCheck),
-    }
-}
+use super::plan_card::{approval_category_icon, render_approval_summary_body};
+use crate::theme::SagePalette;
 
 pub(super) fn render_docked_approval_card(
     pane_ref: &ChatPane,
@@ -49,6 +30,7 @@ pub(super) fn render_docked_approval_card(
     pending_count: usize,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
+    cx: &App,
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
     let selected_idx = pane_ref.selected_approval_idx;
@@ -98,8 +80,14 @@ pub(super) fn render_docked_approval_card(
         );
     }
     let offered = offered_option_kinds.as_ref().map(|k| k.as_slice());
-    let specs = build_approval_options_with_scopes(offered, always_allow_scopes.as_slice());
-    let heading = if label.as_str().trim().is_empty() {
+    let specs =
+        build_approval_options_for_category(offered, always_allow_scopes.as_slice(), *category);
+    let is_plan = is_plan_approval(*category, summary.as_str());
+    let is_hidden_cmd = is_hidden_command_summary(summary.as_str());
+    let write_in_active = !alt_input.read(cx).value().trim().is_empty();
+    let heading = if is_plan {
+        "Review plan".to_owned()
+    } else if label.as_str().trim().is_empty() {
         "Allow this action?".to_owned()
     } else {
         label.as_str().to_owned()
@@ -120,15 +108,22 @@ pub(super) fn render_docked_approval_card(
 
     let mut rows = v_flex().gap(px(4.0));
     for (idx, opt) in specs.iter().enumerate() {
-        let is_sel = idx == active_idx;
+        let is_sel = !write_in_active && idx == active_idx;
         let sel_pane = pane.clone();
+        let sel_alt = alt_input.clone();
         let hover_bg = palette.row_hover;
+        let dbg_sel = format!(
+            "perm-opt-{}-{}",
+            opt.suffix,
+            if is_sel { "selected" } else { "idle" }
+        );
         rows = rows.child(
             h_flex()
                 .id(SharedString::from(format!(
                     "perm-{slot_tag}-{item_id}-{}",
                     opt.suffix
                 )))
+                .debug_selector(move || dbg_sel.clone())
                 .h(px(32.0))
                 .px(px(10.0))
                 .gap(px(10.0))
@@ -143,8 +138,13 @@ pub(super) fn render_docked_approval_card(
                 .cursor_pointer()
                 .when(is_sel, |d| d.bg(palette.accent_surface))
                 .when(!is_sel, |d| d.hover(move |s| s.bg(hover_bg)))
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, win, cx| {
                     cx.stop_propagation();
+                    sel_alt.update(cx, |inp, cx| {
+                        if !inp.value().is_empty() {
+                            inp.set_value("", win, cx);
+                        }
+                    });
                     sel_pane.update(cx, |this, cx| {
                         this.selected_approval_idx = idx;
                         cx.notify();
@@ -209,27 +209,25 @@ pub(super) fn render_docked_approval_card(
                             let fh = key_alt.focus_handle(cx);
                             win.focus(&fh, cx);
                         }
-                        "1" | "2" | "3" | "4" | "5" | "6" => {
-                            let idx = (ev.keystroke.key.as_bytes()[0] - b'1') as usize;
-                            if idx < specs_len {
+                        "1" | "2" | "3" | "4" | "5" | "6" | "up" | "down" => {
+                            let next = match ev.keystroke.key.as_str() {
+                                "up" => Some(active_idx.saturating_sub(1)),
+                                "down" => Some((active_idx + 1).min(specs_len.saturating_sub(1))),
+                                k => Some((k.as_bytes()[0] - b'1') as usize)
+                                    .filter(|&i| i < specs_len),
+                            };
+                            if let Some(idx) = next {
                                 cx.stop_propagation();
+                                key_alt.update(cx, |inp, cx| {
+                                    if !inp.value().is_empty() {
+                                        inp.set_value("", win, cx);
+                                    }
+                                });
                                 key_pane.update(cx, |this, cx| {
                                     this.selected_approval_idx = idx;
                                     cx.notify();
                                 });
                             }
-                        }
-                        "up" | "down" => {
-                            let next = if ev.keystroke.key == "up" {
-                                active_idx.saturating_sub(1)
-                            } else {
-                                (active_idx + 1).min(specs_len.saturating_sub(1))
-                            };
-                            cx.stop_propagation();
-                            key_pane.update(cx, |this, cx| {
-                                this.selected_approval_idx = next;
-                                cx.notify();
-                            });
                         }
                         "enter" => {
                             cx.stop_propagation();
@@ -258,7 +256,7 @@ pub(super) fn render_docked_approval_card(
                         .gap(px(8.0))
                         .items_center()
                         .child(
-                            category_icon(*category, summary.as_str())
+                            approval_category_icon(*category, summary.as_str())
                                 .size(px(15.0))
                                 .text_color(palette.accent_text),
                         )
@@ -289,38 +287,59 @@ pub(super) fn render_docked_approval_card(
                         }),
                 )
                 .when(!summary.as_str().is_empty(), |d| {
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("perm-sum-{slot_tag}-{item_id}")))
-                            .w_full()
-                            .min_w_0()
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .max_h(px(140.0))
-                            .overflow_y_scroll()
-                            .rounded(px(8.0))
-                            .bg(palette.card)
-                            .border_1()
-                            .border_color(palette.hairline)
-                            .font_family(MONO_FONT_FAMILY)
-                            .text_size(px(12.0))
-                            .line_height(px(18.0))
-                            .text_color(palette.text_body)
-                            .child(summary.as_str().to_owned()),
-                    )
+                    d.child(render_approval_summary_body(
+                        slot_tag,
+                        item_id,
+                        summary.as_str(),
+                        is_plan,
+                        is_hidden_cmd,
+                        palette,
+                    ))
                 })
                 .child(rows)
                 .child(
                     h_flex()
-                        .gap(px(8.0))
+                        .debug_selector(move || {
+                            if write_in_active {
+                                "perm-writein-selected".into()
+                            } else {
+                                "perm-writein-idle".into()
+                            }
+                        })
+                        .gap(px(10.0))
                         .px(px(10.0))
                         .h(px(34.0))
                         .items_center()
                         .rounded(px(8.0))
-                        .bg(palette.card)
+                        .bg(if write_in_active {
+                            palette.accent_surface
+                        } else {
+                            palette.card
+                        })
                         .border_1()
-                        .border_color(palette.hairline)
+                        .border_color(if write_in_active {
+                            palette.accent.opacity(0.8)
+                        } else {
+                            palette.hairline
+                        })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .size(px(14.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if write_in_active {
+                                    palette.accent
+                                } else {
+                                    palette.hairline_strong
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(write_in_active, |r| {
+                                    r.child(div().size(px(6.0)).rounded_full().bg(palette.accent))
+                                }),
+                        )
                         .child(
                             div().flex_1().min_w_0().child(
                                 Input::new(alt_input)

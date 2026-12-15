@@ -15,7 +15,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::chat_pane::ChatPane;
 use super::chat_pane::error_format::{FormattedTurnError, TurnErrorSeverity};
-use super::widgets::{BannerActionStyle, render_banner_action_button};
+use super::widgets::{BannerActionStyle, render_banner_action_button, render_recovered_auth_row};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -27,15 +27,19 @@ pub(super) struct TurnErrorBannerProps<'a> {
     pub retry_prompt: Option<&'a str>,
     pub chat_id: Option<&'a str>,
     pub can_retry: bool,
+    pub auth_recovered: bool,
 }
 
-/// Renders either a quiet inline interrupted row or a calm Linear semantic error card.
+/// Renders either a quiet inline interrupted/recovered-auth row or a calm Linear semantic error card.
 pub(super) fn render_turn_error_banner(
     props: &TurnErrorBannerProps<'_>,
     pane: &Entity<ChatPane>,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
+    if props.formatted.severity == TurnErrorSeverity::AuthRequired && props.auth_recovered {
+        return render_recovered_auth_row(props.turn_id, palette);
+    }
     if props.formatted.severity == TurnErrorSeverity::Interrupted {
         render_interrupted_row(props, pane, state, palette)
     } else {

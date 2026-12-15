@@ -2,9 +2,8 @@
 //! `SwitchMode`), subagent child-thread correlation, and `CompactionNotice`/`Unsupported` pills.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, hsla,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, hsla, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -257,58 +256,6 @@ pub(super) fn render_think_row(
                 palette,
             ))
         })
-        .into_any_element()
-}
-
-pub(super) fn render_switch_mode_row(
-    label: &str,
-    mode_label: Option<&str>,
-    mode_id: Option<&str>,
-    detail: Option<&str>,
-    tool_state: Option<ToolState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let mode = mode_label
-        .or(mode_id)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let base = match mode {
-        Some(m) => format!("Switched mode to {m}"),
-        None if !label.trim().is_empty() => label.to_owned(),
-        None => "Switched mode".to_owned(),
-    };
-    let text = match detail
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != base)
-    {
-        Some(extra) => format!("{base}: {}", extra.lines().next().unwrap_or(extra).trim()),
-        None => base,
-    };
-    let tone = match tool_state {
-        Some(ToolState::Failed) => palette.danger,
-        Some(ToolState::InProgress | ToolState::Pending) => palette.accent,
-        _ => palette.text_muted,
-    };
-    h_flex()
-        .min_h(px(24.0))
-        .px(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .child(
-            Icon::new(IconName::Settings)
-                .size(px(12.0))
-                .text_color(tone),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_secondary)
-                .child(text),
-        )
         .into_any_element()
 }
 

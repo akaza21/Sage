@@ -433,16 +433,17 @@ fn workbench_transcript_display_and_composer_disabled_harnesses_contract(cx: &mu
         assert_eq!(s.disabled_harnesses, vec!["codex".to_owned()]);
     });
 
-    // Verify transcript display rules & user-click overrides across modes.
+    // Verify transcript display rules & user-click overrides across modes (O5: running + completed).
     let collapsed = TranscriptDisplayPrefs::default();
-    assert!(transcript_display_prefs::should_collapse_completed_turn(
-        collapsed, true
-    ));
-    assert!(!transcript_display_prefs::should_collapse_completed_turn(
-        collapsed, false
+    assert!(transcript_display_prefs::should_collapse_turn_work(
+        collapsed
     ));
     assert_eq!(
-        transcript_display_prefs::collapsed_turn_summary_label(1_000, 7_000, 3),
+        transcript_display_prefs::turn_work_summary_label(true, 1_000, 7_000, 3),
+        "Working for 6s · 3 actions"
+    );
+    assert_eq!(
+        transcript_display_prefs::turn_work_summary_label(false, 1_000, 7_000, 3),
         "Worked for 6s · 3 actions"
     );
 
@@ -451,8 +452,8 @@ fn workbench_transcript_display_and_composer_disabled_harnesses_contract(cx: &mu
         collapse_completed_tool_turns: false,
         ..collapsed
     };
-    assert!(!transcript_display_prefs::should_collapse_completed_turn(
-        grouped, true
+    assert!(!transcript_display_prefs::should_collapse_turn_work(
+        grouped
     ));
     assert!(!transcript_display_prefs::default_tool_group_expanded(
         grouped, false

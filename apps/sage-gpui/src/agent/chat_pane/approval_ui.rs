@@ -111,6 +111,7 @@ pub(super) fn render_resolved_permission_pill(
         reason,
         answers,
         user_input,
+        category,
         ..
     } = &item.content
     else {
@@ -124,12 +125,26 @@ pub(super) fn render_resolved_permission_pill(
         _ => palette.text_muted,
     };
     let answer_summary = format_resolved_answers(answers.as_ref(), user_input.as_deref());
-    let summary_text = format_resolved_approval_summary(
-        *state,
-        label.as_str(),
-        reason.as_ref().map(|s| s.as_str()),
-        answer_summary.as_deref(),
-    );
+    let summary_text = if *category == sage_acp_protocol::intent::ToolCategory::SwitchMode {
+        match state {
+            ServerRequestState::AllowPending
+            | ServerRequestState::AllowCommitted
+            | ServerRequestState::ResponseQueued
+            | ServerRequestState::ResolvedAllowed => "Started coding".to_owned(),
+            ServerRequestState::DeclinePending
+            | ServerRequestState::DeclineCommitted
+            | ServerRequestState::ResolvedDeclined => "You kept planning".to_owned(),
+            ServerRequestState::Cancelled => "Plan review cancelled".to_owned(),
+            _ => "Awaiting plan review".to_owned(),
+        }
+    } else {
+        format_resolved_approval_summary(
+            *state,
+            label.as_str(),
+            reason.as_ref().map(|s| s.as_str()),
+            answer_summary.as_deref(),
+        )
+    };
     h_flex()
         .min_h(px(26.0))
         .px(px(8.0))

@@ -111,33 +111,10 @@ pub(super) fn render_tasks_stepper(
         } else {
             step.state
         };
-        let top_col = match effective_state {
-            PlanEntryState::Completed | PlanEntryState::InProgress => palette.success,
-            PlanEntryState::Failed => palette.danger,
-            PlanEntryState::Pending | PlanEntryState::Skipped => palette.text_dim,
-        };
-        let next_state = steps.get(idx + 1).map(|n| {
-            if turn_ended && n.state == PlanEntryState::InProgress {
-                PlanEntryState::Skipped
-            } else {
-                n.state
-            }
-        });
-        let bot_col = match (effective_state, next_state) {
-            (
-                PlanEntryState::Completed,
-                Some(PlanEntryState::Completed | PlanEntryState::InProgress),
-            )
-            | (PlanEntryState::Completed, _) => palette.success,
-            (PlanEntryState::Failed, _) => palette.danger,
-            _ => palette.text_dim,
-        };
-
         let node: AnyElement = match effective_state {
             PlanEntryState::Completed => div()
-                .size(px(13.0))
+                .size(px(14.0))
                 .rounded_full()
-                .bg(palette.success.opacity(0.2))
                 .border_1()
                 .border_color(palette.success.opacity(0.75))
                 .flex()
@@ -145,63 +122,56 @@ pub(super) fn render_tasks_stepper(
                 .justify_center()
                 .child(
                     Icon::new(IconName::Check)
-                        .size(px(8.5))
+                        .size(px(9.0))
                         .text_color(palette.success),
                 )
                 .into_any_element(),
             PlanEntryState::InProgress => div()
-                .size(px(13.0))
+                .size(px(14.0))
                 .rounded_full()
-                .bg(palette.accent.opacity(0.18))
                 .border_1()
                 .border_color(palette.accent)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().size(px(5.0)).rounded_full().bg(palette.accent))
+                .child(div().size(px(4.0)).rounded_full().bg(palette.accent))
                 .into_any_element(),
             PlanEntryState::Failed => div()
-                .size(px(13.0))
+                .size(px(14.0))
                 .rounded_full()
-                .bg(palette.danger.opacity(0.2))
                 .border_1()
-                .border_color(palette.danger)
+                .border_color(palette.danger.opacity(0.8))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(
                     Icon::new(IconName::Close)
-                        .size(px(8.0))
+                        .size(px(8.5))
                         .text_color(palette.danger),
                 )
                 .into_any_element(),
             PlanEntryState::Pending | PlanEntryState::Skipped => div()
-                .size(px(13.0))
+                .size(px(14.0))
                 .rounded_full()
-                .bg(palette.popover)
                 .border_1()
-                .border_color(palette.text_dim)
+                .border_color(palette.text_dim.opacity(0.6))
                 .into_any_element(),
         };
 
+        let line_col = palette.hairline_strong;
         let gutter = v_flex()
-            .w(px(16.0))
+            .w(px(14.0))
             .h(px(26.0))
             .items_center()
             .flex_shrink_0()
             .child(
                 div()
-                    .w(px(2.0))
+                    .w(px(1.0))
                     .flex_1()
-                    .when(!is_first, |d| d.bg(top_col.opacity(0.55))),
+                    .when(!is_first, |d| d.bg(line_col)),
             )
             .child(node)
-            .child(
-                div()
-                    .w(px(2.0))
-                    .flex_1()
-                    .when(!is_last, |d| d.bg(bot_col.opacity(0.55))),
-            );
+            .child(div().w(px(1.0)).flex_1().when(!is_last, |d| d.bg(line_col)));
 
         let is_active = effective_state == PlanEntryState::InProgress;
         let is_stopped = turn_ended && step.state == PlanEntryState::InProgress;
@@ -224,19 +194,11 @@ pub(super) fn render_tasks_stepper(
                         .min_w_0()
                         .truncate()
                         .text_size(px(12.0))
+                        .line_height(px(16.0))
                         .when(is_active, |d| d.font_weight(FontWeight::MEDIUM))
                         .text_color(text_col)
                         .child(step.label.as_str().to_owned()),
                 )
-                .when(is_active, |r| {
-                    r.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(10.5))
-                            .text_color(palette.accent_text)
-                            .child(format!("Step {}", idx + 1)),
-                    )
-                })
                 .when(is_stopped, |r| {
                     r.child(
                         div()

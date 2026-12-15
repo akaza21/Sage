@@ -1910,7 +1910,320 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     );
     vcx.simulate_keystrokes("end");
     draw_settle(vcx);
+    let y_after_end = turn_y(vcx, &anchor_tid);
+    assert!(
+        y_after_end.is_some_and(|y| y <= y_before_pgup + 40.0),
+        "L4: End must scroll back toward bottom (before={y_before_pgup}, after_end={y_after_end:?})"
+    );
     vcx.simulate_keystrokes("home");
     draw_settle(vcx);
+    let y_after_home = turn_y(vcx, &anchor_tid);
+    assert!(
+        y_after_home.is_none_or(|y| y > y_before_pgup + 100.0),
+        "L4: Home must scroll toward top away from bottom anchor (after_home={y_after_home:?})"
+    );
+    vcx.simulate_keystrokes("pagedown");
+    draw_settle(vcx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
+    use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageServerRequestId};
+    use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind, ToolCategory};
+    use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
+    use sage_acp_store::ToolPresentation;
+
+    let base = std::env::temp_dir().join(format!("sage-w38-{}", Uuid::new_v4()));
+    let profile = base.join("profile");
+    let ws = base.join("ws");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&ws).unwrap().project.unwrap();
+    let cid = rt.create_chat(&proj.id).unwrap();
+    let template = rt.load_chat_page(&proj.id, &cid).unwrap();
+    let pid_id = SageProjectId::parse(&proj.id).unwrap();
+    let cid_id = SageChatId::parse(&cid).unwrap();
+    let sid_id = SageAgentSessionId::parse("sess-w38").unwrap();
+    let mk_item = |tid: &str,
+                   id: &str,
+                   ord: u64,
+                   lifecycle: ItemLifecycle,
+                   tool_state: Option<ToolState>,
+                   content: ItemContent| ItemProjection {
+        id: SageItemId::parse(id).unwrap(),
+        project_id: pid_id.clone(),
+        chat_id: cid_id.clone(),
+        session_id: sid_id.clone(),
+        turn_id: SageTurnId::parse(tid).unwrap(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: ord,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1000 * ord as i64,
+        updated_at: 1000 * ord as i64 + 3000,
+        terminal_at: lifecycle.is_terminal().then_some(1000 * ord as i64 + 3000),
+        tool_state,
+        content,
+    };
+    let mk_turn = |tid: &str,
+                   ord: u64,
+                   state: TurnState,
+                   reason: Option<TurnTerminalReason>,
+                   items: Vec<ItemProjection>| TurnProjection {
+        conversation_target: true,
+        attached_context: Vec::new(),
+        session_action: None,
+        command: None,
+        id: SageTurnId::parse(tid).unwrap(),
+        session_id: sid_id.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: ord,
+        state,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 10_000 * ord as i64,
+        updated_at: 10_000 * ord as i64 + 5_000,
+        terminal_at: state.is_terminal().then_some(10_000 * ord as i64 + 5_000),
+        usage: None,
+        terminal_reason: reason.map(|kind| TurnTerminalReasonProjection {
+            kind,
+            message: Some("Sign in required".to_owned()),
+            remediation: None,
+            resets_at_ms: None,
+        }),
+        items: BoundedVec::new("items", items).unwrap(),
+        activities: BoundedVec::new("activities", Vec::new()).unwrap(),
+        browser_operations: BoundedVec::new("browser_operations", Vec::new()).unwrap(),
+        browser_operations_collapsed: 0,
+        session_activities: Vec::new(),
+    };
+
+    // O3 + O4 + O5 + L-S1 + L-S5:
+    let t1 = mk_turn(
+        "t-w38-1",
+        1,
+        TurnState::Failed,
+        Some(TurnTerminalReason::AuthRequired),
+        vec![
+            mk_item(
+                "t-w38-1",
+                "i-p1",
+                1,
+                ItemLifecycle::Completed,
+                None,
+                ItemContent::UserPrompt {
+                    text: SafeText::new("prompt", "Explain turn.rs").unwrap(),
+                },
+            ),
+            mk_item(
+                "t-w38-1",
+                "i-e1",
+                2,
+                ItemLifecycle::Completed,
+                None,
+                ItemContent::Error {
+                    kind: None,
+                    code: SafeText::new("code", "auth_required").unwrap(),
+                    message: SafeText::new("err", "Not logged in. Please sign in.").unwrap(),
+                    recoverable: true,
+                    reason: None,
+                },
+            ),
+        ],
+    );
+    let t2 = mk_turn(
+        "t-w38-2",
+        2,
+        TurnState::Completed,
+        None,
+        vec![
+            mk_item(
+                "t-w38-2",
+                "i-p2",
+                1,
+                ItemLifecycle::Completed,
+                None,
+                ItemContent::UserPrompt {
+                    text: SafeText::new("prompt", "Explain turn.rs").unwrap(),
+                },
+            ),
+            mk_item(
+                "t-w38-2",
+                "i-plan-done",
+                2,
+                ItemLifecycle::Completed,
+                Some(ToolState::Completed),
+                ItemContent::ToolCall {
+                    presentation: ToolPresentation::SwitchMode {
+                        label: SafeText::new("lbl", "Ready to code?").unwrap(),
+                        mode_id: None,
+                        mode_label: Some(SafeText::new("m", "Ready to code?").unwrap()),
+                        plan_markdown: Some(SafeText::new("p", "# Plan\n- Step 1").unwrap()),
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            ),
+            mk_item(
+                "t-w38-2",
+                "i-a2",
+                3,
+                ItemLifecycle::Completed,
+                None,
+                ItemContent::Text {
+                    role: TextRole::Assistant,
+                    text: SafeText::new("txt", "Done explaining.").unwrap(),
+                    phase: None,
+                },
+            ),
+        ],
+    );
+    let t3 = mk_turn(
+        "t-w38-3",
+        3,
+        TurnState::Running,
+        None,
+        vec![
+            mk_item(
+                "t-w38-3",
+                "i-p3",
+                1,
+                ItemLifecycle::Completed,
+                None,
+                ItemContent::UserPrompt {
+                    text: SafeText::new("prompt", "Check files").unwrap(),
+                },
+            ),
+            mk_item(
+                "t-w38-3",
+                "i-t3-1",
+                2,
+                ItemLifecycle::Completed,
+                Some(ToolState::Completed),
+                ItemContent::ToolCall {
+                    presentation: ToolPresentation::Read {
+                        label: SafeText::new("lbl", "Read turn.rs").unwrap(),
+                        resources: BoundedVec::default(),
+                        line_start: None,
+                        line_end: None,
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            ),
+            mk_item(
+                "t-w38-3",
+                "i-t3-nar",
+                3,
+                ItemLifecycle::Streaming,
+                None,
+                ItemContent::Text {
+                    role: TextRole::Assistant,
+                    text: SafeText::new("txt", "Checking return_banner.rs next...").unwrap(),
+                    phase: None,
+                },
+            ),
+            mk_item(
+                "t-w38-3",
+                "i-perm-hidden",
+                4,
+                ItemLifecycle::Streaming,
+                None,
+                ItemContent::PermissionRequest {
+                    request_id: SageServerRequestId::parse("req-h1").unwrap(),
+                    category: ToolCategory::Execute,
+                    label: SafeText::new("lbl", "Run command").unwrap(),
+                    summary: SafeText::new(
+                        "sum",
+                        "command hidden: contains content Sage will not display; review before approving",
+                    )
+                    .unwrap(),
+                    source: sage_acp_store::PermissionRequestSource::Harness,
+                    reason: None,
+                    state: ServerRequestState::Asked,
+                    offered_option_kinds: Some(
+                        BoundedVec::new(
+                            "opts",
+                            vec![
+                                PermissionOptionKind::AllowOnce,
+                                PermissionOptionKind::RejectOnce,
+                            ],
+                        )
+                        .unwrap(),
+                    ),
+                    always_allow_scopes: BoundedVec::<AlwaysAllowScope, 4>::default(),
+                    accepts_deny_reason: true,
+                    user_input: None,
+                    answers: None,
+                },
+            ),
+        ],
+    );
+    let mut page = template;
+    page.turns = BoundedVec::new("turns", vec![t3, t2, t1]).unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let state = cx.new(|_| {
+        let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.active_chat_id = Some(cid.clone());
+        s.sidebar_collapsed = true;
+        s.chat_pages
+            .insert(cid.clone(), LoadedChat { page, cache, view });
+        s
+    });
+    let st_win = state.clone();
+    let (_host, vcx) =
+        cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
+    for _ in 0..4 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+
+    assert!(
+        vcx.debug_bounds("turn-row-t-w38-1").is_none(),
+        "O4: retried failed turn must fold under the retry turn"
+    );
+    let retry_disc = vcx
+        .debug_bounds("retry-attempts-t-w38-2")
+        .expect("O4: retry turn must render '1 failed attempt' disclosure");
+    vcx.simulate_click(retry_disc.center(), gpui::Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("err-auth-recovered-t-w38-1").is_some(),
+        "O3: AuthRequired turn must collapse to recovered muted line once a later turn completed"
+    );
+    assert!(
+        vcx.debug_bounds("turn-work-preview-t-w38-3").is_some(),
+        "O5: running turn must render collapsed live work group with latest-action preview"
+    );
+    assert!(
+        vcx.debug_bounds("perm-opt-deny-selected").is_some()
+            && vcx.debug_bounds("perm-opt-allow-idle").is_some()
+            && vcx.debug_bounds("perm-hidden-deny-warning").is_some(),
+        "L-S1: hidden command approval must default selection to Deny with warning"
+    );
+    let write_in = vcx
+        .debug_bounds("perm-writein-idle")
+        .expect("L-S2: approval write-in input bounds");
+    vcx.simulate_click(write_in.center(), gpui::Modifiers::none());
+    vcx.simulate_input("use rg instead");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("perm-writein-selected").is_some()
+            && vcx.debug_bounds("perm-opt-allow-idle").is_some()
+            && vcx.debug_bounds("perm-opt-deny-idle").is_some(),
+        "L-S2: typing in approval write-in must deselect all radio options and select write-in"
+    );
+    assert!(
+        vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-done")
+            .is_some(),
+        "L-S5: approved SwitchMode plan markdown card must remain visible in transcript"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }

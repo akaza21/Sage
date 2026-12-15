@@ -7,7 +7,6 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
@@ -17,29 +16,19 @@ use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
-use super::header::FindMatch;
 use super::image_cache::resolve_chronological_turn_media;
 use super::pending_turn::{
     chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
 };
+pub(super) use super::retry_folding::LoadedChatBodyProps;
+use super::retry_folding::{ChronologicalTurnsRenderArgs, render_chronological_turn_rows};
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
-use super::turn::render_turn;
-use super::turn_items::TurnRenderCtx;
 use super::user_bubble::render_pending_followup_bubble;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
-
-pub(super) struct LoadedChatBodyProps<'a> {
-    pub chat_id: Option<&'a str>,
-    pub harness_brand: Option<HarnessBrand>,
-    pub active_pid: Option<&'a str>,
-    pub active_find: Option<FindMatch>,
-    pub find_query: Option<&'a str>,
-    pub shimmer_phase: f32,
-}
 
 fn centered_turn_slot(child: impl IntoElement) -> gpui::Div {
     div()
@@ -59,13 +48,7 @@ pub(super) fn render_loaded_chat_body(
     window: &mut gpui::Window,
     cx: &mut Context<ChatPane>,
 ) -> AnyElement {
-    let (chat_id, harness_brand, active_pid, active_find, find_query) = (
-        props.chat_id,
-        props.harness_brand,
-        props.active_pid,
-        props.active_find,
-        props.find_query,
-    );
+    let (chat_id, active_pid) = (props.chat_id, props.active_pid);
     let slot_tag = pane_ref.slot.tag();
     let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
@@ -184,65 +167,26 @@ pub(super) fn render_loaded_chat_body(
                 palette,
             ));
         }
-        let chrono_turns = pane_ref.earlier_turns.chronological_turns(chat);
-        let total_turns = chrono_turns.len();
-        let mut base_item_idx = 0usize;
-        for (display_idx, (vm, proj, from_newest_page)) in chrono_turns.into_iter().enumerate() {
-            let viewed_images = &media.viewed_images[display_idx];
-            let resolved_images = &media.resolved_images[display_idx];
-            let resolved_attachments = &media.attachments[display_idx];
-            let resolved_attachment_names = &media.attachment_names[display_idx];
-            let turn_harness = chat
-                .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|s| s.id == proj.session_id)
-                .and_then(|s| {
-                    crate::state::resolve_harness_id_for_binding(
-                        &state_snap.harnesses,
-                        s.binding_id.as_str(),
-                    )
-                })
-                .and_then(|hid| state_snap.harnesses.iter().find(|h| h.id == hid))
-                .or_else(|| state_snap.harness_for_chat(chat_key));
-            let turn_harness_id = turn_harness.map(|h| h.id.as_str());
-            let turn_harness_brand = turn_harness.and_then(|h| h.brand).or(harness_brand);
-            let turn_harness_name = turn_harness.map(|h| h.name.as_str());
-            let turn_dbg_id = proj.id.as_str().to_owned();
+        let turn_rows = render_chronological_turn_rows(
+            pane_ref,
+            &ChronologicalTurnsRenderArgs {
+                chat,
+                chat_key,
+                state_snap,
+                media: &media,
+                props,
+                chat_running,
+                has_pending_send: pending_send.is_some(),
+            },
+            palette,
+            pane,
+        );
+        for (turn_dbg_id, turn_el) in turn_rows {
             scroll_child_count += 1;
             scroll = scroll.child(
-                centered_turn_slot(render_turn(
-                    pane_ref,
-                    vm,
-                    proj,
-                    &TurnRenderCtx {
-                        chat_id,
-                        harness_id: turn_harness_id,
-                        harness_brand: turn_harness_brand,
-                        harness_display_name: turn_harness_name,
-                        chat_running,
-                        is_latest_turn: from_newest_page
-                            && display_idx + 1 == total_turns
-                            && pending_send.is_none(),
-                        read_only: false,
-                        base_item_idx,
-                        active_find,
-                        find_query,
-                        shimmer_phase: props.shimmer_phase,
-                        transcript_display: state_snap.transcript_display,
-                        viewed_images,
-                        resolved_images,
-                        resolved_attachments,
-                        resolved_attachment_names,
-                        turn_items: proj.items.as_slice(),
-                    },
-                    palette,
-                    pane,
-                ))
-                .debug_selector(move || format!("turn-row-{turn_dbg_id}")),
+                centered_turn_slot(turn_el)
+                    .debug_selector(move || format!("turn-row-{turn_dbg_id}")),
             );
-            base_item_idx += proj.items.as_slice().len();
         }
         if pane_ref.earlier_turns.has_newer_unloaded() {
             scroll_child_count += 1;
@@ -321,6 +265,7 @@ pub(super) fn render_loaded_chat_body(
                 pending_count,
                 pane,
                 palette,
+                cx,
             ))
         })
         .child(pane_ref.composer.clone())

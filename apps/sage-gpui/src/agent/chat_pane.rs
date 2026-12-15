@@ -26,10 +26,12 @@ mod md_style;
 mod md_view;
 mod pane_ops;
 mod pending_turn;
+mod plan_card;
 mod question_card;
 mod resize_anchor;
 mod resize_reveal;
 mod resize_target;
+mod retry_folding;
 mod return_banner;
 mod rollup;
 mod scroll_owner;
@@ -200,10 +202,10 @@ impl ChatPane {
         let approval_sub = cx.subscribe_in(
             &approval_input,
             window,
-            |this, _, ev: &InputEvent, w, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.submit_pending_approval_alternative(w, cx);
-                }
+            |this, _, ev: &InputEvent, w, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.submit_pending_approval_alternative(w, cx),
+                _ => {}
             },
         );
 

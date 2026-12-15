@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -15,6 +16,31 @@ use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+
+/// Quiet muted inline row replacing a stale `AuthRequired` card once that harness has signed in
+/// again (`O3`), with zero Sign-in or Open Settings action buttons.
+pub(super) fn render_recovered_auth_row(turn_id: &str, palette: &SagePalette) -> AnyElement {
+    let dbg_id = turn_id.to_owned();
+    h_flex()
+        .debug_selector(move || format!("err-auth-recovered-{dbg_id}"))
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(7.0))
+        .py(px(2.0))
+        .child(
+            Icon::new(AssetIcon::Lock)
+                .size(px(12.0))
+                .text_color(palette.text_dim),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child("Sign-in needed then; signed in since"),
+        )
+        .into_any_element()
+}
 
 /// Target mode for the single shared "Open in Editor" action (`R1`/`U6`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

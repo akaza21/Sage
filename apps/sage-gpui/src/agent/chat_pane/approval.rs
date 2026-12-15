@@ -12,7 +12,7 @@ use sage_acp_protocol::intent::user_input::{
     USER_INPUT_MAX_OPTIONS, USER_INPUT_TEXT_BYTES, UserInputAnswer, UserInputAnswers,
     UserInputQuestion, UserInputRequest,
 };
-use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind};
+use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind, ToolCategory};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::{DenyReason, PermissionDecision};
 use sage_acp_service::PermissionDecisionIntent;
@@ -28,22 +28,122 @@ pub struct ApprovalOptionSpec {
     pub decision: PermissionDecision,
 }
 
+/// Returns true when a permission card's command summary was hidden/redacted by safety policy
+/// so the UI must default to Deny (never Allow once) and warn the user.
+pub(super) fn is_hidden_command_summary(summary: &str) -> bool {
+    let trimmed = summary.trim();
+    trimmed.starts_with("command hidden:")
+        || trimmed == "command too long to display"
+        || trimmed == "command cannot be displayed safely"
+}
+
+/// Returns true when a permission item is a plan-approval (`SwitchMode`) card with plan markdown.
+pub(super) fn is_plan_approval(category: ToolCategory, summary: &str) -> bool {
+    category == ToolCategory::SwitchMode && !summary.trim().is_empty()
+}
+
+/// Strips a redundant `"Ready to code?\n\n"` header prefix from `ExitPlanMode` summaries.
+pub(super) fn extract_plan_markdown_body(summary: &str) -> &str {
+    let trimmed = summary.trim();
+    for prefix in ["Ready to code?\n\n", "Ready to code?\n"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim();
+        }
+    }
+    trimmed
+}
+
+/// Default radio selection index for a pending `ItemProjection`: selects `Deny` whenever the
+/// command summary was hidden by safety policy (`L-S1`).
+pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
+    let ItemContent::PermissionRequest {
+        summary,
+        offered_option_kinds,
+        always_allow_scopes,
+        category,
+        ..
+    } = &item.content
+    else {
+        return 0;
+    };
+    let specs = build_approval_options_for_category(
+        offered_option_kinds.as_ref().map(|k| k.as_slice()),
+        always_allow_scopes.as_slice(),
+        *category,
+    );
+    default_approval_selection_idx(&specs, summary.as_str())
+}
+
+/// Default radio selection index: always selects `Deny` when the command is hidden/unshown.
+pub(super) fn default_approval_selection_idx(specs: &[ApprovalOptionSpec], summary: &str) -> usize {
+    if is_hidden_command_summary(summary) {
+        return specs
+            .iter()
+            .position(|opt| matches!(opt.decision, PermissionDecision::Deny { .. }))
+            .unwrap_or_else(|| specs.len().saturating_sub(1));
+    }
+    0
+}
+
 /// Builds the offered approval radio options. When `offered_option_kinds` is `None` (e.g.
 /// Browser / BrowserDeveloper permissions), offers Allow Once, Allow Always, and Deny.
 pub fn build_approval_options(offered: Option<&[PermissionOptionKind]>) -> Vec<ApprovalOptionSpec> {
-    build_approval_options_with_scopes(offered, &[])
+    build_approval_options_for_category(offered, &[], ToolCategory::Other)
 }
 
-/// Builds approval radio options honoring `offered_option_kinds` and harness-supplied
-/// `always_allow_scopes`. `Deny` is always offered.
-pub(super) fn build_approval_options_with_scopes(
+/// Builds approval radio options honoring `offered_option_kinds`, harness-supplied
+/// `always_allow_scopes`, and `ToolCategory` (plan-exit approvals use Claude-style copy).
+pub(super) fn build_approval_options_for_category(
     offered: Option<&[PermissionOptionKind]>,
     scopes: &[AlwaysAllowScope],
+    category: ToolCategory,
 ) -> Vec<ApprovalOptionSpec> {
     const NUMS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
     let offer_once = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowOnce));
     let offer_always = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowAlways));
     let mut out = Vec::with_capacity(6);
+    if category == ToolCategory::SwitchMode {
+        if offer_always {
+            if scopes.is_empty() {
+                out.push(ApprovalOptionSpec {
+                    num: NUMS[out.len()],
+                    suffix: "always".to_owned(),
+                    label: "Start, auto-accept edits".to_owned(),
+                    decision: PermissionDecision::ALLOW_ALWAYS,
+                });
+            } else {
+                for (idx, scope) in scopes.iter().take(4).enumerate() {
+                    let raw = scope.label.as_str().trim();
+                    let lbl = if raw.is_empty() || raw == "Yes, and accept edits" {
+                        "Start, auto-accept edits".to_owned()
+                    } else {
+                        raw.to_owned()
+                    };
+                    out.push(ApprovalOptionSpec {
+                        num: NUMS[out.len()],
+                        suffix: format!("always-{idx}"),
+                        label: lbl,
+                        decision: PermissionDecision::AllowAlways(Some(scope.id.clone())),
+                    });
+                }
+            }
+        }
+        if offer_once {
+            out.push(ApprovalOptionSpec {
+                num: NUMS[out.len()],
+                suffix: "allow".to_owned(),
+                label: "Start, ask before edits".to_owned(),
+                decision: PermissionDecision::AllowOnce,
+            });
+        }
+        out.push(ApprovalOptionSpec {
+            num: NUMS[out.len()],
+            suffix: "deny".to_owned(),
+            label: "Keep planning".to_owned(),
+            decision: PermissionDecision::DENY,
+        });
+        return out;
+    }
     if offer_once {
         out.push(ApprovalOptionSpec {
             num: NUMS[out.len()],

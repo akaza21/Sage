@@ -42,6 +42,8 @@ pub(super) struct TurnRenderCtx<'a> {
     pub chat_running: bool,
     pub is_latest_turn: bool,
     pub read_only: bool,
+    pub auth_recovered: bool,
+    pub hide_user_bubble: bool,
     pub base_item_idx: usize,
     pub active_find: Option<FindMatch>,
     pub find_query: Option<&'a str>,
@@ -170,6 +172,7 @@ pub(super) fn render_working_item(
                     retry_prompt: None,
                     chat_id: ctx.chat_id,
                     can_retry: false,
+                    auth_recovered: ctx.auth_recovered,
                 },
                 pane,
                 &pane_ref.state,
@@ -313,5 +316,63 @@ pub(super) fn render_working_md(
         pane.scroll_handle.clone(),
         pane.state.clone(),
         p,
+    )
+}
+
+pub(super) fn render_turn_plan_proceed(
+    pane_ref: &ChatPane,
+    vm: &sage_ui_model::TurnViewModel,
+    turn: &sage_acp_store::TurnProjection,
+    by_id: &std::collections::HashMap<&str, (usize, &ItemProjection)>,
+    ctx: &TurnRenderCtx<'_>,
+    palette: &SagePalette,
+) -> Option<AnyElement> {
+    let plan_id = vm.plan_item_id.as_ref()?;
+    let &(_, item) = by_id.get(plan_id.as_str())?;
+    let ItemContent::Plan { entries, .. } = &item.content else {
+        return None;
+    };
+    let total = entries.as_slice().len();
+    let cid = ctx.chat_id?;
+    if total == 0 {
+        return None;
+    }
+    let done = entries
+        .as_slice()
+        .iter()
+        .filter(|e| e.state == sage_acp_store::PlanEntryState::Completed)
+        .count();
+    let show_proceed = !ctx.read_only
+        && super::format::should_show_plan_proceed(super::format::PlanProceedGate {
+            is_latest_turn: ctx.is_latest_turn,
+            chat_running: ctx.chat_running,
+            vm_failed: vm.failed,
+            vm_stopped: vm.stopped,
+            has_failure_item: vm.failure_item_id.is_some(),
+            turn_state: turn.state,
+            has_terminal_reason: turn.terminal_reason.is_some(),
+            done,
+            total,
+        });
+    let proceed_prompt = if show_proceed {
+        super::format::build_plan_proceed_prompt(entries.as_slice())
+    } else {
+        String::new()
+    };
+    Some(
+        super::pending_turn::render_compact_plan_proceed(
+            &super::pending_turn::CompactPlanProceedProps {
+                slot_tag: pane_ref.slot.tag(),
+                plan_id: plan_id.as_str(),
+                chat_id: cid,
+                done,
+                total,
+                show_proceed,
+                proceed_prompt,
+            },
+            &pane_ref.state,
+            palette,
+        )
+        .into_any_element(),
     )
 }
