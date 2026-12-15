@@ -83,12 +83,12 @@ fn is_bare_verb(tok: &str) -> bool {
     !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// Validates verb-specific path characters across argument tokens: rejects forward-slash UNC paths
-/// (`//host/share`), and admits backslash ONLY on Windows-path verbs as a single internal path
-/// separator between safe path bytes (never leading, trailing, or doubled `\\`).
+/// Validates verb-specific path characters across argument tokens: rejects forward-slash and
+/// backslash UNC sequences (`//`, `\\`) anywhere in a token (including after `=`/`:`/short flags),
+/// and admits a single backslash ONLY on Windows-path verbs between safe path bytes.
 fn args_chars_allowed(rest: &[&str], allow_win_paths: bool) -> bool {
     rest.iter().all(|tok| {
-        if tok.starts_with("//") {
+        if tok.contains("//") || tok.contains("\\\\") {
             return false;
         }
         let bytes = tok.as_bytes();
@@ -99,11 +99,10 @@ fn args_chars_allowed(rest: &[&str], allow_win_paths: bool) -> bool {
                 }
                 let prev = bytes[idx - 1];
                 let next = bytes[idx + 1];
-                let prev_ok = prev.is_ascii_alphanumeric()
-                    || matches!(prev, b'.' | b'_' | b'-' | b':' | b'\\');
-                let next_ok =
-                    next.is_ascii_alphanumeric() || matches!(next, b'.' | b'_' | b'-' | b'\\');
-                if bytes[0] == b'\\' || !prev_ok || !next_ok {
+                let prev_ok =
+                    prev.is_ascii_alphanumeric() || matches!(prev, b'.' | b'_' | b'-' | b':');
+                let next_ok = next.is_ascii_alphanumeric() || matches!(next, b'.' | b'_' | b'-');
+                if !prev_ok || !next_ok {
                     return false;
                 }
             }

@@ -152,15 +152,12 @@ impl CommandItemSnapshots {
         if terminal || status.is_terminal() {
             next.stream.finish().map_err(|_| IngressError::Content)?;
         }
-        let classify_cmd = raw_cmd.or(next.command.as_deref());
         if let Some(actions) = item.get("commandActions") {
             next.location = parse_location(actions, mapper);
-            next.explore = classify(actions, classify_cmd);
+            next.explore = classify(actions);
             next.display_command = unwrapped_command(actions)
                 .and_then(|cmd| sanitized_command_line(cmd).ok())
                 .filter(|cmd| !cmd.is_empty());
-        } else if classify_cmd.is_some_and(sage_acp_core::shell_command_may_mutate) {
-            next.explore = None;
         }
         if item.contains_key("cwd") {
             next.cwd = command_cwd(item, mapper);

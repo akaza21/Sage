@@ -209,16 +209,20 @@ fn par04_captured_codex_turn_parity_contracts() {
     assert!(
         matches!(git_exec.detail.as_deref(), Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git status")
     );
-    // Under T1's final scope cut, shell wrappers (powershell.exe/bash/cmd at any path) are NEVER
-    // read-only and fail closed to Execute, while plain bare-verb commands below classify cleanly.
-    for suffix in ["exec_gci", "exec_search", "exec_read"] {
+    // V6: display-only grouping classifies plain Codex commandActions (exec_read, exec_child_gc)
+    // as Read while piped/mutating commands stay Execute; safety/edit_scope never trusts display.
+    for (suffix, want) in [
+        ("exec_gci", ToolCategory::Execute),
+        ("exec_search", ToolCategory::Execute),
+        ("exec_read", ToolCategory::Read),
+    ] {
         assert_eq!(
             completed_tool(&events, suffix).map(|t| t.0),
-            Some(ToolCategory::Execute),
+            Some(want),
             "{suffix}"
         );
     }
-    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildLiveItem { item_id, payload: NormalizedPayload::ToolCall { category: ToolCategory::Execute, .. }, .. } if item_id.as_str() == "exec_child_gc")));
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildLiveItem { item_id, payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. }, .. } if item_id.as_str() == "exec_child_gc")));
 
     // 8-10. Plan states, empty-summary reasoning duration, agentMessage phase, subAgentActivity metadata.
     let plan_states: Vec<NormalizedPlanState> = events
@@ -358,6 +362,11 @@ fn par04_captured_codex_turn_parity_contracts() {
         ("unknown", "rg x [-][-]pre=sh"),
         ("unknown", "ls ?"),
         ("unknown", "cat //host/share/x"),
+        ("unknown", "Get-Content -Path://host/share/x"),
+        ("unknown", r"Get-ChildItem -LiteralPath:\\host\share"),
+        ("unknown", "grep -f//host/share/p x"),
+        ("unknown", "rg --file=//host/share/p x"),
+        ("unknown", "git blame --contents=//host/share/f f"),
         ("unknown", "python -c print"),
         ("unknown", "node -e 1"),
         ("unknown", "env cat x"),

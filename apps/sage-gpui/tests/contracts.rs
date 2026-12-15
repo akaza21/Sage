@@ -2575,48 +2575,50 @@ fn harness_override_verification_and_custom_acp_contract() {
         "T5: failed agy models must persist backoff across restart with 0 extra launches"
     );
 
-    // T4: QuotaProbeQueue never drops OnDemand arriving while Background is in flight.
-    let mut qq = sage_gpui::runtime::QuotaProbeQueue::default();
-    assert_eq!(
-        qq.enqueue(sage_acp_service::QuotaProbeTrigger::Background),
-        Some(sage_acp_service::QuotaProbeTrigger::Background)
-    );
-    let agy_od = sage_acp_service::QuotaProbeTrigger::OnDemand {
-        harness_id: "antigravity".into(),
-    };
-    assert_eq!(qq.enqueue(agy_od.clone()), None);
-    assert_eq!(
-        qq.enqueue(sage_acp_service::QuotaProbeTrigger::Background),
-        None
-    );
-    assert_eq!(
-        qq.finish_and_take_next(),
-        Some(agy_od),
-        "T4: OnDemand queued during in-flight Background must run next (never dropped or downgraded)"
-    );
-    assert_eq!(qq.finish_and_take_next(), None);
-    rt.acp()
-        .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::Background)
-        .expect("bg probe");
+    // V1/T4: drive the real spawn_quota_probe_with_trigger path (no test-only queue export).
+    // Background + OnDemand{claude} + OnDemand{codex} must NEVER escalate to ManualRefresh or
+    // launch Antigravity; Background + OnDemand{antigravity} must NOT drop the on-demand probe.
+    let mut rx = rt.subscribe();
+    let wait_quota_events =
+        |rx: &mut tokio::sync::broadcast::Receiver<sage_gpui::runtime::BackendEvent>,
+         want: usize| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut seen = 0usize;
+            while seen < want && std::time::Instant::now() < deadline {
+                match rx.try_recv() {
+                    Ok(sage_gpui::runtime::BackendEvent::QuotaUpdated(_)) => seen += 1,
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(15)),
+                }
+            }
+            assert_eq!(seen, want, "expected {want} QuotaUpdated events");
+        };
+    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::Background);
+    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
+        harness_id: "claude".into(),
+    });
+    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
+        harness_id: "codex".into(),
+    });
+    wait_quota_events(&mut rx, 3);
     sage_acp_core::visibility::set_window_minimized(true);
-    rt.acp()
-        .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::OnDemand {
-            harness_id: "antigravity".into(),
-        })
-        .expect("unfocused probe");
+    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
+        harness_id: "antigravity".into(),
+    });
     assert!(
         !agy_usage_marker.exists(),
-        "W4/V5: Background and unfocused probes must never launch Antigravity (Windows + Unix)"
+        "V1/W4: Background + OnDemand(claude+codex) and unfocused probes must never launch Antigravity"
     );
     sage_acp_core::visibility::set_window_minimized(false);
-    rt.acp()
-        .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::OnDemand {
-            harness_id: "antigravity".into(),
-        })
-        .expect("focused on-demand probe");
+    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::Background);
+    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
+        harness_id: "antigravity".into(),
+    });
+    wait_quota_events(&mut rx, 2);
     assert!(
         agy_usage_marker.exists(),
-        "W4/V5 positive control: focused OnDemand trigger must invoke Antigravity usage probe (Windows + Unix)"
+        "T4/W4 positive control: focused OnDemand(antigravity) queued during Background must run"
     );
     drop(_vis_guard);
 

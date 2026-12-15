@@ -252,10 +252,9 @@ fn command_execution<M: ResourceMapper + ?Sized>(
         .transpose()
         .map_err(content)?
         .unwrap_or_default();
-    let raw_cmd = item.get("command").and_then(Value::as_str);
-    let explore = item.get("commandActions").and_then(|actions| {
-        crate::state::command_explore::classify(actions, raw_cmd.or(command.as_deref()))
-    });
+    let explore = item
+        .get("commandActions")
+        .and_then(crate::state::command_explore::classify);
     let display_command = item
         .get("commandActions")
         .and_then(crate::state::command_explore::unwrapped_command)

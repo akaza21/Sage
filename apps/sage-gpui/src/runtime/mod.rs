@@ -62,7 +62,7 @@ pub use passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
     exact_autofill_origin, probe_external_vault_clis,
 };
-pub use preferences::QuotaProbeQueue;
+use preferences::QuotaProbeQueue;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
     CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
@@ -143,9 +143,10 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
-    pub quota_probe_queue: Mutex<QuotaProbeQueue>,
+    quota_probe_queue: Mutex<QuotaProbeQueue>,
     pub terminals: TerminalSessionPort,
     pub passwords: sage_browser::PasswordsState,
+    pub browsing_history: sage_browser::BrowsingHistory,
     pub vault_provider: Mutex<ExternalVaultProvider>,
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
@@ -217,6 +218,9 @@ impl BackendRuntime {
 
         let harnesses = HarnessCatalog::with_registry(registry);
         let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
+        let browsing_history = sage_browser::BrowsingHistory::open(
+            profile_dir.join(sage_browser::BROWSING_HISTORY_FILE_NAME),
+        );
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
 
         let harness_version_cache =
@@ -236,6 +240,7 @@ impl BackendRuntime {
             quota_probe_queue: Mutex::new(QuotaProbeQueue::default()),
             terminals: TerminalSessionPort::desktop(),
             passwords,
+            browsing_history,
             vault_provider,
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
@@ -270,6 +275,10 @@ impl BackendRuntime {
 
     pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
         self.inner.events.subscribe()
+    }
+
+    pub fn browsing_history(&self) -> sage_browser::BrowsingHistory {
+        self.inner.browsing_history.clone()
     }
 
     pub fn emit(&self, event: BackendEvent) {

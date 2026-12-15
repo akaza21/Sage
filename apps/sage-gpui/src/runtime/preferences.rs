@@ -16,73 +16,75 @@ use uuid::Uuid;
 
 use super::{BackendEvent, BackendRuntime};
 
-/// Bounded single-slot coalescing queue for provider quota probes (`T4`).
-/// Keeps at most one probe thread in flight and one pending rerun slot carrying the strongest
-/// trigger so an explicit `OnDemand` or `ManualRefresh` arriving during a startup `Background`
-/// probe is NEVER silently dropped.
+/// Bounded coalescing queue for provider quota probes (`T4`/`V1`).
+/// Keeps at most one probe thread in flight and a bounded pending set of at most
+/// `KNOWN_HARNESS_SPECS.len()` distinct `OnDemand` harness IDs plus optional `Background`
+/// or `ManualRefresh`. Distinct `OnDemand` harnesses NEVER escalate to `ManualRefresh`, so
+/// `usage_probe_on_demand_only` harnesses (Antigravity) are never probed unasked.
 #[derive(Debug, Default)]
-pub struct QuotaProbeQueue {
+pub(super) struct QuotaProbeQueue {
     in_flight: bool,
-    pending: Option<QuotaProbeTrigger>,
-}
-
-fn merge_quota_triggers(
-    existing: Option<QuotaProbeTrigger>,
-    incoming: QuotaProbeTrigger,
-) -> QuotaProbeTrigger {
-    match (existing, incoming) {
-        (None, next) => next,
-        (Some(QuotaProbeTrigger::ManualRefresh), _) | (_, QuotaProbeTrigger::ManualRefresh) => {
-            QuotaProbeTrigger::ManualRefresh
-        }
-        (
-            Some(QuotaProbeTrigger::OnDemand { harness_id: a }),
-            QuotaProbeTrigger::OnDemand { harness_id: b },
-        ) => {
-            if a == b {
-                QuotaProbeTrigger::OnDemand { harness_id: a }
-            } else {
-                QuotaProbeTrigger::ManualRefresh
-            }
-        }
-        (Some(on_demand @ QuotaProbeTrigger::OnDemand { .. }), QuotaProbeTrigger::Background)
-        | (Some(QuotaProbeTrigger::Background), on_demand @ QuotaProbeTrigger::OnDemand { .. }) => {
-            on_demand
-        }
-        (Some(QuotaProbeTrigger::Background), QuotaProbeTrigger::Background) => {
-            QuotaProbeTrigger::Background
-        }
-    }
+    pending_manual: bool,
+    pending_background: bool,
+    pending_on_demand: Vec<String>,
 }
 
 impl QuotaProbeQueue {
     /// Admits `trigger`. Returns `Some(trigger)` when the caller should start the worker thread;
-    /// returns `None` when a worker is already running and `trigger` has been merged into the
-    /// bounded rerun slot.
-    pub fn enqueue(&mut self, trigger: QuotaProbeTrigger) -> Option<QuotaProbeTrigger> {
+    /// returns `None` when a worker is already running and `trigger` has been queued in the
+    /// bounded pending set.
+    pub(super) fn enqueue(&mut self, trigger: QuotaProbeTrigger) -> Option<QuotaProbeTrigger> {
         if !self.in_flight {
             self.in_flight = true;
-            Some(trigger)
-        } else {
-            self.pending = Some(merge_quota_triggers(self.pending.take(), trigger));
-            None
+            return Some(trigger);
         }
+        if self.pending_manual {
+            return None;
+        }
+        match trigger {
+            QuotaProbeTrigger::ManualRefresh => {
+                self.pending_manual = true;
+                self.pending_background = false;
+                self.pending_on_demand.clear();
+            }
+            QuotaProbeTrigger::Background => {
+                self.pending_background = true;
+            }
+            QuotaProbeTrigger::OnDemand { harness_id } => {
+                if !self.pending_on_demand.contains(&harness_id)
+                    && self.pending_on_demand.len() < sage_acp_core::KNOWN_HARNESS_SPECS.len()
+                {
+                    self.pending_on_demand.push(harness_id);
+                }
+            }
+        }
+        None
     }
 
-    /// Called by the worker after each probe pass completes. Returns `Some(next)` if a rerun was
-    /// requested while running; otherwise clears `in_flight` and returns `None`.
-    pub fn finish_and_take_next(&mut self) -> Option<QuotaProbeTrigger> {
-        if let Some(next) = self.pending.take() {
-            Some(next)
-        } else {
-            self.in_flight = false;
-            None
+    /// Called by the worker after each probe pass completes. Drains explicit `ManualRefresh`,
+    /// then each queued `OnDemand` harness ID individually, then `Background`.
+    pub(super) fn finish_and_take_next(&mut self) -> Option<QuotaProbeTrigger> {
+        if self.pending_manual {
+            self.pending_manual = false;
+            return Some(QuotaProbeTrigger::ManualRefresh);
         }
+        if !self.pending_on_demand.is_empty() {
+            let harness_id = self.pending_on_demand.remove(0);
+            return Some(QuotaProbeTrigger::OnDemand { harness_id });
+        }
+        if self.pending_background {
+            self.pending_background = false;
+            return Some(QuotaProbeTrigger::Background);
+        }
+        self.in_flight = false;
+        None
     }
 
     fn reset(&mut self) {
         self.in_flight = false;
-        self.pending = None;
+        self.pending_manual = false;
+        self.pending_background = false;
+        self.pending_on_demand.clear();
     }
 }
 
@@ -117,22 +119,30 @@ impl BackendRuntime {
         let Some(initial) = initial else {
             return;
         };
-        struct QueueGuard(Arc<super::RuntimeInner>);
+        struct QueueGuard {
+            inner: Arc<super::RuntimeInner>,
+            disarmed: bool,
+        }
         impl Drop for QueueGuard {
             fn drop(&mut self) {
-                self.0
-                    .quota_probe_queue
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .reset();
+                if !self.disarmed {
+                    self.inner
+                        .quota_probe_queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .reset();
+                }
             }
         }
-        let guard = QueueGuard(self.inner.clone());
+        let guard = QueueGuard {
+            inner: self.inner.clone(),
+            disarmed: false,
+        };
         let rt = self.clone();
         let _ = std::thread::Builder::new()
             .name("sage-quota-probe".into())
             .spawn(move || {
-                let _guard = guard;
+                let mut guard = guard;
                 let mut current = initial;
                 loop {
                     for h in rt.harness_definitions() {
@@ -150,7 +160,7 @@ impl BackendRuntime {
                     match next {
                         Some(next_trigger) => current = next_trigger,
                         None => {
-                            std::mem::forget(_guard);
+                            guard.disarmed = true;
                             break;
                         }
                     }

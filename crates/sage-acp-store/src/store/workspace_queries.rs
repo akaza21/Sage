@@ -47,11 +47,22 @@ fn edit_scope_inputs_in(
     )?;
     let mut statement = connection.prepare(
         "SELECT
-            COALESCE(
-                json_extract(i.payload_json, '$.payload.category'),
-                json_extract(i.payload_json, '$.category'),
-                'other'
-            ),
+            CASE
+                WHEN (
+                    json_extract(i.payload_json, '$.payload.execution.exitCode') IS NOT NULL
+                    OR json_extract(i.payload_json, '$.payload.execution.cwd') IS NOT NULL
+                ) AND COALESCE(
+                    json_extract(i.payload_json, '$.payload.category'),
+                    json_extract(i.payload_json, '$.category'),
+                    'other'
+                ) IN ('read', 'list', 'search')
+                THEN 'execute'
+                ELSE COALESCE(
+                    json_extract(i.payload_json, '$.payload.category'),
+                    json_extract(i.payload_json, '$.category'),
+                    'other'
+                )
+            END,
             COALESCE(
                 json_extract(i.payload_json, '$.payload.inputSummary'),
                 json_extract(i.payload_json, '$.payload.label'),

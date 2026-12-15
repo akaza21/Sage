@@ -36,11 +36,10 @@ pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
         .filter(|cmd| !cmd.is_empty() && !cmd.contains('\0'))
 }
 
-pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<CommandExplore> {
-    let raw_item_cmd = item_command.map(str::trim).filter(|cmd| !cmd.is_empty());
-    if raw_item_cmd.is_some_and(sage_acp_core::shell_command_may_mutate) {
-        return None;
-    }
+/// Display-only transcript grouping classifier for Codex `commandActions` (`V6`).
+/// Safety / untracked-edit detection NEVER reads this classification (`edit_scope` always
+/// evaluates shell executions via `shell_command_may_mutate` on the raw command).
+pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
     let actions = actions.as_array()?;
     if actions.is_empty() || actions.len() > MAX_ACTIONS {
         return None;
@@ -51,14 +50,14 @@ pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<Co
     let mut name = None;
     for action in actions {
         let action = action.as_object()?;
+        // Each parsed Codex action must carry a plain read-only inner command (never a wrapper
+        // or mutating command) before being grouped as Read/List/Search in the transcript.
         let action_cmd = action
             .get("command")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|cmd| !cmd.is_empty());
-        // Fail closed when neither item nor action carries a verifiable read-only command (`V2`).
-        let verified_cmd = action_cmd.or(raw_item_cmd)?;
-        if sage_acp_core::shell_command_may_mutate(verified_cmd) {
+            .filter(|cmd| !cmd.is_empty())?;
+        if sage_acp_core::shell_command_may_mutate(action_cmd) {
             return None;
         }
         match action.get("type")?.as_str()? {
@@ -82,8 +81,7 @@ pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<Co
                 phrases.push(phrase(action, "List files".to_owned()));
             }
             "unknown" if actions.len() == 1 => {
-                let cmd = action.get("command").and_then(Value::as_str)?;
-                return classify_unknown_command(cmd);
+                return classify_unknown_command(action_cmd);
             }
             _ => return None,
         }
@@ -99,13 +97,9 @@ pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<Co
     }
 }
 
-fn classify_unknown_command(raw: &str) -> Option<CommandExplore> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || sage_acp_core::shell_command_may_mutate(trimmed) {
-        return None;
-    }
+fn classify_unknown_command(trimmed: &str) -> Option<CommandExplore> {
     let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("select-string")
+    if starts_with_word(&lower, "select-string")
         || starts_with_word(&lower, "rg")
         || starts_with_word(&lower, "grep")
     {
@@ -114,7 +108,7 @@ fn classify_unknown_command(raw: &str) -> Option<CommandExplore> {
             .map_or_else(|| "Search files".to_owned(), |q| format!("Search {q}"));
         return Some(CommandExplore::Search(label));
     }
-    if starts_with_word(&lower, "get-content") && !lower.contains('|') {
+    if starts_with_word(&lower, "get-content") {
         let target = extract_powershell_path(trimmed).and_then(|p| display(&p));
         return Some(CommandExplore::Read(target));
     }
@@ -137,11 +131,8 @@ fn starts_with_word(lower: &str, word: &str) -> bool {
 fn extract_search_pattern(cmd: &str) -> Option<String> {
     let tokens: Vec<&str> = cmd.split_whitespace().collect();
     for pair in tokens.windows(2) {
-        if pair[0].eq_ignore_ascii_case("-pattern") || pair[0] == "-e" {
-            let clean = pair[1].trim_matches(['\'', '"']);
-            if !clean.is_empty() {
-                return Some(clean.to_owned());
-            }
+        if (pair[0].eq_ignore_ascii_case("-pattern") || pair[0] == "-e") && !pair[1].is_empty() {
+            return Some(pair[1].to_owned());
         }
     }
     None
@@ -153,9 +144,8 @@ fn extract_powershell_path(cmd: &str) -> Option<String> {
     while i < tokens.len() {
         let tok = tokens[i];
         if tok.eq_ignore_ascii_case("-literalpath") || tok.eq_ignore_ascii_case("-path") {
-            let next = tokens.get(i + 1)?;
-            let clean = next
-                .trim_matches(['\'', '"'])
+            let clean = tokens
+                .get(i + 1)?
                 .trim_start_matches(".\\")
                 .trim_start_matches("./");
             return (!clean.is_empty()).then(|| clean.to_owned());
@@ -164,10 +154,7 @@ fn extract_powershell_path(cmd: &str) -> Option<String> {
             i += 1;
             continue;
         }
-        let clean = tok
-            .trim_matches(['\'', '"'])
-            .trim_start_matches(".\\")
-            .trim_start_matches("./");
+        let clean = tok.trim_start_matches(".\\").trim_start_matches("./");
         if !clean.is_empty() {
             return Some(clean.to_owned());
         }
