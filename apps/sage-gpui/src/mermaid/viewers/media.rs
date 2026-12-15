@@ -13,6 +13,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
+use super::super::normalize::compute_diagram_display_layout;
 use super::super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 pub use super::media_av::{
     format_media_duration, render_audio_viewer, render_video_viewer, validate_safe_media_url,
@@ -50,17 +51,32 @@ impl RenderOnce for ImageViewerView {
             window.use_keyed_state(SharedString::from(format!("img-grid-{id}")), cx, |_, _| {
                 ImageGridState::default()
             });
-        let vp = stage_state.read(cx).viewport;
+        let (vp, measured_bounds) = {
+            let st = stage_state.read(cx);
+            (st.viewport, st.bounds.get())
+        };
         let checkerboard = grid_state.read(cx).checkerboard;
-        let (base_w, base_h) = self
+        let (nat_w, nat_h) = self
             .dimensions
-            .map(|(w, h)| {
+            .map(|(w, h)| ((w as f32).max(1.0), (h as f32).max(1.0)))
+            .unwrap_or((640.0, 360.0));
+        let (vw, vh) = measured_bounds
+            .map(|b| {
                 (
-                    (w as f32).clamp(160.0, 960.0),
-                    (h as f32).clamp(96.0, 600.0),
+                    f32::from(b.size.width).max(160.0),
+                    f32::from(b.size.height).max(120.0),
                 )
             })
-            .unwrap_or((640.0, 360.0));
+            .unwrap_or((640.0, 380.0));
+        let layout = compute_diagram_display_layout(
+            nat_w,
+            nat_h,
+            (vw - 24.0).max(120.0),
+            (vh - 24.0).max(120.0),
+            vp.fit_mode,
+            vp.zoom,
+        );
+        let (base_w, base_h) = (nat_w, nat_h);
         let meta = match (self.dimensions, self.byte_len) {
             (Some((w, h)), n) if n > 0 => format!("{w} × {h} · {}", format_byte_size(n)),
             (Some((w, h)), _) => format!("{w} × {h}"),
@@ -189,8 +205,11 @@ impl RenderOnce for ImageViewerView {
                     }),
             );
 
+        let img_dbg = format!("{id}-img");
         let pic: AnyElement = if let Some(im) = self.image {
-            let el = img(ImageSource::Image(im)).object_fit(ObjectFit::Contain);
+            let el = img(ImageSource::Image(im))
+                .debug_selector(move || img_dbg.clone())
+                .object_fit(ObjectFit::Contain);
             if vp.fit_mode {
                 el.size_full().into_any_element()
             } else {
@@ -214,7 +233,7 @@ impl RenderOnce for ImageViewerView {
                 default_viewport: (640.0, 380.0),
                 show_floating_controls: true,
                 fit_padding_px: 12.0,
-                effective_scale: None,
+                effective_scale: Some(layout.effective_scale),
             },
             &stage_state,
             pic,

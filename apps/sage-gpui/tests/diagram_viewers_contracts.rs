@@ -959,5 +959,56 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         "D1: vertical wheel over wide diagram must scroll transcript without horizontal pan (x0={wide_x0}, x1={wide_x1}, vy={:?})",
         d1_v.offset().y
     );
+    // W2: Image viewer passes real fitted `effective_scale` so zooming from Fit steps from ~34%
+    // (~59% -> ~944px) instead of jumping from a false 100% label to 125% (2000px).
+    struct MediaHost {
+        state: gpui::Entity<sage_gpui::state::WorkbenchState>,
+        png: Vec<u8>,
+    }
+    impl gpui::Render for MediaHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{ParentElement as _, Styled as _, div, px};
+            let palette = sage_gpui::theme::SagePalette::dark();
+            div()
+                .w(px(560.0))
+                .h(px(440.0))
+                .child(sage_gpui::mermaid::viewers::render_image_viewer(
+                    "w2-media",
+                    "wide.png",
+                    Some(&self.png),
+                    None,
+                    Some("image/png"),
+                    Some((1600, 800)),
+                    self.state.clone(),
+                    &palette,
+                ))
+        }
+    }
+    let m_png = encode_bgra_png(2, 2, &[0xFFu8; 16]).expect("w2 png");
+    let m_state = state.clone();
+    let (_m_host, mcx) = cx.add_window_view(move |_, _| MediaHost {
+        state: m_state,
+        png: m_png,
+    });
+    for _ in 0..3 {
+        mcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let zin = mcx
+        .debug_bounds("w2-media-zin")
+        .expect("W2: image viewer zoom-in pill");
+    mcx.simulate_click(zin.center(), gpui::Modifiers::none());
+    mcx.update(|w, cx| w.draw(cx).clear(cx));
+    let zoomed_img = mcx
+        .debug_bounds("w2-media-img")
+        .expect("W2: zoomed image bounds");
+    assert!(
+        f32::from(zoomed_img.size.width) > 600.0 && f32::from(zoomed_img.size.width) < 1200.0,
+        "W2: zoom-in from Fit must step from real effective_scale (~34% -> ~59%), got width={}",
+        f32::from(zoomed_img.size.width)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -262,23 +262,25 @@ pub fn scroll_event_zoom_lines(ev: &ScrollEvent) -> f32 {
     }
 }
 
+/// Styling and viewport configuration for [`render_zoom_controls`] (`P3-11`).
+pub struct ZoomControlsSpec<'a> {
+    pub id: &'a str,
+    pub vp: ZoomPanState,
+    pub effective_scale: Option<f32>,
+    pub palette: SagePalette,
+}
+
 /// Renders a reusable compact zoom toolbar (`-` / `100%` / `+` / `Fit`) shared by
 /// `DiagramCanvas`, `Lightbox`, and `ImageViewer`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shared zoom toolbar binds four callbacks plus optional fitted scale"
-)]
 pub fn render_zoom_controls(
-    id: &str,
-    vp: ZoomPanState,
-    effective_scale: Option<f32>,
-    p: SagePalette,
+    spec: ZoomControlsSpec<'_>,
     on_out: impl Fn(&mut App) + 'static,
     on_reset_100: impl Fn(&mut App) + 'static,
     on_in: impl Fn(&mut App) + 'static,
     on_fit: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
-    let pct_label = format!("{}%", vp.display_zoom_percent(effective_scale));
+    let (id, vp, p) = (spec.id, spec.vp, spec.palette);
+    let pct_label = format!("{}%", vp.display_zoom_percent(spec.effective_scale));
     h_flex()
         .p(px(2.0))
         .gap(px(2.0))

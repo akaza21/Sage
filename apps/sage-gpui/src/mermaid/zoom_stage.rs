@@ -14,7 +14,9 @@ use gpui::{
 use super::normalize::compute_diagram_display_layout;
 use super::raster::CachedDiagram;
 use super::svg_safe::MAX_DISPLAY_H;
-use super::zoom_pan::{ZoomPanState, render_zoom_controls, scroll_event_zoom_lines};
+use super::zoom_pan::{
+    ZoomControlsSpec, ZoomPanState, render_zoom_controls, scroll_event_zoom_lines,
+};
 use crate::theme::SagePalette;
 
 const STAGE_FIT_PAD_PX: f32 = 12.0;
@@ -70,10 +72,12 @@ pub fn render_stage_zoom_controls(
         stage_state.clone(),
     );
     render_zoom_controls(
-        id,
-        vp,
-        effective_scale,
-        p,
+        ZoomControlsSpec {
+            id,
+            vp,
+            effective_scale,
+            palette: p,
+        },
         move |cx| {
             v1.update(cx, |s, cx| {
                 s.viewport.zoom_out_from(effective_scale);
@@ -139,10 +143,12 @@ pub fn render_zoom_stage(
             .right(px(8.0))
             .shadow_sm()
             .child(render_zoom_controls(
-                &opts.id,
-                vp,
-                opts.effective_scale,
-                p,
+                ZoomControlsSpec {
+                    id: &opts.id,
+                    vp,
+                    effective_scale: opts.effective_scale,
+                    palette: p,
+                },
                 move |cx| {
                     v_out.update(cx, |s, cx| {
                         s.viewport.zoom_out_from(opts.effective_scale);
