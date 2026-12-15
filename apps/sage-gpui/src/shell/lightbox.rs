@@ -2,8 +2,6 @@
 //! Zoom (`-` / `100%` / `+` / `Fit` + `Ctrl+Wheel`), Drag-to-pan, double-click Fit,
 //! Copy, Export SVG/PNG, Prev/Next, `Esc` / scrim close, and 720p-safe responsive height.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -16,34 +14,15 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::lightbox_thumbs::{
-    LightboxMenuCtx, decode_lightbox_item, render_lightbox_more_popover, render_lightbox_thumbs,
+    LightboxKeyTrack, LightboxMenuCtx, decode_lightbox_item, render_lightbox_more_popover,
+    render_lightbox_thumbs,
 };
 use crate::mermaid::zoom_stage::{
     ZoomStageOptions, ZoomStageState, render_stage_zoom_controls, render_zoom_stage,
 };
-use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
+use crate::popover::{PopoverDismissRegistry, bounds_tracker};
 use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-
-pub(super) struct LightboxKeyTrack {
-    pub active_key: (usize, String),
-    pub hi_res_requested: Option<(usize, String, bool)>,
-    pub menu_open: bool,
-    pub modal_bounds: BoundsCell,
-    pub more_btn_bounds: BoundsCell,
-}
-
-impl Default for LightboxKeyTrack {
-    fn default() -> Self {
-        Self {
-            active_key: (0, String::new()),
-            hi_res_requested: None,
-            menu_open: false,
-            modal_bounds: Rc::new(Cell::new(None)),
-            more_btn_bounds: Rc::new(Cell::new(None)),
-        }
-    }
-}
 
 struct LightboxView {
     lb: ImageLightboxState,

@@ -1,5 +1,7 @@
 //! Thumbnail strip and image decoder helper for `LightboxView`.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -10,8 +12,29 @@ use gpui::{
 use gpui_component::h_flex;
 
 use crate::agent::chat_pane::{decode_data_url_image, decode_workspace_image};
+use crate::popover::BoundsCell;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+
+pub(super) struct LightboxKeyTrack {
+    pub active_key: (usize, String),
+    pub hi_res_requested: Option<(usize, String, bool)>,
+    pub menu_open: bool,
+    pub modal_bounds: BoundsCell,
+    pub more_btn_bounds: BoundsCell,
+}
+
+impl Default for LightboxKeyTrack {
+    fn default() -> Self {
+        Self {
+            active_key: (0, String::new()),
+            hi_res_requested: None,
+            menu_open: false,
+            modal_bounds: Rc::new(Cell::new(None)),
+            more_btn_bounds: Rc::new(Cell::new(None)),
+        }
+    }
+}
 
 pub(super) fn decode_lightbox_item(
     item: &LightboxImageItem,
@@ -90,7 +113,7 @@ pub(super) fn render_lightbox_thumbs(
 pub(super) struct LightboxMenuCtx<'a> {
     pub current: &'a LightboxImageItem,
     pub decoded: Option<&'a Arc<Image>>,
-    pub track: &'a Entity<super::lightbox::LightboxKeyTrack>,
+    pub track: &'a Entity<LightboxKeyTrack>,
     pub state: &'a Entity<WorkbenchState>,
     pub palette: SagePalette,
 }
@@ -140,7 +163,7 @@ pub(super) fn render_lightbox_more_popover(
         gap_above: 4.0,
         gap_below: 4.0,
     });
-    let close_menu = |t: &Entity<super::lightbox::LightboxKeyTrack>, cx: &mut gpui::App| {
+    let close_menu = |t: &Entity<LightboxKeyTrack>, cx: &mut gpui::App| {
         t.update(cx, |s, cx| {
             s.menu_open = false;
             cx.notify();
