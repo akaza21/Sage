@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::{
-    BridgeChildEvent, BridgeEvent, ChildOutcome, Inbound, MAX_TRACKED_TOOLS, SdkBridge,
-    notices::prose,
+    BridgeChildEvent, BridgeEvent, BridgeToolFinish, ChildOutcome, Inbound, MAX_TRACKED_TOOLS,
+    SdkBridge, notices::prose,
 };
 use crate::OPEN_CHILDREN;
 use crate::sdk::tools_result::result_text;
@@ -257,7 +257,7 @@ impl SdkBridge {
         let allowed = std::mem::take(&mut self.allowed_tools);
         std::mem::take(&mut self.tools)
             .into_iter()
-            .filter_map(|(tool, name)| {
+            .filter_map(|(tool, (name, _))| {
                 let delegated = allowed
                     .get(&tool)
                     .and_then(|agent| self.asking_subagent(agent.as_deref(), &tool))
@@ -265,15 +265,9 @@ impl SdkBridge {
                 if self.interrupted && !delegated {
                     return None;
                 }
-                Some(BridgeEvent::ToolFinish {
-                    id: tool,
-                    name,
-                    failed: !delegated,
-                    text: None,
-                    exit_code: None,
-                    original_file: None,
-                    images: Vec::new(),
-                })
+                Some(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish::empty(
+                    tool, name, !delegated,
+                ))))
             })
             .collect()
     }

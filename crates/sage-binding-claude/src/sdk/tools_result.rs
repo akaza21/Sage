@@ -1,9 +1,14 @@
 use serde_json::Value;
 
-use sage_acp_core::{normalized_label_text, sanitize_command_summary_with_roots};
+use sage_acp_core::{
+    normalized_label_text, sanitize_command_summary_with_roots, sanitized_content_output,
+};
 use sage_acp_protocol::{
-    contract::SafeText,
-    intent::{NormalizedPlanEntry, NormalizedPlanState, ToolExecution},
+    contract::{BoundedVec, RequiredText, SafeText},
+    intent::{
+        MAX_WEB_SOURCES, NormalizedPlanEntry, NormalizedPlanState, ToolCategory, ToolDetail,
+        ToolExecution, WebSource,
+    },
 };
 
 use super::tools::ToolSpec;
@@ -125,8 +130,166 @@ pub(in crate::sdk) fn spec_execution(spec: &ToolSpec) -> ToolExecution {
         .as_deref()
         .and_then(|s| normalized_label_text::<128>("mcpServer", s).ok())
         .map(Box::new);
+    let detail = spec_detail(spec).map(Box::new);
     ToolExecution {
         mcp_server,
+        detail,
         ..ToolExecution::default()
+    }
+}
+
+pub(in crate::sdk) fn spec_detail(spec: &ToolSpec) -> Option<ToolDetail> {
+    match spec.category {
+        ToolCategory::WebSearch => {
+            let query = spec
+                .web_search_query
+                .as_deref()
+                .and_then(|q| normalized_label_text::<512>("webQuery", q).ok())
+                .unwrap_or_else(|| SafeText::new("webQuery", "").expect("empty safe text"));
+            Some(ToolDetail::WebSearch {
+                query,
+                sources: BoundedVec::default(),
+            })
+        }
+        ToolCategory::Fetch => {
+            let url = spec
+                .fetch_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .and_then(|u| RequiredText::<2048>::new("fetchUrl", u).ok())?;
+            Some(ToolDetail::WebFetch {
+                url,
+                title: None,
+                content_type: None,
+            })
+        }
+        ToolCategory::Mcp => {
+            let server = spec
+                .mcp_server
+                .as_deref()
+                .and_then(|s| normalized_label_text::<128>("mcpServer", s).ok())?;
+            let tool = spec
+                .mcp_tool
+                .as_deref()
+                .and_then(|t| normalized_label_text::<128>("mcpTool", t).ok())?;
+            let display_title = spec
+                .mcp_display_title
+                .as_deref()
+                .and_then(|t| normalized_label_text::<256>("mcpDisplayTitle", t).ok());
+            Some(ToolDetail::Mcp {
+                server,
+                tool,
+                display_title,
+                read_only: false,
+            })
+        }
+        ToolCategory::SwitchMode => {
+            let mode_label = normalized_label_text::<128>("modeLabel", &spec.label).ok();
+            let plan_markdown = spec
+                .plan_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|s| sanitized_content_output(s).ok())
+                .and_then(|s| SafeText::<65536>::new("planMarkdown", s).ok());
+            (mode_label.is_some() || plan_markdown.is_some()).then_some(ToolDetail::SwitchMode {
+                mode_id: None,
+                mode_label,
+                plan_markdown,
+            })
+        }
+        ToolCategory::Search => {
+            let query = spec
+                .input_detail
+                .as_deref()
+                .and_then(|q| normalized_label_text::<512>("searchQuery", q).ok())?;
+            Some(ToolDetail::Search {
+                query,
+                match_count: None,
+                truncated: false,
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(in crate::sdk) fn finish_exit_code(
+    category: ToolCategory,
+    failed: bool,
+    raw_text: Option<&str>,
+) -> Option<i32> {
+    if category != ToolCategory::Execute {
+        return None;
+    }
+    if failed {
+        raw_text.and_then(command_exit_code)
+    } else {
+        Some(0)
+    }
+}
+
+pub(in crate::sdk) fn extract_web_sources(
+    content: Option<&Value>,
+    tool_use_result: Option<&Value>,
+    raw_text: Option<&str>,
+) -> Vec<WebSource> {
+    let mut out = Vec::new();
+    if let Some(results) = tool_use_result
+        .and_then(|v| v.get("results"))
+        .and_then(Value::as_array)
+    {
+        for entry in results {
+            if let Some(items) = entry.get("content").and_then(Value::as_array) {
+                push_json_sources(items, &mut out);
+            } else {
+                push_json_source_obj(entry, &mut out);
+            }
+        }
+    }
+    if let Some(Value::Array(items)) = content {
+        push_json_sources(items, &mut out);
+    }
+    if out.is_empty()
+        && let Some(text) = raw_text
+    {
+        parse_links_json_array(text, &mut out);
+    }
+    out
+}
+
+fn push_json_sources(items: &[Value], out: &mut Vec<WebSource>) {
+    for item in items {
+        if out.len() >= MAX_WEB_SOURCES {
+            break;
+        }
+        push_json_source_obj(item, out);
+    }
+}
+
+fn push_json_source_obj(item: &Value, out: &mut Vec<WebSource>) {
+    if out.len() >= MAX_WEB_SOURCES {
+        return;
+    }
+    let Some(url) = item.get("url").and_then(Value::as_str) else {
+        return;
+    };
+    if out.iter().any(|s| s.url.as_str() == url.trim()) {
+        return;
+    }
+    let title = item.get("title").and_then(Value::as_str);
+    if let Some(source) = WebSource::from_parts(title, url) {
+        out.push(source);
+    }
+}
+
+fn parse_links_json_array(text: &str, out: &mut Vec<WebSource>) {
+    let Some(idx) = text.find("Links: [") else {
+        return;
+    };
+    let slice = &text[idx + "Links: ".len()..];
+    let mut stream = serde_json::Deserializer::from_str(slice).into_iter::<Vec<Value>>();
+    if let Some(Ok(items)) = stream.next() {
+        push_json_sources(&items, out);
     }
 }

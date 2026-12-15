@@ -125,33 +125,15 @@ fn parse_title_url_pairs(text: &str, out: &mut Vec<WebSource>) {
             }
         } else if let Some(rest) = trimmed.strip_prefix("URL:") {
             let url_str = rest.trim();
-            if !(url_str.starts_with("http://") || url_str.starts_with("https://"))
-                || out.iter().any(|s| s.url.as_str() == url_str)
-            {
+            if out.iter().any(|s| s.url.as_str() == url_str) {
                 pending_title = None;
                 continue;
             }
-            let domain = extract_url_domain(url_str).unwrap_or(url_str);
-            let title_raw = pending_title.take().unwrap_or(domain);
-            if let (Some(title), Some(url), Some(domain)) = (
-                bounded_text::<256>("webTitle", title_raw),
-                bounded_required::<2048>("webUrl", url_str),
-                bounded_text::<128>("webDomain", domain),
-            ) {
-                out.push(WebSource { title, url, domain });
+            if let Some(source) = WebSource::from_parts(pending_title.take(), url_str) {
+                out.push(source);
             }
         }
     }
-}
-
-fn extract_url_domain(url: &str) -> Option<&str> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next()?.split('@').next_back()?;
-    let host = host.split(':').next()?;
-    let clean = host.strip_prefix("www.").unwrap_or(host);
-    (!clean.is_empty()).then_some(clean)
 }
 
 pub(super) fn clip_clean(raw: &str, limit: usize) -> Option<String> {

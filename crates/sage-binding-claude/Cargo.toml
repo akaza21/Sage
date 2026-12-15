@@ -33,6 +33,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-binding-claude = { path = ".", features = ["test-support"] }
 sage-test-fixtures = { workspace = true, features = ["fixture"] }
 sage-test-support.workspace = true
 

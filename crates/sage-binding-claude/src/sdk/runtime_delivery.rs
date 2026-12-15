@@ -319,4 +319,25 @@ impl ClaudeSdkRuntime {
         self.settle_sent(&token, resolution);
         Ok(())
     }
+
+    pub(super) fn ingest_delivered(
+        &mut self,
+        resources: &dyn sage_acp_core::ResourceMapper,
+    ) -> Result<Option<sage_acp_core::AdapterBatch>, AdapterRuntimeError> {
+        let rows = self.bridge()?.take_delivered();
+        let ended = self.bridge()?.settled_turn_end();
+        if rows.is_none() && ended.is_none() {
+            return Ok(None);
+        }
+        let mut batch = sage_acp_core::AdapterBatchBuilder::new();
+        let mut observed = false;
+        for inbound in [rows, ended].into_iter().flatten() {
+            observed |= self.translate(&mut batch, inbound, resources)?;
+        }
+        if !observed {
+            self.held
+                .push_event(&mut batch, sage_acp_core::AdapterEvent::Absorbed)?;
+        }
+        Ok(Some(batch.finish()))
+    }
 }

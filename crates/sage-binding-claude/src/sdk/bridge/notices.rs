@@ -52,6 +52,20 @@ impl SdkBridge {
                     SessionActivityState::Completed,
                     progress.as_deref(),
                 );
+                inbound.events.push(BridgeEvent::CompactionNotice);
+            }
+            Some("thinking_tokens") => {
+                if let Some(tokens) = sdk
+                    .get("estimated_tokens")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|&n| n > 0)
+                {
+                    inbound.events.push(BridgeEvent::Thought {
+                        text: String::new(),
+                        estimated_tokens: Some(tokens),
+                    });
+                }
             }
             Some("api_retry") => {
                 let attempt = sdk.get("attempt").and_then(Value::as_u64).unwrap_or(1);

@@ -149,6 +149,35 @@ pub(in crate::sdk) enum BridgeChildEvent {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub(in crate::sdk) struct BridgeToolFinish {
+    pub(in crate::sdk) id: String,
+    pub(in crate::sdk) name: String,
+    pub(in crate::sdk) failed: bool,
+    pub(in crate::sdk) is_create: bool,
+    pub(in crate::sdk) text: Option<String>,
+    pub(in crate::sdk) exit_code: Option<i32>,
+    pub(in crate::sdk) original_file: Option<String>,
+    pub(in crate::sdk) images: Vec<sage_acp_protocol::intent::NormalizedPayload>,
+    pub(in crate::sdk) web_sources: Vec<sage_acp_protocol::intent::WebSource>,
+}
+
+impl BridgeToolFinish {
+    pub(in crate::sdk) fn empty(id: String, name: String, failed: bool) -> Self {
+        Self {
+            id,
+            name,
+            failed,
+            is_create: false,
+            text: None,
+            exit_code: None,
+            original_file: None,
+            images: Vec::new(),
+            web_sources: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::sdk) enum BridgeEvent {
     Initialized {
         settings: SessionSettings,
@@ -171,12 +200,15 @@ pub(in crate::sdk) enum BridgeEvent {
     },
     Thought {
         text: String,
+        estimated_tokens: Option<u32>,
     },
+    CompactionNotice,
     Plan(Vec<NormalizedPlanEntry>),
     ToolStart {
         id: String,
         name: String,
         input: Value,
+        display_title: Option<String>,
     },
     ToolInputStart {
         id: String,
@@ -197,15 +229,7 @@ pub(in crate::sdk) enum BridgeEvent {
         output: Option<String>,
         progress: Option<String>,
     },
-    ToolFinish {
-        id: String,
-        name: String,
-        failed: bool,
-        text: Option<String>,
-        exit_code: Option<i32>,
-        original_file: Option<String>,
-        images: Vec<sage_acp_protocol::intent::NormalizedPayload>,
-    },
+    ToolFinish(Box<BridgeToolFinish>),
     PermissionAsk(Box<PermissionAsk>),
     PermissionWithdrawn(String),
     Usage {

@@ -2,10 +2,7 @@ use std::collections::BTreeMap;
 
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
-    intent::{
-        ExternalId, NormalizedPayload, NormalizedPlanEntry, SafeResourceLocation, ToolCategory,
-        ToolExecution,
-    },
+    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
@@ -26,8 +23,8 @@ mod subagents;
 pub(super) mod turn;
 
 pub(in crate::sdk) use permission_text::select_allow_always_id;
+use progress::{map_locations, turn_scoped_key};
 pub(in crate::sdk) use turn::auth_refusal_detail;
-use turn::{map_locations, turn_scoped_key};
 
 pub(super) const MAX_TRACKED_TOOLS: usize = 1_024;
 const MAX_OPEN_PLANS_AT_END: usize = 4;
@@ -86,8 +83,10 @@ pub(super) struct SdkTranslator {
     pub(super) tools: ToolLedger<TrackedTool>,
     text_snapshots: BTreeMap<String, ReplyStream>,
     text_bytes: usize,
-    open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
+    pub(super) open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
     thought_block: usize,
+    thought_tokens: Option<u32>,
+    pub(super) compaction_count: usize,
     pub(super) context_window: Option<u64>,
     diffs: diffs::DiffStore,
     children: subagents::ChildTranslator,
@@ -103,6 +102,8 @@ impl Default for SdkTranslator {
             text_bytes: 0,
             open_items: BTreeMap::new(),
             thought_block: 0,
+            thought_tokens: None,
+            compaction_count: 0,
             context_window: None,
             diffs: diffs::DiffStore::default(),
             children: subagents::ChildTranslator::default(),
@@ -129,6 +130,8 @@ impl SdkTranslator {
         self.text_bytes = 0;
         self.open_items.clear();
         self.thought_block = 0;
+        self.thought_tokens = None;
+        self.compaction_count = 0;
         self.diffs.clear();
     }
 
@@ -185,10 +188,14 @@ impl SdkTranslator {
     pub(super) fn translate_thought(
         &mut self,
         text: String,
+        estimated_tokens: Option<u32>,
         identity: &TurnIds<'_>,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         self.ensure_running(identity, out)?;
+        if let Some(tokens) = estimated_tokens {
+            self.thought_tokens = Some(self.thought_tokens.map_or(tokens, |prev| prev.max(tokens)));
+        }
         let key = self.thought_key()?;
         self.push_reply_chunk(&key, &text, false, true, identity, out)
     }
@@ -244,7 +251,7 @@ impl SdkTranslator {
             NormalizedPayload::ThoughtSummary {
                 summary: safe,
                 duration_ms: None,
-                estimated_tokens: None,
+                estimated_tokens: self.thought_tokens,
             }
         } else {
             NormalizedPayload::Text {
@@ -296,38 +303,11 @@ impl SdkTranslator {
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         let key = self.thought_key()?;
+        self.thought_tokens = None;
         if let Some((ext_key, payload)) = self.open_items.remove(key.as_str()) {
             self.thought_block = self.thought_block.saturating_add(1);
             out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
         }
-        Ok(())
-    }
-
-    pub(super) fn translate_plan(
-        &mut self,
-        entries: Vec<NormalizedPlanEntry>,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
-    ) -> Result<(), AdapterRuntimeError> {
-        self.ensure_running(identity, out)?;
-        self.close_thought(identity, out)?;
-        let key = turn_scoped_key("plan", self.turn_scope.as_deref())?;
-        if !self.open_items.contains_key(key.as_str())
-            && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-        {
-            return Err(AdapterRuntimeError::BatchCount);
-        }
-        let entries =
-            BoundedVec::new("planEntries", entries).map_err(|_| AdapterRuntimeError::Frame)?;
-        let payload = NormalizedPayload::PlanEntries { entries };
-        self.open_items
-            .insert(key.as_str().to_owned(), (key.clone(), payload.clone()));
-        out.push(AdapterEvent::Item {
-            id: identity.item_id(&key)?,
-            lifecycle: ItemLifecycle::Streaming,
-            tool_state: None,
-            payload,
-        });
         Ok(())
     }
 

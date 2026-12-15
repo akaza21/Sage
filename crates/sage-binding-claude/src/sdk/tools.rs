@@ -18,7 +18,10 @@ pub(super) struct ToolSpec {
     pub(super) command: Option<String>,
     pub(super) web_search_query: Option<String>,
     pub(super) input_detail: Option<String>,
+    pub(super) fetch_url: Option<String>,
     pub(super) mcp_server: Option<String>,
+    pub(super) mcp_tool: Option<String>,
+    pub(super) mcp_display_title: Option<String>,
     pub(super) plan_text: Option<String>,
     pub(super) paths: Vec<String>,
     pub(super) diffs: Vec<ToolDiff>,
@@ -33,7 +36,10 @@ impl ToolSpec {
         let mut command = None;
         let mut web_search_query = None;
         let mut input_detail = None;
+        let mut fetch_url = None;
         let mut mcp_server = None;
+        let mut mcp_tool = None;
+        let mut mcp_display_title = None;
         let mut plan_text = None;
         let mut generic_label = false;
 
@@ -119,7 +125,7 @@ impl ToolSpec {
                 {
                     paths.push(path.to_owned());
                 }
-                (ToolCategory::Search, titled("List", text("path")))
+                (ToolCategory::List, titled("List", text("path")))
             }
             "Grep" => {
                 if let Some(path) = text("path")
@@ -147,11 +153,12 @@ impl ToolSpec {
                 input_detail = text("query")
                     .filter(|q| !q.trim().is_empty())
                     .map(str::to_owned);
-                (ToolCategory::Search, titled("Tool search", text("query")))
+                (ToolCategory::Other, titled("Tool search", text("query")))
             }
             "WebFetch" | "web_fetch" => {
                 let url = text("url").filter(|u| !u.trim().is_empty());
                 input_detail = url.map(str::to_owned);
+                fetch_url = url.map(str::to_owned);
                 (ToolCategory::Fetch, titled("Fetch", url))
             }
             "WebSearch" | "web_search" => {
@@ -164,7 +171,14 @@ impl ToolSpec {
                 command = raw_cmd.map(str::to_owned);
                 (ToolCategory::Execute, titled("Run code", raw_cmd))
             }
-            "text_editor_code_execution" => (ToolCategory::Edit, titled("Edit", text("path"))),
+            "text_editor_code_execution" => {
+                if let Some(path) = text("path")
+                    && paths.is_empty()
+                {
+                    paths.push(path.to_owned());
+                }
+                (ToolCategory::Edit, titled("Edit", text("path")))
+            }
             "Task" | "Agent" => (
                 ToolCategory::Subagent,
                 text("description").unwrap_or("Subagent").to_owned(),
@@ -252,6 +266,10 @@ impl ToolSpec {
             _ if name.starts_with("mcp__") => {
                 let (server, label) = mcp_parts(name);
                 mcp_server = server.map(str::to_owned);
+                mcp_tool = Some(label.clone());
+                mcp_display_title = text("title")
+                    .filter(|t| !t.trim().is_empty())
+                    .map(str::to_owned);
                 input_detail = compact_args_summary(input);
                 generic_label = label == name;
                 (ToolCategory::Mcp, label)
@@ -270,7 +288,10 @@ impl ToolSpec {
             command,
             web_search_query,
             input_detail,
+            fetch_url,
             mcp_server,
+            mcp_tool,
+            mcp_display_title,
             plan_text,
             paths,
             diffs,

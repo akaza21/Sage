@@ -32,10 +32,24 @@ struct RecordedDiff {
     settled: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DiffSummary {
+    pub(super) operation: FileChangeOperation,
+    pub(super) additions: Option<u64>,
+    pub(super) deletions: Option<u64>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct DiffStore {
     diffs: Vec<RecordedDiff>,
     admitted_pairs: usize,
+}
+
+pub(super) struct SettleDiffParams<'a> {
+    pub(super) tool_id: &'a str,
+    pub(super) succeeded: bool,
+    pub(super) is_create: bool,
+    pub(super) original_file: Option<&'a str>,
 }
 
 impl DiffStore {
@@ -69,7 +83,10 @@ impl DiffStore {
         resources: &dyn ResourceMapper,
         make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
         out: &mut Vec<AdapterEvent>,
-    ) -> Result<(), AdapterRuntimeError> {
+    ) -> Result<Option<DiffSummary>, AdapterRuntimeError> {
+        let mut primary_op = None;
+        let mut total_add: Option<u64> = None;
+        let mut total_del: Option<u64> = None;
         for (index, diff) in diffs.iter().enumerate() {
             if self.diffs.len() >= DIFFS_PER_TURN {
                 break;
@@ -90,6 +107,11 @@ impl DiffStore {
                 (None, None) => (String::new(), FileChangeOperation::Created),
             };
             let counts = line_change_counts(&old_text, &diff.new_text);
+            primary_op.get_or_insert(op);
+            if let Some((a, d)) = counts {
+                total_add = Some(total_add.unwrap_or(0).saturating_add(a));
+                total_del = Some(total_del.unwrap_or(0).saturating_add(d));
+            }
             let resource = match &mapped {
                 Ok(r) => SafeResourceLocation::Resource {
                     resource: r.clone(),
@@ -128,29 +150,46 @@ impl DiffStore {
                 settled: false,
             });
         }
-        Ok(())
+        Ok(primary_op.map(|operation| DiffSummary {
+            operation,
+            additions: total_add,
+            deletions: total_del,
+        }))
     }
 
     pub(super) fn settle_tool_diffs(
         &mut self,
-        tool_id: &str,
-        succeeded: bool,
-        original_file: Option<&str>,
+        params: SettleDiffParams<'_>,
         resources: &dyn ResourceMapper,
         make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
         out: &mut Vec<AdapterEvent>,
-    ) -> Result<(), AdapterRuntimeError> {
+    ) -> Result<Option<DiffSummary>, AdapterRuntimeError> {
+        let SettleDiffParams {
+            tool_id,
+            succeeded,
+            is_create,
+            original_file,
+        } = params;
         let matching_count = self
             .diffs
             .iter()
             .filter(|diff| diff.tool_id == tool_id && !diff.settled)
             .count();
+        let mut primary_op = None;
+        let mut total_add: Option<u64> = None;
+        let mut total_del: Option<u64> = None;
         for diff in &mut self.diffs {
             if diff.tool_id != tool_id || diff.settled {
                 continue;
             }
             diff.settled = true;
-            if succeeded
+            if succeeded && is_create && matching_count == 1 && original_file.is_none() {
+                diff.old_text.clear();
+                diff.operation = FileChangeOperation::Created;
+                let counts = line_change_counts(&diff.old_text, &diff.new_text);
+                diff.additions = counts.map(|(a, _)| a);
+                diff.deletions = counts.map(|(_, d)| d);
+            } else if succeeded
                 && matching_count == 1
                 && let Some(orig) = original_file
                 && orig.len() <= DIFF_SIDE_BYTES_MAX
@@ -171,6 +210,13 @@ impl DiffStore {
                 let counts = line_change_counts(&diff.old_text, &diff.new_text);
                 diff.additions = counts.map(|(a, _)| a);
                 diff.deletions = counts.map(|(_, d)| d);
+            }
+            primary_op.get_or_insert(diff.operation);
+            if let Some(a) = diff.additions {
+                total_add = Some(total_add.unwrap_or(0).saturating_add(a));
+            }
+            if let Some(d) = diff.deletions {
+                total_del = Some(total_del.unwrap_or(0).saturating_add(d));
             }
             if succeeded
                 && diff.mapped.is_none()
@@ -233,7 +279,11 @@ impl DiffStore {
                 });
             }
         }
-        Ok(())
+        Ok(primary_op.map(|operation| DiffSummary {
+            operation,
+            additions: total_add,
+            deletions: total_del,
+        }))
     }
 
     pub(super) fn drain_remaining(
@@ -252,7 +302,17 @@ impl DiffStore {
         let mut seen = BTreeMap::new();
         for tool_id in tool_ids {
             if seen.insert(tool_id.clone(), ()).is_none() {
-                self.settle_tool_diffs(&tool_id, succeeded, None, resources, make_id, out)?;
+                self.settle_tool_diffs(
+                    SettleDiffParams {
+                        tool_id: &tool_id,
+                        succeeded,
+                        is_create: false,
+                        original_file: None,
+                    },
+                    resources,
+                    make_id,
+                    out,
+                )?;
             }
         }
         self.clear();

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, FailedPending, Inbound},
-    runtime_translate::{auth_refusal_detail, turn::ToolFinishData},
+    runtime_translate::auth_refusal_detail,
 };
 use super::{
     ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
@@ -88,26 +88,6 @@ impl ClaudeSdkRuntime {
             self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
         }
         Ok(batch.finish())
-    }
-
-    pub(super) fn ingest_delivered(
-        &mut self,
-        resources: &dyn ResourceMapper,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        let rows = self.bridge()?.take_delivered();
-        let ended = self.bridge()?.settled_turn_end();
-        if rows.is_none() && ended.is_none() {
-            return Ok(None);
-        }
-        let mut batch = AdapterBatchBuilder::new();
-        let mut observed = false;
-        for inbound in [rows, ended].into_iter().flatten() {
-            observed |= self.translate(&mut batch, inbound, resources)?;
-        }
-        if !observed {
-            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
-        }
-        Ok(Some(batch.finish()))
     }
 
     pub(super) fn translate(
@@ -320,18 +300,41 @@ impl ClaudeSdkRuntime {
                         self.translator
                             .translate_text(item_id, text, complete, &ids, &mut out)?;
                     }
-                    BridgeEvent::Thought { text } => {
-                        self.translator.translate_thought(text, &ids, &mut out)?;
+                    BridgeEvent::Thought {
+                        text,
+                        estimated_tokens,
+                    } => {
+                        self.translator.translate_thought(
+                            text,
+                            estimated_tokens,
+                            &ids,
+                            &mut out,
+                        )?;
+                    }
+                    BridgeEvent::CompactionNotice => {
+                        self.translator.translate_compaction(&ids, &mut out)?;
                     }
                     BridgeEvent::Plan(entries) => {
                         self.translator.translate_plan(entries, &ids, &mut out)?;
                     }
-                    BridgeEvent::ToolStart { id, name, input } => {
-                        self.translator
-                            .translate_tool_start(id, name, input, &ids, resources, &mut out)?;
-                    }
+                    BridgeEvent::ToolStart {
+                        id,
+                        name,
+                        input,
+                        display_title,
+                    } => self.translator.translate_tool_start(
+                        super::super::runtime_translate::turn::ToolStartInput {
+                            id,
+                            name,
+                            input,
+                            display_title,
+                        },
+                        &ids,
+                        resources,
+                        &mut out,
+                    )?,
                     BridgeEvent::ToolRunning { id } => {
-                        self.translator.tool_running_update(&id, &ids, &mut out)?;
+                        self.translator.tool_running_update(&id, &ids, &mut out)?
                     }
                     BridgeEvent::ToolProgress {
                         id,
@@ -340,29 +343,9 @@ impl ClaudeSdkRuntime {
                     } => self
                         .translator
                         .translate_tool_progress(&id, output, progress, &ids, &mut out)?,
-                    BridgeEvent::ToolFinish {
-                        id,
-                        name: _,
-                        failed,
-                        text,
-                        exit_code,
-                        original_file,
-                        images,
-                    } => {
-                        self.translator.translate_tool_finish(
-                            ToolFinishData {
-                                id,
-                                failed,
-                                text,
-                                exit_code,
-                                original_file,
-                                images,
-                            },
-                            &ids,
-                            resources,
-                            &mut out,
-                        )?;
-                    }
+                    BridgeEvent::ToolFinish(finish) => self
+                        .translator
+                        .translate_tool_finish(*finish, &ids, resources, &mut out)?,
                     BridgeEvent::PermissionAsk(ask) => {
                         self.translator.translate_permission_ask(
                             *ask,

@@ -7,10 +7,8 @@ use super::{
 use crate::sdk::{
     config::{self, SessionSettings},
     tools::ToolSpec,
-    tools_result::{command_exit_code, plan_entries, result_images, result_text},
+    tools_result::plan_entries,
 };
-use sage_acp_protocol::intent::ToolCategory;
-use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
 const UNKNOWN_MODE: &str = "Claude Code started in a permission mode Sage does not offer.";
 
@@ -213,15 +211,18 @@ impl SdkBridge {
                         });
                     }
                     Some("thinking_delta") => {
-                        let Some(text) = delta
-                            .get("thinking")
-                            .and_then(Value::as_str)
-                            .filter(|text| !text.is_empty())
-                        else {
+                        let text = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
+                        let estimated_tokens = delta
+                            .get("estimated_tokens")
+                            .and_then(Value::as_u64)
+                            .and_then(|n| u32::try_from(n).ok())
+                            .filter(|&n| n > 0);
+                        if text.is_empty() && estimated_tokens.is_none() {
                             return;
-                        };
+                        }
                         inbound.events.push(BridgeEvent::Thought {
                             text: text.to_owned(),
+                            estimated_tokens,
                         });
                     }
                     _ => {}
@@ -269,13 +270,14 @@ impl SdkBridge {
                         .and_then(Value::as_str)
                         .filter(|s| !s.trim().is_empty())
                     {
-                        inbound
-                            .events
-                            .push(BridgeEvent::Thought { text: t.to_owned() });
+                        inbound.events.push(BridgeEvent::Thought {
+                            text: t.to_owned(),
+                            estimated_tokens: None,
+                        });
                     }
                 }
                 Some("tool_use" | "server_tool_use" | "mcp_tool_use") => {
-                    self.tool_use(block, inbound)
+                    self.tool_use(block, sdk.get("tool_use_meta"), inbound)
                 }
                 Some(
                     "web_search_tool_result"
@@ -290,7 +292,7 @@ impl SdkBridge {
         }
     }
 
-    fn tool_use(&mut self, block: &Value, inbound: &mut Inbound) {
+    fn tool_use(&mut self, block: &Value, tool_meta: Option<&Value>, inbound: &mut Inbound) {
         let (Some(id), Some(raw_name)) = (
             block.get("id").and_then(Value::as_str),
             block.get("name").and_then(Value::as_str),
@@ -326,71 +328,24 @@ impl SdkBridge {
         if self.tools.len() >= super::MAX_TRACKED_TOOLS {
             return;
         }
-        self.tools.insert(id.to_owned(), name.to_owned());
+        let category = ToolSpec::from_call(name, input).category;
+        let display_title = tool_meta
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|m| m.get("id").and_then(Value::as_str) == Some(id))
+            })
+            .and_then(|m| m.get("display_name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        self.tools
+            .insert(id.to_owned(), (name.to_owned(), category));
         inbound.events.push(BridgeEvent::ToolStart {
             id: id.to_owned(),
             name: name.to_owned(),
             input: input.clone(),
+            display_title,
         });
-    }
-
-    fn tool_results(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        for block in sdk["message"]
-            .get("content")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-                continue;
-            }
-            let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
-                continue;
-            };
-            let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
-            let status = if failed { "failed" } else { "completed" };
-            if self.subagents.contains_key(id) {
-                let text = result_text(block.get("content"));
-                if !self.keeps_open_after_launch(id, sdk.get("tool_use_result"), text.as_deref()) {
-                    let outcome = super::ChildOutcome::settled(Some(status));
-                    self.end_child(id, outcome, text, inbound);
-                }
-                continue;
-            }
-            if self.task_result(id, failed, sdk.get("tool_use_result"), inbound) {
-                continue;
-            }
-            let Some(name) = self.tools.remove(id) else {
-                continue;
-            };
-            if failed && self.interrupted {
-                continue;
-            }
-            let category = ToolSpec::from_call(&name, &Value::Null).category;
-            let raw_text = result_text(block.get("content"));
-            let images = result_images(block.get("content"));
-            let original_file = (!failed && category == ToolCategory::Edit)
-                .then(|| {
-                    sdk.pointer("/tool_use_result/originalFile")
-                        .and_then(Value::as_str)
-                        .filter(|text| text.len() <= DIFF_SIDE_BYTES_MAX)
-                        .map(str::to_owned)
-                })
-                .flatten();
-            let exit_code = raw_text
-                .as_deref()
-                .filter(|_| failed && category == ToolCategory::Execute)
-                .and_then(command_exit_code);
-            let text = raw_text.filter(|_| failed || category != ToolCategory::Edit);
-            inbound.events.push(BridgeEvent::ToolFinish {
-                id: id.to_owned(),
-                name,
-                failed,
-                text,
-                exit_code,
-                original_file,
-                images,
-            });
-        }
     }
 }

@@ -141,7 +141,10 @@ fn a_turn_streams_text_runs_an_approved_tool_and_completes_with_usage() {
         {"type":"tool_use","id":"toolu_1","name":"Write","input":{"file_path":"/w/a.txt","content":"x\n"}}
     ],"usage":cached(2, 4, 100)}}));
     assert_eq!(assistant.events.len(), 1, "streamed text is not repeated");
-    let BridgeEvent::ToolStart { id, name, input } = &assistant.events[0] else {
+    let BridgeEvent::ToolStart {
+        id, name, input, ..
+    } = &assistant.events[0]
+    else {
         panic!("expected ToolStart: {:?}", assistant.events);
     };
     let spec = crate::sdk::tools::ToolSpec::from_call(name, input);
@@ -195,7 +198,7 @@ fn a_turn_streams_text_runs_an_approved_tool_and_completes_with_usage() {
     );
     assert!(matches!(
         &done.events[..],
-        [BridgeEvent::ToolFinish { id, failed: false, .. }] if id == "toolu_1"
+        [BridgeEvent::ToolFinish(finish)] if finish.id == "toolu_1" && !finish.failed
     ));
 
     let result = bridge.recv(
@@ -234,8 +237,8 @@ fn a_rejected_tool_is_denied_and_its_failure_text_is_shown() {
         {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"Permission denied"}]}]}}));
     assert!(matches!(
         &failed.events[..],
-        [BridgeEvent::ToolFinish { id, failed: true, text: Some(msg), .. }]
-            if id == "t1" && msg == "Permission denied"
+        [BridgeEvent::ToolFinish(finish)]
+            if finish.id == "t1" && finish.failed && finish.text.as_deref() == Some("Permission denied")
     ));
 }
 

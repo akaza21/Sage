@@ -1,18 +1,17 @@
 use sage_acp_protocol::{
-    contract::{BoundedVec, SafeText},
-    intent::{
-        ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory,
-        UnavailableResourceReason,
-    },
+    contract::SafeText,
+    intent::{ExternalId, NormalizedPayload, ToolCategory},
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
-use sage_core::limits::COMMAND_RESOURCE_LIMIT;
-use sha2::{Digest, Sha256};
 
 use super::super::{
-    bridge::TurnOutcome,
+    bridge::{BridgeToolFinish, TurnOutcome},
     tools::ToolSpec,
     tools_result::{spec_execution, spec_input_summary},
+};
+use super::progress::{
+    apply_display_title, apply_file_change_detail, apply_web_sources_detail, map_locations,
+    turn_scoped_key,
 };
 use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
@@ -23,25 +22,27 @@ use sage_acp_core::{
     sanitized_read_output,
 };
 
-pub(in crate::sdk) struct ToolFinishData {
+pub(in crate::sdk) struct ToolStartInput {
     pub(in crate::sdk) id: String,
-    pub(in crate::sdk) failed: bool,
-    pub(in crate::sdk) text: Option<String>,
-    pub(in crate::sdk) exit_code: Option<i32>,
-    pub(in crate::sdk) original_file: Option<String>,
-    pub(in crate::sdk) images: Vec<NormalizedPayload>,
+    pub(in crate::sdk) name: String,
+    pub(in crate::sdk) input: serde_json::Value,
+    pub(in crate::sdk) display_title: Option<String>,
 }
 
 impl SdkTranslator {
     pub(in crate::sdk) fn translate_tool_start(
         &mut self,
-        id: String,
-        name: String,
-        input: serde_json::Value,
+        start: ToolStartInput,
         identity: &TurnIds<'_>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
+        let ToolStartInput {
+            id,
+            name,
+            input,
+            display_title,
+        } = start;
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
         self.flush_open_streams_before_tool(identity, out)?;
@@ -77,59 +78,77 @@ impl SdkTranslator {
             .filter(|s| !s.is_empty())
             .and_then(|s| sanitized_content_output(s).ok())
             .and_then(|s| SafeText::new("toolOutput", s).ok());
+        let mut tracked = TrackedTool {
+            state: ToolState::InProgress,
+            category: spec.category,
+            label,
+            generic_label,
+            input_summary,
+            output_summary,
+            locations,
+            execution,
+        };
+        apply_display_title(&mut tracked, display_title.as_deref());
+        let mut diff_events = Vec::new();
+        if !spec.diffs.is_empty()
+            && let Some(summary) = self.diffs.open_tool_diffs(
+                &id,
+                &spec.diffs,
+                resources,
+                &|k| identity.item_id(k),
+                &mut diff_events,
+            )?
+        {
+            apply_file_change_detail(&mut tracked, summary, false);
+        }
         if matches!(
-            self.tools.insert(
-                id.clone(),
-                TrackedTool {
-                    state: ToolState::InProgress,
-                    category: spec.category,
-                    label,
-                    generic_label,
-                    input_summary,
-                    output_summary,
-                    locations,
-                    execution,
-                },
-            ),
+            self.tools.insert(id.clone(), tracked),
             sage_acp_core::ToolInsertOutcome::ActiveCapReached
         ) {
             return Ok(());
         }
         self.push_tool_event(&id, ItemLifecycle::Streaming, identity, out)?;
-        if !spec.diffs.is_empty() {
-            self.diffs.open_tool_diffs(
-                &id,
-                &spec.diffs,
-                resources,
-                &|k| identity.item_id(k),
-                out,
-            )?;
-        }
+        out.extend(diff_events);
         Ok(())
     }
 
     pub(in crate::sdk) fn translate_tool_finish(
         &mut self,
-        finish: ToolFinishData,
+        finish: BridgeToolFinish,
         identity: &TurnIds<'_>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
-        let ToolFinishData {
+        let BridgeToolFinish {
             id,
+            name: _,
             failed,
+            is_create,
             text,
             exit_code,
             original_file,
             images,
+            web_sources,
         } = finish;
         self.ensure_running(identity, out)?;
+        if self.tools.get(&id).is_none_or(|t| t.state.is_terminal()) {
+            return Ok(());
+        }
+        let mut diff_events = Vec::new();
+        let diff_summary = self.diffs.settle_tool_diffs(
+            super::diffs::SettleDiffParams {
+                tool_id: &id,
+                succeeded: !failed,
+                is_create,
+                original_file: original_file.as_deref(),
+            },
+            resources,
+            &|k| identity.item_id(k),
+            &mut diff_events,
+        )?;
         let Some(tool) = self.tools.get_mut(&id) else {
             return Ok(());
         };
-        if tool.state.is_terminal() {
-            return Ok(());
-        }
         tool.state = if failed {
             ToolState::Failed
         } else {
@@ -138,6 +157,12 @@ impl SdkTranslator {
         if let Some(code) = exit_code {
             tool.execution.exit_code = Some(code);
         }
+        if let Some(summary) = diff_summary {
+            apply_file_change_detail(tool, summary, is_create);
+        } else if is_create && tool.category == ToolCategory::Edit {
+            tool.category = ToolCategory::Create;
+        }
+        apply_web_sources_detail(tool, web_sources);
         if let Some(raw) = text {
             let formatted = match tool.category {
                 ToolCategory::Execute => sanitized_command_output(&raw).ok(),
@@ -155,14 +180,7 @@ impl SdkTranslator {
         self.tools.mark_terminal(&id);
         self.tools.set_pinned(&id, false);
         self.push_tool_event(&id, ItemLifecycle::Completed, identity, out)?;
-        self.diffs.settle_tool_diffs(
-            &id,
-            !failed,
-            original_file.as_deref(),
-            resources,
-            &|k| identity.item_id(k),
-            out,
-        )?;
+        out.extend(diff_events);
         for (index, payload) in images.into_iter().enumerate() {
             let key = turn_scoped_key(&format!("{id}:img:{index}"), self.turn_scope.as_deref())?;
             out.push(AdapterEvent::Item {
@@ -358,45 +376,7 @@ pub(in crate::sdk) fn auth_refusal_detail(message: &str) -> Option<RefusalDetail
 fn clean_terminal_message(detail: &str) -> Option<SafeText<8192>> {
     let redacted = redact_reply("turnTerminalReasonMessage", detail.trim(), 8192).ok()?;
     let trimmed = redacted.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    SafeText::new("turnTerminalReasonMessage", trimmed).ok()
-}
-
-pub(super) fn turn_scoped_key(
-    key: &str,
-    scope: Option<&str>,
-) -> Result<ExternalId, AdapterRuntimeError> {
-    let scoped = match scope {
-        Some(scope) => format!("{key}:{scope}"),
-        None => key.to_owned(),
-    };
-    let final_key = if scoped.len() <= 512 {
-        scoped
-    } else {
-        format!("item:{:x}", Sha256::digest(scoped.as_bytes()))
-    };
-    ExternalId::new("externalItemId", final_key).map_err(|_| AdapterRuntimeError::Frame)
-}
-
-pub(super) fn map_locations(
-    paths: &[String],
-    resources: &dyn ResourceMapper,
-) -> Result<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>, AdapterRuntimeError> {
-    let mut locs = Vec::new();
-    for path in paths.iter().take(COMMAND_RESOURCE_LIMIT) {
-        let loc = match resources.map_existing(path) {
-            Ok(resource) => SafeResourceLocation::Resource { resource },
-            Err(UnavailableResourceReason::Missing) => match resources.map_missing_display(path) {
-                Some(resource) => SafeResourceLocation::Resource { resource },
-                None => SafeResourceLocation::unavailable(UnavailableResourceReason::Missing),
-            },
-            Err(reason) => SafeResourceLocation::unavailable(reason),
-        };
-        if !locs.contains(&loc) {
-            locs.push(loc);
-        }
-    }
-    BoundedVec::new("toolLocations", locs).map_err(|_| AdapterRuntimeError::Frame)
+    (!trimmed.is_empty())
+        .then(|| SafeText::new("turnTerminalReasonMessage", trimmed).ok())
+        .flatten()
 }

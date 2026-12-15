@@ -73,11 +73,14 @@ impl SdkBridge {
                 inbound.replies.push(decision(request_id, deny(TOO_MANY)));
                 return Ok(());
             }
-            self.tools.insert(tool_call_id.clone(), name.to_owned());
+            let category = crate::sdk::tools::ToolSpec::from_call(name, &input).category;
+            self.tools
+                .insert(tool_call_id.clone(), (name.to_owned(), category));
             inbound.events.push(BridgeEvent::ToolStart {
                 id: tool_call_id.clone(),
                 name: name.to_owned(),
                 input: input.clone(),
+                display_title: None,
             });
         }
         let mut options = if name == "ExitPlanMode" {

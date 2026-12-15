@@ -273,9 +273,12 @@ impl SdkTranslator {
         let mut events = Vec::new();
         self.push_tool_event(tool_id, ItemLifecycle::Completed, identity, &mut events)?;
         self.diffs.settle_tool_diffs(
-            tool_id,
-            false,
-            None,
+            super::diffs::SettleDiffParams {
+                tool_id,
+                succeeded: false,
+                is_create: false,
+                original_file: None,
+            },
             resources,
             &|k| identity.item_id(k),
             &mut events,

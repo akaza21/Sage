@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::{Value, json};
 
 use super::config::SessionSettings;
-use sage_acp_protocol::intent::user_input::UserInputRequest;
+use sage_acp_protocol::intent::{ToolCategory, user_input::UserInputRequest};
 
 mod commands;
 pub(super) use commands::available_commands as catalog_commands;
@@ -125,7 +125,7 @@ pub(super) struct SdkBridge {
     delivered_updates: Vec<BridgeEvent>,
     allowed_tools: BTreeMap<String, Option<String>>,
     next_permission: u64,
-    tools: BTreeMap<String, String>,
+    tools: BTreeMap<String, (String, ToolCategory)>,
     subagents: BTreeMap<String, subagents::Subagent>,
     child_tools: BTreeMap<String, (String, String)>,
     streaming_artifact_tools: BTreeMap<u64, String>,
@@ -310,16 +310,11 @@ impl SdkBridge {
                 }
             }
             Some(AfterAnswer::Finish(tool)) => {
-                if let Some(name) = self.tools.remove(&tool) {
-                    self.delivered_updates.push(BridgeEvent::ToolFinish {
-                        id: tool,
-                        name,
-                        failed: false,
-                        text: None,
-                        exit_code: None,
-                        original_file: None,
-                        images: Vec::new(),
-                    });
+                if let Some((name, _)) = self.tools.remove(&tool) {
+                    self.delivered_updates
+                        .push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish::empty(
+                            tool, name, false,
+                        ))));
                 }
             }
             None => {}

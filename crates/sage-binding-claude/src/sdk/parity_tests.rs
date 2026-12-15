@@ -271,7 +271,7 @@ fn newer_claude_tools_project_structured_categories_and_titles() {
             (ToolCategory::SwitchMode, "Exit worktree (keep)".into()),
             (ToolCategory::Extension, "Run skill review".into()),
             (
-                ToolCategory::Search,
+                ToolCategory::Other,
                 "Tool search select:ExitPlanMode".into()
             ),
         ],
@@ -359,7 +359,7 @@ fn latest_claude_code_tools_classify_and_preserve_mcp_and_input_fields() {
         })
         .collect();
     assert_eq!(rows.len(), 8, "{rows:?}");
-    assert_eq!(rows[0].0, ToolCategory::Search);
+    assert_eq!(rows[0].0, ToolCategory::List);
     assert!(rows[0].1.starts_with("List "));
     assert_eq!(rows[1].0, ToolCategory::Read);
     assert_eq!(rows[2].0, ToolCategory::Read);

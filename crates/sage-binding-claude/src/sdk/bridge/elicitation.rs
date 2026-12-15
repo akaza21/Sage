@@ -47,7 +47,13 @@ impl SdkBridge {
             None => format!("{server} asks for input"),
         };
         let row = format!("elicitation-{request_id}");
-        self.tools.insert(row.clone(), ROW_TOOL.to_owned());
+        self.tools.insert(
+            row.clone(),
+            (
+                ROW_TOOL.to_owned(),
+                sage_acp_protocol::intent::ToolCategory::Other,
+            ),
+        );
         self.next_permission += 1;
         let wire_id = format!("perm-{}", self.next_permission);
         self.permissions.insert(

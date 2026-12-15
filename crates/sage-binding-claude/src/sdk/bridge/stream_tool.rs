@@ -1,7 +1,9 @@
 use serde_json::Value;
 
-use super::{BridgeEvent, Inbound, SdkBridge};
-use crate::sdk::tools_result::{result_images, result_text};
+use super::{BridgeEvent, BridgeToolFinish, Inbound, SdkBridge};
+use crate::sdk::tools_result::{extract_web_sources, finish_exit_code, result_images, result_text};
+use sage_acp_protocol::intent::ToolCategory;
+use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
 impl SdkBridge {
     pub(super) fn stream_tool_block_start(&mut self, event: &Value, inbound: &mut Inbound) {
@@ -55,6 +57,7 @@ impl SdkBridge {
                 id: id.to_owned(),
                 name,
                 input: block.get("input").cloned().unwrap_or(Value::Null),
+                display_title: None,
             });
         }
     }
@@ -103,7 +106,7 @@ impl SdkBridge {
         let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
             return;
         };
-        let Some(name) = self.tools.remove(id) else {
+        let Some((name, category)) = self.tools.remove(id) else {
             return;
         };
         let content = block.get("content");
@@ -119,17 +122,101 @@ impl SdkBridge {
                 .map(str::to_owned)
         });
         let images = result_images(content);
-        inbound.events.push(BridgeEvent::ToolFinish {
-            id: id.to_owned(),
-            name,
-            failed,
-            text,
-            exit_code: content
-                .and_then(|c| c.get("return_code"))
-                .and_then(Value::as_i64)
-                .and_then(|code| i32::try_from(code).ok()),
-            original_file: None,
-            images,
-        });
+        let exit_code = content
+            .and_then(|c| c.get("return_code"))
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok())
+            .or_else(|| (!failed && category == ToolCategory::Execute).then_some(0));
+        let web_sources = if category == ToolCategory::WebSearch {
+            extract_web_sources(content, None, text.as_deref())
+        } else {
+            Vec::new()
+        };
+        inbound
+            .events
+            .push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
+                id: id.to_owned(),
+                name,
+                failed,
+                is_create: false,
+                text,
+                exit_code,
+                original_file: None,
+                images,
+                web_sources,
+            })));
+    }
+
+    pub(super) fn tool_results(&mut self, sdk: &Value, inbound: &mut Inbound) {
+        for block in sdk["message"]
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                continue;
+            }
+            let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+            let status = if failed { "failed" } else { "completed" };
+            if self.subagents.contains_key(id) {
+                let text = result_text(block.get("content"));
+                if !self.keeps_open_after_launch(id, sdk.get("tool_use_result"), text.as_deref()) {
+                    let outcome = super::ChildOutcome::settled(Some(status));
+                    self.end_child(id, outcome, text, inbound);
+                }
+                continue;
+            }
+            if self.task_result(id, failed, sdk.get("tool_use_result"), inbound) {
+                continue;
+            }
+            let Some((name, category)) = self.tools.remove(id) else {
+                continue;
+            };
+            if failed && self.interrupted {
+                continue;
+            }
+            let raw_text = result_text(block.get("content"));
+            let images = result_images(block.get("content"));
+            let is_edit = matches!(category, ToolCategory::Edit | ToolCategory::Create);
+            let is_create = !failed
+                && is_edit
+                && sdk.pointer("/tool_use_result/type").and_then(Value::as_str) == Some("create");
+            let original_file = (!failed && is_edit)
+                .then(|| {
+                    sdk.pointer("/tool_use_result/originalFile")
+                        .and_then(Value::as_str)
+                        .filter(|text| text.len() <= DIFF_SIDE_BYTES_MAX)
+                        .map(str::to_owned)
+                })
+                .flatten();
+            let exit_code = finish_exit_code(category, failed, raw_text.as_deref());
+            let web_sources = if category == ToolCategory::WebSearch {
+                extract_web_sources(
+                    block.get("content"),
+                    sdk.get("tool_use_result"),
+                    raw_text.as_deref(),
+                )
+            } else {
+                Vec::new()
+            };
+            let text = raw_text.filter(|_| failed || !is_edit);
+            inbound
+                .events
+                .push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
+                    id: id.to_owned(),
+                    name,
+                    failed,
+                    is_create,
+                    text,
+                    exit_code,
+                    original_file,
+                    images,
+                    web_sources,
+                })));
+        }
     }
 }
