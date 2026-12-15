@@ -62,6 +62,7 @@ pub(super) fn render_diff_content(
         crate::mermaid::highlight::HScrollHeight::Fill,
         Some(palette.card),
         0.0,
+        crate::mermaid::highlight::ScrollbarMode::Hover,
         div()
             .min_w(px(min_content_w))
             .w_full()

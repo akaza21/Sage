@@ -8,11 +8,9 @@ use super::normalize::LightboxRasterSpec;
 use super::svg_safe::{rasterize_svg_for_display, rasterize_svg_for_lightbox};
 use super::{render_mermaid_svg, render_svg_diagram};
 
-/// Display sizing parameters for inline diagram rasterization.
+/// Display sizing parameters for inline diagram rasterization (`V4`: independent of column width).
 #[derive(Debug, Clone, Copy)]
 pub struct DiagramRasterSpec {
-    pub max_display_w: f32,
-    pub max_display_h: f32,
     pub scale_factor: f32,
 }
 

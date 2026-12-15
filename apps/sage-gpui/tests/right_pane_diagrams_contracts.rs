@@ -308,10 +308,12 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
     ];
 
     let renderer = cx.read(|cx| cx.svg_renderer());
-    let spec = DiagramRasterSpec {
-        max_display_w: 680.0,
-        max_display_h: 380.0,
-        scale_factor: 1.0,
+    let spec = DiagramRasterSpec { scale_factor: 1.0 };
+    let svg_attr = |tag: &str, name: &str| -> Option<String> {
+        let pat = format!("{name}=\"");
+        let start = tag.find(&pat)? + pat.len();
+        let end = tag[start..].find('"')? + start;
+        Some(tag[start..end].to_owned())
     };
     for &(kind, src) in samples {
         for dark in [true, false] {
@@ -323,26 +325,19 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             if kind == "sequence" || kind == "flowchart" {
                 let xml = std::str::from_utf8(&exported).expect("diagram utf-8");
                 let theme_hex = diagram_theme_hex(dark);
-                assert!(
-                    xml.contains(&format!(
-                        ".node text,.actor text,text.actor{{fill:{};font-weight:500;}}",
-                        theme_hex.text
-                    )),
-                    "D1(b): node/actor text must use foreground token {} in dark={dark}",
-                    theme_hex.text
-                );
-                assert!(
-                    xml.contains(&format!(
-                        ".edgeLabel text,.messageText{{fill:{};font-weight:500;}}",
-                        theme_hex.edge
-                    )),
-                    "D1(b): edge/message label text must use foreground-muted token {} in dark={dark}",
-                    theme_hex.edge
-                );
+                // V3 / Rule 8: dead selectors that matched nothing must be gone from <style>.
+                for dead in [".actor-box", ".messageLine0", "text.actor", ".node rect"] {
+                    assert!(
+                        !xml.contains(dead),
+                        "V3 Rule 8: dead CSS selector {dead} must be deleted"
+                    );
+                }
                 assert!(
                     xml.contains("stroke:none;stroke-width:0;"),
                     "D1(b): edge/message label backgrounds must have no box border"
                 );
+                // V3: assert on the ACTUAL emitted <rect> and <text> elements fed to the rasterizer.
+                let mut styled_boxes = 0usize;
                 for rect in xml.split("<rect ").skip(1) {
                     let tag = rect.split("/>").next().unwrap_or("");
                     if tag.contains("data-label-kind=") {
@@ -350,8 +345,66 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                             tag.contains("stroke=\"none\"") && !tag.contains("stroke-width="),
                             "D1(b): label background rect must have no visible stroke, got: {tag}"
                         );
+                        continue;
+                    }
+                    assert_ne!(
+                        svg_attr(tag, "rx").as_deref(),
+                        Some("3"),
+                        "V3: emitted {kind} rect must not remain rx=3: {tag}"
+                    );
+                    if svg_attr(tag, "fill").as_deref() == Some(theme_hex.node_fill.as_str())
+                        && svg_attr(tag, "stroke").as_deref()
+                            == Some(theme_hex.node_border.as_str())
+                    {
+                        assert_eq!(
+                            svg_attr(tag, "rx").as_deref(),
+                            Some("8"),
+                            "V3: {kind} node/actor rect must emit rx=8 (dark={dark}): {tag}"
+                        );
+                        assert_eq!(
+                            svg_attr(tag, "ry").as_deref(),
+                            Some("8"),
+                            "V3: {kind} node/actor rect must emit ry=8 (dark={dark}): {tag}"
+                        );
+                        styled_boxes += 1;
                     }
                 }
+                assert!(
+                    styled_boxes >= 2,
+                    "V3: expected >= 2 themed node/actor rects with rx=8 in {kind} (dark={dark}), got {styled_boxes}"
+                );
+                let mut fg_weighted_texts = 0usize;
+                for text in xml.split("<text ").skip(1) {
+                    let tag = text.split('>').next().unwrap_or("");
+                    let weight = svg_attr(tag, "font-weight")
+                        .unwrap_or_default()
+                        .parse::<u32>()
+                        .unwrap_or_else(|_| {
+                            if svg_attr(tag, "font-weight").as_deref() == Some("bold") {
+                                700
+                            } else {
+                                0
+                            }
+                        });
+                    assert!(
+                        weight >= 500,
+                        "V3: every emitted <text> in {kind} must have font-weight >= 500, got: {tag}"
+                    );
+                    if let Some(fs) = svg_attr(tag, "font-size") {
+                        let px_val = fs.trim_end_matches("px").parse::<f32>().unwrap_or(0.0);
+                        assert!(
+                            px_val >= 13.0,
+                            "V4: emitted <text font-size> in {kind} must be >= 13px, got {fs}"
+                        );
+                    }
+                    if svg_attr(tag, "fill").as_deref() == Some(theme_hex.text.as_str()) {
+                        fg_weighted_texts += 1;
+                    }
+                }
+                assert!(
+                    fg_weighted_texts >= 2,
+                    "V3: expected >= 2 foreground-colored <text> elements in {kind} (dark={dark}), got {fg_weighted_texts}"
+                );
             }
             if kind == "c4" {
                 let xml = std::str::from_utf8(&exported).expect("c4 utf-8");
@@ -390,11 +443,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         ("tall_flow", tall_flow),
         ("short_lr", short_lr),
     ] {
-        let inline_spec = DiagramRasterSpec {
-            max_display_w: 680.0,
-            max_display_h: 380.0,
-            scale_factor: 1.5,
-        };
+        let inline_spec = DiagramRasterSpec { scale_factor: 1.5 };
         let r = rasterize_diagram_for_inline(src, false, true, inline_spec, &renderer)
             .unwrap_or_else(|e| panic!("D1 {name} inline raster: {e}"));
         let (disp_w, disp_h) = sage_gpui::mermaid::compute_inline_display_size(r.width, r.height);
@@ -408,9 +457,15 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         );
         let exported_svg = prepare_export_svg(src, false, true).expect("svg for font check");
         let svg_txt = std::str::from_utf8(&exported_svg).expect("utf-8");
+        let parsed_sizes: Vec<f32> = svg_txt
+            .split("<text ")
+            .skip(1)
+            .filter_map(|t| svg_attr(t.split('>').next().unwrap_or(""), "font-size"))
+            .filter_map(|s| s.trim_end_matches("px").parse::<f32>().ok())
+            .collect();
         assert!(
-            svg_txt.contains("font-size:14") || svg_txt.contains("font-size=\"14"),
-            "D1(a) {name}: natural diagram font must be >= 13px (14px)"
+            !parsed_sizes.is_empty() && parsed_sizes.iter().all(|&sz| sz >= 13.0),
+            "V4 {name}: every emitted <text> font-size must be >= 13px (got {parsed_sizes:?})"
         );
         let want_px_w = (disp_w * inline_spec.scale_factor).max(64.0).round() as i32;
         assert!(
@@ -418,24 +473,26 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             "D1(c) {name}: inline raster width {} must equal displayed_w * scale ({want_px_w})",
             r.render_image.size(0).width.0
         );
-        let ph_h = sage_gpui::mermaid::inline_placeholder_height(
-            r.height,
-            inline_spec.max_display_h,
-            true,
-        );
+        let ph_h = sage_gpui::mermaid::inline_placeholder_height(r.height, 380.0, true);
         assert!(
             (ph_h - (disp_h + 26.0)).abs() < 0.5,
             "D1 {name}: placeholder height mismatch"
         );
         if name == "wide_seq" {
             assert!(
-                disp_w > inline_spec.max_display_w,
+                disp_w > 680.0,
                 "D1(a): 8-participant sequence ({disp_w}px) must stay wider than 680px column (no shrink)"
+            );
+        }
+        if name == "tall_flow" {
+            assert!(
+                disp_h > 640.0 && ph_h > 666.0,
+                "V4: tall flowchart ({disp_h}px) placeholder ({ph_h}px) must not clamp to 640px"
             );
         }
         if name == "short_lr" {
             assert!(
-                disp_w <= inline_spec.max_display_w && ph_h < 120.0,
+                disp_w <= 680.0 && ph_h < 120.0,
                 "D1/W3: short LR diagram ({disp_w}x{ph_h}px) stays narrow/centered without 120px floor"
             );
         }
@@ -475,12 +532,12 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
     assert!(png.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
 
     // V6: Diagram cache key changes when accent or dark preset changes, and pie has 12 distinct colors.
-    let key_default = make_diagram_cache_key(samples[0].1, true, false, 680.0, 1.0);
+    let key_default = make_diagram_cache_key(samples[0].1, true, false, 1.0);
     let mut appearance = UiAppearance::default();
     appearance.dark_theme.accent = "#34D399".to_owned();
     appearance.dark_theme.preset = "original".to_owned();
     sync_appearance_tokens(&appearance);
-    let key_themed = make_diagram_cache_key(samples[0].1, true, false, 680.0, 1.0);
+    let key_themed = make_diagram_cache_key(samples[0].1, true, false, 1.0);
     assert_ne!(
         key_default, key_themed,
         "V6: changing dark preset/accent must invalidate cached diagrams"

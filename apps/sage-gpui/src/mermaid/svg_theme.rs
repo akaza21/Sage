@@ -136,13 +136,40 @@ fn upgrade_label_rect(elem: &str) -> String {
     )
 }
 
-fn round_box_rect(elem: &str) -> String {
-    let is_box = elem.contains("actor") || !elem.contains("data-label-kind=");
-    if !is_box {
-        return elem.to_owned();
+fn style_node_rect_radius(elem: &str) -> String {
+    let mut out = elem.replacen("rx=\"3\"", "rx=\"8\"", 1);
+    out = out.replacen("ry=\"3\"", "ry=\"8\"", 1);
+    out
+}
+
+fn ensure_text_font_weight(slice: &str) -> (String, bool) {
+    if !slice.contains("<text ") {
+        return (slice.to_owned(), false);
     }
-    let cleaned = strip_svg_attr(&strip_svg_attr(elem, "rx"), "ry");
-    cleaned.replacen("/>", " rx=\"8\" ry=\"8\"/>", 1)
+    let mut out = String::with_capacity(slice.len() + 64);
+    let mut rest = slice;
+    let mut changed = false;
+    while let Some(pos) = rest.find("<text ") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        let Some(gt) = after.find('>') else {
+            out.push_str(after);
+            return (out, changed);
+        };
+        let tag = &after[..=gt];
+        if tag.contains("font-weight=") {
+            out.push_str(tag);
+        } else {
+            let insert_at = if tag.ends_with("/>") { gt - 1 } else { gt };
+            out.push_str(&tag[..insert_at]);
+            out.push_str(" font-weight=\"500\"");
+            out.push_str(&tag[insert_at..]);
+            changed = true;
+        }
+        rest = &after[gt + 1..];
+    }
+    out.push_str(rest);
+    (out, changed)
 }
 
 /// Moves root-level edge-label background pills (`<rect ... data-label-kind=...>`) and
@@ -173,7 +200,9 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
                 && head[i..].starts_with("<g class=\"edgeLabel\"")
                 && let Some(close_rel) = find_matching_group_close(&head[i..])
             {
-                hoisted.push_str(&head[i..i + close_rel]);
+                let (styled_grp, grp_changed) = ensure_text_font_weight(&head[i..i + close_rel]);
+                hoisted.push_str(&styled_grp);
+                modified |= grp_changed;
                 i += close_rel;
                 continue;
             }
@@ -214,10 +243,28 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
                 i += end_rel + 2;
                 continue;
             }
-            if elem.contains("class=\"actor") || elem.contains("basic label-container") {
-                kept.push_str(&round_box_rect(elem));
+            if elem.contains("rx=\"3\"") {
+                kept.push_str(&style_node_rect_radius(elem));
                 modified = true;
                 i += end_rel + 2;
+                continue;
+            }
+        }
+        if head[i..].starts_with("<text ")
+            && let Some(gt_rel) = head[i..].find('>')
+        {
+            let tag = &head[i..=i + gt_rel];
+            if !tag.contains("font-weight=") {
+                let insert_at = if tag.ends_with("/>") {
+                    gt_rel - 1
+                } else {
+                    gt_rel
+                };
+                kept.push_str(&tag[..insert_at]);
+                kept.push_str(" font-weight=\"500\"");
+                kept.push_str(&tag[insert_at..]);
+                modified = true;
+                i += gt_rel + 1;
                 continue;
             }
         }
@@ -320,17 +367,8 @@ fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
-        "<style>.node rect,.node polygon,.node circle,.node ellipse,rect.actor,.actor-box{{fill:{};stroke:{};stroke-width:1px;}}.node text,.actor text,text.actor{{fill:{};font-weight:500;}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link,.messageLine0,.messageLine1,.actor-line{{stroke:{};stroke-width:1px;}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text,.messageText{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
-        t.node_fill,
-        t.node_border,
-        t.text,
-        t.cluster,
-        t.node_border,
-        t.edge,
-        t.edge,
-        t.edge,
-        t.edge,
-        t.edge_label_bg,
+        "<style>marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
+        t.edge, t.edge, t.edge, t.edge_label_bg,
     );
     let Some(gt) = svg.find('>') else {
         return svg.to_owned();

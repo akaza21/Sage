@@ -465,11 +465,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     };
 
     let svg = cx.update(|cx| cx.svg_renderer());
-    let spec = DiagramRasterSpec {
-        max_display_w: 680.0,
-        max_display_h: 380.0,
-        scale_factor: 1.5,
-    };
+    let spec = DiagramRasterSpec { scale_factor: 1.5 };
     let sources: Vec<String> = (0..6)
         .map(|i| {
             format!(
@@ -508,7 +504,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     // 2. Scrolling through 6 large diagrams renders all 6 while staying strictly under MAX_CACHE_BYTES.
     let mut full_cache = DiagramCache::with_budget(MAX_CACHE_BYTES);
     for (idx, (src, diag)) in sources.iter().zip(rendered.iter()).enumerate() {
-        let key = make_diagram_cache_key(src, true, false, spec.max_display_w, spec.scale_factor);
+        let key = make_diagram_cache_key(src, true, false, spec.scale_factor);
         let (_, st, spawn, _) = full_cache.lookup_or_pend(key);
         assert!(spawn && matches!(st, DiagramEntryState::Pending));
         let _ = full_cache.finish(key, Ok(diag.clone()));
@@ -520,19 +516,19 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         assert!(full_cache.total_bytes() <= MAX_CACHE_BYTES);
         let _ = full_cache.advance_frame();
     }
-    // W3: resizing to a new width bucket keeps serving the previous-width raster across
-    // repeated renders while Pending (never flashing "Rendering diagram...") and spawns once.
-    let resized_key = make_diagram_cache_key(&sources[0], true, false, 520.0, spec.scale_factor);
-    let (_, st_r1, spawn_r1, _) = full_cache.lookup_or_pend(resized_key);
-    let (_, st_r2, spawn_r2, _) = full_cache.lookup_or_pend(resized_key);
+    // V4: scale changes keep serving the previous-scale raster across repeated renders while
+    // Pending (never flashing "Rendering diagram...") and spawn once; cache key is width-free.
+    let scaled_key = make_diagram_cache_key(&sources[0], true, false, 2.0);
+    let (_, st_r1, spawn_r1, _) = full_cache.lookup_or_pend(scaled_key);
+    let (_, st_r2, spawn_r2, _) = full_cache.lookup_or_pend(scaled_key);
     assert!(
         spawn_r1 && !spawn_r2,
-        "W3: resized width must spawn once while Pending"
+        "V4: scale change must spawn once while Pending"
     );
     assert!(
         matches!(st_r1, DiagramEntryState::Ready(Ok(_)))
             && matches!(st_r2, DiagramEntryState::Ready(Ok(_))),
-        "W3: repeated renders while Pending must keep showing scaled previous raster, never Pending"
+        "V4: repeated renders while Pending must keep showing previous-scale raster, never Pending"
     );
 
     // 3. Tight budget refusal is NEVER cached as Ready(Err); diagram renders once off-screen memory frees.
@@ -540,7 +536,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     let mut tight = DiagramCache::with_budget(tight_budget);
     let keys: Vec<_> = sources[..3]
         .iter()
-        .map(|s| make_diagram_cache_key(s, true, false, spec.max_display_w, spec.scale_factor))
+        .map(|s| make_diagram_cache_key(s, true, false, spec.scale_factor))
         .collect();
     // Frame 1: diagrams 0 and 1 occupy budget; diagram 2 exceeds budget in the same frame.
     for i in 0..2 {
@@ -736,6 +732,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                             sage_gpui::mermaid::highlight::HScrollHeight::Fixed(140.0),
                             None,
                             0.0,
+                            sage_gpui::mermaid::highlight::ScrollbarMode::Hover,
                             div()
                                 .debug_selector(|| "l2-wide".to_owned())
                                 .w(px(1200.0))

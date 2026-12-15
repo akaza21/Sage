@@ -318,6 +318,7 @@ fn render_code_segment(
         crate::mermaid::highlight::HScrollHeight::Auto,
         None,
         0.0,
+        crate::mermaid::highlight::ScrollbarMode::Hover,
         code_box.into_any_element(),
     );
 

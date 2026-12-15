@@ -17,8 +17,8 @@ const MAX_FRAME_CACHE_CAP: usize = 64;
 pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Cache key combining diagram content, theme, raw-SVG mode, active preset/accent fingerprint,
-/// quantized display width, and DPI scale (`V6`).
-pub type DiagramCacheKey = (u64, usize, bool, bool, u32, u16, u8);
+/// and DPI scale (`V4`/`V6`: independent of column width so resizing never re-rasters).
+pub type DiagramCacheKey = (u64, usize, bool, bool, u32, u8);
 type Dropped = Vec<Arc<RenderImage>>;
 
 #[derive(Clone)]
@@ -76,13 +76,10 @@ pub fn make_diagram_cache_key(
     src: &str,
     dark: bool,
     raw: bool,
-    max_display_w: f32,
     scale_factor: f32,
 ) -> DiagramCacheKey {
     let mut h = DefaultHasher::new();
     src.hash(&mut h);
-    let width_bucket =
-        ((max_display_w.clamp(160.0, 960.0) / 16.0).round() as u16 * 16).clamp(160, 960);
     let scale_q10 = (scale_factor.clamp(1.0, 2.5) * 10.0).round() as u8;
     let theme_fp = if raw {
         0
@@ -95,7 +92,6 @@ pub fn make_diagram_cache_key(
         !raw && dark,
         raw,
         theme_fp,
-        width_bucket,
         scale_q10,
     )
 }
@@ -254,6 +250,9 @@ impl DiagramCache {
             };
             return (sched, shown, false, Vec::new());
         }
+        // Look up any ready raster for the same content BEFORE evicting prior entries so near-budget
+        // scale transitions never evict their own placeholder and flash "Rendering diagram..." (`V4`).
+        let fallback_same_diagram = self.fallback_same_content(key);
         let dropped = self.evict_prior(gen_id, CACHE_CAP.saturating_sub(1), self.max_bytes);
         if let Some(&(deferred_gen, last_size)) = self.deferred.get(&key) {
             let evictable_bytes: usize = self
@@ -272,7 +271,6 @@ impl DiagramCache {
             }
             self.deferred.remove(&key);
         }
-        let fallback_same_diagram = self.fallback_same_content(key);
         if self.entries.len() < MAX_FRAME_CACHE_CAP {
             self.entries
                 .push_back(CachedEntry(key, gen_id, DiagramEntryState::Pending));
@@ -313,11 +311,10 @@ pub(super) fn retry_cached_diagram(
     src: &str,
     dark: bool,
     raw: bool,
-    max_display_w: f32,
     scale_factor: f32,
     cx: &mut App,
 ) {
-    let key = make_diagram_cache_key(src, dark, raw, max_display_w, scale_factor);
+    let key = make_diagram_cache_key(src, dark, raw, scale_factor);
     let dropped = {
         let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
         st.retry_key(key)
@@ -333,7 +330,7 @@ pub(super) fn cached_diagram(
     wb: &Entity<WorkbenchState>,
     cx: &mut App,
 ) -> DiagramEntryState {
-    let key = make_diagram_cache_key(src, dark, raw, spec.max_display_w, spec.scale_factor);
+    let key = make_diagram_cache_key(src, dark, raw, spec.scale_factor);
     let (sched, result, spawn, dropped) = {
         let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
         st.lookup_or_pend(key)

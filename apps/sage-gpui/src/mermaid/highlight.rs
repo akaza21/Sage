@@ -12,7 +12,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_component::scroll::Scrollbar;
+pub use gpui_component::scroll::ScrollbarMode;
 use gpui_component::{Rope, h_flex};
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -136,6 +137,7 @@ struct AxisLockedHScroll {
     height: HScrollHeight,
     bg: Option<Hsla>,
     py_px: f32,
+    scrollbar_mode: ScrollbarMode,
     content: AnyElement,
 }
 
@@ -193,18 +195,20 @@ impl RenderOnce for AxisLockedHScroll {
                     })
                     .child(self.content),
             )
-            .child(Scrollbar::horizontal(&sh).mode(ScrollbarMode::Always))
+            .child(Scrollbar::horizontal(&sh).mode(self.scrollbar_mode))
     }
 }
 
 /// Shared horizontally-scrollable container that keeps vertical mouse-wheel scrolling on the
 /// enclosing transcript/page and pans sideways only on horizontal trackpad gestures or
-/// `Shift + Wheel` (`L2`). Reused across code blocks, CSV tables, and diff views.
+/// `Shift + Wheel` (`L2`). Reused across diagrams (`Always`), code blocks, CSV tables, and
+/// diff views (`Hover`) (`V6`).
 pub fn axis_locked_hscroll_box(
     id: impl Into<SharedString>,
     height: HScrollHeight,
     bg: Option<Hsla>,
     py_px: f32,
+    scrollbar_mode: ScrollbarMode,
     content: AnyElement,
 ) -> AnyElement {
     ViewElement::new(AxisLockedHScroll {
@@ -212,6 +216,7 @@ pub fn axis_locked_hscroll_box(
         height,
         bg,
         py_px,
+        scrollbar_mode,
         content,
     })
     .into_any_element()
@@ -285,6 +290,7 @@ pub fn render_highlighted_code_list(
         height,
         Some(p.card),
         6.0,
+        ScrollbarMode::Hover,
         div()
             .min_w(px(min_w))
             .w_full()

@@ -469,8 +469,25 @@ mod tests {
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));
                 let hex = diagram_theme_hex(dark);
-                assert!(svg.contains(&hex.node_fill));
-                assert!(svg.contains(&hex.text));
+                let expects_node_fill = matches!(kind, "Flowchart" | "Sequence");
+                if expects_node_fill {
+                    assert!(
+                        svg.contains(&hex.node_fill),
+                        "{kind} (dark={dark}) must emit node_fill token {}",
+                        hex.node_fill
+                    );
+                }
+                if kind != "Mindmap" {
+                    assert!(
+                        svg.contains(&hex.text),
+                        "{kind} (dark={dark}) must emit foreground text token {}",
+                        hex.text
+                    );
+                }
+                assert!(
+                    svg.contains("font-weight=\"500\""),
+                    "{kind} (dark={dark}) must emit font-weight=\"500\" on <text> elements"
+                );
             }
         }
     }

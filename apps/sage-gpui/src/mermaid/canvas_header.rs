@@ -14,7 +14,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::card::{DiagramEntryState, DiagramRasterSpec, retry_cached_diagram};
 use super::highlight::{HighlightedLine, highlight_code_lines, render_highlighted_code_list};
-pub(super) use super::normalize::HOVER_GUTTER_H;
+use super::normalize::HOVER_GUTTER_H;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
@@ -97,10 +97,6 @@ pub struct DiagramCanvasState {
     pub bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,
     pub was_visible: Rc<Cell<bool>>,
-    pub settled_width_px: Rc<Cell<Option<f32>>>,
-    pub pending_width_px: Rc<Cell<Option<f32>>>,
-    pub width_debounce_gen: Rc<Cell<u64>>,
-    pub(super) width_debounce_task: Option<gpui::Task<()>>,
     pub last_height_px: f32,
     pub(super) cached_source: Option<(u64, bool, Arc<Vec<HighlightedLine>>, usize)>,
 }
@@ -113,40 +109,9 @@ impl Default for DiagramCanvasState {
             bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
             was_visible: Rc::new(Cell::new(false)),
-            settled_width_px: Rc::new(Cell::new(None)),
-            pending_width_px: Rc::new(Cell::new(None)),
-            width_debounce_gen: Rc::new(Cell::new(0)),
-            width_debounce_task: None,
             last_height_px: 220.0,
             cached_source: None,
         }
-    }
-}
-
-impl DiagramCanvasState {
-    pub(super) fn schedule_width_debounce(
-        &mut self,
-        target_w: f32,
-        next_gen: u64,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let gen_ref = self.width_debounce_gen.clone();
-        let sw_ref = self.settled_width_px.clone();
-        let pw_ref = self.pending_width_px.clone();
-        self.width_debounce_task = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(100))
-                .await;
-            if gen_ref.get() != next_gen {
-                return;
-            }
-            sw_ref.set(Some(target_w));
-            pw_ref.set(None);
-            let _ = weak.update(cx, |s, cx| {
-                s.width_debounce_task = None;
-                cx.notify();
-            });
-        }));
     }
 }
 
@@ -348,7 +313,7 @@ pub(super) fn render_diagram_fallback(
             .secondary()
             .label("Show diagram")
             .on_click(move |_, _, cx| {
-                retry_cached_diagram(&src, dark, raw, spec.max_display_w, spec.scale_factor, cx);
+                retry_cached_diagram(&src, dark, raw, spec.scale_factor, cx);
                 cs_retry.update(cx, |_, cx| cx.notify());
                 wb_retry.update(cx, |_, cx| cx.notify());
             })

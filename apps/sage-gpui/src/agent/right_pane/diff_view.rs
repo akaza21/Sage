@@ -110,6 +110,7 @@ pub(super) fn render_diff_panel(
                 crate::mermaid::highlight::HScrollHeight::Fill,
                 None,
                 0.0,
+                crate::mermaid::highlight::ScrollbarMode::Hover,
                 content,
             )
         }

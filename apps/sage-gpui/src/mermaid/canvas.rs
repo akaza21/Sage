@@ -9,12 +9,12 @@ use gpui_component::v_flex;
 
 pub use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
 use super::canvas_header::{
-    HOVER_GUTTER_H, HoverControlsCtx, render_diagram_fallback, render_diagram_source_body,
-    render_hover_controls,
+    HoverControlsCtx, render_diagram_fallback, render_diagram_source_body, render_hover_controls,
 };
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
-use super::normalize::{compute_inline_display_size, inline_placeholder_height};
+use super::highlight::ScrollbarMode;
+use super::normalize::{HOVER_GUTTER_H, compute_inline_display_size, inline_placeholder_height};
 use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
 use super::zoom_stage::{ZoomStageState, render_diagram_zoom_stage};
 use crate::state::WorkbenchState;
@@ -56,37 +56,25 @@ impl RenderOnce for DiagramCanvasView {
             window.use_keyed_state(SharedString::from(format!("dc-stage-{id}")), cx, |_, _| {
                 ZoomStageState::default()
             });
-        let (mode, menu_open, measured_bounds, settled_w, last_height_px) = {
+        let (mode, menu_open, measured_bounds, last_height_px) = {
             let st = canvas_state.read(cx);
-            (
-                st.mode,
-                st.menu_open,
-                st.bounds.get(),
-                st.settled_width_px.get(),
-                st.last_height_px,
-            )
+            (st.mode, st.menu_open, st.bounds.get(), st.last_height_px)
         };
         let viewport = window.viewport_size();
         let in_viewport = measured_bounds.is_some_and(|b| is_diagram_bounds_visible(b, viewport));
-        let card_w = settled_w
-            .or_else(|| measured_bounds.map(|b| f32::from(b.size.width)))
+        let col_w = measured_bounds
+            .map(|b| f32::from(b.size.width))
             .filter(|w| w.is_finite() && *w >= 160.0)
-            .unwrap_or(DEFAULT_CARD_WIDTH_PX)
-            .min(960.0);
+            .unwrap_or(DEFAULT_CARD_WIDTH_PX);
+        let max_h = self.opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
         let spec = DiagramRasterSpec {
-            max_display_w: card_w,
-            max_display_h: self.opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H),
             scale_factor: window.scale_factor(),
         };
 
         let rendered = if mode == DiagramMode::Diagram && in_viewport {
             let res = cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx);
             if let DiagramEntryState::Ready(Ok(ref entry)) = res {
-                let target_h = inline_placeholder_height(
-                    entry.height,
-                    spec.max_display_h,
-                    self.opts.frameless,
-                );
+                let target_h = inline_placeholder_height(entry.height, max_h, self.opts.frameless);
                 if (target_h - last_height_px).abs() > 1.0 {
                     canvas_state.update(cx, |s, _| s.last_height_px = target_h);
                 }
@@ -117,6 +105,7 @@ impl RenderOnce for DiagramCanvasView {
                     opts: &self.opts,
                     rendered: rendered.clone(),
                     spec,
+                    col_w,
                     last_height_px,
                     cs: &canvas_state,
                     stage_state: &stage_state,
@@ -186,19 +175,12 @@ fn visibility_bounds_tracker(
     let st = canvas_state.read(cx);
     let bounds_slot = st.bounds.clone();
     let was_visible = st.was_visible.clone();
-    let settled_w = st.settled_width_px.clone();
-    let pending_w = st.pending_width_px.clone();
-    let debounce_gen = st.width_debounce_gen.clone();
     let weak = canvas_state.downgrade();
     gpui::canvas(
         move |bounds, window, cx| {
             let prev = bounds_slot.replace(Some(bounds));
             let now_vis = is_diagram_bounds_visible(bounds, viewport);
             let prev_vis = was_visible.replace(now_vis);
-            let now_w = f32::from(bounds.size.width);
-            if settled_w.get().is_none() && now_w.is_finite() && now_w >= 160.0 {
-                settled_w.set(Some(now_w));
-            }
             if (prev.is_none() && now_vis) || (!prev_vis && now_vis) {
                 let notify_target = weak.clone();
                 window.defer(cx, move |_, cx| {
@@ -206,31 +188,6 @@ fn visibility_bounds_tracker(
                         ent.update(cx, |_, cx| cx.notify());
                     }
                 });
-            } else if now_vis && now_w.is_finite() && now_w >= 160.0 {
-                let differs_settled = settled_w.get().is_some_and(|sw| (sw - now_w).abs() >= 16.0);
-                if !differs_settled {
-                    if pending_w.take().is_some() {
-                        debounce_gen.set(debounce_gen.get().wrapping_add(1));
-                        let cancel_target = weak.clone();
-                        window.defer(cx, move |_, cx| {
-                            if let Some(ent) = cancel_target.upgrade() {
-                                ent.update(cx, |s, _| s.width_debounce_task = None);
-                            }
-                        });
-                    }
-                } else if pending_w.get().is_none_or(|pw| (pw - now_w).abs() >= 16.0) {
-                    // Debounce on target-width changes only, storing one cancellable task per
-                    // diagram so streaming frames never starve or spawn per-frame tasks (`W3`).
-                    pending_w.set(Some(now_w));
-                    let next_gen = debounce_gen.get().wrapping_add(1);
-                    debounce_gen.set(next_gen);
-                    let notify_target = weak.clone();
-                    window.defer(cx, move |_, cx| {
-                        if let Some(ent) = notify_target.upgrade() {
-                            ent.update(cx, |s, cx| s.schedule_width_debounce(now_w, next_gen, cx));
-                        }
-                    });
-                }
             }
         },
         |_, _, _, _| {},
@@ -244,6 +201,7 @@ struct DiagramBodyCtx<'a> {
     opts: &'a DiagramCanvasOptions,
     rendered: DiagramEntryState,
     spec: DiagramRasterSpec,
+    col_w: f32,
     last_height_px: f32,
     cs: &'a Entity<DiagramCanvasState>,
     stage_state: &'a Entity<ZoomStageState>,
@@ -252,10 +210,11 @@ struct DiagramBodyCtx<'a> {
 }
 
 fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
-    let (opts, rendered, spec, last_height_px, cs, stage_state, wb, p) = (
+    let (opts, rendered, spec, col_w, last_height_px, cs, stage_state, wb, p) = (
         ctx.opts,
         ctx.rendered,
         ctx.spec,
+        ctx.col_w,
         ctx.last_height_px,
         ctx.cs,
         ctx.stage_state,
@@ -267,7 +226,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
         DiagramEntryState::Pending => div()
             .w_full()
             .h(px(
-                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_DISPLAY_H)
+                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_SVG_DIMENSION)
             ))
             .flex()
             .justify_center()
@@ -288,7 +247,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
                 .flex_shrink_0()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element();
-            if disp_w > spec.max_display_w + 1.0 {
+            if disp_w > col_w + 1.0 {
                 div()
                     .debug_selector({
                         let s = format!("{id}-diag-wide-hscroll");
@@ -300,6 +259,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
                         super::highlight::HScrollHeight::Auto,
                         None,
                         0.0,
+                        ScrollbarMode::Always,
                         pic,
                     ))
                     .into_any_element()
