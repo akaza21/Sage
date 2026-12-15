@@ -41,6 +41,7 @@ impl BrowserPane {
             input.set_value(normalized.clone(), window, cx)
         });
         self.current_url = Some(normalized.clone());
+        self.sync_tab_meta(cx);
         self.navigate_live_or_fallback(normalized, cx);
     }
     pub(super) fn sync_color_scheme(&mut self, cx: &mut Context<Self>) {
@@ -252,6 +253,13 @@ impl BrowserPane {
 
     pub(super) fn dispatch_click(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
         self.submit_nav_cmd(WorkerCommand::Click(x, y), cx);
+    }
+
+    pub(super) fn dispatch_open_link_at(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
+        self.submit_nav_cmd(WorkerCommand::OpenLinkAt(x, y), cx);
     }
 
     pub(super) fn dispatch_scroll(

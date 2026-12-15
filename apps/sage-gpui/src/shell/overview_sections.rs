@@ -197,7 +197,6 @@ pub(super) fn render_subagents_section(
                                             role_label: role.clone(),
                                             harness_id: None,
                                             brand,
-                                            model: None,
                                         },
                                         cx,
                                     );

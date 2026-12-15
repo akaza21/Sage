@@ -15,6 +15,7 @@ pub const MAX_CONTEXT_CHIPS: usize = 8;
 pub const MAX_DONE_CHATS: usize = 200;
 pub const MAX_CHAT_SELECTIONS: usize = 64;
 pub const MAX_SUBAGENT_DEPTH: usize = 16;
+pub const MAX_BROWSER_TABS: usize = 6;
 
 /// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,13 +126,22 @@ pub enum PendingArtifactFocus {
     DiagramSource(String),
 }
 
+/// Durable metadata for one right-pane browser tab (`B1`), retained while the tab sleeps/unmounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserTabMeta {
+    pub id: u64,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub sleeping: bool,
+}
+
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RightPaneLens {
     #[default]
     Changes,
     Files,
-    Preview,
+    Browser(u64),
     Artifacts,
     Terminal,
     NewTab,
@@ -262,12 +272,12 @@ pub struct SubagentTranscriptView {
     pub role_label: String,
     pub harness_id: Option<String>,
     pub brand: Option<sage_domain::harness::HarnessBrand>,
-    pub model: Option<String>,
     pub saved_parent_scroll_y: Option<f32>,
     pub saved_parent_following: bool,
     pub loading: bool,
     pub error: Option<String>,
     pub snapshot: Option<sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot>,
+    pub snapshot_rev: u64,
 }
 
 /// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).
@@ -276,7 +286,6 @@ pub struct EditorOriginChat {
     pub project_id: String,
     pub chat_id: String,
     pub chat_title: String,
-    pub split_secondary: bool,
     pub scroll_y: Option<f32>,
     pub following: bool,
 }

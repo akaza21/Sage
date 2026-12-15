@@ -4,10 +4,10 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, list, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
+use crate::agent::widgets::open_in_editor_button;
 use crate::editor::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
 use crate::theme::SagePalette;
 
@@ -25,8 +25,8 @@ pub(super) fn render_diff_panel(
         return notice_row("Select a file to view its diff.", p);
     };
     let mono = cx.theme().mono_font_family.clone();
-    let peek_st = pane.state.clone();
-    let peek_res = ch.resource.clone();
+    let editor_st = pane.state.clone();
+    let editor_res = ch.resource.clone();
     let refreshing = pane.is_diff_loading() && pane.diff_cache.is_some();
     let first_hunk = pane
         .diff_cache
@@ -65,18 +65,11 @@ pub(super) fn render_diff_panel(
                     .child(h),
             )
         })
-        .child(
-            Button::new("rp-open-file-editor")
-                .icon(IconName::Eye)
-                .ghost()
-                .xsmall()
-                .tooltip("Open in Editor")
-                .on_click(move |_, _, cx| {
-                    peek_st.update(cx, |s, cx| {
-                        s.open_file_in_editor(peek_res.clone(), cx);
-                    });
-                }),
-        );
+        .child(open_in_editor_button(
+            "rp-open-file-editor",
+            Some(editor_res),
+            editor_st,
+        ));
 
     let body = match pane.diff_cache.as_ref().map(|(_, r)| r) {
         Some(Ok(d)) if d.binary => notice_row("Binary file — inline diff unavailable.", p),

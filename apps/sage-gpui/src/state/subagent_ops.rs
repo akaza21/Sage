@@ -19,15 +19,9 @@ pub struct SubagentTranscriptRequest {
     pub role_label: String,
     pub harness_id: Option<String>,
     pub brand: Option<HarnessBrand>,
-    pub model: Option<String>,
 }
 
 impl WorkbenchState {
-    /// Active (deepest) subagent transcript frame, if any (`F2`).
-    pub fn active_subagent(&self) -> Option<&SubagentTranscriptView> {
-        self.subagent_stack.last()
-    }
-
     /// Returns the subagent breadcrumb stack belonging to `chat_id` (empty if none or another chat).
     pub fn subagent_stack_for_chat(&self, chat_id: &str) -> &[SubagentTranscriptView] {
         if self
@@ -55,7 +49,6 @@ impl WorkbenchState {
             role_label,
             harness_id,
             brand,
-            model,
         } = req;
         let lookup: Option<(String, String, RuntimeEpoch, Option<String>)> =
             self.chat_pages.get(&parent_chat_id).and_then(|loaded| {
@@ -145,7 +138,6 @@ impl WorkbenchState {
             role_label,
             harness_id: resolved_harness_id,
             brand: resolved_brand,
-            model,
             saved_parent_scroll_y: saved_scroll.map(|s| s.scroll_y),
             saved_parent_following: saved_scroll.is_none_or(|s| s.following),
             loading: lookup.is_some(),
@@ -153,6 +145,7 @@ impl WorkbenchState {
                 .is_none()
                 .then(|| "No active or stored subagent transcript for this session.".to_owned()),
             snapshot: None,
+            snapshot_rev: 0,
         };
         if same_parent_stack {
             self.subagent_stack.push(frame);
@@ -196,6 +189,7 @@ impl WorkbenchState {
                         | ChildTranscriptRead::FromEarlierSession(s),
                     ) => {
                         view.snapshot = Some(s);
+                        view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
                         view.error = None;
                     }
                     Ok(ChildTranscriptRead::TooLarge) => {
@@ -257,9 +251,5 @@ impl WorkbenchState {
             self.subagent_stack.truncate(keep_len);
         }
         cx.notify();
-    }
-
-    pub fn close_subagent_transcript(&mut self, cx: &mut Context<Self>) {
-        self.truncate_subagent_stack(0, cx);
     }
 }

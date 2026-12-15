@@ -253,4 +253,81 @@ impl WorkbenchState {
         }
         cx.notify();
     }
+
+    /// Opens a fresh independent browser tab in the Agent right pane (`B1`).
+    /// Enforces `MAX_BROWSER_TABS` (6) by refusing the 7th tab with a visible toast so no open
+    /// tab's URL or session state is silently discarded.
+    pub fn open_new_browser_tab(
+        &mut self,
+        url: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        if self.browser_tabs.len() >= super::MAX_BROWSER_TABS {
+            self.push_toast(
+                format!(
+                    "Maximum {} browser tabs open. Close a tab to open another.",
+                    super::MAX_BROWSER_TABS
+                ),
+                false,
+            );
+            cx.notify();
+            return None;
+        }
+        let id = self.next_browser_tab_id.max(1);
+        self.next_browser_tab_id = id.saturating_add(1);
+        self.browser_tabs.push(super::BrowserTabMeta {
+            id,
+            url: url.clone(),
+            title: None,
+            sleeping: false,
+        });
+        if let Some(u) = url {
+            if self.pending_browser_navs.len() >= super::MAX_BROWSER_TABS {
+                self.pending_browser_navs.remove(0);
+            }
+            self.pending_browser_navs.push((id, u));
+        }
+        self.open_right_pane_lens(super::RightPaneLens::Browser(id), cx);
+        Some(id)
+    }
+
+    pub fn browser_tab_meta(&self, id: u64) -> Option<&super::BrowserTabMeta> {
+        self.browser_tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn update_browser_tab_meta(
+        &mut self,
+        id: u64,
+        url: Option<String>,
+        title: Option<String>,
+        sleeping: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(meta) = self.browser_tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let mut changed = false;
+        if let Some(u) = url
+            && meta.url.as_deref() != Some(u.as_str())
+        {
+            meta.url = Some(u);
+            changed = true;
+        }
+        if let Some(t) = title
+            && !t.trim().is_empty()
+            && meta.title.as_deref() != Some(t.as_str())
+        {
+            meta.title = Some(t);
+            changed = true;
+        }
+        if let Some(sl) = sleeping
+            && meta.sleeping != sl
+        {
+            meta.sleeping = sl;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
 }

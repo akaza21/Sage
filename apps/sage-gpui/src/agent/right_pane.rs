@@ -11,6 +11,7 @@ mod artifact_render;
 mod artifact_store;
 mod artifact_toolbar;
 mod artifacts;
+mod browser_tabs;
 mod changes;
 mod diff_actions;
 mod diff_view;
@@ -23,6 +24,8 @@ mod new_tab;
 mod new_tab_lists;
 mod popovers;
 mod tab_strip;
+
+use std::collections::HashMap;
 
 use gpui::{
     Context, Entity, IntoElement, ListAlignment, ListState, ParentElement, Render, Styled,
@@ -51,8 +54,10 @@ pub(super) type CacheKey = (String, String, String, u64, u8);
 pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
-    pub(super) browser: Option<Entity<BrowserPane>>,
-    pub(super) browser_idle_task: Option<Task<()>>,
+    pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
+    pub(super) browser_sleep_tasks: HashMap<u64, Task<()>>,
+    pub(super) detected_dev_ports: Vec<u16>,
+    pub(super) dev_probe_task: Option<Task<()>>,
     scope: ChangeScope,
     open_popover: Option<RightPopover>,
     pub(super) split_diff_override: Option<bool>,
@@ -66,6 +71,8 @@ pub(super) struct AgentRightPane {
     pub(super) diff_loading: bool,
     pub(super) diff_task: Option<Task<()>>,
     file_tree: file_tree::RightPaneFileTree,
+    pub(super) file_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
+    pub(super) root_bounds: crate::popover::BoundsCell,
     pub(super) git_task: Option<Task<()>>,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
     pub(super) pinned_apps_project: Option<Option<String>>,
@@ -185,8 +192,10 @@ impl AgentRightPane {
         Self {
             state,
             terminal_dock,
-            browser: None,
-            browser_idle_task: None,
+            browsers: HashMap::new(),
+            browser_sleep_tasks: HashMap::new(),
+            detected_dev_ports: Vec::new(),
+            dev_probe_task: None,
             scope: ChangeScope::ThisChat,
             open_popover: None,
             split_diff_override: None,
@@ -200,6 +209,8 @@ impl AgentRightPane {
             diff_loading: false,
             diff_task: None,
             file_tree,
+            file_context_menu: None,
+            root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             git_task: None,
             pinned_apps_cache: Vec::new(),
             pinned_apps_project: None,
@@ -246,9 +257,7 @@ impl AgentRightPane {
 
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(url) = self.state.update(cx, |s, _| s.pending_preview_url.take()) {
-            self.open_preview_url(url, window, cx);
-        }
+        self.sync_browser_tabs_lifecycle(window, cx);
         if let Some((rid, rel)) = self
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())
@@ -260,8 +269,8 @@ impl Render for AgentRightPane {
             let s = self.state.read(cx);
             (s.right_pane_lens, s.right_pane_expanded, s.palette())
         };
-        if lens == RightPaneLens::Preview {
-            let _ = self.ensure_browser(window, cx);
+        if let RightPaneLens::Browser(id) = lens {
+            let _ = self.ensure_browser_tab(id, window, cx);
         }
         let changes = if lens == RightPaneLens::Changes {
             changes::apply_pending_diff_focus(self, cx);
@@ -280,6 +289,7 @@ impl Render for AgentRightPane {
         if lens == RightPaneLens::NewTab {
             self.sync_pinned_apps_async(cx);
             self.sync_db_artifacts_async(cx);
+            self.probe_dev_servers_async(cx);
         }
         if lens == RightPaneLens::Artifacts {
             self.sync_artifacts_lens(window, cx);
@@ -300,7 +310,7 @@ impl Render for AgentRightPane {
             RightPaneLens::NewTab => {
                 new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
             }
-            RightPaneLens::Preview => self.browser.clone().map_or_else(
+            RightPaneLens::Browser(id) => self.browsers.get(&id).cloned().map_or_else(
                 || div().into_any_element(),
                 |b| {
                     div()
@@ -320,12 +330,13 @@ impl Render for AgentRightPane {
                 .into_any_element(),
         };
 
+        let file_ctx_menu = file_tree_view::render_files_tree_context_menu(self, window, cx);
         let body_wrap = v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .when(
-                !matches!(lens, RightPaneLens::Preview | RightPaneLens::Terminal),
+                !matches!(lens, RightPaneLens::Browser(_) | RightPaneLens::Terminal),
                 |d| d.pr(px(2.0)).pb(px(6.0)),
             )
             .child(body);
@@ -333,9 +344,11 @@ impl Render for AgentRightPane {
             .size_full()
             .relative()
             .text_color(palette.text_primary)
+            .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .child(tab_strip)
             .child(body_wrap)
             .when_some(popover, |d, pop| d.child(pop))
             .when_some(floating_ask, |d, pill| d.child(pill))
+            .when_some(file_ctx_menu, |d, menu| d.child(menu))
     }
 }

@@ -94,7 +94,6 @@ pub(super) fn render_tool_item(
                         .or(dur.as_deref()),
                     harness_id: props.harness_id,
                     brand: props.harness_brand,
-                    model: None,
                 },
                 state,
                 palette,

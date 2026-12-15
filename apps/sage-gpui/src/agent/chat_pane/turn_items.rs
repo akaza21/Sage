@@ -185,7 +185,6 @@ pub(super) fn render_working_item(
             receiver_labels,
             agent_key,
             agent_keys,
-            model,
             ..
         } => {
             let role = receiver_labels
@@ -207,7 +206,10 @@ pub(super) fn render_working_item(
             render_subagent_row(
                 &SubagentRowProps {
                     id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
-                    parent_chat_id: ctx.chat_id,
+                    // U2: nested Collaboration rows inside read-only subagent transcripts carry
+                    // synthetic child IDs not indexed in parent session storage, so keep them
+                    // non-clickable instead of opening a broken "unavailable" crumb.
+                    parent_chat_id: (!ctx.read_only).then_some(ctx.chat_id).flatten(),
                     item_id: item.id.as_str(),
                     child_thread_id: child_id,
                     role_label: role,
@@ -215,7 +217,6 @@ pub(super) fn render_working_item(
                     status_tag,
                     harness_id: ctx.harness_id,
                     brand: ctx.harness_brand,
-                    model: model.as_ref().map(|m| m.as_str()),
                 },
                 &pane_ref.state,
                 palette,

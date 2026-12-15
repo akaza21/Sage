@@ -8,8 +8,9 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use super::cdp_ws::CdpWs;
-use super::chromium_launch::{LaunchedTarget, detect_chromium_binary, spawn_headless_target};
+use super::chromium_launch::detect_chromium_binary;
 use super::fetch::validate_and_normalize_url;
+use super::shared_host::{BrowserTargetHandle, acquire_browser_target};
 use super::viewport_hygiene::{
     ArtifactSandboxConfig, emulated_color_scheme_params, sandbox_fetch_command,
     sandbox_init_commands,
@@ -62,7 +63,7 @@ pub(super) struct InspectedElement {
 }
 
 pub(super) struct ChromiumSession {
-    _target: LaunchedTarget,
+    _target: BrowserTargetHandle,
     pub(super) ws: CdpWs,
     pub(super) next_id: u64,
     pub(super) viewport_width: u32,
@@ -76,6 +77,7 @@ pub(super) struct ChromiumSession {
     pub(super) last_can_go_back: bool,
     pub(super) last_can_go_forward: bool,
     pub(super) sandbox: Option<ArtifactSandboxConfig>,
+    pub(super) pending_new_tab_urls: Vec<String>,
 }
 
 impl ChromiumSession {
@@ -90,13 +92,13 @@ impl ChromiumSession {
         let binary = detect_chromium_binary().ok_or_else(|| {
             "No Chromium, Chrome, or Edge binary found on this machine.".to_owned()
         })?;
-        let target = spawn_headless_target(
+        let target = acquire_browser_target(
             &binary,
             width,
             height,
             sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str()),
         )?;
-        let ws = CdpWs::connect(&target.page_ws)?;
+        let ws = CdpWs::connect(target.page_ws())?;
         let mut session = Self {
             _target: target,
             ws,
@@ -112,6 +114,7 @@ impl ChromiumSession {
             last_can_go_back: false,
             last_can_go_forward: false,
             sandbox,
+            pending_new_tab_urls: Vec::new(),
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -379,6 +382,20 @@ impl ChromiumSession {
         self.recv_cdp_response(id, method)
     }
 
+    pub(super) fn handle_window_open_event(&mut self, msg: &Value) {
+        if self.sandbox.is_some() || msg["method"].as_str() != Some("Page.windowOpen") {
+            return;
+        }
+        if self.pending_new_tab_urls.len() >= 4 {
+            return;
+        }
+        if let Some(raw) = msg.pointer("/params/url").and_then(Value::as_str)
+            && let Ok(parsed) = validate_and_normalize_url(raw)
+        {
+            self.pending_new_tab_urls.push(parsed.to_string());
+        }
+    }
+
     fn recv_cdp_response(&mut self, id: u64, method: &str) -> Result<Value, CdpError> {
         for _ in 0..MAX_CDP_EVENTS_PER_CALL {
             let raw = self.ws.recv_text().map_err(CdpError::Transport)?;
@@ -387,6 +404,7 @@ impl ChromiumSession {
             if self.handle_sandbox_cdp_event(&msg)? {
                 continue;
             }
+            self.handle_window_open_event(&msg);
             if msg["method"].as_str() == Some("Page.screencastFrame")
                 && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
             {

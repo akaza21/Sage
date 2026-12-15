@@ -49,6 +49,7 @@ pub(super) struct ChatPaneRenderSnapshot<'a> {
     pub palette: SagePalette,
     pub owns_overview: bool,
     pub active_sub: Option<SubagentTranscriptView>,
+    pub sub_stack_len: usize,
     pub return_pill: Option<ReferencedThreadReturn>,
     pub harness_brand: Option<HarnessBrand>,
     pub active_pid: Option<String>,
@@ -61,6 +62,7 @@ pub(super) struct SnapshotCaptureArgs<'a> {
     pub slot_tag: &'a str,
     pub chat_id: Option<&'a str>,
     pub is_split: bool,
+    pub collapse_project_label: bool,
     pub owns_overview: bool,
     pub overflow_open: bool,
     pub on_toggle_overflow: super::header_breadcrumb::OverflowToggleHandler,
@@ -115,6 +117,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 state.overlay == Some(ActiveOverlay::Overview) && args.owns_overview,
             )
         };
+        let sub_stack_len = sub_stack.len();
         let active_sub = sub_stack.last().cloned();
         let mut hdr_palette = palette;
         hdr_palette.card = gpui::transparent_black();
@@ -124,7 +127,9 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 slot: args.slot,
                 chat_id,
                 subagent_stack: &sub_stack,
-                overflow_open: args.overflow_open,
+                overflow_open: args.overflow_open
+                    && sub_stack_len > super::header_breadcrumb::MAX_INLINE_SUBAGENT_CRUMBS,
+                collapse_project_label: args.collapse_project_label,
                 on_toggle_overflow: args.on_toggle_overflow,
                 is_split: args.is_split,
             },
@@ -142,6 +147,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             palette,
             owns_overview,
             active_sub,
+            sub_stack_len,
             return_pill,
             harness_brand,
             active_pid,
@@ -149,6 +155,34 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             draft,
         }
     }
+}
+
+pub(super) fn make_overflow_toggle(
+    pane: Entity<ChatPane>,
+) -> super::header_breadcrumb::OverflowToggleHandler {
+    std::rc::Rc::new(move |open: bool, cx: &mut App| {
+        pane.update(cx, |this, cx| {
+            if this.crumb_overflow_open != open {
+                this.crumb_overflow_open = open;
+                cx.notify();
+            }
+        });
+    })
+}
+
+pub(super) fn compute_chat_pane_width(state: &WorkbenchState, viewport_w: f32) -> (bool, f32) {
+    let (sidebar_w, plan) = state.resolve_agent_layout_with_overrides(viewport_w, None, None);
+    let right_w = match plan.right_mode {
+        crate::state::AgentRightPaneMode::Inline { width } => width,
+        _ => 0.0,
+    };
+    let center_w = (viewport_w - sidebar_w - right_w).max(0.0);
+    let pane_w = if plan.show_split {
+        center_w * 0.5
+    } else {
+        center_w
+    };
+    (plan.show_split, pane_w)
 }
 
 pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Context<ChatPane>) {

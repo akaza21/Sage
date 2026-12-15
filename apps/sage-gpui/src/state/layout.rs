@@ -316,6 +316,10 @@ impl WorkbenchState {
 
     pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
         self.right_pane_tabs.retain(|t| *t != lens);
+        if let super::RightPaneLens::Browser(id) = lens {
+            self.browser_tabs.retain(|t| t.id != id);
+            self.pending_browser_navs.retain(|(tid, _)| *tid != id);
+        }
         if self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
             self.set_right_pane(false, false, cx);
@@ -329,9 +333,8 @@ impl WorkbenchState {
         }
     }
 
-    pub fn open_preview_url(&mut self, url: String, cx: &mut Context<Self>) {
-        self.pending_preview_url = Some(url);
-        self.open_right_pane_lens(super::RightPaneLens::Preview, cx);
+    pub fn open_preview_url(&mut self, url: String, cx: &mut Context<Self>) -> Option<u64> {
+        self.open_new_browser_tab(Some(url), cx)
     }
 
     pub fn open_artifact_in_right_pane(

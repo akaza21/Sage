@@ -22,10 +22,10 @@ pub(super) struct SubagentRowProps<'a> {
     pub status_tag: Option<&'a str>,
     pub harness_id: Option<&'a str>,
     pub brand: Option<HarnessBrand>,
-    pub model: Option<&'a str>,
 }
 
 /// Renders an inline clickable subagent delegation row inside the parent transcript.
+/// Inside a read-only subagent view (`parent_chat_id == None`), renders non-clickable (`U2`).
 pub(super) fn render_subagent_row(
     props: &SubagentRowProps<'_>,
     state: &Entity<WorkbenchState>,
@@ -41,10 +41,11 @@ pub(super) fn render_subagent_row(
     let role = props.role_label.to_owned();
     let hid = props.harness_id.map(str::to_owned);
     let brand = props.brand;
-    let model = props.model.map(str::to_owned);
+    let dbg_id = props.id.clone();
 
     h_flex()
         .id(SharedString::from(props.id.clone()))
+        .debug_selector(move || dbg_id.clone())
         .h(px(28.0))
         .px(px(6.0))
         .gap(px(7.0))
@@ -64,7 +65,6 @@ pub(super) fn render_subagent_row(
                                     role_label: role.clone(),
                                     harness_id: hid.clone(),
                                     brand,
-                                    model: model.clone(),
                                 },
                                 cx,
                             );

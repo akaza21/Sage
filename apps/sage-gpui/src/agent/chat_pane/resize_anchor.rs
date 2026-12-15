@@ -64,6 +64,10 @@ impl ResizeScrollTracker {
         self.restore_pending
     }
 
+    pub(super) fn measured_width_px(&self) -> Option<f32> {
+        (self.last_width_px > 1.0).then_some(self.last_width_px)
+    }
+
     pub(super) fn set_child_count(&mut self, count: usize) {
         self.scroll_child_count = count;
     }

@@ -50,6 +50,15 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) {
+        self.open_file_tab_for_project_checked(project_id, resource, cx);
+    }
+
+    fn open_file_tab_for_project_checked(
+        &mut self,
+        project_id: String,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let id = format!(
             "file:{project_id}:{}:{}",
             resource.root_id, resource.relative_path
@@ -57,7 +66,7 @@ impl WorkbenchState {
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
-                return;
+                return false;
             }
             let title = resource
                 .relative_path
@@ -83,6 +92,7 @@ impl WorkbenchState {
         } else {
             self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
         }
+        true
     }
 
     pub fn open_diff_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -174,50 +184,46 @@ impl WorkbenchState {
         }
     }
 
-    fn resolve_chat_title_for_origin(&self, chat_id: &str) -> String {
-        let raw = self
-            .chat_pages
-            .get(chat_id)
-            .map(|l| l.page.title.as_str().to_owned())
-            .filter(|t| !t.trim().is_empty())
-            .or_else(|| {
-                self.all_chat_containers()
-                    .flat_map(|p| p.rail_chats.iter())
-                    .find(|c| c.id == chat_id)
-                    .map(|c| c.title.clone())
+    pub(crate) fn resolve_chat_title(&self, chat_id: Option<&str>) -> String {
+        let raw = chat_id
+            .and_then(|cid| {
+                self.chat_pages
+                    .get(cid)
+                    .map(|l| l.page.title.as_str().to_owned())
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| {
+                        self.all_chat_containers()
+                            .flat_map(|p| p.rail_chats.iter())
+                            .find(|c| c.id == cid)
+                            .map(|c| c.title.clone())
+                    })
             })
             .unwrap_or_default();
         crate::shell::display_chat_title(&raw)
     }
 
-    /// Captures the originating Agent chat, split pane slot, and scroll anchor when transitioning
-    /// from Agent mode into Editor mode (`F1` unified Agent→Editor handoff).
-    fn capture_editor_origin_from_chat(&mut self, cx: &gpui::App) {
+    /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.
+    fn prepare_editor_origin_from_chat(&self, cx: &gpui::App) -> Option<EditorOriginChat> {
         if self.window_mode != WorkbenchWindowMode::Agent {
-            return;
+            return None;
         }
         let (Some(project), Some(chat_id)) =
             (self.active_project.as_ref(), self.active_chat_id.as_ref())
         else {
-            return;
+            return None;
         };
         let saved = ChatScrollMemory::last_for_chat(chat_id, cx);
-        let split_secondary = self
-            .split_chats
-            .as_ref()
-            .is_some_and(|sp| sp.secondary_chat_id == *chat_id);
-        self.editor_origin = Some(EditorOriginChat {
+        Some(EditorOriginChat {
             project_id: project.id.clone(),
             chat_id: chat_id.clone(),
-            chat_title: self.resolve_chat_title_for_origin(chat_id),
-            split_secondary,
+            chat_title: self.resolve_chat_title(Some(chat_id)),
             scroll_y: saved.map(|s| s.scroll_y),
             following: saved.is_none_or(|s| s.following),
-        });
+        })
     }
 
     /// Unified file-open path (`F1`): opens `resource` as an Editor `File` tab (recording the
-    /// originating Agent chat, split pane, and scroll anchor when invoked from Agent mode).
+    /// originating Agent chat and scroll anchor when invoked from Agent mode).
     pub fn open_file_in_editor(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         self.open_file_in_editor_at_line(resource, None, cx);
     }
@@ -229,9 +235,20 @@ impl WorkbenchState {
         line: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        self.capture_editor_origin_from_chat(cx);
-        self.editor_pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
-        self.open_file_tab(resource, cx);
+        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
+            self.push_toast("Open a project before opening a file.", true);
+            cx.notify();
+            return;
+        };
+        let pending_origin = self.prepare_editor_origin_from_chat(cx);
+        let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
+        if self.open_file_tab_for_project_checked(project_id, resource, cx) {
+            self.editor_pending_line = pending_line;
+            if let Some(origin) = pending_origin {
+                self.editor_origin = Some(origin);
+                cx.notify();
+            }
+        }
     }
 
     /// Returns from Editor mode to the originating Agent chat, split slot, and scroll offset (`F1`).
@@ -270,10 +287,22 @@ impl WorkbenchState {
     }
 
     pub fn enter_editor_review_for_file(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.capture_editor_origin_from_chat(cx);
-        if let (Some(project), Some(chat_id)) =
-            (self.active_project.clone(), self.active_chat_id.clone())
+        let pending_origin = self.prepare_editor_origin_from_chat(cx);
+        let Some(project) = self.active_project.clone() else {
+            self.push_toast("Open a project before opening a diff.", true);
+            cx.notify();
+            return;
+        };
+        let prev_tab = self.active_editor_tab_id.clone();
+        self.open_diff_tab(resource.clone(), cx);
+        if self.active_editor_tab_id == prev_tab && self.window_mode != WorkbenchWindowMode::Editor
         {
+            return;
+        }
+        if let Some(origin) = pending_origin {
+            self.editor_origin = Some(origin);
+        }
+        if let Some(chat_id) = self.active_chat_id.clone() {
             let mut edited = self.active_chat_edited_files(false);
             if edited.is_empty() {
                 edited = self.flattened_repo_changes();
@@ -292,13 +321,13 @@ impl WorkbenchState {
                     chat_id,
                     origin: Some(EditorReviewOrigin::Changes),
                     files,
-                    active_resource: Some(resource.clone()),
+                    active_resource: Some(resource),
                     popover_mode: Some(EditorChatPopoverMode::Floating),
                     ..Default::default()
                 })),
             );
+            cx.notify();
         }
-        self.open_diff_tab(resource, cx);
     }
 
     pub fn prune_project_editor_state(&mut self, project_id: &str) {

@@ -181,3 +181,27 @@ pub(super) fn parse_inspected_element(val: &Value) -> Result<InspectedElement, S
         url: capped("url", "", MAX_URL_CHARS),
     })
 }
+
+impl super::chromium::ChromiumSession {
+    pub(super) fn drain_new_tab_urls(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_new_tab_urls)
+    }
+
+    pub(super) fn link_url_at(
+        &mut self,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<String>, super::chromium::CdpError> {
+        if self.sandbox.is_some() || !x.is_finite() || !y.is_finite() {
+            return Ok(None);
+        }
+        let expr = format!(
+            "(function(x,y){{var e=document.elementFromPoint(x,y);var a=e&&e.closest?e.closest('a[href]'):null;return a&&a.href?String(a.href):'';}})({x:.1},{y:.1})"
+        );
+        let raw = self.eval_value(&expr)?;
+        Ok(raw
+            .as_str()
+            .and_then(|s| super::fetch::validate_and_normalize_url(s).ok())
+            .map(|u| u.to_string()))
+    }
+}

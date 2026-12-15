@@ -9,8 +9,25 @@ use url::Url;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+const DEV_PROBE_TIMEOUT: Duration = Duration::from_millis(35);
 const MAX_SNIPPET_CHARS: usize = 1200;
 const MAX_SNIPPET_LINES: usize = 24;
+
+/// Common local development server ports probed off-thread for New Tab suggestions (`B2`).
+pub const COMMON_DEV_PORTS: &[u16] = &[3000, 5173, 4173, 8080, 8000, 4200];
+
+/// Probes loopback (`127.0.0.1`) for listening local dev servers with a short bounded timeout.
+/// Must run on a background thread; returns only ports that accepted a TCP connection.
+pub fn detect_local_dev_servers(ports: &[u16]) -> Vec<u16> {
+    ports
+        .iter()
+        .copied()
+        .filter(|&port| {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            TcpStream::connect_timeout(&addr, DEV_PROBE_TIMEOUT).is_ok()
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct PreviewDocument {

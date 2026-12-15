@@ -38,6 +38,7 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod tool_detail;
@@ -65,7 +66,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub use self::approval_ui::format_resolved_approval_summary;
-use self::draft::{ChatPaneRenderSnapshot, SnapshotCaptureArgs, render_draft_view};
+use self::draft::{
+    ChatPaneRenderSnapshot, SnapshotCaptureArgs, compute_chat_pane_width, make_overflow_toggle,
+    render_draft_view,
+};
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
     MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
@@ -87,9 +91,12 @@ pub use self::md_style::{
 use self::pending_turn::{handle_pane_focus_click, render_chat_overview_overlay};
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
-    LoadedChatBodyProps, chat_has_live_work, render_loaded_chat_body, render_return_thread_banner,
+    LoadedChatBodyProps, render_loaded_chat_body, render_return_thread_banner,
 };
 use self::shimmer::shimmer_phase_now;
+pub use self::subagent_project::{
+    ProjectedChildTranscript, SUBAGENT_PAGE_TURNS, project_child_transcript_chunks,
+};
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
@@ -259,12 +266,19 @@ impl Render for ChatPane {
 
         let viewport_w = f32::from(window.viewport_size().width);
         let viewport_h = f32::from(window.viewport_size().height);
-        let (chat_id, revision, is_split, show_find) = {
+        let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let split = s.resolve_agent_layout_for_viewport(viewport_w).show_split;
-            let find = s.chat_find_open && slot_owns_chat_controls(s, self.slot, cid.as_deref());
-            (cid, s.projection_revision, split, find)
+            let (split, pw) = compute_chat_pane_width(s, viewport_w);
+            let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
+            (
+                cid,
+                s.projection_revision,
+                split,
+                pw,
+                s.chat_find_open && owns,
+                owns,
+            )
         };
         if self.last_chat_id != chat_id {
             self.last_chat_id = chat_id.clone();
@@ -296,18 +310,8 @@ impl Render for ChatPane {
         let active_find_query =
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
-        let (has_live_turn, has_pending_send, has_loaded_turns) = {
-            let s = self.state.read(cx);
-            let in_agent = s.window_mode == WorkbenchWindowMode::Agent;
-            let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
-            let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-            let pending = s.pending_send_turns.contains_key(chat_key);
-            (
-                in_agent && loaded.is_some_and(chat_has_live_work),
-                in_agent && pending,
-                loaded.is_some_and(|l| !l.view.turns.is_empty()),
-            )
-        };
+        let (has_live_turn, has_pending_send, has_loaded_turns) =
+            pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
         let shimmer_phase = if has_live_turn || has_pending_send {
@@ -315,19 +319,7 @@ impl Render for ChatPane {
         } else {
             0.0
         };
-        let owns_overview = {
-            let s = self.state.read(cx);
-            slot_owns_chat_controls(s, self.slot, chat_id.as_deref())
-        };
-        let pane_ov = pane.clone();
-        let on_toggle_overflow = std::rc::Rc::new(move |open: bool, cx: &mut gpui::App| {
-            pane_ov.update(cx, |this, cx| {
-                if this.crumb_overflow_open != open {
-                    this.crumb_overflow_open = open;
-                    cx.notify();
-                }
-            });
-        });
+        let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -335,15 +327,19 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
+                collapse_project_label: effective_pane_w <= 460.0,
                 owns_overview,
                 overflow_open: self.crumb_overflow_open,
-                on_toggle_overflow,
+                on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },
             cx,
         );
+        if snap.sub_stack_len <= MAX_INLINE_SUBAGENT_CRUMBS && self.crumb_overflow_open {
+            self.crumb_overflow_open = false;
+        }
         let palette = snap.palette;
         let body: AnyElement = if let Some(sub) = snap.active_sub {
-            render_subagent_transcript_view(self, &sub, &pane, &palette, cx)
+            render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
         } else if has_loaded_turns || has_pending_send {
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),

@@ -47,6 +47,7 @@ pub(super) struct HeaderBreadcrumbProps<'a> {
     pub chat_title: String,
     pub subagent_stack: &'a [SubagentTranscriptView],
     pub overflow_open: bool,
+    pub collapse_project_label: bool,
     pub on_toggle_overflow: OverflowToggleHandler,
 }
 
@@ -60,11 +61,21 @@ pub(super) fn render_header_breadcrumb(
     let has_subagents = !props.subagent_stack.is_empty();
     let row_hover = palette.row_hover;
     let text_primary = palette.text_primary;
+    let trail_sel = format!("hdr-crumb-trail-{slot_tag}");
 
-    let mut trail = h_flex().flex_1().min_w_0().items_center().gap(px(4.0));
+    let mut trail = h_flex()
+        .id(SharedString::from(trail_sel.clone()))
+        .debug_selector(move || trail_sel.clone())
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .items_center()
+        .gap(px(4.0));
 
     if let Some(pname) = props.project_name {
         let tip = pname.clone();
+        let show_label = !props.collapse_project_label;
+        let proj_lbl_sel = format!("hdr-crumb-project-label-{slot_tag}");
         trail = trail
             .child(
                 h_flex()
@@ -79,14 +90,18 @@ pub(super) fn render_header_breadcrumb(
                             .flex_shrink_0()
                             .text_color(palette.text_muted),
                     )
-                    .child(
-                        div()
-                            .max_w(px(140.0))
-                            .truncate()
-                            .text_size(px(12.5))
-                            .text_color(palette.text_muted)
-                            .child(pname),
-                    ),
+                    .when(show_label, |row| {
+                        row.child(
+                            div()
+                                .id(SharedString::from(proj_lbl_sel.clone()))
+                                .debug_selector(move || proj_lbl_sel.clone())
+                                .max_w(px(140.0))
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(palette.text_muted)
+                                .child(pname),
+                        )
+                    }),
             )
             .child(crumb_separator(palette));
     }
@@ -103,7 +118,9 @@ pub(super) fn render_header_breadcrumb(
                 .debug_selector(move || chat_sel.to_string())
                 .h(px(26.0))
                 .px(px(6.0))
-                .flex_shrink_0()
+                .flex_shrink(1.0)
+                .min_w_0()
+                .overflow_hidden()
                 .items_center()
                 .rounded(px(6.0))
                 .cursor_pointer()
@@ -118,6 +135,7 @@ pub(super) fn render_header_breadcrumb(
                 })
                 .child(
                     div()
+                        .min_w_0()
                         .max_w(px(180.0))
                         .truncate()
                         .text_size(px(12.5))
@@ -286,7 +304,9 @@ pub(super) fn render_header_breadcrumb(
                     .h(px(26.0))
                     .px(px(6.0))
                     .gap(px(5.0))
-                    .flex_shrink_0()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .rounded(px(6.0))
                     .cursor_pointer()
@@ -306,6 +326,7 @@ pub(super) fn render_header_breadcrumb(
                     )
                     .child(
                         div()
+                            .min_w_0()
                             .max_w(px(150.0))
                             .truncate()
                             .text_size(px(12.5))

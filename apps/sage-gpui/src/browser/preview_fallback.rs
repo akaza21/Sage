@@ -17,6 +17,7 @@ use super::fetch::{PreviewDocument, PreviewState};
 use super::preview::render_idle;
 
 pub(super) fn render_fallback(
+    pane: &BrowserPane,
     state: &PreviewState,
     engine_note: Option<&str>,
     p: SagePalette,
@@ -24,7 +25,7 @@ pub(super) fn render_fallback(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let body = match state {
-        PreviewState::Idle => render_idle(p, cx),
+        PreviewState::Idle => render_idle(pane, p, cx),
         PreviewState::Loaded(doc) => render_loaded_doc(doc, p, mono, cx),
         PreviewState::ExternalOnly { url, host, reason } => {
             render_external_only(url, host, reason, p, mono, cx)

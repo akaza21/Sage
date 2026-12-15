@@ -503,3 +503,196 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         "R6: exited shell must not steal focus"
     );
 }
+
+#[gpui::test]
+fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, VisualTestContext};
+    use sage_gpui::agent::AgentView;
+    use sage_gpui::browser::{BROWSER_URL_PLACEHOLDER, detect_local_dev_servers};
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::{MAX_BROWSER_TABS, RightPaneLens, WorkbenchState};
+    use sage_gpui::terminal::TerminalDock;
+    use std::net::TcpListener;
+
+    cx.update(gpui_component::init);
+    let profile = std::env::temp_dir().join(format!("sage-b1b2-prof-{}", uuid::Uuid::new_v4()));
+    let repo = std::env::temp_dir().join(format!("sage-b1b2-repo-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let proj = runtime
+        .create_project(&repo)
+        .expect("proj")
+        .project
+        .unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, cx| {
+        s.active_project = Some(proj);
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::NewTab;
+        cx.notify();
+    });
+    let window = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let agent = cx.new(|cx| AgentView::new(state.clone(), dock, window, cx));
+        gpui_component::Root::new(agent, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let draw = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    draw(&mut vcx);
+
+    // 1. Two clicks on "+" -> "Browser" create two distinct browser tabs with independent URLs.
+    let tile_pos = vcx
+        .debug_bounds("rp-nt-browser")
+        .expect("Browser tile")
+        .center();
+    vcx.simulate_click(tile_pos, gpui::Modifiers::none());
+    draw(&mut vcx);
+    let tab1 = match state.read_with(&vcx, |s, _| s.right_pane_lens) {
+        RightPaneLens::Browser(id) => id,
+        other => panic!("B1: expected first Browser tab, got {other:?}"),
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.update_browser_tab_meta(
+            tab1,
+            Some("https://first.example/".into()),
+            Some("First".into()),
+            None,
+            cx,
+        );
+    });
+    let plus_pos = vcx
+        .debug_bounds("rp-tab-new")
+        .expect("+ new tab btn")
+        .center();
+    vcx.simulate_click(plus_pos, gpui::Modifiers::none());
+    draw(&mut vcx);
+    let tile_pos2 = vcx
+        .debug_bounds("rp-nt-browser")
+        .expect("Browser tile 2")
+        .center();
+    vcx.simulate_click(tile_pos2, gpui::Modifiers::none());
+    draw(&mut vcx);
+    let tab2 = match state.read_with(&vcx, |s, _| s.right_pane_lens) {
+        RightPaneLens::Browser(id) => id,
+        other => panic!("B1: expected second Browser tab, got {other:?}"),
+    };
+    assert_ne!(
+        tab1, tab2,
+        "B1: second Browser click must open a NEW tab, not refocus first"
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.update_browser_tab_meta(
+            tab2,
+            Some("https://second.example/".into()),
+            Some("Second".into()),
+            None,
+            cx,
+        );
+    });
+    draw(&mut vcx);
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(s.browser_tabs.len(), 2);
+        assert_eq!(
+            s.browser_tab_meta(tab1).and_then(|m| m.url.as_deref()),
+            Some("https://first.example/")
+        );
+        assert_eq!(
+            s.browser_tab_meta(tab2).and_then(|m| m.url.as_deref()),
+            Some("https://second.example/")
+        );
+    });
+
+    // 2. Inactive tab 1 sleeps and unmounts after the 60s idle timer, preserving its URL,
+    //    and reactivating tab 1 clears sleeping and restores its URL.
+    vcx.background_executor
+        .advance_clock(Duration::from_secs(61));
+    draw(&mut vcx);
+    state.read_with(&vcx, |s, _| {
+        let m1 = s.browser_tab_meta(tab1).expect("tab1 meta");
+        assert!(
+            m1.sleeping,
+            "B1: inactive tab1 must sleep and unmount after idle period"
+        );
+        assert_eq!(m1.url.as_deref(), Some("https://first.example/"));
+        let m2 = s.browser_tab_meta(tab2).expect("tab2 meta");
+        assert!(!m2.sleeping, "B1: active tab2 must remain awake");
+    });
+    let tab1_sel: &'static str = Box::leak(format!("rp-tab-browser-{tab1}").into_boxed_str());
+    let tab1_pos = vcx.debug_bounds(tab1_sel).expect("tab1 pill").center();
+    vcx.simulate_click(tab1_pos, gpui::Modifiers::none());
+    draw(&mut vcx);
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(s.right_pane_lens, RightPaneLens::Browser(tab1));
+        let m1 = s.browser_tab_meta(tab1).expect("tab1 meta after wake");
+        assert!(!m1.sleeping, "B1: clicking sleeping tab1 must wake it");
+        assert_eq!(m1.url.as_deref(), Some("https://first.example/"));
+    });
+
+    // 3. Closing tab 1 leaves tab 2 open and active with its URL intact.
+    let close1_sel: &'static str = Box::leak(format!("rp-tab-browser-{tab1}-x").into_boxed_str());
+    let close1_pos = vcx
+        .debug_bounds(close1_sel)
+        .expect("tab1 close btn")
+        .center();
+    vcx.simulate_click(close1_pos, gpui::Modifiers::none());
+    draw(&mut vcx);
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(s.browser_tabs.len(), 1);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Browser(tab2));
+        assert_eq!(
+            s.browser_tab_meta(tab2).and_then(|m| m.url.as_deref()),
+            Some("https://second.example/")
+        );
+    });
+
+    // 4. Cap at MAX_BROWSER_TABS (6): 7th tab is refused with a visible toast.
+    for i in 0..(MAX_BROWSER_TABS - 1) {
+        let opened = state.update(&mut vcx, |s, cx| {
+            s.open_new_browser_tab(Some(format!("https://tab{i}.example/")), cx)
+        });
+        assert!(opened.is_some(), "tab {i} within cap must open");
+    }
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.browser_tabs.len()),
+        MAX_BROWSER_TABS
+    );
+    let seventh = state.update(&mut vcx, |s, cx| {
+        s.open_new_browser_tab(Some("https://seventh.example/".into()), cx)
+    });
+    assert!(seventh.is_none(), "B1: 7th browser tab must be refused");
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(s.browser_tabs.len(), MAX_BROWSER_TABS);
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| t.message.contains("6 browser tabs")),
+            "B1: refusing 7th tab must show a visible toast, got {:?}",
+            s.toasts.iter().map(|t| &t.message).collect::<Vec<_>>()
+        );
+    });
+
+    // 5. B2: URL placeholder is "Search or enter URL" (not dev text) and local-dev probe detects
+    //    a real listening loopback port while skipping closed ports.
+    assert_eq!(BROWSER_URL_PLACEHOLDER, "Search or enter URL");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback dev port");
+    let open_port = listener.local_addr().unwrap().port();
+    let closed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed_listener.local_addr().unwrap().port();
+    drop(closed_listener);
+    let found = detect_local_dev_servers(&[open_port, closed_port]);
+    assert_eq!(
+        found,
+        vec![open_port],
+        "B2: must detect live local port only"
+    );
+    drop(listener);
+
+    let _ = std::fs::remove_dir_all(&profile);
+    let _ = std::fs::remove_dir_all(&repo);
+}

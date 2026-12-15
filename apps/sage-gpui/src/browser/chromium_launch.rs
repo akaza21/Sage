@@ -16,9 +16,9 @@ use uuid::Uuid;
 use super::cdp_ws::parse_loopback_ws_url;
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(8);
-const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
+pub(super) const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_STDERR_BYTES: usize = 64 * 1024;
-const MAX_TARGETS_BYTES: usize = 512 * 1024;
+pub(super) const MAX_TARGETS_BYTES: usize = 512 * 1024;
 const MAX_STALE_SWEEP_ENTRIES: usize = 512;
 const STALE_PROFILE_AGE: Duration = Duration::from_secs(3600);
 const PROFILE_CLEANUP_ATTEMPTS: usize = 6;
@@ -29,6 +29,7 @@ pub(super) struct LaunchedTarget {
     #[cfg(windows)]
     pub job: Option<JobBoundary>,
     pub profile_dir: PathBuf,
+    pub browser_ws: String,
     pub page_ws: String,
 }
 
@@ -362,6 +363,7 @@ pub(super) fn spawn_headless_target(
         #[cfg(windows)]
         job,
         profile_dir,
+        browser_ws,
         page_ws,
     })
 }

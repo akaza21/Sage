@@ -13,7 +13,7 @@ use super::find_cache::collect_find_pass_zero_clone;
 use super::find_registry::RenderedFindRegistry;
 use super::header::FindMatch;
 use super::items::FindHighlight;
-use super::return_banner::chat_has_live_work;
+use super::pending_turn::chat_has_live_work;
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use crate::agent::resolve_slot_chat_id;
 

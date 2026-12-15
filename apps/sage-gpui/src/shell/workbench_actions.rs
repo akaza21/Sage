@@ -1,6 +1,6 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, Focusable as _, KeyDownEvent, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -202,7 +202,15 @@ impl WorkbenchView {
     }
 
     pub(super) fn ensure_fallback_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.focused(cx).is_none() {
+        let composer_detached = !self.state.read(cx).subagent_stack.is_empty() && {
+            let ta_focus = self
+                .agent_view
+                .read(cx)
+                .active_composer_textarea(cx)
+                .focus_handle(cx);
+            window.focused(cx).as_ref() == Some(&ta_focus)
+        };
+        if window.focused(cx).is_none() || composer_detached {
             self.defer_fallback_focus(false, window, cx);
         }
     }
@@ -217,13 +225,19 @@ impl WorkbenchView {
         let root_focus = self.focus_handle.clone();
         let state = self.state.clone();
         window.defer(cx, move |window, cx| {
-            if window.focused(cx).is_none() {
+            let subagent_active = !state.read(cx).subagent_stack.is_empty();
+            let composer_detached = subagent_active && {
+                let ta_focus = agent.read(cx).active_composer_textarea(cx).focus_handle(cx);
+                window.focused(cx).as_ref() == Some(&ta_focus)
+            };
+            if window.focused(cx).is_none() || composer_detached {
                 let to_composer = {
                     let s = state.read(cx);
                     s.window_mode == WorkbenchWindowMode::Agent
                         && s.overlay.is_none()
                         && s.lightbox.is_none()
                         && !s.chat_find_open
+                        && !subagent_active
                         && (allow_composer_when_terminal_open || !focus_tracks_terminal_open(s))
                 };
                 if to_composer {

@@ -10,15 +10,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::SvgRenderer;
-use tokio::sync::Notify;
 
 use super::LiveFrame;
 use super::cdp_input::{KeyInputSpec, ScrollPending, dispatch_key};
-use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, InspectedElement};
+use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::dom_scripts::AutofillOutcome;
-use super::fetch::{self, PreviewState};
+use super::fetch;
 use super::viewport_hygiene::ArtifactSandboxConfig;
-pub(super) use super::warm_start::StartMode;
+pub(super) use super::warm_start::{StartMode, WorkerBatch, WorkerOutbox};
 
 const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 33;
@@ -45,6 +44,7 @@ pub(super) enum WorkerCommand {
     SetViewport(ViewportSpec),
     SetColorScheme(bool),
     Click(f64, f64),
+    OpenLinkAt(f64, f64),
     Key(KeyInputSpec),
     Find(String),
     Inspect {
@@ -62,55 +62,11 @@ pub(super) enum WorkerCommand {
 }
 
 #[derive(Default)]
-pub(super) struct WorkerBatch {
-    pub frame: Option<(u64, LiveFrame)>,
-    pub fallback: Option<(u64, PreviewState, Option<String>)>,
-    pub find: Option<(u64, usize)>,
-    pub inspect: Option<(u64, String, Result<InspectedElement, String>)>,
-    pub error: Option<(u64, String, bool)>,
-    pub warm_ready: bool,
-    pub closed: bool,
-    dirty: bool,
-}
-
-#[derive(Default)]
 struct Slot {
     pending_scroll: ScrollPending,
     pending_cmds: VecDeque<(u64, WorkerCommand)>,
     shutdown: bool,
     finished: bool,
-}
-
-#[derive(Clone)]
-pub(super) struct WorkerOutbox(Arc<Mutex<WorkerBatch>>, Arc<Notify>);
-
-impl WorkerOutbox {
-    fn push(&self, f: impl FnOnce(&mut WorkerBatch)) {
-        let mut g = lock(&self.0);
-        f(&mut g);
-        g.dirty = true;
-        drop(g);
-        self.1.notify_one();
-    }
-
-    pub(super) async fn recv(&self) -> Option<WorkerBatch> {
-        loop {
-            let b = {
-                let mut g = lock(&self.0);
-                let closed = g.closed;
-                let taken = std::mem::take(&mut *g);
-                g.closed = closed;
-                taken
-            };
-            if b.dirty {
-                return Some(b);
-            }
-            if b.closed {
-                return None;
-            }
-            self.1.notified().await;
-        }
-    }
 }
 
 pub(super) struct SessionWorker {
@@ -127,7 +83,7 @@ impl Drop for SessionWorker {
 impl SessionWorker {
     pub(super) fn spawn(launch: WorkerLaunch) -> Result<(Self, WorkerOutbox), String> {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
-        let out = WorkerOutbox(Arc::new(Mutex::default()), Arc::new(Notify::new()));
+        let out = WorkerOutbox::new();
         let ts = shared.clone();
         let id = launch.id;
         let ctx = WorkerCtx {
@@ -220,8 +176,7 @@ struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, WorkerOutbox);
 
 impl Drop for DoneGuard {
     fn drop(&mut self) {
-        lock(&self.1.0).closed = true;
-        self.1.1.notify_one();
+        self.1.mark_closed();
         lock(&self.0.0).finished = true;
         self.0.1.notify_all();
     }
@@ -278,6 +233,16 @@ impl WorkerCtx {
             C::SetViewport((w, h, sc, m)) => self.frame(seq, s.set_viewport(w, h, sc, m)),
             C::SetColorScheme(dark) => self.frame(seq, s.set_color_scheme(dark)),
             C::Click(x, y) => self.frame(seq, s.click_at(x, y)),
+            C::OpenLinkAt(x, y) => match s.link_url_at(x, y) {
+                Ok(Some(url)) => self.ok(|b| {
+                    if b.new_tab_urls.len() < 4 {
+                        b.new_tab_urls.push(url);
+                    }
+                }),
+                Ok(None) => true,
+                Err(e) if e.is_transport() => self.err(seq, e),
+                Err(_) => true,
+            },
             C::Key(spec) => self.frame(seq, dispatch_key(s, &spec)),
             C::Find(q) => match s.find_in_page(&q) {
                 Ok(n) => self.ok(|b| b.find = Some((seq, n))),
@@ -428,6 +393,16 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
         } else {
             true
         };
+        let opened = session.drain_new_tab_urls();
+        if !opened.is_empty() {
+            ctx.out.push(|b| {
+                for url in opened {
+                    if b.new_tab_urls.len() < 4 {
+                        b.new_tab_urls.push(url);
+                    }
+                }
+            });
+        }
         if !ok {
             break;
         }

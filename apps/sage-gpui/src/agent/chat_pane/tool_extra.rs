@@ -116,8 +116,8 @@ pub(super) fn render_extra_resources(
         .flex_wrap()
         .items_center();
     for (idx, res) in extras.iter().take(MAX_EXTRA_RESOURCE_CHIPS).enumerate() {
-        let peek_st = state.clone();
-        let peek_res = res.clone();
+        let editor_st = state.clone();
+        let editor_res = res.clone();
         let short_name = res
             .relative_path
             .rsplit('/')
@@ -139,8 +139,8 @@ pub(super) fn render_extra_resources(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    let target = peek_res.clone();
-                    peek_st.update(cx, |s, cx| s.open_file_in_editor(target, cx));
+                    let target = editor_res.clone();
+                    editor_st.update(cx, |s, cx| s.open_file_in_editor(target, cx));
                 })
                 .child(short_name),
         );

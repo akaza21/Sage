@@ -4,10 +4,72 @@ use gpui::Context;
 
 use super::viewport_hygiene::compute_browser_viewport;
 use super::warm_start::{BROWSER_WARM_IDLE_SLEEP, BROWSER_WARM_START_DELAY};
-use super::worker::{SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerLaunch};
+use super::worker::{
+    SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch,
+};
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
+use crate::runtime::exact_autofill_origin;
 
 impl BrowserPane {
+    pub(super) fn is_live(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    pub fn is_artifact_sandbox(&self) -> bool {
+        self.mode.is_artifact_sandbox()
+    }
+
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if let Some(worker) = &self.worker {
+            if !self.warm_lifecycle.is_standby() {
+                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
+            }
+        } else if visible {
+            self.schedule_auto_warm_start(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn current_url(&self) -> Option<&str> {
+        self.current_url.as_deref()
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn tab_title(&self) -> Option<&str> {
+        match &self.surface {
+            EngineSurface::Live(frame) => {
+                let title = frame.title.trim();
+                (!title.is_empty()).then_some(title)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn can_autofill(&self) -> bool {
+        !self.mode.is_artifact_sandbox()
+            && self.is_live()
+            && self
+                .current_url
+                .as_deref()
+                .and_then(exact_autofill_origin)
+                .is_some()
+    }
+
+    pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
+        let msg = message.into();
+        self.state.update(cx, |state, cx| {
+            state.push_toast(msg, is_error);
+            cx.notify();
+        });
+    }
+
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
         if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next) {
             crate::editor::image_tab::drop_render_image(old.image, cx);
@@ -202,6 +264,10 @@ impl BrowserPane {
                 Err(err) => self.toast(err, true, cx),
             }
         }
+        for url in batch.new_tab_urls {
+            self.state
+                .update(cx, |s, cx| s.open_new_browser_tab(Some(url), cx));
+        }
         if batch.closed {
             self.handle_worker_closed(worker_id, cx);
         }
@@ -259,8 +325,39 @@ impl BrowserPane {
             self.pending_url_sync = Some(frame.url.clone());
         }
         self.replace_surface(EngineSurface::Live(frame), cx);
+        self.sync_tab_meta(cx);
         if self.find_open {
             self.run_find_in_page(cx);
         }
+    }
+
+    pub(super) fn sync_tab_meta(&self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.browser_tab_id else {
+            return;
+        };
+        let url = self.current_url.clone();
+        let title = self.tab_title().map(str::to_owned);
+        self.state.update(cx, |s, cx| {
+            s.update_browser_tab_meta(tab_id, url, title, Some(false), cx);
+        });
+    }
+
+    pub(super) fn probe_dev_servers_async(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() || self.dev_probe_task.is_some() {
+            return;
+        }
+        self.dev_probe_task = Some(cx.spawn(async move |this, cx| {
+            let ports = cx
+                .background_executor()
+                .spawn(async { super::fetch::detect_local_dev_servers(super::COMMON_DEV_PORTS) })
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.dev_probe_task = None;
+                if pane.detected_dev_ports != ports {
+                    pane.detected_dev_ports = ports;
+                    cx.notify();
+                }
+            });
+        }));
     }
 }

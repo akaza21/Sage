@@ -13,7 +13,7 @@ use super::ChatPane;
 use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
-use crate::state::{LoadedChat, SubagentTranscriptView, WorkbenchState};
+use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct HeaderRenderProps<'a> {
@@ -21,6 +21,7 @@ pub(super) struct HeaderRenderProps<'a> {
     pub chat_id: Option<&'a str>,
     pub subagent_stack: &'a [SubagentTranscriptView],
     pub overflow_open: bool,
+    pub collapse_project_label: bool,
     pub on_toggle_overflow: OverflowToggleHandler,
     pub is_split: bool,
 }
@@ -37,11 +38,10 @@ pub(super) fn render_header(
     let slot_tag = slot.tag();
     let (is_focused, show_new, title, project_name) = {
         let s = state.read(cx);
-        let loaded = chat_id.and_then(|id| s.chat_pages.get(id));
         (
             is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id,
             s.sidebar_collapsed && slot == ChatSlot::Primary,
-            resolve_chat_title(s, chat_id, loaded),
+            s.resolve_chat_title(chat_id),
             (!s.is_active_project_private())
                 .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
                 .flatten(),
@@ -57,6 +57,7 @@ pub(super) fn render_header(
             chat_title: title,
             subagent_stack: props.subagent_stack,
             overflow_open: props.overflow_open,
+            collapse_project_label: props.collapse_project_label,
             on_toggle_overflow: props.on_toggle_overflow,
         },
         state,
@@ -96,20 +97,27 @@ pub(super) fn render_header(
         })
         .child(breadcrumb)
         .when(!is_split || is_focused, |d| {
+            let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));
+            let find_sel = find_id.clone();
             d.child(
-                Button::new(SharedString::from(format!("hdr-chat-find-{slot_tag}")))
-                    .icon(IconName::Search)
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .tooltip("Find in chat (Ctrl+F)")
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        find_st.update(cx, |st, cx| {
-                            st.chat_find_open = !st.chat_find_open;
-                            cx.notify();
-                        });
-                    }),
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(move || find_sel.to_string())
+                    .child(
+                        Button::new(find_id)
+                            .icon(IconName::Search)
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .tooltip("Find in chat (Ctrl+F)")
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                find_st.update(cx, |st, cx| {
+                                    st.chat_find_open = !st.chat_find_open;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
             )
         })
         .when(is_split, |d| {
@@ -250,26 +258,6 @@ pub(super) struct FindMatch {
     pub is_user_prompt: bool,
 }
 
-fn resolve_chat_title(
-    s: &WorkbenchState,
-    chat_id: Option<&str>,
-    loaded: Option<&LoadedChat>,
-) -> String {
-    let raw = loaded
-        .map(|l| l.page.title.as_str().to_owned())
-        .filter(|t| !t.trim().is_empty())
-        .or_else(|| {
-            chat_id.and_then(|cid| {
-                s.all_chat_containers()
-                    .flat_map(|p| p.rail_chats.iter())
-                    .find(|c| c.id == cid)
-                    .map(|c| c.title.clone())
-            })
-        })
-        .unwrap_or_default();
-    crate::shell::display_chat_title(&raw)
-}
-
 /// Sticky follow-bottom state machine for `ChatPane`.
 ///
 /// Keeps the transcript pinned to the bottom across async >4 KiB markdown parses
@@ -301,10 +289,7 @@ impl FollowBottomState {
     }
 
     pub fn reset(&mut self) {
-        self.following = true;
-        self.jump_pending = false;
-        self.last_newest_turn_id = None;
-        self.last_scroll_y = 0.0;
+        *self = Self::new();
     }
 
     pub fn pause(&mut self) {

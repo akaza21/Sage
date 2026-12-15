@@ -1,209 +1,47 @@
-//! Read-only Subagent transcript view (`F2`).
+//! Read-only Subagent transcript view (`F2`, `U1`, `U3`).
 //!
-//! Subagent navigation lives in the pane header breadcrumb (`header_breadcrumb.rs`); the body
-//! renders subagent turns through the exact same `render_turn` pipeline as a normal chat
-//! (read-only, no composer, no in-body breadcrumb block or footer bar).
+//! Renders the cached, paginated child transcript through the same `render_turn` pipeline as a
+//! normal chat (read-only, no composer, with earlier-turns paging and scroll anchor compensation).
 
 use gpui::{
-    AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div,
-    px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollDelta,
+    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, point, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_protocol::codex_protocol::{ChildTranscriptSnapshot, ChildTurn};
-use sage_acp_protocol::contract::{
-    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
-    SageProjectId, SageTurnId,
-};
-use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{
-    AcpChatPage, ItemOrigin, ItemProjection, TurnProjection, project_child_item_content,
-};
-use sage_ui_model::{ChatViewModelCache, TurnViewModel};
 
 use super::ChatPane;
+use super::earlier_turns::compute_scroll_offset_after_top_change;
+use super::subagent_project::{
+    CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key,
+};
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use crate::state::SubagentTranscriptView;
 use crate::theme::SagePalette;
 
-fn parse_turn_state(raw: &str) -> TurnState {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "failed" | "error" => TurnState::Failed,
-        "cancelled" | "canceled" => TurnState::Cancelled,
-        "interrupted" => TurnState::Interrupted,
-        "running" | "in_progress" | "inprogress" => TurnState::Running,
-        _ => TurnState::Completed,
-    }
-}
+const SUBAGENT_TOP_LOAD_PX: f32 = 160.0;
 
-fn project_child_turns(
-    snapshot: &ChildTranscriptSnapshot,
-    parent_chat_id: &str,
-) -> Vec<(TurnViewModel, TurnProjection)> {
-    let Ok(project_id) = SageProjectId::parse("subagent-proj".to_owned()) else {
-        return Vec::new();
-    };
-    let chat_id = SageChatId::parse(parent_chat_id.to_owned())
-        .or_else(|_| SageChatId::parse("subagent-chat".to_owned()))
-        .ok();
-    let Some(chat_id) = chat_id else {
-        return Vec::new();
-    };
-    let session_id = SageAgentSessionId::parse(format!("sub-{}", snapshot.child_thread_id))
-        .or_else(|_| SageAgentSessionId::parse("subagent-session".to_owned()))
-        .ok();
-    let Some(session_id) = session_id else {
-        return Vec::new();
-    };
-    let Ok(epoch) = RuntimeEpoch::new(1) else {
-        return Vec::new();
-    };
-    let Ok(rev) = EntityRevision::new(1) else {
-        return Vec::new();
-    };
-
-    let mut turns = Vec::with_capacity(snapshot.turns.len());
-    for (t_idx, child_turn) in snapshot.turns.iter().enumerate() {
-        if let Some(proj) = project_one_turn(
-            child_turn,
-            t_idx,
-            &project_id,
-            &chat_id,
-            &session_id,
-            epoch,
-            rev,
-        ) {
-            turns.push(proj);
-        }
-    }
-    if turns.is_empty() {
-        return Vec::new();
-    }
-    // `AcpChatPage.turns` is ordered newest-first for `ChatViewModelCache::apply_page`.
-    let newest_first: Vec<TurnProjection> = turns.into_iter().rev().collect();
-    let Ok(bounded_turns) = BoundedVec::new("turns", newest_first) else {
-        return Vec::new();
-    };
-    let Ok(title) = SafeText::new("title", "Subagent") else {
-        return Vec::new();
-    };
-    let Ok(projection_revision) = sage_acp_protocol::contract::ProjectionRevision::new(1) else {
-        return Vec::new();
-    };
-    let page = AcpChatPage {
-        session_config: None,
-        restored_session_config: None,
-        session_config_notice: None,
-        goal: sage_acp_core::GoalState::Unsupported,
-        usage: false,
-        session_surface: None,
-        project_id,
-        chat_id,
-        title,
-        projection_revision,
-        current_session_id: Some(session_id),
-        sessions: BoundedVec::default(),
-        turns: bounded_turns,
-        next_cursor: None,
-        forked_from: None,
-        forked_from_turn_id: None,
-        imported_history: false,
-        child_projection_epoch: 0,
-        session_notices: Vec::new(),
-    };
-    let mut cache = ChatViewModelCache::new();
-    let vm = cache.apply_page(&page).clone();
-    vm.turns
-        .into_iter()
-        .zip(page.turns.as_slice().iter().cloned())
-        .rev()
-        .collect()
-}
-
-fn project_one_turn(
-    child_turn: &ChildTurn,
-    t_idx: usize,
-    project_id: &SageProjectId,
-    chat_id: &SageChatId,
-    session_id: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
-    rev: EntityRevision,
-) -> Option<TurnProjection> {
-    let tid = SageTurnId::parse(format!("sub-turn-{t_idx}-{}", child_turn.id))
-        .or_else(|_| SageTurnId::parse(format!("sub-turn-{t_idx}")))
-        .ok()?;
-    let mut items = Vec::with_capacity(child_turn.items.len());
-    for (i_idx, child_item) in child_turn.items.iter().enumerate() {
-        let Ok(content) = project_child_item_content(child_item) else {
-            continue;
-        };
-        let Ok(item_id) = SageItemId::parse(format!("sub-item-{t_idx}-{i_idx}-{}", child_item.id))
-            .or_else(|_| SageItemId::parse(format!("sub-item-{t_idx}-{i_idx}")))
-        else {
-            continue;
-        };
-        items.push(ItemProjection {
-            id: item_id,
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session_id.clone(),
-            turn_id: tid.clone(),
-            runtime_epoch: epoch,
-            ordinal: i_idx as u64,
-            origin: ItemOrigin::Primary,
-            activity_id: None,
-            lifecycle: child_item.lifecycle,
-            revision: rev,
-            created_at: 0,
-            updated_at: 0,
-            terminal_at: child_item.lifecycle.is_terminal().then_some(0),
-            tool_state: child_item.tool_state,
-            content,
-        });
-    }
-    let bounded_items = BoundedVec::new("items", items).ok()?;
-    let state = parse_turn_state(&child_turn.status);
-    Some(TurnProjection {
-        id: tid,
-        session_id: session_id.clone(),
-        runtime_epoch: epoch,
-        ordinal: (t_idx + 1) as u64,
-        state,
-        revision: rev,
-        created_at: 0,
-        updated_at: 0,
-        terminal_at: state.is_terminal().then_some(0),
-        usage: None,
-        terminal_reason: None,
-        conversation_target: true,
-        attached_context: Vec::new(),
-        session_action: None,
-        command: None,
-        items: bounded_items,
-        activities: BoundedVec::default(),
-        browser_operations: BoundedVec::default(),
-        browser_operations_collapsed: 0,
-        session_activities: Vec::new(),
-    })
-}
-
-/// Renders the full read-only subagent conversation transcript inside `ChatPane` (`F2`),
+/// Renders the full read-only subagent conversation transcript inside `ChatPane` (`F2`, `U1`, `U3`),
 /// using the exact same `render_turn` pipeline as a normal chat (no composer, no in-body chrome).
 pub(super) fn render_subagent_transcript_view(
     pane_ref: &ChatPane,
     view: &SubagentTranscriptView,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
-    cx: &gpui::App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
-    let state_snap = pane_ref.state.read(cx);
-    let harness_display_name = view
-        .harness_id
-        .as_deref()
-        .and_then(|hid| state_snap.harnesses.iter().find(|h| h.id == hid))
-        .map(|h| h.name.clone());
-    let transcript_display = state_snap.transcript_display;
+    let slot_tag = pane_ref.slot.tag();
+    let (harness_display_name, transcript_display) = {
+        let state_snap = pane_ref.state.read(cx);
+        let name = view
+            .harness_id
+            .as_deref()
+            .and_then(|hid| state_snap.harnesses.iter().find(|h| h.id == hid))
+            .map(|h| h.name.clone());
+        (name, state_snap.transcript_display)
+    };
 
     let mut body = v_flex()
         .w_full()
@@ -212,6 +50,8 @@ pub(super) fn render_subagent_transcript_view(
         .px(px(16.0))
         .py(px(20.0))
         .gap(px(20.0));
+    let mut scroll_handle = ScrollHandle::new();
+    let mut auto_load_key: Option<CacheKey> = None;
 
     if view.loading {
         body = body.child(
@@ -241,8 +81,21 @@ pub(super) fn render_subagent_transcript_view(
                 .child(err.to_owned()),
         );
     } else if let Some(snap) = view.snapshot.as_ref() {
-        let turns = project_child_turns(snap, &view.parent_chat_id);
-        if turns.is_empty() {
+        let key = snapshot_key(slot_tag, view, snap);
+        let (projected, visible_chunks, handle, pending_anchor) =
+            cached_projection(slot_tag, view, snap, cx);
+        scroll_handle = handle.clone();
+        if let Some((prev_max, prev_off)) = pending_anchor {
+            let restore_handle = handle.clone();
+            window.on_next_frame(move |_, _| {
+                let new_max = f32::from(restore_handle.max_offset().y).abs();
+                let next_y = compute_scroll_offset_after_top_change(prev_max, new_max, prev_off);
+                let cur = restore_handle.offset();
+                restore_handle.set_offset(point(cur.x, px(next_y)));
+            });
+        }
+        let total = projected.chunks.len();
+        if total == 0 {
             body = body.child(
                 div()
                     .py(px(16.0))
@@ -251,37 +104,83 @@ pub(super) fn render_subagent_transcript_view(
                     .child("This subagent has no recorded turns yet."),
             );
         } else {
-            let total = turns.len();
+            let start = total.saturating_sub(visible_chunks.max(1));
+            if start > 0 {
+                auto_load_key = Some(key.clone());
+                let key_click = key;
+                let pane_click = pane.clone();
+                let hover = palette.row_hover;
+                body = body.child(
+                    h_flex()
+                        .id("subagent-load-earlier")
+                        .debug_selector(|| "subagent-load-earlier".into())
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .mx_auto()
+                        .rounded(px(8.0))
+                        .bg(palette.subcard)
+                        .border_1()
+                        .border_color(palette.hairline)
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(12.0))
+                        .text_color(palette.text_secondary)
+                        .on_click(move |_, _, cx| {
+                            load_earlier_subagent_page(&key_click, &pane_click, cx);
+                        })
+                        .child(format!("Load earlier turns ({start} earlier)")),
+                );
+            }
             let mut base_item_idx = 0usize;
-            for (idx, (vm, proj)) in turns.iter().enumerate() {
-                body = body.child(render_turn(
-                    pane_ref,
-                    vm,
-                    proj,
-                    &TurnRenderCtx {
-                        chat_id: Some(view.parent_chat_id.as_str()),
-                        harness_id: view.harness_id.as_deref(),
-                        harness_brand: view.brand,
-                        harness_display_name: harness_display_name.as_deref(),
-                        chat_running: false,
-                        is_latest_turn: idx + 1 == total,
-                        read_only: true,
-                        base_item_idx,
-                        active_find: None,
-                        find_query: None,
-                        shimmer_phase: 0.0,
-                        transcript_display,
-                        viewed_images: &[],
-                        resolved_images: &[],
-                        resolved_attachments: &[],
-                        resolved_attachment_names: &[],
-                        turn_items: proj.items.as_slice(),
-                    },
-                    palette,
-                    pane,
-                ));
+            for (idx, (vm, proj)) in projected.chunks.iter().enumerate().skip(start) {
+                let turn_sel = format!("sub-turn-row-{}", proj.id.as_str());
+                body = body.child(
+                    div()
+                        .id(SharedString::from(turn_sel.clone()))
+                        .debug_selector(move || turn_sel.clone())
+                        .child(render_turn(
+                            pane_ref,
+                            vm,
+                            proj,
+                            &TurnRenderCtx {
+                                chat_id: Some(view.parent_chat_id.as_str()),
+                                harness_id: view.harness_id.as_deref(),
+                                harness_brand: view.brand,
+                                harness_display_name: harness_display_name.as_deref(),
+                                chat_running: false,
+                                is_latest_turn: idx + 1 == total,
+                                read_only: true,
+                                base_item_idx,
+                                active_find: None,
+                                find_query: None,
+                                shimmer_phase: 0.0,
+                                transcript_display,
+                                viewed_images: &[],
+                                resolved_images: &[],
+                                resolved_attachments: &[],
+                                resolved_attachment_names: &[],
+                                turn_items: proj.items.as_slice(),
+                            },
+                            palette,
+                            pane,
+                        )),
+                );
                 base_item_idx += proj.items.as_slice().len();
             }
+        }
+        if projected.skipped_items > 0 {
+            body = body.child(
+                div()
+                    .debug_selector(|| "subagent-skipped-items-notice".into())
+                    .text_size(px(11.5))
+                    .text_color(palette.text_dim)
+                    .child(format!(
+                        "{} more items could not be displayed.",
+                        projected.skipped_items
+                    )),
+            );
         }
         if snap.retention_limited {
             body = body.child(
@@ -293,13 +192,28 @@ pub(super) fn render_subagent_transcript_view(
         }
     }
 
+    let sh_scroll = scroll_handle.clone();
+    let pane_scroll = pane.clone();
     v_flex()
         .id("subagent-transcript-scroll")
         .debug_selector(|| "subagent-transcript-scroll".into())
         .flex_1()
         .min_h_0()
         .w_full()
-        .overflow_y_scrollbar()
+        .overflow_y_scroll()
+        .track_scroll(&scroll_handle)
+        .on_scroll(move |ev: &ScrollEvent, _, cx| {
+            let dy = match ev.delta {
+                ScrollDelta::Lines(pt) => pt.y * 48.0,
+                ScrollDelta::Pixels(pt) => f32::from(pt.y),
+            };
+            if dy > 0.0
+                && let Some(ref key) = auto_load_key
+                && f32::from(sh_scroll.offset().y).abs() <= SUBAGENT_TOP_LOAD_PX
+            {
+                load_earlier_subagent_page(key, &pane_scroll, cx);
+            }
+        })
         .child(body)
         .into_any_element()
 }

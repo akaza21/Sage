@@ -242,7 +242,7 @@ fn f2_f4_file_type_icons_and_open_file_tab_contract() {
 
     // F1: Opening right-pane Files tree renders the "Files" tab pill (content opens in Editor).
     let files_tabs =
-        build_right_pane_tabs(&[RightPaneLens::Files], RightPaneLens::Files, None, false);
+        build_right_pane_tabs(&[RightPaneLens::Files], RightPaneLens::Files, &[], false);
     assert_eq!(files_tabs.len(), 1);
     assert_eq!(files_tabs[0].label, "Files");
     assert!(files_tabs[0].active);

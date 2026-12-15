@@ -75,13 +75,4 @@ impl ChatScrollMemory {
         cx.try_global::<Self>()?;
         cx.global_mut::<Self>().pending_restore.remove(chat_id)
     }
-
-    pub fn clear_chat(chat_id: &str, cx: &mut App) {
-        if cx.has_global::<Self>() {
-            let mem = cx.global_mut::<Self>();
-            mem.last.remove(chat_id);
-            mem.pending_restore.remove(chat_id);
-            mem.order.retain(|id| id != chat_id);
-        }
-    }
 }

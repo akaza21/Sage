@@ -1,19 +1,18 @@
-//! Wave 31 F1 & F2 contract tests:
-//! 1. F2: Subagent navigation lives in the pane header breadcrumb with the subagent's own harness
-//!    icon, nested stack + `…` overflow past 3 levels, Escape / Alt+Left popping one level, and
-//!    clicking the chat crumb restoring the parent chat and its exact scroll position.
-//! 2. F1: Clicking any file link in an Agent chat opens a File tab in Editor mode (at the target
-//!    line) with a `BackButton` control labelled with the chat title; clicking Back or Alt+Left
-//!    restores Agent mode, the same chat (and split slot), and the same scroll offset; entering
-//!    Editor directly shows no Back control.
-//! 3. Rule 8 & `BackButton` single-source policy: obsolete right-pane file viewer & in-body
-//!    subagent chrome are gone, and `back_button.rs` is the sole back-navigation icon owner.
+//! Wave 31/33 F1, F2 & U1–U7 contract tests:
+//! 1. F2 + U1/U2/U3/U4: Full subagent transcript paging (>20 turns & >256 items/turn),
+//!    nested Collaboration rows non-clickable, Escape / Alt+Left keystrokes popping one level,
+//!    and physically clicking the chat crumb restoring real rendered scroll position.
+//! 2. F1 + U4/U7: File link opens Editor File tab with aligned BackButton, Editor File tab and
+//!    Agent Files-tree right-click menus expose Open externally + Reveal in folder, and clicking
+//!    BackButton or pressing Alt+Left restores Agent mode, split slot, and real scroll offset.
+//! 3. U5/U6/U7: Narrow 360px breadcrumb clips before header buttons & collapses project to icon,
+//!    `is_safe_external_open_path` rejects executables/scripts/UNC, and Rule 8 deletions hold.
 
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext as _, IntoElement, ParentElement as _, Styled as _, TestAppContext,
-    VisualTestContext, div, px,
+    AppContext as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px,
 };
 use sage_acp_protocol::codex_protocol::{
     ChildItem, ChildTextRole, ChildTranscriptSnapshot, ChildTurn,
@@ -27,21 +26,29 @@ use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProj
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
 use sage_gpui::agent::{
-    MAX_INLINE_SUBAGENT_CRUMBS, compute_breadcrumb_crumbs, md_links::handle_markdown_link_click,
+    MAX_INLINE_SUBAGENT_CRUMBS, SUBAGENT_PAGE_TURNS, compute_breadcrumb_crumbs,
+    md_links::handle_markdown_link_click, project_child_transcript_chunks,
 };
+use sage_gpui::file_actions::is_safe_external_open_path;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ChatScrollMemory, EditorTabKind, LoadedChat, SubagentTranscriptRequest, WorkbenchState,
+    EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
 };
 use sage_ui_model::ChatViewModelCache;
 use uuid::Uuid;
 
-struct Wave31Host(gpui::Entity<WorkbenchView>);
+struct Wave31Host {
+    view: gpui::Entity<WorkbenchView>,
+    width: f32,
+}
 
 impl gpui::Render for Wave31Host {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().w(px(1280.0)).h(px(720.0)).child(self.0.clone())
+        div()
+            .w(px(self.width))
+            .h(px(720.0))
+            .child(self.view.clone())
     }
 }
 
@@ -55,19 +62,70 @@ fn draw_settle(vcx: &mut VisualTestContext) {
     }
 }
 
+fn static_sel(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn click_selector(vcx: &mut VisualTestContext, selector: &'static str) {
+    let b = vcx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("expected debug_bounds for `{selector}`"));
+    vcx.simulate_click(b.center(), Modifiers::default());
+    draw_settle(vcx);
+}
+
+fn right_click_selector(vcx: &mut VisualTestContext, selector: &'static str) {
+    let b = vcx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("expected debug_bounds for `{selector}`"));
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Right,
+        position: b.center(),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    draw_settle(vcx);
+}
+
+fn wheel_selector_up(
+    vcx: &mut VisualTestContext,
+    selector: &'static str,
+    steps: usize,
+    delta_y: f32,
+) {
+    let b = vcx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("expected debug_bounds for `{selector}`"));
+    for _ in 0..steps {
+        vcx.simulate_event(ScrollEvent {
+            position: b.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(delta_y))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
+        });
+        draw_settle(vcx);
+    }
+}
+
 fn seed_long_chat_page(
     rt: &BackendRuntime,
     proj_id: &str,
     chat_id: &str,
     title: &str,
-) -> LoadedChat {
+) -> (LoadedChat, String) {
     let mut page = rt.load_chat_page(proj_id, chat_id).expect("load chat page");
     page.title = SafeText::new("title", title).expect("title");
     let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
     let para = "Long transcript paragraph for scroll preservation testing across F1 and F2 navigation transitions. ".repeat(14);
     let mut turns = Vec::new();
-    for ord in 1..=6u64 {
+    let mut mid_turn_id = String::new();
+    for ord in 1..=12u64 {
         let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+        if ord == 8 {
+            mid_turn_id = tid.as_str().to_owned();
+        }
         let iid = SageItemId::parse(Uuid::new_v4().to_string()).unwrap();
         turns.push(TurnProjection {
             conversation_target: true,
@@ -121,20 +179,94 @@ fn seed_long_chat_page(
     page.turns = BoundedVec::new("turns", turns).unwrap();
     let mut cache = ChatViewModelCache::new();
     let view = cache.apply_page(&page).clone();
-    LoadedChat { page, cache, view }
+    (LoadedChat { page, cache, view }, mid_turn_id)
 }
 
-fn setup_workspace(
-    cx: &mut TestAppContext,
-) -> (
-    PathBuf,
-    gpui::Entity<WorkbenchState>,
-    String,
-    String,
-    String,
-) {
+fn build_large_child_snapshot() -> ChildTranscriptSnapshot {
+    let mut turns = Vec::with_capacity(25);
+    for t in 1..=24usize {
+        turns.push(ChildTurn {
+            id: format!("ct-{t}"),
+            status: "completed".into(),
+            items: vec![ChildItem {
+                id: format!("ci-{t}-1"),
+                role: Some(ChildTextRole::Assistant),
+                observed_sequence: Some(1),
+                lifecycle: ItemLifecycle::Completed,
+                tool_state: None,
+                payload: NormalizedPayload::Text {
+                    text: SafeText::new("text", format!("Child turn {t} summary")).unwrap(),
+                    phase: None,
+                },
+            }],
+        });
+    }
+    let mut items_25 = Vec::with_capacity(301);
+    items_25.push(ChildItem {
+        id: "ci-25-nested-col".into(),
+        role: None,
+        observed_sequence: Some(1),
+        lifecycle: ItemLifecycle::Completed,
+        tool_state: Some(ToolState::Completed),
+        payload: NormalizedPayload::Collaboration {
+            label: SafeText::new("label", "Nested Explorer").unwrap(),
+            message: Some(SafeText::new("message", "Nested child work").unwrap()),
+            receiver_labels: BoundedVec::default(),
+            operation: Some(SafeText::new("op", "spawn").unwrap()),
+            agent_key: Some(SafeText::new("key", "grandchild-thread").unwrap()),
+            agent_keys: BoundedVec::default(),
+            agent_states: BoundedVec::default(),
+            model: None,
+            reasoning_effort: None,
+        },
+    });
+    for i in 2..=300usize {
+        items_25.push(ChildItem {
+            id: format!("ci-25-{i}"),
+            role: None,
+            observed_sequence: Some(i as u64),
+            lifecycle: ItemLifecycle::Completed,
+            tool_state: Some(ToolState::Completed),
+            payload: NormalizedPayload::ToolCall {
+                category: ToolCategory::List,
+                label: SafeText::new("label", format!("List step {i}")).unwrap(),
+                input_summary: None,
+                output_summary: None,
+                locations: BoundedVec::default(),
+                command_activity: Default::default(),
+                execution: ToolExecution::default(),
+            },
+        });
+    }
+    turns.push(ChildTurn {
+        id: "ct-25".into(),
+        status: "running".into(),
+        items: items_25,
+    });
+    ChildTranscriptSnapshot {
+        child_thread_id: "child-1".into(),
+        parent_thread_id: "parent-1".into(),
+        retention_limited: false,
+        turns,
+    }
+}
+
+struct TestWorkspace {
+    base: PathBuf,
+    state: gpui::Entity<WorkbenchState>,
+    pid: String,
+    chat_a: String,
+    chat_b: String,
+    mid_a: String,
+    mid_b: String,
+}
+
+fn setup_workspace(cx: &mut TestAppContext) -> TestWorkspace {
     cx.background_executor.allow_parking();
-    cx.update(gpui_component::init);
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
     let base = std::env::temp_dir().join(format!("sage-w31-{}", Uuid::new_v4()));
     let (profile, repo) = (base.join("profile"), base.join("repo"));
     std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -148,8 +280,9 @@ fn setup_workspace(
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat_a = rt.create_chat(&proj.id).unwrap();
     let chat_b = rt.create_chat(&proj.id).unwrap();
-    let loaded_a = seed_long_chat_page(&rt, &proj.id, &chat_a, "Rust File And Folder Analysis");
-    let loaded_b = seed_long_chat_page(&rt, &proj.id, &chat_b, "Secondary Split Thread");
+    let (loaded_a, mid_a) =
+        seed_long_chat_page(&rt, &proj.id, &chat_a, "Rust File And Folder Analysis");
+    let (loaded_b, mid_b) = seed_long_chat_page(&rt, &proj.id, &chat_b, "Secondary Split Thread");
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt);
         s.window_mode = WorkbenchWindowMode::Agent;
@@ -160,125 +293,126 @@ fn setup_workspace(
         s.chat_pages.insert(chat_b.clone(), loaded_b);
         s
     });
-    (base, state, proj.id, chat_a, chat_b)
+    TestWorkspace {
+        base,
+        state,
+        pid: proj.id,
+        chat_a,
+        chat_b,
+        mid_a,
+        mid_b,
+    }
 }
 
 #[gpui::test]
-fn f2_subagent_header_breadcrumb_nested_overflow_and_scroll_restore(cx: &mut TestAppContext) {
+fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestAppContext) {
     assert_eq!(MAX_INLINE_SUBAGENT_CRUMBS, 3);
-    assert_eq!(compute_breadcrumb_crumbs(1), (None, vec![0]));
     assert_eq!(compute_breadcrumb_crumbs(3), (None, vec![0, 1, 2]));
     assert_eq!(compute_breadcrumb_crumbs(4), (Some(0..2), vec![2, 3]));
-    assert_eq!(compute_breadcrumb_crumbs(5), (Some(0..3), vec![3, 4]));
 
-    let (base, state, _pid, chat_a, _chat_b) = setup_workspace(cx);
-    let st_win = state.clone();
-    let (_host, vcx) =
-        cx.add_window_view(move |w, cx| Wave31Host(cx.new(|cx| WorkbenchView::new(st_win, w, cx))));
+    // U1: 25 turns + a 300-item turn project completely with zero silent drops.
+    let large_snap = build_large_child_snapshot();
+    let projected = project_child_transcript_chunks(&large_snap, "parent-chat");
+    assert_eq!(projected.skipped_items, 0);
+    // 24 single-item turns (24 chunks) + turn 25's 300 items split into 2 chunks (256 + 44) = 26 chunks.
+    assert_eq!(
+        projected.chunks.len(),
+        26,
+        "all 25 child turns (with turn 25 split into 2 bounded 256-item chunks) must project"
+    );
+    let total_items: usize = projected
+        .chunks
+        .iter()
+        .map(|(_, proj)| proj.items.as_slice().len())
+        .sum();
+    assert_eq!(
+        total_items,
+        24 + 300,
+        "all 324 items across all 25 turns must project"
+    );
+
+    let ws = setup_workspace(cx);
+    let st_win = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(st_win, w, cx)),
+        width: 1280.0,
+    });
     draw_settle(vcx);
 
-    // Record a deliberate mid-transcript scroll position before opening a subagent.
-    let target_scroll_y = -240.0_f32;
-    vcx.update(|_, cx| {
-        ChatScrollMemory::record(&chat_a, target_scroll_y, false, cx);
-    });
+    // U4: real upward wheel scroll on parent chat (no synthetic ChatScrollMemory::record).
+    let turn_sel = static_sel(format!("turn-row-{}", ws.mid_a));
+    let initial_y = vcx.debug_bounds(turn_sel).map(|b| f32::from(b.origin.y));
+    wheel_selector_up(vcx, "chat-scope-primary", 4, 140.0);
+    let scrolled_y = f32::from(
+        vcx.debug_bounds(turn_sel)
+            .expect("mid turn visible after scroll")
+            .origin
+            .y,
+    );
+    assert!(
+        initial_y.is_none_or(|iy| (scrolled_y - iy).abs() > 20.0),
+        "U4: wheeling up must actually move rendered turn position (before={initial_y:?}, after={scrolled_y})"
+    );
 
-    state.update(vcx, |s, cx| {
+    ws.state.update(vcx, |s, cx| {
         s.open_subagent_transcript(
             SubagentTranscriptRequest {
-                parent_chat_id: chat_a.clone(),
+                parent_chat_id: ws.chat_a.clone(),
                 item_id: "item-sub-1".into(),
                 child_thread_id: "child-1".into(),
                 role_label: "App RS File Counter".into(),
                 harness_id: Some("claude-code-sdk".into()),
                 brand: Some(HarnessBrand::Claude),
-                model: Some("claude-sonnet".into()),
             },
             cx,
         );
-        // Seed a real child transcript snapshot with user prompt, tool call, and markdown answer.
         if let Some(frame) = s.subagent_stack.last_mut() {
             frame.loading = false;
             frame.error = None;
-            frame.snapshot = Some(ChildTranscriptSnapshot {
-                child_thread_id: "child-1".into(),
-                parent_thread_id: "parent-1".into(),
-                retention_limited: false,
-                turns: vec![ChildTurn {
-                    id: "ct-1".into(),
-                    status: "completed".into(),
-                    items: vec![
-                        ChildItem {
-                            id: "ci-1".into(),
-                            role: Some(ChildTextRole::User),
-                            observed_sequence: Some(1),
-                            lifecycle: ItemLifecycle::Completed,
-                            tool_state: None,
-                            payload: NormalizedPayload::Text {
-                                text: SafeText::new("text", "Count files in src/").unwrap(),
-                                phase: None,
-                            },
-                        },
-                        ChildItem {
-                            id: "ci-2".into(),
-                            role: None,
-                            observed_sequence: Some(2),
-                            lifecycle: ItemLifecycle::Completed,
-                            tool_state: Some(ToolState::Completed),
-                            payload: NormalizedPayload::ToolCall {
-                                category: ToolCategory::List,
-                                label: SafeText::new("label", "List src").unwrap(),
-                                input_summary: None,
-                                output_summary: None,
-                                locations: BoundedVec::default(),
-                                command_activity: Default::default(),
-                                execution: ToolExecution::default(),
-                            },
-                        },
-                        ChildItem {
-                            id: "ci-3".into(),
-                            role: Some(ChildTextRole::Assistant),
-                            observed_sequence: Some(3),
-                            lifecycle: ItemLifecycle::Completed,
-                            tool_state: None,
-                            payload: NormalizedPayload::Text {
-                                text: SafeText::new("text", "**Found 1 file** in `src/`.").unwrap(),
-                                phase: None,
-                            },
-                        },
-                    ],
-                }],
-            });
+            frame.snapshot = Some(large_snap.clone());
+            frame.snapshot_rev = frame.snapshot_rev.wrapping_add(1);
         }
     });
     draw_settle(vcx);
 
-    state.read_with(vcx, |s, _| {
-        assert_eq!(s.subagent_stack.len(), 1);
-        assert_eq!(
-            s.subagent_stack[0].harness_id.as_deref(),
-            Some("claude-code-sdk")
-        );
-        assert_eq!(s.subagent_stack[0].brand, Some(HarnessBrand::Claude));
-        assert_eq!(
-            s.subagent_stack[0].saved_parent_scroll_y,
-            Some(target_scroll_y)
-        );
-    });
+    assert!(vcx.debug_bounds("hdr-crumb-chat-primary").is_some());
+    assert!(vcx.debug_bounds("subagent-transcript-scroll").is_some());
     assert!(
-        vcx.debug_bounds("hdr-crumb-chat-primary").is_some(),
-        "F2: parent chat crumb must render in pane header"
-    );
-    assert!(
-        vcx.debug_bounds("hdr-crumb-sub-primary-0").is_some(),
-        "F2: subagent crumb must render in pane header"
-    );
-    assert!(
-        vcx.debug_bounds("subagent-transcript-scroll").is_some(),
-        "F2: read-only subagent transcript scroll area must mount"
+        vcx.debug_bounds("subagent-load-earlier").is_some(),
+        "U1: 25-turn child must initially window to {SUBAGENT_PAGE_TURNS} turns with Load earlier button"
     );
 
-    // Push 3 more nested subagents (total 4) -> overflow "…" control appears past 3 levels.
+    // U2: physically clicking a nested Collaboration row inside a read-only subagent must be a no-op.
+    let nested_sel = static_sel(format!(
+        "sub-col-primary-{}",
+        projected.chunks[24].1.items.as_slice()[0].id.as_str()
+    ));
+    click_selector(vcx, nested_sel);
+    ws.state.read_with(vcx, |s, _| {
+        assert_eq!(
+            s.subagent_stack.len(),
+            1,
+            "U2: nested click must not push broken frame"
+        );
+        assert!(s.subagent_stack[0].error.is_none());
+    });
+
+    // U1: clicking "Load earlier turns" loads the remaining 5 turns (all 25 visible).
+    click_selector(vcx, "subagent-load-earlier");
+    assert!(
+        vcx.debug_bounds("subagent-load-earlier").is_none(),
+        "U1: Load earlier button must clear once all 25 turns are loaded"
+    );
+    let first_turn_sel = static_sel(format!(
+        "sub-turn-row-{}",
+        projected.chunks[0].1.id.as_str()
+    ));
+    assert!(
+        vcx.debug_bounds(first_turn_sel).is_some(),
+        "U1: turn 1 of 25 must mount after loading earlier page"
+    );
+
+    // Push 3 more levels (total 4) -> overflow "…" appears.
     for (idx, (child_id, role, brand)) in [
         ("child-2", "AST Scanner", HarnessBrand::Codex),
         ("child-3", "Symbol Indexer", HarnessBrand::Antigravity),
@@ -287,147 +421,291 @@ fn f2_subagent_header_breadcrumb_nested_overflow_and_scroll_restore(cx: &mut Tes
     .into_iter()
     .enumerate()
     {
-        state.update(vcx, |s, cx| {
+        ws.state.update(vcx, |s, cx| {
             s.open_subagent_transcript(
                 SubagentTranscriptRequest {
-                    parent_chat_id: chat_a.clone(),
+                    parent_chat_id: ws.chat_a.clone(),
                     item_id: format!("item-sub-{}", idx + 2),
                     child_thread_id: child_id.into(),
                     role_label: role.into(),
                     harness_id: None,
                     brand: Some(brand),
-                    model: None,
                 },
                 cx,
             );
         });
     }
     draw_settle(vcx);
-    assert!(
-        vcx.debug_bounds("hdr-crumb-overflow-primary").is_some(),
-        "F2: >3 nested subagent levels must show overflow ellipsis crumb"
+    assert!(vcx.debug_bounds("hdr-crumb-overflow-primary").is_some());
+
+    // U4: real Escape keystroke pops 4 -> 3; real Alt+Left keystroke pops 3 -> 2.
+    vcx.simulate_keystrokes("escape");
+    draw_settle(vcx);
+    assert_eq!(
+        ws.state.read_with(vcx, |s, _| s.subagent_stack.len()),
+        3,
+        "U4: Escape keystroke must pop one subagent level"
+    );
+    vcx.simulate_keystrokes("alt-left");
+    draw_settle(vcx);
+    assert_eq!(
+        ws.state.read_with(vcx, |s, _| s.subagent_stack.len()),
+        2,
+        "U4: Alt+Left keystroke must pop one subagent level"
     );
 
-    // Alt+Left (`navigate_back`) pops one level (4 -> 3).
-    state.update(vcx, |s, cx| s.navigate_back(cx));
-    draw_settle(vcx);
-    assert_eq!(state.read_with(vcx, |s, _| s.subagent_stack.len()), 3);
-
-    // Clicking the parent chat crumb returns to depth 0 and restores parent scroll offset.
-    state.update(vcx, |s, cx| s.truncate_subagent_stack(0, cx));
-    draw_settle(vcx);
-    assert!(state.read_with(vcx, |s, _| s.subagent_stack.is_empty()));
-    let restored = vcx.read(|cx| ChatScrollMemory::last_for_chat(&chat_a, cx));
-    assert!(
-        restored.is_some_and(|m| (m.scroll_y - target_scroll_y).abs() <= 2.0 && !m.following),
-        "F2: returning to parent chat via header crumb must restore saved scroll (got {restored:?})"
+    // U4: physically clicking the chat crumb returns to depth 0 and restores REAL rendered scroll.
+    click_selector(vcx, "hdr-crumb-chat-primary");
+    assert!(ws.state.read_with(vcx, |s, _| s.subagent_stack.is_empty()));
+    let restored_y = f32::from(
+        vcx.debug_bounds(turn_sel)
+            .expect("mid turn visible after returning via chat crumb")
+            .origin
+            .y,
     );
-    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        (restored_y - scrolled_y).abs() <= 4.0,
+        "U4: real rendered turn-row y must match before={scrolled_y}, got {restored_y}"
+    );
+    let _ = std::fs::remove_dir_all(&ws.base);
 }
 
 #[gpui::test]
-fn f1_file_links_open_editor_with_back_to_chat_and_scroll_restore(cx: &mut TestAppContext) {
-    let (base, state, pid, chat_a, chat_b) = setup_workspace(cx);
-    // Put chat_a + chat_b into a split with secondary (chat_b) active so we also test split return.
-    state.update(cx, |s, cx| {
+fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut TestAppContext) {
+    let ws = setup_workspace(cx);
+    ws.state.update(cx, |s, cx| {
         s.split_chats = Some(sage_domain::chat::AgentChatSplit {
-            project_id: pid.clone(),
-            primary_chat_id: chat_a.clone(),
-            secondary_chat_id: chat_b.clone(),
+            project_id: ws.pid.clone(),
+            primary_chat_id: ws.chat_a.clone(),
+            secondary_chat_id: ws.chat_b.clone(),
             split_percent: 50,
         });
-        s.active_chat_id = Some(chat_b.clone());
+        s.active_chat_id = Some(ws.chat_b.clone());
         cx.notify();
     });
 
-    let st_win = state.clone();
-    let (_host, vcx) =
-        cx.add_window_view(move |w, cx| Wave31Host(cx.new(|cx| WorkbenchView::new(st_win, w, cx))));
-    draw_settle(vcx);
-
-    let saved_y = -185.0_f32;
-    vcx.update(|_, cx| {
-        ChatScrollMemory::record(&chat_b, saved_y, false, cx);
-    });
-
-    // Click a Markdown file link with a line number from Agent mode.
-    vcx.update(|_, cx| {
-        handle_markdown_link_click("src/sample.rs#L3", &state, cx);
+    let st_win = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(st_win, w, cx)),
+        width: 1280.0,
     });
     draw_settle(vcx);
 
-    state.read_with(vcx, |s, _| {
-        assert_eq!(
-            s.window_mode,
-            WorkbenchWindowMode::Editor,
-            "F1: file link click must switch to Editor mode"
-        );
+    // U4: scroll secondary pane with real wheel events and record real turn-row y.
+    let turn_sel_b = static_sel(format!("turn-row-{}", ws.mid_b));
+    let initial_y = vcx.debug_bounds(turn_sel_b).map(|b| f32::from(b.origin.y));
+    wheel_selector_up(vcx, "chat-scope-secondary", 4, 140.0);
+    let scrolled_y = f32::from(
+        vcx.debug_bounds(turn_sel_b)
+            .expect("secondary mid turn visible after scroll")
+            .origin
+            .y,
+    );
+    assert!(initial_y.is_none_or(|iy| (scrolled_y - iy).abs() > 20.0));
+
+    vcx.update(|_, cx| {
+        handle_markdown_link_click("src/sample.rs#L3", &ws.state, cx);
+    });
+    draw_settle(vcx);
+
+    ws.state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
         let tab = s
             .editor_tabs
             .iter()
             .find(|t| s.active_editor_tab_id.as_deref() == Some(t.id.as_str()))
-            .expect("F1: active File tab must open");
-        assert!(
-            matches!(&tab.kind, EditorTabKind::File { resource, .. } if resource.relative_path == "src/sample.rs"),
-            "F1: opened tab must be a File tab for src/sample.rs"
-        );
-        let origin = s.editor_origin.as_ref().expect("F1: origin chat recorded");
-        assert_eq!(origin.chat_id, chat_b);
+            .expect("active File tab");
+        assert!(matches!(
+            &tab.kind,
+            EditorTabKind::File { resource, .. } if resource.relative_path == "src/sample.rs"
+        ));
+        let origin = s.editor_origin.as_ref().expect("origin chat");
+        assert_eq!(origin.chat_id, ws.chat_b);
         assert_eq!(origin.chat_title, "Secondary Split Thread");
-        assert!(origin.split_secondary);
-        assert_eq!(origin.scroll_y, Some(saved_y));
     });
-    let back_bounds = vcx
-        .debug_bounds("editor-back-to-chat")
-        .expect("F1: BackButton must appear in Editor tab strip when opened from a chat");
-    let icon_bounds = vcx
-        .debug_bounds("editor-back-to-chat-icon")
-        .expect("BackButton icon bounds");
-    let label_bounds = vcx
-        .debug_bounds("editor-back-to-chat-label")
-        .expect("BackButton label bounds");
-    assert!(
-        (f32::from(back_bounds.size.height) - 28.0).abs() <= 0.5,
-        "BackButton canonical height must be 28px (got {:?})",
-        back_bounds.size.height
-    );
-    let icon_mid_y = f32::from(icon_bounds.origin.y) + f32::from(icon_bounds.size.height) * 0.5;
-    let label_mid_y = f32::from(label_bounds.origin.y) + f32::from(label_bounds.size.height) * 0.5;
-    assert!(
-        (icon_mid_y - label_mid_y).abs() <= 0.5,
-        "BackButton icon midline ({icon_mid_y}) must align optically with label midline ({label_mid_y})"
-    );
 
-    // Alt+Left (`navigate_back`) returns to Agent mode, same chat, same split, same scroll offset.
-    state.update(vcx, |s, cx| s.navigate_back(cx));
+    let back_b = vcx.debug_bounds("editor-back-to-chat").expect("BackButton");
+    let icon_b = vcx.debug_bounds("editor-back-to-chat-icon").expect("icon");
+    let label_b = vcx
+        .debug_bounds("editor-back-to-chat-label")
+        .expect("label");
+    assert!((f32::from(back_b.size.height) - 28.0).abs() <= 0.5);
+    assert!((f32::from(icon_b.center().y) - f32::from(label_b.center().y)).abs() <= 0.5);
+
+    // U7: right-click Editor File tab opens context menu with Open externally & Reveal in folder.
+    right_click_selector(vcx, "editor-tab-shell-0");
+    assert!(
+        vcx.debug_bounds("file-ctx-open-external").is_some(),
+        "U7: Editor File tab context menu must offer Open externally"
+    );
+    assert!(
+        vcx.debug_bounds("file-ctx-reveal-folder").is_some(),
+        "U7: Editor File tab context menu must offer Reveal in folder"
+    );
+    vcx.simulate_keystrokes("escape");
     draw_settle(vcx);
-    state.read_with(vcx, |s, _| {
+    assert!(vcx.debug_bounds("file-ctx-open-external").is_none());
+
+    // U4: physically clicking editor-back-to-chat returns to Agent, same split, same REAL scroll.
+    click_selector(vcx, "editor-back-to-chat");
+    ws.state.read_with(vcx, |s, _| {
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
-        assert_eq!(s.active_chat_id.as_deref(), Some(chat_b.as_str()));
+        assert_eq!(s.active_chat_id.as_deref(), Some(ws.chat_b.as_str()));
         assert!(s.editor_origin.is_none());
         assert!(
             s.split_chats
                 .as_ref()
-                .is_some_and(|sp| sp.secondary_chat_id == chat_b)
+                .is_some_and(|sp| sp.secondary_chat_id == ws.chat_b)
         );
     });
-    let restored = vcx.read(|cx| ChatScrollMemory::last_for_chat(&chat_b, cx));
+    let restored_y = f32::from(
+        vcx.debug_bounds(turn_sel_b)
+            .expect("secondary mid turn visible after BackButton click")
+            .origin
+            .y,
+    );
     assert!(
-        restored.is_some_and(|m| (m.scroll_y - saved_y).abs() <= 2.0 && !m.following),
-        "F1: Back to chat must restore scroll offset (got {restored:?})"
+        (restored_y - scrolled_y).abs() <= 4.0,
+        "U4: BackButton click must restore real rendered scroll (before={scrolled_y}, got={restored_y})"
+    );
+
+    // U4: Alt+Left keystroke from Editor also returns to Agent chat.
+    vcx.update(|_, cx| {
+        handle_markdown_link_click("src/sample.rs", &ws.state, cx);
+    });
+    draw_settle(vcx);
+    assert_eq!(
+        ws.state.read_with(vcx, |s, _| s.window_mode),
+        WorkbenchWindowMode::Editor
+    );
+    vcx.simulate_keystrokes("alt-left");
+    draw_settle(vcx);
+    assert_eq!(
+        ws.state.read_with(vcx, |s, _| s.window_mode),
+        WorkbenchWindowMode::Agent
+    );
+
+    // U7: right-click an Agent right-pane Files-tree row opens the same shared context menu.
+    ws.state.update(vcx, |s, cx| {
+        s.split_chats = None;
+        s.open_right_pane_lens(RightPaneLens::Files, cx);
+    });
+    draw_settle(vcx);
+    click_selector(vcx, "rp-tree-entry-src");
+    right_click_selector(vcx, "rp-tree-entry-src/sample.rs");
+    assert!(
+        vcx.debug_bounds("file-ctx-open-external").is_some(),
+        "U7: Files-tree row context menu must offer Open externally"
+    );
+    assert!(
+        vcx.debug_bounds("file-ctx-reveal-folder").is_some(),
+        "U7: Files-tree row context menu must offer Reveal in folder"
     );
 
     // Entering Editor mode directly shows NO Back-to-chat control.
-    state.update(vcx, |s, cx| {
+    ws.state.update(vcx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
     });
     draw_settle(vcx);
-    assert!(state.read_with(vcx, |s, _| s.editor_origin.is_none()));
+    assert!(vcx.debug_bounds("editor-back-to-chat").is_none());
+    let _ = std::fs::remove_dir_all(&ws.base);
+}
+
+#[gpui::test]
+fn u5_narrow_360px_breadcrumb_and_u7_external_open_safety(cx: &mut TestAppContext) {
+    // U7 fail-closed safety table: allow benign docs/media/source, reject executables/scripts/UNC.
+    for safe in [
+        r"D:\repo\README.md",
+        r"D:\repo\src\main.rs",
+        r"D:\repo\diagram.png",
+        r"D:\repo\spec.pdf",
+        r"D:\repo\data.csv",
+    ] {
+        assert!(
+            is_safe_external_open_path(Path::new(safe)),
+            "safe file must be allowed: {safe}"
+        );
+    }
+    for blocked in [
+        r"D:\repo\run.exe",
+        r"D:\repo\build.bat",
+        r"D:\repo\build.cmd",
+        r"D:\repo\deploy.ps1",
+        r"D:\repo\script.py",
+        r"D:\repo\script.pyw",
+        r"D:\repo\hook.dll",
+        r"D:\repo\site.url",
+        r"D:\repo\macro.docm",
+        r"D:\repo\sheet.xlsm",
+        r"D:\repo\deck.pptm",
+        r"D:\repo\tool.jar",
+        r"D:\repo\saver.scr",
+        r"D:\repo\legacy.com",
+        r"D:\repo\app.hta",
+        r"D:\repo\job.wsf",
+        r"D:\repo\keys.reg",
+        r"D:\repo\pkg.msix",
+        r"D:\repo\evil.vbs",
+        r"D:\repo\shortcut.lnk",
+        r"\\evil-server\share\notes.txt",
+        r"D:\repo\..\escape.txt",
+    ] {
+        assert!(
+            !is_safe_external_open_path(Path::new(blocked)),
+            "unsafe path must be blocked: {blocked}"
+        );
+    }
+
+    // U5: at 360px pane width with 3 subagent levels, project collapses to icon and trail never
+    // overlaps the Find header button.
+    let ws = setup_workspace(cx);
+    let st_win = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(st_win, w, cx)),
+        width: 408.0, // 48px icon rail + 360px chat pane
+    });
+    for (idx, role) in [
+        "Long Architecture Auditor",
+        "Workspace Dependency Inspector",
+        "Final Verification Runner",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ws.state.update(vcx, |s, cx| {
+            s.open_subagent_transcript(
+                SubagentTranscriptRequest {
+                    parent_chat_id: ws.chat_a.clone(),
+                    item_id: format!("u5-sub-{idx}"),
+                    child_thread_id: format!("u5-child-{idx}"),
+                    role_label: role.into(),
+                    harness_id: None,
+                    brand: Some(HarnessBrand::Codex),
+                },
+                cx,
+            );
+        });
+    }
+    draw_settle(vcx);
+
+    let trail = vcx
+        .debug_bounds("hdr-crumb-trail-primary")
+        .expect("U5: breadcrumb trail bounds");
+    let find_btn = vcx
+        .debug_bounds("hdr-chat-find-primary")
+        .expect("U5: header Find button bounds");
     assert!(
-        vcx.debug_bounds("editor-back-to-chat").is_none(),
-        "F1: entering Editor directly must NOT render Back-to-chat control"
+        f32::from(trail.origin.x + trail.size.width) <= f32::from(find_btn.origin.x) + 0.5,
+        "U5: breadcrumb trail ({:?}) must clip before Find button ({:?})",
+        trail,
+        find_btn
     );
-    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        vcx.debug_bounds("hdr-crumb-project-label-primary")
+            .is_none(),
+        "U5: project crumb must collapse to its Folder icon at 360px pane width"
+    );
+    let _ = std::fs::remove_dir_all(&ws.base);
 }
 
 #[test]
@@ -450,12 +728,20 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "RightPaneLens::File,",
         "RightPaneLens::File =>",
         "RightPaneLens::File)",
+        "RightPaneLens::Preview",
+        "pending_preview_url",
+        "LOCAL_PRESETS",
+        "close_subagent_transcript",
+        "active_subagent(",
+        "clear_chat(",
+        "split_secondary",
+        "fpeek-",
+        "show_artifact_count",
+        "version_badge",
         "subagent-back-top",
         "subagent-back-foot",
         "Subagent transcript · Read-only",
     ];
-    // Non-back-navigation icon usages (history arrows, prev/next find/review/pagination/lightbox,
-    // narrow popover submenu row). Every back-to-parent/view control MUST live in back_button.rs.
     let allowed_left_icon_files = [
         "back_button.rs",
         "browser/toolbar.rs",

@@ -49,7 +49,7 @@ pub const fn right_pane_toolbar_tooltips(
 pub fn build_right_pane_tabs(
     open_tabs: &[RightPaneLens],
     active_lens: RightPaneLens,
-    preview_title: Option<&str>,
+    browser_titles: &[(u64, String)],
     unread_artifacts: bool,
 ) -> Vec<RightPaneTabSpec> {
     let mut tabs = Vec::with_capacity(open_tabs.len() + 1);
@@ -58,7 +58,7 @@ pub fn build_right_pane_tabs(
             lens,
             lens == active_lens,
             true,
-            preview_title,
+            browser_titles,
             unread_artifacts,
         ) {
             tabs.push(spec);
@@ -76,7 +76,7 @@ pub fn build_right_pane_tabs(
         });
     } else if !tabs.iter().any(|t| t.lens == active_lens)
         && let Some(spec) =
-            tab_spec_for_lens(active_lens, true, true, preview_title, unread_artifacts)
+            tab_spec_for_lens(active_lens, true, true, browser_titles, unread_artifacts)
     {
         tabs.push(spec);
     }
@@ -88,16 +88,18 @@ fn tab_spec_for_lens(
     lens: RightPaneLens,
     active: bool,
     closable: bool,
-    preview_title: Option<&str>,
+    browser_titles: &[(u64, String)],
     unread_artifacts: bool,
 ) -> Option<RightPaneTabSpec> {
     let label = match lens {
         RightPaneLens::Changes => "Changes".to_owned(),
         RightPaneLens::Files => "Files".to_owned(),
-        RightPaneLens::Preview => preview_title
-            .map(str::trim)
+        RightPaneLens::Browser(id) => browser_titles
+            .iter()
+            .find(|(tid, _)| *tid == id)
+            .map(|(_, t)| t.trim())
             .filter(|s| !s.is_empty())
-            .unwrap_or("Preview")
+            .unwrap_or("Browser")
             .to_owned(),
         RightPaneLens::Artifacts => "Artifacts".to_owned(),
         RightPaneLens::Terminal => "Terminal".to_owned(),
@@ -141,7 +143,7 @@ pub fn resolve_artifact_update_focus(
     let user_viewing_active_lens = prev_open
         && matches!(
             prev_lens,
-            RightPaneLens::Preview
+            RightPaneLens::Browser(_)
                 | RightPaneLens::Changes
                 | RightPaneLens::Files
                 | RightPaneLens::Terminal

@@ -1,11 +1,10 @@
-//! Bounded (32-file) `42px` Changed-Files Summary card with `Review` CTA & peek rows.
+//! Bounded (32-file) `42px` Changed-Files Summary card with `Review` CTA & file-edit rows.
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{FileChangeProjection, FileOperation};
 use sage_domain::resource::ResourceRef;
@@ -136,7 +135,7 @@ pub(super) fn render_file_edits_card(
             card = card.child(render_file_edit_row(
                 ch,
                 format!("fedit-{slot_tag}-{item_id}-{idx}"),
-                format!("fpeek-{slot_tag}-{item_id}-{idx}"),
+                format!("fedit-open-{slot_tag}-{item_id}-{idx}"),
                 state,
                 palette,
             ));
@@ -158,7 +157,7 @@ pub(super) fn render_file_edits_card(
 fn render_file_edit_row(
     ch: &FileChangeProjection,
     row_id: String,
-    peek_id: String,
+    open_editor_id: String,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> impl IntoElement {
@@ -179,7 +178,7 @@ fn render_file_edit_row(
     };
     let review_st = state.clone();
     let review_res = clickable.clone();
-    let peek_st = state.clone();
+    let editor_st = state.clone();
     let hover_bg = palette.row_hover;
 
     h_flex()
@@ -231,19 +230,10 @@ fn render_file_edit_row(
             )
         })
         .when_some(clickable, |d, res| {
-            d.child(
-                Button::new(SharedString::from(peek_id))
-                    .icon(IconName::Eye)
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .tooltip("Open in Editor")
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        peek_st.update(cx, |s, cx| {
-                            s.open_file_in_editor(res.clone(), cx);
-                        });
-                    }),
-            )
+            d.child(crate::agent::widgets::open_in_editor_button(
+                open_editor_id,
+                Some(res),
+                editor_st,
+            ))
         })
 }

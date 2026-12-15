@@ -18,12 +18,6 @@ use crate::theme::SagePalette;
 use super::preview_fallback::render_fallback;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
-const LOCAL_PRESETS: &[(&str, &str)] = &[
-    ("Local :3000", "http://127.0.0.1:3000"),
-    ("Vite :5173", "http://127.0.0.1:5173"),
-    ("Server :8080", "http://127.0.0.1:8080"),
-];
-
 pub(super) fn render_preview_surface(
     pane: &BrowserPane,
     p: SagePalette,
@@ -31,11 +25,11 @@ pub(super) fn render_preview_surface(
 ) -> AnyElement {
     let mono = cx.theme().mono_font_family.clone();
     let content = match &pane.surface {
-        EngineSurface::Idle => render_idle(p, cx),
+        EngineSurface::Idle => render_idle(pane, p, cx),
         EngineSurface::Loading { url, message } => render_loading(url, message, p, &mono),
         EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
         EngineSurface::Fallback { state, engine_note } => {
-            render_fallback(state, engine_note.as_deref(), p, &mono, cx)
+            render_fallback(pane, state, engine_note.as_deref(), p, &mono, cx)
         }
     };
 
@@ -127,9 +121,23 @@ fn render_live_frame(
                         {
                             if this.annotate_active {
                                 this.dispatch_inspect(x, y, cx);
+                            } else if ev.modifiers.control || ev.modifiers.platform {
+                                this.dispatch_open_link_at(x, y, cx);
                             } else {
                                 this.dispatch_click(x, y, cx);
                             }
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        this.menu_open = false;
+                        window.focus(&this.preview_focus, cx);
+                        if let Some(bounds) = this.frame_bounds.get()
+                            && let Some((x, y)) = map_point_to_viewport(ev.position, bounds, vw, vh)
+                        {
+                            this.dispatch_open_link_at(x, y, cx);
                         }
                     }),
                 )
@@ -224,7 +232,12 @@ fn map_point_to_viewport(
     ))
 }
 
-pub(super) fn render_idle(p: SagePalette, cx: &mut Context<BrowserPane>) -> AnyElement {
+pub(super) fn render_idle(
+    pane: &BrowserPane,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> AnyElement {
+    let detected = &pane.detected_dev_ports;
     v_flex()
         .flex_1()
         .size_full()
@@ -242,13 +255,13 @@ pub(super) fn render_idle(p: SagePalette, cx: &mut Context<BrowserPane>) -> AnyE
                 .text_sm()
                 .font_semibold()
                 .text_color(p.text_primary)
-                .child("Browser Preview"),
+                .child("Browser"),
         )
         .child(
             div()
                 .text_xs()
                 .text_color(p.text_muted)
-                .child("Enter a URL above or pick a local server to preview."),
+                .child("Enter a URL above to start browsing."),
         )
         .child(
             h_flex()
@@ -266,10 +279,10 @@ pub(super) fn render_idle(p: SagePalette, cx: &mut Context<BrowserPane>) -> AnyE
                             this.launch_live_engine(window, cx);
                         })),
                 )
-                .children(LOCAL_PRESETS.iter().enumerate().map(|(idx, (label, url))| {
-                    let target = (*url).to_owned();
-                    Button::new(SharedString::from(format!("preset-{idx}")))
-                        .label(*label)
+                .children(detected.iter().map(|&port| {
+                    let target = format!("http://127.0.0.1:{port}");
+                    Button::new(SharedString::from(format!("detected-dev-{port}")))
+                        .label(format!("localhost:{port}"))
                         .small()
                         .secondary()
                         .on_click(cx.listener(move |this, _, window, cx| {

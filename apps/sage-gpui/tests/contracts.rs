@@ -1469,16 +1469,20 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
         assert!(!s.right_pane_expanded);
     });
 
-    // 3. Pinned-app preview routing queues the target URL and opens Preview in the right pane.
-    reopened_closed.update(cx, |s, cx| {
-        s.open_preview_url("https://example.com/docs".to_owned(), cx);
+    // 3. Pinned-app preview routing opens a new independent Browser tab and queues its URL.
+    let opened_tab_id = reopened_closed.update(cx, |s, cx| {
+        s.open_preview_url("https://example.com/docs".to_owned(), cx)
     });
     reopened_closed.read_with(cx, |s, _| {
+        let id = opened_tab_id.expect("browser tab id");
         assert_eq!(
-            s.pending_preview_url.as_deref(),
-            Some("https://example.com/docs")
+            s.pending_browser_navs,
+            vec![(id, "https://example.com/docs".to_owned())]
         );
-        assert_eq!(s.right_pane_lens, sage_gpui::state::RightPaneLens::Preview);
+        assert_eq!(
+            s.right_pane_lens,
+            sage_gpui::state::RightPaneLens::Browser(id)
+        );
         assert!(s.right_pane_open);
     });
 
@@ -3013,7 +3017,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
     });
     state.read_with(cx, |s, _| {
         assert_eq!(s.lightbox.as_ref().map(|l| l.active_index), Some(1));
-        assert_eq!(s.right_pane_lens, RightPaneLens::Preview);
+        assert!(matches!(s.right_pane_lens, RightPaneLens::Browser(_)));
         assert!(s.right_pane_open);
         // Universal cold slash controls (`/goal` + `/model`) exist across all 4 harnesses.
         for hid in ["claude-code", "codex", "antigravity", "pi"] {

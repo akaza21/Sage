@@ -61,12 +61,8 @@ fn browser_viewport_theme_sync_and_prompt_url_hygiene_contracts() {
 fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() {
     // When launcher (`NewTab`) is active while `Changes` is open in the background,
     // header MUST show active `Home` tab (never ONLY `Changes`).
-    let launcher_tabs = build_right_pane_tabs(
-        &[RightPaneLens::Changes],
-        RightPaneLens::NewTab,
-        None,
-        false,
-    );
+    let launcher_tabs =
+        build_right_pane_tabs(&[RightPaneLens::Changes], RightPaneLens::NewTab, &[], false);
     let active = launcher_tabs
         .iter()
         .find(|t| t.active)
@@ -79,11 +75,16 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
             .any(|t| t.label == "Changes" && !t.active)
     );
 
-    // Unread artifact badge renders on inactive Artifacts tab and clears when active.
+    // Unread artifact badge renders on inactive Artifacts tab and clears when active;
+    // multiple Browser tabs carry their own independent titles.
     let preview_tabs = build_right_pane_tabs(
-        &[RightPaneLens::Preview, RightPaneLens::Artifacts],
-        RightPaneLens::Preview,
-        Some("Example Domain"),
+        &[
+            RightPaneLens::Browser(1),
+            RightPaneLens::Browser(2),
+            RightPaneLens::Artifacts,
+        ],
+        RightPaneLens::Browser(1),
+        &[(1, "Example Domain".to_owned()), (2, "Docs".to_owned())],
         true,
     );
     let art_tab = preview_tabs
@@ -91,6 +92,8 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
         .find(|t| t.lens == RightPaneLens::Artifacts)
         .expect("artifacts tab");
     assert!(art_tab.has_unread_badge && !art_tab.active);
+    assert_eq!(preview_tabs[0].label, "Example Domain");
+    assert_eq!(preview_tabs[1].label, "Docs");
 
     // Toolbar tooltips are distinct and never say "Close" on `+` or expand.
     let tips = right_pane_toolbar_tooltips(false, false);
@@ -104,9 +107,9 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
         "Restore pane"
     );
 
-    // Background artifact arrival never steals focus from Preview or Changes.
+    // Background artifact arrival never steals focus from Browser or Changes.
     for active_lens in [
-        RightPaneLens::Preview,
+        RightPaneLens::Browser(1),
         RightPaneLens::Changes,
         RightPaneLens::Files,
     ] {
@@ -116,9 +119,9 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
     }
     // Auto-opens when right pane was closed, on empty launcher, or on explicit click.
     for (prev_open, prev_lens, explicit) in [
-        (false, RightPaneLens::Preview, false),
+        (false, RightPaneLens::Browser(1), false),
         (true, RightPaneLens::NewTab, false),
-        (true, RightPaneLens::Preview, true),
+        (true, RightPaneLens::Browser(1), true),
     ] {
         let res =
             resolve_artifact_update_focus(prev_open, prev_lens, RightPaneLens::Artifacts, explicit);

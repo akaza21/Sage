@@ -306,6 +306,7 @@ impl ChromiumSession {
         if self.handle_sandbox_cdp_event(&msg)? {
             return Ok(None);
         }
+        self.handle_window_open_event(&msg);
         if msg["method"].as_str() != Some("Page.screencastFrame") {
             return Ok(None);
         }

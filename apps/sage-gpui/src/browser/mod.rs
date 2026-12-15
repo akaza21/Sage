@@ -14,12 +14,14 @@ mod pinned;
 mod preview;
 mod preview_fallback;
 mod session;
+mod shared_host;
 mod toolbar;
 pub mod viewport_hygiene;
 mod warm_start;
 mod worker;
 
 pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
+pub use fetch::{COMMON_DEV_PORTS, detect_local_dev_servers};
 pub use viewport_hygiene::{
     ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, compute_browser_viewport,
     desktop_viewport_needs_sync, emulated_color_scheme_params, is_sandbox_request_allowed,
@@ -32,8 +34,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels,
-    Render, Styled, Subscription, Task, Window, prelude::FluentBuilder as _,
+    AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement, Pixels, Render, Styled, Subscription, Task, Window,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{
     input::{InputEvent, InputState},
@@ -41,7 +44,7 @@ use gpui_component::{
 };
 use sage_workbench_store::PinnedAppRecord;
 
-use crate::runtime::{OriginCredential, exact_autofill_origin};
+use crate::runtime::OriginCredential;
 use crate::state::WorkbenchState;
 use cdp_input::LiveFrame;
 use fetch::PreviewState;
@@ -62,6 +65,8 @@ enum EngineSurface {
         engine_note: Option<String>,
     },
 }
+
+pub const BROWSER_URL_PLACEHOLDER: &str = "Search or enter URL";
 
 /// Cross-platform Live Browser Preview & Pinned Web Apps pane (`R08–R11`).
 ///
@@ -116,12 +121,24 @@ pub struct BrowserPane {
     pub(super) preview_focus: FocusHandle,
     pub(super) visible: bool,
     pub(super) mode: BrowserPaneMode,
+    pub(super) browser_tab_id: Option<u64>,
+    pub(super) detected_dev_ports: Vec<u16>,
+    pub(super) dev_probe_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl BrowserPane {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new_with_mode(state, BrowserPaneMode::Standard, window, cx)
+        Self::new_with_mode(state, BrowserPaneMode::Standard, None, window, cx)
+    }
+
+    pub fn new_for_tab(
+        state: Entity<WorkbenchState>,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_mode(state, BrowserPaneMode::Standard, Some(tab_id), window, cx)
     }
 
     /// Creates a locked-down preview pane for a single sandboxed HTML artifact:
@@ -139,6 +156,7 @@ impl BrowserPane {
                 allowed_url,
                 auth_token,
             }),
+            None,
             window,
             cx,
         )
@@ -147,17 +165,16 @@ impl BrowserPane {
     fn new_with_mode(
         state: Entity<WorkbenchState>,
         mode: BrowserPaneMode,
+        browser_tab_id: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("http://127.0.0.1:3000 or https://...")
-        });
+        let url_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(BROWSER_URL_PLACEHOLDER));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in page..."));
-        let pin_title_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("App title (e.g. Local Dev)"));
+        let pin_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("App title"));
         let pin_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:3000"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com"));
 
         let url_sub = cx.subscribe_in(
             &url_input,
@@ -279,6 +296,9 @@ impl BrowserPane {
             preview_focus: cx.focus_handle(),
             visible: true,
             mode,
+            browser_tab_id,
+            detected_dev_ports: Vec::new(),
+            dev_probe_task: None,
             _subscriptions: vec![
                 url_sub,
                 find_sub,
@@ -290,60 +310,10 @@ impl BrowserPane {
         };
         if !pane.mode.is_artifact_sandbox() {
             pane.refresh_pinned_apps_async(project_id, cx);
+            pane.probe_dev_servers_async(cx);
             pane.schedule_auto_warm_start(cx);
         }
         pane
-    }
-
-    pub(super) fn is_live(&self) -> bool {
-        self.worker.is_some()
-    }
-
-    pub fn is_artifact_sandbox(&self) -> bool {
-        self.mode.is_artifact_sandbox()
-    }
-
-    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.visible == visible {
-            return;
-        }
-        self.visible = visible;
-        if let Some(worker) = &self.worker {
-            if !self.warm_lifecycle.is_standby() {
-                worker.submit_command(self.nav_seq, worker::WorkerCommand::SetScreencast(visible));
-            }
-        } else if visible {
-            self.schedule_auto_warm_start(cx);
-        }
-        cx.notify();
-    }
-
-    pub fn tab_title(&self) -> Option<&str> {
-        match &self.surface {
-            EngineSurface::Live(frame) => {
-                let title = frame.title.trim();
-                (!title.is_empty()).then_some(title)
-            }
-            _ => None,
-        }
-    }
-
-    pub fn can_autofill(&self) -> bool {
-        !self.mode.is_artifact_sandbox()
-            && self.is_live()
-            && self
-                .current_url
-                .as_deref()
-                .and_then(exact_autofill_origin)
-                .is_some()
-    }
-
-    pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
-        let msg = message.into();
-        self.state.update(cx, |state, cx| {
-            state.push_toast(msg, is_error);
-            cx.notify();
-        });
     }
 }
 
@@ -379,14 +349,26 @@ impl Render for BrowserPane {
             .bg(palette.card)
             .text_color(palette.text_primary)
             .when(!sandbox, |el| {
-                el.child(toolbar::render_toolbar(self, palette, cx))
-                    .when(self.find_open, |el| {
-                        el.child(toolbar::render_find_bar(self, palette, cx))
-                    })
-                    .when(self.device_toolbar_open, |el| {
-                        el.child(toolbar::render_device_bar(self, palette, cx))
-                    })
-                    .child(pinned::render_pinned_strip(self, palette, cx))
+                el.on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    let mod_key = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+                    if mod_key
+                        && !ev.keystroke.modifiers.alt
+                        && !ev.keystroke.modifiers.shift
+                        && ev.keystroke.key.eq_ignore_ascii_case("t")
+                    {
+                        this.state
+                            .update(cx, |s, cx| s.open_new_browser_tab(None, cx));
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(toolbar::render_toolbar(self, palette, cx))
+                .when(self.find_open, |el| {
+                    el.child(toolbar::render_find_bar(self, palette, cx))
+                })
+                .when(self.device_toolbar_open, |el| {
+                    el.child(toolbar::render_device_bar(self, palette, cx))
+                })
+                .child(pinned::render_pinned_strip(self, palette, cx))
             })
             .child(preview::render_preview_surface(self, palette, cx))
             .when(!sandbox && self.menu_open, |el| {

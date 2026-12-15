@@ -2,15 +2,44 @@
 //! calm Linear dark error cards, and calm semantic header strips.
 
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div, prelude::*,
     px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+
+/// Single shared "Open in Editor" icon button used across Changes, Diff view, and File Edit rows (`U6`).
+pub(crate) fn open_in_editor_button(
+    id: impl Into<SharedString>,
+    resource: Option<ResourceRef>,
+    state: Entity<WorkbenchState>,
+) -> Button {
+    Button::new(id.into())
+        .icon(IconName::FileText)
+        .ghost()
+        .xsmall()
+        .compact()
+        .tooltip("Open in Editor")
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let res = resource.clone();
+            state.update(cx, |s, cx| {
+                if let Some(r) = res {
+                    s.open_file_in_editor(r, cx);
+                } else {
+                    s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+                }
+            });
+        })
+}
 
 /// Renders a quiet flat tool call row with a 6px status dot and muted grey error styling.
 pub(crate) fn render_tool_row(

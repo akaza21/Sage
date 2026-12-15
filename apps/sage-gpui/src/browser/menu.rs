@@ -79,6 +79,21 @@ pub(super) fn render_browser_menu(
         .child(separator(p))
         .child(
             popover_menu_row(
+                "browser-menu-new-tab",
+                Some(IconName::Plus),
+                "New tab",
+                false,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = false;
+                this.state
+                    .update(cx, |s, cx| s.open_new_browser_tab(None, cx));
+                cx.notify();
+            })),
+        )
+        .child(
+            popover_menu_row(
                 "browser-menu-find",
                 Some(IconName::Search),
                 "Find in page",

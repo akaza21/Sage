@@ -1,8 +1,9 @@
 //! Right-side filterable workspace tree renderer (`F2`) for Agent Mode right pane.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -10,12 +11,39 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
 
+use crate::file_actions::{FileContextMenuTarget, render_file_context_menu};
 use crate::file_icons::render_file_icon;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
 use super::file_tree::{FlatTreeRow, RightPaneFileTree};
 use super::{AgentRightPane, split_path};
+
+const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
+
+pub(super) fn render_files_tree_context_menu(
+    pane: &AgentRightPane,
+    window: &Window,
+    cx: &mut Context<AgentRightPane>,
+) -> Option<AnyElement> {
+    let target = pane.file_context_menu.clone()?;
+    let ent = cx.entity();
+    Some(render_file_context_menu(
+        FILES_TREE_CTX_MENU_ID,
+        target,
+        &pane.root_bounds,
+        pane.state.clone(),
+        window,
+        move |cx| {
+            ent.update(cx, |this, cx| {
+                if this.file_context_menu.take().is_some() {
+                    cx.notify();
+                }
+            });
+        },
+        cx,
+    ))
+}
 
 impl RightPaneFileTree {
     pub(super) fn render(
@@ -195,7 +223,10 @@ impl RightPaneFileTree {
         let hover = p.row_hover;
         for (idx, entry) in matches.into_iter().enumerate() {
             let res = entry.resource.clone();
+            let res_ctx = res.clone();
+            let is_dir_ctx = entry.kind == "directory";
             let st = pane.state.clone();
+            let ent_ctx = cx.entity();
             let (name, dir) = split_path(&entry.resource.relative_path);
             list = list.child(
                 h_flex()
@@ -207,6 +238,27 @@ impl RightPaneFileTree {
                     .items_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let r = res_ctx.clone();
+                        ent_ctx.update(cx, |this, cx| {
+                            if let Some(pid) = this
+                                .state
+                                .read(cx)
+                                .active_project
+                                .as_ref()
+                                .map(|p| p.id.clone())
+                            {
+                                this.file_context_menu = Some(FileContextMenuTarget {
+                                    project_id: pid,
+                                    resource: r,
+                                    is_dir: is_dir_ctx,
+                                    position: ev.position,
+                                });
+                                cx.notify();
+                            }
+                        });
+                    })
                     .on_click(move |_, _, cx| {
                         let r = res.clone();
                         st.update(cx, |s, cx| s.open_file_in_editor(r, cx));
@@ -256,6 +308,8 @@ fn render_tree_item(
     };
 
     let rel_for_dbg = res.relative_path.clone();
+    let res_ctx = res.clone();
+    let ent_ctx = ent.clone();
     h_flex()
         .id(("rp-tree-row", idx))
         .debug_selector(move || format!("rp-tree-entry-{rel_for_dbg}"))
@@ -267,6 +321,27 @@ fn render_tree_item(
         .items_center()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            let r = res_ctx.clone();
+            ent_ctx.update(cx, |this, cx| {
+                if let Some(pid) = this
+                    .state
+                    .read(cx)
+                    .active_project
+                    .as_ref()
+                    .map(|p| p.id.clone())
+                {
+                    this.file_context_menu = Some(FileContextMenuTarget {
+                        project_id: pid,
+                        resource: r,
+                        is_dir,
+                        position: ev.position,
+                    });
+                    cx.notify();
+                }
+            });
+        })
         .on_click(move |_, _, cx| {
             if is_dir {
                 let rid = res.root_id.clone();

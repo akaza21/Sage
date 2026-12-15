@@ -6,7 +6,6 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::FileChange;
 
 use crate::editor::rail_git_tree::{format_right_pane_changes_count, is_root_truncated};
@@ -167,21 +166,8 @@ fn render_changes_toolbar(
     let scope_open = pane.open_popover == Some(RightPopover::Scope);
     let vo_open = pane.open_popover == Some(RightPopover::ViewOpts);
 
-    let open_btn = Button::new("rp-open-in-editor")
-        .icon(IconName::FileText)
-        .ghost()
-        .xsmall()
-        .tooltip("Open in Editor")
-        .on_click(move |_, _, cx| {
-            let res = sel_res.clone();
-            editor_st.update(cx, |st, cx| {
-                if let Some(r) = res {
-                    st.enter_editor_review_for_file(r, cx);
-                } else {
-                    st.set_window_mode(WorkbenchWindowMode::Editor, cx);
-                }
-            });
-        });
+    let open_btn =
+        crate::agent::widgets::open_in_editor_button("rp-open-in-editor", sel_res, editor_st);
 
     h_flex()
         .h(px(40.0))

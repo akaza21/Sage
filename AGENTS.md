@@ -21,9 +21,11 @@
   once a diagnostics backend is admitted) live on the left tool rail; the center
   is the File / Diff / Settings tab strip. There is no project/chat navigation
   and no persistent chat-as-primary. When entering Editor mode from an Agent
-  review, a bounded, dismissible single-chat review popover (floating card,
-  right-edge drawer, or minimized pill—never a center tab or chat list) may
-  accompany the active review scope.
+  chat (file link, Files tree, or Changes), a conditional Back-to-chat control
+  returns to the originating chat (owner decision 2026-12-15), and an Agent
+  review may also show a bounded, dismissible single-chat review popover
+  (floating card, right-edge drawer, or minimized pill—never a center tab or
+  chat list).
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.

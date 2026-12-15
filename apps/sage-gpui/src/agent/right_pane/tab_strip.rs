@@ -25,7 +25,7 @@ fn icon_for_lens(lens: RightPaneLens) -> IconName {
     match lens {
         RightPaneLens::Changes => IconName::Replace,
         RightPaneLens::Files => IconName::FolderOpen,
-        RightPaneLens::Preview => IconName::Globe,
+        RightPaneLens::Browser(_) => IconName::Globe,
         RightPaneLens::Artifacts => IconName::LayoutDashboard,
         RightPaneLens::Terminal => IconName::SquareTerminal,
         RightPaneLens::NewTab => IconName::Plus,
@@ -41,14 +41,15 @@ pub(super) fn render_tab_strip(
     let active = s.right_pane_lens;
     let follow = s.right_pane_follow_latest;
     let expanded = s.right_pane_expanded;
-    let preview_title = pane
-        .browser
-        .as_ref()
-        .and_then(|b| b.read(cx).tab_title().map(str::to_owned));
+    let browser_titles: Vec<(u64, String)> = s
+        .browser_tabs
+        .iter()
+        .map(|meta| (meta.id, pane.browser_label_for_tab(meta, cx)))
+        .collect();
     let pills = build_right_pane_tabs(
         &s.right_pane_tabs,
         active,
-        preview_title.as_deref(),
+        &browser_titles,
         pane.focus_tracker.unread_artifacts,
     );
 
@@ -64,6 +65,7 @@ pub(super) fn render_tab_strip(
     let close_st = pane.state.clone();
     let new_on = active == RightPaneLens::NewTab;
     let new_btn = Button::new("rp-tab-new")
+        .debug_selector(|| "rp-tab-new".into())
         .ghost()
         .xsmall()
         .compact()
@@ -183,15 +185,21 @@ fn render_tab_pill(
     let st_cls = pane.state.clone();
     let ent = cx.entity();
     let fg = if on { p.text_primary } else { p.text_muted };
-    let tag = format!("rp-tab-{lens:?}");
+    let tag = match lens {
+        RightPaneLens::Browser(id) => format!("rp-tab-browser-{id}"),
+        _ => format!("rp-tab-{lens:?}"),
+    };
     let group_name = SharedString::from(format!("grp-{tag}"));
     let leading_icon = Icon::new(icon_for_lens(lens))
         .size(px(13.0))
         .text_color(fg)
         .into_any_element();
 
+    let dbg_pill = tag.clone();
+    let dbg_close = format!("{tag}-x");
     h_flex()
         .id(SharedString::from(tag.clone()))
+        .debug_selector(move || dbg_pill.clone())
         .group(group_name.clone())
         .h(px(28.0))
         .flex_shrink_0()
@@ -237,6 +245,7 @@ fn render_tab_pill(
             d.child(
                 div()
                     .id(SharedString::from(format!("{tag}-x")))
+                    .debug_selector(move || dbg_close.clone())
                     .size(px(16.0))
                     .rounded(px(4.0))
                     .flex()
@@ -288,8 +297,10 @@ fn render_terminal_tab_pill(
     let tag = format!("rp-tab-term-{tab_id}");
     let group_name = SharedString::from(format!("grp-{tag}"));
 
+    let dbg_pill = tag.clone();
     h_flex()
         .id(SharedString::from(tag.clone()))
+        .debug_selector(move || dbg_pill.clone())
         .group(group_name.clone())
         .h(px(28.0))
         .flex_shrink_0()

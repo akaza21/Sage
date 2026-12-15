@@ -354,3 +354,22 @@ pub(super) fn render_compact_plan_proceed(
         })
         .into_any_element()
 }
+
+pub(super) fn chat_has_live_work(chat: &crate::state::LoadedChat) -> bool {
+    chat.view.cancellable_turn_id.is_some()
+        || chat.view.turns.iter().any(|t| {
+            t.running || t.live_thought_id.is_some() || t.tool_rollups.iter().any(|r| r.live)
+        })
+}
+
+pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> (bool, bool, bool) {
+    let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent;
+    let chat_key = chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY);
+    let loaded = chat_id.and_then(|id| s.chat_pages.get(id));
+    let pending = s.pending_send_turns.contains_key(chat_key);
+    (
+        in_agent && loaded.is_some_and(chat_has_live_work),
+        in_agent && pending,
+        loaded.is_some_and(|l| !l.view.turns.is_empty()),
+    )
+}

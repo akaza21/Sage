@@ -24,57 +24,38 @@ impl AgentRightPane {
         let prev_rev = self.focus_tracker.last_artifacts_rev;
         let prev_chat = self.focus_tracker.last_chat_id.clone();
 
-        let (
-            pending,
-            preview_visible,
-            preview_tab_open,
-            sync_artifacts,
-            cur_open,
-            cur_lens,
-            cur_rev,
-            cur_chat,
-            explicit_focus,
-        ) = state.update(cx, |s, _| {
-            let rev_bumped = s.artifacts_revision > prev_rev;
-            let same_chat = s.active_chat_id == prev_chat;
-            let explicit = s.pending_focus_artifact.is_some();
-            if rev_bumped && same_chat {
-                let res = resolve_artifact_update_focus(
-                    prev_open,
-                    prev_lens,
-                    s.right_pane_lens,
-                    explicit,
-                );
-                if res.next_lens != s.right_pane_lens {
-                    s.right_pane_lens = res.next_lens;
-                    if !s.right_pane_tabs.contains(&RightPaneLens::Artifacts) {
-                        s.right_pane_tabs.push(RightPaneLens::Artifacts);
+        let (sync_artifacts, cur_open, cur_lens, cur_rev, cur_chat, explicit_focus) =
+            state.update(cx, |s, _| {
+                let rev_bumped = s.artifacts_revision > prev_rev;
+                let same_chat = s.active_chat_id == prev_chat;
+                let explicit = s.pending_focus_artifact.is_some();
+                if rev_bumped && same_chat {
+                    let res = resolve_artifact_update_focus(
+                        prev_open,
+                        prev_lens,
+                        s.right_pane_lens,
+                        explicit,
+                    );
+                    if res.next_lens != s.right_pane_lens {
+                        s.right_pane_lens = res.next_lens;
+                        if !s.right_pane_tabs.contains(&RightPaneLens::Artifacts) {
+                            s.right_pane_tabs.push(RightPaneLens::Artifacts);
+                        }
                     }
                 }
-            }
-            let pending = s.pending_preview_url.take();
-            let tab_open = s.right_pane_tabs.contains(&RightPaneLens::Preview)
-                || s.right_pane_lens == RightPaneLens::Preview;
-            let visible = pending.is_some()
-                || (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                    && s.right_pane_open
-                    && s.right_pane_lens == RightPaneLens::Preview);
-            let sync_art = matches!(
-                s.right_pane_lens,
-                RightPaneLens::Artifacts | RightPaneLens::NewTab
-            );
-            (
-                pending,
-                visible,
-                tab_open,
-                sync_art,
-                s.right_pane_open,
-                s.right_pane_lens,
-                s.artifacts_revision,
-                s.active_chat_id.clone(),
-                explicit,
-            )
-        });
+                let sync_art = matches!(
+                    s.right_pane_lens,
+                    RightPaneLens::Artifacts | RightPaneLens::NewTab
+                );
+                (
+                    sync_art,
+                    s.right_pane_open,
+                    s.right_pane_lens,
+                    s.artifacts_revision,
+                    s.active_chat_id.clone(),
+                    explicit,
+                )
+            });
 
         if cur_chat != prev_chat {
             self.focus_tracker.unread_artifacts = false;
@@ -95,21 +76,7 @@ impl AgentRightPane {
         if sync_artifacts {
             self.sync_db_artifacts_async(cx);
         }
-        if let Some(url) = pending {
-            self.cancel_browser_idle_sleep();
-            self.open_preview_url(url, window, cx);
-        } else if preview_visible {
-            self.cancel_browser_idle_sleep();
-            if let Some(browser) = &self.browser {
-                browser.update(cx, |b, cx| b.set_visible(true, cx));
-            }
-        } else if !preview_tab_open {
-            self.browser_idle_task = None;
-            self.browser = None;
-        } else if let Some(browser) = &self.browser {
-            browser.update(cx, |b, cx| b.set_visible(false, cx));
-            self.schedule_browser_idle_sleep(cx);
-        }
+        self.sync_browser_tabs_lifecycle(window, cx);
         cx.notify();
     }
 

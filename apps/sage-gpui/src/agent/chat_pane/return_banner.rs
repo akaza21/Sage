@@ -19,7 +19,9 @@ use super::earlier_turns_ui::{
 };
 use super::header::FindMatch;
 use super::image_cache::resolve_chronological_turn_media;
-use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
+use super::pending_turn::{
+    chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
+};
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
@@ -27,7 +29,7 @@ use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use super::user_bubble::render_pending_followup_bubble;
 use crate::back_button::BackButton;
-use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, LoadedChat, WorkbenchState};
+use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct LoadedChatBodyProps<'a> {
@@ -373,11 +375,4 @@ pub(super) fn render_return_thread_banner(
                 ),
         )
         .into_any_element()
-}
-
-pub(super) fn chat_has_live_work(chat: &LoadedChat) -> bool {
-    chat.view.cancellable_turn_id.is_some()
-        || chat.view.turns.iter().any(|t| {
-            t.running || t.live_thought_id.is_some() || t.tool_rollups.iter().any(|r| r.live)
-        })
 }

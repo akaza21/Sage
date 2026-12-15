@@ -149,3 +149,76 @@ impl PreviewWarmLifecycle {
         }
     }
 }
+
+#[derive(Default)]
+pub(super) struct WorkerBatch {
+    pub frame: Option<(u64, super::LiveFrame)>,
+    pub fallback: Option<(u64, super::fetch::PreviewState, Option<String>)>,
+    pub find: Option<(u64, usize)>,
+    pub inspect: Option<(
+        u64,
+        String,
+        Result<super::chromium::InspectedElement, String>,
+    )>,
+    pub new_tab_urls: Vec<String>,
+    pub error: Option<(u64, String, bool)>,
+    pub warm_ready: bool,
+    pub closed: bool,
+    dirty: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct WorkerOutbox(
+    std::sync::Arc<std::sync::Mutex<WorkerBatch>>,
+    std::sync::Arc<tokio::sync::Notify>,
+);
+
+impl WorkerOutbox {
+    pub(super) fn new() -> Self {
+        Self(
+            std::sync::Arc::new(std::sync::Mutex::default()),
+            std::sync::Arc::new(tokio::sync::Notify::new()),
+        )
+    }
+
+    pub(super) fn push(&self, f: impl FnOnce(&mut WorkerBatch)) {
+        let mut g = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut g);
+        g.dirty = true;
+        drop(g);
+        self.1.notify_one();
+    }
+
+    pub(super) fn mark_closed(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = true;
+        self.1.notify_one();
+    }
+
+    pub(super) async fn recv(&self) -> Option<WorkerBatch> {
+        loop {
+            let b = {
+                let mut g = self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let closed = g.closed;
+                let taken = std::mem::take(&mut *g);
+                g.closed = closed;
+                taken
+            };
+            if b.dirty {
+                return Some(b);
+            }
+            if b.closed {
+                return None;
+            }
+            self.1.notified().await;
+        }
+    }
+}

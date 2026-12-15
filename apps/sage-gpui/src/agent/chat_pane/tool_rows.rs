@@ -94,7 +94,7 @@ fn render_file_tool_row(
     let live = is_tool_live(env.tool_state);
     let failed = env.tool_state == Some(ToolState::Failed);
     let hover = env.palette.row_hover;
-    let (peek_st, peek_res) = (env.state.clone(), first_res.clone());
+    let (editor_st, editor_res) = (env.state.clone(), first_res.clone());
     let has_io = env.input_summary.is_some_and(|s| !s.trim().is_empty())
         || env.output_summary.is_some_and(|s| !s.trim().is_empty());
     let (row_toggle_pane, row_toggle_key, default_open) = (
@@ -119,8 +119,8 @@ fn render_file_tool_row(
             r.cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    if let Some(res) = peek_res.clone() {
-                        peek_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
+                    if let Some(res) = editor_res.clone() {
+                        editor_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
                     }
                 })
         })
@@ -283,7 +283,7 @@ pub(super) fn render_search_row(
     let extras = all_res.get(1..).unwrap_or(&[]);
     let palette = env.palette;
     let hover = palette.row_hover;
-    let (peek_st, peek_res) = (env.state.clone(), first_res.clone());
+    let (editor_st, editor_res) = (env.state.clone(), first_res.clone());
     let raw = if !query.trim().is_empty() {
         query
     } else {
@@ -321,8 +321,8 @@ pub(super) fn render_search_row(
             r.cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    if let Some(res) = peek_res.clone() {
-                        peek_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
+                    if let Some(res) = editor_res.clone() {
+                        editor_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
                     }
                 })
         })
