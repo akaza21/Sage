@@ -78,9 +78,6 @@ pub use self::md_style::{
 };
 use self::pane_ops::register_chat_find_invalidator;
 pub use self::question_card::build_user_input_answers;
-pub use self::resize_anchor::{
-    ResizeScrollAnchor, ScrollAnchorTarget, compute_anchor_fraction, compute_restored_scroll_y,
-};
 use self::return_banner::{
     LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
     render_return_thread_banner,
@@ -375,6 +372,10 @@ impl Render for ChatPane {
                     .w_full()
                     .relative()
                     .overflow_hidden()
+                    .child(
+                        self.resize_anchor
+                            .render_width_probe(pane.clone(), self.scroll_handle.clone()),
+                    )
                     .child(body)
                     .when_some(overview_el, |d, ov| d.child(ov)),
             )

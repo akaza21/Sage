@@ -240,6 +240,7 @@ struct RetainedMarkdown {
     last_find_query: Option<SharedString>,
     last_find_occurrence: Option<usize>,
     last_find_jump_nonce: u64,
+    last_revealed_nonce: u64,
     last_find_rendered: Option<RenderedText>,
     state: Entity<TextViewState>,
     _parse_sub: Subscription,
@@ -283,7 +284,11 @@ pub(super) fn sync_retained_markdown(
                 retained.last_find_rendered = Some(cur_rendered);
                 if let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) {
                     let reveal = retained.last_find_jump_nonce != 0
+                        && retained.last_find_jump_nonce != retained.last_revealed_nonce
                         && retained.last_find_occurrence.is_some();
+                    if reveal && !tv_state.read(cx).rendered_text().is_empty() {
+                        retained.last_revealed_nonce = retained.last_find_jump_nonce;
+                    }
                     sync_markdown_find_highlights(
                         &tv_state,
                         Some(query.as_str()),
@@ -301,6 +306,7 @@ pub(super) fn sync_retained_markdown(
             last_find_query: None,
             last_find_occurrence: None,
             last_find_jump_nonce: 0,
+            last_revealed_nonce: 0,
             last_find_rendered: Some(initial_rendered),
             state,
             _parse_sub: parse_sub,
@@ -339,6 +345,7 @@ pub(super) fn sync_retained_markdown(
                 r.last_find_query = None;
                 r.last_find_occurrence = None;
                 r.last_find_jump_nonce = 0;
+                r.last_revealed_nonce = 0;
                 r.last_find_rendered = None;
             });
             sync_markdown_find_highlights(&tv_state, None, None, false, cx);
@@ -351,11 +358,17 @@ pub(super) fn sync_retained_markdown(
         let q = find.query.clone();
         let occ = find.active_occurrence;
         let nonce = find.jump_nonce;
-        let should_reveal = nonce != 0 && occ.is_some() && (jump_changed || parsed_changed);
+        let should_reveal = nonce != 0
+            && occ.is_some()
+            && (jump_changed || (parsed_changed && nonce != retained.read(cx).last_revealed_nonce));
+        let revealed_now = should_reveal && !cur_rendered.is_empty();
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();
             r.last_find_occurrence = occ;
             r.last_find_jump_nonce = nonce;
+            if revealed_now {
+                r.last_revealed_nonce = nonce;
+            }
             r.last_find_rendered = Some(cur_rendered);
         });
         sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, should_reveal, cx);

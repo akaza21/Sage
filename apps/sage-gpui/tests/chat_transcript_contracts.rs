@@ -783,9 +783,7 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
         StatefulInteractiveElement as _, Styled as _, div, point,
     };
-    use gpui_component::input::InputState;
     use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
-    use sage_gpui::agent::{compute_anchor_fraction, compute_restored_scroll_y};
 
     cx.update(gpui_component::init);
     let filler = (0..80)
@@ -876,28 +874,283 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         "Repeated Enter on same '1 of 1' match must re-reveal it, got y={after_second}"
     );
 
-    // W22-L4: resize scroll anchor math preserves reading position across narrow/wide reflow.
-    let frac = compute_anchor_fraction(0.0, -150.0, 600.0);
-    assert!((frac - 0.25).abs() < 1e-4);
-    let narrowed_y = compute_restored_scroll_y(-3200.0, 9000.0, 0.0, 1850.0, 900.0, frac);
-    assert!((narrowed_y - (-5275.0)).abs() < 0.5);
-    let widened_y = compute_restored_scroll_y(-5275.0, 6000.0, 0.0, -1800.0, 600.0, frac);
-    assert!((widened_y - (-3625.0)).abs() < 0.5);
+    // U2 + U6 (L6 + S-111): Drive a real WorkbenchView with a long multi-section Markdown reply
+    // to prove: (a) resizing wide -> narrow preserves the exact visible heading at viewport top,
+    // (b) reopening Find selects the prior query so typing replaces it instead of appending, and
+    // (c) temporary split collapse via opening/closing the right pane preserves Find & split state.
+    let base = std::env::temp_dir().join(format!("sage-u2-u6-{}", Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let cid_a = rt.create_chat(&proj.id).unwrap();
+    let cid_b = rt.create_chat(&proj.id).unwrap();
+    let mut page_a = rt.load_chat_page(&proj.id, &cid_a).unwrap();
+    let page_b = rt.load_chat_page(&proj.id, &cid_b).unwrap();
 
-    // W22-L6: selecting existing Find query on reopen selects 0..len so typing replaces it.
-    let find_input = vcx.update(|w, cx| {
-        let inp = cx.new(|cx| InputState::new(w, cx));
-        inp.update(cx, |s, cx| {
-            s.set_value("Git and terminal", w, cx);
-            let len = s.text().len();
-            s.set_selected_range(0..len, cx);
-        });
-        inp
-    });
-    vcx.read(|cx| {
-        assert_eq!(
-            find_input.read(cx).selected_range(),
-            0.."Git and terminal".len()
+    let mut long_sections = String::new();
+    for s in 1..=8 {
+        if s == 5 {
+            long_sections.push_str("## 5. Workspace, editor\n\n");
+            long_sections.push_str(
+                "Unique deep needle xylophone inside section five with detailed explanation that wraps across many lines when narrow.\n\n",
+            );
+        } else {
+            long_sections.push_str(&format!("## {s}. Architecture section {s}\n\n"));
+        }
+        for p in 0..5 {
+            long_sections.push_str(&format!(
+                "Section {s} paragraph {p} discusses Git and terminal orchestration, persistence boundaries, and reflow layout across desktop and narrow widths.\n\n"
+            ));
+        }
+    }
+    let item_id = SageItemId::parse(Uuid::new_v4().to_string()).unwrap();
+    let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+    let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+    let make_long_turn = |chat_id: &sage_acp_protocol::contract::SageChatId| TurnProjection {
+        conversation_target: true,
+        attached_context: Vec::new(),
+        session_action: None,
+        command: None,
+        id: tid.clone(),
+        session_id: sid.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 1,
+        state: TurnState::Completed,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1_000,
+        updated_at: 43_500,
+        terminal_at: Some(43_500),
+        usage: None,
+        terminal_reason: None,
+        items: BoundedVec::new(
+            "items",
+            vec![ItemProjection {
+                id: item_id.clone(),
+                project_id: page_a.project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 1_000,
+                updated_at: 43_500,
+                terminal_at: Some(43_500),
+                tool_state: None,
+                content: ItemContent::Text {
+                    role: TextRole::Assistant,
+                    text: SafeText::new("text", long_sections.clone()).unwrap(),
+                    phase: None,
+                },
+            }],
+        )
+        .unwrap(),
+        activities: BoundedVec::new("acts", Vec::new()).unwrap(),
+        browser_operations: BoundedVec::new("ops", Vec::new()).unwrap(),
+        browser_operations_collapsed: 0,
+        session_activities: Vec::new(),
+    };
+    page_a.turns = BoundedVec::new("turns", vec![make_long_turn(&page_a.chat_id)]).unwrap();
+    let mut cache_a = ChatViewModelCache::new();
+    let view_a = cache_a.apply_page(&page_a).clone();
+    let mut cache_b = ChatViewModelCache::new();
+    let view_b = cache_b.apply_page(&page_b).clone();
+
+    let state = cx.new(|_| {
+        let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.active_chat_id = Some(cid_a.clone());
+        s.sidebar_collapsed = true;
+        s.chat_pages.insert(
+            cid_a.clone(),
+            LoadedChat {
+                page: page_a,
+                cache: cache_a,
+                view: view_a,
+            },
         );
+        s.chat_pages.insert(
+            cid_b.clone(),
+            LoadedChat {
+                page: page_b,
+                cache: cache_b,
+                view: view_b,
+            },
+        );
+        s
     });
+
+    struct ResizableWorkbench {
+        width: f32,
+        inner: gpui::Entity<sage_gpui::shell::WorkbenchView>,
+    }
+    impl gpui::Render for ResizableWorkbench {
+        fn render(
+            &mut self,
+            _w: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .w(px(self.width))
+                .h(px(640.0))
+                .child(self.inner.clone())
+        }
+    }
+
+    let state_for_win = state.clone();
+    let (wb_host, wb_vcx) = cx.add_window_view(move |window, cx| {
+        let inner = cx.new(|cx| sage_gpui::shell::WorkbenchView::new(state_for_win, window, cx));
+        ResizableWorkbench {
+            width: 1200.0,
+            inner,
+        }
+    });
+    let draw_settle = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..4 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    };
+    draw_settle(wb_vcx);
+
+    // U6-L6: Open Find -> type "section" -> close -> reopen -> type "xylophone" + Enter.
+    // Because reopen selects 0..len, "xylophone" replaces "section" (instead of "sectionxylophone")
+    // and Enter reveals section 5 ("## 5. Workspace, editor") into the viewport!
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_keystrokes("s e c t i o n");
+    draw_settle(wb_vcx);
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_keystrokes("x y l o p h o n e");
+    wb_vcx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(150));
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_keystrokes("enter");
+    draw_settle(wb_vcx);
+
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let sec5_top_wide = wb_vcx.read(|cx| {
+        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
+            .into_iter()
+            .find(|(_, tv)| {
+                tv.read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .contains("Workspace, editor")
+            })
+            .map(|(_, tv)| f32::from(tv.read(cx).bounds().top()))
+    });
+    let top_wide = sec5_top_wide.expect("section 5 segment registered");
+    assert!(
+        top_wide > 0.0 && top_wide < 600.0,
+        "L6: reopening Find must select old query so 'xylophone' replaces it and Enter reveals section 5, got top={top_wide}"
+    );
+
+    // U2: Resize the workbench from 1200 px -> 520 px while reading section 5 (Find still open so
+    // scroll stays paused at section 5); section 5 must stay anchored near the same viewport band!
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 520.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let sec5_top_narrow = wb_vcx.read(|cx| {
+        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
+            .into_iter()
+            .find(|(_, tv)| {
+                tv.read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .contains("Workspace, editor")
+            })
+            .map(|(_, tv)| f32::from(tv.read(cx).bounds().top()))
+            .expect("section 5 segment after resize")
+    });
+    let all_tops_narrow: Vec<(usize, f32, f32)> = wb_vcx.read(|cx| {
+        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
+            .into_iter()
+            .map(|(idx, tv)| {
+                let b = tv.read(cx).bounds();
+                (idx, f32::from(b.top()), f32::from(b.size.height))
+            })
+            .collect()
+    });
+    assert!(
+        (sec5_top_narrow - top_wide).abs() < 160.0,
+        "U2: resizing wide (1200px) -> narrow (520px) must keep section 5 anchored near viewport (before={top_wide}, after={sec5_top_narrow}, segs={all_tops_narrow:?})"
+    );
+
+    // U6-S111: Split chats with Find open -> temporarily collapse split by opening right pane ->
+    // close right pane -> verify split restored and Find state still intact.
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 1150.0;
+        cx.notify();
+    });
+    state.update(wb_vcx, |s, cx| {
+        s.split_chats = Some(sage_domain::chat::AgentChatSplit {
+            project_id: proj.id.clone(),
+            primary_chat_id: cid_a.clone(),
+            secondary_chat_id: cid_b.clone(),
+            split_percent: 50,
+        });
+        s.active_chat_id = Some(cid_a.clone());
+        s.chat_find_open = true;
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    // Open right pane (1150px cannot fit 2x420px + 280px -> split temporarily collapses).
+    state.update(wb_vcx, |s, cx| {
+        s.right_pane_open = true;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    assert!(
+        state.read_with(wb_vcx, |s, _| s.split_chats.is_some() && s.chat_find_open),
+        "S-111: temporary collapse must keep split_chats and chat_find_open intact"
+    );
+    // Close right pane -> split restores with Find still open and matching "xylophone".
+    state.update(wb_vcx, |s, cx| {
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_keystrokes("enter");
+    draw_settle(wb_vcx);
+    let sec5_after_restore = wb_vcx.read(|cx| {
+        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
+            .into_iter()
+            .find(|(_, tv)| {
+                tv.read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .contains("Workspace, editor")
+            })
+            .map(|(_, tv)| f32::from(tv.read(cx).bounds().top()))
+            .expect("section 5 after split restore")
+    });
+    assert!(
+        sec5_after_restore > 0.0 && sec5_after_restore < 640.0,
+        "S-111: Find query must survive split collapse/restore and still jump to section 5, got top={sec5_after_restore}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

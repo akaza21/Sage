@@ -33,7 +33,8 @@ use super::subagent_view::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{
-    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
+    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid,
+    split_transcript_markdown_segments,
 };
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
@@ -328,35 +329,33 @@ pub(super) fn render_final_md(
     props: &AssistantMdProps<'_>,
     p: &SagePalette,
 ) -> AnyElement {
-    if props.text.contains("```") || props.text.contains("<svg") {
-        let segs = split_mermaid_blocks(props.text);
-        if has_mermaid_blocks(&segs) {
-            let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
-            return v_flex()
-                .w_full()
-                .gap(px(6.0))
-                .child(render_markdown_with_mermaid(
-                    &id_pre,
-                    segs,
-                    None,
-                    Some(SegmentedFindCtx {
-                        item_id: props.item_id,
-                        is_match: props.hl.is_match,
-                        is_active: props.hl.is_active,
-                        query: props.hl.query,
-                        active_seg: props.hl.active_seg,
-                        active_occurrence: props.hl.active_occurrence,
-                        jump_nonce: props.hl.jump_nonce,
-                        scroll_handle: pane.scroll_handle.clone(),
-                    }),
-                    scope,
-                    pane.state.clone(),
-                    p,
-                ))
-                .child(render_assistant_footer(props, pane.state.clone(), p))
-                .into_any_element();
-        }
+    let segs = split_transcript_markdown_segments(props.text);
+    if segs.len() > 1 || has_mermaid_blocks(&segs) {
+        let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
+        return v_flex()
+            .w_full()
+            .gap(px(6.0))
+            .child(render_markdown_with_mermaid(
+                &id_pre,
+                segs,
+                None,
+                Some(SegmentedFindCtx {
+                    item_id: props.item_id,
+                    is_match: props.hl.is_match,
+                    is_active: props.hl.is_active,
+                    query: props.hl.query,
+                    active_seg: props.hl.active_seg,
+                    active_occurrence: props.hl.active_occurrence,
+                    jump_nonce: props.hl.jump_nonce,
+                    scroll_handle: pane.scroll_handle.clone(),
+                }),
+                scope,
+                pane.state.clone(),
+                p,
+            ))
+            .child(render_assistant_footer(props, pane.state.clone(), p))
+            .into_any_element();
     }
     render_assistant_markdown(props, pane.scroll_handle.clone(), pane.state.clone(), p)
 }
@@ -369,31 +368,28 @@ pub(super) fn render_working_md(
     p: &SagePalette,
 ) -> AnyElement {
     let tag = pane.slot.tag();
-    if text.contains("```") || text.contains("<svg") {
-        let segs = split_mermaid_blocks(text);
-        if has_mermaid_blocks(&segs) {
-            let id_pre = format!("wmd-{tag}-{id}");
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
-            let md = render_markdown_with_mermaid(
-                &id_pre,
-                segs,
-                None,
-                Some(SegmentedFindCtx {
-                    item_id: id,
-                    is_match: hl.is_match,
-                    is_active: hl.is_active,
-                    query: hl.query,
-                    active_seg: hl.active_seg,
-                    active_occurrence: hl.active_occurrence,
-                    jump_nonce: hl.jump_nonce,
-                    scroll_handle: pane.scroll_handle.clone(),
-                }),
-                scope,
-                pane.state.clone(),
-                p,
-            );
-            return md;
-        }
+    let segs = split_transcript_markdown_segments(text);
+    if segs.len() > 1 || has_mermaid_blocks(&segs) {
+        let id_pre = format!("wmd-{tag}-{id}");
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
+        return render_markdown_with_mermaid(
+            &id_pre,
+            segs,
+            None,
+            Some(SegmentedFindCtx {
+                item_id: id,
+                is_match: hl.is_match,
+                is_active: hl.is_active,
+                query: hl.query,
+                active_seg: hl.active_seg,
+                active_occurrence: hl.active_occurrence,
+                jump_nonce: hl.jump_nonce,
+                scroll_handle: pane.scroll_handle.clone(),
+            }),
+            scope,
+            pane.state.clone(),
+            p,
+        );
     }
     render_working_markdown(
         tag,

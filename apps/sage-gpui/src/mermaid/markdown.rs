@@ -94,6 +94,114 @@ pub fn split_mermaid_blocks(markdown: &str) -> Vec<MarkdownSegment> {
     segments
 }
 
+const SECTION_SPLIT_MIN_BYTES: usize = 1200;
+const SECTION_SPLIT_TARGET_BYTES: usize = 800;
+const MAX_TRANSCRIPT_SEGMENTS: usize = 64;
+
+fn is_atx_heading_line(trimmed: &str) -> bool {
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ')
+}
+
+fn has_reference_link_definitions(markdown: &str) -> bool {
+    markdown.lines().any(|line| {
+        let t = line.trim_start();
+        t.starts_with('[')
+            && t.find("]:").is_some_and(|i| {
+                i > 1 && t.as_bytes().get(i + 2).is_none_or(u8::is_ascii_whitespace)
+            })
+    })
+}
+
+fn split_prose_into_anchor_chunks(prose: &str, max_chunks: usize) -> Vec<String> {
+    if prose.len() <= SECTION_SPLIT_MIN_BYTES
+        || max_chunks <= 1
+        || has_reference_link_definitions(prose)
+    {
+        return vec![prose.to_owned()];
+    }
+    let mut chunks = Vec::new();
+    let mut cur = String::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut prev_blank = false;
+    let mut prev_list_or_table = false;
+    for raw_line in prose.split_inclusive('\n') {
+        let trimmed = raw_line.trim();
+        if let Some((fch, flen)) = fence {
+            cur.push_str(raw_line);
+            if trimmed.len() >= flen && trimmed.chars().all(|c| c == fch) {
+                fence = None;
+            }
+            prev_blank = false;
+            prev_list_or_table = false;
+            continue;
+        }
+        if let Some((fch, flen, _)) = parse_opening_fence(trimmed) {
+            fence = Some((fch, flen));
+            cur.push_str(raw_line);
+            prev_blank = false;
+            prev_list_or_table = false;
+            continue;
+        }
+        let is_heading = is_atx_heading_line(trimmed);
+        let is_list_or_quote = trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("+ ")
+            || trimmed.starts_with("> ")
+            || trimmed.starts_with('|')
+            || trimmed
+                .split_once(". ")
+                .is_some_and(|(num, _)| !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()));
+        let can_split = chunks.len() + 1 < max_chunks && !cur.trim().is_empty();
+        if can_split
+            && (is_heading
+                || (prev_blank
+                    && !trimmed.is_empty()
+                    && !prev_list_or_table
+                    && !is_list_or_quote
+                    && cur.len() >= SECTION_SPLIT_TARGET_BYTES))
+        {
+            chunks.push(std::mem::take(&mut cur));
+        }
+        cur.push_str(raw_line);
+        prev_blank = trimmed.is_empty();
+        if !prev_blank {
+            prev_list_or_table = is_list_or_quote;
+        }
+    }
+    if !cur.trim().is_empty() {
+        chunks.push(cur);
+    }
+    if chunks.is_empty() {
+        vec![prose.to_owned()]
+    } else {
+        chunks
+    }
+}
+
+/// Splits transcript Markdown around Mermaid/SVG blocks and subdivides long prose (`> 1.2 KiB`)
+/// on top-level ATX headings and paragraph boundaries (outside code fences/tables/lists) so every
+/// section has its own layout anchor for width reflow (`U2`) and synchronous `< 4 KiB` rendering.
+pub fn split_transcript_markdown_segments(markdown: &str) -> Vec<MarkdownSegment> {
+    let base = split_mermaid_blocks(markdown);
+    if markdown.len() <= SECTION_SPLIT_MIN_BYTES {
+        return base;
+    }
+    let mut out = Vec::with_capacity(base.len());
+    for seg in base {
+        let remaining = MAX_TRANSCRIPT_SEGMENTS.saturating_sub(out.len());
+        match seg {
+            MarkdownSegment::Prose(prose) if remaining > 1 => {
+                for chunk in split_prose_into_anchor_chunks(&prose, remaining) {
+                    out.push(MarkdownSegment::Prose(chunk));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn push_or_merge_prose(segments: &mut Vec<MarkdownSegment>, text: String) {
     if let Some(MarkdownSegment::Prose(prev)) = segments.last_mut() {
         prev.push_str(&text);

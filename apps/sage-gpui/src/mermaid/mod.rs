@@ -40,6 +40,7 @@ pub use export::{
 };
 pub use markdown::{
     SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
+    split_transcript_markdown_segments,
 };
 pub use normalize::{
     DiagramDisplayLayout, DiagramThemeHex, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,

@@ -105,13 +105,10 @@ pub(super) fn render_loaded_chat_body(
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
-        .on_scroll(cx.listener(|this, _, _, cx| {
-            this.resize_anchor.capture_if_stable(
-                &this.scroll_handle,
-                this.slot.tag(),
-                this.follow_bottom.is_following(),
-                cx,
-            );
+        .on_scroll(cx.listener(|this, _, window, cx| {
+            let pane_ent = cx.entity();
+            this.resize_anchor
+                .schedule_capture_after_scroll(&pane_ent, window);
             this.maybe_load_on_scroll(cx);
         }))
         .py(px(20.0))
