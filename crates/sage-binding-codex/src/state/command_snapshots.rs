@@ -20,7 +20,7 @@ use sage_core::limits::LIMITS;
 use super::{
     super::incoming::IngressError,
     CodexAdapter,
-    command_explore::{CommandExplore, classify},
+    command_explore::{CommandExplore, classify, unwrapped_command},
 };
 
 type CommandLocations = BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>;
@@ -55,6 +55,7 @@ impl CommandStatus {
 struct CommandSnapshot {
     stream: CommandOutputStream,
     command: Option<String>,
+    display_command: Option<String>,
     location: Option<SafeResourceLocation>,
     cwd: Option<SafeResourceLocation>,
     exit_code: Option<i32>,
@@ -72,6 +73,7 @@ impl CommandSnapshot {
                     .map_or(0, CommandExplore::retained_bytes),
             )
             .saturating_add(self.command.as_ref().map_or(0, String::len))
+            .saturating_add(self.display_command.as_ref().map_or(0, String::len))
             .saturating_add(location_bytes(self.location.as_ref()))
             .saturating_add(location_bytes(self.cwd.as_ref()))
     }
@@ -91,6 +93,7 @@ pub(crate) struct MaterializedCommandItem {
     next: CommandSnapshot,
     pub status: CommandStatus,
     pub command: Option<String>,
+    pub display_command: Option<String>,
     pub output: Option<String>,
     pub locations: CommandLocations,
     pub cwd: Option<SafeResourceLocation>,
@@ -151,6 +154,9 @@ impl CommandItemSnapshots {
         if let Some(actions) = item.get("commandActions") {
             next.location = parse_location(actions, mapper);
             next.explore = classify(actions);
+            next.display_command = unwrapped_command(actions)
+                .and_then(|cmd| sanitized_command_line(cmd).ok())
+                .filter(|cmd| !cmd.is_empty());
         }
         if item.contains_key("cwd") {
             next.cwd = command_cwd(item, mapper);
@@ -162,6 +168,7 @@ impl CommandItemSnapshots {
         let locations = next.locations()?;
         let activity = next.activity;
         let command = next.command.clone();
+        let display_command = next.display_command.clone();
         let cwd = next.cwd.clone();
         let exit_code = next.exit_code;
         let explore = next.explore.clone();
@@ -169,6 +176,7 @@ impl CommandItemSnapshots {
             next,
             status,
             command,
+            display_command,
             output,
             locations,
             cwd,
@@ -194,6 +202,7 @@ impl CommandItemSnapshots {
         let output = next.output()?;
         let locations = next.locations()?;
         let command = next.command.clone();
+        let display_command = next.display_command.clone();
         let cwd = next.cwd.clone();
         let exit_code = next.exit_code;
         Ok(MaterializedCommandItem {
@@ -202,6 +211,7 @@ impl CommandItemSnapshots {
             next,
             status: CommandStatus::InProgress,
             command,
+            display_command,
             output,
             locations,
             cwd,

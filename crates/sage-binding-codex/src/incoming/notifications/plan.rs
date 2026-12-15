@@ -35,6 +35,8 @@ pub(super) fn structured_plan(
             Some("pending") => NormalizedPlanState::Pending,
             Some("inProgress" | "in_progress") => NormalizedPlanState::InProgress,
             Some("completed") => NormalizedPlanState::Completed,
+            Some("failed" | "error") => NormalizedPlanState::Failed,
+            Some("skipped" | "cancelled" | "canceled") => NormalizedPlanState::Skipped,
             _ => {
                 super::super::record_unprojected("turn/plan/updated");
                 return Ok(IngressDisposition::IgnoredLate);

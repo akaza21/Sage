@@ -11,15 +11,29 @@ const LABEL_CHARS: usize = 400;
 pub(crate) enum CommandExplore {
     Read(Option<String>),
     Search(String),
+    List(String),
 }
 
 impl CommandExplore {
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
             Self::Read(name) => name.as_ref().map_or(0, String::len),
-            Self::Search(label) => label.len(),
+            Self::Search(label) | Self::List(label) => label.len(),
         }
     }
+}
+
+pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
+    let actions = actions.as_array()?;
+    if actions.len() != 1 {
+        return None;
+    }
+    actions[0]
+        .as_object()?
+        .get("command")?
+        .as_str()
+        .map(str::trim)
+        .filter(|cmd| !cmd.is_empty() && !cmd.contains('\0'))
 }
 
 pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
@@ -28,23 +42,35 @@ pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
         return None;
     }
     let mut phrases = Vec::new();
+    let mut has_search = false;
+    let mut has_list = false;
     let mut name = None;
     for action in actions {
         let action = action.as_object()?;
         match action.get("type")?.as_str()? {
             "read" => name = action.get("name").and_then(Value::as_str).and_then(display),
-            "search" => phrases.push(phrase(
-                action,
-                match action
-                    .get("query")
-                    .and_then(Value::as_str)
-                    .and_then(display_query)
-                {
-                    Some(query) => format!("Search {query}"),
-                    None => "Search files".to_owned(),
-                },
-            )),
-            "listFiles" => phrases.push(phrase(action, "List files".to_owned())),
+            "search" => {
+                has_search = true;
+                phrases.push(phrase(
+                    action,
+                    match action
+                        .get("query")
+                        .and_then(Value::as_str)
+                        .and_then(display_query)
+                    {
+                        Some(query) => format!("Search {query}"),
+                        None => "Search files".to_owned(),
+                    },
+                ));
+            }
+            "listFiles" => {
+                has_list = true;
+                phrases.push(phrase(action, "List files".to_owned()));
+            }
+            "unknown" if actions.len() == 1 => {
+                let cmd = action.get("command").and_then(Value::as_str)?;
+                return classify_unknown_command(cmd);
+            }
             _ => return None,
         }
     }
@@ -52,7 +78,111 @@ pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
         return Some(CommandExplore::Read(name.filter(|_| actions.len() == 1)));
     }
     let label: String = phrases.join(", ").chars().take(LABEL_CHARS).collect();
-    Some(CommandExplore::Search(label))
+    if has_list && !has_search {
+        Some(CommandExplore::List(label))
+    } else {
+        Some(CommandExplore::Search(label))
+    }
+}
+
+fn classify_unknown_command(raw: &str) -> Option<CommandExplore> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains(';')
+        || lower.contains("&&")
+        || lower.contains("||")
+        || lower.contains('>')
+        || [
+            "remove-item",
+            "set-content",
+            "add-content",
+            "out-file",
+            "new-item",
+            "move-item",
+            "copy-item",
+            "rm ",
+            "mv ",
+            "cp ",
+            "tee ",
+        ]
+        .iter()
+        .any(|verb| lower.contains(verb))
+    {
+        return None;
+    }
+    if lower.contains("select-string")
+        || starts_with_word(&lower, "rg")
+        || starts_with_word(&lower, "grep")
+    {
+        let label = extract_search_pattern(trimmed)
+            .and_then(|pat| display_query(&pat))
+            .map_or_else(|| "Search files".to_owned(), |q| format!("Search {q}"));
+        return Some(CommandExplore::Search(label));
+    }
+    if starts_with_word(&lower, "get-content") && !lower.contains('|') {
+        let target = extract_powershell_path(trimmed).and_then(|p| display(&p));
+        return Some(CommandExplore::Read(target));
+    }
+    if starts_with_word(&lower, "get-childitem")
+        || starts_with_word(&lower, "gci")
+        || starts_with_word(&lower, "ls")
+        || starts_with_word(&lower, "dir")
+    {
+        return Some(CommandExplore::List("List files".to_owned()));
+    }
+    None
+}
+
+fn starts_with_word(lower: &str, word: &str) -> bool {
+    lower == word
+        || lower
+            .strip_prefix(word)
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
+fn extract_search_pattern(cmd: &str) -> Option<String> {
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        if pair[0].eq_ignore_ascii_case("-pattern") || pair[0] == "-e" {
+            let clean = pair[1].trim_matches(['\'', '"']);
+            if !clean.is_empty() {
+                return Some(clean.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn extract_powershell_path(cmd: &str) -> Option<String> {
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    let mut i = 1;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if tok.eq_ignore_ascii_case("-literalpath") || tok.eq_ignore_ascii_case("-path") {
+            let next = tokens.get(i + 1)?;
+            let clean = next
+                .trim_matches(['\'', '"'])
+                .trim_start_matches(".\\")
+                .trim_start_matches("./");
+            return (!clean.is_empty()).then(|| clean.to_owned());
+        }
+        if tok.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        let clean = tok
+            .trim_matches(['\'', '"'])
+            .trim_start_matches(".\\")
+            .trim_start_matches("./");
+        if !clean.is_empty() {
+            return Some(clean.to_owned());
+        }
+        i += 1;
+    }
+    None
 }
 
 fn phrase(action: &Map<String, Value>, verb: String) -> String {

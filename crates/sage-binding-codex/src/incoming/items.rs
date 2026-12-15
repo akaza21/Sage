@@ -4,7 +4,7 @@ use sage_acp_protocol::{
     command_output::retain_command_output,
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
-    intent::{NormalizedPayload, ToolCategory, ToolExecution},
+    intent::{NormalizedPayload, TextPhase, ToolCategory, ToolDetail, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::LIMITS;
@@ -47,6 +47,7 @@ pub(super) fn normalize_materialized_command(
         command.command.as_deref(),
         &command.locations,
     );
+    let detail = execute_detail(category, command.display_command.as_deref());
     let (payload, tool_state, terminal) = tool_with_summary_status(ToolPresentationInput {
         category,
         label: &label,
@@ -62,6 +63,7 @@ pub(super) fn normalize_materialized_command(
         execution: ToolExecution {
             cwd: command.cwd.clone(),
             exit_code: command.exit_code,
+            detail,
             ..Default::default()
         },
     })?;
@@ -82,10 +84,15 @@ pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
                 .and_then(Value::as_str)
                 .map(|t| crate::runtime::snapshots::strip_browser_directives(t, false));
             let val = cleaned.as_deref().map(Value::from);
+            let phase = match item.get("phase").and_then(Value::as_str) {
+                Some("commentary") => Some(TextPhase::Commentary),
+                Some("final_answer" | "finalAnswer") => Some(TextPhase::FinalAnswer),
+                _ => None,
+            };
             Ok(Some((
                 NormalizedPayload::Text {
                     text: safe_text(val.as_ref().or_else(|| item.get("text")), 262_144, "text")?,
-                    phase: None,
+                    phase,
                 },
                 None,
                 None,
@@ -180,8 +187,15 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
                 .or_else(|| entry.get("text").and_then(Value::as_str))
         })
         .collect();
+    let duration_ms = match (
+        item.get("startedAtMs").and_then(Value::as_u64),
+        item.get("completedAtMs").and_then(Value::as_u64),
+    ) {
+        (Some(start), Some(end)) if end >= start => Some(end - start),
+        _ => item.get("durationMs").and_then(Value::as_u64),
+    };
     let joined = parts.join("\n\n");
-    if joined.is_empty() {
+    if joined.is_empty() && duration_ms.is_none() {
         return Ok(None);
     }
     if joined.len() > 262_144 {
@@ -190,7 +204,7 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
     Ok(Some((
         NormalizedPayload::ThoughtSummary {
             summary: SafeText::new("summary", sanitize(&joined)).map_err(content)?,
-            duration_ms: None,
+            duration_ms,
             estimated_tokens: None,
         },
         None,
@@ -237,12 +251,18 @@ fn command_execution<M: ResourceMapper + ?Sized>(
     let explore = item
         .get("commandActions")
         .and_then(crate::state::command_explore::classify);
+    let display_command = item
+        .get("commandActions")
+        .and_then(crate::state::command_explore::unwrapped_command)
+        .and_then(|cmd| sanitized_command_line(cmd).ok())
+        .filter(|cmd| !cmd.is_empty());
     let (category, label) = explore_presentation(
         explore.as_ref(),
         CommandActivity::Ordinary,
         command.as_deref(),
         &locations,
     );
+    let detail = execute_detail(category, display_command.as_deref());
     tool_with_summary_status(ToolPresentationInput {
         category,
         label: &label,
@@ -257,9 +277,27 @@ fn command_execution<M: ResourceMapper + ?Sized>(
         execution: ToolExecution {
             cwd: command_cwd(item, mapper),
             exit_code: command_exit_code(item),
+            detail,
             ..Default::default()
         },
     })
+}
+
+fn execute_detail(
+    category: ToolCategory,
+    display_command: Option<&str>,
+) -> Option<Box<ToolDetail>> {
+    (category == ToolCategory::Execute)
+        .then(|| {
+            display_command
+                .and_then(|cmd| SafeText::<2048>::new("displayCommand", cmd).ok())
+                .map(|display_command| {
+                    Box::new(ToolDetail::Execute {
+                        display_command: Some(display_command),
+                    })
+                })
+        })
+        .flatten()
 }
 
 fn is_well_formed_read_path(path: &str) -> bool {

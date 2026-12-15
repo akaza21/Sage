@@ -5,7 +5,8 @@ use sage_acp_protocol::{
     declared_test::CommandActivity,
     file_diff::{PairAdmission, admit_pair},
     intent::{
-        FileChangeFacts, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution,
+        FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
+        ToolCategory, ToolDetail, ToolExecution,
     },
     lifecycle::{ItemLifecycle, ToolState},
 };
@@ -46,17 +47,18 @@ pub(in crate::incoming) fn normalize_all<M: ResourceMapper + ?Sized>(
     if changes.is_empty() {
         return Err(IngressError::Malformed);
     }
-    let completed = lenient_tool_state(item, ItemLifecycle::Completed) == ToolState::Completed;
+    let tool_state = lenient_tool_state(item, ItemLifecycle::Completed);
     let mut entries = Vec::with_capacity(changes.len().min(MAX_FILES_PER_CHANGE));
     for raw in changes.iter().take(MAX_FILES_PER_CHANGE) {
         let change = raw.as_object().ok_or(IngressError::Malformed)?;
         let (_, facts) = describe_one(change, mapper)?;
-        let edit_tool = if completed {
-            Some(build_edit_tool(&facts)?)
-        } else {
-            None
-        };
         let (diff, pair) = normalize_one(item, change, facts, mapper, retain_pair)?;
+        let edit_tool = match tool_state {
+            ToolState::Completed | ToolState::InProgress => {
+                Some(build_edit_tool(&diff.0, tool_state)?)
+            }
+            _ => None,
+        };
         entries.push(NormalizedFileEntry {
             edit_tool,
             diff,
@@ -90,21 +92,45 @@ pub(in crate::incoming) fn normalize<M: ResourceMapper + ?Sized>(
     Ok((first.diff, first.pair))
 }
 
-fn build_edit_tool(facts: &FileChangeFacts) -> Result<ItemNormalization, IngressError> {
-    let category = match facts.operation {
-        sage_acp_protocol::intent::FileChangeOperation::Deleted => ToolCategory::Delete,
-        _ => ToolCategory::Edit,
+fn build_edit_tool(
+    diff_payload: &NormalizedPayload,
+    tool_state: ToolState,
+) -> Result<ItemNormalization, IngressError> {
+    let NormalizedPayload::FileChangeDiff {
+        resource,
+        summary,
+        additions,
+        deletions,
+        operation,
+        ..
+    } = diff_payload
+    else {
+        return Err(IngressError::Malformed);
     };
+    let category = match operation {
+        FileChangeOperation::Created => ToolCategory::Create,
+        FileChangeOperation::Deleted => ToolCategory::Delete,
+        FileChangeOperation::Updated => ToolCategory::Edit,
+    };
+    let detail = Some(Box::new(ToolDetail::FileChange {
+        operation: *operation,
+        additions: *additions,
+        deletions: *deletions,
+        preview_hunk: None,
+        original_resources: BoundedVec::default(),
+    }));
     tool_with_summary_status(ToolPresentationInput {
         category,
-        label: facts.summary.as_str(),
-        tool_state: ToolState::Completed,
+        label: summary.as_str(),
+        tool_state,
         input_summary: None,
         output_summary: None,
-        locations: BoundedVec::new("editLocations", vec![facts.resource.clone()])
-            .map_err(content)?,
+        locations: BoundedVec::new("editLocations", vec![resource.clone()]).map_err(content)?,
         command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
+        execution: ToolExecution {
+            detail,
+            ..Default::default()
+        },
     })
 }
 

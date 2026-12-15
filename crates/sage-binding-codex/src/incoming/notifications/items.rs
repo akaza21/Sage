@@ -43,10 +43,14 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
             )
         })
         .transpose()?;
-    let file_change =
-        item.get("type").and_then(Value::as_str) == Some("fileChange") && requested.is_terminal();
+    let file_change = item.get("type").and_then(Value::as_str) == Some("fileChange")
+        && (requested.is_terminal()
+            || item
+                .get("changes")
+                .and_then(Value::as_array)
+                .is_some_and(|changes| !changes.is_empty()));
     if file_change {
-        let entries = normalize_file_changes(item, mapper, true)?;
+        let entries = normalize_file_changes(item, mapper, requested.is_terminal())?;
         let first_lifecycle = entries
             .first()
             .and_then(|entry| entry.diff.2)

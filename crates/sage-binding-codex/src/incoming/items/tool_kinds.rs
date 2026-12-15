@@ -4,9 +4,11 @@ use crate::CODEX_BROWSE_TOOL_NAME;
 use crate::state::command_explore::CommandExplore;
 use sage_acp_core::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
 use sage_acp_protocol::{
-    contract::{BoundedVec, SafeText},
+    contract::{BoundedVec, RequiredText, SafeText},
     declared_test::CommandActivity,
-    intent::{SafeResourceLocation, ToolCategory, ToolExecution},
+    intent::{
+        MAX_WEB_SOURCES, SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution, WebSource,
+    },
     lifecycle::{ItemLifecycle, ToolState},
 };
 
@@ -44,6 +46,37 @@ pub(super) fn mcp_tool(
             .and_then(clipped_output),
     };
     let input_summary = compact_json_summary(item.get("arguments"));
+    let mcp_server = server
+        .filter(|_| tool.is_some())
+        .map(|server| SafeText::new("mcpServer", server))
+        .transpose()
+        .map_err(content)?;
+    let display_title = item
+        .get("arguments")
+        .and_then(|a| a.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| {
+            SafeText::<256>::new("mcpDisplayTitle", bounded_label(Some(&sanitize(s)), "")).ok()
+        });
+    let read_only = item
+        .get("readOnlyHint")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let detail = match (&mcp_server, tool) {
+        (Some(srv), Some(tool_name)) => {
+            SafeText::<128>::new("mcpTool", tool_name).ok().map(|tool| {
+                Box::new(ToolDetail::Mcp {
+                    server: srv.clone(),
+                    tool,
+                    display_title,
+                    read_only,
+                })
+            })
+        }
+        _ => None,
+    };
     tool_with_summary_status(ToolPresentationInput {
         category: ToolCategory::Mcp,
         label: tool.unwrap_or("MCP tool"),
@@ -53,12 +86,8 @@ pub(super) fn mcp_tool(
         locations: BoundedVec::default(),
         command_activity: CommandActivity::Ordinary,
         execution: ToolExecution {
-            mcp_server: server
-                .filter(|_| tool.is_some())
-                .map(|server| SafeText::new("mcpServer", server))
-                .transpose()
-                .map_err(content)?
-                .map(Box::new),
+            mcp_server: mcp_server.map(Box::new),
+            detail,
             ..Default::default()
         },
     })
@@ -127,6 +156,9 @@ pub(super) fn web_search(
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
     let action = item.get("action").and_then(Value::as_object);
+    if action.and_then(|a| a.get("type")).and_then(Value::as_str) == Some("openPage") {
+        return web_open_page(item, action, lifecycle);
+    }
     let first_action_query = action
         .and_then(|a| a.get("queries"))
         .and_then(Value::as_array)
@@ -155,6 +187,18 @@ pub(super) fn web_search(
         .and_then(|results| serde_json::to_string_pretty(results).ok())
         .as_deref()
         .and_then(clipped_output);
+    let sources = parse_web_sources(item.get("results").and_then(Value::as_array));
+    let detail = if query.is_some() || !sources.is_empty() {
+        let q = query
+            .as_deref()
+            .and_then(|s| SafeText::<512>::new("webQuery", s).ok())
+            .unwrap_or_else(|| SafeText::new("webQuery", "").expect("empty safe text"));
+        BoundedVec::new("webSources", sources)
+            .ok()
+            .map(|sources| Box::new(ToolDetail::WebSearch { query: q, sources }))
+    } else {
+        None
+    };
     tool_with_summary_status(ToolPresentationInput {
         category: ToolCategory::WebSearch,
         label: "Web search",
@@ -163,8 +207,88 @@ pub(super) fn web_search(
         output_summary: results,
         locations: BoundedVec::default(),
         command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
+        execution: ToolExecution {
+            detail,
+            ..Default::default()
+        },
     })
+}
+
+fn web_open_page(
+    item: &Map<String, Value>,
+    action: Option<&Map<String, Value>>,
+    lifecycle: ItemLifecycle,
+) -> Result<ItemNormalization, IngressError> {
+    let first_result = item
+        .get("results")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_object);
+    let raw_url = action
+        .and_then(|a| a.get("url"))
+        .and_then(Value::as_str)
+        .or_else(|| item.get("query").and_then(Value::as_str))
+        .or_else(|| {
+            first_result
+                .and_then(|r| r.get("url"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && !u.contains('\0'));
+    let title = first_result
+        .and_then(|r| r.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .and_then(|t| {
+            SafeText::<256>::new("fetchTitle", bounded_label(Some(&sanitize(t)), "")).ok()
+        });
+    let detail = raw_url
+        .and_then(|u| RequiredText::<2048>::new("fetchUrl", u).ok())
+        .map(|url| {
+            Box::new(ToolDetail::WebFetch {
+                url,
+                title,
+                content_type: None,
+            })
+        });
+    let label = match raw_url {
+        Some(url) => bounded_label(Some(&format!("Fetch {}", sanitize(url))), "Fetch page"),
+        None => "Fetch page".to_owned(),
+    };
+    tool_with_summary_status(ToolPresentationInput {
+        category: ToolCategory::Fetch,
+        label: &label,
+        tool_state: lenient_tool_state(item, lifecycle),
+        input_summary: raw_url.and_then(bounded_summary),
+        output_summary: None,
+        locations: BoundedVec::default(),
+        command_activity: CommandActivity::Ordinary,
+        execution: ToolExecution {
+            detail,
+            ..Default::default()
+        },
+    })
+}
+
+fn parse_web_sources(results: Option<&Vec<Value>>) -> Vec<WebSource> {
+    let mut out = Vec::new();
+    for entry in results.into_iter().flatten() {
+        if out.len() >= MAX_WEB_SOURCES {
+            break;
+        }
+        let Some(url) = entry.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        if out.iter().any(|s: &WebSource| s.url.as_str() == url.trim()) {
+            continue;
+        }
+        let title = entry.get("title").and_then(Value::as_str);
+        if let Some(source) = WebSource::from_parts(title, url) {
+            out.push(source);
+        }
+    }
+    out
 }
 
 pub(in crate::incoming) fn explore_presentation(
@@ -189,6 +313,9 @@ pub(in crate::incoming) fn explore_presentation(
             ToolCategory::Search,
             bounded_label(Some(label), "Search files"),
         ),
+        Some(CommandExplore::List(label)) => {
+            (ToolCategory::List, bounded_label(Some(label), "List files"))
+        }
         None => (ToolCategory::Execute, bounded_label(command, "Command")),
     }
 }
