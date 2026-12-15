@@ -15,6 +15,8 @@ pub mod error;
 pub mod handle;
 #[cfg(windows)]
 pub mod job;
+#[cfg(windows)]
+pub mod pipe_spawn;
 #[cfg(unix)]
 pub mod process_group;
 pub mod process_tree;

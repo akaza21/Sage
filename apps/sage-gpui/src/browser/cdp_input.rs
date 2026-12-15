@@ -10,7 +10,7 @@ use gpui::{Image, ImageFormat, KeyDownEvent, RenderImage, SvgRenderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::cdp_ws::wipe_string;
+use super::cdp_pipe::wipe_string;
 use super::chromium::{
     CdpError, ChromiumSession, FrameSnapshot, InspectedElement, MAX_SCREENSHOT_BYTES,
 };
@@ -298,16 +298,15 @@ impl ChromiumSession {
         &mut self,
         wait: Duration,
     ) -> Result<Option<FrameSnapshot>, CdpError> {
-        let Some(raw) = self.ws.try_recv_text(wait).map_err(CdpError::Transport)? else {
+        let Some(msg) = self
+            .bus
+            .try_recv_session_event(&self.session_id, wait)
+            .map_err(CdpError::Transport)?
+        else {
             return Ok(None);
         };
-        let msg: Value = serde_json::from_str(&raw)
-            .map_err(|e| CdpError::Transport(format!("Bad CDP JSON: {e}")))?;
-        if self.handle_sandbox_cdp_event(&msg)? {
-            return Ok(None);
-        }
-        self.handle_window_open_event(&msg);
         if msg["method"].as_str() != Some("Page.screencastFrame") {
+            self.handle_session_event(&msg)?;
             return Ok(None);
         }
         if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
@@ -380,16 +379,17 @@ impl ChromiumSession {
         context_id: i64,
         expression: &mut String,
     ) -> Result<Value, CdpError> {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.bus.next_id();
+        let sid_js = serde_json::to_string(&self.session_id)
+            .map_err(|_| CdpError::Command("Failed to encode CDP session id.".into()))?;
         let encoded = encode_json_string_prealloc(expression.as_str());
         wipe_string(expression);
         let mut expr_js =
             encoded.map_err(|()| CdpError::Command("Failed to encode autofill script.".into()))?;
-        let mut payload = String::with_capacity(expr_js.len() + 128);
+        let mut payload = String::with_capacity(expr_js.len() + sid_js.len() + 144);
         let _ = write!(
             payload,
-            r#"{{"id":{id},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
+            r#"{{"id":{id},"sessionId":{sid_js},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
         );
         wipe_string(&mut expr_js);
         let res = self.send_cdp_sensitive(id, "Runtime.evaluate", &mut payload)?;

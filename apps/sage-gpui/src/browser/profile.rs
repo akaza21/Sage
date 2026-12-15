@@ -4,6 +4,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 pub const PROFILE_LOCK_FALLBACK_TOAST: &str =
@@ -95,9 +96,53 @@ fn create_profile_dir(path: &Path) -> Result<(), String> {
     }
 }
 
+fn set_nested_bool(root: &mut Map<String, Value>, section: &str, key: &str, val: bool) {
+    if !root.get(section).is_some_and(Value::is_object) {
+        root.insert(section.to_owned(), Value::Object(Map::new()));
+    }
+    if let Some(Value::Object(obj)) = root.get_mut(section) {
+        obj.insert(key.to_owned(), json!(val));
+    }
+}
+
+/// Seeds `Default/Preferences` with Chromium's password manager and form autofill disabled
+/// (`W1`), preserving any unrelated user preferences, and removes any stale `DevToolsActivePort`
+/// file left by older builds.
+pub(super) fn seed_hardened_profile_preferences(profile_dir: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_file(profile_dir.join("DevToolsActivePort"));
+    let default_dir = profile_dir.join("Default");
+    create_profile_dir(&default_dir)?;
+    let prefs_path = default_dir.join("Preferences");
+    let mut root = std::fs::read_to_string(&prefs_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| match v {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default();
+    root.insert("credentials_enable_service".to_owned(), json!(false));
+    root.insert("credentials_enable_autosignin".to_owned(), json!(false));
+    set_nested_bool(&mut root, "profile", "password_manager_enabled", false);
+    set_nested_bool(&mut root, "autofill", "profile_enabled", false);
+    set_nested_bool(&mut root, "autofill", "credit_card_enabled", false);
+    let encoded = serde_json::to_vec(&Value::Object(root))
+        .map_err(|e| format!("Failed to encode Chromium profile preferences: {e}"))?;
+    let tmp = default_dir.join(format!("Preferences.tmp-{}", Uuid::new_v4()));
+    std::fs::write(&tmp, &encoded)
+        .map_err(|e| format!("Failed to write Chromium profile preferences: {e}"))?;
+    if std::fs::rename(&tmp, &prefs_path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(&prefs_path, &encoded)
+            .map_err(|e| format!("Failed to update Chromium profile preferences: {e}"))?;
+    }
+    Ok(())
+}
+
 pub(super) fn prepare_ephemeral_profile() -> Result<PreparedProfile, String> {
     let dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
     create_profile_dir(&dir)?;
+    seed_hardened_profile_preferences(&dir)?;
     Ok(PreparedProfile {
         dir,
         ephemeral: true,
@@ -106,8 +151,8 @@ pub(super) fn prepare_ephemeral_profile() -> Result<PreparedProfile, String> {
 }
 
 /// Acquires an exclusive lock on `preferred/.sage-browser-profile.lock` for persistent cookies,
-/// or falls back to a clean ephemeral temp profile (`ephemeral_fallback == true`) if locked by
-/// another Sage window.
+/// seeds hardened password-manager/autofill-disabled preferences, or falls back to a clean
+/// ephemeral temp profile (`ephemeral_fallback == true`) if locked by another Sage window.
 pub fn prepare_browser_profile(preferred: &Path) -> Result<(PreparedProfile, bool), String> {
     create_profile_dir(preferred)?;
     let lock_path = preferred.join(PROFILE_LOCK_FILENAME);
@@ -119,14 +164,17 @@ pub fn prepare_browser_profile(preferred: &Path) -> Result<(PreparedProfile, boo
         .open(&lock_path)
         .map_err(|e| format!("Failed to open browser profile lock: {e}"))?;
     match file.try_lock() {
-        Ok(()) => Ok((
-            PreparedProfile {
-                dir: preferred.to_path_buf(),
-                ephemeral: false,
-                lock: Some(file),
-            },
-            false,
-        )),
+        Ok(()) => {
+            seed_hardened_profile_preferences(preferred)?;
+            Ok((
+                PreparedProfile {
+                    dir: preferred.to_path_buf(),
+                    ephemeral: false,
+                    lock: Some(file),
+                },
+                false,
+            ))
+        }
         Err(TryLockError::WouldBlock) => Ok((prepare_ephemeral_profile()?, true)),
         Err(TryLockError::Error(e)) => {
             Err(format!("Failed to lock browser profile directory: {e}"))

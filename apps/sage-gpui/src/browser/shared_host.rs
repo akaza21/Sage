@@ -1,109 +1,197 @@
-//! Shared headless Chromium/Edge process host for multi-tab standard browsing (`B1`, `BP-0`).
+//! Shared headless Chromium/Edge process host for multi-tab standard browsing (`B1`, `BP-0`, `W1`, `W3`, `W6`).
 //!
-//! All standard (non-sandbox) browser tabs share one headless Chromium process and persistent
-//! sibling `browser-profile` directory guarded by an exclusive OS file lock (falling back to
-//! an ephemeral temp profile with a warning toast when another Sage window holds the lock).
-//! Dropping a tab closes only its page target; dropping the last live tab terminates the shared
-//! process (`0 MB idle`).
+//! All standard (non-sandbox) browser tabs share one headless Chromium process over a single
+//! anonymous OS pipe (`--remote-debugging-pipe`), with one browser-level `Target.setDiscoverTargets`
+//! handler that closes orphan popups centrally and real process-tree RSS accounting via
+//! `PipedProcess::member_pids()`. Dropping the last live tab terminates the shared process (`0 MB idle`).
 
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::cdp_ws::parse_loopback_ws_url;
-use super::chromium_launch::{
-    HTTP_TIMEOUT, LaunchedTarget, MAX_TARGETS_BYTES, spawn_headless_target,
-};
+use super::cdp_pipe::CdpPipeBus;
+use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 
 pub(super) struct SharedBrowserHost {
-    addr: SocketAddr,
-    host_hdr: String,
+    bus: Arc<CdpPipeBus>,
     ephemeral_fallback: bool,
-    _target: Mutex<LaunchedTarget>,
+    known_targets: Arc<Mutex<HashSet<String>>>,
+    creating_count: Arc<AtomicUsize>,
+    target: Mutex<LaunchedTarget>,
 }
 
 impl SharedBrowserHost {
     fn is_alive(&self) -> bool {
+        if self.bus.is_closed() {
+            return false;
+        }
         let mut guard = self
-            ._target
+            .target
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.child.try_wait().ok().flatten().is_none()
+        guard.process.is_alive()
+    }
+
+    fn release_profile_lock(&self) {
+        let mut guard = self
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.release_profile_lock();
+    }
+
+    fn memory_bytes(&self) -> u64 {
+        let pids = {
+            let guard = self
+                .target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.process.member_pids()
+        };
+        sage_resource_monitor::sum_rss_bytes_for_pids(&pids)
     }
 
     fn create_page_target(&self) -> Result<(String, String), String> {
-        for method in ["PUT", "GET"] {
-            let req = format!(
-                "{method} /json/new?about:blank HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                self.host_hdr
+        self.creating_count.fetch_add(1, Ordering::AcqRel);
+        let res = self.create_page_target_inner();
+        self.creating_count.fetch_sub(1, Ordering::AcqRel);
+        res
+    }
+
+    fn create_page_target_inner(&self) -> Result<(String, String), String> {
+        let created = self
+            .bus
+            .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
+            .map_err(|e| e.into_message())?;
+        let target_id = created["targetId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Chromium Target.createTarget missing targetId".to_owned())?
+            .to_owned();
+        self.known_targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(target_id.clone());
+        let attached = match self.bus.send_command(
+            None,
+            "Target.attachToTarget",
+            json!({ "targetId": target_id, "flatten": true }),
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                self.close_page_target(&target_id, None);
+                return Err(e.into_message());
+            }
+        };
+        let session_id = attached["sessionId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                self.close_page_target(&target_id, None);
+                "Chromium Target.attachToTarget missing sessionId".to_owned()
+            })?
+            .to_owned();
+        self.bus.register_session(session_id.clone());
+        Ok((target_id, session_id))
+    }
+
+    fn close_page_target(&self, target_id: &str, session_id: Option<&str>) {
+        if let Some(sid) = session_id {
+            self.bus.unregister_session(sid);
+        }
+        self.known_targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(target_id);
+        if !target_id.is_empty() {
+            let _ = self.bus.send_command_async(
+                None,
+                "Target.closeTarget",
+                json!({ "targetId": target_id }),
             );
-            let Some(resp) = self.http_request(&req) else {
-                continue;
-            };
-            if let Some((id, ws)) = parse_created_target(&resp)
-                && let Ok((page_addr, _, _)) = parse_loopback_ws_url(&ws)
-                && page_addr == self.addr
+        }
+    }
+
+    fn install_browser_target_guard(&self) {
+        let bus = Arc::clone(&self.bus);
+        let known = Arc::clone(&self.known_targets);
+        let creating = Arc::clone(&self.creating_count);
+        self.bus
+            .set_browser_event_handler(Box::new(move |msg: Value| {
+                let method = msg["method"].as_str().unwrap_or("");
+                if method == "Target.targetDestroyed"
+                    && let Some(tid) = msg.pointer("/params/targetId").and_then(Value::as_str)
+                {
+                    known
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(tid);
+                    return;
+                }
+                if method != "Target.targetCreated" {
+                    return;
+                }
+                let Some(info) = msg.pointer("/params/targetInfo") else {
+                    return;
+                };
+                if info["type"].as_str() != Some("page") {
+                    return;
+                }
+                let Some(tid) = info["targetId"].as_str().filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let is_known = known
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(tid);
+                if is_known {
+                    return;
+                }
+                let has_opener = info["openerId"].as_str().is_some_and(|s| !s.is_empty());
+                let url = info["url"].as_str().unwrap_or("");
+                let is_orphan_noopener = !has_opener
+                    && creating.load(Ordering::Acquire) == 0
+                    && !url.is_empty()
+                    && url != "about:blank";
+                if has_opener || is_orphan_noopener {
+                    let _ = bus.send_command_async(
+                        None,
+                        "Target.closeTarget",
+                        json!({ "targetId": tid }),
+                    );
+                }
+            }));
+        let _ = self.bus.send_command(
+            None,
+            "Target.setDiscoverTargets",
+            json!({ "discover": true }),
+        );
+    }
+
+    fn close_initial_blank_targets(&self, keep_target_id: &str) {
+        let Ok(res) = self.bus.send_command(None, "Target.getTargets", json!({})) else {
+            return;
+        };
+        let Some(infos) = res["targetInfos"].as_array() else {
+            return;
+        };
+        for info in infos {
+            if info["type"].as_str() == Some("page")
+                && let Some(tid) = info["targetId"].as_str()
+                && tid != keep_target_id
             {
-                return Ok((id, ws));
+                let _ = self.bus.send_command_async(
+                    None,
+                    "Target.closeTarget",
+                    json!({ "targetId": tid }),
+                );
             }
         }
-        Err("Failed to create a new Chromium page target on shared browser host".to_owned())
     }
-
-    fn close_page_target(&self, target_id: &str) {
-        if target_id.is_empty()
-            || !target_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return;
-        }
-        let req = format!(
-            "GET /json/close/{target_id} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            self.host_hdr
-        );
-        let _ = self.http_request(&req);
-    }
-
-    fn live_page_target_count(&self) -> Option<usize> {
-        let req = format!(
-            "GET /json/list HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            self.host_hdr
-        );
-        let resp = self.http_request(&req)?;
-        let body = resp.split_once("\r\n\r\n")?.1.trim();
-        let (start, end) = (body.find('[')?, body.rfind(']')?);
-        let targets = serde_json::from_str::<Vec<Value>>(&body[start..=end]).ok()?;
-        Some(
-            targets
-                .iter()
-                .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
-                .count(),
-        )
-    }
-
-    fn http_request(&self, req: &str) -> Option<String> {
-        let mut stream = TcpStream::connect_timeout(&self.addr, HTTP_TIMEOUT).ok()?;
-        let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
-        stream.write_all(req.as_bytes()).ok()?;
-        let mut buf = Vec::new();
-        let _ = stream.take(MAX_TARGETS_BYTES as u64).read_to_end(&mut buf);
-        Some(String::from_utf8_lossy(&buf).into_owned())
-    }
-}
-
-fn parse_created_target(http_response: &str) -> Option<(String, String)> {
-    let body = http_response.split_once("\r\n\r\n")?.1.trim();
-    let (start, end) = (body.find('{')?, body.rfind('}')?);
-    let target = serde_json::from_str::<Value>(&body[start..=end]).ok()?;
-    let id = target.get("id")?.as_str()?.to_owned();
-    let ws = target.get("webSocketDebuggerUrl")?.as_str()?.to_owned();
-    (!id.is_empty() && !ws.is_empty()).then_some((id, ws))
 }
 
 static SHARED_HOST: OnceLock<Mutex<Weak<SharedBrowserHost>>> = OnceLock::new();
@@ -113,61 +201,117 @@ fn shared_host_slot() -> &'static Mutex<Weak<SharedBrowserHost>> {
 }
 
 /// Returns `true` when the shared Chromium host process is currently running.
+/// Uses `try_lock` so callers never stall behind an in-flight Chromium launch.
 pub fn shared_host_is_alive() -> bool {
     shared_host_slot()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .upgrade()
+        .try_lock()
+        .ok()
+        .and_then(|g| g.upgrade())
         .is_some_and(|h| h.is_alive())
 }
 
-/// Returns the number of live `page` targets reported by the shared Chromium host (0 if stopped).
-pub fn shared_host_live_target_count() -> usize {
-    let Some(host) = shared_host_slot()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .upgrade()
-    else {
+/// Returns real resident memory (bytes) of the shared Chromium process tree (`W6`/`P2-4`),
+/// or `0` when the shared host is not running or is currently launching/restarting.
+pub fn shared_host_memory_bytes() -> u64 {
+    let Some(host) = shared_host_slot().try_lock().ok().and_then(|g| g.upgrade()) else {
         return 0;
     };
     if !host.is_alive() {
         return 0;
     }
-    host.live_page_target_count().unwrap_or(0)
+    host.memory_bytes()
 }
 
 pub(super) enum BrowserTargetHandle {
-    Isolated(LaunchedTarget),
+    Isolated {
+        target: LaunchedTarget,
+        session_id: String,
+    },
     SharedTab {
         host: Arc<SharedBrowserHost>,
         target_id: String,
-        page_ws: String,
+        session_id: String,
     },
 }
 
 impl BrowserTargetHandle {
-    pub(super) fn page_ws(&self) -> &str {
+    pub(super) fn bus(&self) -> Arc<CdpPipeBus> {
         match self {
-            Self::Isolated(t) => &t.page_ws,
-            Self::SharedTab { page_ws, .. } => page_ws,
+            Self::Isolated { target, .. } => Arc::clone(&target.bus),
+            Self::SharedTab { host, .. } => Arc::clone(&host.bus),
+        }
+    }
+
+    pub(super) fn session_id(&self) -> &str {
+        match self {
+            Self::Isolated { session_id, .. } | Self::SharedTab { session_id, .. } => session_id,
         }
     }
 }
 
 impl Drop for BrowserTargetHandle {
     fn drop(&mut self) {
-        if let Self::SharedTab {
-            host, target_id, ..
-        } = self
-        {
-            host.close_page_target(target_id);
+        match self {
+            Self::Isolated { target, session_id } => {
+                target.bus.unregister_session(session_id);
+            }
+            Self::SharedTab {
+                host,
+                target_id,
+                session_id,
+            } => {
+                host.close_page_target(target_id, Some(session_id));
+            }
         }
     }
 }
 
-/// Acquires a CDP page target: isolated ephemeral process for HTML artifact sandboxes, or a fresh
-/// independent page target on the single shared Chromium persistent profile for standard tabs.
-/// Returns `(handle, ephemeral_fallback_warning)`.
+fn attach_isolated_page(target: &LaunchedTarget) -> Result<String, String> {
+    let res = target
+        .bus
+        .send_command(None, "Target.getTargets", json!({}))
+        .map_err(|e| e.into_message())?;
+    let existing = res["targetInfos"].as_array().and_then(|infos| {
+        infos
+            .iter()
+            .find(|t| t["type"].as_str() == Some("page"))
+            .and_then(|t| t["targetId"].as_str())
+            .map(str::to_owned)
+    });
+    let target_id = match existing {
+        Some(id) => id,
+        None => {
+            let created = target
+                .bus
+                .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
+                .map_err(|e| e.into_message())?;
+            created["targetId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Sandbox Chromium missing page targetId".to_owned())?
+                .to_owned()
+        }
+    };
+    let attached = target
+        .bus
+        .send_command(
+            None,
+            "Target.attachToTarget",
+            json!({ "targetId": target_id, "flatten": true }),
+        )
+        .map_err(|e| e.into_message())?;
+    let session_id = attached["sessionId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Sandbox Chromium attachToTarget missing sessionId".to_owned())?
+        .to_owned();
+    target.bus.register_session(session_id.clone());
+    Ok(session_id)
+}
+
+/// Acquires a CDP page target over `--remote-debugging-pipe`: isolated ephemeral process for
+/// HTML artifact sandboxes, or a fresh independent page target on the single shared Chromium
+/// persistent profile for standard tabs. Returns `(handle, ephemeral_fallback_warning)`.
 pub(super) fn acquire_browser_target(
     binary: &Path,
     width: u32,
@@ -178,50 +322,52 @@ pub(super) fn acquire_browser_target(
     if artifact_sandbox_allowed_url.is_some() {
         let target =
             spawn_headless_target(binary, width, height, artifact_sandbox_allowed_url, None)?;
-        return Ok((BrowserTargetHandle::Isolated(target), false));
+        let session_id = attach_isolated_page(&target)?;
+        return Ok((BrowserTargetHandle::Isolated { target, session_id }, false));
     }
     let mut slot = shared_host_slot()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(host) = slot.upgrade()
-        && host.is_alive()
-        && let Ok((target_id, page_ws)) = host.create_page_target()
-    {
-        return Ok((
-            BrowserTargetHandle::SharedTab {
-                host,
-                target_id,
-                page_ws,
-            },
-            false,
-        ));
+    if let Some(host) = slot.upgrade() {
+        if host.is_alive() {
+            if let Ok((target_id, session_id)) = host.create_page_target() {
+                return Ok((
+                    BrowserTargetHandle::SharedTab {
+                        host,
+                        target_id,
+                        session_id,
+                    },
+                    false,
+                ));
+            }
+        } else {
+            // P3-5: release dead host's profile lock so crash relaunch never hits false WouldBlock.
+            host.release_profile_lock();
+        }
     }
     let (profile, ephemeral_fallback) = match persistent_profile_dir {
         Some(dir) => prepare_browser_profile(dir)?,
         None => (prepare_ephemeral_profile()?, false),
     };
-    let mut target = spawn_headless_target(binary, width, height, None, Some(profile))?;
-    let initial_id = target.initial_target_id.take();
-    let (addr, host_hdr, _) = parse_loopback_ws_url(&target.browser_ws)?;
+    let target = spawn_headless_target(binary, width, height, None, Some(profile))?;
+    let bus = Arc::clone(&target.bus);
     let host = Arc::new(SharedBrowserHost {
-        addr,
-        host_hdr,
+        bus,
         ephemeral_fallback,
-        _target: Mutex::new(target),
+        known_targets: Arc::new(Mutex::new(HashSet::new())),
+        creating_count: Arc::new(AtomicUsize::new(0)),
+        target: Mutex::new(target),
     });
-    let (target_id, page_ws) = host.create_page_target()?;
-    if let Some(orphan) = initial_id
-        && orphan != target_id
-    {
-        host.close_page_target(&orphan);
-    }
+    let (target_id, session_id) = host.create_page_target()?;
+    host.close_initial_blank_targets(&target_id);
+    host.install_browser_target_guard();
     *slot = Arc::downgrade(&host);
     let warn = host.ephemeral_fallback;
     Ok((
         BrowserTargetHandle::SharedTab {
             host,
             target_id,
-            page_ws,
+            session_id,
         },
         warn,
     ))

@@ -110,6 +110,21 @@ pub fn sanitize_url_for_prompt(raw: &str) -> String {
     parsed.to_string()
 }
 
+/// Strips fragment (`#...`), userinfo, and sensitive query parameters, and caps byte length
+/// before persisting a browser tab URL to SQLite (`W9`/`P2-7`).
+pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
+    let cleaned = sanitize_url_for_prompt(raw);
+    let no_frag = cleaned.split('#').next().unwrap_or(&cleaned);
+    if no_frag.len() <= max_bytes {
+        return no_frag.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !no_frag.is_char_boundary(end) {
+        end -= 1;
+    }
+    no_frag[..end].to_owned()
+}
+
 fn is_sensitive_param_key(key: &str) -> bool {
     let lower = key.trim().to_ascii_lowercase();
     if lower.is_empty() {

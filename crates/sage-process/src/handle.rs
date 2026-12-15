@@ -32,6 +32,12 @@ impl NativeHandle {
     pub fn raw(&self) -> HANDLE {
         self.0
     }
+
+    pub fn into_raw(mut self) -> HANDLE {
+        let raw = self.0;
+        self.0 = null_mut();
+        raw
+    }
 }
 
 impl Drop for NativeHandle {

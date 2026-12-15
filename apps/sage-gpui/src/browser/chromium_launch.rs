@@ -1,51 +1,159 @@
-//! OS Chromium/Edge discovery and headless process launch helpers for CDP sessions.
+//! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+#[cfg(unix)]
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(windows)]
-use sage_process::job::JobBoundary;
-use serde_json::Value;
+use sage_process::pipe_spawn::{PipedProcess, spawn_with_fd34_pipes};
+use serde_json::json;
 
-use super::cdp_ws::parse_loopback_ws_url;
+#[cfg(unix)]
+pub(super) struct PipedProcess {
+    child: std::process::Child,
+}
+
+#[cfg(unix)]
+impl PipedProcess {
+    pub(super) fn is_alive(&mut self) -> bool {
+        self.child.try_wait().ok().flatten().is_none()
+    }
+
+    pub(super) fn member_pids(&self) -> Vec<u32> {
+        vec![self.child.id()]
+    }
+
+    pub(super) fn terminate(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PipedProcess {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
+#[cfg(unix)]
+fn spawn_unix_fd34(program: &Path, args: &[String]) -> Result<(PipedProcess, File, File), String> {
+    use std::os::unix::io::FromRawFd as _;
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+
+    let (mut to_child_fds, mut from_child_fds) = ([0i32; 2], [0i32; 2]);
+    // SAFETY: valid 2-element arrays for POSIX `pipe`.
+    if unsafe { libc::pipe(to_child_fds.as_mut_ptr()) } != 0 {
+        return Err(format!(
+            "pipe(to_child) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: valid 2-element array for POSIX `pipe`.
+    if unsafe { libc::pipe(from_child_fds.as_mut_ptr()) } != 0 {
+        // SAFETY: close previously opened pipe fds on error.
+        unsafe {
+            libc::close(to_child_fds[0]);
+            libc::close(to_child_fds[1]);
+        }
+        return Err(format!(
+            "pipe(from_child) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let (child_read, parent_write) = (to_child_fds[0], to_child_fds[1]);
+    let (parent_read, child_write) = (from_child_fds[0], from_child_fds[1]);
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: closure invokes only async-signal-safe POSIX syscalls before exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            #[cfg(target_os = "linux")]
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::close(parent_write);
+            libc::close(parent_read);
+            if child_read != 3 && libc::dup2(child_read, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if child_write != 4 && libc::dup2(child_write, 4) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if child_read != 3 && child_read != 4 {
+                libc::close(child_read);
+            }
+            if child_write != 3 && child_write != 4 {
+                libc::close(child_write);
+            }
+            let _ = libc::fcntl(3, libc::F_SETFD, 0);
+            let _ = libc::fcntl(4, libc::F_SETFD, 0);
+            Ok(())
+        });
+    }
+    let child_res = cmd.spawn();
+    // SAFETY: close child ends in parent unconditionally.
+    unsafe {
+        libc::close(child_read);
+        libc::close(child_write);
+    }
+    let child = match child_res {
+        Ok(c) => c,
+        Err(e) => {
+            // SAFETY: close parent ends on spawn failure.
+            unsafe {
+                libc::close(parent_write);
+                libc::close(parent_read);
+            }
+            return Err(format!(
+                "Failed to launch {} via pipe: {e}",
+                program.display()
+            ));
+        }
+    };
+    // SAFETY: parent uniquely owns both valid pipe fds.
+    let to_child = unsafe { File::from_raw_fd(parent_write) };
+    // SAFETY: parent uniquely owns both valid pipe fds.
+    let from_child = unsafe { File::from_raw_fd(parent_read) };
+    Ok((PipedProcess { child }, to_child, from_child))
+}
+
+use super::cdp_pipe::CdpPipeBus;
 use super::profile::{
     PreparedProfile, prepare_ephemeral_profile, remove_profile_dir_retry, sweep_stale_profiles,
 };
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(8);
-pub(super) const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
-const MAX_STDERR_BYTES: usize = 64 * 1024;
-pub(super) const MAX_TARGETS_BYTES: usize = 512 * 1024;
 
 pub(super) struct LaunchedTarget {
-    pub child: Child,
-    #[cfg(windows)]
-    pub job: Option<JobBoundary>,
+    pub process: PipedProcess,
+    pub bus: Arc<CdpPipeBus>,
     pub profile_dir: PathBuf,
     pub ephemeral_profile: bool,
-    pub _profile_lock: Option<std::fs::File>,
-    pub browser_ws: String,
-    pub page_ws: String,
-    pub initial_target_id: Option<String>,
+    pub profile_lock: Option<std::fs::File>,
+}
+
+impl LaunchedTarget {
+    /// Releases the persistent profile lock file immediately (used when a crashed host is being
+    /// replaced while older handles still drop — `P3-5`).
+    pub(super) fn release_profile_lock(&mut self) {
+        let _ = self.profile_lock.take();
+    }
 }
 
 impl Drop for LaunchedTarget {
     fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(job) = self.job.take() {
-            let _ = job.terminate();
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.process.terminate();
         if self.ephemeral_profile {
             remove_profile_dir_retry(&self.profile_dir);
         }
-        let _ = self._profile_lock.take();
+        let _ = self.profile_lock.take();
     }
 }
 
@@ -120,56 +228,25 @@ pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
     None
 }
 
-struct LaunchGuard {
-    child: Option<Child>,
-    #[cfg(windows)]
-    job: Option<JobBoundary>,
-    profile_dir: PathBuf,
-    ephemeral_profile: bool,
-    profile_lock: Option<std::fs::File>,
-}
-
-impl Drop for LaunchGuard {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(job) = self.job.take() {
-            let _ = job.terminate();
-        }
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if self.ephemeral_profile {
-            remove_profile_dir_retry(&self.profile_dir);
-        }
-        let _ = self.profile_lock.take();
-    }
-}
-
 /// Builds the hardened headless Chromium/Edge argv for Sage's CDP preview sidecar.
 ///
-/// Security boundary:
-/// - **Loopback-only ephemeral port**: binds strictly to `127.0.0.1` via
-///   `--remote-debugging-address=127.0.0.1` and `--remote-debugging-port=0` (OS-assigned
-///   ephemeral port, never a predictable port or `0.0.0.0`).
-/// - **Why not `--remote-debugging-pipe`?**: On Windows, Chromium's pipe transport requires
-///   inheriting POSIX fd 3/4 via undocumented MSVCRT `lpReserved2` startup tables not exposed
-///   by `std::process::Command` and varies across Chrome/Edge headless builds. Loopback +
-///   ephemeral port works uniformly across Windows, macOS, and Linux.
-/// - **No wildcard origins**: `--remote-allow-origins` is deliberately omitted so Chromium
-///   rejects browser-originated cross-origin WebSocket upgrades (CSWSH / DNS rebinding)
-///   carrying an `Origin` header, while permitting Sage's native loopback `CdpWs` client
-///   which sends no `Origin` header.
-/// - **Isolation & teardown**: each launch uses a fresh per-session temp `--user-data-dir`
-///   (`0700` on Unix), OS process-tree containment (Windows `JobBoundary` / Linux
-///   `PR_SET_PDEATHSIG`), matching-port loopback WS validation, and 60 s idle-sleep teardown.
+/// Security boundary (`W1`):
+/// - **Anonymous OS pipe transport only (`--remote-debugging-pipe`)**: CDP runs exclusively over
+///   inherited anonymous pipes (fd 3 / fd 4). No TCP listening port and no `DevToolsActivePort`
+///   file are ever created, so no other same-user process (including agent shells) can connect
+///   to DevTools or dump signed-in session cookies.
+/// - **Password manager & form autofill disabled**: both `Default/Preferences` and
+///   `--disable-features` turn off Chromium's built-in credential saving and autofill across all
+///   profiles so Sage's vault autofill is never persisted into Chromium's `Login Data`.
+/// - **OS process-tree containment**: Windows `JobBoundary` (assigned while suspended before
+///   main thread resume) / Linux `PR_SET_PDEATHSIG`, with tab lifecycle governed solely by
+///   `BrowserTabLifecycle`.
 pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -> Vec<String> {
     build_chromium_launch_args_for_mode(profile_dir, width, height, None)
 }
 
-const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache";
-const SANDBOX_EXTRA_DISABLED_FEATURES: &str =
-    "AutofillServerCommunication,AutofillEnableAccountWalletStorage,Prerender2";
+const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,PasswordManager,AutofillServerCommunication,AutofillEnableAccountWalletStorage";
+const SANDBOX_EXTRA_DISABLED_FEATURES: &str = "Prerender2";
 
 fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
     let parsed = url::Url::parse(allowed_url).ok()?;
@@ -179,9 +256,9 @@ fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
 }
 
 /// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
-/// sandbox mode (DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP disabled, all
-/// outbound TCP — including loopback except the preview server's exact `host:port` — routed to
-/// dead discard proxy `127.0.0.1:9`, and autofill/prerender features disabled).
+/// sandbox mode (pipe-only CDP, DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP
+/// disabled, all outbound TCP — including loopback except the preview server's exact `host:port`
+/// — routed to dead discard proxy `127.0.0.1:9`, and password manager/autofill disabled).
 pub fn build_chromium_launch_args_for_mode(
     profile_dir: &Path,
     width: u32,
@@ -215,8 +292,7 @@ pub fn build_chromium_launch_args_for_mode(
         "--no-pings",
         renderer_limit,
         disabled_features.as_str(),
-        "--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=0",
+        "--remote-debugging-pipe",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -238,8 +314,8 @@ pub fn build_chromium_launch_args_for_mode(
     args
 }
 
-/// Spawns headless Chromium/Edge with a prepared profile and OS containment.
-/// Cleans up deterministically on any error.
+/// Spawns headless Chromium/Edge connected exclusively over anonymous pipes (fd 3 / fd 4)
+/// with OS process-tree containment. Cleans up deterministically on any error.
 pub(super) fn spawn_headless_target(
     binary: &Path,
     width: u32,
@@ -253,166 +329,41 @@ pub(super) fn spawn_headless_target(
         None => prepare_ephemeral_profile()?.into_parts(),
     };
     let artifact_sandbox = artifact_sandbox_allowed_url.is_some();
-
-    let mut cmd = Command::new(binary);
-    cmd.args(build_chromium_launch_args_for_mode(
+    let args = build_chromium_launch_args_for_mode(
         &profile_dir,
         width,
         height,
         artifact_sandbox_allowed_url,
-    ))
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
-
+    );
+    let job_cap = if artifact_sandbox { 32 } else { 64 };
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(sage_process::console::CREATION_FLAGS);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt as _;
-        let set_pdeathsig = || {
-            // SAFETY: `prctl(PR_SET_PDEATHSIG, SIGKILL)` is async-signal-safe and takes one signal.
-            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
-                return Err(std::io::Error::last_os_error());
+    let spawned = spawn_with_fd34_pipes(binary, &args, job_cap)
+        .map_err(|e| format!("Failed to launch {} via pipe: {e:?}", binary.display()));
+    #[cfg(unix)]
+    let spawned = spawn_unix_fd34(binary, &args);
+    let (process, to_child, from_child) = match spawned {
+        Ok(parts) => parts,
+        Err(err) => {
+            if ephemeral_profile {
+                remove_profile_dir_retry(&profile_dir);
             }
-            Ok(())
-        };
-        // SAFETY: `set_pdeathsig` only invokes the async-signal-safe `prctl` syscall before exec.
-        unsafe {
-            cmd.pre_exec(set_pdeathsig);
+            return Err(err);
         }
-    }
-
-    let child = cmd.spawn().map_err(|e| {
-        if ephemeral_profile {
-            remove_profile_dir_retry(&profile_dir);
-        }
-        format!("Failed to launch Chromium ({}): {e}", binary.display())
-    })?;
-    let mut guard = LaunchGuard {
-        child: Some(child),
-        #[cfg(windows)]
-        job: None,
+    };
+    let bus = CdpPipeBus::start(to_child, from_child);
+    let target = LaunchedTarget {
+        process,
+        bus: Arc::clone(&bus),
         profile_dir,
         ephemeral_profile,
         profile_lock,
     };
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle as _;
-        if let Some(child_ref) = guard.child.as_ref() {
-            let job_cap = if artifact_sandbox { 32 } else { 64 };
-            let job = JobBoundary::create(job_cap)
-                .map_err(|e| format!("Failed to create Chromium job boundary: {e:?}"))?;
-            // SAFETY: `child_ref` is a live owned process handle valid for this call.
-            unsafe { job.assign(child_ref.as_raw_handle()) }
-                .map_err(|e| format!("Failed to assign Chromium to job boundary: {e:?}"))?;
-            guard.job = Some(job);
-        }
-    }
-
-    let stderr = guard
-        .child
-        .as_mut()
-        .and_then(|c| c.stderr.take())
-        .ok_or_else(|| "Failed to capture Chromium stderr".to_owned())?;
-    let browser_ws = wait_for_devtools_ws(stderr)?;
-    let (initial_target_id, page_ws) = resolve_page_target_ws(&browser_ws)?;
-    let child = guard.child.take().ok_or("Missing browser process")?;
-    #[cfg(windows)]
-    let job = guard.job.take();
-    let profile_dir = std::mem::take(&mut guard.profile_dir);
-    let ephemeral_profile = guard.ephemeral_profile;
-    guard.ephemeral_profile = false;
-    let profile_lock = guard.profile_lock.take();
-    Ok(LaunchedTarget {
-        child,
-        #[cfg(windows)]
-        job,
-        profile_dir,
-        ephemeral_profile,
-        _profile_lock: profile_lock,
-        browser_ws,
-        page_ws,
-        initial_target_id,
-    })
-}
-
-fn wait_for_devtools_ws(stderr: ChildStderr) -> Result<String, String> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut total = 0usize;
-        let mut line = String::new();
-        while total < MAX_STDERR_BYTES {
-            let remaining = MAX_STDERR_BYTES.saturating_sub(total);
-            line.clear();
-            let Ok(n) = reader.by_ref().take(remaining as u64).read_line(&mut line) else {
-                break;
-            };
-            if n == 0 {
-                break;
-            }
-            total = total.saturating_add(n);
-            if let Some(idx) = line.find("DevTools listening on ") {
-                let url = line[idx + "DevTools listening on ".len()..]
-                    .trim()
-                    .to_owned();
-                let _ = tx.send(Ok(url));
-                return;
-            }
-        }
-        let _ = tx.send(Err(
-            "Chromium exited before opening DevTools port".to_owned()
-        ));
-    });
-    rx.recv_timeout(LAUNCH_TIMEOUT)
-        .map_err(|_| "Timed out waiting for headless Chromium DevTools port".to_owned())?
-}
-
-fn resolve_page_target_ws(browser_ws: &str) -> Result<(Option<String>, String), String> {
-    let (addr, host_hdr, _) = parse_loopback_ws_url(browser_ws)?;
-    let req = format!("GET /json/list HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n");
-    for _ in 0..25 {
-        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT) {
-            let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
-            let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
-            if stream.write_all(req.as_bytes()).is_ok() {
-                let mut buf = Vec::new();
-                let _ = stream.take(MAX_TARGETS_BYTES as u64).read_to_end(&mut buf);
-                if let Some((id, ws)) = extract_page_ws(&String::from_utf8_lossy(&buf))
-                    && let Ok((page_addr, _, _)) = parse_loopback_ws_url(&ws)
-                    && page_addr == addr
-                {
-                    return Ok((id, ws));
-                }
-            }
-        }
-        thread::sleep(Duration::from_millis(35));
-    }
-    Err("No inspectable Chromium page target found on /json/list".to_owned())
-}
-
-fn extract_page_ws(http_response: &str) -> Option<(Option<String>, String)> {
-    let body = http_response.split_once("\r\n\r\n")?.1.trim();
-    let (start, end) = (body.find('[')?, body.rfind(']')?);
-    let targets = serde_json::from_str::<Vec<Value>>(&body[start..=end]).ok()?;
-    targets.iter().find_map(|t| {
-        if t.get("type").and_then(Value::as_str) != Some("page") {
-            return None;
-        }
-        let ws = t
-            .get("webSocketDebuggerUrl")
-            .and_then(Value::as_str)?
-            .to_owned();
-        let id = t
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        Some((id, ws))
-    })
+    bus.send_command_timeout(None, "Browser.getVersion", json!({}), LAUNCH_TIMEOUT)
+        .map_err(|e| {
+            format!(
+                "Chromium DevTools pipe failed to initialize: {}",
+                e.into_message()
+            )
+        })?;
+    Ok(target)
 }

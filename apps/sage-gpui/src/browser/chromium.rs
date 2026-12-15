@@ -1,6 +1,7 @@
-//! Lazy opt-in OS Chromium/Edge headless CDP session with deterministic cleanup.
+//! Lazy opt-in OS Chromium/Edge headless CDP session over anonymous pipes (`W1`, `W3`, `W4`, `W5`).
 
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -8,36 +9,19 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::cdp_ws::CdpWs;
+pub(super) use super::cdp_pipe::CdpError;
+use super::cdp_pipe::CdpPipeBus;
 use super::chromium_launch::detect_chromium_binary;
 use super::fetch::validate_and_normalize_url;
+use super::media_guard::AudioGuard;
 use super::shared_host::{BrowserTargetHandle, acquire_browser_target};
 use super::viewport_hygiene::{
-    ArtifactSandboxConfig, classify_window_open_event, emulated_color_scheme_params,
-    orphan_popup_target_to_close, sandbox_fetch_command, sandbox_init_commands,
+    ArtifactSandboxConfig, emulated_color_scheme_params, sandbox_fetch_command,
+    sandbox_init_commands,
 };
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
-const MAX_CDP_EVENTS_PER_CALL: usize = 256;
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
-
-#[derive(Debug, Clone)]
-pub(super) enum CdpError {
-    Transport(String),
-    Command(String),
-}
-
-impl CdpError {
-    pub(super) fn is_transport(&self) -> bool {
-        matches!(self, Self::Transport(_))
-    }
-
-    pub(super) fn into_message(self) -> String {
-        match self {
-            Self::Transport(msg) | Self::Command(msg) => msg,
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
@@ -65,8 +49,9 @@ pub(super) struct InspectedElement {
 
 pub(super) struct ChromiumSession {
     _target: BrowserTargetHandle,
-    pub(super) ws: CdpWs,
-    pub(super) next_id: u64,
+    pub(super) bus: Arc<CdpPipeBus>,
+    pub(super) session_id: String,
+    audio: AudioGuard,
     pub(super) viewport_width: u32,
     pub(super) viewport_height: u32,
     device_scale: f64,
@@ -78,9 +63,13 @@ pub(super) struct ChromiumSession {
     pub(super) last_can_go_back: bool,
     pub(super) last_can_go_forward: bool,
     pub(super) sandbox: Option<ArtifactSandboxConfig>,
-    pub(super) pending_new_tab_urls: Vec<String>,
-    pub(super) muted: bool,
     pub(super) ephemeral_profile_fallback: bool,
+}
+
+impl Drop for ChromiumSession {
+    fn drop(&mut self) {
+        self.audio.cleanup(&self.bus);
+    }
 }
 
 impl ChromiumSession {
@@ -103,11 +92,13 @@ impl ChromiumSession {
             sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str()),
             persistent_profile_dir,
         )?;
-        let ws = CdpWs::connect(target.page_ws())?;
+        let bus = target.bus();
+        let session_id = target.session_id().to_owned();
         let mut session = Self {
             _target: target,
-            ws,
-            next_id: 1,
+            bus,
+            session_id,
+            audio: AudioGuard::new(),
             viewport_width: width,
             viewport_height: height,
             device_scale: scale,
@@ -119,8 +110,6 @@ impl ChromiumSession {
             last_can_go_back: false,
             last_can_go_forward: false,
             sandbox,
-            pending_new_tab_urls: Vec::new(),
-            muted: false,
             ephemeral_profile_fallback,
         };
         session.init_page().map_err(CdpError::into_message)?;
@@ -132,12 +121,24 @@ impl ChromiumSession {
         self.apply_device_metrics()?;
         self.apply_color_scheme()?;
         if let Some(cfg) = self.sandbox.clone() {
+            let intercept_cfg = cfg.clone();
+            self.bus.set_session_interceptor(
+                &self.session_id,
+                Arc::new(move |msg| sandbox_fetch_command(&intercept_cfg, msg)),
+            );
             for (method, params) in sandbox_init_commands(&cfg, ARTIFACT_TOKEN_HEADER) {
                 self.send_cdp(method, params)?;
             }
         } else {
-            let _ = self.send_cdp("Media.enable", json!({}));
-            let _ = self.send_cdp("Target.setDiscoverTargets", json!({ "discover": true }));
+            self.audio.install(&self.bus, &self.session_id, false)?;
+            let _ = self.send_cdp(
+                "Target.setAutoAttach",
+                json!({
+                    "autoAttach": true,
+                    "waitForDebuggerOnStart": false,
+                    "flatten": true,
+                }),
+            );
         }
         Ok(())
     }
@@ -162,6 +163,7 @@ impl ChromiumSession {
             return Err(CdpError::Command(format!("Navigation failed: {err}")));
         }
         self.wait_for_ready();
+        self.drain_and_process_events();
         self.capture_frame()
     }
 
@@ -173,9 +175,35 @@ impl ChromiumSession {
         self.step_history(1)
     }
 
+    /// Moves through Chromium's native navigation history (`P3-9`: kept in `chromium.rs`).
+    pub(super) fn step_history(&mut self, delta: isize) -> Result<FrameSnapshot, CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "History disabled in sandboxed preview.".into(),
+            ));
+        }
+        let hist = self.send_cdp("Page.getNavigationHistory", json!({}))?;
+        let idx = hist["currentIndex"].as_i64().unwrap_or(0) as isize;
+        let entries = hist["entries"]
+            .as_array()
+            .ok_or_else(|| CdpError::Command("Missing history".into()))?;
+        let target = idx + delta;
+        if target < 0 || target as usize >= entries.len() {
+            return self.capture_frame();
+        }
+        let id = entries[target as usize]["id"]
+            .as_i64()
+            .ok_or_else(|| CdpError::Command("Missing id".into()))?;
+        self.send_cdp("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
+        self.wait_for_ready();
+        self.drain_and_process_events();
+        self.capture_frame()
+    }
+
     pub(super) fn reload(&mut self) -> Result<FrameSnapshot, CdpError> {
         self.send_cdp("Page.reload", json!({ "ignoreCache": false }))?;
         self.wait_for_ready();
+        self.drain_and_process_events();
         self.capture_frame()
     }
 
@@ -205,6 +233,7 @@ impl ChromiumSession {
     }
 
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
+        self.drain_and_process_events();
         let (title, url, can_go_back, can_go_forward) = self.read_nav_state()?;
         let shot = self.send_cdp("Page.captureScreenshot", json!({ "format": "png" }))?;
         let b64 = shot["data"].as_str().ok_or_else(|| {
@@ -306,6 +335,7 @@ impl ChromiumSession {
 
     pub(super) fn wait_for_ready(&mut self) {
         for _ in 0..24 {
+            self.drain_and_process_events();
             thread::sleep(Duration::from_millis(50));
             match self.eval_value("document.readyState") {
                 Ok(v) if v.as_str() == Some("complete") => {
@@ -322,6 +352,42 @@ impl ChromiumSession {
         }
     }
 
+    pub(super) fn handle_session_event(&mut self, msg: &Value) -> Result<(), CdpError> {
+        self.audio
+            .handle_event(&self.bus, self.sandbox.is_some(), msg);
+        Ok(())
+    }
+
+    pub(super) fn drain_and_process_events(&mut self) {
+        self.audio
+            .drain_events(&self.bus, &self.session_id, self.sandbox.is_some());
+    }
+
+    pub(super) fn drain_new_tab_urls(&mut self) -> Vec<String> {
+        self.audio.drain_new_tab_urls()
+    }
+
+    pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
+        if frozen {
+            let _ = self.stop_screencast();
+            let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": "frozen" }));
+        } else {
+            self.drain_and_process_events();
+            let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": "active" }));
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_muted(&mut self, muted: bool) -> Result<(), CdpError> {
+        self.audio
+            .set_muted(&self.bus, &self.session_id, self.sandbox.is_some(), muted)
+    }
+
+    pub(super) fn poll_media_audible(&mut self) -> Result<bool, CdpError> {
+        self.audio
+            .poll_audible(&self.bus, &self.session_id, self.sandbox.is_some())
+    }
+
     pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
         let res = self.send_cdp(
             "Runtime.evaluate",
@@ -336,84 +402,19 @@ impl ChromiumSession {
         method: &str,
         payload: &mut String,
     ) -> Result<Value, CdpError> {
-        self.ws
-            .send_text_wiped(payload)
-            .map_err(CdpError::Transport)?;
-        self.recv_cdp_response(id, method)
+        self.bus.send_sensitive_command(id, method, payload)
     }
 
-    pub(super) fn ack_screencast_frame(&mut self, session_id: i64) -> Result<(), CdpError> {
-        self.send_cdp_async(
+    pub(super) fn ack_screencast_frame(&mut self, frame_session_id: i64) -> Result<(), CdpError> {
+        self.bus.send_command_async(
+            Some(&self.session_id),
             "Page.screencastFrameAck",
-            json!({ "sessionId": session_id }),
+            json!({ "sessionId": frame_session_id }),
         )
     }
 
-    pub(super) fn handle_sandbox_cdp_event(&mut self, msg: &Value) -> Result<bool, CdpError> {
-        let Some((method, params)) = self
-            .sandbox
-            .as_ref()
-            .and_then(|cfg| sandbox_fetch_command(cfg, msg))
-        else {
-            return Ok(false);
-        };
-        self.send_cdp_async(method, params)?;
-        Ok(true)
-    }
-
-    fn send_cdp_async(&mut self, method: &str, params: Value) -> Result<(), CdpError> {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
-        let payload = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.ws.send_text(&payload).map_err(CdpError::Transport)
-    }
-
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
-        let id = self.next_id;
-        self.send_cdp_async(method, params)?;
-        self.recv_cdp_response(id, method)
-    }
-
-    pub(super) fn handle_window_open_event(&mut self, msg: &Value) {
-        if self.sandbox.is_some() {
-            return;
-        }
-        if let Some(target_id) = orphan_popup_target_to_close(msg) {
-            let _ = self.send_cdp_async("Target.closeTarget", json!({ "targetId": target_id }));
-        }
-        if self.pending_new_tab_urls.len() >= 4 {
-            return;
-        }
-        if let Some(url) = classify_window_open_event(msg) {
-            self.pending_new_tab_urls.push(url);
-        }
-    }
-
-    fn recv_cdp_response(&mut self, id: u64, method: &str) -> Result<Value, CdpError> {
-        for _ in 0..MAX_CDP_EVENTS_PER_CALL {
-            let raw = self.ws.recv_text().map_err(CdpError::Transport)?;
-            let msg: Value = serde_json::from_str(&raw)
-                .map_err(|e| CdpError::Transport(format!("Bad CDP JSON: {e}")))?;
-            if self.handle_sandbox_cdp_event(&msg)? {
-                continue;
-            }
-            self.handle_window_open_event(&msg);
-            if msg["method"].as_str() == Some("Page.screencastFrame")
-                && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
-            {
-                let _ = self.ack_screencast_frame(sid);
-                continue;
-            }
-            if msg["id"].as_u64() == Some(id) {
-                if let Some(err) = msg.get("error") {
-                    let text = err["message"].as_str().unwrap_or("CDP error");
-                    return Err(CdpError::Command(format!("CDP {method}: {text}")));
-                }
-                return Ok(msg["result"].clone());
-            }
-        }
-        Err(CdpError::Transport(format!(
-            "CDP {method}: response not received within event cap"
-        )))
+        self.bus
+            .send_command(Some(&self.session_id), method, params)
     }
 }
