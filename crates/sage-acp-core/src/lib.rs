@@ -47,6 +47,7 @@ mod scope_policy;
 mod semantic_ingress;
 mod session_action;
 mod session_title;
+mod shell_classify;
 mod system_browser;
 mod terminal_detail;
 #[cfg(any(test, feature = "test-support"))]
@@ -266,6 +267,7 @@ pub use session_action::{
     Branch, Instructions, REVIEW_ACCESS_REFUSED, ReviewTarget, SessionAction, Sha,
 };
 pub use session_title::{harness_title_cleared, harness_title_event};
+pub use shell_classify::{shell_command_may_mutate, unwrap_shell_command};
 pub use system_browser::{BrowserError, available, open_dev_bridge, open_https};
 pub use terminal_detail::{
     auth_required, harness_exited_with_error, observed_exit, protocol_error, refused_version,

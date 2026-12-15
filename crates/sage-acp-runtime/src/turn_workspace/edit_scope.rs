@@ -1,7 +1,6 @@
+use sage_acp_core::shell_command_may_mutate;
 use sage_acp_store::{StoreError, TurnEditScopeInputs};
 use sage_db::database::Database;
-
-use super::shell_classify::shell_command_may_mutate;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum TurnUntrackedEditScope {
@@ -41,9 +40,9 @@ pub fn classify_edit_scope(inputs: TurnEditScopeInputs) -> TurnUntrackedEditScop
             continue;
         }
         match category.as_str() {
-            "read" | "search" | "think" | "fetch" | "switchMode" => {}
-            "edit" if has_structured_diff => {}
-            "edit" => {
+            "read" | "list" | "search" | "think" | "fetch" | "switchMode" => {}
+            "edit" | "create" | "delete" if has_structured_diff => {}
+            "edit" | "create" | "delete" => {
                 let normalized = raw_path.trim().replace('\\', "/");
                 let normalized = normalized.trim_start_matches("./");
                 if !normalized.is_empty() && !normalized.starts_with('/') {

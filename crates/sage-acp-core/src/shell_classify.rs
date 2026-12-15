@@ -1,4 +1,7 @@
-fn unwrap_shell_command(command: &str) -> String {
+//! Shared fail-closed read-only shell command classifier used by both `sage-acp-runtime`
+//! (`edit_scope`) and harness bindings (`sage-binding-codex` explore classification) (`Z1`).
+
+pub fn unwrap_shell_command(command: &str) -> String {
     let mut current = command.trim();
     for _ in 0..3 {
         let stripped = current
@@ -32,14 +35,15 @@ fn unwrap_shell_command(command: &str) -> String {
         .replace("2>$null", " ")
 }
 
-pub(super) fn shell_command_may_mutate(command: &str) -> bool {
+/// Returns `true` unless every command segment in `command` is proven strictly read-only.
+/// Fails closed on redirection (`>`, `<`), subshells/command substitution (`` ` ``, `$(`, `(`, `)`),
+/// script blocks (`{`, `}`), multiline/NUL input, and any verb outside the read-only allow-list.
+pub fn shell_command_may_mutate(command: &str) -> bool {
     let cleaned = unwrap_shell_command(command);
     let trimmed = cleaned.trim();
     if trimmed.is_empty()
-        || trimmed.contains('>')
-        || trimmed.contains('`')
+        || trimmed.contains(['>', '<', '`', '(', ')', '{', '}', '\n', '\r', '\0'])
         || trimmed.contains("$(")
-        || trimmed.contains('\n')
     {
         return true;
     }

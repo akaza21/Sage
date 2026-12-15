@@ -16,7 +16,6 @@ pub(crate) const MAX_CONCURRENT_CAPTURES: usize = 4;
 mod background;
 mod capture;
 mod edit_scope;
-mod shell_classify;
 pub use edit_scope::{TurnUntrackedEditScope, classify_edit_scope, turn_untracked_edit_scope};
 mod directory;
 mod history;

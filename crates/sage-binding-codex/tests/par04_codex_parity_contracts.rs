@@ -455,4 +455,64 @@ fn par04_captured_codex_turn_parity_contracts() {
         subagent,
         "subAgentActivity must preserve operation, model, and reasoning_effort"
     );
+
+    // Z1: mutating commands inside unknown commandActions must stay ToolCategory::Execute
+    // (never Read/Search/List, which would skip workspace capture).
+    let mut adapter = live_adapter();
+    for (idx, cmd) in [
+        "del foo.txt | Select-String x",
+        "Stop-Process -Name x | Select-String y",
+        "grep -rl foo . | xargs sed -i s/a/b/",
+        "rg --files | xargs rm",
+        "rg foo & del x",
+        "Select-String x f\ndel y",
+        "Get-Content (ri x)",
+        "Get-Content $(del x)",
+        "gci *.log | ri",
+        "ls | Rename-Item a b",
+        "Get-Content x | Set-Content y",
+        "ls; rm -rf x",
+        "Get-Content a > b",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("mut_{idx}");
+        let msg = json!({
+            "method": "item/completed",
+            "params": {
+                "threadId": "thread-par04",
+                "turnId": "turn-par04",
+                "item": {
+                    "type": "commandExecution",
+                    "id": id,
+                    "command": cmd,
+                    "cwd": "D:\\repo",
+                    "status": "completed",
+                    "commandActions": [{"type": "unknown", "command": cmd}],
+                    "aggregatedOutput": "",
+                    "exitCode": 0
+                }
+            }
+        });
+        let disp = adapter
+            .ingest(&serde_json::to_vec(&msg).unwrap(), &RepoMapper)
+            .expect("ingest mutating cmd");
+        let IngressDisposition::Events(batch) = disp else {
+            panic!("expected events for {cmd:?}");
+        };
+        let cat = batch.iter().find_map(|ev| match ev {
+            IncomingEvent::Item {
+                id: item_id,
+                payload: NormalizedPayload::ToolCall { category, .. },
+                ..
+            } if item_id.external_id.as_str().ends_with(&id) => Some(*category),
+            _ => None,
+        });
+        assert_eq!(
+            cat,
+            Some(ToolCategory::Execute),
+            "Z1: mutating command {cmd:?} must classify as Execute, not {cat:?}"
+        );
+    }
 }

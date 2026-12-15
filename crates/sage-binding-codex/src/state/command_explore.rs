@@ -87,32 +87,10 @@ pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
 
 fn classify_unknown_command(raw: &str) -> Option<CommandExplore> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') {
+    if trimmed.is_empty() || sage_acp_core::shell_command_may_mutate(trimmed) {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.contains(';')
-        || lower.contains("&&")
-        || lower.contains("||")
-        || lower.contains('>')
-        || [
-            "remove-item",
-            "set-content",
-            "add-content",
-            "out-file",
-            "new-item",
-            "move-item",
-            "copy-item",
-            "rm ",
-            "mv ",
-            "cp ",
-            "tee ",
-        ]
-        .iter()
-        .any(|verb| lower.contains(verb))
-    {
-        return None;
-    }
     if lower.contains("select-string")
         || starts_with_word(&lower, "rg")
         || starts_with_word(&lower, "grep")
@@ -127,7 +105,6 @@ fn classify_unknown_command(raw: &str) -> Option<CommandExplore> {
         return Some(CommandExplore::Read(target));
     }
     if starts_with_word(&lower, "get-childitem")
-        || starts_with_word(&lower, "gci")
         || starts_with_word(&lower, "ls")
         || starts_with_word(&lower, "dir")
     {
