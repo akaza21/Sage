@@ -34,23 +34,6 @@ pub(super) fn resolve_pane_harness_brand(
         .or_else(|| s.harness_for_chat(chat_key).and_then(|h| h.brand))
 }
 
-pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut Context<ChatPane>) {
-    let weak = cx.weak_entity();
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
-    RenderedFindRegistry::set_invalidator(
-        scope,
-        std::rc::Rc::new(move |cx| {
-            let _ = weak.update(cx, |this, cx| {
-                this.rendered_find_rev = this.rendered_find_rev.wrapping_add(1);
-                if this.was_find_open || !this.find_debounced_query.is_empty() {
-                    cx.notify();
-                }
-            });
-        }),
-        cx,
-    );
-}
-
 impl ChatPane {
     pub(super) fn has_unloaded_history(&self, cx: &App) -> bool {
         self.earlier_turns.has_newer_unloaded()
@@ -164,6 +147,7 @@ impl ChatPane {
         self.find_temp_expanded_turn = None;
         self.find_saved_scroll = None;
         self.find_has_jumped = false;
+        self.find_pending_enter_jump = false;
         self.find_jump_nonce = 0;
         self.find_debounce_task = None;
         self.find_debounced_query.clear();
@@ -184,8 +168,12 @@ impl ChatPane {
 
     pub(super) fn schedule_find_query_change(&mut self, cx: &mut Context<Self>) {
         let next = self.find_input.read(cx).value().trim().to_lowercase();
+        if next == self.find_debounced_query && self.find_debounce_task.is_none() {
+            return;
+        }
         self.find_match_idx = 0;
         self.find_has_jumped = false;
+        self.find_pending_enter_jump = false;
         self.find_temp_expanded_turn = None;
         if next.is_empty() {
             self.find_debounce_task = None;
@@ -228,14 +216,24 @@ impl ChatPane {
         };
         self.sync_find_cache(chat_id.as_deref(), revision, &latest, cx);
         if self.find_matches.is_empty() {
+            self.find_pending_enter_jump = !latest.is_empty();
             cx.notify();
             return;
         }
+        self.find_pending_enter_jump = false;
         if !self.find_has_jumped {
             self.find_has_jumped = true;
             self.jump_to_current_find_match(cx);
         } else {
             self.step_find_match(1, cx);
+        }
+    }
+
+    pub(super) fn flush_pending_find_enter_jump(&mut self, cx: &mut Context<Self>) {
+        if self.find_pending_enter_jump && !self.find_matches.is_empty() {
+            self.find_pending_enter_jump = false;
+            self.find_has_jumped = true;
+            self.jump_to_current_find_match(cx);
         }
     }
 
@@ -245,6 +243,7 @@ impl ChatPane {
                 self.follow_bottom.reset();
                 self.scroll_handle.scroll_to_bottom();
             } else {
+                self.follow_bottom.pause();
                 self.scroll_handle.set_offset(saved_offset);
             }
         }
@@ -271,6 +270,7 @@ impl ChatPane {
         if let Some(found) = self.find_matches.get(self.find_match_idx).copied() {
             self.temp_expand_turn_for_find_match(found, cx);
             self.follow_bottom.pause();
+            self.resize_anchor.clear_anchor();
             self.find_jump_nonce = self.find_jump_nonce.wrapping_add(1);
             if found.is_user_prompt {
                 self.scroll_handle

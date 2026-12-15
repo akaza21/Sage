@@ -404,6 +404,7 @@ pub(super) fn sync_find_bar_visibility(
             pane.follow_bottom.is_following(),
         ));
         pane.find_has_jumped = false;
+        pane.find_pending_enter_jump = false;
         pane.find_debounced_query = pane.find_input.read(cx).value().trim().to_lowercase();
         pane.find_input.update(cx, |inp, cx| {
             inp.focus(window, cx);
@@ -415,9 +416,12 @@ pub(super) fn sync_find_bar_visibility(
     } else if !open && pane.was_find_open {
         pane.find_debounce_task = None;
         pane.find_temp_expanded_turn = None;
-        pane.restore_pre_find_scroll();
+        if !pane.find_has_jumped {
+            pane.restore_pre_find_scroll();
+        }
         pane.find_saved_scroll = None;
         pane.find_has_jumped = false;
+        pane.find_pending_enter_jump = false;
         pane.find_jump_nonce = 0;
     }
     pane.was_find_open = open;

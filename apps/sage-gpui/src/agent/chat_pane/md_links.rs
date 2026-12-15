@@ -251,11 +251,7 @@ pub(super) fn resolve_cached_link(
 }
 
 /// Executes a click on a resolved Markdown link inside Sage.
-pub(super) fn handle_markdown_link_click(
-    raw_url: &str,
-    state: &Entity<WorkbenchState>,
-    cx: &mut App,
-) {
+pub fn handle_markdown_link_click(raw_url: &str, state: &Entity<WorkbenchState>, cx: &mut App) {
     match resolve_cached_link(raw_url, state, cx) {
         MarkdownLinkTarget::WebUrl(url) => {
             if url.to_ascii_lowercase().starts_with("mailto:") {

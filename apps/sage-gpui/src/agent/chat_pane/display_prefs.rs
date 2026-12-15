@@ -200,8 +200,11 @@ pub(super) fn render_collapsed_turn_header(
 ) -> AnyElement {
     let hover = palette.row_hover;
     let (toggle_pane, toggle_key) = (pane.clone(), turn_key.clone());
+    let dbg_label = label.clone();
+    let state_tag = if open { "open" } else { "closed" };
     h_flex()
         .id(SharedString::from(turn_key))
+        .debug_selector(move || format!("turn-work-hdr:{state_tag}:{dbg_label}"))
         .h(px(26.0))
         .px(px(4.0))
         .gap(px(7.0))

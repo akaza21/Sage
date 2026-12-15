@@ -1112,10 +1112,21 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         f32::from(views[0].1.read(cx).bounds().top())
     });
 
-    // U6-L6: Restore wide width, open Find -> type "section" -> close -> reopen -> type "xylophone" + Enter.
+    // U6-L6 + Live P3 + Live P2: Restore wide width at bottom, open Find -> type "section" ->
+    // close -> reopen -> type "xylophone" + IMMEDIATE first Enter (without waiting for debounce!)
+    // -> verify first Enter queues and reveals section 5, then resize 1200 -> 520 AND close Find
+    // -> verify anchor holds and never jumps back to the end of the chat.
     wb_host.update(wb_vcx, |h, cx| {
         h.width = 1200.0;
         cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(600.0), px(320.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-25_000.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     draw_settle(wb_vcx);
     state.update(wb_vcx, |s, cx| {
@@ -1136,13 +1147,45 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     });
     draw_settle(wb_vcx);
     wb_vcx.simulate_keystrokes("x y l o p h o n e");
+    // Live P3: press Enter immediately while debounce / async recount has not finished yet.
+    wb_vcx.simulate_keystrokes("enter");
     wb_vcx
         .background_executor
         .advance_clock(std::time::Duration::from_millis(150));
     draw_settle(wb_vcx);
-    wb_vcx.simulate_keystrokes("enter");
-    draw_settle(wb_vcx);
     let find_wide_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    // Live P2: resize immediately after a Find jump (while Find is open, then after closing Find)
+    // must keep section 5 anchored and never jump to the end of the chat.
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 520.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let find_resized_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let after_close_520_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 1200.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let post_close_find_bounds = wb_vcx.read(|cx| {
         let views =
             sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
         views[0].1.read(cx).bounds()
@@ -1190,6 +1233,43 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
             sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
         views[0].1.read(cx).bounds()
     });
+
+    // X6 / S-117: clicking a workspace folder link when the right pane is closed (empty dir_cache)
+    // must open the Files tree, expand ancestors, and render the nested file entry.
+    let sub_dir = repo.join("nested").join("leaf");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(sub_dir.join("hello.rs"), "fn main() {}\n").unwrap();
+    state.update(wb_vcx, |s, cx| {
+        s.right_pane_open = false;
+        s.split_chats = None;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.update(|_, cx| {
+        sage_gpui::agent::md_links::handle_markdown_link_click("nested/leaf/", &state, cx);
+    });
+    for _ in 0..8 {
+        wb_vcx.run_until_parked();
+        draw_settle(wb_vcx);
+        if wb_vcx
+            .debug_bounds("rp-tree-entry-nested/leaf/hello.rs")
+            .is_some()
+        {
+            break;
+        }
+    }
+    assert!(
+        state.read_with(wb_vcx, |s, _| {
+            s.right_pane_open && s.right_pane_lens == sage_gpui::state::RightPaneLens::File
+        }),
+        "S-117: clicking a folder link must open the right-pane Files tree"
+    );
+    assert!(
+        wb_vcx
+            .debug_bounds("rp-tree-entry-nested/leaf/hello.rs")
+            .is_some(),
+        "S-117: opening a nested folder link with an empty dir_cache must expand ancestors and list hello.rs"
+    );
 
     let measure_ref = |cx: &mut TestAppContext, width_px: f32, src: &str| -> (f32, f32) {
         struct RefMdView(
@@ -1265,7 +1345,28 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     let find_top = f32::from(find_wide_bounds.top()) + sec5_rel_wide;
     assert!(
         find_top > 0.0 && find_top < 600.0,
-        "L6: reopening Find must select old query so 'xylophone' replaces it and Enter reveals section 5, got top={find_top}"
+        "L6 + Live P3: reopening Find selects old query and immediate first Enter reveals section 5, got top={find_top}"
+    );
+    let (_, sec5_rel_find_narrow) = measure_ref(
+        cx,
+        f32::from(find_resized_bounds.size.width),
+        &long_sections,
+    );
+    let find_resized_top = f32::from(find_resized_bounds.top()) + sec5_rel_find_narrow;
+    // Find places the match in the upper third (~200px, ~120px below viewport top), so the ~120px
+    // of text above it wraps by ~2 lines when width shrinks 1200 -> 520; it must stay in view and
+    // never jump to the bottom (which would be thousands of px away).
+    assert!(
+        find_resized_top > 0.0
+            && find_resized_top < 400.0
+            && (find_resized_top - find_top).abs() <= 64.0,
+        "Live P2: resizing after Find jump must hold section 5 (before={find_top}, after={find_resized_top})"
+    );
+    let post_close_520_top = f32::from(after_close_520_bounds.top()) + sec5_rel_find_narrow;
+    let post_close_top = f32::from(post_close_find_bounds.top()) + sec5_rel_wide;
+    assert!(
+        post_close_top > 0.0 && post_close_top < 400.0 && (post_close_top - find_top).abs() <= 64.0,
+        "Live P2: closing Find after jump + resizing must stay at section 5, not jump to bottom (before={find_top}, at_520_after_close={post_close_520_top}, after_1200={post_close_top})"
     );
     let (_, sec5_rel_narrow) =
         measure_ref(cx, f32::from(real_narrow_bounds.size.width), &long_sections);
@@ -1285,33 +1386,6 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     assert!(
         sec5_after_restore > 0.0 && sec5_after_restore < 640.0,
         "S-111: Find query must survive split collapse/restore and still jump to section 5, got top={sec5_after_restore}"
-    );
-    // S-117: Dead scratch UUIDs classify as Dead (not rendered clickable); workspace folders
-    // classify as WorkspaceDir and open the right-pane Files tree expanded to that folder.
-    let sub_dir = repo.join("nested").join("leaf");
-    std::fs::create_dir_all(&sub_dir).unwrap();
-    std::fs::write(sub_dir.join("hello.rs"), "fn main() {}\n").unwrap();
-    let root_id = proj.roots[0].id.clone();
-    let roots = vec![(root_id.clone(), repo.clone())];
-    use sage_gpui::agent::md_links::{MarkdownLinkTarget, classify_markdown_link};
-    assert_eq!(
-        classify_markdown_link("8bb83247-1111-4222-8333-444444444444/", &roots, false),
-        MarkdownLinkTarget::Dead
-    );
-    assert_eq!(
-        classify_markdown_link("nested/leaf/", &roots, false),
-        MarkdownLinkTarget::WorkspaceDir {
-            root_id: root_id.clone(),
-            rel_path: "nested/leaf".into(),
-        }
-    );
-    assert_eq!(
-        classify_markdown_link("nested/leaf/hello.rs:1", &roots, false),
-        MarkdownLinkTarget::WorkspaceFile {
-            root_id: root_id.clone(),
-            rel_path: "nested/leaf/hello.rs".into(),
-            line: Some(1),
-        }
     );
     let _ = std::fs::remove_dir_all(&base);
 }

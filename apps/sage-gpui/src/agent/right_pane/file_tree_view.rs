@@ -269,8 +269,10 @@ fn render_tree_item(
         p.text_secondary
     };
 
+    let rel_for_dbg = res.relative_path.clone();
     h_flex()
         .id(("rp-tree-row", idx))
+        .debug_selector(move || format!("rp-tree-entry-{rel_for_dbg}"))
         .h(px(26.0))
         .pl(px(6.0 + (row.depth as f32) * 14.0))
         .pr(px(6.0))

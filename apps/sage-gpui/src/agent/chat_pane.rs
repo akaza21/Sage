@@ -67,6 +67,7 @@ pub use self::earlier_turns::{
     MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
     should_reattach_live_for_activity,
 };
+use self::find_cache::register_chat_find_invalidator;
 pub use self::find_cache::{
     MAX_FIND_PARSE_CACHE, UnmountedFindParseCache, count_loaded_turns_find_matches,
 };
@@ -78,7 +79,6 @@ pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
-use self::pane_ops::register_chat_find_invalidator;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
@@ -108,6 +108,7 @@ pub(super) struct ChatPane {
     pub(super) find_debounce_task: Option<Task<()>>,
     find_match_idx: usize,
     pub(super) find_has_jumped: bool,
+    pub(super) find_pending_enter_jump: bool,
     pub(super) find_jump_nonce: u64,
     pub(super) find_saved_scroll: Option<(gpui::Point<gpui::Pixels>, bool)>,
     pub(super) find_temp_expanded_turn: Option<String>,
@@ -203,6 +204,7 @@ impl ChatPane {
             find_debounce_task: None,
             find_match_idx: 0,
             find_has_jumped: false,
+            find_pending_enter_jump: false,
             find_jump_nonce: 0,
             find_saved_scroll: None,
             find_temp_expanded_turn: None,
@@ -278,6 +280,7 @@ impl Render for ChatPane {
         self.sync_pending_approval_state(chat_id.as_deref(), window, cx);
         if show_find {
             self.sync_find_cache(chat_id.as_deref(), revision, &find_query, cx);
+            self.flush_pending_find_enter_jump(cx);
         } else {
             self.find_matches.clear();
             self.find_match_items.clear();

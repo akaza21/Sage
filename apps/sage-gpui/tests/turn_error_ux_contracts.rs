@@ -172,8 +172,7 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
     use sage_acp_protocol::lifecycle::ServerRequestState;
     use sage_gpui::agent::{
         effective_shell_command_and_input, effective_shell_label, format_resolved_approval_summary,
-        transcript_display_prefs::collapsed_turn_summary_label,
-        transcript_format::{format_work_duration, resolved_turn_work_bounds, working_turn_label},
+        transcript_format::{format_work_duration, working_turn_label},
     };
 
     let now_ms = 1_750_000_000_000_i64;
@@ -240,80 +239,10 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
         "Allowed · Show last 3 commits"
     );
 
-    // 4. V3: terminal turn with terminal_at=None falls back to max item terminal_at (never
-    //    updated_at) and uses consistent half-up rounding across collapsed/expanded labels.
-    use sage_acp_protocol::contract::{
-        BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId,
-        SageItemId, SageProjectId, SageTurnId,
-    };
-    use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
-    use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection};
-
+    // 4. V3 rounding sanity check (full collapsed vs expanded render_turn check runs in the GPUI test below).
     assert_eq!(format_work_duration(1_000, 43_795).as_deref(), Some("43s"));
     assert_eq!(format_work_duration(1_000, 13_400).as_deref(), Some("12s"));
     assert_eq!(format_work_duration(10_000, 10_500), None);
-    let pid = SageProjectId::parse("proj-v3".to_owned()).unwrap();
-    let cid = SageChatId::parse("chat-v3".to_owned()).unwrap();
-    let sid = SageAgentSessionId::parse("sess-v3".to_owned()).unwrap();
-    let tid = SageTurnId::parse("turn-v3".to_owned()).unwrap();
-    let mk_turn = |updated_at: i64| TurnProjection {
-        conversation_target: true,
-        attached_context: Vec::new(),
-        session_action: None,
-        command: None,
-        id: tid.clone(),
-        session_id: sid.clone(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        ordinal: 1,
-        state: TurnState::Completed,
-        revision: EntityRevision::new(1).unwrap(),
-        created_at: 1_000,
-        updated_at,
-        terminal_at: None,
-        usage: None,
-        terminal_reason: None,
-        items: BoundedVec::new(
-            "items",
-            vec![ItemProjection {
-                id: SageItemId::parse("item-v3".to_owned()).unwrap(),
-                project_id: pid.clone(),
-                chat_id: cid.clone(),
-                session_id: sid.clone(),
-                turn_id: tid.clone(),
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                ordinal: 1,
-                origin: ItemOrigin::Primary,
-                activity_id: None,
-                lifecycle: ItemLifecycle::Completed,
-                tool_state: None,
-                revision: EntityRevision::new(1).unwrap(),
-                created_at: 1_000,
-                updated_at: 43_200,
-                terminal_at: Some(43_200),
-                content: ItemContent::Text {
-                    role: TextRole::Assistant,
-                    text: SafeText::new("text", "ok").unwrap(),
-                    phase: None,
-                },
-            }],
-        )
-        .unwrap(),
-        activities: BoundedVec::new("activities", Vec::new()).unwrap(),
-        browser_operations: BoundedVec::new("browser_operations", Vec::new()).unwrap(),
-        browser_operations_collapsed: 0,
-        session_activities: Vec::new(),
-    };
-    let (s1, e1) = resolved_turn_work_bounds(&mk_turn(44_900), 999_999);
-    let (s2, e2) = resolved_turn_work_bounds(&mk_turn(99_900), 999_999);
-    assert_eq!(
-        collapsed_turn_summary_label(s1, e1, 2),
-        "Worked for 42s · 2 actions"
-    );
-    assert_eq!(
-        collapsed_turn_summary_label(s1, e1, 2),
-        collapsed_turn_summary_label(s2, e2, 2),
-        "V3: later updated_at bump must not drift a terminal turn's Worked for label"
-    );
     assert_eq!(
         working_turn_label(1_000, Some(43_200), 44_900),
         "Working for 42s"
@@ -380,4 +309,163 @@ fn s109_transcript_and_sidebar_agree_on_every_stopped_interrupted_or_failed_turn
             "mismatch for state={state:?} kind={kind:?} msg={msg:?}"
         );
     }
+}
+
+#[gpui::test]
+fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at_bump(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use sage_acp_protocol::contract::{
+        BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId,
+        SageTurnId,
+    };
+    use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
+    use sage_acp_store::{
+        ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation, TurnProjection,
+    };
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::{LoadedChat, WorkbenchState};
+    use sage_ui_model::ChatViewModelCache;
+
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-v3-rt-{}", uuid::Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&proj.id).unwrap();
+    let base_page = rt.load_chat_page(&proj.id, &chat_id).unwrap();
+    let (pid, cid) = (base_page.project_id.clone(), base_page.chat_id.clone());
+    let sid = SageAgentSessionId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+    let tid = SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+
+    let build_loaded = |updated_at: i64| {
+        let mut page = base_page.clone();
+        let turn = TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid.clone(),
+            session_id: sid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            state: TurnState::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at,
+            terminal_at: None,
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new(
+                "items",
+                vec![
+                    ItemProjection {
+                        id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+                        project_id: pid.clone(),
+                        chat_id: cid.clone(),
+                        session_id: sid.clone(),
+                        turn_id: tid.clone(),
+                        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                        ordinal: 1,
+                        origin: ItemOrigin::Primary,
+                        activity_id: None,
+                        lifecycle: ItemLifecycle::Completed,
+                        tool_state: Some(ToolState::Completed),
+                        revision: EntityRevision::new(1).unwrap(),
+                        created_at: 1_000,
+                        updated_at: 43_200,
+                        terminal_at: Some(43_200),
+                        content: ItemContent::ToolCall {
+                            presentation: ToolPresentation::Edit {
+                                label: SafeText::new("l", "Edited src/lib.rs").unwrap(),
+                                resources: BoundedVec::new("res", Vec::new()).unwrap(),
+                                additions: Some(1),
+                                deletions: Some(0),
+                                preview_hunk: None,
+                            },
+                            input_summary: None,
+                            output_summary: None,
+                        },
+                    },
+                    ItemProjection {
+                        id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+                        project_id: pid.clone(),
+                        chat_id: cid.clone(),
+                        session_id: sid.clone(),
+                        turn_id: tid.clone(),
+                        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                        ordinal: 2,
+                        origin: ItemOrigin::Primary,
+                        activity_id: None,
+                        lifecycle: ItemLifecycle::Completed,
+                        tool_state: None,
+                        revision: EntityRevision::new(1).unwrap(),
+                        created_at: 43_000,
+                        updated_at: 43_200,
+                        terminal_at: Some(43_200),
+                        content: ItemContent::Text {
+                            role: TextRole::Assistant,
+                            text: SafeText::new("t", "Done.").unwrap(),
+                            phase: None,
+                        },
+                    },
+                ],
+            )
+            .unwrap(),
+            activities: BoundedVec::new("acts", Vec::new()).unwrap(),
+            browser_operations: BoundedVec::new("ops", Vec::new()).unwrap(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        };
+        page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+        let mut cache = ChatViewModelCache::new();
+        let view = cache.apply_page(&page).clone();
+        LoadedChat { page, cache, view }
+    };
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.chat_pages.insert(chat_id.clone(), build_loaded(44_900));
+        cx.notify();
+    });
+    let st_win = state.clone();
+    let (_wb, vcx) =
+        cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
+    let draw_twice = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+    };
+    draw_twice(vcx);
+
+    let closed_sel = "turn-work-hdr:closed:Worked for 42s · 1 action";
+    let hdr_bounds = vcx
+        .debug_bounds(closed_sel)
+        .expect("V3: render_turn collapsed header must show max-item 42s duration");
+    vcx.simulate_click(hdr_bounds.center(), gpui::Modifiers::none());
+    draw_twice(vcx);
+    let open_sel = "turn-work-hdr:open:Worked for 42s · 1 action";
+    assert!(
+        vcx.debug_bounds(open_sel).is_some(),
+        "V3: expanded turn header must show the exact same 42s duration"
+    );
+
+    // Bump updated_at much later while terminal_at remains None: rendered duration must NOT drift.
+    state.update(vcx, |s, cx| {
+        s.chat_pages.insert(chat_id.clone(), build_loaded(99_900));
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds(open_sel).is_some(),
+        "V3: later updated_at bump must not drift rendered Worked for label"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

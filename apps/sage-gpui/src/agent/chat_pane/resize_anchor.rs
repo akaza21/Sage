@@ -21,7 +21,6 @@ const WIDTH_CHANGE_EPSILON_PX: f32 = 2.0;
 struct WidthChangeCtx<'a> {
     effective_w: f32,
     win_w: f32,
-    allow_late_capture: bool,
     is_following_bottom: bool,
     scroll_handle: &'a ScrollHandle,
     slot_tag: &'a str,
@@ -43,6 +42,10 @@ pub(super) struct ResizeScrollTracker {
 impl ResizeScrollTracker {
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn clear_anchor(&mut self) {
+        self.anchor = None;
     }
 
     pub(super) fn is_restore_pending(&self) -> bool {
@@ -167,7 +170,6 @@ impl ResizeScrollTracker {
                 WidthChangeCtx {
                     effective_w: cur_w,
                     win_w,
-                    allow_late_capture: win_changed,
                     is_following_bottom,
                     scroll_handle,
                     slot_tag,
@@ -194,7 +196,7 @@ impl ResizeScrollTracker {
         let cur_scroll_y = f32::from(scroll_handle.offset().y);
         if self.restore_pending {
             self.restore_frames = self.restore_frames.saturating_add(1);
-            if self.restore_frames >= 2 {
+            if self.restore_frames >= 6 {
                 let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
                 clear_reveal_intercept(scope, cx);
                 self.finish_restore(cur_w, cur_scroll_y);
@@ -221,7 +223,7 @@ impl ResizeScrollTracker {
             });
             return;
         }
-        if ctx.allow_late_capture && self.anchor.is_none() {
+        if self.anchor.is_none() {
             self.anchor =
                 capture_anchor_target(ctx.scroll_handle, self.scroll_child_count, ctx.slot_tag, cx)
                     .0;
@@ -331,7 +333,6 @@ fn apply_probe_update(
         WidthChangeCtx {
             effective_w,
             win_w,
-            allow_late_capture: false,
             is_following_bottom: is_following,
             scroll_handle: &pane.scroll_handle,
             slot_tag: pane.slot.tag(),
