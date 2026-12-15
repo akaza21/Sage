@@ -214,6 +214,7 @@ impl RenderOnce for ImageViewerView {
                 default_viewport: (640.0, 380.0),
                 show_floating_controls: true,
                 fit_padding_px: 12.0,
+                effective_scale: None,
             },
             &stage_state,
             pic,

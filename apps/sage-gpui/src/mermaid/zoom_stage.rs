@@ -34,6 +34,15 @@ impl Default for ZoomStageState {
     }
 }
 
+impl ZoomStageState {
+    pub fn natural_100() -> Self {
+        Self {
+            viewport: ZoomPanState::natural_100(),
+            bounds: Rc::new(Cell::new(None)),
+        }
+    }
+}
+
 /// Configuration for rendering a clipped interactive zoom/pan stage.
 pub struct ZoomStageOptions {
     pub id: String,
@@ -42,12 +51,14 @@ pub struct ZoomStageOptions {
     pub default_viewport: (f32, f32),
     pub show_floating_controls: bool,
     pub fit_padding_px: f32,
+    pub effective_scale: Option<f32>,
 }
 
 /// Renders a compact zoom control bar (`-` / `100%` / `+` / `Fit`) wired directly to `ZoomStageState`.
 pub fn render_stage_zoom_controls(
     id: &str,
     stage_state: &Entity<ZoomStageState>,
+    effective_scale: Option<f32>,
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
@@ -61,6 +72,7 @@ pub fn render_stage_zoom_controls(
     render_zoom_controls(
         id,
         vp,
+        effective_scale,
         p,
         move |cx| {
             v1.update(cx, |s, cx| {
@@ -129,6 +141,7 @@ pub fn render_zoom_stage(
             .child(render_zoom_controls(
                 &opts.id,
                 vp,
+                opts.effective_scale,
                 p,
                 move |cx| {
                     v_out.update(cx, |s, cx| {
@@ -157,8 +170,10 @@ pub fn render_zoom_stage(
             ))
     });
 
+    let stage_dbg = format!("{}-stage", opts.id);
     let stage = div()
-        .id(SharedString::from(format!("{}-stage", opts.id)))
+        .id(SharedString::from(stage_dbg.clone()))
+        .debug_selector(move || stage_dbg.clone())
         .relative()
         .w_full()
         .bg(p.window)
@@ -300,18 +315,21 @@ pub(super) fn render_diagram_zoom_stage(
         (st.viewport, st.bounds.get())
     };
     let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
-    let stage_h = canvas_h.clamp(200.0, MAX_DISPLAY_H);
+    let max_stage_h = canvas_h.clamp(200.0, MAX_DISPLAY_H);
     let (avail_w, avail_h) = measured
         .map(|b| {
             (
                 (f32::from(b.size.width) - STAGE_FIT_PAD_PX * 2.0).max(160.0),
-                (f32::from(b.size.height) - STAGE_FIT_PAD_PX * 2.0).max(96.0),
+                (max_stage_h - STAGE_FIT_PAD_PX * 2.0).max(96.0),
             )
         })
-        .unwrap_or((480.0, (stage_h - STAGE_FIT_PAD_PX * 2.0).max(96.0)));
+        .unwrap_or((480.0, (max_stage_h - STAGE_FIT_PAD_PX * 2.0).max(96.0)));
     let layout = compute_diagram_display_layout(w, h, avail_w, avail_h, vp.fit_mode, vp.zoom);
+    let stage_h = (layout.display_height + STAGE_FIT_PAD_PX * 2.0).clamp(120.0, max_stage_h);
+    let img_dbg = format!("{id}-stage-img");
     let pic = if vp.fit_mode && !layout.overflows_viewport {
         img(ImageSource::Render(entry.render_image))
+            .debug_selector(move || img_dbg.clone())
             .size_full()
             .max_w(px(layout.display_width))
             .max_h(px(layout.display_height))
@@ -319,6 +337,7 @@ pub(super) fn render_diagram_zoom_stage(
             .into_any_element()
     } else {
         img(ImageSource::Render(entry.render_image))
+            .debug_selector(move || img_dbg.clone())
             .w(px(layout.display_width))
             .h(px(layout.display_height))
             .flex_shrink_0()
@@ -333,6 +352,7 @@ pub(super) fn render_diagram_zoom_stage(
             default_viewport: (avail_w + STAGE_FIT_PAD_PX * 2.0, stage_h),
             show_floating_controls: true,
             fit_padding_px: STAGE_FIT_PAD_PX,
+            effective_scale: Some(layout.effective_scale),
         },
         stage_state,
         pic,

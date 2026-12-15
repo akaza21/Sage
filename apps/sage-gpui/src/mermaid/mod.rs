@@ -315,7 +315,8 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
             )));
         }
         let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
-        let layout = compute_layout(&parsed.graph, &theme, &cfg);
+        let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
+        normalize::tighten_graph_layout_bounds(&mut layout);
         let raw_svg = render_svg(&layout, &theme, &cfg);
         let svg = inject_mermaid_theme_css(&raw_svg, dark);
         let fallback_kind = match parsed.graph.kind {

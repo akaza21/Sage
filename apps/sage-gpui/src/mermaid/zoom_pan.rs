@@ -43,9 +43,32 @@ impl ZoomPanState {
         }
     }
 
-    /// Returns the displayed zoom percentage (25..=400).
+    /// Natural 100% scale with zero pan offset (used by Artifact diagram preview, `L2`).
+    pub const fn natural_100() -> Self {
+        Self {
+            zoom: 1.0,
+            fit_mode: false,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            dragging: false,
+            drag_anchor: None,
+        }
+    }
+
+    /// Returns the explicit zoom percentage (25..=400).
     pub fn zoom_percent(&self) -> u32 {
         (self.zoom * 100.0).round().clamp(25.0, 400.0) as u32
+    }
+
+    /// Returns the truthful displayed zoom percentage (`L2`): in Fit mode reflects the actual
+    /// fitted scale rather than claiming `"100%"` while shrunk.
+    pub fn display_zoom_percent(&self, effective_scale: Option<f32>) -> u32 {
+        let scale = if self.fit_mode {
+            effective_scale.unwrap_or(self.zoom)
+        } else {
+            self.zoom
+        };
+        (scale * 100.0).round().clamp(1.0, 400.0) as u32
     }
 
     /// Sets zoom clamped to `MIN_ZOOM..=MAX_ZOOM`, exiting fit mode.
@@ -214,16 +237,21 @@ pub fn scroll_event_zoom_lines(ev: &ScrollEvent) -> f32 {
 
 /// Renders a reusable compact zoom toolbar (`-` / `100%` / `+` / `Fit`) shared by
 /// `DiagramCanvas`, `Lightbox`, and `ImageViewer`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared zoom toolbar binds four callbacks plus optional fitted scale"
+)]
 pub fn render_zoom_controls(
     id: &str,
     vp: ZoomPanState,
+    effective_scale: Option<f32>,
     p: SagePalette,
     on_out: impl Fn(&mut App) + 'static,
     on_reset_100: impl Fn(&mut App) + 'static,
     on_in: impl Fn(&mut App) + 'static,
     on_fit: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
-    let pct_label = format!("{}%", vp.zoom_percent());
+    let pct_label = format!("{}%", vp.display_zoom_percent(effective_scale));
     h_flex()
         .p(px(2.0))
         .gap(px(2.0))
@@ -259,8 +287,10 @@ fn zoom_pill(
     p: SagePalette,
     on_click: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
+    let dbg = id.clone();
     h_flex()
         .id(SharedString::from(id))
+        .debug_selector(move || dbg.clone())
         .h(px(22.0))
         .min_w(px(24.0))
         .px(px(6.0))

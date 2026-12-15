@@ -599,7 +599,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         tall_src: String,
         wide_src: String,
         narrow_src: String,
-        show_diagrams: bool,
+        stage: u8,
     }
     impl gpui::Render for DiagHost {
         fn render(
@@ -614,7 +614,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                 .h(px(2200.0))
                 .flex()
                 .flex_col()
-                .when(self.show_diagrams, |d| {
+                .when(self.stage == 1, |d| {
                     d.child(sage_gpui::mermaid::render_mermaid_card(
                         "t6-narrow",
                         &self.narrow_src,
@@ -634,6 +634,30 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                         &p,
                     ))
                 })
+                .when(self.stage == 2, |d| {
+                    d.child(sage_gpui::mermaid::render_diagram_canvas_with_options(
+                        sage_gpui::mermaid::DiagramCanvasOptions::artifact_pane(
+                            "l2-art",
+                            &self.wide_src,
+                            false,
+                            "Wide",
+                        ),
+                        self.state.clone(),
+                        &p,
+                    ))
+                    .child(
+                        sage_gpui::mermaid::render_diagram_canvas_with_options(
+                            sage_gpui::mermaid::DiagramCanvasOptions::artifact_pane(
+                                "l3-art",
+                                &self.narrow_src,
+                                false,
+                                "Short",
+                            ),
+                            self.state.clone(),
+                            &p,
+                        ),
+                    )
+                })
         }
     }
     let st_win = state.clone();
@@ -643,12 +667,12 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         tall_src,
         wide_src: wide_seq.to_owned(),
         narrow_src: short_lr.to_owned(),
-        show_diagrams: false,
+        stage: 0,
     });
     // Mount diagrams cold AFTER window creation so we observe Frame 1 (cold) and Frame 2 (Pending)
     // deterministically before background rasterization runs.
     host.update(vcx, |h, cx| {
-        h.show_diagrams = true;
+        h.stage = 1;
         cx.notify();
     });
     // First frame (before background raster runs): Pending placeholder already has exact natural
@@ -702,6 +726,98 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                 .debug_bounds("t6-narrow-diag-hscroll-always-scrollbar")
                 .is_none(),
         "T6: narrow diagram must center with NO hscroll and NO always-visible scrollbar"
+    );
+
+    // L2: Artifact diagram preview opens at natural 100% (unshrunk), Fit explicitly shrinks,
+    // and Fit mode reports the true effective percentage rather than lying with "100%".
+    host.update(vcx, |h, cx| {
+        h.stage = 2;
+        cx.notify();
+    });
+    for _ in 0..8 {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    }
+    assert_eq!(
+        sage_gpui::mermaid::ZoomPanState::fit().display_zoom_percent(Some(0.42)),
+        42
+    );
+    assert_eq!(
+        sage_gpui::mermaid::ZoomPanState::natural_100().display_zoom_percent(Some(0.42)),
+        100
+    );
+    let art_img_w = f32::from(
+        vcx.debug_bounds("l2-art-stage-img")
+            .expect("L2: artifact diagram img")
+            .size
+            .width,
+    );
+    assert!(
+        art_img_w > 600.0,
+        "L2: artifact diagram preview at 100% must render at natural width (>600px), got {art_img_w}"
+    );
+    let fit_btn = vcx
+        .debug_bounds("l2-art-zfit")
+        .expect("L2: Fit button bounds");
+    vcx.simulate_click(fit_btn.center(), Modifiers::default());
+    for _ in 0..3 {
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    }
+    let fitted_w = f32::from(
+        vcx.debug_bounds("l2-art-stage-img")
+            .expect("L2: fitted artifact img")
+            .size
+            .width,
+    );
+    assert!(
+        fitted_w <= 480.0,
+        "L2: explicit Fit must shrink wide diagram inside 500px pane (got {fitted_w})"
+    );
+
+    // L3: Flowchart canvas hugs the laid-out graph (no 150px empty top/bottom bands in SVG or
+    // artifact stage).
+    let short_art_h = f32::from(
+        vcx.debug_bounds("l3-art-stage")
+            .expect("L3: short flowchart artifact stage")
+            .size
+            .height,
+    );
+    assert!(
+        short_art_h <= 220.0,
+        "L3: short flowchart artifact stage must hug graph (<=220px, not 480px), got {short_art_h}"
+    );
+    let main_modules = "flowchart LR\n  subgraph Main modules\n    A[shell] --> B[agent]\n    B --> C[editor]\n    C --> D[runtime]\n  end\n";
+    let rendered_flow = render_mermaid(main_modules, true).expect("L3 flowchart render");
+    let flow_xml = std::str::from_utf8(&rendered_flow.svg).expect("utf-8");
+    let mut min_y = f32::INFINITY;
+    let mut max_bottom = 0.0f32;
+    for tag in flow_xml
+        .split("<rect ")
+        .skip(1)
+        .map(|s| s.split("/>").next().unwrap_or(""))
+    {
+        if svg_attr(tag, "fill").as_deref() == Some("transparent") {
+            continue;
+        }
+        if let (Some(y), Some(h)) = (
+            svg_attr(tag, "y").and_then(|v| v.parse::<f32>().ok()),
+            svg_attr(tag, "height").and_then(|v| v.parse::<f32>().ok()),
+        ) {
+            min_y = min_y.min(y);
+            max_bottom = max_bottom.max(y + h);
+        }
+    }
+    assert!(
+        min_y <= 28.0 && (rendered_flow.height - max_bottom) <= 36.0,
+        "L3: flowchart SVG must hug nodes vertically (min_y={min_y}, bottom_gap={})",
+        rendered_flow.height - max_bottom
     );
     let _ = std::fs::remove_dir_all(&profile);
 }

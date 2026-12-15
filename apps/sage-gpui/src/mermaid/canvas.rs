@@ -61,7 +61,7 @@ impl RenderOnce for DiagramCanvasView {
             });
         let stage_state =
             window.use_keyed_state(SharedString::from(format!("dc-stage-{id}")), cx, |_, _| {
-                ZoomStageState::default()
+                ZoomStageState::natural_100()
             });
         let (mode, menu_open, measured_bounds, last_height_px) = {
             let st = canvas_state.read(cx);

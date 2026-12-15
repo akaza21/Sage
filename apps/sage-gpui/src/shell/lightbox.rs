@@ -219,7 +219,7 @@ fn render_header(
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let zoom_bar = render_stage_zoom_controls("lb", stage_state, p, cx);
+    let zoom_bar = render_stage_zoom_controls("lb", stage_state, None, p, cx);
     let (menu_open, btn_bounds) = {
         let t = track.read(cx);
         (t.menu_open, t.more_btn_bounds.clone())
@@ -382,6 +382,7 @@ fn render_lb_stage(
             default_viewport: (900.0, 480.0),
             show_floating_controls: false,
             fit_padding_px: 12.0,
+            effective_scale: None,
         },
         stage_state,
         content,

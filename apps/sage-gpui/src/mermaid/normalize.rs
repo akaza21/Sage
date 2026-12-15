@@ -76,12 +76,13 @@ pub fn compute_inline_display_size(intrinsic_w: f32, intrinsic_h: f32) -> (f32, 
 }
 
 /// Returns the exact off-viewport placeholder height matching the live rendered body plus the
-/// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`D1`).
+/// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`D1`/`L3`).
 pub fn inline_placeholder_height(intrinsic_h: f32, max_display_h: f32, frameless: bool) -> f32 {
     if frameless {
         intrinsic_h.clamp(1.0, MAX_SVG_DIMENSION) + HOVER_GUTTER_H
     } else {
-        max_display_h.clamp(200.0, MAX_DISPLAY_H) + HOVER_GUTTER_H
+        let cap = max_display_h.clamp(200.0, MAX_DISPLAY_H);
+        (intrinsic_h + 24.0).clamp(120.0, cap) + HOVER_GUTTER_H
     }
 }
 
@@ -330,6 +331,98 @@ pub(super) fn normalize_parsed_graph(graph: &mut Graph) {
         clean_opt_label(&mut edge.start_label);
         clean_opt_label(&mut edge.end_label);
     }
+}
+
+/// Tightens `DiagramData::Graph` (flowchart/state/class/ER) canvas bounds around visible nodes,
+/// visible subgraphs, routed edges, edge labels, and state notes (`L3`), removing empty vertical
+/// and horizontal slack left by hidden anchor nodes or unshrunk layout bounds.
+pub fn tighten_graph_layout_bounds(layout: &mut mermaid_rs_renderer::Layout) {
+    let mermaid_rs_renderer::layout::DiagramData::Graph { state_notes } = &layout.diagram else {
+        return;
+    };
+    const PAD: f32 = 12.0;
+    const LABEL_PAD: f32 = 6.0;
+    let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
+    let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut include = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        if x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite() {
+            min_x = min_x.min(x0);
+            min_y = min_y.min(y0);
+            max_x = max_x.max(x1);
+            max_y = max_y.max(y1);
+        }
+    };
+    for node in layout.nodes.values().filter(|n| !n.hidden) {
+        include(node.x, node.y, node.x + node.width, node.y + node.height);
+    }
+    for sub in &layout.subgraphs {
+        let invisible = sub.label.trim().is_empty()
+            && sub.style.stroke.as_deref() == Some("none")
+            && sub.style.fill.as_deref() == Some("none");
+        if !invisible {
+            include(sub.x, sub.y, sub.x + sub.width, sub.y + sub.height);
+        }
+    }
+    for edge in &layout.edges {
+        for &(px, py) in &edge.points {
+            include(px, py, px, py);
+        }
+        for (lbl, anchor) in [
+            (&edge.label, edge.label_anchor),
+            (&edge.start_label, edge.start_label_anchor),
+            (&edge.end_label, edge.end_label_anchor),
+        ] {
+            if let (Some(tb), Some((ax, ay))) = (lbl, anchor) {
+                let hw = tb.width * 0.5 + LABEL_PAD;
+                let hh = tb.height * 0.5 + LABEL_PAD;
+                include(ax - hw, ay - hh, ax + hw, ay + hh);
+            }
+        }
+    }
+    for note in state_notes {
+        include(note.x, note.y, note.x + note.width, note.y + note.height);
+    }
+    if !(min_x.is_finite() && min_y.is_finite() && max_x > min_x && max_y > min_y) {
+        return;
+    }
+    let dx = PAD - min_x;
+    let dy = PAD - min_y;
+    if dx.abs() > 0.25 || dy.abs() > 0.25 {
+        for node in layout.nodes.values_mut() {
+            node.x += dx;
+            node.y += dy;
+        }
+        for sub in &mut layout.subgraphs {
+            sub.x += dx;
+            sub.y += dy;
+        }
+        for edge in &mut layout.edges {
+            for pt in &mut edge.points {
+                pt.0 += dx;
+                pt.1 += dy;
+            }
+            for anchor in [
+                &mut edge.label_anchor,
+                &mut edge.start_label_anchor,
+                &mut edge.end_label_anchor,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                anchor.0 += dx;
+                anchor.1 += dy;
+            }
+        }
+        if let mermaid_rs_renderer::layout::DiagramData::Graph { state_notes } = &mut layout.diagram
+        {
+            for note in state_notes {
+                note.x += dx;
+                note.y += dy;
+            }
+        }
+    }
+    layout.width = (max_x - min_x + PAD * 2.0).max(1.0);
+    layout.height = (max_y - min_y + PAD * 2.0).max(1.0);
 }
 
 fn clean_opt_label(slot: &mut Option<String>) {
