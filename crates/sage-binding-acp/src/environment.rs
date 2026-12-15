@@ -41,6 +41,11 @@ pub(crate) fn launch_environment(
             entries.push((key, value));
         }
     }
+    for &(key, value) in profile.launch_env {
+        let key_os = OsString::from(key);
+        entries.retain(|(present, _)| !present.to_string_lossy().eq_ignore_ascii_case(key));
+        entries.push((key_os, OsString::from(value)));
+    }
     Some(entries)
 }
 

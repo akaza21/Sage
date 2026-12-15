@@ -83,7 +83,7 @@ pub(crate) fn discover_node_matching(
         if !authentic_harness_file(&path, node_basename()) {
             continue;
         }
-        let Some(output) = run_version_command(&path, limits) else {
+        let Some(output) = run_version_command(&path, &[], limits) else {
             continue;
         };
         let Some(version) =

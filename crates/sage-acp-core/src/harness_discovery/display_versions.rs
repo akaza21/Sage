@@ -387,7 +387,7 @@ fn display_version(
         return Some(version);
     }
     let version = spec.zip(target.as_deref()).and_then(|(spec, target)| {
-        let output = run_version_command(target, ProbeLimits::PRODUCTION)?;
+        let output = run_version_command(target, spec.launch_env, ProbeLimits::PRODUCTION)?;
         parse_harness_display_version(spec.executable, &output.stdout)
             .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
             .map(|version| version.to_string())

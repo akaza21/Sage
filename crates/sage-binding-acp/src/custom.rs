@@ -36,6 +36,7 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
         task_tool_lifecycle: false,
         vendor_updates: &[],
         passthrough_env: &[],
+        launch_env: &[],
         remediation: "Complete the agent's sign-in outside Sage, then try again.",
         agent_label: "The agent",
         refusal_label: "the harness",

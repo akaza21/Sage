@@ -66,6 +66,8 @@ pub enum InstallLayout {
     CursorAgent,
 }
 
+pub const ANTIGRAVITY_LAUNCH_ENV: &[(&str, &str)] = &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")];
+
 #[derive(Debug, Clone, Copy)]
 pub struct KnownHarnessSpec {
     pub id: &'static str,
@@ -76,6 +78,7 @@ pub struct KnownHarnessSpec {
     pub brand: Option<HarnessBrand>,
     pub install_command: Option<&'static str>,
     pub config_dir_env_var: Option<&'static str>,
+    pub launch_env: &'static [(&'static str, &'static str)],
 }
 
 #[cfg(windows)]
@@ -116,6 +119,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: Some(HarnessBrand::Codex),
         install_command: Some("npm install -g @openai/codex"),
         config_dir_env_var: Some("CODEX_HOME"),
+        launch_env: &[],
     },
     KnownHarnessSpec {
         id: "claude-code",
@@ -130,6 +134,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: Some(HarnessBrand::Claude),
         install_command: Some(CLAUDE_INSTALL_COMMAND),
         config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
+        launch_env: &[],
     },
     KnownHarnessSpec {
         id: "pi",
@@ -144,6 +149,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: Some(HarnessBrand::Pi),
         install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
         config_dir_env_var: None,
+        launch_env: &[],
     },
     KnownHarnessSpec {
         id: "gemini-cli",
@@ -158,6 +164,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: None,
         install_command: Some("npm install -g @google/gemini-cli"),
         config_dir_env_var: None,
+        launch_env: &[],
     },
     KnownHarnessSpec {
         id: "opencode",
@@ -172,6 +179,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: Some(HarnessBrand::OpenCode),
         install_command: Some("npm install -g opencode-ai"),
         config_dir_env_var: None,
+        launch_env: &[],
     },
     KnownHarnessSpec {
         id: "cursor-agent",
@@ -186,6 +194,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: None,
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
         config_dir_env_var: None,
+        launch_env: &[],
     },
     KnownHarnessSpec {
         id: "antigravity",
@@ -200,6 +209,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: Some(HarnessBrand::Antigravity),
         install_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         config_dir_env_var: None,
+        launch_env: ANTIGRAVITY_LAUNCH_ENV,
     },
     KnownHarnessSpec {
         id: "oh-my-pi",
@@ -210,6 +220,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: None,
         install_command: None,
         config_dir_env_var: None,
+        launch_env: &[],
     },
 ];
 
@@ -329,7 +340,7 @@ pub(crate) fn probe_target_for_source(
 pub fn revalidate_harness_version(id: &str, executable: &Path) -> Option<String> {
     let spec = known_harness_spec(id)?;
     let target = probe_target_for_source(spec.executable, executable, true)?;
-    let output = run_version_command(&target, ProbeLimits::PRODUCTION)?;
+    let output = run_version_command(&target, spec.launch_env, ProbeLimits::PRODUCTION)?;
     parse_harness_display_version(spec.executable, &output.stdout)
         .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
 }

@@ -57,6 +57,7 @@ fn version_probe_cache_key(path: &Path) -> Option<VersionProbeCacheKey> {
 
 pub(crate) fn run_version_command(
     path: &Path,
+    extra_env: &[(&str, &str)],
     limits: ProbeLimits,
 ) -> Option<VersionCommandOutput> {
     let cache_key = version_probe_cache_key(path);
@@ -71,7 +72,13 @@ pub(crate) fn run_version_command(
             guard.remove(key);
         }
     }
-    let output = run_bounded_command(path, &[std::ffi::OsStr::new("--version")], None, limits)?;
+    let output = run_bounded_command_with_env(
+        path,
+        &[std::ffi::OsStr::new("--version")],
+        None,
+        extra_env,
+        limits,
+    )?;
     if let Some(key) = cache_key {
         let mut guard = version_probe_cache()
             .lock()
@@ -115,6 +122,16 @@ pub fn run_bounded_command(
     current_dir: Option<&Path>,
     limits: ProbeLimits,
 ) -> Option<VersionCommandOutput> {
+    run_bounded_command_with_env(path, args, current_dir, &[], limits)
+}
+
+pub fn run_bounded_command_with_env(
+    path: &Path,
+    args: &[&std::ffi::OsStr],
+    current_dir: Option<&Path>,
+    extra_env: &[(&str, &str)],
+    limits: ProbeLimits,
+) -> Option<VersionCommandOutput> {
     let resolved = spawn_path(path);
     let mut command = Command::new(resolved.as_ref());
     if let Some(directory) = current_dir {
@@ -122,6 +139,7 @@ pub fn run_bounded_command(
     }
     command
         .args(args)
+        .envs(extra_env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
