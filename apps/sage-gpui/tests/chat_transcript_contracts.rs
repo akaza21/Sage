@@ -1758,14 +1758,18 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     };
     draw_settle(vcx);
 
-    let turn_y = |vcx: &mut gpui::VisualTestContext, tid: &str| {
-        let sel: &'static str = Box::leak(format!("turn-row-{tid}").into_boxed_str());
+    let mut sel_cache: std::collections::HashMap<String, &'static str> =
+        std::collections::HashMap::new();
+    let mut turn_y = |vcx: &mut gpui::VisualTestContext, tid: &str| {
+        let sel = *sel_cache
+            .entry(tid.to_owned())
+            .or_insert_with(|| Box::leak(format!("turn-row-{tid}").into_boxed_str()));
         vcx.debug_bounds(sel).map(|b| f32::from(b.origin.y))
     };
 
-    // 1. Wheel UP until just before the 160px top-load threshold (oldest turn sits above the
-    //    viewport around y = -200px so page 2 has NOT loaded yet), then wheel UP across the
-    //    threshold while the 250ms user-scroll lock is active and verify anchor continuity.
+    // 1. Wheel UP until just before the 160px top-load threshold, then cross it and fire an
+    //    in-flight wheel-up tick AFTER the SQLite load queues AfterTopPrepend and BEFORE
+    //    on_next_frame applies it — verifying BOTH active-lock continuity and in-flight delta.
     for _ in 0..40 {
         if turn_y(vcx, &page1_oldest_turn_id).is_some_and(|y| y >= -260.0) {
             break;
@@ -1789,21 +1793,25 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     let before_prepend_y = turn_y(vcx, &page1_anchor_turn_id)
         .expect("V1: page 1 anchor turn must be rendered before prepend");
     let oldest_before = turn_y(vcx, &page1_oldest_turn_id);
-    // Cross the top threshold (160px) and emit a second wheel-up tick inside the 250ms
-    // active user-scroll lock (on_scroll inspects the offset before the current tick's delta).
-    for dy in [140.0_f32, 80.0_f32] {
-        vcx.simulate_event(gpui::ScrollEvent {
-            position: gpui::point(px(450.0), px(260.0)),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
-            modifiers: gpui::Modifiers::none(),
-            touch_phase: gpui::TouchPhase::Moved,
-            ..Default::default()
-        });
-        vcx.update(|w, cx| {
-            w.simulate_next_frame(cx);
-            w.draw(cx).clear(cx);
-        });
-    }
+    // Tick 1 crosses the 160px threshold -> starts background page-2 load.
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(450.0), px(260.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(140.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    // Complete SQLite page-2 load -> queues AfterTopPrepend + on_next_frame (not yet flushed).
+    vcx.run_until_parked();
+    // Tick 2 arrives IN-FLIGHT between AfterTopPrepend queueing and on_next_frame running.
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(450.0), px(260.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(90.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
     draw_settle(vcx);
     let oldest_after = turn_y(vcx, &page1_oldest_turn_id);
     assert!(
@@ -1812,13 +1820,12 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     );
     let after_prepend_y = turn_y(vcx, &page1_anchor_turn_id)
         .expect("V1: page 1 anchor turn must stay mounted after page 2 prepend");
-    // Without V1's fix, WindowingCompensate is rejected during active wheel-up so after_prepend_y
-    // jumps down by the entire prepended page height (~1,500+ px). With V1's fix, after_prepend_y
-    // moves only by the user's ~220 px upward wheel delta (never a page-height jump).
+    // T6: anchor moves by ~140 + 90 = ~230px (preserving the 90px in-flight wheel delta, never
+    // jumping by a full ~1500px page height and never discarding the 90px tick back to ~140px).
     assert!(
-        (after_prepend_y - before_prepend_y) <= 300.0
-            && (after_prepend_y - before_prepend_y) >= 120.0,
-        "V1: top-prepend during active wheel-up jumped content (before={before_prepend_y}, after={after_prepend_y})"
+        (after_prepend_y - before_prepend_y) <= 310.0
+            && (after_prepend_y - before_prepend_y) >= 190.0,
+        "V1/T6: top-prepend must preserve in-flight wheel delta without jump (before={before_prepend_y}, after={after_prepend_y})"
     );
 
     // 2. Keep wheeling UP through 6+ pages so newest pages are evicted past MAX_EARLIER_WINDOW_PAGES.
@@ -1855,8 +1862,8 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
             w.simulate_next_frame(cx);
             w.draw(cx).clear(cx);
         });
-        // Pick an anchor turn currently inside the viewport as we approach the bottom reload band.
-        if let Some(found) = turn_ids.iter().rev().find_map(|tid| {
+        // Only scan the last 24 turns instead of all 150 on every scroll step (T7).
+        if let Some(found) = turn_ids.iter().rev().take(24).find_map(|tid| {
             turn_y(vcx, tid)
                 .filter(|y| (80.0..=440.0).contains(y))
                 .map(|y| (tid.clone(), y))

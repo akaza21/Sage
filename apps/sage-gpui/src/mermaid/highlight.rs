@@ -137,7 +137,7 @@ struct AxisLockedHScroll {
     height: HScrollHeight,
     bg: Option<Hsla>,
     py_px: f32,
-    scrollbar_mode: ScrollbarMode,
+    scrollbar_mode: Option<ScrollbarMode>,
     content: AnyElement,
 }
 
@@ -150,8 +150,15 @@ impl RenderOnce for AxisLockedHScroll {
         let sh = handle.read(cx).clone();
         let sh_shift = sh.clone();
         let fill_inner = !matches!(self.height, HScrollHeight::Auto);
+        let always_sel = (self.scrollbar_mode == Some(ScrollbarMode::Always))
+            .then(|| format!("{}-always-scrollbar", self.id));
+        let mut sb = Scrollbar::horizontal(&sh);
+        if let Some(mode) = self.scrollbar_mode {
+            sb = sb.mode(mode);
+        }
         div()
             .relative()
+            .when_some(always_sel, |d, sel| d.debug_selector(move || sel.clone()))
             .w_full()
             .when_some(self.bg, |d, bg| d.bg(bg))
             .when(matches!(self.height, HScrollHeight::Fill), |d| {
@@ -195,20 +202,20 @@ impl RenderOnce for AxisLockedHScroll {
                     })
                     .child(self.content),
             )
-            .child(Scrollbar::horizontal(&sh).mode(self.scrollbar_mode))
+            .child(sb)
     }
 }
 
 /// Shared horizontally-scrollable container that keeps vertical mouse-wheel scrolling on the
 /// enclosing transcript/page and pans sideways only on horizontal trackpad gestures or
-/// `Shift + Wheel` (`L2`). Reused across diagrams (`Always`), code blocks, CSV tables, and
-/// diff views (`Hover`) (`V6`).
+/// `Shift + Wheel` (`L2`). Reused across diagrams (`Some(ScrollbarMode::Always)`), code blocks,
+/// CSV tables, and diff views (`None` = OS/theme default) (`V6`/`T6`).
 pub fn axis_locked_hscroll_box(
     id: impl Into<SharedString>,
     height: HScrollHeight,
     bg: Option<Hsla>,
     py_px: f32,
-    scrollbar_mode: ScrollbarMode,
+    scrollbar_mode: Option<ScrollbarMode>,
     content: AnyElement,
 ) -> AnyElement {
     ViewElement::new(AxisLockedHScroll {
@@ -290,7 +297,7 @@ pub fn render_highlighted_code_list(
         height,
         Some(p.card),
         6.0,
-        ScrollbarMode::Hover,
+        None,
         div()
             .min_w(px(min_w))
             .w_full()

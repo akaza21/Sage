@@ -322,7 +322,7 @@ fn render_table_body(
         crate::mermaid::highlight::HScrollHeight::Auto,
         None,
         0.0,
-        crate::mermaid::highlight::ScrollbarMode::Hover,
+        None,
         v_flex()
             .w(px(total_w))
             .child(head_row)

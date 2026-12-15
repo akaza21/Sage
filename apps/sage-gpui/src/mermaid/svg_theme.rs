@@ -136,10 +136,34 @@ fn upgrade_label_rect(elem: &str) -> String {
     )
 }
 
+fn is_rounded_node_or_actor_rect(elem: &str) -> bool {
+    elem.contains("rx=\"3\"")
+        && elem.contains("ry=\"3\"")
+        && !elem.contains("class=\"task")
+        && !elem.contains("class=\"milestone")
+}
+
 fn style_node_rect_radius(elem: &str) -> String {
     let mut out = elem.replacen("rx=\"3\"", "rx=\"8\"", 1);
     out = out.replacen("ry=\"3\"", "ry=\"8\"", 1);
     out
+}
+
+fn insert_text_font_weight_tag(tag: &str, out: &mut String) -> bool {
+    if tag.contains("font-weight=") {
+        out.push_str(tag);
+        return false;
+    }
+    let gt = tag.len().saturating_sub(1);
+    let insert_at = if tag.ends_with("/>") {
+        gt.saturating_sub(1)
+    } else {
+        gt
+    };
+    out.push_str(&tag[..insert_at]);
+    out.push_str(" font-weight=\"500\"");
+    out.push_str(&tag[insert_at..]);
+    true
 }
 
 fn ensure_text_font_weight(slice: &str) -> (String, bool) {
@@ -156,16 +180,7 @@ fn ensure_text_font_weight(slice: &str) -> (String, bool) {
             out.push_str(after);
             return (out, changed);
         };
-        let tag = &after[..=gt];
-        if tag.contains("font-weight=") {
-            out.push_str(tag);
-        } else {
-            let insert_at = if tag.ends_with("/>") { gt - 1 } else { gt };
-            out.push_str(&tag[..insert_at]);
-            out.push_str(" font-weight=\"500\"");
-            out.push_str(&tag[insert_at..]);
-            changed = true;
-        }
+        changed |= insert_text_font_weight_tag(&after[..=gt], &mut out);
         rest = &after[gt + 1..];
     }
     out.push_str(rest);
@@ -243,7 +258,7 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
                 i += end_rel + 2;
                 continue;
             }
-            if elem.contains("rx=\"3\"") {
+            if is_rounded_node_or_actor_rect(elem) {
                 kept.push_str(&style_node_rect_radius(elem));
                 modified = true;
                 i += end_rel + 2;
@@ -253,20 +268,9 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
         if head[i..].starts_with("<text ")
             && let Some(gt_rel) = head[i..].find('>')
         {
-            let tag = &head[i..=i + gt_rel];
-            if !tag.contains("font-weight=") {
-                let insert_at = if tag.ends_with("/>") {
-                    gt_rel - 1
-                } else {
-                    gt_rel
-                };
-                kept.push_str(&tag[..insert_at]);
-                kept.push_str(" font-weight=\"500\"");
-                kept.push_str(&tag[insert_at..]);
-                modified = true;
-                i += gt_rel + 1;
-                continue;
-            }
+            modified |= insert_text_font_weight_tag(&head[i..=i + gt_rel], &mut kept);
+            i += gt_rel + 1;
+            continue;
         }
         let ch = head[i..].chars().next().unwrap_or('\0');
         kept.push(ch);
@@ -367,8 +371,8 @@ fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
-        "<style>marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
-        t.edge, t.edge, t.edge, t.edge_label_bg,
+        "<style>.node rect{{fill:{};stroke:{};}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
+        t.node_fill, t.node_border, t.edge, t.edge, t.edge, t.edge_label_bg,
     );
     let Some(gt) = svg.find('>') else {
         return svg.to_owned();

@@ -732,7 +732,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                             sage_gpui::mermaid::highlight::HScrollHeight::Fixed(140.0),
                             None,
                             0.0,
-                            sage_gpui::mermaid::highlight::ScrollbarMode::Hover,
+                            Some(sage_gpui::mermaid::highlight::ScrollbarMode::Hover),
                             div()
                                 .debug_selector(|| "l2-wide".to_owned())
                                 .w(px(1200.0))

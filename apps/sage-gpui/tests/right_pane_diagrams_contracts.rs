@@ -323,25 +323,25 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             let raster = rasterize_diagram_for_inline(src, false, dark, spec, &renderer)
                 .unwrap_or_else(|e| panic!("{kind} (dark={dark}) failed inline raster: {e}"));
             assert!(raster.byte_size > 0, "{kind} (dark={dark}) empty raster");
-            let exported = prepare_export_svg(src, false, dark)
-                .unwrap_or_else(|e| panic!("{kind} (dark={dark}) export failed: {e}"));
+            // T2: inspect the ACTUAL SVG fed to the rasterizer (`render_mermaid_svg`), covering
+            // flowchart, sequence, gantt (rx=3 preserved), and sankey (.node rect themed).
+            let raw_rendered = sage_gpui::mermaid::render_mermaid_svg(src, dark)
+                .unwrap_or_else(|e| panic!("{kind} (dark={dark}) render_mermaid_svg failed: {e}"));
+            let raw_xml = std::str::from_utf8(&raw_rendered.svg).expect("diagram utf-8");
+            let theme_hex = diagram_theme_hex(dark);
             if kind == "sequence" || kind == "flowchart" {
-                let xml = std::str::from_utf8(&exported).expect("diagram utf-8");
-                let theme_hex = diagram_theme_hex(dark);
-                // V3 / Rule 8: dead selectors that matched nothing must be gone from <style>.
-                for dead in [".actor-box", ".messageLine0", "text.actor", ".node rect"] {
+                for dead in [".actor-box", ".messageLine0", "text.actor"] {
                     assert!(
-                        !xml.contains(dead),
+                        !raw_xml.contains(dead),
                         "V3 Rule 8: dead CSS selector {dead} must be deleted"
                     );
                 }
                 assert!(
-                    xml.contains("stroke:none;stroke-width:0;"),
+                    raw_xml.contains("stroke:none;stroke-width:0;"),
                     "D1(b): edge/message label backgrounds must have no box border"
                 );
-                // V3: assert on the ACTUAL emitted <rect> and <text> elements fed to the rasterizer.
                 let mut styled_boxes = 0usize;
-                for rect in xml.split("<rect ").skip(1) {
+                for rect in raw_xml.split("<rect ").skip(1) {
                     let tag = rect.split("/>").next().unwrap_or("");
                     if tag.contains("data-label-kind=") {
                         assert!(
@@ -353,7 +353,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                     assert_ne!(
                         svg_attr(tag, "rx").as_deref(),
                         Some("3"),
-                        "V3: emitted {kind} rect must not remain rx=3: {tag}"
+                        "T2: emitted {kind} rect must not remain rx=3: {tag}"
                     );
                     if svg_attr(tag, "fill").as_deref() == Some(theme_hex.node_fill.as_str())
                         && svg_attr(tag, "stroke").as_deref()
@@ -362,22 +362,22 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                         assert_eq!(
                             svg_attr(tag, "rx").as_deref(),
                             Some("8"),
-                            "V3: {kind} node/actor rect must emit rx=8 (dark={dark}): {tag}"
+                            "T2 {kind}: {tag}"
                         );
                         assert_eq!(
                             svg_attr(tag, "ry").as_deref(),
                             Some("8"),
-                            "V3: {kind} node/actor rect must emit ry=8 (dark={dark}): {tag}"
+                            "T2 {kind}: {tag}"
                         );
                         styled_boxes += 1;
                     }
                 }
                 assert!(
                     styled_boxes >= 2,
-                    "V3: expected >= 2 themed node/actor rects with rx=8 in {kind} (dark={dark}), got {styled_boxes}"
+                    "T2: expected >= 2 themed rx=8 boxes in {kind}"
                 );
                 let mut fg_weighted_texts = 0usize;
-                for text in xml.split("<text ").skip(1) {
+                for text in raw_xml.split("<text ").skip(1) {
                     let tag = text.split('>').next().unwrap_or("");
                     let weight = svg_attr(tag, "font-weight")
                         .unwrap_or_default()
@@ -391,13 +391,13 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                         });
                     assert!(
                         weight >= 500,
-                        "V3: every emitted <text> in {kind} must have font-weight >= 500, got: {tag}"
+                        "T2: <text> in {kind} needs font-weight>=500: {tag}"
                     );
                     if let Some(fs) = svg_attr(tag, "font-size") {
                         let px_val = fs.trim_end_matches("px").parse::<f32>().unwrap_or(0.0);
                         assert!(
                             px_val >= 13.0,
-                            "V4: emitted <text font-size> in {kind} must be >= 13px, got {fs}"
+                            "V4: <text font-size> in {kind} < 13px: {fs}"
                         );
                     }
                     if svg_attr(tag, "fill").as_deref() == Some(theme_hex.text.as_str()) {
@@ -406,9 +406,42 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                 }
                 assert!(
                     fg_weighted_texts >= 2,
-                    "V3: expected >= 2 foreground-colored <text> elements in {kind} (dark={dark}), got {fg_weighted_texts}"
+                    "T2: >= 2 foreground texts in {kind}"
                 );
             }
+            if kind == "gantt" {
+                let gantt_rects: Vec<&str> = raw_xml
+                    .split("<rect ")
+                    .skip(1)
+                    .map(|r| r.split("/>").next().unwrap_or(""))
+                    .filter(|t| svg_attr(t, "rx").is_some())
+                    .collect();
+                assert!(
+                    !gantt_rects.is_empty(),
+                    "T2: gantt fixture must emit rounded task bar rects"
+                );
+                for tag in gantt_rects {
+                    assert_eq!(
+                        svg_attr(tag, "rx").as_deref(),
+                        Some("3"),
+                        "T2: gantt task bar must keep rx=3 (not rounded to 8): {tag}"
+                    );
+                }
+            }
+            if kind == "sankey" {
+                let want_rule = format!(
+                    ".node rect{{fill:{};stroke:{};}}",
+                    theme_hex.node_fill, theme_hex.node_border
+                );
+                assert!(
+                    raw_xml.contains(&want_rule)
+                        && raw_xml.contains("class=\"node\"")
+                        && raw_xml.contains("<rect"),
+                    "T2: sankey must apply themed .node rect styling (dark={dark}): {raw_xml}"
+                );
+            }
+            let exported = prepare_export_svg(src, false, dark)
+                .unwrap_or_else(|e| panic!("{kind} (dark={dark}) export failed: {e}"));
             if kind == "c4" {
                 let xml = std::str::from_utf8(&exported).expect("c4 utf-8");
                 assert!(
@@ -551,6 +584,126 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
     let unique_pie: std::collections::HashSet<&str> =
         themed.pie.iter().map(String::as_str).collect();
     assert_eq!(unique_pie.len(), 12, "all 12 pie slices must be distinct");
+
+    // T3 + T6 GPUI contract: (1) cold tall diagram Pending placeholder starts at its exact natural
+    // height (> 640px, NOT 220px) on frame 1 before raster finishes, and (2) wide diagram gets an
+    // always-visible horizontal scrollbar while narrow diagram centers with no hscroll/scrollbar.
+    use gpui::AppContext as _;
+    cx.update(gpui_component::init);
+    let profile = std::env::temp_dir().join(format!("sage-t3t6-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = sage_gpui::runtime::BackendRuntime::open_in(profile.clone()).expect("rt");
+    let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt));
+    struct DiagHost {
+        state: gpui::Entity<sage_gpui::state::WorkbenchState>,
+        tall_src: String,
+        wide_src: String,
+        narrow_src: String,
+        show_diagrams: bool,
+    }
+    impl gpui::Render for DiagHost {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
+            let p = self.state.read(cx).palette();
+            div()
+                .w(px(500.0))
+                .h(px(2200.0))
+                .flex()
+                .flex_col()
+                .when(self.show_diagrams, |d| {
+                    d.child(sage_gpui::mermaid::render_mermaid_card(
+                        "t6-narrow",
+                        &self.narrow_src,
+                        self.state.clone(),
+                        &p,
+                    ))
+                    .child(sage_gpui::mermaid::render_mermaid_card(
+                        "t6-wide",
+                        &self.wide_src,
+                        self.state.clone(),
+                        &p,
+                    ))
+                    .child(sage_gpui::mermaid::render_mermaid_card(
+                        "t3-tall",
+                        &self.tall_src,
+                        self.state.clone(),
+                        &p,
+                    ))
+                })
+        }
+    }
+    let st_win = state.clone();
+    let tall_src = format!("{tall_flow}  J-->K\n  K-->L\n");
+    let (host, vcx) = cx.add_window_view(move |_, _| DiagHost {
+        state: st_win,
+        tall_src,
+        wide_src: wide_seq.to_owned(),
+        narrow_src: short_lr.to_owned(),
+        show_diagrams: false,
+    });
+    // Mount diagrams cold AFTER window creation so we observe Frame 1 (cold) and Frame 2 (Pending)
+    // deterministically before background rasterization runs.
+    host.update(vcx, |h, cx| {
+        h.show_diagrams = true;
+        cx.notify();
+    });
+    // First frame (before background raster runs): Pending placeholder already has exact natural
+    // height (>640px, NOT 220px), with img=None.
+    vcx.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(
+        vcx.debug_bounds("t3-tall-diag-img").is_none(),
+        "T3: diagram must still be Pending before background raster runs"
+    );
+    let pending_h = f32::from(
+        vcx.debug_bounds("t3-tall-diag-pending")
+            .expect("T3: cold Pending tall diagram placeholder before raster")
+            .size
+            .height,
+    );
+    assert!(
+        pending_h > 640.0,
+        "T3: frame 2 Pending tall diagram height must match natural height (>640px), got {pending_h}"
+    );
+    // Now run background raster to Ready and verify zero height jump + T6 wide-only always scrollbar.
+    vcx.background_executor.allow_parking();
+    for _ in 0..8 {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    }
+    let ready_h = f32::from(
+        vcx.debug_bounds("t3-tall-diag-img")
+            .expect("T3: tall diagram ready img")
+            .size
+            .height,
+    );
+    assert!(
+        (pending_h - ready_h).abs() <= 2.0,
+        "T3: cold Pending height ({pending_h}) must equal Ready height ({ready_h}) with zero jump"
+    );
+    assert!(
+        vcx.debug_bounds("t6-wide-diag-wide-hscroll").is_some()
+            && vcx
+                .debug_bounds("t6-wide-diag-hscroll-always-scrollbar")
+                .is_some(),
+        "T6: wide diagram must render axis-locked hscroll with Always scrollbar"
+    );
+    assert!(
+        vcx.debug_bounds("t6-narrow-diag-centered").is_some()
+            && vcx.debug_bounds("t6-narrow-diag-wide-hscroll").is_none()
+            && vcx
+                .debug_bounds("t6-narrow-diag-hscroll-always-scrollbar")
+                .is_none(),
+        "T6: narrow diagram must center with NO hscroll and NO always-visible scrollbar"
+    );
+    let _ = std::fs::remove_dir_all(&profile);
 }
 
 #[test]

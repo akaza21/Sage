@@ -48,9 +48,16 @@ struct DiagramCanvasView {
 impl RenderOnce for DiagramCanvasView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (p, raw, id) = (self.palette, self.opts.is_raw_svg, self.opts.id.clone());
+        let max_h = self.opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
+        let initial_h = super::measure_diagram_natural_size(&self.opts.source, raw, p.is_dark)
+            .map(|(_, h)| inline_placeholder_height(h, max_h, self.opts.frameless));
         let canvas_state =
             window.use_keyed_state(SharedString::from(format!("dc-mode-{id}")), cx, |_, _| {
-                DiagramCanvasState::default()
+                let mut st = DiagramCanvasState::default();
+                if let Some(h) = initial_h {
+                    st.last_height_px = h;
+                }
+                st
             });
         let stage_state =
             window.use_keyed_state(SharedString::from(format!("dc-stage-{id}")), cx, |_, _| {
@@ -66,7 +73,6 @@ impl RenderOnce for DiagramCanvasView {
             .map(|b| f32::from(b.size.width))
             .filter(|w| w.is_finite() && *w >= 160.0)
             .unwrap_or(DEFAULT_CARD_WIDTH_PX);
-        let max_h = self.opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
         let spec = DiagramRasterSpec {
             scale_factor: window.scale_factor(),
         };
@@ -224,6 +230,10 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
     let id = &opts.id;
     match rendered {
         DiagramEntryState::Pending => div()
+            .debug_selector({
+                let s = format!("{id}-diag-pending");
+                move || s.clone()
+            })
             .w_full()
             .h(px(
                 (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_SVG_DIMENSION)
@@ -259,7 +269,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
                         super::highlight::HScrollHeight::Auto,
                         None,
                         0.0,
-                        ScrollbarMode::Always,
+                        Some(ScrollbarMode::Always),
                         pic,
                     ))
                     .into_any_element()

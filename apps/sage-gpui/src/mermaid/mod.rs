@@ -51,8 +51,8 @@ pub use normalize::{
     inline_placeholder_height, normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use raster::{
-    CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
-    rasterize_diagram_for_lightbox_view,
+    CachedDiagram, DiagramRasterSpec, measure_diagram_natural_size, rasterize_diagram_for_inline,
+    rasterize_diagram_for_lightbox, rasterize_diagram_for_lightbox_view,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]
