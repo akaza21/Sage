@@ -86,7 +86,6 @@ pub(super) struct SdkTranslator {
     pub(super) open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
     thought_block: usize,
     thought_tokens: Option<u32>,
-    thought_started_at: Option<std::time::Instant>,
     pub(super) compaction_count: usize,
     pub(super) context_window: Option<u64>,
     diffs: diffs::DiffStore,
@@ -104,7 +103,6 @@ impl Default for SdkTranslator {
             open_items: BTreeMap::new(),
             thought_block: 0,
             thought_tokens: None,
-            thought_started_at: None,
             compaction_count: 0,
             context_window: None,
             diffs: diffs::DiffStore::default(),
@@ -133,7 +131,6 @@ impl SdkTranslator {
         self.open_items.clear();
         self.thought_block = 0;
         self.thought_tokens = None;
-        self.thought_started_at = None;
         self.compaction_count = 0;
         self.diffs.clear();
     }
@@ -196,8 +193,6 @@ impl SdkTranslator {
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         self.ensure_running(identity, out)?;
-        self.thought_started_at
-            .get_or_insert_with(std::time::Instant::now);
         if let Some(tokens) = estimated_tokens {
             self.thought_tokens = Some(self.thought_tokens.map_or(tokens, |prev| prev.max(tokens)));
         }
@@ -302,17 +297,6 @@ impl SdkTranslator {
         Ok(())
     }
 
-    fn stamp_thought_duration(&mut self, payload: &mut NormalizedPayload) {
-        if let NormalizedPayload::ThoughtSummary { duration_ms, .. } = payload
-            && duration_ms.is_none()
-        {
-            *duration_ms = self
-                .thought_started_at
-                .take()
-                .map(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX));
-        }
-    }
-
     pub(super) fn close_thought(
         &mut self,
         identity: &TurnIds<'_>,
@@ -320,12 +304,9 @@ impl SdkTranslator {
     ) -> Result<(), AdapterRuntimeError> {
         let key = self.thought_key()?;
         self.thought_tokens = None;
-        if let Some((ext_key, mut payload)) = self.open_items.remove(key.as_str()) {
-            self.stamp_thought_duration(&mut payload);
+        if let Some((ext_key, payload)) = self.open_items.remove(key.as_str()) {
             self.thought_block = self.thought_block.saturating_add(1);
             out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
-        } else {
-            self.thought_started_at = None;
         }
         Ok(())
     }
@@ -376,8 +357,6 @@ impl SdkTranslator {
                 }
             }
             if delivered {
-                let mut payload = payload;
-                self.stamp_thought_duration(&mut payload);
                 out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
             } else if self.text_snapshots.contains_key(ext_key.as_str()) {
                 out.push(self.whole_item(ext_key, payload, ItemLifecycle::Streaming, identity)?);

@@ -301,6 +301,14 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                         3,
                         2,
                     ),
+                    make_diff(
+                        9,
+                        ItemLifecycle::Completed,
+                        Some(ToolState::Failed),
+                        "src/failed_diff.rs",
+                        4,
+                        1,
+                    ),
                     // Y2: completed Edit tool + matching FileChangeDiff in same turn must NOT double-count.
                     make_edit(6, ToolState::Completed, "src/kept.rs", (Some(3), Some(1))),
                     make_diff(
@@ -319,6 +327,9 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                         2,
                         1,
                     ),
+                    // Y2 P3-5: two distinct completed edits without diffs accumulate counts.
+                    make_edit(10, ToolState::Completed, "src/multi.rs", (Some(2), Some(1))),
+                    make_edit(11, ToolState::Completed, "src/multi.rs", (Some(3), Some(4))),
                 ],
             )
             .unwrap(),
@@ -334,7 +345,7 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
         let listed = chat_edited_files(&proj.id, &loaded, false, &[]);
         assert_eq!(
             listed.len(),
-            2,
+            3,
             "only completed writes + written diffs appear (pending/declined/failed excluded)"
         );
         assert_eq!(listed[0].resource.relative_path, "src/kept.rs");
@@ -344,9 +355,15 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
             "Y2: tool + matching diff in same turn must not double-count"
         );
         assert_eq!(listed[1].resource.relative_path, "src/written_cancel.rs");
+        assert_eq!(listed[2].resource.relative_path, "src/multi.rs");
+        assert_eq!(
+            (listed[2].additions, listed[2].deletions),
+            (Some(5), Some(5)),
+            "Y2: two distinct completed edits to the same file accumulate counts"
+        );
         assert_eq!(
             overview_files_surface_action(listed.len()),
-            ("2 changed".to_owned(), RightPaneLens::Changes)
+            ("3 changed".to_owned(), RightPaneLens::Changes)
         );
         // With authoritative Git counts present, Git counts win without summing duplicates.
         let repo_git = [FileChange {

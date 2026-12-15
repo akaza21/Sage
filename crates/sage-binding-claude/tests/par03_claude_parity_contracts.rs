@@ -181,7 +181,8 @@ fn par03_captured_claude_turn_parity_contracts() {
         } if child_thread_id.as_str() == "toolu_agent"
     )));
 
-    // 6. Encrypted thinking -> non-dropped ThoughtSummary with estimated_tokens AND duration_ms (Z5).
+    // 6. Encrypted thinking -> non-dropped ThoughtSummary with estimated_tokens=204 and no fake
+    //    receipt-time duration_ms (Claude stream-json carries no harness thinking timestamps, W5-Z5).
     let thought = events.iter().rev().find_map(|ev| match ev {
         AdapterEvent::Item {
             lifecycle: ItemLifecycle::Completed,
@@ -195,9 +196,10 @@ fn par03_captured_claude_turn_parity_contracts() {
         } => Some((*duration_ms, *estimated_tokens)),
         _ => None,
     });
-    assert!(
-        matches!(thought, Some((Some(_), Some(204)))),
-        "Z5: completed Claude encrypted thinking must carry duration_ms and estimated_tokens=204, got {thought:?}"
+    assert_eq!(
+        thought,
+        Some((None, Some(204))),
+        "Z5: completed Claude encrypted thinking must carry estimated_tokens=204 and omit fabricated receipt-time duration_ms"
     );
 
     // 7. ToolSearch -> Other.
