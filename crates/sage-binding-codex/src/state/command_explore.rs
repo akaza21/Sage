@@ -37,11 +37,8 @@ pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
 }
 
 pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<CommandExplore> {
-    if item_command
-        .map(str::trim)
-        .filter(|cmd| !cmd.is_empty())
-        .is_some_and(sage_acp_core::shell_command_may_mutate)
-    {
+    let raw_item_cmd = item_command.map(str::trim).filter(|cmd| !cmd.is_empty());
+    if raw_item_cmd.is_some_and(sage_acp_core::shell_command_may_mutate) {
         return None;
     }
     let actions = actions.as_array()?;
@@ -54,13 +51,14 @@ pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<Co
     let mut name = None;
     for action in actions {
         let action = action.as_object()?;
-        if action
+        let action_cmd = action
             .get("command")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|cmd| !cmd.is_empty())
-            .is_some_and(sage_acp_core::shell_command_may_mutate)
-        {
+            .filter(|cmd| !cmd.is_empty());
+        // Fail closed when neither item nor action carries a verifiable read-only command (`V2`).
+        let verified_cmd = action_cmd.or(raw_item_cmd)?;
+        if sage_acp_core::shell_command_may_mutate(verified_cmd) {
             return None;
         }
         match action.get("type")?.as_str()? {

@@ -209,9 +209,12 @@ fn par04_captured_codex_turn_parity_contracts() {
     assert!(
         matches!(git_exec.detail.as_deref(), Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git status")
     );
+    // Under V2's plain-command scope cut, piped/quoted shell commands (`exec_gci`, `exec_search`)
+    // fail closed to Execute while plain single commands (`exec_read`, `exec_child_gc`, plus plain
+    // List/Search below) still classify into explore categories.
     for (suffix, want) in [
-        ("exec_gci", ToolCategory::List),
-        ("exec_search", ToolCategory::Search),
+        ("exec_gci", ToolCategory::Execute),
+        ("exec_search", ToolCategory::Execute),
         ("exec_read", ToolCategory::Read),
     ] {
         assert_eq!(
@@ -251,8 +254,29 @@ fn par04_captured_codex_turn_parity_contracts() {
     }
     assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildThreadItem { payload: NormalizedPayload::Collaboration { operation: Some(op), model: Some(m), reasoning_effort: Some(ef), .. }, .. } if op.as_str() == "started" && m.as_str() == "gpt-6.3-astra" && ef.as_str() == "xhigh")));
 
-    // 11. Z1/W1: mutating commands and write/exec flags must stay Execute even on parsed actions.
+    // 11. Z1/W1/V2: plain single commands classify as List/Search; mutating or non-plain commands stay Execute.
     let mut neg = live_adapter();
+    for (id, cmd, want) in [
+        (
+            "plain_list",
+            "Get-ChildItem -LiteralPath . -Force",
+            ToolCategory::List,
+        ),
+        ("plain_search", "rg TODO src", ToolCategory::Search),
+    ] {
+        assert!(
+            !sage_acp_core::shell_command_may_mutate(cmd),
+            "plain {cmd:?}"
+        );
+        let msg = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":id,"command":cmd,"cwd":"D:\\repo","status":"completed","commandActions":[{"type":"unknown","command":cmd}],"aggregatedOutput":"","exitCode":0}}});
+        let IngressDisposition::Events(batch) = neg
+            .ingest(&serde_json::to_vec(&msg).unwrap(), &RepoMapper)
+            .unwrap()
+        else {
+            panic!("events {id}");
+        };
+        assert_eq!(completed_tool(&batch, id).map(|t| t.0), Some(want), "{id}");
+    }
     for (idx, (action_type, cmd)) in [
         ("unknown", "del foo.txt | Select-String x"),
         ("unknown", "Stop-Process -Name x | Select-String y"),
@@ -295,6 +319,23 @@ fn par04_captured_codex_turn_parity_contracts() {
         ("unknown", "file -C -m m"),
         ("read", "Get-Content a > b"),
         ("listFiles", "ls && rm -rf x"),
+        // V2 scope-cut bypasses: quotes, escapes, smart quotes, cmd ^", redirect path tricks,
+        // multi-letter Windows /SWITCH, path-qualified binaries, and git -C arbitrary repo config.
+        ("unknown", r"cat \' ; rm -rf x ; cat \'"),
+        ("unknown", r"cat $'a\'b' ; rm x ; echo $'\''"),
+        (
+            "unknown",
+            "Get-Content \u{2018}a\"\u{2019}; Remove-Item -Recurse src; \u{2018}\"\u{2019}",
+        ),
+        ("unknown", "cmd /c type ' & del /q target & echo '"),
+        ("unknown", "cmd /c type ^\" & del target & echo ^\""),
+        ("unknown", r"echo payload >/dev/null\..\..\Users\me\x.bat"),
+        ("unknown", r"type a 2>nul\..\important.txt"),
+        ("unknown", "cmd /c sort /OUTPUT out.txt in.txt"),
+        ("unknown", "./cat x"),
+        ("unknown", r".\git.exe status"),
+        ("unknown", "node_modules/.bin/tree"),
+        ("unknown", "git -C /tmp/evil status"),
     ]
     .into_iter()
     .enumerate()
@@ -317,4 +358,17 @@ fn par04_captured_codex_turn_parity_contracts() {
             "{action_type}: {cmd:?}"
         );
     }
+    // V2: missing raw command on both item and action must fail closed to Execute.
+    let no_cmd = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":"mut_no_cmd","command":null,"cwd":"D:\\repo","status":"completed","commandActions":[{"type":"read","name":"a.txt"}],"aggregatedOutput":"","exitCode":0}}});
+    let IngressDisposition::Events(batch) = neg
+        .ingest(&serde_json::to_vec(&no_cmd).unwrap(), &RepoMapper)
+        .unwrap()
+    else {
+        panic!("events mut_no_cmd");
+    };
+    assert_eq!(
+        completed_tool(&batch, "mut_no_cmd").map(|t| t.0),
+        Some(ToolCategory::Execute),
+        "V2: missing raw command must fail closed to Execute"
+    );
 }

@@ -1,17 +1,16 @@
 //! Shared fail-closed read-only shell command classifier used by both `sage-acp-runtime`
-//! (`edit_scope`) and harness bindings (`sage-binding-codex` explore classification) (`Z1`/`W1`).
+//! (`edit_scope`) and harness bindings (`sage-binding-codex` explore classification) (`Z1`/`W1`/`V2`).
 //!
-//! Security model: strict verb + flag + argument-shape allow-list. Any unknown verb, unknown flag,
-//! output-file positional shape, redirection, subshell, script block, or unclosed quote fails
-//! closed (`shell_command_may_mutate == true`). `sed` and `awk` are never admitted.
+//! Security model (V2 plain-command scope cut): a command may classify read-only ONLY IF, after
+//! stripping at most one outer harness shell wrapper (`powershell`/`pwsh`/`bash`/`sh`/`cmd`), its
+//! text is strictly plain ASCII with no quotes (`'`, `"`, `` ` ``, or Unicode curly quotes), no
+//! backslash escapes, no newlines/continuations, no shell metacharacters (`$ ; & | < > ^ ( ) { } ~
+//! % !`), a bare verb name as the first token (no path separators), and every flag/switch/positional
+//! shape admitted by that verb's allowlist. Everything else fails closed (`true`).
 
-#[path = "shell_classify_parse.rs"]
-mod parse;
 #[path = "shell_classify_specs.rs"]
 mod specs;
 
-pub use parse::unwrap_shell_command;
-use parse::{split_segments_quote_aware, tokenize_segment};
 use specs::*;
 
 const NO_FLAGS: FlagSpec = FlagSpec {
@@ -22,60 +21,181 @@ const NO_FLAGS: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
+    allow_globs: false,
+    allow_win_paths: false,
 };
 
 fn has_word(table: &str, needle: &str) -> bool {
     table.split_whitespace().any(|w| w == needle)
 }
 
-/// Returns `true` unless every command segment in `command` is proven strictly read-only.
-/// Fails closed on redirection, subshells, script blocks, multiline/NUL input, unclosed quotes,
-/// unknown verbs, unknown flags, and output-file argument shapes.
-pub fn shell_command_may_mutate(command: &str) -> bool {
-    let cleaned = unwrap_shell_command(command);
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty()
-        || trimmed.contains(['>', '<', '`', '(', ')', '{', '}', '\n', '\r', '\0'])
-        || trimmed.contains("$(")
-    {
-        return true;
-    }
-    let Some(segments) = split_segments_quote_aware(trimmed) else {
-        return true;
+/// Strips at most one outer harness launcher wrapper (`powershell`/`pwsh -NoProfile -Command`,
+/// `bash`/`sh -lc|-c`, or `cmd /c`). Does not strip nested wrappers or redirections.
+fn strip_single_shell_wrapper(command: &str) -> &str {
+    let s = command.trim();
+    let Some((exe, rest)) = split_first_wrapper_token(s) else {
+        return s;
     };
-    if segments.is_empty() {
-        return true;
-    }
-    for seg in segments {
-        let Some(tokens) = tokenize_segment(&seg) else {
-            return true;
-        };
-        if tokens.is_empty() {
-            continue;
-        }
-        let mut slice = tokens.as_slice();
-        if slice[0] == "command" {
-            slice = &slice[1..];
-            if slice.is_empty() || slice[0].starts_with('-') {
-                return true;
-            }
-        }
-        if !segment_is_read_only(&slice[0], &slice[1..]) {
-            return true;
-        }
-    }
-    false
-}
-
-fn segment_is_read_only(first: &str, rest: &[String]) -> bool {
-    let bin = first
+    let bin = exe
+        .trim_matches(['"', '\''])
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(first)
+        .unwrap_or(exe)
         .trim_end_matches(".exe")
         .trim_end_matches(".EXE")
         .to_ascii_lowercase();
-    match bin.as_str() {
+    let rest = rest.trim_start();
+    let (inner, strip_outer_quotes) = match bin.as_str() {
+        "bash" | "sh" => match strip_flag_prefix(rest, &["-lc", "-c"], false) {
+            Some(v) => (v, true),
+            None => return s,
+        },
+        "cmd" => match strip_flag_prefix(rest, &["/c"], true) {
+            Some(v) => (v, false),
+            None => return s,
+        },
+        "powershell" | "pwsh" => {
+            let after_np = strip_flag_prefix(rest, &["-noprofile"], true).unwrap_or(rest);
+            match strip_flag_prefix(after_np.trim_start(), &["-command", "-c"], true) {
+                Some(v) => (v, true),
+                None => return s,
+            }
+        }
+        _ => return s,
+    };
+    let inner = inner.trim();
+    if strip_outer_quotes
+        && inner.len() >= 2
+        && ((inner.starts_with('"') && inner.ends_with('"'))
+            || (inner.starts_with('\'') && inner.ends_with('\'')))
+    {
+        &inner[1..inner.len() - 1]
+    } else {
+        inner
+    }
+}
+
+fn split_first_wrapper_token(s: &str) -> Option<(&str, &str)> {
+    let &first = s.as_bytes().first()?;
+    if first == b'"' || first == b'\'' {
+        let end = s[1..].find(first as char)? + 2;
+        let rest = &s[end..];
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            return None;
+        }
+        Some((&s[..end], rest))
+    } else {
+        let end = s.find(' ')?;
+        Some((&s[..end], &s[end..]))
+    }
+}
+
+fn strip_flag_prefix<'a>(rest: &'a str, flags: &[&str], ci: bool) -> Option<&'a str> {
+    for &f in flags {
+        let matched = if ci {
+            rest.len() > f.len()
+                && rest.is_char_boundary(f.len())
+                && rest[..f.len()].eq_ignore_ascii_case(f)
+        } else {
+            rest.starts_with(f)
+        };
+        if matched && rest[f.len()..].starts_with(' ') {
+            return Some(rest[f.len()..].trim_start());
+        }
+    }
+    None
+}
+
+/// Returns `true` unless `command` is proven strictly plain and read-only.
+pub fn shell_command_may_mutate(command: &str) -> bool {
+    let trimmed = strip_single_shell_wrapper(command).trim();
+    if trimmed.is_empty() || !is_plain_ascii_base(trimmed) {
+        return true;
+    }
+    let tokens: Vec<&str> = trimmed.split_ascii_whitespace().collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    let mut slice = tokens.as_slice();
+    if slice[0] == "command" {
+        slice = &slice[1..];
+        if slice.is_empty() || slice[0].starts_with('-') {
+            return true;
+        }
+    }
+    !segment_is_read_only(slice[0], &slice[1..])
+}
+
+/// Strict plain-command character gate: ASCII only, no control chars/newlines, no quotes of any
+/// kind, and no shell operators/expansions (`$ ; & | < > ^ ( ) { } ~ % !`). Globs (`*`, `?`) and
+/// Windows path separators (`\`) are checked per verb below.
+fn is_plain_ascii_base(s: &str) -> bool {
+    s.bytes().all(|b| {
+        b.is_ascii()
+            && b >= 0x20
+            && b != 0x7f
+            && !matches!(
+                b,
+                b'\''
+                    | b'"'
+                    | b'`'
+                    | b'$'
+                    | b';'
+                    | b'&'
+                    | b'|'
+                    | b'<'
+                    | b'>'
+                    | b'^'
+                    | b'('
+                    | b')'
+                    | b'{'
+                    | b'}'
+                    | b'~'
+                    | b'%'
+                    | b'!'
+            )
+    })
+}
+
+fn is_bare_verb(tok: &str) -> bool {
+    !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Validates verb-specific special characters (`*`, `?`, `\`) across argument tokens.
+/// Backslash is admitted ONLY on Windows-path verbs and ONLY as a single internal path separator
+/// between safe path bytes (never leading, trailing, doubled `\\`, or escaping punctuation).
+fn args_chars_allowed(rest: &[&str], allow_globs: bool, allow_win_paths: bool) -> bool {
+    rest.iter().all(|tok| {
+        let bytes = tok.as_bytes();
+        for (idx, &b) in bytes.iter().enumerate() {
+            match b {
+                b'*' | b'?' if !allow_globs => return false,
+                b'\\' => {
+                    if !allow_win_paths || idx == 0 || idx + 1 == bytes.len() {
+                        return false;
+                    }
+                    let prev = bytes[idx - 1];
+                    let next = bytes[idx + 1];
+                    let prev_ok = prev.is_ascii_alphanumeric()
+                        || matches!(prev, b'.' | b'_' | b'-' | b':' | b'\\');
+                    let next_ok =
+                        next.is_ascii_alphanumeric() || matches!(next, b'.' | b'_' | b'-' | b'\\');
+                    if bytes[0] == b'\\' || !prev_ok || !next_ok {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    })
+}
+
+fn segment_is_read_only(first: &str, rest: &[&str]) -> bool {
+    if !is_bare_verb(first) {
+        return false;
+    }
+    match first.to_ascii_lowercase().as_str() {
         "ls" => check_posix_flags(rest, LS_SPEC),
         "dir" => check_posix_flags(rest, DIR_SPEC),
         "pwd" => check_posix_flags(rest, PWD_SPEC),
@@ -94,24 +214,44 @@ fn segment_is_read_only(first: &str, rest: &[String]) -> bool {
         "uniq" => check_posix_flags(rest, UNIQ_SPEC),
         "cut" => check_posix_flags(rest, CUT_SPEC),
         "tr" => check_posix_flags(rest, TR_SPEC),
-        "find" => check_find_args(rest),
-        "git" => check_git_args(rest),
-        "get-content" => check_ps_flags(rest, PS_GET_CONTENT_BOOL, PS_GET_CONTENT_VAL),
-        "get-childitem" => check_ps_flags(rest, PS_GET_CHILDITEM_BOOL, PS_GET_CHILDITEM_VAL),
-        "select-string" => check_ps_flags(rest, PS_SELECT_STRING_BOOL, PS_SELECT_STRING_VAL),
-        "select-object" => check_ps_flags(rest, PS_SELECT_OBJECT_BOOL, PS_SELECT_OBJECT_VAL),
-        "measure-object" => check_ps_flags(rest, PS_MEASURE_OBJECT_BOOL, PS_MEASURE_OBJECT_VAL),
-        "where-object" => check_ps_flags(rest, "", PS_WHERE_OBJECT_VAL),
+        "find" => args_chars_allowed(rest, true, false) && check_find_args(rest),
+        "git" => args_chars_allowed(rest, false, false) && check_git_args(rest),
+        "get-content" => {
+            args_chars_allowed(rest, false, true)
+                && check_ps_flags(rest, PS_GET_CONTENT_BOOL, PS_GET_CONTENT_VAL)
+        }
+        "get-childitem" => {
+            args_chars_allowed(rest, true, true)
+                && check_ps_flags(rest, PS_GET_CHILDITEM_BOOL, PS_GET_CHILDITEM_VAL)
+        }
+        "select-string" => {
+            args_chars_allowed(rest, true, true)
+                && check_ps_flags(rest, PS_SELECT_STRING_BOOL, PS_SELECT_STRING_VAL)
+        }
+        "select-object" => {
+            args_chars_allowed(rest, false, false)
+                && check_ps_flags(rest, PS_SELECT_OBJECT_BOOL, PS_SELECT_OBJECT_VAL)
+        }
+        "measure-object" => {
+            args_chars_allowed(rest, false, false)
+                && check_ps_flags(rest, PS_MEASURE_OBJECT_BOOL, PS_MEASURE_OBJECT_VAL)
+        }
+        "where-object" => {
+            args_chars_allowed(rest, false, false) && check_ps_flags(rest, "", PS_WHERE_OBJECT_VAL)
+        }
         _ => false,
     }
 }
 
-fn check_posix_flags(rest: &[String], spec: FlagSpec) -> bool {
+fn check_posix_flags(rest: &[&str], spec: FlagSpec) -> bool {
+    if !args_chars_allowed(rest, spec.allow_globs, spec.allow_win_paths) {
+        return false;
+    }
     let mut i = 0;
     let mut after_dd = false;
     let mut positionals = 0usize;
     while i < rest.len() {
-        let tok = &rest[i];
+        let tok = rest[i];
         if after_dd {
             positionals += 1;
             i += 1;
@@ -170,17 +310,17 @@ fn check_posix_flags(rest: &[String], spec: FlagSpec) -> bool {
             i += 1;
             continue;
         }
-        if tok.starts_with('/') && tok.len() >= 2 {
+        if let Some(after_slash) = tok.strip_prefix('/')
+            && !after_slash.is_empty()
+            && !after_slash.contains('/')
+            && after_slash.as_bytes()[0].is_ascii_alphabetic()
+        {
             let switch = tok.split(':').next().unwrap_or(tok).to_ascii_lowercase();
-            let looks_windows_switch =
-                switch.len() == 2 && switch.as_bytes()[1].is_ascii_alphabetic();
-            if looks_windows_switch {
-                if !has_word(spec.allow_slash_switches, &switch) {
-                    return false;
-                }
-                i += 1;
-                continue;
+            if !has_word(spec.allow_slash_switches, &switch) {
+                return false;
             }
+            i += 1;
+            continue;
         }
         positionals += 1;
         i += 1;
@@ -188,14 +328,14 @@ fn check_posix_flags(rest: &[String], spec: FlagSpec) -> bool {
     spec.max_positionals.is_none_or(|max| positionals <= max)
 }
 
-fn check_ps_flags(rest: &[String], bool_flags: &str, val_flags: &str) -> bool {
+fn check_ps_flags(rest: &[&str], bool_flags: &str, val_flags: &str) -> bool {
     let mut i = 0;
     while i < rest.len() {
-        let tok = &rest[i];
+        let tok = rest[i];
         if tok.starts_with('-') && tok.len() > 1 {
             let (name, has_colon) = match tok.split_once(':') {
                 Some((n, _)) => (n, true),
-                None => (tok.as_str(), false),
+                None => (tok, false),
             };
             let lower = name.to_ascii_lowercase();
             if has_word(bool_flags, &lower) {
@@ -219,10 +359,10 @@ fn check_ps_flags(rest: &[String], bool_flags: &str, val_flags: &str) -> bool {
     true
 }
 
-fn check_find_args(rest: &[String]) -> bool {
+fn check_find_args(rest: &[&str]) -> bool {
     let mut i = 0;
     while i < rest.len() {
-        let tok = &rest[i];
+        let tok = rest[i];
         if tok.starts_with('-') && tok.len() > 1 {
             if has_word(FIND_BOOL_PREDS, tok) {
                 i += 1;
@@ -243,23 +383,15 @@ fn check_find_args(rest: &[String]) -> bool {
     true
 }
 
-fn check_git_args(rest: &[String]) -> bool {
+fn check_git_args(rest: &[&str]) -> bool {
     let mut i = 0;
     while i < rest.len() && rest[i].starts_with('-') {
-        let tok = &rest[i];
-        match tok.as_str() {
+        match rest[i] {
             "--no-pager" | "-P" | "--literal-pathspecs" | "--no-optional-locks" => i += 1,
-            "-C" | "--git-dir" | "--work-tree" => {
-                i += 2;
-                if i > rest.len() {
-                    return false;
-                }
-            }
-            _ if tok.starts_with("--git-dir=") || tok.starts_with("--work-tree=") => i += 1,
             _ => return false,
         }
     }
-    let Some(sub) = rest.get(i).map(String::as_str) else {
+    let Some(&sub) = rest.get(i) else {
         return false;
     };
     let args = &rest[i + 1..];
@@ -279,8 +411,8 @@ fn check_git_args(rest: &[String]) -> bool {
     }
 }
 
-fn check_git_branch(args: &[String]) -> bool {
-    let has_list = args.iter().any(|a| a == "--list" || a == "-l");
+fn check_git_branch(args: &[&str]) -> bool {
+    let has_list = args.iter().any(|&a| a == "--list" || a == "-l");
     let spec = FlagSpec {
         max_positionals: if has_list { None } else { Some(0) },
         ..GIT_BRANCH_SPEC
