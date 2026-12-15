@@ -43,11 +43,6 @@ pub fn should_probe_harness_quota(
 }
 
 impl AcpService {
-    /// Refreshes live session quotas and probes admitted harness bindings on an explicit manual refresh.
-    pub fn probe_provider_quotas(&self) -> AppResult<ProviderUsageSummaryDto> {
-        self.probe_provider_quotas_with_trigger(&QuotaProbeTrigger::ManualRefresh)
-    }
-
     /// Refreshes live session quotas and probes only the admitted harness bindings admitted by
     /// [`should_probe_harness_quota`] for `trigger` and current window focus state (`W4`).
     pub fn probe_provider_quotas_with_trigger(

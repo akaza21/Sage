@@ -75,9 +75,16 @@ impl DisplayVersionCache {
             })
             .collect();
         if let Ok(json) = serde_json::to_string(&list) {
-            let tmp = path.with_extension("json.tmp");
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
             if fs::write(&tmp, json).is_ok() {
-                let _ = fs::rename(&tmp, path);
+                if fs::rename(&tmp, path).is_err() {
+                    let _ = fs::remove_file(path);
+                    let _ = fs::rename(&tmp, path);
+                }
+                let _ = fs::remove_file(&tmp);
             }
         }
     }

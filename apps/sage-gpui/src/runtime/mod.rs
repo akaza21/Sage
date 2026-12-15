@@ -38,6 +38,7 @@ pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use sage_acp_core::DisplayVersionCache;
@@ -142,6 +143,7 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
+    pub quota_probe_in_flight: AtomicBool,
     pub terminals: TerminalSessionPort,
     pub passwords: sage_browser::PasswordsState,
     pub vault_provider: Mutex<ExternalVaultProvider>,
@@ -228,6 +230,7 @@ impl BackendRuntime {
             acp,
             harnesses,
             harness_version_cache,
+            quota_probe_in_flight: AtomicBool::new(false),
             terminals: TerminalSessionPort::desktop(),
             passwords,
             vault_provider,

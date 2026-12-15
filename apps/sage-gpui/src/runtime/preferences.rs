@@ -2,6 +2,8 @@
 //! pinned browser apps, and linked GitHub pull request resolution for `BackendRuntime`.
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use sage_acp_service::pull_requests::{parse_github_pr_url, resolve_github_pr};
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
@@ -27,32 +29,47 @@ impl BackendRuntime {
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::ManualRefresh);
     }
 
-    /// Probes real usage/quotas according to `trigger` and window focus state (`W4`).
-    /// Never spawns any background probe while the app is unfocused, and skips
-    /// `usage_probe_on_demand_only` harnesses on unsolicited background discovery.
+    /// Probes real usage/quotas according to `trigger` and window focus state (`W4`/`V5`).
+    /// Never spawns any background probe while the app is unfocused, deduplicates concurrent
+    /// launches via an in-flight guard, and skips `usage_probe_on_demand_only` harnesses on
+    /// unsolicited background discovery.
     pub fn spawn_quota_probe_with_trigger(&self, trigger: QuotaProbeTrigger) {
         if sage_acp_core::visibility::is_window_minimized() {
             return;
         }
+        if self
+            .inner
+            .quota_probe_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        struct InFlightGuard(Arc<super::RuntimeInner>);
+        impl Drop for InFlightGuard {
+            fn drop(&mut self) {
+                self.0.quota_probe_in_flight.store(false, Ordering::Release);
+            }
+        }
+        let guard = InFlightGuard(self.inner.clone());
         let rt = self.clone();
-        std::thread::Builder::new()
+        if std::thread::Builder::new()
             .name("sage-quota-probe".into())
             .spawn(move || {
-                let is_bg = matches!(trigger, QuotaProbeTrigger::Background);
+                let _guard = guard;
                 for h in rt.harness_definitions() {
-                    if is_bg
-                        && sage_acp_core::known_harness_spec(&h.id)
-                            .is_some_and(|s| s.usage_probe_on_demand_only)
-                    {
-                        continue;
-                    }
                     rt.record_probed_commands(&h.id);
                 }
                 if let Ok(summary) = rt.inner.acp.probe_provider_quotas_with_trigger(&trigger) {
                     rt.emit(BackendEvent::QuotaUpdated(summary));
                 }
             })
-            .ok();
+            .is_err()
+        {
+            self.inner
+                .quota_probe_in_flight
+                .store(false, Ordering::Release);
+        }
     }
 
     /// Persists newly probed slash commands for a harness off the render path.

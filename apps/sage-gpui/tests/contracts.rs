@@ -2334,31 +2334,124 @@ fn harness_override_verification_and_custom_acp_contract() {
         );
     }
     let _vis_guard = VisibilityTestGuard::lock();
+    let agy_usage_marker = bin_dir.join("agy-usage.marker");
+    let agy_ver_marker = bin_dir.join("agy-version.marker");
     let agy_exe = bin_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
-    #[cfg(windows)]
-    fs::write(&agy_exe, b"synthetic-agy").expect("write synthetic agy.exe");
-    #[cfg(not(windows))]
-    let agy_marker = bin_dir.join("agy-invoked.marker");
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(
-            &agy_exe,
-            format!(
-                "#!/bin/sh\necho hit > \"{}\"\necho '{{}}'\n",
-                agy_marker.display()
-            ),
-        )
-        .expect("write agy probe sh");
-        let mut perms = fs::metadata(&agy_exe).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&agy_exe, perms).unwrap();
-    }
+    let write_agy_shim = |version: &str| {
+        #[cfg(windows)]
+        {
+            let src_rs = bin_dir.join("agy_fixture.rs");
+            let code = format!(
+                "use std::io::Write;\n\
+                 fn main() {{\n\
+                   let args: Vec<String> = std::env::args().collect();\n\
+                   let exe = std::env::current_exe().unwrap();\n\
+                   if args.get(1).map(String::as_str) == Some(\"--version\") {{\n\
+                     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-version.marker\")).unwrap();\n\
+                     let _ = writeln!(f, \"ver\");\n\
+                     println!(\"agy {version}\");\n\
+                   }} else {{\n\
+                     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-usage.marker\")).unwrap();\n\
+                     let _ = writeln!(f, \"hit\");\n\
+                     println!(\"{{{{}}}}\");\n\
+                   }}\n\
+                 }}\n"
+            );
+            fs::write(&src_rs, code).expect("write agy fixture rs");
+            let mut cmd = std::process::Command::new("rustc");
+            cmd.arg(&src_rs).arg("-o").arg(&agy_exe);
+            if let Ok(linker) = std::env::var("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER") {
+                cmd.arg("-C").arg(format!("linker={linker}"));
+            }
+            let out = cmd.output().expect("compile agy.exe fixture");
+            assert!(
+                out.status.success(),
+                "rustc agy.exe fixture failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let _ = fs::remove_file(&src_rs);
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(
+                &agy_exe,
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo ver >> \"{}\"\n  echo \"agy {version}\"\n  exit 0\nfi\necho hit >> \"{}\"\necho '{{}}'\n",
+                    agy_ver_marker.display(),
+                    agy_usage_marker.display(),
+                ),
+            )
+            .expect("write agy probe sh");
+            let mut perms = fs::metadata(&agy_exe).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&agy_exe, perms).unwrap();
+        }
+    };
+    write_agy_shim("1.5.22");
+    // V5: persisted DisplayVersionCache probes agy --version once on cold start, hits disk with
+    // zero launches on subsequent startups, and re-runs only when the binary changes.
+    let ver_cache_path = profile.join("v5-harness-versions.json");
+    let present = vec![(
+        sage_acp_core::InstalledHarness {
+            id: "antigravity",
+            executable: agy_exe.clone(),
+            version: None,
+        },
+        sage_acp_core::DiscoverySource::Override,
+    )];
+    let cold_cache = sage_acp_core::DisplayVersionCache::open_persisted(ver_cache_path.clone());
+    let first = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &present,
+        &cold_cache,
+        |_| {},
+    );
+    assert_eq!(first[0].0.version.as_deref(), Some("1.5.22"));
+    assert_eq!(
+        fs::read_to_string(&agy_ver_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1,
+        "V5: cold discovery probes --version once"
+    );
+    let warm_cache = sage_acp_core::DisplayVersionCache::open_persisted(ver_cache_path.clone());
+    let second = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &present,
+        &warm_cache,
+        |_| {},
+    );
+    assert_eq!(second[0].0.version.as_deref(), Some("1.5.22"));
+    assert_eq!(
+        fs::read_to_string(&agy_ver_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1,
+        "V5: warm restart must reuse persisted version with ZERO agy --version launch"
+    );
+    write_agy_shim("1.5.230");
+    let after_upgrade_cache = sage_acp_core::DisplayVersionCache::open_persisted(ver_cache_path);
+    let upgraded = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &present,
+        &after_upgrade_cache,
+        |_| {},
+    );
+    assert_eq!(upgraded[0].0.version.as_deref(), Some("1.5.230"));
+    assert_eq!(
+        fs::read_to_string(&agy_ver_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        2,
+        "V5: changing binary length/mtime must re-probe --version once"
+    );
+
     rt.harnesses().apply_discovery_with_sources(vec![(
         sage_acp_core::InstalledHarness {
             id: "antigravity",
             executable: agy_exe,
-            version: Some("1.5.22".to_owned()),
+            version: Some("1.5.230".to_owned()),
         },
         sage_acp_core::DiscoverySource::Override,
     )]);
@@ -2367,7 +2460,7 @@ fn harness_override_verification_and_custom_acp_contract() {
             .binding_registry()
             .for_harness("antigravity")
             .is_some_and(|r| r.admission_available()),
-        "W4: synthetic agy binary must be admitted before driving quota probe"
+        "W4/V5: admitted agy shim must be available before driving quota probe"
     );
     rt.acp()
         .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::Background)
@@ -2378,10 +2471,9 @@ fn harness_override_verification_and_custom_acp_contract() {
             harness_id: "antigravity".into(),
         })
         .expect("unfocused probe");
-    #[cfg(not(windows))]
     assert!(
-        !agy_marker.exists(),
-        "W4: Background and unfocused probes must never launch Antigravity"
+        !agy_usage_marker.exists(),
+        "W4/V5: Background and unfocused probes must never launch Antigravity (Windows + Unix)"
     );
     sage_acp_core::visibility::set_window_minimized(false);
     rt.acp()
@@ -2389,10 +2481,9 @@ fn harness_override_verification_and_custom_acp_contract() {
             harness_id: "antigravity".into(),
         })
         .expect("focused on-demand probe");
-    #[cfg(not(windows))]
     assert!(
-        agy_marker.exists(),
-        "W4 positive control: focused OnDemand trigger must invoke Antigravity usage probe"
+        agy_usage_marker.exists(),
+        "W4/V5 positive control: focused OnDemand trigger must invoke Antigravity usage probe (Windows + Unix)"
     );
     drop(_vis_guard);
 
