@@ -24,12 +24,10 @@ use super::format::{
 };
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
+use super::pending_turn::{CompactPlanProceedProps, render_compact_plan_proceed};
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_working_turn_indicator;
-use super::turn_items::{
-    CompactPlanProceedProps, TurnRenderCtx, render_compact_plan_proceed, render_final_md,
-    render_working_item,
-};
+use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
@@ -126,7 +124,7 @@ pub(super) fn render_turn(
                     created_at: item.created_at,
                     expanded: pane_ref.expanded_prompts.contains(&exp_key),
                     chat_id: ctx.chat_id,
-                    can_retry: !ctx.chat_running && vm.terminal,
+                    can_retry: !ctx.read_only && !ctx.chat_running && vm.terminal,
                     hl,
                     attached_images: imgs,
                 },
@@ -255,7 +253,7 @@ pub(super) fn render_turn(
         && let ItemContent::Text { text, .. } = &item.content
     {
         let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-        let retry_prompt = (!ctx.chat_running && vm.terminal)
+        let retry_prompt = (!ctx.read_only && !ctx.chat_running && vm.terminal)
             .then_some(first_prompt_text)
             .flatten();
         col = col.child(render_final_md(
@@ -304,17 +302,18 @@ pub(super) fn render_turn(
         if total > 0
             && let Some(cid) = ctx.chat_id
         {
-            let show_proceed = should_show_plan_proceed(PlanProceedGate {
-                is_latest_turn: ctx.is_latest_turn,
-                chat_running: ctx.chat_running,
-                vm_failed: vm.failed,
-                vm_stopped: vm.stopped,
-                has_failure_item: vm.failure_item_id.is_some(),
-                turn_state: turn.state,
-                has_terminal_reason: turn.terminal_reason.is_some(),
-                done,
-                total,
-            });
+            let show_proceed = !ctx.read_only
+                && should_show_plan_proceed(PlanProceedGate {
+                    is_latest_turn: ctx.is_latest_turn,
+                    chat_running: ctx.chat_running,
+                    vm_failed: vm.failed,
+                    vm_stopped: vm.stopped,
+                    has_failure_item: vm.failure_item_id.is_some(),
+                    turn_state: turn.state,
+                    has_terminal_reason: turn.terminal_reason.is_some(),
+                    done,
+                    total,
+                });
             let proceed_prompt = if show_proceed {
                 build_plan_proceed_prompt(entries.as_slice())
             } else {
@@ -370,7 +369,8 @@ pub(super) fn render_turn(
                 details_expanded,
                 retry_prompt: first_prompt_text,
                 chat_id: ctx.chat_id,
-                can_retry: ctx.is_latest_turn
+                can_retry: !ctx.read_only
+                    && ctx.is_latest_turn
                     && !ctx.chat_running
                     && (vm.terminal
                         || turn.state == TurnState::Cancelled

@@ -162,7 +162,18 @@ impl WorkbenchState {
         }
     }
 
+    /// Direct mode switch (TitleBar toggle, Ctrl+1/2, Ctrl+Shift+E): clears any `editor_origin`
+    /// so entering Editor directly never displays a stale Back-to-chat control (`F1`).
     pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
+        self.editor_origin = None;
+        self.switch_window_mode_preserving_origin(mode, cx);
+    }
+
+    pub(super) fn switch_window_mode_preserving_origin(
+        &mut self,
+        mode: WorkbenchWindowMode,
+        cx: &mut Context<Self>,
+    ) {
         if self.window_mode == mode {
             return;
         }
@@ -305,9 +316,6 @@ impl WorkbenchState {
 
     pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
         self.right_pane_tabs.retain(|t| *t != lens);
-        if lens == super::RightPaneLens::File {
-            self.right_pane_file = None;
-        }
         if self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
             self.set_right_pane(false, false, cx);

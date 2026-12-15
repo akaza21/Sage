@@ -1,5 +1,5 @@
 //! Safe Markdown link classification and click routing (`S-117`):
-//! - Existing workspace files open in the right-pane File preview (at `:line` if given).
+//! - Existing workspace files open in Editor mode as a File tab (at `:line` if given).
 //! - Existing workspace directories open and expand inside the right-pane Files tree.
 //! - `http://` / `https://` URLs open in the in-app browser Preview tab (`mailto:` opens externally).
 //! - Scratch UUID paths (`chat-workspaces/<uuid>`), non-existent paths, UNC paths, and dead
@@ -266,7 +266,7 @@ pub fn handle_markdown_link_click(raw_url: &str, state: &Entity<WorkbenchState>,
             line,
         } => {
             state.update(cx, |s, cx| {
-                s.open_file_for_current_mode_at_line(
+                s.open_file_in_editor_at_line(
                     ResourceRef {
                         root_id,
                         relative_path: rel_path,

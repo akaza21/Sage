@@ -474,21 +474,14 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
 
         s.open_right_pane_lens(RightPaneLens::Changes, cx);
         s.open_right_pane_lens(RightPaneLens::Changes, cx);
-        s.peek_file_in_right_pane(
-            ResourceRef {
-                root_id: root_id.clone(),
-                relative_path: "a.rs".into(),
-            },
-            cx,
-        );
+        s.open_right_pane_lens(RightPaneLens::Files, cx);
         assert_eq!(
             s.right_pane_tabs,
-            vec![RightPaneLens::Changes, RightPaneLens::File]
+            vec![RightPaneLens::Changes, RightPaneLens::Files]
         );
-        assert_eq!(s.right_pane_lens, RightPaneLens::File);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Files);
 
-        s.close_right_pane_tab(RightPaneLens::File, cx);
-        assert!(s.right_pane_file.is_none());
+        s.close_right_pane_tab(RightPaneLens::Files, cx);
         assert_eq!(s.right_pane_tabs, vec![RightPaneLens::Changes]);
         assert_eq!(s.right_pane_lens, RightPaneLens::Changes);
 

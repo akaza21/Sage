@@ -100,6 +100,7 @@ pub use store::cancel::{begin_cancel, turn_is_terminal};
 pub use store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
 pub use store::chat_fork::{ForkSource, fork_source, install_fork, is_temporary};
 pub use store::child_transcript::live::{persist_live_item_in, persist_turn_status_in};
+pub use store::child_transcript::project_child_item_content;
 pub use store::child_transcript::settled::settle_lost_children;
 pub use store::child_transcript::{
     ChildTranscriptScope, ChildTranscriptStoreError, SpawnModel, child_projection_epoch,

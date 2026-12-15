@@ -6,8 +6,9 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
+use crate::back_button::BackButton;
 use crate::file_icons::render_file_icon;
-use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
+use crate::state::{EditorOriginChat, EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -33,6 +34,8 @@ pub(super) fn render_tab_strip(
     tabs: &[EditorTab],
     active_id: Option<&str>,
     hovered_id: Option<&str>,
+    origin: Option<&EditorOriginChat>,
+    state: &Entity<WorkbenchState>,
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
@@ -164,6 +167,30 @@ pub(super) fn render_tab_strip(
             )
     });
 
+    let back_control = origin.map(|orig| {
+        let st_back = state.clone();
+        let label = orig.chat_title.clone();
+        let tip = format!("Back to {} (Alt+Left)", orig.chat_title);
+        h_flex()
+            .flex_shrink_0()
+            .h_full()
+            .pl(px(8.0))
+            .pr(px(8.0))
+            .items_center()
+            .border_r_1()
+            .border_color(palette.hairline)
+            .child(
+                BackButton::new("editor-back-to-chat", label, palette)
+                    .max_w_px(180.0)
+                    .tooltip(tip)
+                    .on_click(move |_, _, cx| {
+                        st_back.update(cx, |s, cx| {
+                            s.return_to_origin_chat_from_editor(cx);
+                        });
+                    }),
+            )
+    });
+
     h_flex()
         .h(px(44.0))
         .w_full()
@@ -172,9 +199,17 @@ pub(super) fn render_tab_strip(
         .bg(palette.window)
         .border_b_1()
         .border_color(palette.hairline)
-        .children(tab_items)
-        .overflow_x_scrollbar()
-        .id("editor-tab-strip")
+        .when_some(back_control, |bar, back| bar.child(back))
+        .child(
+            h_flex()
+                .id("editor-tab-strip")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .children(tab_items)
+                .overflow_x_scrollbar(),
+        )
         .into_any_element()
 }
 

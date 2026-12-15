@@ -48,8 +48,11 @@ impl WorkbenchView {
                 s.dismiss_overview_for_active_turn(cx);
                 return true;
             }
-            if s.overlay.take().is_some() || s.active_subagent.take().is_some() {
+            if s.overlay.take().is_some() {
                 cx.notify();
+                return true;
+            }
+            if s.window_mode == WorkbenchWindowMode::Agent && s.pop_subagent_transcript(cx) {
                 return true;
             }
             if s.chat_find_open {

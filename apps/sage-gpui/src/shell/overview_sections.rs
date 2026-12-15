@@ -195,6 +195,7 @@ pub(super) fn render_subagents_section(
                                             item_id: iid.clone(),
                                             child_thread_id: c,
                                             role_label: role.clone(),
+                                            harness_id: None,
                                             brand,
                                             model: None,
                                         },

@@ -1,33 +1,18 @@
-//! Background async loaders for scoped diffs, file peeks, pinned apps, and Git status.
-
-use std::sync::Arc;
+//! Background async loaders for scoped diffs, pinned apps, and Git status.
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
     Stateful, Styled, div, px,
 };
-use gpui_component::{ActiveTheme as _, Icon, IconName, v_flex};
+use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::repository::FileChange;
 use sage_git::diff::GitDiffScope;
 
 use crate::editor::diff_model::PreparedDiff;
-use crate::editor::image_tab::{decode_render_image, image_format_for_path};
-use crate::mermaid::highlight::highlight_code_lines;
 use crate::theme::SagePalette;
 
-use super::header_model::{ChangeScope, is_svg_path};
-use super::{AgentRightPane, CacheKey, FilePeekContent, LoadedImagePeek, MAX_DIFF_LINES};
-
-const MAX_INLINE_PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
-
-pub(super) fn drop_cached_file_image(
-    cache: Option<(CacheKey, Result<FilePeekContent, String>)>,
-    cx: &mut App,
-) {
-    if let Some((_, Ok(FilePeekContent::Image { peek, .. }))) = cache {
-        crate::editor::image_tab::drop_render_image(peek.image, cx);
-    }
-}
+use super::header_model::ChangeScope;
+use super::{AgentRightPane, CacheKey, MAX_DIFF_LINES};
 
 pub(super) fn split_path(path: &str) -> (&str, &str) {
     path.rsplit_once('/')
@@ -131,14 +116,6 @@ impl AgentRightPane {
         self.diff_list_state.reset(len);
     }
 
-    pub(super) fn set_file_cache(
-        &mut self,
-        next: Option<(CacheKey, Result<FilePeekContent, String>)>,
-        cx: &mut Context<Self>,
-    ) {
-        drop_cached_file_image(std::mem::replace(&mut self.file_cache, next), cx);
-    }
-
     pub(super) fn sync_pinned_apps_async(&mut self, cx: &mut Context<Self>) {
         let (pid, runtime) = {
             let s = self.state.read(cx);
@@ -235,140 +212,6 @@ impl AgentRightPane {
                     pane.diff_prepared = None;
                     pane.diff_loading = false;
                     pane.diff_task = None;
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    pub(super) fn sync_active_file(&mut self, cx: &mut Context<Self>) {
-        let (resource, pid, revision, runtime, is_dark) = {
-            let s = self.state.read(cx);
-            (
-                s.right_pane_file.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
-                s.git_revision.wrapping_add(s.editor_save_revision),
-                s.runtime.clone(),
-                s.palette().is_dark,
-            )
-        };
-        let (Some(resource), Some(pid)) = (resource, pid) else {
-            self.set_file_cache(None, cx);
-            self.file_requested_key = None;
-            self.file_loading = false;
-            self.file_task = None;
-            return;
-        };
-
-        let key: CacheKey = (
-            pid.clone(),
-            resource.root_id.clone(),
-            resource.relative_path.clone(),
-            revision,
-            u8::from(is_dark),
-        );
-        if self.file_cache.as_ref().is_some_and(|(k, _)| k == &key)
-            || self.file_requested_key.as_ref() == Some(&key)
-        {
-            return;
-        }
-        let target_changed = !self
-            .file_cache
-            .as_ref()
-            .is_some_and(|(k, _)| k.0 == key.0 && k.1 == key.1 && k.2 == key.2);
-        if target_changed {
-            self.file_view_source = false;
-            self.file_open_menu = false;
-            self.set_file_cache(None, cx);
-        }
-
-        let image_format = image_format_for_path(&resource.relative_path);
-        let svg_renderer = image_format.map(|_| cx.svg_renderer());
-        let is_svg = is_svg_path(&resource.relative_path);
-        let hl_theme = cx.theme().highlight_theme.clone();
-        let ext = resource
-            .relative_path
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_owned())
-            .unwrap_or_default();
-        self.file_requested_key = Some(key.clone());
-        self.file_loading = true;
-        self.file_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    if let (Some(format), Some(svg_renderer)) = (image_format, svg_renderer) {
-                        let bytes = runtime
-                            .read_image_file(&pid, &resource)
-                            .map_err(|err| err.to_string())?;
-                        let (svg_lines, svg_max_chars) = if is_svg && bytes.len() <= 256 * 1024 {
-                            std::str::from_utf8(&bytes)
-                                .ok()
-                                .map(|src| {
-                                    let (lines, mc, _) =
-                                        highlight_code_lines(src, "html", hl_theme.as_ref());
-                                    (Some(Arc::new(lines)), mc)
-                                })
-                                .unwrap_or((None, 0))
-                        } else {
-                            (None, 0)
-                        };
-                        let (image, byte_len, dimensions) =
-                            decode_render_image(format, bytes, svg_renderer)?;
-                        return Ok(FilePeekContent::Image {
-                            peek: LoadedImagePeek {
-                                image,
-                                format,
-                                byte_len,
-                                dimensions,
-                            },
-                            svg_lines,
-                            svg_max_chars,
-                        });
-                    }
-                    let byte_len = runtime
-                        .resolve_resource_path(&pid, &resource)
-                        .map(|(_, len)| len)
-                        .unwrap_or(0);
-                    if byte_len > MAX_INLINE_PREVIEW_BYTES {
-                        return Ok(FilePeekContent::Unpreviewable {
-                            reason: "File is too large for inline preview.".into(),
-                            byte_len,
-                        });
-                    }
-                    match runtime.read_text_file(&pid, &resource) {
-                        Ok(file) => {
-                            let (lines, max_chars, _) =
-                                highlight_code_lines(&file.content, &ext, hl_theme.as_ref());
-                            Ok(FilePeekContent::Text {
-                                raw: Arc::new(file.content),
-                                lines: Arc::new(lines),
-                                max_chars,
-                            })
-                        }
-                        Err(err) => {
-                            let msg = err.to_string();
-                            let lower = msg.to_ascii_lowercase();
-                            let unpreviewable = ["binary", "utf-8", "utf8", "large", "limit"]
-                                .iter()
-                                .any(|kw| lower.contains(kw));
-                            if unpreviewable {
-                                Ok(FilePeekContent::Unpreviewable {
-                                    reason: "Binary or unsupported file format.".into(),
-                                    byte_len,
-                                })
-                            } else {
-                                Err(msg)
-                            }
-                        }
-                    }
-                })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                if pane.file_requested_key.as_ref() == Some(&key) {
-                    pane.set_file_cache(Some((key, result)), cx);
-                    pane.file_loading = false;
-                    pane.file_task = None;
                     cx.notify();
                 }
             });

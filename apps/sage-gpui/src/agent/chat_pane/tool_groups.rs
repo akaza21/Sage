@@ -53,6 +53,7 @@ pub(super) fn render_tool_group(
                     slot_tag,
                     item,
                     chat_id: ctx.chat_id,
+                    harness_id: None,
                     harness_brand: ctx.harness_brand,
                     presentation,
                     input_summary: input_summary.as_ref().map(|s| s.as_str()),

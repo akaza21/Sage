@@ -9,7 +9,6 @@ use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
-use sage_domain::resource::ResourceRef;
 
 use crate::file_icons::render_file_icon;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
@@ -22,7 +21,6 @@ impl RightPaneFileTree {
     pub(super) fn render(
         &self,
         pane: &AgentRightPane,
-        active_file: Option<&ResourceRef>,
         p: &SagePalette,
         cx: &Context<AgentRightPane>,
     ) -> AnyElement {
@@ -96,7 +94,7 @@ impl RightPaneFileTree {
         } else if let Some(err) = &self.error {
             tree_notice(err, p)
         } else if !query.is_empty() {
-            self.render_filtered_results(pane, &query, active_file, p, cx)
+            self.render_filtered_results(pane, &query, p, cx)
         } else if self.loading && self.dir_cache.is_empty() {
             tree_notice("Loading workspace files…", p)
         } else {
@@ -117,7 +115,7 @@ impl RightPaneFileTree {
                     .gap(px(1.0))
                     .overflow_y_scrollbar();
                 for (idx, row) in rows.into_iter().enumerate() {
-                    list = list.child(render_tree_item(idx, row, pane, active_file, p, cx));
+                    list = list.child(render_tree_item(idx, row, pane, p, cx));
                 }
                 if hit_cap {
                     list = list.child(tree_notice(
@@ -131,11 +129,10 @@ impl RightPaneFileTree {
 
         v_flex()
             .id("rp-workspace-file-tree")
-            .w(px(232.0))
-            .flex_shrink_0()
-            .h_full()
-            .border_l_1()
-            .border_color(p.hairline)
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .size_full()
             .bg(p.card)
             .child(filter_bar)
             .child(body)
@@ -146,7 +143,6 @@ impl RightPaneFileTree {
         &self,
         pane: &AgentRightPane,
         query: &str,
-        active_file: Option<&ResourceRef>,
         p: &SagePalette,
         cx: &Context<AgentRightPane>,
     ) -> AnyElement {
@@ -198,7 +194,6 @@ impl RightPaneFileTree {
             .overflow_y_scrollbar();
         let hover = p.row_hover;
         for (idx, entry) in matches.into_iter().enumerate() {
-            let active = active_file == Some(&entry.resource);
             let res = entry.resource.clone();
             let st = pane.state.clone();
             let (name, dir) = split_path(&entry.resource.relative_path);
@@ -211,11 +206,10 @@ impl RightPaneFileTree {
                     .rounded(px(6.0))
                     .items_center()
                     .cursor_pointer()
-                    .when(active, |d| d.bg(p.row_selected))
                     .hover(move |s| s.bg(hover))
                     .on_click(move |_, _, cx| {
                         let r = res.clone();
-                        st.update(cx, |s, cx| s.peek_file_in_right_pane(r, cx));
+                        st.update(cx, |s, cx| s.open_file_in_editor(r, cx));
                     })
                     .child(render_file_icon(&entry.resource.relative_path, 13.0, p))
                     .child(
@@ -224,11 +218,7 @@ impl RightPaneFileTree {
                             .min_w_0()
                             .truncate()
                             .text_size(px(12.0))
-                            .text_color(if active {
-                                p.text_primary
-                            } else {
-                                p.text_secondary
-                            })
+                            .text_color(p.text_secondary)
                             .child(name.to_owned()),
                     )
                     .when(!dir.is_empty(), |d| {
@@ -251,20 +241,16 @@ fn render_tree_item(
     idx: usize,
     row: FlatTreeRow,
     pane: &AgentRightPane,
-    active_file: Option<&ResourceRef>,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let is_dir = row.entry.kind == "directory";
-    let active = !is_dir && active_file == Some(&row.entry.resource);
     let res = row.entry.resource.clone();
     let st = pane.state.clone();
     let ent = cx.entity();
     let hover = p.row_hover;
     let color = if row.entry.ignored {
         p.text_dim
-    } else if active {
-        p.text_primary
     } else {
         p.text_secondary
     };
@@ -280,7 +266,6 @@ fn render_tree_item(
         .rounded(px(6.0))
         .items_center()
         .cursor_pointer()
-        .when(active, |d| d.bg(p.row_selected))
         .hover(move |s| s.bg(hover))
         .on_click(move |_, _, cx| {
             if is_dir {
@@ -292,7 +277,7 @@ fn render_tree_item(
                 });
             } else {
                 let r = res.clone();
-                st.update(cx, |s, cx| s.peek_file_in_right_pane(r, cx));
+                st.update(cx, |s, cx| s.open_file_in_editor(r, cx));
             }
         })
         .when(is_dir, |d| {

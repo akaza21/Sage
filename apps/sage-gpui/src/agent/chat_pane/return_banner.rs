@@ -26,7 +26,8 @@ use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use super::user_bubble::render_pending_followup_bubble;
-use crate::state::{DRAFT_CHAT_KEY, LoadedChat, WorkbenchState};
+use crate::back_button::BackButton;
+use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct LoadedChatBodyProps<'a> {
@@ -53,6 +54,7 @@ pub(super) fn render_loaded_chat_body(
     props: &LoadedChatBodyProps<'_>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
+    window: &mut gpui::Window,
     cx: &mut Context<ChatPane>,
 ) -> AnyElement {
     let (chat_id, harness_brand, active_pid, active_find, find_query) = (
@@ -100,7 +102,16 @@ pub(super) fn render_loaded_chat_body(
         newest
     };
     let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
-    if !pane_ref.earlier_turns.has_newer_unloaded() {
+    let restored_scroll = TranscriptScrollOwner::sync_chat_scroll_memory(
+        scope,
+        chat_id,
+        &pane_ref.scroll_handle,
+        &mut pane_ref.follow_bottom,
+        pane,
+        window,
+        cx,
+    );
+    if !restored_scroll && !pane_ref.earlier_turns.has_newer_unloaded() {
         pane_ref.follow_bottom.sync_with_auto_follow(
             scope,
             &pane_ref.scroll_handle,
@@ -132,6 +143,14 @@ pub(super) fn render_loaded_chat_body(
             let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(this.slot.tag()));
             TranscriptScrollOwner::note_user_scroll(scope, ev, cx);
             this.resize_anchor.cancel_pending_restore(scope, cx);
+            if let Some(cid) = this.last_chat_id.as_deref() {
+                ChatScrollMemory::record(
+                    cid,
+                    f32::from(this.scroll_handle.offset().y),
+                    this.follow_bottom.is_following(),
+                    cx,
+                );
+            }
             let pane_ent = cx.entity();
             this.resize_anchor
                 .schedule_capture_after_scroll(&pane_ent, window);
@@ -168,7 +187,7 @@ pub(super) fn render_loaded_chat_body(
             let resolved_images = &media.resolved_images[display_idx];
             let resolved_attachments = &media.attachments[display_idx];
             let resolved_attachment_names = &media.attachment_names[display_idx];
-            let turn_harness_name = chat
+            let turn_harness = chat
                 .page
                 .sessions
                 .as_slice()
@@ -181,8 +200,10 @@ pub(super) fn render_loaded_chat_body(
                     )
                 })
                 .and_then(|hid| state_snap.harnesses.iter().find(|h| h.id == hid))
-                .or_else(|| state_snap.harness_for_chat(chat_key))
-                .map(|h| h.name.as_str());
+                .or_else(|| state_snap.harness_for_chat(chat_key));
+            let turn_harness_id = turn_harness.map(|h| h.id.as_str());
+            let turn_harness_brand = turn_harness.and_then(|h| h.brand).or(harness_brand);
+            let turn_harness_name = turn_harness.map(|h| h.name.as_str());
             scroll_child_count += 1;
             scroll = scroll.child(centered_turn_slot(render_turn(
                 pane_ref,
@@ -190,12 +211,14 @@ pub(super) fn render_loaded_chat_body(
                 proj,
                 &TurnRenderCtx {
                     chat_id,
-                    harness_brand,
+                    harness_id: turn_harness_id,
+                    harness_brand: turn_harness_brand,
                     harness_display_name: turn_harness_name,
                     chat_running,
                     is_latest_turn: from_newest_page
                         && display_idx + 1 == total_turns
                         && pending_send.is_none(),
+                    read_only: false,
                     base_item_idx,
                     active_find,
                     find_query,
@@ -302,11 +325,12 @@ pub(super) fn render_return_thread_banner(
 ) -> AnyElement {
     let ret_st = state.clone();
     let dis_st = state.clone();
-    let row_sel = palette.row_selected;
     let row_hov = palette.row_hover;
+    let label = format!("Return to {origin_title}");
+    let tip = label.clone();
 
     h_flex()
-        .h(px(34.0))
+        .h(px(36.0))
         .px(px(14.0))
         .gap(px(8.0))
         .items_center()
@@ -314,32 +338,12 @@ pub(super) fn render_return_thread_banner(
         .border_color(palette.hairline)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            h_flex()
-                .id("return-to-origin-thread")
-                .debug_selector(|| "return-to-origin-thread".into())
-                .h(px(24.0))
-                .px(px(8.0))
-                .gap(px(5.0))
-                .items_center()
-                .rounded(px(6.0))
-                .bg(row_hov)
-                .cursor_pointer()
-                .hover(move |s| s.bg(row_sel))
+            BackButton::new("return-to-origin-thread", label, *palette)
+                .max_w_px(260.0)
+                .tooltip(tip)
                 .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
                     ret_st.update(cx, |s, cx| s.return_to_origin_thread(cx));
-                })
-                .child(
-                    Icon::new(IconName::ArrowLeft)
-                        .size(px(12.0))
-                        .text_color(palette.text_primary),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_primary)
-                        .child(format!("Return to {origin_title}")),
-                ),
+                }),
         )
         .child(div().flex_1())
         .child(

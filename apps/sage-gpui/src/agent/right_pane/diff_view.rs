@@ -66,14 +66,14 @@ pub(super) fn render_diff_panel(
             )
         })
         .child(
-            Button::new("rp-peek-file")
+            Button::new("rp-open-file-editor")
                 .icon(IconName::Eye)
                 .ghost()
                 .xsmall()
-                .tooltip("Open file preview")
+                .tooltip("Open in Editor")
                 .on_click(move |_, _, cx| {
                     peek_st.update(cx, |s, cx| {
-                        s.peek_file_in_right_pane(peek_res.clone(), cx);
+                        s.open_file_in_editor(peek_res.clone(), cx);
                     });
                 }),
         );

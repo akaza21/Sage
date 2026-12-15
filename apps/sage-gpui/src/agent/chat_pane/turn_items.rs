@@ -3,12 +3,8 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
-};
-use gpui_component::{Icon, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui::{AnyElement, Entity, Image, IntoElement, ParentElement, Styled, div, px};
+use gpui_component::v_flex;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessBrand;
@@ -29,22 +25,23 @@ use super::items::{
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
-use super::subagent_view::{SubagentRowProps, render_subagent_row};
+use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{
     SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram, render_markdown_with_mermaid,
     split_mermaid_blocks,
 };
-use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct TurnRenderCtx<'a> {
     pub chat_id: Option<&'a str>,
+    pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_display_name: Option<&'a str>,
     pub chat_running: bool,
     pub is_latest_turn: bool,
+    pub read_only: bool,
     pub base_item_idx: usize,
     pub active_find: Option<FindMatch>,
     pub find_query: Option<&'a str>,
@@ -55,105 +52,6 @@ pub(super) struct TurnRenderCtx<'a> {
     pub resolved_attachments: &'a [Option<Arc<Image>>],
     pub resolved_attachment_names: &'a [Option<String>],
     pub turn_items: &'a [ItemProjection],
-}
-
-pub(super) struct CompactPlanProceedProps<'a> {
-    pub slot_tag: &'a str,
-    pub plan_id: &'a str,
-    pub chat_id: &'a str,
-    pub done: usize,
-    pub total: usize,
-    pub show_proceed: bool,
-    pub proceed_prompt: String,
-}
-
-pub(super) fn render_compact_plan_proceed(
-    props: &CompactPlanProceedProps<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let CompactPlanProceedProps {
-        slot_tag,
-        plan_id,
-        chat_id,
-        done,
-        total,
-        show_proceed,
-        ref proceed_prompt,
-    } = *props;
-    let ov_st = state.clone();
-    let go_st = state.clone();
-    let cid = chat_id.to_owned();
-    let prompt_to_send = proceed_prompt.clone();
-    let hover = palette.row_hover;
-    h_flex()
-        .h(px(34.0))
-        .px(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(9.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .child(
-            Icon::new(AssetIcon::ListChecks)
-                .size(px(13.5))
-                .text_color(palette.accent),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .child(format!("Plan in Overview ({done}/{total} steps)")),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("plan-ov-{slot_tag}-{plan_id}")))
-                .h(px(22.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .text_size(px(11.5))
-                .text_color(palette.text_muted)
-                .on_click(move |_, _, cx| {
-                    ov_st.update(cx, |s, cx| {
-                        s.overlay = Some(ActiveOverlay::Overview);
-                        cx.notify();
-                    });
-                })
-                .child("View tasks"),
-        )
-        .when(show_proceed, |row| {
-            row.child(
-                div()
-                    .id(SharedString::from(format!("plan-go-{slot_tag}-{plan_id}")))
-                    .h(px(22.0))
-                    .px(px(10.0))
-                    .rounded(px(6.0))
-                    .bg(palette.accent)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_inverse)
-                    .on_click(move |_, _, cx| {
-                        let target = cid.clone();
-                        let prompt = prompt_to_send.clone();
-                        go_st.update(cx, |s, cx| {
-                            let _ = s.dispatch_prompt_to_chat(Some(target), prompt, false, cx);
-                        });
-                    })
-                    .child("Proceed"),
-            )
-        })
-        .into_any_element()
 }
 
 pub(super) fn render_working_item(
@@ -198,6 +96,7 @@ pub(super) fn render_working_item(
                     slot_tag,
                     item,
                     chat_id: ctx.chat_id,
+                    harness_id: ctx.harness_id,
                     harness_brand: ctx.harness_brand,
                     presentation,
                     input_summary: input_summary.as_ref().map(|s| s.as_str()),
@@ -286,6 +185,7 @@ pub(super) fn render_working_item(
             receiver_labels,
             agent_key,
             agent_keys,
+            model,
             ..
         } => {
             let role = receiver_labels
@@ -313,8 +213,9 @@ pub(super) fn render_working_item(
                     role_label: role,
                     summary: summary.as_str(),
                     status_tag,
+                    harness_id: ctx.harness_id,
                     brand: ctx.harness_brand,
-                    model: None,
+                    model: model.as_ref().map(|m| m.as_str()),
                 },
                 &pane_ref.state,
                 palette,

@@ -15,17 +15,16 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 #[derive(Clone, Copy)]
 struct RightPaneTermDrag(usize);
 
-use crate::file_icons::render_file_icon;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
+use super::AgentRightPane;
 use super::header_model::{RightPaneTabSpec, build_right_pane_tabs, right_pane_toolbar_tooltips};
-use super::{AgentRightPane, split_path};
 
 fn icon_for_lens(lens: RightPaneLens) -> IconName {
     match lens {
         RightPaneLens::Changes => IconName::Replace,
-        RightPaneLens::File => IconName::File,
+        RightPaneLens::Files => IconName::FolderOpen,
         RightPaneLens::Preview => IconName::Globe,
         RightPaneLens::Artifacts => IconName::LayoutDashboard,
         RightPaneLens::Terminal => IconName::SquareTerminal,
@@ -42,10 +41,6 @@ pub(super) fn render_tab_strip(
     let active = s.right_pane_lens;
     let follow = s.right_pane_follow_latest;
     let expanded = s.right_pane_expanded;
-    let file_name = s
-        .right_pane_file
-        .as_ref()
-        .map(|res| split_path(&res.relative_path).0);
     let preview_title = pane
         .browser
         .as_ref()
@@ -53,7 +48,6 @@ pub(super) fn render_tab_strip(
     let pills = build_right_pane_tabs(
         &s.right_pane_tabs,
         active,
-        file_name,
         preview_title.as_deref(),
         pane.focus_tracker.unread_artifacts,
     );
@@ -109,10 +103,7 @@ pub(super) fn render_tab_strip(
                 ));
             }
         } else {
-            let file_path = (spec.lens == RightPaneLens::File)
-                .then(|| s.right_pane_file.as_ref().map(|r| r.relative_path.as_str()))
-                .flatten();
-            tabs = tabs.child(render_tab_pill(pane, spec, file_path, p, cx));
+            tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
         }
     }
     tabs = tabs.child(new_btn);
@@ -183,7 +174,6 @@ pub(super) fn render_tab_strip(
 fn render_tab_pill(
     pane: &AgentRightPane,
     spec: RightPaneTabSpec,
-    file_path: Option<&str>,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement {
@@ -195,17 +185,10 @@ fn render_tab_pill(
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = format!("rp-tab-{lens:?}");
     let group_name = SharedString::from(format!("grp-{tag}"));
-    let leading_icon = match (lens, file_path) {
-        (RightPaneLens::File, Some(path)) => render_file_icon(path, 13.0, p),
-        (RightPaneLens::File, None) => Icon::new(IconName::FolderOpen)
-            .size(px(13.0))
-            .text_color(fg)
-            .into_any_element(),
-        _ => Icon::new(icon_for_lens(lens))
-            .size(px(13.0))
-            .text_color(fg)
-            .into_any_element(),
-    };
+    let leading_icon = Icon::new(icon_for_lens(lens))
+        .size(px(13.0))
+        .text_color(fg)
+        .into_any_element();
 
     h_flex()
         .id(SharedString::from(tag.clone()))

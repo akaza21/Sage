@@ -64,7 +64,7 @@ pub(super) fn render_new_tab_file_matches(
                 })
                 .on_click(move |_, _, cx| {
                     let r = res.clone();
-                    st.update(cx, |s, cx| s.peek_file_in_right_pane(r, cx));
+                    st.update(cx, |s, cx| s.open_file_in_editor(r, cx));
                 })
                 .child(render_file_icon(&entry.resource.relative_path, 13.0, p))
                 .child(

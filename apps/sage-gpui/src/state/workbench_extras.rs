@@ -2,31 +2,15 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
-use sage_acp_protocol::contract::RuntimeEpoch;
-use sage_acp_service::ChildTranscriptRead;
-use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::{SidebarEnrichment, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
-use super::{
-    ActiveOverlay, PendingTerminalCommand, SettingsSection, SubagentTranscriptView, WorkbenchState,
-};
+use super::{ActiveOverlay, PendingTerminalCommand, SettingsSection, WorkbenchState};
 
 pub const DONE_TRAY_MIN_HEIGHT: f32 = 96.0;
 pub const DONE_TRAY_DEFAULT_HEIGHT: f32 = 148.0;
 pub const DONE_TRAY_MAX_HEIGHT: f32 = 340.0;
-
-/// Parameters for opening a read-only subagent child transcript view.
-#[derive(Debug, Clone)]
-pub struct SubagentTranscriptRequest {
-    pub parent_chat_id: String,
-    pub item_id: String,
-    pub child_thread_id: String,
-    pub role_label: String,
-    pub brand: Option<HarnessBrand>,
-    pub model: Option<String>,
-}
 
 impl WorkbenchState {
     /// Active finalized palette respecting both `UiTheme` and `DarkThemePreset`.
@@ -221,121 +205,6 @@ impl WorkbenchState {
     /// if the Parakeet ONNX models are not downloaded yet.
     pub fn toggle_voice_dictation(&mut self, chat_key: String, cx: &mut Context<Self>) {
         self.start_or_toggle_voice_dictation(chat_key, cx);
-    }
-
-    /// Opens a read-only subagent child transcript view and loads its turns from `AcpService`.
-    pub fn open_subagent_transcript(
-        &mut self,
-        req: SubagentTranscriptRequest,
-        cx: &mut Context<Self>,
-    ) {
-        let SubagentTranscriptRequest {
-            parent_chat_id,
-            item_id,
-            child_thread_id,
-            role_label,
-            brand,
-            model,
-        } = req;
-        let lookup: Option<(String, String, RuntimeEpoch)> =
-            self.chat_pages.get(&parent_chat_id).and_then(|loaded| {
-                if let Some(found) = loaded.page.turns.as_slice().iter().find_map(|t| {
-                    t.items
-                        .as_slice()
-                        .iter()
-                        .find(|it| it.id.as_str() == item_id)
-                }) {
-                    return Some((
-                        found.project_id.as_str().to_owned(),
-                        found.session_id.as_str().to_owned(),
-                        found.runtime_epoch,
-                    ));
-                }
-                let sid = loaded.page.current_session_id.as_ref()?;
-                let session = loaded
-                    .page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|s| &s.id == sid)?;
-                let epoch = session.runtime_epoch?;
-                Some((
-                    loaded.view.project_id.as_str().to_owned(),
-                    sid.as_str().to_owned(),
-                    epoch,
-                ))
-            });
-
-        self.active_subagent = Some(SubagentTranscriptView {
-            parent_chat_id: parent_chat_id.clone(),
-            child_thread_id: child_thread_id.clone(),
-            role_label,
-            brand,
-            model,
-            loading: lookup.is_some(),
-            error: lookup
-                .is_none()
-                .then(|| "No active or stored subagent transcript for this session.".to_owned()),
-            snapshot: None,
-        });
-        self.overlay = None;
-        cx.notify();
-
-        let Some((project_id, session_id, epoch)) = lookup else {
-            return;
-        };
-        let rt = self.runtime.clone();
-        let target_child = child_thread_id.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rt.read_child_transcript(&crate::runtime::ChildTranscriptRequest {
-                        project_id: &project_id,
-                        chat_id: &parent_chat_id,
-                        session_id: &session_id,
-                        runtime_epoch: epoch,
-                        item_id: &item_id,
-                        child_thread_id: &child_thread_id,
-                    })
-                })
-                .await;
-            let _ = this.update(cx, |state, cx| {
-                let Some(view) = state
-                    .active_subagent
-                    .as_mut()
-                    .filter(|v| v.child_thread_id == target_child)
-                else {
-                    return;
-                };
-                view.loading = false;
-                match result {
-                    Ok(
-                        ChildTranscriptRead::Current(s)
-                        | ChildTranscriptRead::FromEarlierSession(s),
-                    ) => {
-                        view.snapshot = Some(s);
-                        view.error = None;
-                    }
-                    Ok(ChildTranscriptRead::TooLarge) => {
-                        view.error = Some(
-                            "Subagent transcript exceeded Sage's bounded retention cap.".into(),
-                        );
-                    }
-                    Err(err) => {
-                        view.error = Some(format!("Subagent transcript unavailable: {err}"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn close_subagent_transcript(&mut self, cx: &mut Context<Self>) {
-        if self.active_subagent.take().is_some() {
-            cx.notify();
-        }
     }
 
     /// Marks `chat_id` as read in SQLite so switching away from a viewed chat never leaves an unread dot.

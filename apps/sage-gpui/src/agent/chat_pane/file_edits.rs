@@ -193,7 +193,7 @@ fn render_file_edit_row(
         })
         .on_click(move |_, _, cx| {
             if let Some(res) = review_res.clone() {
-                review_st.update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
+                review_st.update(cx, |s, cx| s.open_diff_in_right_pane(res, cx));
             }
         })
         .child(render_file_icon(&path_text, 13.0, palette))
@@ -237,11 +237,11 @@ fn render_file_edit_row(
                     .ghost()
                     .xsmall()
                     .compact()
-                    .tooltip("Peek file in right pane")
+                    .tooltip("Open in Editor")
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         peek_st.update(cx, |s, cx| {
-                            s.peek_file_in_right_pane(res.clone(), cx);
+                            s.open_file_in_editor(res.clone(), cx);
                         });
                     }),
             )

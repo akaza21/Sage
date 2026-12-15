@@ -240,27 +240,12 @@ fn f2_f4_file_type_icons_and_open_file_tab_contract() {
         );
     }
 
-    // F2: Opening Files tab before picking a file renders "Open file" tab pill.
-    let empty_file_tabs = build_right_pane_tabs(
-        &[RightPaneLens::File],
-        RightPaneLens::File,
-        None,
-        None,
-        false,
-    );
-    assert_eq!(empty_file_tabs.len(), 1);
-    assert_eq!(empty_file_tabs[0].label, "Open file");
-    assert!(empty_file_tabs[0].active);
-
-    // Selecting a file updates the tab pill label to the file name.
-    let named_file_tabs = build_right_pane_tabs(
-        &[RightPaneLens::File],
-        RightPaneLens::File,
-        Some("README.md"),
-        None,
-        false,
-    );
-    assert_eq!(named_file_tabs[0].label, "README.md");
+    // F1: Opening right-pane Files tree renders the "Files" tab pill (content opens in Editor).
+    let files_tabs =
+        build_right_pane_tabs(&[RightPaneLens::Files], RightPaneLens::Files, None, false);
+    assert_eq!(files_tabs.len(), 1);
+    assert_eq!(files_tabs[0].label, "Files");
+    assert!(files_tabs[0].active);
 }
 
 #[test]

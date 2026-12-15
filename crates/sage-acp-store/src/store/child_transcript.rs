@@ -363,3 +363,19 @@ pub fn load_earlier_snapshot(
         })
         .transpose()
 }
+
+/// Projects a read-only subagent `ChildItem` into standard `ItemContent` through the shared
+/// store projection decoder so subagent transcripts render identically to parent chats (`F2`).
+pub fn project_child_item_content(
+    item: &sage_acp_protocol::codex_protocol::ChildItem,
+) -> Result<crate::projection::ItemContent, StoreError> {
+    use sage_acp_protocol::codex_protocol::ChildTextRole;
+    use sage_acp_protocol::intent::NormalizedPayload;
+    let payload = match (&item.role, item.payload.clone()) {
+        (Some(ChildTextRole::User), NormalizedPayload::Text { text, .. }) => {
+            NormalizedPayload::UserPrompt { text }
+        }
+        (_, other) => other,
+    };
+    super::projection_decode::content(payload, item.lifecycle, None, None, None)
+}

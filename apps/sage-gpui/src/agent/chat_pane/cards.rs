@@ -9,7 +9,7 @@ use super::ChatPane;
 use super::display_prefs::{ToolRowEnv, is_tool_live};
 use super::format::{format_work_duration, is_mcp_tool_label, turn_work_bounds};
 use super::shell_card::{ShellRowProps, render_shell_row};
-use super::subagent_view::{SubagentRowProps, render_subagent_row};
+use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_switch_mode_row, render_think_row, resolve_subagent_child_binding};
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
@@ -28,6 +28,7 @@ pub(super) struct ToolItemProps<'a> {
     pub slot_tag: &'a str,
     pub item: &'a ItemProjection,
     pub chat_id: Option<&'a str>,
+    pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub presentation: &'a ToolPresentation,
     pub input_summary: Option<&'a str>,
@@ -91,6 +92,7 @@ pub(super) fn render_tool_item(
                     status_tag: is_tool_live(tool_state)
                         .then_some("running")
                         .or(dur.as_deref()),
+                    harness_id: props.harness_id,
                     brand: props.harness_brand,
                     model: None,
                 },

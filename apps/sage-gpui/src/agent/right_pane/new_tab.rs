@@ -120,7 +120,7 @@ impl AgentRightPane {
                 self.new_tab_url_input
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 self.state
-                    .update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
+                    .update(cx, |s, cx| s.open_file_in_editor(res, cx));
                 return;
             }
             return;
@@ -208,12 +208,11 @@ pub(super) fn render_new_tab(
         .child(
             open_tile("rp-nt-files", IconName::FolderOpen, "Files", p).on_click(move |_, _, cx| {
                 ent_files.update(cx, |this, cx| {
-                    this.file_tree.open = true;
                     let st = this.state.clone();
                     this.file_tree.sync_for_active_project(&st, cx);
                 });
                 st_files.update(cx, |s, cx| {
-                    s.open_right_pane_lens(RightPaneLens::File, cx);
+                    s.open_right_pane_lens(RightPaneLens::Files, cx);
                 });
             }),
         )

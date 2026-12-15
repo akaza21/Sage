@@ -123,9 +123,6 @@ fn mcp_and_file_tool_display_contracts() {
 #[test]
 fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
     use sage_acp_store::{PlanEntry, PlanEntryState};
-    use sage_domain::repository::{FileChange, RootRepositoryStatus};
-    use sage_domain::resource::ResourceRef;
-    use sage_gpui::agent::file_preview_has_changes;
     use sage_gpui::shell::{format_overview_tasks_pill, overview_files_surface_action};
     use sage_gpui::state::RightPaneLens;
 
@@ -150,7 +147,7 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
     );
     assert_eq!(
         overview_files_surface_action(0),
-        ("Browse".to_owned(), RightPaneLens::File)
+        ("Browse".to_owned(), RightPaneLens::Files)
     );
 
     // X3 / U3 / S-126: single documented rule — only FileChangeDiff items and Completed (or
@@ -168,6 +165,8 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
             FileChangeProjection, FileOperation, FilePairState, ItemContent, ItemOrigin,
             ItemProjection, ToolPresentation, TurnProjection,
         };
+        use sage_domain::repository::FileChange;
+        use sage_domain::resource::ResourceRef;
         use sage_gpui::runtime::BackendRuntime;
         use sage_gpui::state::{LoadedChat, chat_edited_files};
         use sage_ui_model::ChatViewModelCache;
@@ -385,34 +384,4 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
-
-    // S-138: "Show changes" shows only when the exact root+path has a Git diff.
-    let mut root = RootRepositoryStatus::unavailable("root-b", "");
-    root.changes.push(FileChange {
-        resource: ResourceRef {
-            root_id: "root-b".into(),
-            relative_path: "Cargo.toml".into(),
-        },
-        original_resource: None,
-        index_status: " ".into(),
-        worktree_status: "M".into(),
-        additions: Some(2),
-        deletions: Some(1),
-        blob_hash: None,
-    });
-    let roots = vec![root];
-    assert!(!file_preview_has_changes(
-        &roots,
-        &ResourceRef {
-            root_id: "root-a".into(),
-            relative_path: "Cargo.toml".into(),
-        }
-    ));
-    assert!(file_preview_has_changes(
-        &roots,
-        &ResourceRef {
-            root_id: "root-b".into(),
-            relative_path: "Cargo.toml".into(),
-        }
-    ));
 }

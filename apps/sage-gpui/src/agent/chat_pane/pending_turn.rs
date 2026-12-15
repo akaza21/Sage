@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement, SharedString, Styled, div, hsla, px, relative,
+    ParentElement, SharedString, StatefulInteractiveElement as _, Styled, div, hsla,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
@@ -223,5 +224,133 @@ pub(super) fn render_chat_overview_overlay(
                 .occlude()
                 .child(pop),
         )
+        .into_any_element()
+}
+
+pub(super) fn handle_pane_focus_click(
+    focus_st: &Entity<WorkbenchState>,
+    focus_cid: Option<&str>,
+    slot_tag: &str,
+    focus_comp: &Entity<super::super::composer::ComposerView>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) {
+    if let Some(cid) = focus_cid {
+        focus_st.update(cx, |st, cx| st.focus_visible_chat(cid.to_owned(), cx));
+    }
+    let (stuck_in_other_composer, on_root_fallback) = {
+        let s = focus_st.read(cx);
+        let other = s
+            .focused_composer_handle
+            .as_ref()
+            .is_some_and(|(tag, fh)| *tag != slot_tag && fh.is_focused(window));
+        let root = s
+            .root_focus_handle
+            .as_ref()
+            .is_some_and(|fh| fh.is_focused(window));
+        (other, root)
+    };
+    if stuck_in_other_composer || on_root_fallback || window.focused(cx).is_none() {
+        let ta_fh = focus_comp.read(cx).textarea_focus_handle(cx);
+        window.focus(&ta_fh, cx);
+    }
+}
+
+pub(super) struct CompactPlanProceedProps<'a> {
+    pub slot_tag: &'a str,
+    pub plan_id: &'a str,
+    pub chat_id: &'a str,
+    pub done: usize,
+    pub total: usize,
+    pub show_proceed: bool,
+    pub proceed_prompt: String,
+}
+
+pub(super) fn render_compact_plan_proceed(
+    props: &CompactPlanProceedProps<'_>,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let CompactPlanProceedProps {
+        slot_tag,
+        plan_id,
+        chat_id,
+        done,
+        total,
+        show_proceed,
+        ref proceed_prompt,
+    } = *props;
+    let ov_st = state.clone();
+    let go_st = state.clone();
+    let cid = chat_id.to_owned();
+    let prompt_to_send = proceed_prompt.clone();
+    let hover = palette.row_hover;
+    h_flex()
+        .h(px(34.0))
+        .px(px(10.0))
+        .gap(px(8.0))
+        .items_center()
+        .rounded(px(9.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .child(
+            gpui_component::Icon::new(gpui_kit_assets::IconName::ListChecks)
+                .size(px(13.5))
+                .text_color(palette.accent),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(palette.text_secondary)
+                .child(format!("Plan in Overview ({done}/{total} steps)")),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("plan-ov-{slot_tag}-{plan_id}")))
+                .h(px(22.0))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .text_size(px(11.5))
+                .text_color(palette.text_muted)
+                .on_click(move |_, _, cx| {
+                    ov_st.update(cx, |s, cx| {
+                        s.overlay = Some(crate::state::ActiveOverlay::Overview);
+                        cx.notify();
+                    });
+                })
+                .child("View tasks"),
+        )
+        .when(show_proceed, |row| {
+            row.child(
+                div()
+                    .id(SharedString::from(format!("plan-go-{slot_tag}-{plan_id}")))
+                    .h(px(22.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(palette.accent)
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(palette.text_inverse)
+                    .on_click(move |_, _, cx| {
+                        let target = cid.clone();
+                        let prompt = prompt_to_send.clone();
+                        go_st.update(cx, |s, cx| {
+                            let _ = s.dispatch_prompt_to_chat(Some(target), prompt, false, cx);
+                        });
+                    })
+                    .child("Proceed"),
+            )
+        })
         .into_any_element()
 }

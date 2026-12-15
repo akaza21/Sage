@@ -1243,7 +1243,7 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     }
     assert!(
         state.read_with(wb_vcx, |s, _| {
-            s.right_pane_open && s.right_pane_lens == sage_gpui::state::RightPaneLens::File
+            s.right_pane_open && s.right_pane_lens == sage_gpui::state::RightPaneLens::Files
         }),
         "S-117: clicking a folder link must open the right-pane Files tree"
     );

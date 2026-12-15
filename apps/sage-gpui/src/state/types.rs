@@ -14,6 +14,7 @@ pub const MAX_QUEUED_CHATS: usize = 32;
 pub const MAX_CONTEXT_CHIPS: usize = 8;
 pub const MAX_DONE_CHATS: usize = 200;
 pub const MAX_CHAT_SELECTIONS: usize = 64;
+pub const MAX_SUBAGENT_DEPTH: usize = 16;
 
 /// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +130,7 @@ pub enum PendingArtifactFocus {
 pub enum RightPaneLens {
     #[default]
     Changes,
-    File,
+    Files,
     Preview,
     Artifacts,
     Terminal,
@@ -253,17 +254,31 @@ pub struct LoadedChat {
     pub view: ChatViewModel,
 }
 
-/// Active read-only subagent child transcript view (`< Back` / `Esc` returns to parent).
+/// Active read-only subagent child transcript frame in `WorkbenchState::subagent_stack` (`F2`).
 #[derive(Debug, Clone)]
 pub struct SubagentTranscriptView {
     pub parent_chat_id: String,
     pub child_thread_id: String,
     pub role_label: String,
+    pub harness_id: Option<String>,
     pub brand: Option<sage_domain::harness::HarnessBrand>,
     pub model: Option<String>,
+    pub saved_parent_scroll_y: Option<f32>,
+    pub saved_parent_following: bool,
     pub loading: bool,
     pub error: Option<String>,
     pub snapshot: Option<sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot>,
+}
+
+/// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditorOriginChat {
+    pub project_id: String,
+    pub chat_id: String,
+    pub chat_title: String,
+    pub split_secondary: bool,
+    pub scroll_y: Option<f32>,
+    pub following: bool,
 }
 
 /// Item displayed inside the click-to-zoom Image & Diagram Lightbox overlay.

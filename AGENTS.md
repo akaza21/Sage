@@ -11,10 +11,11 @@
 - The title bar owns a two-mode Agent / Editor window toggle (D0). Do not
   reopen this decision.
 - Agent view: project and persistent chat navigation live on the left; the
-  center is one or two concurrent Chat panes. The right pane shows only that
-  chat’s files, diffs, in-app browser Preview, and terminal tabs scoped to
-  the chat’s project (owner decision 2026-12-14; Editor mode keeps the
-  bottom terminal dock). There is no Explorer /
+  center is one or two concurrent Chat panes. The right pane shows the chat’s
+  diffs, in-app browser Preview, terminal tabs scoped to the chat’s project
+  (Editor mode keeps the bottom terminal dock), Changes, Files tree, and
+  Artifacts; file content opens in Editor mode with a Back-to-chat control
+  (owner decision 2026-12-15). There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor: Explorer, Search, Git, Outline (and Problems
   once a diagnostics backend is admitted) live on the left tool rail; the center

@@ -54,17 +54,16 @@ impl WorkbenchState {
             && prev_project.as_deref() == next_project_id.as_deref();
         if !same_project {
             self.runtime.sync_active_project_to_acp();
-            self.right_pane_file = None;
             self.right_pane_tabs
-                .retain(|lens| *lens != RightPaneLens::File);
-            if self.right_pane_lens == RightPaneLens::File {
+                .retain(|lens| *lens != RightPaneLens::Files);
+            if self.right_pane_lens == RightPaneLens::Files {
                 self.right_pane_lens = self
                     .right_pane_tabs
                     .last()
                     .copied()
                     .unwrap_or(RightPaneLens::NewTab);
             }
-            self.active_subagent = None;
+            self.subagent_stack.clear();
             self.return_thread = None;
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;

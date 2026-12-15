@@ -49,7 +49,6 @@ pub const fn right_pane_toolbar_tooltips(
 pub fn build_right_pane_tabs(
     open_tabs: &[RightPaneLens],
     active_lens: RightPaneLens,
-    file_name: Option<&str>,
     preview_title: Option<&str>,
     unread_artifacts: bool,
 ) -> Vec<RightPaneTabSpec> {
@@ -59,7 +58,6 @@ pub fn build_right_pane_tabs(
             lens,
             lens == active_lens,
             true,
-            file_name,
             preview_title,
             unread_artifacts,
         ) {
@@ -77,14 +75,8 @@ pub fn build_right_pane_tabs(
             has_unread_badge: false,
         });
     } else if !tabs.iter().any(|t| t.lens == active_lens)
-        && let Some(spec) = tab_spec_for_lens(
-            active_lens,
-            true,
-            true,
-            file_name,
-            preview_title,
-            unread_artifacts,
-        )
+        && let Some(spec) =
+            tab_spec_for_lens(active_lens, true, true, preview_title, unread_artifacts)
     {
         tabs.push(spec);
     }
@@ -96,17 +88,12 @@ fn tab_spec_for_lens(
     lens: RightPaneLens,
     active: bool,
     closable: bool,
-    file_name: Option<&str>,
     preview_title: Option<&str>,
     unread_artifacts: bool,
 ) -> Option<RightPaneTabSpec> {
     let label = match lens {
         RightPaneLens::Changes => "Changes".to_owned(),
-        RightPaneLens::File => file_name
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Open file")
-            .to_owned(),
+        RightPaneLens::Files => "Files".to_owned(),
         RightPaneLens::Preview => preview_title
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -156,7 +143,7 @@ pub fn resolve_artifact_update_focus(
             prev_lens,
             RightPaneLens::Preview
                 | RightPaneLens::Changes
-                | RightPaneLens::File
+                | RightPaneLens::Files
                 | RightPaneLens::Terminal
         );
     if user_viewing_active_lens && current_lens == RightPaneLens::Artifacts {
@@ -224,9 +211,4 @@ impl ChangeScope {
             Self::Staged => "No staged changes in this workspace.",
         }
     }
-}
-
-pub(super) fn is_svg_path(path: &str) -> bool {
-    path.rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
 }

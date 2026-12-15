@@ -100,11 +100,18 @@ impl WorkbenchState {
             };
         }
         if self
-            .active_subagent
-            .as_ref()
+            .subagent_stack
+            .first()
             .is_some_and(|sub| sub.parent_chat_id == chat_id)
         {
-            self.active_subagent = None;
+            self.subagent_stack.clear();
+        }
+        if self
+            .editor_origin
+            .as_ref()
+            .is_some_and(|origin| origin.chat_id == chat_id)
+        {
+            self.editor_origin = None;
         }
         if self
             .return_thread
@@ -117,7 +124,9 @@ impl WorkbenchState {
     }
 
     pub fn can_navigate_back(&self) -> bool {
-        self.nav_cursor > 0 && !self.nav_history.is_empty()
+        (self.window_mode == WorkbenchWindowMode::Agent && !self.subagent_stack.is_empty())
+            || (self.window_mode == WorkbenchWindowMode::Editor && self.editor_origin.is_some())
+            || (self.nav_cursor > 0 && !self.nav_history.is_empty())
     }
 
     pub fn can_navigate_forward(&self) -> bool {
@@ -125,7 +134,15 @@ impl WorkbenchState {
     }
 
     pub fn navigate_back(&mut self, cx: &mut Context<Self>) {
-        if self.can_navigate_back() {
+        if self.window_mode == WorkbenchWindowMode::Agent && self.pop_subagent_transcript(cx) {
+            return;
+        }
+        if self.window_mode == WorkbenchWindowMode::Editor
+            && self.return_to_origin_chat_from_editor(cx)
+        {
+            return;
+        }
+        if self.nav_cursor > 0 && !self.nav_history.is_empty() {
             self.nav_cursor -= 1;
             if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
                 self.apply_nav_entry(target, cx);

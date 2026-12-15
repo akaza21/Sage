@@ -140,7 +140,7 @@ pub(super) fn render_extra_resources(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     let target = peek_res.clone();
-                    peek_st.update(cx, |s, cx| s.peek_file_in_right_pane(target, cx));
+                    peek_st.update(cx, |s, cx| s.open_file_in_editor(target, cx));
                 })
                 .child(short_name),
         );

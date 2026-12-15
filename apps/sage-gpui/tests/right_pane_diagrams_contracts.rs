@@ -65,7 +65,6 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
         &[RightPaneLens::Changes],
         RightPaneLens::NewTab,
         None,
-        None,
         false,
     );
     let active = launcher_tabs
@@ -84,7 +83,6 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
     let preview_tabs = build_right_pane_tabs(
         &[RightPaneLens::Preview, RightPaneLens::Artifacts],
         RightPaneLens::Preview,
-        None,
         Some("Example Domain"),
         true,
     );
@@ -110,7 +108,7 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
     for active_lens in [
         RightPaneLens::Preview,
         RightPaneLens::Changes,
-        RightPaneLens::File,
+        RightPaneLens::Files,
     ] {
         let res = resolve_artifact_update_focus(true, active_lens, RightPaneLens::Artifacts, false);
         assert_eq!(res.next_lens, active_lens);

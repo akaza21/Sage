@@ -64,7 +64,7 @@ pub fn overview_files_surface_action(changed_files: usize) -> (String, RightPane
     if changed_files > 0 {
         (format!("{changed_files} changed"), RightPaneLens::Changes)
     } else {
-        ("Browse".to_owned(), RightPaneLens::File)
+        ("Browse".to_owned(), RightPaneLens::Files)
     }
 }
 

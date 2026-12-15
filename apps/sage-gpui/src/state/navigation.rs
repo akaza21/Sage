@@ -75,11 +75,11 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 impl WorkbenchState {
     pub(super) fn reset_per_chat_transients(&mut self, next_chat_id: &str) {
         if self
-            .active_subagent
-            .as_ref()
+            .subagent_stack
+            .first()
             .is_some_and(|sub| sub.parent_chat_id != next_chat_id)
         {
-            self.active_subagent = None;
+            self.subagent_stack.clear();
         }
         if self
             .return_thread
@@ -237,21 +237,6 @@ impl WorkbenchState {
         }
     }
 
-    pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.peek_file_in_right_pane_at_line(resource, None, cx);
-    }
-
-    pub fn peek_file_in_right_pane_at_line(
-        &mut self,
-        resource: ResourceRef,
-        line: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        self.right_pane_file = Some(resource);
-        self.right_pane_file_line = line.filter(|&l| l > 0);
-        self.open_right_pane_lens(RightPaneLens::File, cx);
-    }
-
     /// Opens a file's diff in the Agent right-pane Changes tab without leaving Agent mode (`S-141`).
     pub fn open_diff_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         self.pending_right_pane_diff = Some(resource);
@@ -265,34 +250,8 @@ impl WorkbenchState {
         rel_path: String,
         cx: &mut Context<Self>,
     ) {
-        self.right_pane_file = None;
-        self.right_pane_file_line = None;
         self.pending_right_pane_folder = Some((root_id, rel_path));
-        self.open_right_pane_lens(RightPaneLens::File, cx);
-    }
-
-    /// Opens a file according to the current window mode (`F1`): in Agent mode opens as a right-pane
-    /// tab next to the chat; in Editor mode opens as an Editor tab.
-    pub fn open_file_for_current_mode(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.open_file_for_current_mode_at_line(resource, None, cx);
-    }
-
-    /// Opens a file at an optional 1-based line number (`A6` / T7).
-    pub fn open_file_for_current_mode_at_line(
-        &mut self,
-        resource: ResourceRef,
-        line: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        match self.window_mode {
-            sage_domain::chat::WorkbenchWindowMode::Agent => {
-                self.peek_file_in_right_pane_at_line(resource, line, cx);
-            }
-            sage_domain::chat::WorkbenchWindowMode::Editor => {
-                self.editor_pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
-                self.open_file_tab(resource, cx);
-            }
-        }
+        self.open_right_pane_lens(RightPaneLens::Files, cx);
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {

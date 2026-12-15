@@ -1,8 +1,8 @@
 //! Chat pane header (New chat, split controls, chat-scoped Overview badge) and Find bar (`C12`).
 
 use gpui::{
-    Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Styled, div, prelude::*, px,
+    App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
+    div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
@@ -10,28 +10,59 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use super::super::ChatSlot;
 use super::ChatPane;
-use crate::state::{LoadedChat, WorkbenchState};
+use super::header_breadcrumb::{
+    HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
+};
+use crate::state::{LoadedChat, SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
+
+pub(super) struct HeaderRenderProps<'a> {
+    pub slot: ChatSlot,
+    pub chat_id: Option<&'a str>,
+    pub subagent_stack: &'a [SubagentTranscriptView],
+    pub overflow_open: bool,
+    pub on_toggle_overflow: OverflowToggleHandler,
+    pub is_split: bool,
+}
 
 pub(super) fn render_header(
     state: &Entity<WorkbenchState>,
-    slot: ChatSlot,
-    s: &WorkbenchState,
-    chat_id: Option<&str>,
-    loaded: Option<&LoadedChat>,
-    is_split: bool,
+    props: HeaderRenderProps<'_>,
     palette: &SagePalette,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
+    let slot = props.slot;
+    let chat_id = props.chat_id;
+    let is_split = props.is_split;
     let slot_tag = slot.tag();
-    let is_focused = is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
-    let show_new = s.sidebar_collapsed && slot == ChatSlot::Primary;
-    let title = resolve_chat_title(s, chat_id, loaded);
-    let project_name = (!s.is_active_project_private())
-        .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
-        .flatten();
+    let (is_focused, show_new, title, project_name) = {
+        let s = state.read(cx);
+        let loaded = chat_id.and_then(|id| s.chat_pages.get(id));
+        (
+            is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id,
+            s.sidebar_collapsed && slot == ChatSlot::Primary,
+            resolve_chat_title(s, chat_id, loaded),
+            (!s.is_active_project_private())
+                .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
+                .flatten(),
+        )
+    };
     let (new_st, swap_st, close_st, find_st) =
         (state.clone(), state.clone(), state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
+    let breadcrumb = render_header_breadcrumb(
+        HeaderBreadcrumbProps {
+            slot_tag,
+            project_name,
+            chat_title: title,
+            subagent_stack: props.subagent_stack,
+            overflow_open: props.overflow_open,
+            on_toggle_overflow: props.on_toggle_overflow,
+        },
+        state,
+        palette,
+        cx,
+    );
 
     h_flex()
         .h(px(44.0))
@@ -63,39 +94,7 @@ pub(super) fn render_header(
                     }),
             )
         })
-        .when_some(project_name, |d, pname| {
-            d.child(
-                Icon::new(IconName::Folder)
-                    .size(px(14.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(140.0))
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child(pname),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_dim)
-                    .child("/"),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(title),
-        )
+        .child(breadcrumb)
         .when(!is_split || is_focused, |d| {
             d.child(
                 Button::new(SharedString::from(format!("hdr-chat-find-{slot_tag}")))

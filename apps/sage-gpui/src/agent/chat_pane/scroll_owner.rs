@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Global, ScrollDelta, ScrollEvent, ScrollHandle, point, px};
 
+use super::header::FollowBottomState;
 use super::selectable_md::SelectionScope;
+use crate::state::ChatScrollMemory;
 
 const USER_SCROLL_LOCK: Duration = Duration::from_millis(250);
 
@@ -193,5 +195,63 @@ impl TranscriptScrollOwner {
         let st = Self::entry(scope, cx);
         st.last_user_scroll_at = None;
         handle.scroll_to_item(index);
+    }
+
+    /// Consumes any queued per-chat scroll restore (from F1 Back-to-chat or F2 Subagent breadcrumb),
+    /// applying it immediately and on the post-layout frame, or otherwise records the current offset.
+    /// Returns `true` when a scroll restore was applied on this frame.
+    pub(super) fn sync_chat_scroll_memory(
+        scope: SelectionScope,
+        chat_id: Option<&str>,
+        handle: &ScrollHandle,
+        follow_bottom: &mut FollowBottomState,
+        pane: &gpui::Entity<super::ChatPane>,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(cid) = chat_id else {
+            return false;
+        };
+        let Some(saved) = ChatScrollMemory::take_pending_restore(cid, cx) else {
+            ChatScrollMemory::record(
+                cid,
+                f32::from(handle.offset().y),
+                follow_bottom.is_following(),
+                cx,
+            );
+            return false;
+        };
+        if saved.following {
+            follow_bottom.reset();
+        } else {
+            follow_bottom.pause();
+            follow_bottom.sync_offset((-saved.scroll_y).max(0.0));
+            Self::apply_offset(
+                scope,
+                handle,
+                ScrollWriteKind::ExplicitJump,
+                saved.scroll_y,
+                cx,
+            );
+            let restore_handle = handle.clone();
+            let restore_pane = pane.clone();
+            let target_y = saved.scroll_y;
+            let restore_cid = cid.to_owned();
+            window.on_next_frame(move |_, cx| {
+                Self::apply_offset(
+                    scope,
+                    &restore_handle,
+                    ScrollWriteKind::ExplicitJump,
+                    target_y,
+                    cx,
+                );
+                restore_pane.update(cx, |this, cx| {
+                    this.follow_bottom.pause();
+                    this.follow_bottom.sync_offset((-target_y).max(0.0));
+                    ChatScrollMemory::record(&restore_cid, target_y, false, cx);
+                });
+            });
+        }
+        true
     }
 }

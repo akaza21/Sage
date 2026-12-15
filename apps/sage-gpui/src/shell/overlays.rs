@@ -168,7 +168,7 @@ impl OverlayHost {
                 if let Some(entry) = self.quick_open.filter(&query).first().copied().cloned() {
                     self.state.update(cx, |s, cx| {
                         s.overlay = None;
-                        s.open_file_for_current_mode(entry.resource, cx);
+                        s.open_file_in_editor(entry.resource, cx);
                     });
                 }
             }

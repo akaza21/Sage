@@ -197,7 +197,7 @@ pub fn resolve_relative_path_with_cwd(
 }
 
 /// Opens a detected terminal link: URLs open in the in-app browser Preview tab, and verified
-/// workspace file paths open at `line` in the right-pane File preview (or Editor tab in Editor mode).
+/// workspace file paths open at `line` as an Editor File tab (`F1`).
 pub(super) fn activate_terminal_link(
     state: &gpui::Entity<crate::state::WorkbenchState>,
     target: TerminalLinkTarget,
@@ -234,7 +234,7 @@ pub(super) fn activate_terminal_link(
             };
             if let Some(res) = resolved {
                 state.update(cx, |s, cx| {
-                    s.open_file_for_current_mode_at_line(res, line, cx);
+                    s.open_file_in_editor_at_line(res, line, cx);
                 });
             }
         }

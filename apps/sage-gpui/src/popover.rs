@@ -184,7 +184,6 @@ pub struct PopoverContextSig {
     sidebar_rail_tab: SidebarRailTab,
     right_pane_open: bool,
     right_pane_lens: RightPaneLens,
-    right_pane_file: Option<(String, String)>,
     active_editor_tab_id: Option<String>,
     editor_rail_tab: EditorRailTab,
     overlay: Option<ActiveOverlay>,
@@ -199,10 +198,6 @@ impl PopoverContextSig {
             sidebar_rail_tab: s.sidebar_rail_tab,
             right_pane_open: s.right_pane_open,
             right_pane_lens: s.right_pane_lens,
-            right_pane_file: s
-                .right_pane_file
-                .as_ref()
-                .map(|r| (r.root_id.clone(), r.relative_path.clone())),
             active_editor_tab_id: s.active_editor_tab_id.clone(),
             editor_rail_tab: s.editor_rail_tab,
             overlay: s.overlay,

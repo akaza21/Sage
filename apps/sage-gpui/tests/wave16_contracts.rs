@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use sage_gpui::agent::error_format::format_turn_error_for_harness;
-use sage_gpui::agent::{InboxBucketStabilizer, InboxStatusBucket, is_safe_external_open_path};
+use sage_gpui::agent::{InboxBucketStabilizer, InboxStatusBucket};
 use sage_gpui::popover::{PopoverDismissRegistry, popover_surface, render_anchored_popover};
 use sage_gpui::shell::{DismissOverlay, register_keybindings};
 use sage_gpui::state::{AgentRightPaneMode, resolve_agent_layout};
@@ -211,47 +211,6 @@ fn a1_a3_a5_a6_wave16_metadata_pinning_allowlist_osc7_and_split_expand() {
     let mut unhovered = vec!["c".to_owned(), "b".to_owned(), "a".to_owned()];
     stab.stabilize_order(&mut unhovered, |s| s.as_str());
     assert_eq!(unhovered, vec!["c", "b", "a"]);
-
-    // A5 (A4): fail-closed allow-list rejects all dangerous / unknown / extension-less paths.
-    for blocked in [
-        "script.py",
-        "gui.pyw",
-        "native.dll",
-        "shortcut.url",
-        "macro.docm",
-        "sheet.xlsm",
-        "deck.pptm",
-        "tool.jar",
-        "saver.scr",
-        "legacy.com",
-        "app.hta",
-        "job.wsf",
-        "keys.reg",
-        "pkg.appx",
-        "pkg.msix",
-        "run.exe",
-        "run.ps1",
-        "run.sh",
-        "Makefile",
-        "archive.unknownext",
-    ] {
-        assert!(
-            !is_safe_external_open_path(blocked),
-            "must NOT allow external open for {blocked}"
-        );
-    }
-    for allowed in [
-        "AGENTS.md",
-        "src/lib.rs",
-        "assets/logo.png",
-        "docs/spec.pdf",
-        "report.docx",
-    ] {
-        assert!(
-            is_safe_external_open_path(allowed),
-            "expected safe external open for {allowed}"
-        );
-    }
 
     // A6: chunk-spanning OSC 7, segment-safe `..` links, and S-112 expand with visible split.
     let mut scanner = Osc7Scanner::default();

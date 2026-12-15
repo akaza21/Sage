@@ -122,7 +122,7 @@ pub(super) fn decode_item(
     })
 }
 
-fn content(
+pub(super) fn content(
     value: NormalizedPayload,
     lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle,
     legacy_role: Option<TextRole>,

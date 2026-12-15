@@ -29,14 +29,15 @@ pub use self::chat_pane::{
     ApprovalOptionSpec, CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX,
     CODE_BLOCK_HORIZONTAL_PADDING_PX, CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState,
     FollowBottomState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES, MAX_FIND_PARSE_CACHE,
-    MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, RenderedFindRegistry,
-    UnmountedFindParseCache, UserBubbleSegment, annotations, build_approval_options,
-    build_user_input_answers, chat_text_view_style, code_block_corner_colors,
-    compute_scroll_offset_after_top_change, count_loaded_turns_find_matches,
-    count_user_bubble_find_matches, display_prefs as transcript_display_prefs,
-    effective_shell_command_and_input, effective_shell_label, error_format,
-    format as transcript_format, format_resolved_approval_summary, md_links,
-    parse_user_bubble_segments, selectable_md, should_reattach_live_for_activity,
+    MAX_INLINE_SUBAGENT_CRUMBS, MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore,
+    RenderedFindRegistry, UnmountedFindParseCache, UserBubbleSegment, annotations,
+    build_approval_options, build_user_input_answers, chat_text_view_style,
+    code_block_corner_colors, compute_breadcrumb_crumbs, compute_scroll_offset_after_top_change,
+    count_loaded_turns_find_matches, count_user_bubble_find_matches,
+    display_prefs as transcript_display_prefs, effective_shell_command_and_input,
+    effective_shell_label, error_format, format as transcript_format,
+    format_resolved_approval_summary, md_links, parse_user_bubble_segments, selectable_md,
+    should_reattach_live_for_activity,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::{
@@ -47,7 +48,6 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
-pub use self::right_pane::{file_preview_has_changes, is_safe_external_open_path};
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,

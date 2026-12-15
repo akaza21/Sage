@@ -15,9 +15,11 @@ mod nav_history;
 mod navigation;
 mod overview_ops;
 mod pending_send;
+pub mod scroll_memory;
 mod selection;
 mod split_ops;
 mod steer;
+mod subagent_ops;
 mod types;
 mod voice_ops;
 mod workbench_extras;
@@ -65,14 +67,14 @@ pub use overview_ops::extract_pending_github_pr_urls;
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
 };
+pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
+pub use subagent_ops::SubagentTranscriptRequest;
 pub use types::*;
 pub use voice_ops::{
     AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
     append_voice_transcript,
 };
-pub use workbench_extras::{
-    DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SubagentTranscriptRequest,
-};
+pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
@@ -91,7 +93,8 @@ pub struct WorkbenchState {
     pub done_tray_height: f32,
     pub chat_pull_requests: HashMap<String, Vec<ChatPullRequest>>,
     pub(super) in_flight_pr_urls: HashSet<String>,
-    pub active_subagent: Option<SubagentTranscriptView>,
+    pub subagent_stack: Vec<SubagentTranscriptView>,
+    pub editor_origin: Option<EditorOriginChat>,
     pub lightbox: Option<ImageLightboxState>,
     pub return_thread: Option<ReferencedThreadReturn>,
     pub overview_terminals_chat_id: Option<String>,
@@ -141,8 +144,6 @@ pub struct WorkbenchState {
     pub right_pane_follow_latest: bool,
     pub right_pane_lens: RightPaneLens,
     pub right_pane_tabs: Vec<RightPaneLens>,
-    pub right_pane_file: Option<ResourceRef>,
-    pub right_pane_file_line: Option<usize>,
     pub editor_pending_line: Option<(ResourceRef, usize)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_preview_url: Option<String>,
@@ -247,7 +248,8 @@ impl WorkbenchState {
             done_tray_height,
             chat_pull_requests: HashMap::new(),
             in_flight_pr_urls: HashSet::new(),
-            active_subagent: None,
+            subagent_stack: Vec::new(),
+            editor_origin: None,
             lightbox: None,
             return_thread: None,
             overview_terminals_chat_id: None,
@@ -308,8 +310,6 @@ impl WorkbenchState {
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::NewTab,
             right_pane_tabs: Vec::new(),
-            right_pane_file: None,
-            right_pane_file_line: None,
             editor_pending_line: None,
             pending_focus_artifact: None,
             pending_preview_url: None,

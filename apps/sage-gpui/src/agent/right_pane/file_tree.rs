@@ -27,7 +27,6 @@ pub(super) struct FlatTreeRow {
 }
 
 pub(super) struct RightPaneFileTree {
-    pub(super) open: bool,
     pub(super) filter_input: Entity<InputState>,
     pub(super) loaded_project_id: Option<String>,
     expanded_dirs: HashSet<(String, String)>,
@@ -48,7 +47,6 @@ impl RightPaneFileTree {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files..."));
         Self {
-            open: true,
             filter_input,
             loaded_project_id: None,
             expanded_dirs: HashSet::new(),
@@ -126,7 +124,6 @@ impl RightPaneFileTree {
         cx: &mut Context<AgentRightPane>,
     ) {
         self.sync_for_active_project(state, cx);
-        self.open = true;
         self.filter_input
             .update(cx, |inp, cx| inp.set_value("", window, cx));
         let mut required: Vec<(String, String)> = vec![(root_id.clone(), String::new())];

@@ -224,7 +224,7 @@ impl WorkbenchState {
             && let Some(cid) = self.active_chat_id.clone()
             && self.is_unstarted_draft_chat(&cid)
         {
-            self.active_subagent = None;
+            self.subagent_stack.clear();
             self.return_thread = None;
             self.apply_new_chat_defaults_to_chat(&cid, cx);
             self.request_composer_focus();
@@ -232,7 +232,7 @@ impl WorkbenchState {
             return;
         }
         if let Some((pid, cid)) = self.find_reusable_empty_private_draft() {
-            self.active_subagent = None;
+            self.subagent_stack.clear();
             self.return_thread = None;
             self.select_chat_in_project(&pid, cid.clone(), cx);
             self.apply_new_chat_defaults_to_chat(&cid, cx);
@@ -243,7 +243,7 @@ impl WorkbenchState {
         let from_draft = self.active_chat_id.is_none();
         match self.runtime.create_private_chat() {
             Ok(chat_id) => {
-                self.active_subagent = None;
+                self.subagent_stack.clear();
                 self.return_thread = None;
                 let created = self.finish_created_chat(from_draft, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);

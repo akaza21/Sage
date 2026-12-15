@@ -15,9 +15,6 @@ mod changes;
 mod diff_actions;
 mod diff_view;
 mod file_list;
-mod file_peek;
-mod file_peek_body;
-mod file_peek_menus;
 mod file_tree;
 mod file_tree_view;
 mod header_model;
@@ -27,11 +24,9 @@ mod new_tab_lists;
 mod popovers;
 mod tab_strip;
 
-use std::sync::Arc;
-
 use gpui::{
-    Context, Entity, ImageFormat, IntoElement, ListAlignment, ListState, ParentElement, Render,
-    RenderImage, Styled, Subscription, Task, Window, div, prelude::*, px,
+    Context, Entity, IntoElement, ListAlignment, ListState, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -40,45 +35,18 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
 use crate::editor::diff_model::PreparedDiff;
-use crate::mermaid::highlight::HighlightedLine;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
-pub use self::file_peek::file_preview_has_changes;
-pub use self::file_peek_menus::is_safe_external_open_path;
 use self::header_model::ChangeScope;
-use self::loaders::{drop_cached_file_image, empty_state, icon_btn, notice_row, split_path};
+use self::loaders::{empty_state, icon_btn, notice_row, split_path};
 use self::popovers::RightPopover;
 
 pub(super) const MAX_DIFF_LINES: usize = 800;
 
 /// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
 pub(super) type CacheKey = (String, String, String, u64, u8);
-
-pub(super) struct LoadedImagePeek {
-    pub(super) image: Arc<RenderImage>,
-    pub(super) format: ImageFormat,
-    pub(super) byte_len: usize,
-    pub(super) dimensions: Option<(u32, u32)>,
-}
-
-pub(super) enum FilePeekContent {
-    Text {
-        raw: Arc<String>,
-        lines: Arc<Vec<HighlightedLine>>,
-        max_chars: usize,
-    },
-    Image {
-        peek: LoadedImagePeek,
-        svg_lines: Option<Arc<Vec<HighlightedLine>>>,
-        svg_max_chars: usize,
-    },
-    Unpreviewable {
-        reason: String,
-        byte_len: u64,
-    },
-}
 
 pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
@@ -97,15 +65,6 @@ pub(super) struct AgentRightPane {
     pub(super) diff_requested_key: Option<CacheKey>,
     pub(super) diff_loading: bool,
     pub(super) diff_task: Option<Task<()>>,
-    pub(super) file_cache: Option<(CacheKey, Result<FilePeekContent, String>)>,
-    pub(super) file_requested_key: Option<CacheKey>,
-    pub(super) file_loading: bool,
-    pub(super) file_task: Option<Task<()>>,
-    pub(super) file_view_source: bool,
-    pub(super) file_word_wrap: bool,
-    pub(super) file_open_menu: bool,
-    pub(super) file_peek_scroll: gpui::UniformListScrollHandle,
-    pub(super) file_scrolled_line: Option<(String, usize)>,
     file_tree: file_tree::RightPaneFileTree,
     pub(super) git_task: Option<Task<()>>,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
@@ -214,9 +173,6 @@ impl AgentRightPane {
             Self::subscribe_annotation_edit_input(&artifact_annotations.edit_input, window, cx),
         ];
 
-        cx.on_release(|this, cx| drop_cached_file_image(this.file_cache.take(), cx))
-            .detach();
-
         let focus_tracker = {
             let s = state.read(cx);
             header_model::RightPaneFocusTracker::new(
@@ -243,15 +199,6 @@ impl AgentRightPane {
             diff_requested_key: None,
             diff_loading: false,
             diff_task: None,
-            file_cache: None,
-            file_requested_key: None,
-            file_loading: false,
-            file_task: None,
-            file_view_source: false,
-            file_word_wrap: false,
-            file_open_menu: false,
-            file_peek_scroll: gpui::UniformListScrollHandle::new(),
-            file_scrolled_line: None,
             file_tree,
             git_task: None,
             pinned_apps_cache: Vec::new(),
@@ -326,11 +273,9 @@ impl Render for AgentRightPane {
         } else {
             Vec::new()
         };
-        if lens == RightPaneLens::File {
+        if lens == RightPaneLens::Files {
             let st = self.state.clone();
             self.file_tree.sync_for_active_project(&st, cx);
-            self.sync_active_file(cx);
-            file_peek::sync_target_line_scroll(self, cx);
         }
         if lens == RightPaneLens::NewTab {
             self.sync_pinned_apps_async(cx);
@@ -341,7 +286,6 @@ impl Render for AgentRightPane {
         }
 
         let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
-        let file_res = self.state.read(cx).right_pane_file.clone();
         let popover = (lens == RightPaneLens::Changes)
             .then_some(self.open_popover)
             .flatten()
@@ -352,9 +296,7 @@ impl Render for AgentRightPane {
             RightPaneLens::Changes => {
                 changes::render_changes_view(self, &changes, expanded, &palette, cx)
             }
-            RightPaneLens::File => {
-                file_peek::render_file_peek(self, file_res.as_ref(), &palette, cx)
-            }
+            RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
             RightPaneLens::NewTab => {
                 new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
             }

@@ -128,7 +128,7 @@ impl QuickOpenState {
                         let res = resource.clone();
                         st.update(cx, |s, cx| {
                             s.overlay = None;
-                            s.open_file_for_current_mode(res, cx);
+                            s.open_file_in_editor(res, cx);
                         });
                     },
                 )

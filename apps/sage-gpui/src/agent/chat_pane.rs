@@ -16,6 +16,7 @@ mod find_cache;
 mod find_registry;
 pub mod format;
 mod header;
+mod header_breadcrumb;
 mod image_cache;
 mod images_strip;
 mod items;
@@ -37,6 +38,7 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_row;
 mod subagent_view;
 mod tool_detail;
 mod tool_extra;
@@ -63,7 +65,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub use self::approval_ui::format_resolved_approval_summary;
-use self::draft::{ChatPaneRenderSnapshot, render_draft_view};
+use self::draft::{ChatPaneRenderSnapshot, SnapshotCaptureArgs, render_draft_view};
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
     MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
@@ -76,12 +78,13 @@ pub use self::find_cache::{
 pub use self::find_registry::RenderedFindRegistry;
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, slot_owns_chat_controls, sync_find_bar_visibility};
+pub use self::header_breadcrumb::{MAX_INLINE_SUBAGENT_CRUMBS, compute_breadcrumb_crumbs};
 pub(crate) use self::image_cache::{decode_data_url_image, decode_workspace_image};
 pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
-use self::pending_turn::render_chat_overview_overlay;
+use self::pending_turn::{handle_pane_focus_click, render_chat_overview_overlay};
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, chat_has_live_work, render_loaded_chat_body, render_return_thread_banner,
@@ -145,6 +148,7 @@ pub(super) struct ChatPane {
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
+    pub(super) crumb_overflow_open: bool,
     selection: selection_overlay::ChatSelectionState,
     _subscriptions: Vec<Subscription>,
 }
@@ -240,6 +244,7 @@ impl ChatPane {
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,
+            crumb_overflow_open: false,
             selection,
             _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
         }
@@ -310,22 +315,35 @@ impl Render for ChatPane {
         } else {
             0.0
         };
-        let snap = {
+        let owns_overview = {
             let s = self.state.read(cx);
-            let owns = slot_owns_chat_controls(s, self.slot, chat_id.as_deref());
-            ChatPaneRenderSnapshot::capture(
-                &self.state,
-                s,
-                self.slot,
-                slot_tag,
-                chat_id.as_deref(),
-                is_split,
-                owns,
-            )
+            slot_owns_chat_controls(s, self.slot, chat_id.as_deref())
         };
+        let pane_ov = pane.clone();
+        let on_toggle_overflow = std::rc::Rc::new(move |open: bool, cx: &mut gpui::App| {
+            pane_ov.update(cx, |this, cx| {
+                if this.crumb_overflow_open != open {
+                    this.crumb_overflow_open = open;
+                    cx.notify();
+                }
+            });
+        });
+        let snap = ChatPaneRenderSnapshot::capture(
+            &self.state,
+            SnapshotCaptureArgs {
+                slot: self.slot,
+                slot_tag,
+                chat_id: chat_id.as_deref(),
+                is_split,
+                owns_overview,
+                overflow_open: self.crumb_overflow_open,
+                on_toggle_overflow,
+            },
+            cx,
+        );
         let palette = snap.palette;
         let body: AnyElement = if let Some(sub) = snap.active_sub {
-            render_subagent_transcript_view(&sub, &snap.parent_title, &self.state, &palette)
+            render_subagent_transcript_view(self, &sub, &pane, &palette, cx)
         } else if has_loaded_turns || has_pending_send {
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),
@@ -335,7 +353,7 @@ impl Render for ChatPane {
                 find_query: active_find_query,
                 shimmer_phase,
             };
-            render_loaded_chat_body(self, &props, &palette, &pane, cx)
+            render_loaded_chat_body(self, &props, &palette, &pane, window, cx)
         } else {
             render_draft_view(&snap.draft, &self.state, &self.composer, &palette, cx)
         };
@@ -343,31 +361,20 @@ impl Render for ChatPane {
             .owns_overview
             .then(|| render_chat_overview_overlay(&self.state, slot_tag, viewport_h, palette, cx));
         let (focus_st, focus_cid, focus_comp) =
-            (self.state.clone(), chat_id, self.composer.clone());
+            (self.state.clone(), chat_id.clone(), self.composer.clone());
         v_flex()
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .debug_selector(move || format!("chat-pane-{slot_tag}"))
             .size_full()
             .on_click(move |_, window, cx| {
-                if let Some(cid) = focus_cid.as_ref() {
-                    focus_st.update(cx, |st, cx| st.focus_visible_chat(cid.clone(), cx));
-                }
-                let (stuck_in_other_composer, on_root_fallback) = {
-                    let s = focus_st.read(cx);
-                    let other = s
-                        .focused_composer_handle
-                        .as_ref()
-                        .is_some_and(|(tag, fh)| *tag != slot_tag && fh.is_focused(window));
-                    let root = s
-                        .root_focus_handle
-                        .as_ref()
-                        .is_some_and(|fh| fh.is_focused(window));
-                    (other, root)
-                };
-                if stuck_in_other_composer || on_root_fallback || window.focused(cx).is_none() {
-                    let ta_fh = focus_comp.read(cx).textarea_focus_handle(cx);
-                    window.focus(&ta_fh, cx);
-                }
+                handle_pane_focus_click(
+                    &focus_st,
+                    focus_cid.as_deref(),
+                    slot_tag,
+                    &focus_comp,
+                    window,
+                    cx,
+                );
             })
             .child(snap.hdr)
             .when_some(snap.return_pill, |this, origin| {

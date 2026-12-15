@@ -9,7 +9,7 @@ use gpui_component::{h_flex, v_flex};
 use super::super::composer::{ComposerView, render_hero_project_popover};
 use super::super::{ChatSlot, resolve_slot_chat_id};
 use super::ChatPane;
-use super::header::{render_header, slot_owns_chat_controls};
+use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
 use super::pane_ops;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
@@ -50,72 +50,99 @@ pub(super) struct ChatPaneRenderSnapshot<'a> {
     pub owns_overview: bool,
     pub active_sub: Option<SubagentTranscriptView>,
     pub return_pill: Option<ReferencedThreadReturn>,
-    pub parent_title: String,
     pub harness_brand: Option<HarnessBrand>,
     pub active_pid: Option<String>,
     pub hdr: AnyElement,
     pub draft: DraftViewProps<'a>,
 }
 
+pub(super) struct SnapshotCaptureArgs<'a> {
+    pub slot: ChatSlot,
+    pub slot_tag: &'a str,
+    pub chat_id: Option<&'a str>,
+    pub is_split: bool,
+    pub owns_overview: bool,
+    pub overflow_open: bool,
+    pub on_toggle_overflow: super::header_breadcrumb::OverflowToggleHandler,
+}
+
 impl<'a> ChatPaneRenderSnapshot<'a> {
     pub(super) fn capture(
         state_entity: &Entity<WorkbenchState>,
-        state: &WorkbenchState,
-        slot: ChatSlot,
-        slot_tag: &'a str,
-        chat_id: Option<&str>,
-        is_split: bool,
-        owns_overview: bool,
+        args: SnapshotCaptureArgs<'a>,
+        cx: &mut App,
     ) -> Self {
-        let palette = state.palette();
-        let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
-        let active_sub = state
-            .active_subagent
-            .as_ref()
-            .and_then(|sub| (chat_id == Some(sub.parent_chat_id.as_str())).then(|| sub.clone()));
-        let return_pill = state
-            .return_thread
-            .clone()
-            .filter(|ret| chat_id == Some(ret.target_chat_id.as_str()));
-        let parent_title = loaded
-            .map(|l| l.page.title.as_str().to_owned())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "Parent chat".to_owned());
-        let chat_key = chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY);
-        let harness_brand = pane_ops::resolve_pane_harness_brand(state, loaded, chat_key);
-        let active_pid = state.active_project.as_ref().map(|p| p.id.clone());
+        let chat_id = args.chat_id;
+        let (
+            palette,
+            sub_stack,
+            return_pill,
+            harness_brand,
+            active_pid,
+            is_projectless,
+            project_label,
+            harness_label,
+            owns_overview,
+        ) = {
+            let state = state_entity.read(cx);
+            let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
+            let sub_stack: Vec<SubagentTranscriptView> = chat_id
+                .map(|cid| state.subagent_stack_for_chat(cid).to_vec())
+                .unwrap_or_default();
+            let return_pill = state
+                .return_thread
+                .clone()
+                .filter(|ret| chat_id == Some(ret.target_chat_id.as_str()));
+            let chat_key = chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY);
+            let is_projectless =
+                state.is_active_project_private() || state.active_project.is_none();
+            let project_label = (!is_projectless)
+                .then(|| state.active_project.as_ref().map(|p| p.name.clone()))
+                .flatten()
+                .unwrap_or_else(|| "Choose project".into());
+            let harness_label = state
+                .harness_for_chat(chat_key)
+                .map_or_else(|| "No harness".into(), |h| h.name.clone());
+            (
+                state.palette(),
+                sub_stack,
+                return_pill,
+                pane_ops::resolve_pane_harness_brand(state, loaded, chat_key),
+                state.active_project.as_ref().map(|p| p.id.clone()),
+                is_projectless,
+                project_label,
+                harness_label,
+                state.overlay == Some(ActiveOverlay::Overview) && args.owns_overview,
+            )
+        };
+        let active_sub = sub_stack.last().cloned();
         let mut hdr_palette = palette;
         hdr_palette.card = gpui::transparent_black();
         let hdr = render_header(
             state_entity,
-            slot,
-            state,
-            chat_id,
-            loaded,
-            is_split,
+            HeaderRenderProps {
+                slot: args.slot,
+                chat_id,
+                subagent_stack: &sub_stack,
+                overflow_open: args.overflow_open,
+                on_toggle_overflow: args.on_toggle_overflow,
+                is_split: args.is_split,
+            },
             &hdr_palette,
+            cx,
         )
         .into_any_element();
-        let is_projectless = state.is_active_project_private() || state.active_project.is_none();
-        let project_label = (!is_projectless)
-            .then(|| state.active_project.as_ref().map(|p| p.name.clone()))
-            .flatten()
-            .unwrap_or_else(|| "Choose project".into());
-        let harness_label = state
-            .harness_for_chat(chat_key)
-            .map_or_else(|| "No harness".into(), |h| h.name.clone());
         let draft = DraftViewProps {
-            slot_tag,
+            slot_tag: args.slot_tag,
             project_label,
             is_projectless,
             harness_label,
         };
         Self {
             palette,
-            owns_overview: state.overlay == Some(ActiveOverlay::Overview) && owns_overview,
+            owns_overview,
             active_sub,
             return_pill,
-            parent_title,
             harness_brand,
             active_pid,
             hdr,

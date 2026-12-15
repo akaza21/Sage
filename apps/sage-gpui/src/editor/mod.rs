@@ -247,7 +247,16 @@ impl Render for EditorView {
         if self.drag_rail_width.is_some() && !cx.has_active_drag() {
             self.finish_rail_drag(cx);
         }
-        let (palette, tabs, active_id, popover_mode, show_status, sidebar_collapsed, terminal_open) = {
+        let (
+            palette,
+            tabs,
+            active_id,
+            editor_origin,
+            popover_mode,
+            show_status,
+            sidebar_collapsed,
+            terminal_open,
+        ) = {
             let st = self.state.read(cx);
             let mode = st
                 .editor_review
@@ -259,6 +268,7 @@ impl Render for EditorView {
                 st.palette(),
                 st.editor_tabs.clone(),
                 st.active_editor_tab_id.clone(),
+                st.editor_origin.clone(),
                 mode,
                 st.show_editor_status_bar,
                 st.sidebar_collapsed,
@@ -274,6 +284,8 @@ impl Render for EditorView {
             &tabs,
             active_id.as_deref(),
             self.hovered_tab.as_deref(),
+            editor_origin.as_ref(),
+            &self.state,
             palette,
             cx,
         );

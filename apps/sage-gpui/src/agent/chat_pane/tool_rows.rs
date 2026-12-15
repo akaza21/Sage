@@ -120,7 +120,7 @@ fn render_file_tool_row(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     if let Some(res) = peek_res.clone() {
-                        peek_st.update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
+                        peek_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
                     }
                 })
         })
@@ -322,7 +322,7 @@ pub(super) fn render_search_row(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     if let Some(res) = peek_res.clone() {
-                        peek_st.update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
+                        peek_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
                     }
                 })
         })
