@@ -69,7 +69,7 @@ use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
 use self::status_bar::render_status_bar;
 pub use self::status_bar::welcome_modified_files;
-use self::tab_strip::{render_close_confirm_banner, render_tab_strip};
+use self::tab_strip::{render_close_confirm_banner, render_tab_context_menu, render_tab_strip};
 
 pub type EditorMode = EditorView;
 
@@ -100,6 +100,8 @@ pub struct EditorView {
     settings_view: Option<Entity<SettingsView>>,
     pub(super) confirm_close_tab: Option<String>,
     pub(super) hovered_tab: Option<String>,
+    pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
+    pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     active_line_col: (usize, usize),
@@ -164,6 +166,8 @@ impl EditorView {
             settings_view: None,
             confirm_close_tab: None,
             hovered_tab: None,
+            tab_context_menu: None,
+            root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
             active_line_col: (1, 1),
@@ -360,6 +364,7 @@ impl Render for EditorView {
             })
             .when_some(status, |this, bar| this.child(bar));
 
+        let tab_ctx_menu = render_tab_context_menu(self, window, cx);
         let viewport_w = f32::from(window.viewport_size().width);
         let can_drag_rail =
             !sidebar_collapsed && viewport_w >= if is_docked { 880.0 } else { 520.0 };
@@ -371,6 +376,7 @@ impl Render for EditorView {
             .bg(palette.window)
             .text_color(palette.text_primary)
             .overflow_hidden()
+            .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
                 this.handle_rail_drag(event, cx);
             }))
@@ -406,5 +412,6 @@ impl Render for EditorView {
                         .child(self.review_popover.clone()),
                 )
             })
+            .when_some(tab_ctx_menu, |this, menu| this.child(menu))
     }
 }

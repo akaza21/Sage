@@ -15,6 +15,7 @@ pub mod agent;
 pub mod back_button;
 pub mod browser;
 pub mod editor;
+pub mod file_actions;
 pub mod file_icons;
 pub mod mermaid;
 pub mod native_dialog;

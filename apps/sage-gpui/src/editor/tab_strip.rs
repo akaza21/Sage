@@ -1,17 +1,22 @@
 //! Single `File | Diff | Settings` tab strip and dirty-tab close guard banner.
 
-use gpui::{AnyElement, App, Context, Entity, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, Window, div, prelude::*, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
 use crate::back_button::BackButton;
+use crate::file_actions::{FileContextMenuTarget, render_file_context_menu};
 use crate::file_icons::render_file_icon;
 use crate::state::{EditorOriginChat, EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::EditorView;
+
+const EDITOR_TAB_CTX_MENU_ID: &str = "editor-file-tab-ctx";
 
 /// Opens a File or Diff tab bound permanently to `project_id` (even if `active_project` changed).
 pub(super) fn open_tab_for_project(
@@ -75,11 +80,20 @@ pub(super) fn render_tab_strip(
         let id_hover = tab.id.clone();
         let id_select = tab.id.clone();
         let id_close = tab.id.clone();
+        let file_ctx = match &tab.kind {
+            EditorTabKind::File {
+                project_id,
+                resource,
+                ..
+            } => Some((project_id.clone(), resource.clone())),
+            _ => None,
+        };
         let show_dot = is_dirty && !is_hovered;
         let show_close = is_hovered || (is_active && !is_dirty);
 
         h_flex()
             .id(("editor-tab-shell", idx))
+            .debug_selector(move || format!("editor-tab-shell-{idx}"))
             .relative()
             .h_full()
             .flex_shrink_0()
@@ -89,6 +103,21 @@ pub(super) fn render_tab_strip(
             .when(!is_active, |this| {
                 this.bg(palette.window)
                     .hover(move |s| s.bg(palette.row_hover))
+            })
+            .when_some(file_ctx, |this, (project_id, resource)| {
+                this.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        view.tab_context_menu = Some(FileContextMenuTarget {
+                            project_id: project_id.clone(),
+                            resource: resource.clone(),
+                            is_dir: false,
+                            position: ev.position,
+                        });
+                        cx.notify();
+                    }),
+                )
             })
             .on_hover(cx.listener(move |this, &entered, _, cx| {
                 if entered {
@@ -211,6 +240,30 @@ pub(super) fn render_tab_strip(
                 .overflow_x_scrollbar(),
         )
         .into_any_element()
+}
+
+pub(super) fn render_tab_context_menu(
+    view: &EditorView,
+    window: &Window,
+    cx: &mut Context<EditorView>,
+) -> Option<AnyElement> {
+    let target = view.tab_context_menu.clone()?;
+    let ent = cx.entity();
+    Some(render_file_context_menu(
+        EDITOR_TAB_CTX_MENU_ID,
+        target,
+        &view.root_bounds,
+        view.state.clone(),
+        window,
+        move |cx| {
+            ent.update(cx, |this, cx| {
+                if this.tab_context_menu.take().is_some() {
+                    cx.notify();
+                }
+            });
+        },
+        cx,
+    ))
 }
 
 pub(super) fn render_close_confirm_banner(

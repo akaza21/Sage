@@ -1,3 +1,5 @@
+use std::path::Path;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserError {
     Unavailable,
@@ -26,6 +28,31 @@ pub fn open_dev_bridge(url: &url::Url) -> Result<(), BrowserError> {
     open(url.as_str())
 }
 
+fn validate_local_path(path: &Path) -> Result<&str, BrowserError> {
+    let raw = path.to_str().ok_or(BrowserError::Failed)?;
+    if !path.is_absolute()
+        || raw.is_empty()
+        || raw.starts_with(r"\\")
+        || raw.contains('"')
+        || raw.chars().any(char::is_control)
+    {
+        return Err(BrowserError::Failed);
+    }
+    Ok(raw)
+}
+
+/// Opens a caller-validated local file in the OS default handler (reviewed spawn boundary).
+pub fn open_local_file(path: &Path) -> Result<(), BrowserError> {
+    let raw = validate_local_path(path)?;
+    open(raw)
+}
+
+/// Reveals a caller-validated local file or folder in the OS file manager (reviewed spawn boundary).
+pub fn reveal_local_path(path: &Path) -> Result<(), BrowserError> {
+    let raw = validate_local_path(path)?;
+    reveal(path, raw)
+}
+
 #[cfg(windows)]
 fn open(url: &str) -> Result<(), BrowserError> {
     use windows::{Win32::UI::Shell::ShellExecuteW, core::PCWSTR};
@@ -50,22 +77,64 @@ fn open(url: &str) -> Result<(), BrowserError> {
     }
 }
 
+#[cfg(windows)]
+fn reveal(_path: &Path, raw: &str) -> Result<(), BrowserError> {
+    use windows::{Win32::UI::Shell::ShellExecuteW, core::PCWSTR};
+
+    let operation = "open\0".encode_utf16().collect::<Vec<_>>();
+    let program = "explorer.exe\0".encode_utf16().collect::<Vec<_>>();
+    let params = format!("/select,\"{raw}\"\0")
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    // SAFETY: all pointers reference NUL-terminated UTF-16 buffers valid for the synchronous ShellExecuteW call.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(operation.as_ptr()),
+            PCWSTR(program.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR::null(),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        Err(BrowserError::Failed)
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn open(url: &str) -> Result<(), BrowserError> {
-    spawn_opener("open", url)
+    spawn_opener("open", &[url])
+}
+
+#[cfg(target_os = "macos")]
+fn reveal(_path: &Path, raw: &str) -> Result<(), BrowserError> {
+    spawn_opener("open", &["-R", raw])
 }
 
 #[cfg(target_os = "linux")]
 fn open(url: &str) -> Result<(), BrowserError> {
-    spawn_opener("xdg-open", url)
+    spawn_opener("xdg-open", &[url])
+}
+
+#[cfg(target_os = "linux")]
+fn reveal(path: &Path, raw: &str) -> Result<(), BrowserError> {
+    let target = if path.is_dir() {
+        raw
+    } else {
+        path.parent().and_then(|p| p.to_str()).unwrap_or(raw)
+    };
+    spawn_opener("xdg-open", &[target])
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn spawn_opener(program: &str, url: &str) -> Result<(), BrowserError> {
+fn spawn_opener(program: &str, args: &[&str]) -> Result<(), BrowserError> {
     use std::process::{Command, Stdio};
 
     let mut child = Command::new(program)
-        .arg(url)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -81,5 +150,10 @@ fn spawn_opener(program: &str, url: &str) -> Result<(), BrowserError> {
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn open(_: &str) -> Result<(), BrowserError> {
+    Err(BrowserError::Unavailable)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn reveal(_: &Path, _: &str) -> Result<(), BrowserError> {
     Err(BrowserError::Unavailable)
 }
