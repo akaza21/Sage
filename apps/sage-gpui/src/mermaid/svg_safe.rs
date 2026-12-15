@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{DevicePixels, RenderImage, SvgRenderer, SvgSize, size};
 
-use super::normalize::{compute_inline_raster_size, compute_lightbox_raster_size};
+use super::normalize::{
+    LightboxRasterSpec, compute_inline_raster_size, compute_lightbox_raster_size_for_view,
+};
 use super::sanitize::{contains_unsafe_uri_or_path, has_inline_event_handler};
 
 const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
@@ -340,10 +342,10 @@ pub(super) fn rasterize_svg_for_lightbox(
     svg: &[u8],
     width: f32,
     height: f32,
-    scale_factor: f32,
+    spec: LightboxRasterSpec,
     svg_renderer: &SvgRenderer,
 ) -> Result<(Arc<RenderImage>, usize), String> {
-    let (px_w, px_h) = compute_lightbox_raster_size(width, height, scale_factor);
+    let (px_w, px_h) = compute_lightbox_raster_size_for_view(width, height, spec);
     rasterize_svg_at_size(svg, px_w, px_h, svg_renderer)
 }
 

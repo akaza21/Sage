@@ -75,29 +75,76 @@ impl RenderOnce for LightboxView {
             st_vp.update(cx, |s, _| s.viewport.reset_fit());
         }
 
+        let scale = window.scale_factor();
         let mut effective = current.clone();
+        let mut diagram_intrinsic: Option<(f32, f32)> = None;
         if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
-            let want = (cur, src.clone(), p.is_dark);
-            let cached = self
-                .lb
-                .hi_res_diagram
-                .as_ref()
-                .and_then(|(idx, s, d, img)| {
-                    (*idx == cur && s == src && *d == p.is_dark).then(|| img.clone())
+            let (vp, stage_bounds) = {
+                let s = st_vp.read(cx);
+                (s.viewport, s.bounds.get())
+            };
+            let (stage_w, stage_h) = stage_bounds
+                .map(|b| {
+                    (
+                        f32::from(b.size.width).max(320.0),
+                        f32::from(b.size.height).max(200.0),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    let v = window.viewport_size();
+                    (
+                        (f32::from(v.width) * 0.90).clamp(320.0, 1056.0),
+                        (f32::from(v.height) * 0.76).clamp(200.0, 760.0),
+                    )
                 });
-            if let Some(img) = cached {
-                effective.render_image = Some(img);
-            } else if track.read(cx).hi_res_requested.as_ref() != Some(&want) {
-                track.update(cx, |t, _| t.hi_res_requested = Some(want));
+            let theme_fp = if *is_raw_svg {
+                0
+            } else {
+                crate::theme::active_diagram_theme_fingerprint(p.is_dark)
+            };
+            let w_b = ((stage_w / 64.0).ceil() as u16 * 64).max(320);
+            let h_b = ((stage_h / 64.0).ceil() as u16 * 64).max(256);
+            let zoom_q = if vp.fit_mode {
+                0
+            } else {
+                (vp.zoom * 20.0).round() as u16
+            };
+            let want = (
+                cur,
+                src.clone(),
+                p.is_dark,
+                theme_fp,
+                w_b,
+                h_b,
+                vp.fit_mode,
+                zoom_q,
+            );
+            // Reuse any cached hi-res raster for the same diagram/theme while an updated zoom/size
+            // raster is rendering so the lightbox never flashes back to a blurry inline thumbnail.
+            let cached_same_diagram = self.lb.hi_res_diagram.as_ref().filter(|(k, _, _, _)| {
+                k.0 == cur && k.1 == *src && k.2 == p.is_dark && k.3 == theme_fp
+            });
+            if let Some((_, img, iw, ih)) = cached_same_diagram {
+                effective.render_image = Some(img.clone());
+                diagram_intrinsic = Some((*iw, *ih));
+            }
+            let exact_match = cached_same_diagram.is_some_and(|(k, _, _, _)| k == &want);
+            if !exact_match && track.read(cx).hi_res_requested.as_ref() != Some(&want) {
+                let debounce_ms = if cached_same_diagram.is_some() {
+                    120
+                } else {
+                    0
+                };
+                let spec = crate::mermaid::LightboxRasterSpec {
+                    stage_w,
+                    stage_h,
+                    fit_mode: vp.fit_mode,
+                    zoom: vp.zoom,
+                    scale_factor: scale,
+                };
+                track.update(cx, |t, _| t.hi_res_requested = Some(want.clone()));
                 self.state.update(cx, |s, cx| {
-                    s.request_lightbox_hi_res(
-                        cur,
-                        src.clone(),
-                        *is_raw_svg,
-                        p.is_dark,
-                        window.scale_factor(),
-                        cx,
-                    );
+                    s.request_lightbox_hi_res(want, *is_raw_svg, spec, debounce_ms, cx);
                 });
             }
         }
@@ -108,7 +155,7 @@ impl RenderOnce for LightboxView {
             (t.menu_open, t.modal_bounds.clone())
         };
         let header = render_header(&effective, (cur, len), &track, &st_vp, &self.state, p, cx);
-        let stage = render_lb_stage(&effective, decoded, &st_vp, p, cx);
+        let stage = render_lb_stage(&effective, decoded, diagram_intrinsic, &st_vp, scale, p, cx);
         let thumbs = (len > 1)
             .then(|| render_lightbox_thumbs(&self.lb.images, cur, decoded, &self.state, p));
         let more_popover = menu_open.then(|| {
@@ -256,18 +303,26 @@ fn render_header(
 fn render_lb_stage(
     current: &LightboxImageItem,
     decoded: Option<&Arc<Image>>,
+    diagram_intrinsic: Option<(f32, f32)>,
     stage_state: &Entity<ZoomStageState>,
+    scale_factor: f32,
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
     let vp = stage_state.read(cx).viewport;
-    let (base_w, base_h) = current.render_image.as_ref().map_or((820.0, 480.0), |ri| {
-        let sz = ri.size(0);
-        (
-            (sz.width.0.max(1) as f32 * 0.5).clamp(240.0, 960.0),
-            (sz.height.0.max(1) as f32 * 0.5).clamp(160.0, 600.0),
-        )
-    });
+    let inv_scale = 1.0 / scale_factor.clamp(1.0, 3.0);
+    let (base_w, base_h) = diagram_intrinsic
+        .map(|(w, h)| (w.clamp(240.0, 1400.0), h.clamp(160.0, 900.0)))
+        .or_else(|| {
+            current.render_image.as_ref().map(|ri| {
+                let sz = ri.size(0);
+                (
+                    (sz.width.0.max(1) as f32 * inv_scale).clamp(240.0, 1400.0),
+                    (sz.height.0.max(1) as f32 * inv_scale).clamp(160.0, 900.0),
+                )
+            })
+        })
+        .unwrap_or((820.0, 480.0));
     let img_src = current
         .render_image
         .as_ref()

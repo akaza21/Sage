@@ -701,7 +701,8 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     };
     state.update(cx, |s, cx| {
         s.open_lightbox(vec![lb_item.clone()], 0, cx);
-        s.set_lightbox_hi_res(0, sources[0].clone(), true, hi_res, cx);
+        let key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0);
+        s.set_lightbox_hi_res(key, 0, hi_res, (rendered[0].width, rendered[0].height), cx);
     });
     let state_for_win = state.clone();
     let (_wb, vcx) = cx.add_window_view(move |window, cx| {

@@ -18,7 +18,7 @@ use crate::theme::SagePalette;
 
 pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
-    pub hi_res_requested: Option<(usize, String, bool)>,
+    pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
     pub menu_open: bool,
     pub modal_bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,

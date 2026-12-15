@@ -108,11 +108,47 @@ fn merge_svg_class(elem: &str, extra_class: &str) -> String {
     }
 }
 
+fn strip_svg_attr(tag: &str, attr: &str) -> String {
+    let pat = format!(" {attr}=\"");
+    let Some(start) = tag.find(&pat) else {
+        return tag.to_owned();
+    };
+    let val_start = start + pat.len();
+    let Some(end_rel) = tag[val_start..].find('"') else {
+        return tag.to_owned();
+    };
+    let mut out = String::with_capacity(tag.len());
+    out.push_str(&tag[..start]);
+    out.push_str(&tag[val_start + end_rel + 1..]);
+    out
+}
+
+fn upgrade_label_rect(elem: &str) -> String {
+    let is_sequence = elem.contains("sequenceEdgeLabel") || elem.contains("sequenceEndpointLabel");
+    if is_sequence {
+        let no_stroke = strip_svg_attr(
+            &strip_svg_attr(&strip_svg_attr(elem, "stroke"), "stroke-opacity"),
+            "stroke-width",
+        );
+        let no_fill_op = strip_svg_attr(&no_stroke, "fill-opacity");
+        merge_svg_class(&no_fill_op, "sequenceLabelBg").replacen(
+            "/>",
+            " fill-opacity=\"0.96\" stroke=\"none\"/>",
+            1,
+        )
+    } else {
+        merge_svg_class(elem, "edgeLabelBg")
+            .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
+            .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
+            .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"")
+    }
+}
+
 /// Moves root-level edge-label background pills (`<rect ... data-label-kind=...>`) and
 /// `<g class="edgeLabel">` groups to the end of the root `<svg>` so edge labels always paint on
-/// top of both edges and nodes with a visible theme-background pill (never occluded behind
-/// neighboring node boxes). Labels inside a `<g transform=...>` stay in their transformed group,
-/// and existing `class` attributes (e.g. sequence diagram pills) are merged instead of duplicated.
+/// top of both edges and nodes. Sequence message labels get a borderless background knock-out
+/// (`sequenceLabelBg`, `stroke="none"`) instead of a flowchart pill border (`X4`). Labels inside
+/// a `<g transform=...>` are upgraded in place and preserved even when no root label is hoisted.
 pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
     let Some(close_svg) = svg.rfind("</svg>") else {
         return svg.to_owned();
@@ -121,6 +157,7 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
     let tail = &svg[close_svg..];
     let mut kept = String::with_capacity(svg.len());
     let mut hoisted = String::new();
+    let mut modified = false;
     let mut group_has_transform: Vec<bool> = Vec::new();
     let mut transform_depth = 0usize;
     let mut i = 0usize;
@@ -166,10 +203,8 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
         {
             let elem = &head[i..i + end_rel + 2];
             if elem.contains("data-label-kind=") {
-                let upgraded = merge_svg_class(elem, "edgeLabelBg")
-                    .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
-                    .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
-                    .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"");
+                let upgraded = upgrade_label_rect(elem);
+                modified = true;
                 if transform_depth == 0 {
                     hoisted.push_str(&upgraded);
                 } else {
@@ -183,7 +218,7 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
         kept.push(ch);
         i += ch.len_utf8();
     }
-    if hoisted.is_empty() {
+    if !modified && hoisted.is_empty() {
         return svg.to_owned();
     }
     kept.push_str(&hoisted);
@@ -278,16 +313,17 @@ fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
-        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:{};stroke-width:1px;}}</style>",
+        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:{};stroke-width:1px;}}.sequenceLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
         t.node_fill,
         t.node_border,
         t.text,
         t.cluster,
         t.node_border,
         t.edge,
-        t.edge,
+        t.text,
         t.edge_label_bg,
         t.node_border,
+        t.edge_label_bg,
     );
     let Some(gt) = svg.find('>') else {
         return svg.to_owned();

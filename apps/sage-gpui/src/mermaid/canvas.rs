@@ -13,7 +13,7 @@ use super::canvas_header::{
 };
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{CachedDiagram, DiagramEntryState, DiagramRasterSpec, cached_diagram};
-use super::normalize::compute_diagram_display_layout;
+use super::normalize::{compute_diagram_display_layout, compute_inline_display_size};
 use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::state::WorkbenchState;
@@ -76,7 +76,13 @@ impl RenderOnce for DiagramCanvasView {
         let rendered = if mode == DiagramMode::Diagram && in_viewport {
             let res = cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx);
             if let DiagramEntryState::Ready(Ok(ref entry)) = res {
-                let target_h = inline_display_size(entry, card_w, spec.max_display_h).1 + 16.0;
+                let target_h = compute_inline_display_size(
+                    entry.width,
+                    entry.height,
+                    card_w,
+                    spec.max_display_h,
+                )
+                .1 + 42.0;
                 if (target_h - last_height_px).abs() > 4.0 {
                     canvas_state.update(cx, |s, _| s.last_height_px = target_h);
                 }
@@ -148,7 +154,7 @@ impl RenderOnce for DiagramCanvasView {
             .group(group)
             .relative()
             .w_full()
-            .when(self.opts.frameless, |d| d.py(px(8.0)).items_center())
+            .when(self.opts.frameless, |d| d.pb(px(8.0)).items_center())
             .when(!self.opts.frameless, |d| {
                 d.rounded(px(10.0))
                     .bg(p.subcard)
@@ -157,10 +163,10 @@ impl RenderOnce for DiagramCanvasView {
                     .overflow_hidden()
             })
             .child(tracker)
-            .child(body)
             .when(in_viewport || mode == DiagramMode::Source, |d| {
                 d.child(hover_controls)
             })
+            .child(body)
             .when_some(popover, |d, pop| d.child(pop))
     }
 }
@@ -198,12 +204,6 @@ fn visibility_bounds_tracker(
     .into_any_element()
 }
 
-fn inline_display_size(entry: &CachedDiagram, max_w: f32, max_h: f32) -> (f32, f32) {
-    let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
-    let fit = (max_w.max(160.0) / w).min(max_h.max(120.0) / h).min(1.0);
-    ((w * fit).max(1.0), (h * fit).max(1.0))
-}
-
 struct DiagramBodyCtx<'a> {
     opts: &'a DiagramCanvasOptions,
     rendered: DiagramEntryState,
@@ -237,21 +237,53 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
             .child("Rendering diagram...")
             .into_any_element(),
         DiagramEntryState::Ready(Ok(entry)) if opts.frameless => {
-            let (disp_w, disp_h) =
-                inline_display_size(&entry, spec.max_display_w, spec.max_display_h);
-            div()
-                .w_full()
-                .flex()
-                .justify_center()
-                .items_center()
-                .child(
-                    img(ImageSource::Render(entry.render_image))
-                        .w(px(disp_w))
-                        .h(px(disp_h))
-                        .max_w_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-                .into_any_element()
+            let (disp_w, disp_h, overflows_x) = compute_inline_display_size(
+                entry.width,
+                entry.height,
+                spec.max_display_w,
+                spec.max_display_h,
+            );
+            if overflows_x {
+                v_flex()
+                    .w_full()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id}-hscroll")))
+                            .w_full()
+                            .overflow_x_scroll()
+                            .pb(px(4.0))
+                            .child(
+                                img(ImageSource::Render(entry.render_image))
+                                    .w(px(disp_w))
+                                    .h(px(disp_h))
+                                    .flex_shrink_0()
+                                    .object_fit(ObjectFit::Contain),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(11.0))
+                            .text_color(p.text_muted)
+                            .child("Scroll sideways or expand →"),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(
+                        img(ImageSource::Render(entry.render_image))
+                            .w(px(disp_w))
+                            .h(px(disp_h))
+                            .max_w_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .into_any_element()
+            }
         }
         DiagramEntryState::Ready(Ok(entry)) => {
             render_stage(id, opts.canvas_height_px, entry, stage_state, p, cx)

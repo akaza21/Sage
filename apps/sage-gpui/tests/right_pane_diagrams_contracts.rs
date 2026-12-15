@@ -326,6 +326,29 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             assert!(raster.byte_size > 0, "{kind} (dark={dark}) empty raster");
             let exported = prepare_export_svg(src, false, dark)
                 .unwrap_or_else(|e| panic!("{kind} (dark={dark}) export failed: {e}"));
+            if kind == "sequence" {
+                let xml = std::str::from_utf8(&exported).expect("sequence utf-8");
+                assert!(
+                    xml.contains("sequenceLabelBg")
+                        && !xml.contains("edgeLabelBg sequenceEdgeLabel")
+                        && !xml.contains("edgeLabelBg sequenceEndpointLabel"),
+                    "X4: sequence message labels must use borderless sequenceLabelBg, not bordered edgeLabelBg"
+                );
+                for rect in xml.split("<rect ").skip(1) {
+                    let tag = rect.split("/>").next().unwrap_or("");
+                    if tag.contains("sequenceEdgeLabel") || tag.contains("sequenceEndpointLabel") {
+                        assert!(
+                            tag.contains("stroke=\"none\"") && !tag.contains("stroke-width="),
+                            "X4: sequence message rect must have no visible stroke, got: {tag}"
+                        );
+                    }
+                }
+                let expected_fg = diagram_theme_hex(dark).text;
+                assert!(
+                    xml.contains(&format!(".edgeLabel text{{fill:{expected_fg};}}")),
+                    "X4: sequence/edge label text must use foreground token {expected_fg}"
+                );
+            }
             if kind == "c4" {
                 let xml = std::str::from_utf8(&exported).expect("c4 utf-8");
                 assert!(
@@ -340,6 +363,47 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
                 });
         }
     }
+
+    // X4: transform-nested edge label pills must stay upgraded even when no root label is hoisted.
+    let tf_svg = "<svg><g transform=\"translate(10,10)\"><rect data-label-kind=\"center\" fill-opacity=\"0.00\" stroke-opacity=\"0.00\" rx=\"2\" ry=\"2\"/></g></svg>";
+    let tf_out = sage_gpui::mermaid::normalize::hoist_edge_labels_above_nodes(tf_svg);
+    assert!(
+        tf_out.contains("edgeLabelBg") && tf_out.contains("fill-opacity=\"0.96\""),
+        "X4: transform-group pill upgrade must not be discarded when hoisted is empty: {tf_out}"
+    );
+
+    // Live P2: 8-participant sequence diagram stays legible inline (>= MIN_READABLE_DIAGRAM_SCALE
+    // with horizontal scroll) and re-rasterizes at lightbox width * scale when expanded.
+    let wide_seq = "sequenceDiagram\n  participant A\n  participant B\n  participant C\n  participant D\n  participant E\n  participant F\n  participant G\n  participant H\n  A->>B: Submit prompt\n  B->>C: Route turn\n  C->>D: Spawn harness\n  D->>E: Stream delta\n  E->>F: Persist store\n  F->>G: Notify UI\n  G->>H: Render frame\n";
+    let lb_spec = sage_gpui::mermaid::LightboxRasterSpec {
+        stage_w: 1056.0,
+        stage_h: 680.0,
+        fit_mode: true,
+        zoom: 1.0,
+        scale_factor: 1.5,
+    };
+    let wide_lb = sage_gpui::mermaid::rasterize_diagram_for_lightbox_view(
+        wide_seq, false, true, lb_spec, &renderer,
+    )
+    .expect("wide sequence lightbox raster");
+    let min_expected_px_w = (lb_spec.stage_w * lb_spec.scale_factor).round() as i32;
+    assert!(
+        wide_lb.render_image.size(0).width.0 >= min_expected_px_w,
+        "Live P2: lightbox raster width ({}) must be >= lightbox_width * scale ({min_expected_px_w})",
+        wide_lb.render_image.size(0).width.0
+    );
+    let (inline_w, _, overflows_x) = sage_gpui::mermaid::compute_inline_display_size(
+        wide_lb.width,
+        wide_lb.height,
+        680.0,
+        380.0,
+    );
+    assert!(
+        overflows_x
+            && inline_w >= wide_lb.width * sage_gpui::mermaid::MIN_READABLE_DIAGRAM_SCALE - 1.0,
+        "Live P2: 8-participant sequence must stay >= MIN_READABLE_DIAGRAM_SCALE inline (w={inline_w}, intrinsic={})",
+        wide_lb.width
+    );
 
     // L2: On-demand PNG export from source (used by Code view when no cached raster exists).
     let lb_img = rasterize_diagram_for_lightbox(samples[1].1, false, true, 1.0, &renderer)

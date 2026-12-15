@@ -198,10 +198,13 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
             )
     });
 
+    // Reserved top gutter above the diagram so hover buttons never cover top-right nodes/actors.
     h_flex()
-        .absolute()
-        .top(px(6.0))
-        .right(px(6.0))
+        .w_full()
+        .h(px(26.0))
+        .px(px(4.0))
+        .flex_shrink_0()
+        .justify_end()
         .gap(px(4.0))
         .items_center()
         .when(!ctx.menu_open, |d| {

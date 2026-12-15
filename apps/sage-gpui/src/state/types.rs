@@ -279,12 +279,21 @@ pub struct LightboxImageItem {
     pub diagram_source: Option<(String, bool)>,
 }
 
+/// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q)`.
+pub type LightboxHiResKey = (usize, String, bool, u32, u16, u16, bool, u16);
+
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
 #[derive(Debug, Clone)]
 pub struct ImageLightboxState {
     pub images: Vec<LightboxImageItem>,
     pub active_index: usize,
-    pub hi_res_diagram: Option<(usize, String, bool, std::sync::Arc<gpui::RenderImage>)>,
+    pub hi_res_diagram: Option<(
+        LightboxHiResKey,
+        std::sync::Arc<gpui::RenderImage>,
+        f32,
+        f32,
+    )>,
+    pub hi_res_gen: u64,
 }
 
 /// Single workbench navigation history entry supporting cross-project chats,

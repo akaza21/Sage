@@ -33,7 +33,7 @@ pub(crate) use canvas_menu::{
 pub use card::{
     CachedDiagram, DiagramCache, DiagramCacheKey, DiagramEntryState, DiagramRasterSpec,
     MAX_CACHE_BYTES, diagram_cache_bytes, make_diagram_cache_key, rasterize_diagram_for_inline,
-    rasterize_diagram_for_lightbox,
+    rasterize_diagram_for_lightbox, rasterize_diagram_for_lightbox_view,
 };
 pub use export::{
     encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
@@ -44,9 +44,10 @@ pub use markdown::{
     split_mermaid_blocks,
 };
 pub use normalize::{
-    DiagramDisplayLayout, DiagramThemeHex, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
-    MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout, compute_inline_raster_size,
-    compute_lightbox_raster_size, diagram_theme_hex, inject_mermaid_theme_css,
+    DiagramDisplayLayout, DiagramThemeHex, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS,
+    MAX_LIGHTBOX_RASTER_PIXELS, MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout,
+    compute_inline_display_size, compute_inline_raster_size, compute_lightbox_raster_size,
+    compute_lightbox_raster_size_for_view, diagram_theme_hex, inject_mermaid_theme_css,
     normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
