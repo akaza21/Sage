@@ -214,9 +214,8 @@ mod windows_com {
             let trimmed = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
             let hfolder = HSTRING::from(trimmed);
             // SAFETY: `hfolder` is a valid null-terminated UTF-16 string for this COM call.
-            if let Ok(item) =
-                unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&hfolder, None) }
-            {
+            let item = unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&hfolder, None) };
+            if let Ok(item) = item {
                 // SAFETY: `item` is a valid `IShellItem` COM interface returned by Shell32.
                 let _ = unsafe { dialog.SetFolder(&item) };
             }

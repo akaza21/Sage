@@ -109,8 +109,18 @@ pub(super) fn handle_markdown_reveal(
             step,
         } => {
             let dy = f32::from(line_bounds.top()) - vp_top;
-            let (next_probe, fallback_fraction) =
-                compute_probe_step(scope, &item_id, seg_idx, &range, step, vp_top, dy, cx);
+            let (next_probe, fallback_fraction) = compute_probe_step(
+                ProbeStepInput {
+                    scope,
+                    item_id: &item_id,
+                    seg_idx,
+                    range: &range,
+                    step,
+                    vp_top,
+                    dy,
+                },
+                cx,
+            );
             cx.defer(move |cx| {
                 if let Some((tv, next_range)) = next_probe {
                     let arm = RevealIntercept::ProbeLine {
@@ -165,27 +175,33 @@ pub(super) fn handle_markdown_reveal(
     }
 }
 
-fn compute_probe_step(
+type NextLineProbe = (Entity<TextViewState>, Range<usize>);
+
+struct ProbeStepInput<'a> {
     scope: SelectionScope,
-    item_id: &str,
+    item_id: &'a str,
     seg_idx: usize,
-    range: &Range<usize>,
+    range: &'a Range<usize>,
     step: u8,
     vp_top: f32,
     dy: f32,
-    cx: &App,
-) -> (Option<(Entity<TextViewState>, Range<usize>)>, f32) {
-    let Some((_, tv)) = RenderedFindRegistry::views_for_item(scope, item_id, cx)
+}
+
+fn compute_probe_step(input: ProbeStepInput<'_>, cx: &App) -> (Option<NextLineProbe>, f32) {
+    let Some((_, tv)) = RenderedFindRegistry::views_for_item(input.scope, input.item_id, cx)
         .into_iter()
-        .find(|(idx, _)| *idx == seg_idx)
+        .find(|(idx, _)| *idx == input.seg_idx)
     else {
         return (None, 0.0);
     };
     let tv_read = tv.read(cx);
     let b = tv_read.bounds();
     let tv_h = f32::from(b.size.height);
-    let frac = anchor_fraction(vp_top, f32::from(b.top()), tv_h);
-    if dy.abs() <= LINE_PROBE_TOLERANCE_PX || step >= MAX_LINE_PROBE_STEPS || tv_h <= 1.0 {
+    let frac = anchor_fraction(input.vp_top, f32::from(b.top()), tv_h);
+    if input.dy.abs() <= LINE_PROBE_TOLERANCE_PX
+        || input.step >= MAX_LINE_PROBE_STEPS
+        || tv_h <= 1.0
+    {
         return (None, frac);
     }
     let rendered = tv_read.rendered_text();
@@ -193,11 +209,11 @@ fn compute_probe_step(
     if text.is_empty() {
         return (None, frac);
     }
-    let delta_bytes = (-dy / tv_h * text.len() as f32).round() as isize;
-    let target = (range.start as isize + delta_bytes)
+    let delta_bytes = (-input.dy / tv_h * text.len() as f32).round() as isize;
+    let target = (input.range.start as isize + delta_bytes)
         .clamp(0, text.len().saturating_sub(1) as isize) as usize;
     let next = pick_probe_range(text, target)
-        .filter(|r| r != range)
+        .filter(|r| r != input.range)
         .map(|r| (tv.clone(), r));
     (next, frac)
 }

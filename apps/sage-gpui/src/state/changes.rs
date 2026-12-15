@@ -173,8 +173,8 @@ pub fn chat_edited_files(
                             resource.root_id.as_str(),
                             resource.relative_path.as_str(),
                             status,
-                            counts.0.map(u64::from),
-                            counts.1.map(u64::from),
+                            counts.0,
+                            counts.1,
                             repo_changes,
                         );
                     }

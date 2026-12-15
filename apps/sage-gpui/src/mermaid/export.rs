@@ -152,7 +152,6 @@ pub fn export_diagram_png_from_source(
     source: String,
     is_raw_svg: bool,
     dark: bool,
-    scale_factor: f32,
     suggested_stem: &str,
     state: Entity<WorkbenchState>,
     window: &Window,
@@ -161,6 +160,7 @@ pub fn export_diagram_png_from_source(
     let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
     let dir = default_export_dir(&state, cx);
     let owner_hwnd = extract_win32_hwnd(window);
+    let scale_factor = window.scale_factor();
     let svg_renderer = cx.svg_renderer();
     cx.spawn(async move |cx| {
         let Some(dest) =

@@ -6,9 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Entity, Image, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, Image, IntoElement, ParentElement as _, RenderImage, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::IconName;
 
@@ -54,6 +53,7 @@ pub(crate) enum DiagramDownloadKind {
 }
 
 type AppAction = Rc<dyn Fn(&mut App)>;
+type WindowAction = Rc<dyn Fn(&Window, &mut App)>;
 
 /// Shared menu specification for both inline `DiagramCanvas` and fullscreen `Lightbox` `…` menus.
 pub(crate) struct DiagramActionsMenuSpec {
@@ -79,7 +79,6 @@ struct DiagramDownloadRowArgs<'a> {
     raw: bool,
     stem: String,
     cached_png: Option<Arc<RenderImage>>,
-    scale: f32,
     wb: Entity<WorkbenchState>,
     palette: SagePalette,
     on_close: AppAction,
@@ -94,13 +93,12 @@ fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Statef
         raw,
         stem,
         cached_png,
-        scale,
         wb,
         palette: p,
         on_close,
     } = args;
     let dark = p.is_dark;
-    let trigger_png: Rc<dyn Fn(&Window, &mut App)> = {
+    let trigger_png: WindowAction = {
         let (src, stem, wb, close) = (source.clone(), stem.clone(), wb.clone(), on_close.clone());
         Rc::new(move |window: &Window, cx: &mut App| {
             close(cx);
@@ -111,7 +109,6 @@ fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Statef
                     src.clone(),
                     raw,
                     dark,
-                    scale,
                     &stem,
                     wb.clone(),
                     window,
@@ -214,7 +211,6 @@ pub(crate) fn render_diagram_actions_menu(
             raw: is_raw_svg,
             stem,
             cached_png,
-            scale: window.scale_factor(),
             wb: spec.wb.clone(),
             palette: p,
             on_close: spec.on_close.clone(),
