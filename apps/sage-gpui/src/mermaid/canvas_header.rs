@@ -20,6 +20,7 @@ use crate::theme::SagePalette;
 
 const INLINE_CANVAS_H: f32 = 380.0;
 const ARTIFACT_CANVAS_H: f32 = 480.0;
+pub(super) const HOVER_GUTTER_H: f32 = 26.0;
 
 /// Active presentation mode for `DiagramCanvas`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,6 +97,8 @@ pub struct DiagramCanvasState {
     pub bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,
     pub was_visible: Rc<Cell<bool>>,
+    pub settled_width_px: Rc<Cell<Option<f32>>>,
+    pub width_debounce_gen: Rc<Cell<u64>>,
     pub last_height_px: f32,
     pub(super) cached_source: Option<(u64, bool, Arc<Vec<HighlightedLine>>, usize)>,
 }
@@ -108,6 +111,8 @@ impl Default for DiagramCanvasState {
             bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
             was_visible: Rc::new(Cell::new(false)),
+            settled_width_px: Rc::new(Cell::new(None)),
+            width_debounce_gen: Rc::new(Cell::new(0)),
             last_height_px: 220.0,
             cached_source: None,
         }
@@ -201,7 +206,7 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
     // Reserved top gutter above the diagram so hover buttons never cover top-right nodes/actors.
     h_flex()
         .w_full()
-        .h(px(26.0))
+        .h(px(HOVER_GUTTER_H))
         .px(px(4.0))
         .flex_shrink_0()
         .justify_end()

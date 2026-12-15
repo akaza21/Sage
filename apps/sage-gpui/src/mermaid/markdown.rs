@@ -16,7 +16,11 @@ use crate::theme::SagePalette;
 
 /// Fast zero-allocation pre-check before running `split_mermaid_blocks` (`X5`).
 pub fn may_contain_diagram(markdown: &str) -> bool {
-    markdown.contains("```") || markdown.contains("<svg") || markdown.contains("<SVG")
+    markdown.contains("```")
+        || markdown
+            .as_bytes()
+            .windows(4)
+            .any(|w| w.eq_ignore_ascii_case(b"<svg"))
 }
 
 /// Returns `true` when `segments` contain at least one Mermaid or SVG diagram block.

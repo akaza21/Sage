@@ -2,7 +2,6 @@
 
 use gpui::{AnyElement, ClipboardItem, Context, Div, SharedString, div, list, prelude::*, px};
 use gpui_component::h_flex;
-use gpui_component::scroll::ScrollableElement as _;
 use sage_git::diff::GitDiffScope;
 
 use crate::theme::SagePalette;
@@ -58,21 +57,18 @@ pub(super) fn render_diff_content(
         cx.processor(move |view, ix, _, cx| render_virtual_diff_row(view, ix, palette, &mono, cx)),
     )
     .size_full();
-    div()
-        .id(SharedString::from(format!("diff-hscroll-{}", view.tab_id)))
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .bg(palette.card)
-        .overflow_x_scrollbar()
-        .child(
-            div()
-                .min_w(px(min_content_w))
-                .w_full()
-                .h_full()
-                .child(virtual_list),
-        )
-        .into_any_element()
+    crate::mermaid::highlight::axis_locked_hscroll_box(
+        format!("diff-hscroll-{}", view.tab_id),
+        crate::mermaid::highlight::HScrollHeight::Fill,
+        Some(palette.card),
+        0.0,
+        div()
+            .min_w(px(min_content_w))
+            .w_full()
+            .h_full()
+            .child(virtual_list)
+            .into_any_element(),
+    )
 }
 
 pub(super) fn render_virtual_diff_row(

@@ -294,6 +294,9 @@ pub struct ImageLightboxState {
         f32,
     )>,
     pub hi_res_gen: u64,
+    /// Shared atomic mirror of `hi_res_gen` checked on the background thread before rasterizing
+    /// so superseded zoom steps skip unnecessary 32 MB SVG renders (`P3-4`).
+    pub hi_res_gen_live: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Single workbench navigation history entry supporting cross-project chats,

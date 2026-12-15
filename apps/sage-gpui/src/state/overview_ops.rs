@@ -129,10 +129,12 @@ impl WorkbenchState {
         if images.is_empty() {
             return;
         }
-        if let Some(prev) = self.lightbox.take()
-            && let Some((_, img, _, _)) = prev.hi_res_diagram
-        {
-            crate::editor::image_tab::drop_render_image(img, cx);
+        if let Some(prev) = self.lightbox.take() {
+            prev.hi_res_gen_live
+                .store(u64::MAX, std::sync::atomic::Ordering::Release);
+            if let Some((_, img, _, _)) = prev.hi_res_diagram {
+                crate::editor::image_tab::drop_render_image(img, cx);
+            }
         }
         let idx = active_index.min(images.len() - 1);
         self.lightbox = Some(ImageLightboxState {
@@ -140,6 +142,7 @@ impl WorkbenchState {
             active_index: idx,
             hi_res_diagram: None,
             hi_res_gen: 0,
+            hi_res_gen_live: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });
         cx.notify();
     }
@@ -157,6 +160,9 @@ impl WorkbenchState {
         };
         lb.hi_res_gen = lb.hi_res_gen.wrapping_add(1);
         let my_gen = lb.hi_res_gen;
+        lb.hi_res_gen_live
+            .store(my_gen, std::sync::atomic::Ordering::Release);
+        let gen_live = lb.hi_res_gen_live.clone();
         let svg = cx.svg_renderer();
         let (source, dark) = (key.1.clone(), key.2);
         cx.spawn(async move |this, cx| {
@@ -164,39 +170,45 @@ impl WorkbenchState {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(debounce_ms))
                     .await;
-                let still_current = this
-                    .read_with(cx, |s, _| {
-                        s.lightbox.as_ref().is_some_and(|l| l.hi_res_gen == my_gen)
-                    })
-                    .unwrap_or(false);
-                if !still_current {
+                if gen_live.load(std::sync::atomic::Ordering::Acquire) != my_gen {
                     return;
                 }
             }
+            let gen_bg = gen_live.clone();
             let rendered = cx
                 .background_executor()
                 .spawn(async move {
+                    if gen_bg.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+                        return Ok(None);
+                    }
                     crate::mermaid::rasterize_diagram_for_lightbox_view(
                         &source, is_raw_svg, dark, spec, &svg,
                     )
+                    .map(Some)
                 })
                 .await;
-            if let Ok(entry) = rendered {
-                cx.update(|cx| {
-                    if let Some(ent) = this.upgrade() {
-                        ent.update(cx, |s, cx| {
-                            s.set_lightbox_hi_res(
-                                key,
-                                my_gen,
-                                entry.render_image,
-                                (entry.width, entry.height),
-                                cx,
-                            );
-                        });
-                    } else {
-                        crate::editor::image_tab::drop_render_image(entry.render_image, cx);
-                    }
-                });
+            match rendered {
+                Ok(Some(entry)) => {
+                    cx.update(|cx| {
+                        if let Some(ent) = this.upgrade() {
+                            ent.update(cx, |s, cx| {
+                                s.set_lightbox_hi_res(
+                                    key,
+                                    my_gen,
+                                    entry.render_image,
+                                    (entry.width, entry.height),
+                                    cx,
+                                );
+                            });
+                        } else {
+                            crate::editor::image_tab::drop_render_image(entry.render_image, cx);
+                        }
+                    });
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    tracing::debug!(error = %err, "lightbox diagram raster failed");
+                }
             }
         })
         .detach();
@@ -246,6 +258,8 @@ impl WorkbenchState {
                 (lb.active_index + len - 1) % len
             };
             lb.hi_res_gen = lb.hi_res_gen.wrapping_add(1);
+            lb.hi_res_gen_live
+                .store(lb.hi_res_gen, std::sync::atomic::Ordering::Release);
             if let Some((_, old, _, _)) = lb.hi_res_diagram.take() {
                 crate::editor::image_tab::drop_render_image(old, cx);
             }
@@ -256,6 +270,8 @@ impl WorkbenchState {
     pub fn close_lightbox(&mut self, cx: &mut Context<Self>) -> bool {
         crate::popover::PopoverDismissRegistry::unregister("image-lightbox", cx);
         if let Some(prev) = self.lightbox.take() {
+            prev.hi_res_gen_live
+                .store(u64::MAX, std::sync::atomic::Ordering::Release);
             if let Some((_, img, _, _)) = prev.hi_res_diagram {
                 crate::editor::image_tab::drop_render_image(img, cx);
             }

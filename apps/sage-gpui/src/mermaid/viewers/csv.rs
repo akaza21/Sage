@@ -9,7 +9,6 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::super::card::copy_toast;
@@ -318,17 +317,17 @@ fn render_table_body(
     .size_full();
 
     let body_h = ((vis_count as f32 * 26.0) + 12.0).clamp(100.0, 420.0);
-    div()
-        .id(SharedString::from(format!("{id}-csv-hscroll")))
-        .w_full()
-        .overflow_x_scrollbar()
-        .child(
-            v_flex()
-                .w(px(total_w))
-                .child(head_row)
-                .child(div().w(px(total_w)).h(px(body_h)).child(list)),
-        )
-        .into_any_element()
+    crate::mermaid::highlight::axis_locked_hscroll_box(
+        format!("{id}-csv-hscroll"),
+        crate::mermaid::highlight::HScrollHeight::Auto,
+        None,
+        0.0,
+        v_flex()
+            .w(px(total_w))
+            .child(head_row)
+            .child(div().w(px(total_w)).h(px(body_h)).child(list))
+            .into_any_element(),
+    )
 }
 
 /// Renders an interactive RFC 4180 CSV/TSV table viewer with sort, filter, and virtualization.

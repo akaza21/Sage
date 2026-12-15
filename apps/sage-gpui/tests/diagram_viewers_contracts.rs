@@ -702,7 +702,8 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     state.update(cx, |s, cx| {
         s.open_lightbox(vec![lb_item.clone()], 0, cx);
         let key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0);
-        s.set_lightbox_hi_res(key, 0, hi_res, (rendered[0].width, rendered[0].height), cx);
+        // L1: inject oversized wide (1600x700) intrinsic dimensions to lock Fit + zoom paint.
+        s.set_lightbox_hi_res(key, 0, hi_res, (1600.0, 700.0), cx);
     });
     let state_for_win = state.clone();
     let (_wb, vcx) = cx.add_window_view(move |window, cx| {
@@ -711,6 +712,36 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // L1: Lightbox image must paint at non-zero bounds on first open (Fit) and after zoom-in,
+    // for both wide (1600x700) and tall (700x1400) oversized diagrams.
+    let fit_wide_bounds = vcx
+        .debug_bounds("lb-stage-img")
+        .expect("L1: lightbox Fit image must paint on first open for wide diagram");
+    assert!(
+        f32::from(fit_wide_bounds.size.width) >= 200.0
+            && f32::from(fit_wide_bounds.size.height) >= 80.0,
+        "L1: wide diagram in Fit collapsed to {:?}",
+        fit_wide_bounds.size
+    );
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: fit_wide_bounds.center(),
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 2.0)),
+        modifiers: gpui::Modifiers::control(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let zoomed_bounds = vcx
+        .debug_bounds("lb-stage-img")
+        .expect("L1: lightbox image must still paint after zoom-in");
+    assert!(
+        f32::from(zoomed_bounds.size.width) > f32::from(fit_wide_bounds.size.width),
+        "L1: zoom-in must grow lb-stage-img ({:?} vs fit {:?})",
+        zoomed_bounds.size,
+        fit_wide_bounds.size
+    );
 
     // (a) Native save-dialog blur guard keeps Lightbox open.
     {
@@ -752,13 +783,130 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         "T-1: closing lightbox must drop the hi-res diagram image"
     );
 
-    // (c) Alt-Tab blur with no native dialog guard closes Lightbox.
-    state.update(vcx, |s, cx| s.open_lightbox(vec![lb_item], 0, cx));
+    // (c) Tall (700x1400) diagram also paints non-empty in Fit; Alt-Tab blur closes Lightbox.
+    let tall_item = sage_gpui::state::LightboxImageItem {
+        label: "TallFlow".into(),
+        ..lb_item
+    };
+    state.update(vcx, |s, cx| {
+        s.open_lightbox(vec![tall_item], 0, cx);
+        let key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0);
+        s.set_lightbox_hi_res(
+            key,
+            0,
+            rendered[0].render_image.clone(),
+            (700.0, 1400.0),
+            cx,
+        );
+    });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let fit_tall = vcx
+        .debug_bounds("lb-stage-img")
+        .expect("L1: tall diagram must paint in Fit");
+    assert!(
+        f32::from(fit_tall.size.width) >= 100.0 && f32::from(fit_tall.size.height) >= 200.0,
+        "L1: tall diagram in Fit collapsed to {:?}",
+        fit_tall.size
+    );
     vcx.update(|_, cx| sage_gpui::shell::handle_window_blur(&state, cx));
     assert!(
         state.read_with(vcx, |s, _| s.lightbox.is_none()),
         "T3: Alt-Tab window blur without an active Sage dialog must close Lightbox"
+    );
+
+    // L2: axis_locked_hscroll (used by code blocks, CSV, diffs) keeps vertical wheel on the
+    // outer transcript and pans sideways only on Shift+Wheel or horizontal trackpad gestures.
+    struct HScrollHost {
+        v: gpui::ScrollHandle,
+    }
+    impl gpui::Render for HScrollHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{
+                InteractiveElement as _, IntoElement as _, ParentElement as _,
+                StatefulInteractiveElement as _, Styled as _, div, px,
+            };
+            div()
+                .id("l2-outer")
+                .w(px(400.0))
+                .h(px(300.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.v)
+                .child(
+                    div().w_full().h(px(900.0)).child(
+                        sage_gpui::mermaid::highlight::axis_locked_hscroll_box(
+                            "l2-inner",
+                            sage_gpui::mermaid::highlight::HScrollHeight::Fixed(140.0),
+                            None,
+                            0.0,
+                            div()
+                                .debug_selector(|| "l2-wide".to_owned())
+                                .w(px(1200.0))
+                                .h(px(120.0))
+                                .into_any_element(),
+                        ),
+                    ),
+                )
+        }
+    }
+    let v_h = gpui::ScrollHandle::new();
+    let v_clone = v_h.clone();
+    let (_host, hcx) = cx.add_window_view(move |_, _| HScrollHost { v: v_clone });
+    hcx.update(|w, cx| w.draw(cx).clear(cx));
+    let x0 = f32::from(hcx.debug_bounds("l2-wide").expect("l2-wide").origin.x);
+    let pt = gpui::point(gpui::px(120.0), gpui::px(60.0));
+    hcx.simulate_event(gpui::ScrollEvent {
+        position: pt,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-40.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    hcx.update(|w, cx| w.draw(cx).clear(cx));
+    let after_vert_b = hcx.debug_bounds("l2-wide").expect("l2-wide");
+    let x_after_vert = f32::from(after_vert_b.origin.x);
+    assert!(
+        (x_after_vert - x0).abs() < 0.5 && f32::from(v_h.offset().y) < -10.0,
+        "L2: vertical wheel must scroll parent vertically ({:?}) and NOT pan child sideways ({x_after_vert} vs {x0})",
+        v_h.offset()
+    );
+    let pt_horiz = gpui::point(gpui::px(120.0), after_vert_b.bottom() - gpui::px(20.0));
+    hcx.simulate_event(gpui::ScrollEvent {
+        position: pt_horiz,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-80.0), gpui::px(0.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    hcx.update(|w, cx| w.draw(cx).clear(cx));
+    let after_horiz_b = hcx.debug_bounds("l2-wide").expect("l2-wide");
+    let x_after_horiz = f32::from(after_horiz_b.origin.x);
+    assert!(
+        x_after_horiz < x0 - 10.0,
+        "L2: horizontal gesture must scroll sideways ({x_after_horiz} vs {x0})"
+    );
+    let pt_shift = gpui::point(
+        gpui::px(120.0),
+        (after_horiz_b.bottom() - gpui::px(10.0)).max(gpui::px(4.0)),
+    );
+    let v_before_shift = v_h.offset().y;
+    hcx.simulate_event(gpui::ScrollEvent {
+        position: pt_shift,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-80.0))),
+        modifiers: gpui::Modifiers::shift(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    hcx.update(|w, cx| w.draw(cx).clear(cx));
+    let x_after_shift = f32::from(hcx.debug_bounds("l2-wide").expect("l2-wide").origin.x);
+    assert!(
+        x_after_shift < x_after_horiz - 10.0 && v_h.offset().y == v_before_shift,
+        "L2: Shift+wheel must scroll sideways without scrolling parent ({x_after_shift} vs {x_after_horiz}; v_y {:?} -> {:?})",
+        v_before_shift,
+        v_h.offset().y
     );
     let _ = std::fs::remove_dir_all(&root);
 }

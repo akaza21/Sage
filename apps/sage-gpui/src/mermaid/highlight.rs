@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, StyledText, div, px, uniform_list,
+    AnyElement, App, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, ViewElement, Window, div, point,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{Rope, h_flex};
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -121,6 +123,100 @@ pub fn highlight_code_lines(
     (out, max_chars, truncated)
 }
 
+/// Vertical sizing mode for [`axis_locked_hscroll_box`].
+#[derive(Debug, Clone, Copy)]
+pub enum HScrollHeight {
+    Auto,
+    Fixed(f32),
+    Fill,
+}
+
+struct AxisLockedHScroll {
+    id: SharedString,
+    height: HScrollHeight,
+    bg: Option<Hsla>,
+    py_px: f32,
+    content: AnyElement,
+}
+
+impl RenderOnce for AxisLockedHScroll {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle =
+            window.use_keyed_state(SharedString::from(format!("{}-sh", self.id)), cx, |_, _| {
+                ScrollHandle::new()
+            });
+        let sh = handle.read(cx).clone();
+        let sh_shift = sh.clone();
+        let fill_inner = !matches!(self.height, HScrollHeight::Auto);
+        div()
+            .relative()
+            .w_full()
+            .when_some(self.bg, |d, bg| d.bg(bg))
+            .when(matches!(self.height, HScrollHeight::Fill), |d| {
+                d.flex_1().min_h_0()
+            })
+            .when_some(
+                match self.height {
+                    HScrollHeight::Fixed(h) => Some(h),
+                    _ => None,
+                },
+                |d, h| d.h(px(h)),
+            )
+            .child(
+                div()
+                    .id(self.id)
+                    .w_full()
+                    .when(fill_inner, |d| d.h_full())
+                    .when(self.py_px > 0.0, |d| d.py(px(self.py_px)))
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&sh)
+                    .on_scroll(move |ev: &ScrollEvent, window, cx| {
+                        if !ev.modifiers.shift {
+                            return;
+                        }
+                        let dy = match ev.delta {
+                            ScrollDelta::Lines(pt) => pt.y * 48.0,
+                            ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                        };
+                        if dy.abs() <= 0.01 {
+                            return;
+                        }
+                        let max_x = f32::from(sh_shift.max_offset().x).abs();
+                        if max_x > 0.5 {
+                            let cur = sh_shift.offset();
+                            let next_x = (f32::from(cur.x) + dy).clamp(-max_x, 0.0);
+                            sh_shift.set_offset(point(px(next_x), cur.y));
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(self.content),
+            )
+            .child(Scrollbar::horizontal(&sh))
+    }
+}
+
+/// Shared horizontally-scrollable container that keeps vertical mouse-wheel scrolling on the
+/// enclosing transcript/page and pans sideways only on horizontal trackpad gestures or
+/// `Shift + Wheel` (`L2`). Reused across code blocks, CSV tables, and diff views.
+pub fn axis_locked_hscroll_box(
+    id: impl Into<SharedString>,
+    height: HScrollHeight,
+    bg: Option<Hsla>,
+    py_px: f32,
+    content: AnyElement,
+) -> AnyElement {
+    ViewElement::new(AxisLockedHScroll {
+        id: id.into(),
+        height,
+        bg,
+        py_px,
+        content,
+    })
+    .into_any_element()
+}
+
 /// Renders virtualized, line-numbered, horizontally-scrollable syntax-highlighted code lines.
 pub fn render_highlighted_code_list(
     id: impl Into<String>,
@@ -180,18 +276,20 @@ pub fn render_highlighted_code_list(
     .size_full();
 
     let natural_h = (count as f32 * 20.0 + 16.0).max(60.0);
-    let container = div()
-        .id(SharedString::from(format!("{id_str}-hscroll")))
-        .w_full()
-        .bg(p.card)
-        .py(px(6.0))
-        .overflow_x_scrollbar();
-    let container = if let Some(cap) = max_height_px {
-        container.h(px(natural_h.min(cap)))
-    } else {
-        container.flex_1().min_h_0()
+    let height = match max_height_px {
+        Some(cap) => HScrollHeight::Fixed(natural_h.min(cap)),
+        None => HScrollHeight::Fill,
     };
-    container
-        .child(div().min_w(px(min_w)).w_full().h_full().child(list))
-        .into_any_element()
+    axis_locked_hscroll_box(
+        format!("{id_str}-hscroll"),
+        height,
+        Some(p.card),
+        6.0,
+        div()
+            .min_w(px(min_w))
+            .w_full()
+            .h_full()
+            .child(list)
+            .into_any_element(),
+    )
 }

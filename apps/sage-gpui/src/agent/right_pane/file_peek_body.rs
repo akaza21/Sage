@@ -195,15 +195,18 @@ pub(super) fn render_highlighted_source(
     .track_scroll(scroll_handle)
     .size_full();
 
-    div()
-        .id("rp-file-peek-hscroll")
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .py(px(6.0))
-        .overflow_x_scrollbar()
-        .child(div().min_w(px(min_w)).w_full().h_full().child(list_el))
-        .into_any_element()
+    crate::mermaid::highlight::axis_locked_hscroll_box(
+        "rp-file-peek-hscroll",
+        crate::mermaid::highlight::HScrollHeight::Fill,
+        None,
+        6.0,
+        div()
+            .min_w(px(min_w))
+            .w_full()
+            .h_full()
+            .child(list_el)
+            .into_any_element(),
+    )
 }
 
 fn styled_code_line(entry: &HighlightedLine) -> AnyElement {

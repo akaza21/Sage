@@ -16,9 +16,7 @@ use sage_gpui::browser::{
     compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
     prefers_color_scheme_value, sanitize_url_for_prompt,
 };
-use sage_gpui::mermaid::{
-    MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout, diagram_theme_hex, render_mermaid,
-};
+use sage_gpui::mermaid::{compute_diagram_display_layout, diagram_theme_hex, render_mermaid};
 use sage_gpui::state::RightPaneLens;
 use sage_gpui::terminal::TerminalProjectAuthority;
 use sage_gpui::terminal::vt_keys::{
@@ -218,11 +216,9 @@ flowchart TD
         "edge labels and pills must be hoisted after nodes so labels are never clipped under node boxes"
     );
 
-    // Wide flowchart (2400x380) in 500px pane never shrinks below readable scale floor.
+    // L3: Fit mode always fits inside the stage/column without overflowing.
     let fit_wide = compute_diagram_display_layout(2400.0, 380.0, 476.0, 420.0, true, 1.0);
-    assert!(fit_wide.effective_scale >= MIN_READABLE_DIAGRAM_SCALE);
-    assert!(fit_wide.overflows_viewport);
-    assert!(fit_wide.display_width >= 2400.0 * MIN_READABLE_DIAGRAM_SCALE - 1.0);
+    assert!(!fit_wide.overflows_viewport && fit_wide.display_width <= 476.0 + 0.5);
 
     // Explicit 100% view renders at true 1:1 intrinsic scale (not shrunken fit scale).
     let at_100 = compute_diagram_display_layout(2400.0, 380.0, 476.0, 420.0, false, 1.0);
@@ -372,9 +368,51 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         "X4: transform-group pill upgrade must not be discarded when hoisted is empty: {tf_out}"
     );
 
-    // Live P2: 8-participant sequence diagram stays legible inline (>= MIN_READABLE_DIAGRAM_SCALE
-    // with horizontal scroll) and re-rasterizes at lightbox width * scale when expanded.
+    // L3: every fixture (flowchart, 8-participant sequence, wide, tall) auto-fits inside the
+    // column width with no horizontal overflow, exact displayed_w * scale raster width, and
+    // placeholder height == live height (disp_h + 26px hover gutter); lightbox fits crisply.
     let wide_seq = "sequenceDiagram\n  participant A\n  participant B\n  participant C\n  participant D\n  participant E\n  participant F\n  participant G\n  participant H\n  A->>B: Submit prompt\n  B->>C: Route turn\n  C->>D: Spawn harness\n  D->>E: Stream delta\n  E->>F: Persist store\n  F->>G: Notify UI\n  G->>H: Render frame\n";
+    let tall_flow = "flowchart TD\n  A-->B\n  B-->C\n  C-->D\n  D-->E\n  E-->F\n  F-->G\n  G-->H\n  H-->I\n  I-->J\n";
+    for (name, src) in [
+        ("flowchart", samples[0].1),
+        ("wide_seq", wide_seq),
+        ("tall_flow", tall_flow),
+    ] {
+        let inline_spec = DiagramRasterSpec {
+            max_display_w: 680.0,
+            max_display_h: 380.0,
+            scale_factor: 1.5,
+        };
+        let r = rasterize_diagram_for_inline(src, false, true, inline_spec, &renderer)
+            .unwrap_or_else(|e| panic!("L3 {name} inline raster: {e}"));
+        let (disp_w, disp_h) = sage_gpui::mermaid::compute_inline_display_size(
+            r.width,
+            r.height,
+            inline_spec.max_display_w,
+            inline_spec.max_display_h,
+        );
+        assert!(
+            disp_w <= inline_spec.max_display_w + 0.5 && disp_h <= inline_spec.max_display_h + 0.5,
+            "L3 {name}: inline size ({disp_w}x{disp_h}) must fit within column/height cap"
+        );
+        let want_px_w = (disp_w * inline_spec.scale_factor).max(64.0).round() as i32;
+        assert!(
+            (r.render_image.size(0).width.0 - want_px_w).abs() <= 2,
+            "L3 {name}: inline raster width {} must equal displayed_w * scale ({want_px_w})",
+            r.render_image.size(0).width.0
+        );
+        let ph_h = sage_gpui::mermaid::inline_placeholder_height(
+            r.width,
+            r.height,
+            inline_spec.max_display_w,
+            inline_spec.max_display_h,
+            true,
+        );
+        assert!(
+            (ph_h - (disp_h + 26.0)).abs() < 0.5,
+            "L3 {name}: placeholder height mismatch"
+        );
+    }
     let lb_spec = sage_gpui::mermaid::LightboxRasterSpec {
         stage_w: 1056.0,
         stage_h: 680.0,
@@ -386,23 +424,15 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         wide_seq, false, true, lb_spec, &renderer,
     )
     .expect("wide sequence lightbox raster");
-    let min_expected_px_w = (lb_spec.stage_w * lb_spec.scale_factor).round() as i32;
     assert!(
-        wide_lb.render_image.size(0).width.0 >= min_expected_px_w,
-        "Live P2: lightbox raster width ({}) must be >= lightbox_width * scale ({min_expected_px_w})",
+        wide_lb.render_image.size(0).width.0
+            >= (lb_spec.stage_w * lb_spec.scale_factor).round() as i32 - 2,
+        "L1/L3: wide sequence lightbox raster width ({}) must match stage_w * scale",
         wide_lb.render_image.size(0).width.0
     );
-    let (inline_w, _, overflows_x) = sage_gpui::mermaid::compute_inline_display_size(
-        wide_lb.width,
-        wide_lb.height,
-        680.0,
-        380.0,
-    );
     assert!(
-        overflows_x
-            && inline_w >= wide_lb.width * sage_gpui::mermaid::MIN_READABLE_DIAGRAM_SCALE - 1.0,
-        "Live P2: 8-participant sequence must stay >= MIN_READABLE_DIAGRAM_SCALE inline (w={inline_w}, intrinsic={})",
-        wide_lb.width
+        sage_gpui::mermaid::may_contain_diagram("<Svg width=\"10\" height=\"10\"></Svg>"),
+        "P3-7: mixed-case <Svg must trigger diagram pre-check"
     );
 
     // L2: On-demand PNG export from source (used by Code view when no cached raster exists).

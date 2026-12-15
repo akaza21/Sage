@@ -45,10 +45,10 @@ pub use markdown::{
 };
 pub use normalize::{
     DiagramDisplayLayout, DiagramThemeHex, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS,
-    MAX_LIGHTBOX_RASTER_PIXELS, MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout,
+    MAX_LIGHTBOX_RASTER_PIXELS, clamp_lightbox_base, compute_diagram_display_layout,
     compute_inline_display_size, compute_inline_raster_size, compute_lightbox_raster_size,
     compute_lightbox_raster_size_for_view, diagram_theme_hex, inject_mermaid_theme_css,
-    normalize_mermaid_source, strip_edge_label_quotes,
+    inline_placeholder_height, normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]

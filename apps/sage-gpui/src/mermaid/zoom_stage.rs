@@ -99,16 +99,6 @@ pub fn render_zoom_stage(
     };
     let (base_w, base_h) = opts.base_size;
     let (def_vw, def_vh) = opts.default_viewport;
-    let (eff_w, eff_h) = if vp.fit_mode {
-        (base_w, base_h)
-    } else {
-        (base_w * vp.zoom, base_h * vp.zoom)
-    };
-    let (cur_vw, cur_vh) = bounds_cell
-        .get()
-        .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
-        .unwrap_or((def_vw, def_vh));
-    let overflows = eff_w > cur_vw + 1.0 || eff_h > cur_vh + 1.0;
     let (s_scroll, s_down, s_move, s_up, s_out) = (
         stage_state.clone(),
         stage_state.clone(),
@@ -171,7 +161,9 @@ pub fn render_zoom_stage(
         .items_center()
         .justify_center()
         .when_some(opts.fixed_height_px, |d, h| d.h(px(h)))
-        .when(opts.fixed_height_px.is_none(), |d| d.flex_1().min_h_0())
+        .when(opts.fixed_height_px.is_none(), |d| {
+            d.flex_1().h_full().min_h_0()
+        })
         .when(vp.dragging, |d| d.cursor_grabbing())
         .when(!vp.dragging, |d| d.cursor_grab())
         .on_scroll(move |ev: &ScrollEvent, _, cx| {
@@ -193,11 +185,10 @@ pub fn render_zoom_stage(
                 gpui::ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
             };
             let panned = s_scroll.update(cx, |s, cx| {
-                let (cw, ch) = if s.viewport.fit_mode {
-                    (base_w, base_h)
-                } else {
-                    (base_w * s.viewport.zoom, base_h * s.viewport.zoom)
-                };
+                if s.viewport.fit_mode {
+                    return false;
+                }
+                let (cw, ch) = (base_w * s.viewport.zoom, base_h * s.viewport.zoom);
                 let over_x = cw > vw + 1.0;
                 let over_y = ch > vh + 1.0;
                 if !over_x && !over_y {
@@ -272,18 +263,15 @@ pub fn render_zoom_stage(
         .child(
             div()
                 .relative()
-                .when(
-                    vp.fit_mode && !overflows && opts.fit_padding_px > 0.0,
-                    |d| {
-                        d.size_full()
-                            .p(px(opts.fit_padding_px))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                    },
-                )
-                .when(!vp.fit_mode || overflows, |d| {
-                    d.left(px(vp.pan_x)).top(px(vp.pan_y))
+                .when(vp.fit_mode, |d| {
+                    d.size_full()
+                        .when(opts.fit_padding_px > 0.0, |d| d.p(px(opts.fit_padding_px)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                })
+                .when(!vp.fit_mode, |d| {
+                    d.flex_shrink_0().left(px(vp.pan_x)).top(px(vp.pan_y))
                 })
                 .child(content),
         )

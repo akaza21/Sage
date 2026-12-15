@@ -309,35 +309,52 @@ fn render_lb_stage(
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let vp = stage_state.read(cx).viewport;
+    let (vp, stage_bounds) = {
+        let s = stage_state.read(cx);
+        (s.viewport, s.bounds.get())
+    };
     let inv_scale = 1.0 / scale_factor.clamp(1.0, 3.0);
     let (base_w, base_h) = diagram_intrinsic
-        .map(|(w, h)| (w.clamp(240.0, 1400.0), h.clamp(160.0, 900.0)))
+        .map(|(w, h)| crate::mermaid::clamp_lightbox_base(w, h))
         .or_else(|| {
             current.render_image.as_ref().map(|ri| {
                 let sz = ri.size(0);
-                (
-                    (sz.width.0.max(1) as f32 * inv_scale).clamp(240.0, 1400.0),
-                    (sz.height.0.max(1) as f32 * inv_scale).clamp(160.0, 900.0),
+                crate::mermaid::clamp_lightbox_base(
+                    sz.width.0.max(1) as f32 * inv_scale,
+                    sz.height.0.max(1) as f32 * inv_scale,
                 )
             })
         })
         .unwrap_or((820.0, 480.0));
+    let (stage_w, stage_h) = stage_bounds
+        .map(|b| {
+            (
+                f32::from(b.size.width).max(240.0),
+                f32::from(b.size.height).max(160.0),
+            )
+        })
+        .unwrap_or((900.0, 480.0));
+    let avail_w = (stage_w - 24.0).max(160.0);
+    let avail_h = (stage_h - 24.0).max(120.0);
     let img_src = current
         .render_image
         .as_ref()
         .map(|ri| ImageSource::Render(ri.clone()))
         .or_else(|| decoded.map(|im| ImageSource::Image(im.clone())));
     let content: AnyElement = if let Some(src) = img_src {
-        let el = img(src).object_fit(ObjectFit::Contain);
-        if vp.fit_mode {
-            el.size_full().into_any_element()
+        let (disp_w, disp_h) = if vp.fit_mode {
+            let fit_scale = (avail_w / base_w).min(avail_h / base_h).clamp(0.05, 2.5);
+            ((base_w * fit_scale).max(1.0), (base_h * fit_scale).max(1.0))
         } else {
-            el.w(px(base_w * vp.zoom))
-                .h(px(base_h * vp.zoom))
-                .flex_shrink_0()
-                .into_any_element()
-        }
+            ((base_w * vp.zoom).max(1.0), (base_h * vp.zoom).max(1.0))
+        };
+        div()
+            .debug_selector(|| "lb-stage-img".to_owned())
+            .w(px(disp_w))
+            .h(px(disp_h))
+            .flex_shrink_0()
+            .child(img(src).size_full().object_fit(ObjectFit::Contain))
+            .into_any_element()
     } else {
         v_flex()
             .size_full()
@@ -372,7 +389,7 @@ fn render_lb_stage(
         p,
         cx,
     );
-    div()
+    v_flex()
         .w_full()
         .flex_1()
         .min_h_0()
@@ -380,7 +397,6 @@ fn render_lb_stage(
         .overflow_hidden()
         .border_1()
         .border_color(p.hairline)
-        .flex()
         .child(stage)
         .into_any_element()
 }

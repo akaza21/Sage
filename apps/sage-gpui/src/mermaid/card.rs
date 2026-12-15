@@ -93,7 +93,7 @@ pub fn make_diagram_cache_key(
     let mut h = DefaultHasher::new();
     src.hash(&mut h);
     let width_bucket =
-        ((max_display_w.clamp(160.0, 960.0) / 64.0).ceil() as u16 * 64).clamp(192, 960);
+        ((max_display_w.clamp(160.0, 960.0) / 16.0).round() as u16 * 16).clamp(160, 960);
     let scale_q10 = (scale_factor.clamp(1.0, 2.5) * 10.0).round() as u8;
     let theme_fp = if raw {
         0
@@ -261,12 +261,36 @@ impl DiagramCache {
             }
             self.deferred.remove(&key);
         }
+        // Keep the previous-width raster visible while a resized width bucket re-renders so
+        // resizing the window never flashes back to a loading placeholder (`L3`).
+        let fallback_same_diagram = self.entries.iter().rev().find_map(|e| {
+            let same_content = e.0.0 == key.0
+                && e.0.1 == key.1
+                && e.0.2 == key.2
+                && e.0.3 == key.3
+                && e.0.4 == key.4;
+            if same_content && let DiagramEntryState::Ready(Ok(ref d)) = e.2 {
+                Some(DiagramEntryState::Ready(Ok(d.clone())))
+            } else {
+                None
+            }
+        });
         if self.entries.len() < MAX_FRAME_CACHE_CAP {
             self.entries
                 .push_back(CachedEntry(key, gen_id, DiagramEntryState::Pending));
-            (sched, DiagramEntryState::Pending, true, dropped)
+            (
+                sched,
+                fallback_same_diagram.unwrap_or(DiagramEntryState::Pending),
+                true,
+                dropped,
+            )
         } else {
-            (sched, DiagramEntryState::Deferred, false, dropped)
+            (
+                sched,
+                fallback_same_diagram.unwrap_or(DiagramEntryState::Deferred),
+                false,
+                dropped,
+            )
         }
     }
 }
@@ -335,6 +359,9 @@ pub(super) fn cached_diagram(
                 .background_executor()
                 .spawn(async move { rasterize_diagram_for_inline(&owned, raw, dark, spec, &svg) })
                 .await;
+            if let Err(ref err) = out {
+                tracing::debug!(error = %err, "inline diagram raster failed");
+            }
             cx.update(|cx| {
                 let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
                 let dropped = st.finish(key, out);
