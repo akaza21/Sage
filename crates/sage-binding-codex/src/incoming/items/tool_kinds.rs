@@ -175,17 +175,20 @@ pub(super) fn web_search(
     .find(|query| !query.trim().is_empty() && !query.contains('\0'))
     .and_then(bounded_summary)
     .map(|query| bounded_label(Some(query.trim()), "Web search"));
-    let results = item
-        .get("results")
-        .filter(|results| {
-            results
-                .as_array()
-                .is_some_and(|results| !results.is_empty())
-        })
-        .and_then(|results| serde_json::to_string_pretty(results).ok())
-        .as_deref()
-        .and_then(clipped_output);
     let sources = parse_web_sources(item.get("results").and_then(Value::as_array));
+    let results = if sources.is_empty() {
+        item.get("results")
+            .filter(|results| {
+                results
+                    .as_array()
+                    .is_some_and(|results| !results.is_empty())
+            })
+            .and_then(|results| serde_json::to_string_pretty(results).ok())
+            .as_deref()
+            .and_then(clipped_output)
+    } else {
+        None
+    };
     let detail = if query.is_some() || !sources.is_empty() {
         query
             .as_deref()

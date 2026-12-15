@@ -223,49 +223,51 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                     },
                 }
             };
-        let written_after_cancel = ItemProjection {
-            id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
-            project_id: pid.clone(),
-            chat_id: cid.clone(),
-            session_id: sid.clone(),
-            turn_id: tid.clone(),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            ordinal: 6,
-            origin: ItemOrigin::Primary,
-            activity_id: None,
-            lifecycle: ItemLifecycle::Completed,
-            tool_state: Some(ToolState::Cancelled),
-            revision: EntityRevision::new(1).unwrap(),
-            created_at: 10,
-            updated_at: 20,
-            terminal_at: Some(20),
-            content: ItemContent::FileChangeDiff {
-                changes: BoundedVec::new(
-                    "chs",
-                    vec![FileChangeProjection {
-                        resource: SafeResourceLocation::Resource {
-                            resource: SafeResourceRef {
-                                root_id: SageRootId::parse("root-a").unwrap(),
-                                relative_path: SafeText::new("rel", "src/written_cancel.rs")
-                                    .unwrap(),
-                            },
-                        },
-                        operation: FileOperation::Updated,
-                        original_resource: None,
-                        summary: SafeText::new("sum", "+2 -1").unwrap(),
-                        additions: Some(2),
-                        deletions: Some(1),
-                        pair_state: FilePairState::Unavailable,
-                        snapshot_revision: 0,
-                        old_bytes: None,
-                        new_bytes: None,
-                        content_digest: None,
-                    }],
-                )
-                .unwrap(),
-                truncated: false,
-            },
-        };
+        let make_diff =
+            |ord: u64, lc: ItemLifecycle, state: Option<ToolState>, rel: &str, a: u32, d: u32| {
+                ItemProjection {
+                    id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+                    project_id: pid.clone(),
+                    chat_id: cid.clone(),
+                    session_id: sid.clone(),
+                    turn_id: tid.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    ordinal: ord,
+                    origin: ItemOrigin::Primary,
+                    activity_id: None,
+                    lifecycle: lc,
+                    tool_state: state,
+                    revision: EntityRevision::new(1).unwrap(),
+                    created_at: 10,
+                    updated_at: 20,
+                    terminal_at: (lc == ItemLifecycle::Completed).then_some(20),
+                    content: ItemContent::FileChangeDiff {
+                        changes: BoundedVec::new(
+                            "chs",
+                            vec![FileChangeProjection {
+                                resource: SafeResourceLocation::Resource {
+                                    resource: SafeResourceRef {
+                                        root_id: SageRootId::parse("root-a").unwrap(),
+                                        relative_path: SafeText::new("rel", rel).unwrap(),
+                                    },
+                                },
+                                operation: FileOperation::Updated,
+                                original_resource: None,
+                                summary: SafeText::new("sum", format!("+{a} -{d}")).unwrap(),
+                                additions: Some(a),
+                                deletions: Some(d),
+                                pair_state: FilePairState::Unavailable,
+                                snapshot_revision: 0,
+                                old_bytes: None,
+                                new_bytes: None,
+                                content_digest: None,
+                            }],
+                        )
+                        .unwrap(),
+                        truncated: false,
+                    },
+                }
+            };
         let turn = TurnProjection {
             conversation_target: true,
             attached_context: Vec::new(),
@@ -293,9 +295,41 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                         (Some(9), Some(2)),
                     ),
                     make_edit(3, ToolState::Cancelled, "src/cancelled.rs", (None, None)),
-                    make_edit(4, ToolState::Completed, "src/kept.rs", (Some(3), Some(1))),
-                    make_edit(5, ToolState::Completed, "src/kept.rs", (Some(2), Some(4))),
-                    written_after_cancel,
+                    // Y2: Codex pending-approval and declined FileChangeDiffs must be excluded.
+                    make_diff(
+                        4,
+                        ItemLifecycle::Started,
+                        Some(ToolState::WaitingForApproval),
+                        "src/codex_pending.rs",
+                        5,
+                        1,
+                    ),
+                    make_diff(
+                        5,
+                        ItemLifecycle::Completed,
+                        Some(ToolState::Declined),
+                        "src/codex_declined.rs",
+                        3,
+                        2,
+                    ),
+                    // Y2: completed Edit tool + matching FileChangeDiff in same turn must NOT double-count.
+                    make_edit(6, ToolState::Completed, "src/kept.rs", (Some(3), Some(1))),
+                    make_diff(
+                        7,
+                        ItemLifecycle::Completed,
+                        Some(ToolState::Completed),
+                        "src/kept.rs",
+                        3,
+                        1,
+                    ),
+                    make_diff(
+                        8,
+                        ItemLifecycle::Completed,
+                        Some(ToolState::Cancelled),
+                        "src/written_cancel.rs",
+                        2,
+                        1,
+                    ),
                 ],
             )
             .unwrap(),
@@ -309,16 +343,39 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
         let view = cache.apply_page(&page).clone();
         let loaded = LoadedChat { page, cache, view };
         let listed = chat_edited_files(&proj.id, &loaded, false, &[]);
-        assert_eq!(listed.len(), 2, "only completed writes + real diffs appear");
+        assert_eq!(
+            listed.len(),
+            2,
+            "only completed writes + written diffs appear (pending/declined/failed excluded)"
+        );
         assert_eq!(listed[0].resource.relative_path, "src/kept.rs");
         assert_eq!(
             (listed[0].additions, listed[0].deletions),
-            (Some(5), Some(5))
+            (Some(3), Some(1)),
+            "Y2: tool + matching diff in same turn must not double-count"
         );
         assert_eq!(listed[1].resource.relative_path, "src/written_cancel.rs");
         assert_eq!(
             overview_files_surface_action(listed.len()),
             ("2 changed".to_owned(), RightPaneLens::Changes)
+        );
+        // With authoritative Git counts present, Git counts win without summing duplicates.
+        let repo_git = [FileChange {
+            resource: ResourceRef {
+                root_id: "root-a".into(),
+                relative_path: "src/kept.rs".into(),
+            },
+            original_resource: None,
+            index_status: "unchanged".into(),
+            worktree_status: "modified".into(),
+            additions: Some(10),
+            deletions: Some(2),
+            blob_hash: None,
+        }];
+        let with_git = chat_edited_files(&proj.id, &loaded, false, &repo_git);
+        assert_eq!(
+            (with_git[0].additions, with_git[0].deletions),
+            (Some(10), Some(2))
         );
         let _ = std::fs::remove_dir_all(&base);
     }

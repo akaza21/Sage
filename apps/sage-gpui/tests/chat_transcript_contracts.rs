@@ -1234,6 +1234,84 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         views[0].1.read(cx).bounds()
     });
 
+    // Y3: clearing Find query leaves scroll in place (same as closing Find), and Enter on a
+    // zero-match query cancels the queued jump so a later matching query never fires a stale jump.
+    state.update(wb_vcx, |s, cx| {
+        s.split_chats = None;
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let before_clear_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    wb_vcx.simulate_keystrokes("backspace");
+    draw_settle(wb_vcx);
+    let after_clear_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    assert!(
+        (f32::from(after_clear_bounds.top()) - f32::from(before_clear_bounds.top())).abs() <= 24.0,
+        "Y3: clearing Find query must not jump back ({:?} vs {:?})",
+        after_clear_bounds.top(),
+        before_clear_bounds.top()
+    );
+    wb_vcx.simulate_keystrokes("z z z n o m a t c h enter");
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(600.0), px(320.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-25_000.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw_settle(wb_vcx);
+    let before_stale_check = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_keystrokes("x y l o p h o n e");
+    wb_vcx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(150));
+    draw_settle(wb_vcx);
+    let after_stale_check = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    assert!(
+        (f32::from(after_stale_check.top()) - f32::from(before_stale_check.top())).abs() <= 24.0,
+        "Y3: zero-match Enter must not leave a stale jump armed ({:?} vs {:?})",
+        after_stale_check.top(),
+        before_stale_check.top()
+    );
+    state.update(wb_vcx, |s, cx| {
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+
     // X6 / S-117: clicking a workspace folder link when the right pane is closed (empty dir_cache)
     // must open the Files tree, expand ancestors, and render the nested file entry.
     let sub_dir = repo.join("nested").join("leaf");

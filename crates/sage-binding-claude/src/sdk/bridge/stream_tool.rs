@@ -126,7 +126,7 @@ impl SdkBridge {
             .and_then(|c| c.get("return_code"))
             .and_then(Value::as_i64)
             .and_then(|code| i32::try_from(code).ok())
-            .or_else(|| (!failed && category == ToolCategory::Execute).then_some(0));
+            .or_else(|| finish_exit_code(&name, category, failed, false, text.as_deref()));
         let web_sources = if category == ToolCategory::WebSearch {
             extract_web_sources(content, None, text.as_deref())
         } else {
@@ -193,7 +193,12 @@ impl SdkBridge {
                         .map(str::to_owned)
                 })
                 .flatten();
-            let exit_code = finish_exit_code(category, failed, raw_text.as_deref());
+            let background = sdk
+                .pointer("/tool_use_result/backgroundTaskId")
+                .and_then(Value::as_str)
+                .is_some();
+            let exit_code =
+                finish_exit_code(&name, category, failed, background, raw_text.as_deref());
             let web_sources = if category == ToolCategory::WebSearch {
                 extract_web_sources(
                     block.get("content"),

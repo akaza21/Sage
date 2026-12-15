@@ -1,11 +1,11 @@
 //! Strictly chat-scoped edited-file extraction from ACP turn projections
 //! plus shared `sage-git` status classifiers (handling word & single-char codes).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::Hsla;
 use sage_acp_protocol::intent::SafeResourceLocation;
-use sage_acp_protocol::lifecycle::ToolState;
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_store::{FileOperation, ItemContent, ToolPresentation};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
@@ -81,15 +81,17 @@ pub fn git_status_badge(
 
 /// Extracts file changes strictly written by `loaded`'s turns (never repo-wide).
 ///
-/// Single rule shared by Overview, the Changes lens, the title bar, and editor change lists (`X3`):
-/// 1. Every `ItemContent::FileChangeDiff` item is included (real written diff, including an edit
-///    cancelled after writing its file).
+/// Single rule shared by Overview, the Changes lens, the title bar, and editor change lists (`Y2`):
+/// 1. A `FileChangeDiff` item is included only when `item.lifecycle == ItemLifecycle::Completed`
+///    and `item.tool_state` is not `Pending` / `InProgress` / `WaitingForApproval` / `Declined` /
+///    `Failed` (so Codex pending-approval and declined diffs are excluded, while a completed diff
+///    written before cancellation stays included).
 /// 2. A `ToolCall` (`Edit`/`Create`/`Delete`/`Move`) is included only when `item.tool_state` is
-///    `Some(ToolState::Completed)` or `None` (legacy pre-state rows). Pending, Running,
-///    WaitingForApproval, Failed, and Cancelled tool calls without a recorded `FileChangeDiff`
-///    are excluded consistently even if they carry proposed `+/-` counts.
-/// 3. Multiple completed writes to the same file accumulate fallback `+/-` counts when Git
-///    `repo_changes` does not already provide authoritative working-tree counts.
+///    `Some(ToolState::Completed)` or `None` (legacy pre-state rows), and is skipped for any
+///    file already counted from a `FileChangeDiff` in the same turn so store-enriched counts are
+///    never double-counted when Git `repo_changes` has no counts.
+/// 3. Distinct completed writes accumulate fallback `+/-` counts only when Git `repo_changes`
+///    does not already provide authoritative working-tree counts.
 ///
 /// `loaded.page.turns` is ordered newest-first, so `last_turn_only` inspects `turns.first()`.
 pub fn chat_edited_files(
@@ -107,75 +109,101 @@ pub fn chat_edited_files(
     let mut seen: HashMap<(String, String), (usize, bool)> = HashMap::new();
     let mut out = Vec::new();
     for turn in slice {
+        let mut turn_diff_files: HashSet<(String, String)> = HashSet::new();
         for item in turn.items.as_slice() {
-            match &item.content {
-                ItemContent::FileChangeDiff { changes, .. } => {
-                    for ch in changes.as_slice() {
-                        let SafeResourceLocation::Resource { resource } = &ch.resource else {
-                            continue;
-                        };
-                        let status = match ch.operation {
-                            FileOperation::Created => "added",
-                            FileOperation::Deleted => "deleted",
-                            FileOperation::Updated => "modified",
-                        };
-                        push_edited_file(
-                            &mut seen,
-                            &mut out,
-                            resource.root_id.as_str(),
-                            resource.relative_path.as_str(),
-                            status,
-                            ch.additions.map(u64::from),
-                            ch.deletions.map(u64::from),
-                            repo_changes,
-                        );
-                    }
+            let ItemContent::FileChangeDiff { changes, .. } = &item.content else {
+                continue;
+            };
+            if item.lifecycle != ItemLifecycle::Completed
+                || matches!(
+                    item.tool_state,
+                    Some(
+                        ToolState::Pending
+                            | ToolState::InProgress
+                            | ToolState::WaitingForApproval
+                            | ToolState::Declined
+                            | ToolState::Failed
+                    )
+                )
+            {
+                continue;
+            }
+            for ch in changes.as_slice() {
+                let SafeResourceLocation::Resource { resource } = &ch.resource else {
+                    continue;
+                };
+                let status = match ch.operation {
+                    FileOperation::Created => "added",
+                    FileOperation::Deleted => "deleted",
+                    FileOperation::Updated => "modified",
+                };
+                turn_diff_files.insert((
+                    resource.root_id.as_str().to_owned(),
+                    resource.relative_path.as_str().to_owned(),
+                ));
+                push_edited_file(
+                    &mut seen,
+                    &mut out,
+                    resource.root_id.as_str(),
+                    resource.relative_path.as_str(),
+                    status,
+                    ch.additions.map(u64::from),
+                    ch.deletions.map(u64::from),
+                    repo_changes,
+                );
+            }
+        }
+        for item in turn.items.as_slice() {
+            let ItemContent::ToolCall { presentation, .. } = &item.content else {
+                continue;
+            };
+            if !matches!(item.tool_state, None | Some(ToolState::Completed)) {
+                continue;
+            }
+            let (status, resources, counts) = match presentation {
+                ToolPresentation::Edit {
+                    resources,
+                    additions,
+                    deletions,
+                    ..
+                } => ("modified", resources.as_slice(), (*additions, *deletions)),
+                ToolPresentation::Create {
+                    resources,
+                    additions,
+                    deletions,
+                    ..
+                } => ("added", resources.as_slice(), (*additions, *deletions)),
+                ToolPresentation::Delete {
+                    resources,
+                    additions,
+                    deletions,
+                    ..
+                } => ("deleted", resources.as_slice(), (*additions, *deletions)),
+                ToolPresentation::Move { resources, .. } => {
+                    ("renamed", resources.as_slice(), (None, None))
                 }
-                ItemContent::ToolCall { presentation, .. } => {
-                    if !matches!(item.tool_state, None | Some(ToolState::Completed)) {
-                        continue;
-                    }
-                    let (status, resources, counts) = match presentation {
-                        ToolPresentation::Edit {
-                            resources,
-                            additions,
-                            deletions,
-                            ..
-                        } => ("modified", resources.as_slice(), (*additions, *deletions)),
-                        ToolPresentation::Create {
-                            resources,
-                            additions,
-                            deletions,
-                            ..
-                        } => ("added", resources.as_slice(), (*additions, *deletions)),
-                        ToolPresentation::Delete {
-                            resources,
-                            additions,
-                            deletions,
-                            ..
-                        } => ("deleted", resources.as_slice(), (*additions, *deletions)),
-                        ToolPresentation::Move { resources, .. } => {
-                            ("renamed", resources.as_slice(), (None, None))
-                        }
-                        _ => continue,
-                    };
-                    for loc in resources {
-                        let SafeResourceLocation::Resource { resource } = loc else {
-                            continue;
-                        };
-                        push_edited_file(
-                            &mut seen,
-                            &mut out,
-                            resource.root_id.as_str(),
-                            resource.relative_path.as_str(),
-                            status,
-                            counts.0,
-                            counts.1,
-                            repo_changes,
-                        );
-                    }
+                _ => continue,
+            };
+            for loc in resources {
+                let SafeResourceLocation::Resource { resource } = loc else {
+                    continue;
+                };
+                if turn_diff_files.contains(&(
+                    resource.root_id.as_str().to_owned(),
+                    resource.relative_path.as_str().to_owned(),
+                )) {
+                    continue;
                 }
-                _ => {}
+                push_edited_file(
+                    &mut seen,
+                    &mut out,
+                    resource.root_id.as_str(),
+                    resource.relative_path.as_str(),
+                    status,
+                    counts.0,
+                    counts.1,
+                    repo_changes,
+                );
             }
         }
     }

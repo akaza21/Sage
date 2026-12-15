@@ -390,8 +390,9 @@ pub(super) fn slot_owns_chat_controls(
     }
 }
 
-/// Applies the Find-bar open/close transition: saves scroll + focuses + selects all existing query
-/// text on open (`W22-L6`), and restores pre-Find scroll + clears state on close.
+/// Applies the Find-bar open/close transition: focuses + selects all existing query text on open
+/// (`W22-L6`), and clears transient Find state on close while leaving the scroll position intact
+/// (consistent with clearing the query, `Y3`).
 pub(super) fn sync_find_bar_visibility(
     pane: &mut ChatPane,
     open: bool,
@@ -399,10 +400,6 @@ pub(super) fn sync_find_bar_visibility(
     cx: &mut gpui::Context<ChatPane>,
 ) {
     if open && !pane.was_find_open {
-        pane.find_saved_scroll = Some((
-            pane.scroll_handle.offset(),
-            pane.follow_bottom.is_following(),
-        ));
         pane.find_has_jumped = false;
         pane.find_pending_enter_jump = false;
         pane.find_debounced_query = pane.find_input.read(cx).value().trim().to_lowercase();
@@ -416,10 +413,6 @@ pub(super) fn sync_find_bar_visibility(
     } else if !open && pane.was_find_open {
         pane.find_debounce_task = None;
         pane.find_temp_expanded_turn = None;
-        if !pane.find_has_jumped {
-            pane.restore_pre_find_scroll();
-        }
-        pane.find_saved_scroll = None;
         pane.find_has_jumped = false;
         pane.find_pending_enter_jump = false;
         pane.find_jump_nonce = 0;

@@ -89,6 +89,12 @@ impl SdkTranslator {
             execution,
         };
         apply_display_title(&mut tracked, display_title.as_deref());
+        if matches!(
+            self.tools.insert(id.clone(), tracked),
+            sage_acp_core::ToolInsertOutcome::ActiveCapReached
+        ) {
+            return Ok(());
+        }
         let mut diff_events = Vec::new();
         if !spec.diffs.is_empty()
             && let Some(summary) = self.diffs.open_tool_diffs(
@@ -98,14 +104,9 @@ impl SdkTranslator {
                 &|k| identity.item_id(k),
                 &mut diff_events,
             )?
+            && let Some(tracked) = self.tools.get_mut(&id)
         {
-            apply_file_change_detail(&mut tracked, summary, false);
-        }
-        if matches!(
-            self.tools.insert(id.clone(), tracked),
-            sage_acp_core::ToolInsertOutcome::ActiveCapReached
-        ) {
-            return Ok(());
+            apply_file_change_detail(tracked, summary, false);
         }
         self.push_tool_event(&id, ItemLifecycle::Streaming, identity, out)?;
         out.extend(diff_events);

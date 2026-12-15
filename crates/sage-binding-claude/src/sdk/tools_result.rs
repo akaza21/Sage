@@ -215,8 +215,10 @@ pub(in crate::sdk) fn spec_detail(spec: &ToolSpec) -> Option<ToolDetail> {
 }
 
 pub(in crate::sdk) fn finish_exit_code(
+    name: &str,
     category: ToolCategory,
     failed: bool,
+    background: bool,
     raw_text: Option<&str>,
 ) -> Option<i32> {
     if category != ToolCategory::Execute {
@@ -224,8 +226,10 @@ pub(in crate::sdk) fn finish_exit_code(
     }
     if failed {
         raw_text.and_then(command_exit_code)
-    } else {
+    } else if !background && matches!(name, "Bash" | "PowerShell") {
         Some(0)
+    } else {
+        None
     }
 }
 

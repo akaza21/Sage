@@ -145,7 +145,6 @@ impl ChatPane {
         self.find_parse_cache.clear();
         self.find_match_items.clear();
         self.find_temp_expanded_turn = None;
-        self.find_saved_scroll = None;
         self.find_has_jumped = false;
         self.find_pending_enter_jump = false;
         self.find_jump_nonce = 0;
@@ -180,7 +179,6 @@ impl ChatPane {
             self.find_debounced_query.clear();
             self.find_matches.clear();
             self.find_cache_key = None;
-            self.restore_pre_find_scroll();
             cx.notify();
             return;
         }
@@ -230,22 +228,15 @@ impl ChatPane {
     }
 
     pub(super) fn flush_pending_find_enter_jump(&mut self, cx: &mut Context<Self>) {
-        if self.find_pending_enter_jump && !self.find_matches.is_empty() {
-            self.find_pending_enter_jump = false;
+        if !self.find_pending_enter_jump {
+            return;
+        }
+        // Always consume on the settled post-Enter render so a zero-match query never leaves a
+        // stale jump armed for later streaming turns (`Y3`).
+        self.find_pending_enter_jump = false;
+        if !self.find_matches.is_empty() {
             self.find_has_jumped = true;
             self.jump_to_current_find_match(cx);
-        }
-    }
-
-    pub(super) fn restore_pre_find_scroll(&mut self) {
-        if let Some((saved_offset, was_following)) = self.find_saved_scroll {
-            if was_following {
-                self.follow_bottom.reset();
-                self.scroll_handle.scroll_to_bottom();
-            } else {
-                self.follow_bottom.pause();
-                self.scroll_handle.set_offset(saved_offset);
-            }
         }
     }
 

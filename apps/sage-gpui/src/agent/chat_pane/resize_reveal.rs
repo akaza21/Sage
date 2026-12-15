@@ -330,6 +330,9 @@ pub(super) fn trigger_anchor_restore(
     });
 }
 
+/// Whole-answer fraction fallback used only when no individual line in the `TextView` is
+/// measurable (e.g. a small width change where `gpui-base`'s `reveal_range` did not fire
+/// `on_reveal` because the target line stayed visible, or before text layout runs) (`Y4`).
 fn restore_fallback_offset(
     handle: &ScrollHandle,
     scope: SelectionScope,

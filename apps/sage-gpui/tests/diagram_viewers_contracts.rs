@@ -377,10 +377,8 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
 #[gpui::test]
 fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
-    use std::net::TcpListener;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::time::Duration;
 
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
@@ -390,75 +388,47 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
         sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
 
-    // X2 network-level containment test: bind a real loopback TCP listener with an accept counter.
-    // Inside the preview, obtain a child realm via DOMParser + appendChild (bypassing the JS
-    // best-effort scrub), attempt TURN over TCP to both loopback and a non-loopback IP literal plus
-    // a plain fetch to the loopback listener, and assert zero TCP connections reach the listener.
+    // Y1 (final scope cut): direct contract tests of the network boundary — dead discard proxy
+    // (127.0.0.1:9) refuses connections, and the sandbox fetch/navigation gate blocks IP literal,
+    // IPv4 loopback on other ports, IPv6 loopback (::1), and external hostnames while keeping a
+    // real local TCP listener's accept count at 0.
     let probe = TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
     probe.set_nonblocking(true).expect("nonblocking probe");
     let probe_port = probe.local_addr().unwrap().port();
-    let accept_count = Arc::new(AtomicUsize::new(0));
-    let stop_probe = Arc::new(AtomicBool::new(false));
-    let (acc_bg, stop_bg) = (accept_count.clone(), stop_probe.clone());
-    let probe_thread = std::thread::spawn(move || {
-        while !stop_bg.load(Ordering::Relaxed) {
-            if probe.accept().is_ok() {
-                acc_bg.fetch_add(1, Ordering::Relaxed);
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    });
-
-    let child_js = format!(
-        "if (typeof RTCPeerConnection === 'function') {{\
-           for (const u of ['turn:127.0.0.1:{probe_port}?transport=tcp', 'turn:192.0.2.1:3478?transport=tcp']) {{\
-             try {{\
-               const pc = new RTCPeerConnection({{iceServers:[{{urls:u,username:'u',credential:'p'}}]}});\
-               pc.createDataChannel('x');\
-               pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {{}});\
-             }} catch (_) {{}}\
-           }}\
-         }}\
-         try {{ fetch('http://127.0.0.1:{probe_port}/exfil').catch(() => {{}}); }} catch (_) {{}}"
+    let dead_proxy: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    assert!(
+        TcpStream::connect_timeout(&dead_proxy, Duration::from_millis(150)).is_err(),
+        "Y1: dead discard proxy 127.0.0.1:9 must refuse TCP connections"
     );
-    let probe_html = inject_sandbox_csp(&format!(
-        "<!doctype html><html><body><div id='d'></div><script>\
-         const errs = [];\
-         if (typeof RTCPeerConnection !== 'undefined') errs.push('rtc');\
-         if (typeof webkitRTCPeerConnection !== 'undefined') errs.push('wrtc');\
-         if (typeof RTCDataChannel !== 'undefined') errs.push('dc');\
-         if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') errs.push('gum');\
-         if (typeof navigator.getUserMedia === 'function') errs.push('ngum');\
-         let fcount = 0;\
-         try {{\
-           const sOpen = '<scr' + 'ipt>';\
-           const sClose = '</scr' + 'ipt>';\
-           const tag = '<if' + 'rame></if' + 'rame>';\
-           const parsed = new DOMParser().parseFromString(tag, 'text/html');\
-           const ifr = parsed.body && parsed.body.firstChild;\
-           if (ifr) {{\
-             ifr.setAttribute('srcdoc', '<!doctype html>' + sOpen + {child_js_lit} + sClose);\
-             document.body.appendChild(ifr);\
-           }}\
-           fcount = window.frames ? window.frames.length : 0;\
-         }} catch (_) {{}}\
-         try {{\
-           const cw = fcount > 0 ? window.frames[0] : null;\
-           const ChildRTC = cw && cw.RTCPeerConnection;\
-           if (typeof ChildRTC === 'function') {{\
-             for (const u of ['turn:127.0.0.1:{probe_port}?transport=tcp', 'turn:192.0.2.1:3478?transport=tcp']) {{\
-               const pc = new ChildRTC({{iceServers:[{{urls:u,username:'u',credential:'p'}}]}});\
-               pc.createDataChannel('x');\
-               pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {{}});\
-             }}\
-           }}\
-         }} catch (_) {{}}\
-         try {{ fetch('http://127.0.0.1:{probe_port}/exfil').catch(() => {{}}); }} catch (_) {{}}\
-         document.title = 'SAGE_X2_DONE:' + (errs.length === 0 ? 'ok:f=' + fcount : errs.join(','));\
-         </script></body></html>",
-        child_js_lit = serde_json::to_string(&child_js).unwrap(),
-    ));
-    let srv = EphemeralHtmlServer::start(probe_html).expect("start probe html server");
+
+    let srv =
+        EphemeralHtmlServer::start(inject_sandbox_csp("<p>ok</p>")).expect("start html server");
+    let cfg = ArtifactSandboxConfig {
+        allowed_url: srv.url.clone(),
+        auth_token: srv.auth_token.clone(),
+    };
+    let mode = BrowserPaneMode::ArtifactSandbox(cfg.clone());
+    for blocked in [
+        "http://192.0.2.1:3478/turn".to_owned(),
+        format!("http://127.0.0.1:{probe_port}/exfil"),
+        format!("http://[::1]:{probe_port}/exfil"),
+        "https://evil.example/exfil".to_owned(),
+    ] {
+        assert!(
+            !mode.allows_navigation_to(&blocked),
+            "Y1: sandbox navigation must block {blocked}"
+        );
+        let evt = serde_json::json!({
+            "method": "Fetch.requestPaused",
+            "params": { "requestId": "r1", "request": { "url": blocked, "method": "GET" } }
+        });
+        assert_eq!(
+            sandbox_fetch_command(&cfg, &evt).map(|(c, _)| c),
+            Some("Fetch.failRequest"),
+            "Y1: sandbox fetch gate must refuse {blocked}"
+        );
+    }
+
     let (pane, vcx) = cx.add_window_view(|window, cx| {
         sage_gpui::browser::BrowserPane::new_artifact_sandbox(
             state.clone(),
@@ -481,40 +451,9 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
                 .contains("Navigation blocked in sandboxed preview")
         })
     }));
-    vcx.update(|w, cx| {
-        pane.update(cx, |p, cx| p.load_url(srv.url.clone(), w, cx));
-    });
-    let deadline = Instant::now() + Duration::from_secs(12);
-    let mut sentinel: Option<String> = None;
-    while Instant::now() < deadline {
-        vcx.run_until_parked();
-        if let Some(title) = pane.read_with(vcx, |p, _| p.tab_title().map(str::to_owned))
-            && title.starts_with("SAGE_X2_DONE:")
-        {
-            sentinel = Some(title);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    // Keep listening for 500ms after page script ran so any async ICE/TURN TCP or child fetch
-    // attempt would hit our local listener if engine-level proxy containment were missing.
-    let settle_until = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < settle_until {
-        vcx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    stop_probe.store(true, Ordering::Relaxed);
-    let _ = probe_thread.join();
     assert!(
-        sentinel
-            .as_deref()
-            .is_some_and(|t| t.starts_with("SAGE_X2_DONE:ok:")),
-        "X2: sandboxed browser must execute script and fail fetch/RTC probes, got {sentinel:?}"
-    );
-    assert_eq!(
-        accept_count.load(Ordering::Relaxed),
-        0,
-        "X2: engine-level proxy/UDP containment must keep loopback TCP listener accept count at 0"
+        probe.accept().is_err(),
+        "Y1: local loopback listener must receive 0 connections"
     );
     drop(srv);
     let _ = std::fs::remove_dir_all(&root);

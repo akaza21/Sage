@@ -94,7 +94,7 @@ fn strip_matching_tags(raw: &str, should_strip: impl Fn(&str, &str) -> bool) -> 
         let name = &raw[name_start..idx];
         let boundary = bytes
             .get(idx)
-            .is_none_or(|b| matches!(b, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'\x0C' | b'/'));
+            .is_none_or(|b| matches!(b, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/'));
         if boundary
             && !name.is_empty()
             && let Some(end_rel) = raw[idx..].find('>')

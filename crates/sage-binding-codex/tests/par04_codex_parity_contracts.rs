@@ -1,14 +1,4 @@
-//! Black-box contract tests for PAR-04 Codex binding parity.
-//!
-//! Contracts locked in:
-//! 1. Replaying the scrubbed captured Codex app-server turn normalizes `webSearch[search]` structured
-//!    sources, `webSearch[openPage]` -> `Fetch` + `WebFetch`, `fileChange(add)` -> `Create` +
-//!    `FileChangeDiff` (including in-progress start), `fileChange(delete)` -> `Delete`,
-//!    `mcpToolCall` `display_title` + `read_only`, unwrapped PowerShell `display_command`,
-//!    read-only PowerShell explore (`Get-ChildItem` -> `List`, `Select-String` -> `Search`,
-//!    `Get-Content` -> `Read`), `turn/plan/updated` `failed`/`skipped`/`cancelled` states,
-//!    empty-summary `reasoning` stub with `duration_ms`, `agentMessage` `phase`, and
-//!    `subAgentActivity` `model`/`reasoning_effort`/`operation`.
+//! Black-box contract tests for PAR-04 Codex binding parity + Z1 mutating-shell safety.
 
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,7 +9,7 @@ use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageRootId},
     intent::{
         FileChangeOperation, NormalizedPayload, NormalizedPlanState, SafeResourceRef, TextPhase,
-        ToolCategory, ToolDetail, UnavailableResourceReason,
+        ToolCategory, ToolDetail, ToolExecution, UnavailableResourceReason,
     },
     lifecycle::{ItemLifecycle, ToolState},
 };
@@ -34,11 +24,8 @@ const CODEX_FIXTURE: &str = include_str!("fixtures/codex-app-server-turn.jsonl")
 struct RepoMapper;
 
 impl ResourceMapper for RepoMapper {
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        let norm = absolute_path.replace('\\', "/");
+    fn map_existing(&self, abs: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+        let norm = abs.replace('\\', "/");
         let rel = norm
             .strip_prefix("D:/repo/")
             .ok_or(UnavailableResourceReason::Foreign)?;
@@ -49,8 +36,8 @@ impl ResourceMapper for RepoMapper {
             .map_err(|_| UnavailableResourceReason::Unsupported)
     }
 
-    fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
-        let norm = absolute_path.replace('\\', "/");
+    fn map_missing_display(&self, abs: &str) -> Option<SafeResourceRef> {
+        let norm = abs.replace('\\', "/");
         let rel = norm.strip_prefix("D:/repo/")?;
         SafeResourceRef::new(SageRootId::parse("root-par04").expect("valid root"), rel).ok()
     }
@@ -96,7 +83,7 @@ fn live_adapter() -> CodexAdapter {
         Some(InstalledHarness {
             id: "codex",
             executable: exe,
-            version: None,
+            version: None
         }),
         None,
     ));
@@ -132,7 +119,7 @@ fn live_adapter() -> CodexAdapter {
             br#"{"id":2,"result":{"thread":{"id":"thread-par04"}}}"#,
             &NoResources,
         )
-        .expect("thread bound");
+        .expect("thread");
     let prompt = Prompt::new("prompt", "run parity").expect("prompt");
     let client = RequiredText::new("client", "client-par04").expect("client");
     adapter.prompt(3, &prompt, &client).expect("prompt req");
@@ -146,220 +133,143 @@ fn live_adapter() -> CodexAdapter {
     adapter
 }
 
+fn completed_tool<'a>(
+    events: &'a [IncomingEvent],
+    suffix: &str,
+) -> Option<(ToolCategory, &'a ToolExecution, Option<&'a str>)> {
+    events.iter().rev().find_map(|ev| match ev {
+        IncomingEvent::Item {
+            id,
+            lifecycle: ItemLifecycle::Completed,
+            payload:
+                NormalizedPayload::ToolCall {
+                    category,
+                    execution,
+                    output_summary,
+                    ..
+                },
+            ..
+        } if id.external_id.as_str().ends_with(suffix) => Some((
+            *category,
+            execution,
+            output_summary.as_ref().map(|s| s.as_str()),
+        )),
+        _ => None,
+    })
+}
+
 #[test]
 fn par04_captured_codex_turn_parity_contracts() {
     let mut adapter = live_adapter();
     let mut events = Vec::new();
     for line in CODEX_FIXTURE.lines().filter(|l| !l.trim().is_empty()) {
-        let disp = adapter
+        if let IngressDisposition::Events(batch) = adapter
             .ingest(line.as_bytes(), &RepoMapper)
-            .unwrap_or_else(|err| panic!("ingest failed ({err:?}) on line: {line}"));
-        if let IngressDisposition::Events(batch) = disp {
+            .unwrap_or_else(|err| panic!("ingest failed ({err:?}) on line: {line}"))
+        {
             events.extend(batch);
         }
     }
 
-    // 1. webSearch[search] has structured sources (>= 5).
-    let ws_sources = events.iter().find_map(|ev| match ev {
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload:
-                NormalizedPayload::ToolCall {
-                    category: ToolCategory::WebSearch,
-                    execution,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str().ends_with("ws_search") => match execution.detail.as_deref() {
-            Some(ToolDetail::WebSearch { query, sources }) => {
-                Some((query.as_str().to_owned(), sources.as_slice().len()))
-            }
-            _ => None,
-        },
-        _ => None,
-    });
-    assert_eq!(ws_sources, Some(("mermaid flowchart syntax".into(), 5)));
+    // 1. webSearch[search] has structured sources (>= 5) and no raw JSON in output_summary (Z5).
+    let (ws_cat, ws_exec, ws_out) = completed_tool(&events, "ws_search").expect("ws_search");
+    assert_eq!(ws_cat, ToolCategory::WebSearch);
+    assert!(
+        ws_out.is_none(),
+        "Z5: webSearch with parsed sources must not dump raw JSON into output_summary"
+    );
+    assert!(matches!(
+        ws_exec.detail.as_deref(),
+        Some(ToolDetail::WebSearch { query, sources })
+            if query.as_str() == "mermaid flowchart syntax" && sources.as_slice().len() == 5
+    ));
 
     // 2. webSearch[openPage] -> Fetch + ToolDetail::WebFetch.
-    let fetch = events.iter().find_map(|ev| match ev {
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload:
-                NormalizedPayload::ToolCall {
-                    category,
-                    execution,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str().ends_with("ws_open") => match execution.detail.as_deref() {
-            Some(ToolDetail::WebFetch { url, title, .. }) => Some((
-                *category,
-                url.as_str().to_owned(),
-                title.as_ref().map(|t| t.as_str().to_owned()),
-            )),
-            _ => None,
-        },
-        _ => None,
-    });
-    assert_eq!(
-        fetch,
-        Some((
-            ToolCategory::Fetch,
-            "https://example.com".into(),
-            Some("Example Domain".into())
-        ))
-    );
-
-    // 3. fileChange(add) -> in-progress started + Create + ToolDetail::FileChange + FileChangeDiff.
-    let started_create = events.iter().any(|ev| {
-        matches!(
-            ev,
-            IncomingEvent::Item {
-                id,
-                lifecycle: ItemLifecycle::Started,
-                tool_state: Some(ToolState::InProgress),
-                payload: NormalizedPayload::ToolCall {
-                    category: ToolCategory::Create,
-                    ..
-                },
-                ..
-            } if id.external_id.as_str().ends_with("fc_add:edit")
-        )
-    });
-    assert!(
-        started_create,
-        "fileChange(add) must emit in-progress Create tool on item/started"
-    );
-    let completed_create = events.iter().find_map(|ev| match ev {
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload:
-                NormalizedPayload::ToolCall {
-                    category,
-                    execution,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str().ends_with("fc_add:edit") => {
-            Some((*category, execution.detail.clone()))
-        }
-        _ => None,
-    });
+    let (open_cat, open_exec, _) = completed_tool(&events, "ws_open").expect("ws_open");
+    assert_eq!(open_cat, ToolCategory::Fetch);
     assert!(matches!(
-        completed_create,
-        Some((
-            ToolCategory::Create,
-            Some(detail)
-        )) if matches!(
-            detail.as_ref(),
-            ToolDetail::FileChange {
-                operation: FileChangeOperation::Created,
-                additions: Some(1),
-                deletions: Some(0),
-                ..
-            }
-        )
+        open_exec.detail.as_deref(),
+        Some(ToolDetail::WebFetch { url, title, .. })
+            if url.as_str() == "https://example.com"
+                && title.as_ref().map(|t| t.as_str()) == Some("Example Domain")
+    ));
+
+    // 3. fileChange(add) -> in-progress started + Create + FileChange detail + FileChangeDiff.
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        IncomingEvent::Item {
+            id,
+            lifecycle: ItemLifecycle::Started,
+            tool_state: Some(ToolState::InProgress),
+            payload: NormalizedPayload::ToolCall { category: ToolCategory::Create, .. },
+            ..
+        } if id.external_id.as_str().ends_with("fc_add:edit")
+    )));
+    let (add_cat, add_exec, _) = completed_tool(&events, "fc_add:edit").expect("fc_add");
+    assert_eq!(add_cat, ToolCategory::Create);
+    assert!(matches!(
+        add_exec.detail.as_deref(),
+        Some(ToolDetail::FileChange {
+            operation: FileChangeOperation::Created,
+            additions: Some(1),
+            deletions: Some(0),
+            ..
+        })
     ));
     assert!(events.iter().any(|ev| matches!(
         ev,
         IncomingEvent::Item {
             id,
             lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::FileChangeDiff {
-                operation: FileChangeOperation::Created,
-                ..
-            },
+            payload: NormalizedPayload::FileChangeDiff { operation: FileChangeOperation::Created, .. },
             ..
         } if id.external_id.as_str().ends_with("fc_add")
     )));
 
     // 4. fileChange(delete) -> Delete.
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::ToolCall {
-                category: ToolCategory::Delete,
-                ..
-            },
-            ..
-        } if id.external_id.as_str().ends_with("fc_del:edit")
-    )));
+    assert_eq!(
+        completed_tool(&events, "fc_del:edit").map(|t| t.0),
+        Some(ToolCategory::Delete)
+    );
 
     // 5. mcpToolCall display_title and read_only.
-    let mcp = events.iter().find_map(|ev| match ev {
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::ToolCall { execution, .. },
-            ..
-        } if id.external_id.as_str().ends_with("mcp_1") => execution.detail.clone(),
-        _ => None,
-    });
+    let (_, mcp_exec, _) = completed_tool(&events, "mcp_1").expect("mcp_1");
     assert!(matches!(
-        mcp.as_deref(),
-        Some(ToolDetail::Mcp {
-            server,
-            tool,
-            display_title: Some(title),
-            read_only: true,
-        }) if server.as_str() == "node_repl"
-            && tool.as_str() == "js"
-            && title.as_str() == "Verifying the three sandbox changes without writing files"
+        mcp_exec.detail.as_deref(),
+        Some(ToolDetail::Mcp { server, tool, display_title: Some(t), read_only: true })
+            if server.as_str() == "node_repl"
+                && tool.as_str() == "js"
+                && t.as_str() == "Verifying the three sandbox changes without writing files"
     ));
 
     // 6. Unwrapped PowerShell display_command == Some("git status").
-    let git_cmd = events.iter().find_map(|ev| match ev {
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload:
-                NormalizedPayload::ToolCall {
-                    category: ToolCategory::Execute,
-                    execution,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str().ends_with("exec_git") => match execution.detail.as_deref() {
-            Some(ToolDetail::Execute { display_command }) => {
-                display_command.as_ref().map(|c| c.as_str().to_owned())
-            }
-            _ => None,
-        },
-        _ => None,
-    });
-    assert_eq!(git_cmd.as_deref(), Some("git status"));
+    let (git_cat, git_exec, _) = completed_tool(&events, "exec_git").expect("exec_git");
+    assert_eq!(git_cat, ToolCategory::Execute);
+    assert!(matches!(
+        git_exec.detail.as_deref(),
+        Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git status"
+    ));
 
-    // 7. Read-only explore classification: Get-ChildItem -> List, Select-String -> Search, Get-Content -> Read.
-    for (suffix, expected_cat) in [
+    // 7. Read-only explore classification + child Get-Content.
+    for (suffix, want) in [
         ("exec_gci", ToolCategory::List),
         ("exec_search", ToolCategory::Search),
         ("exec_read", ToolCategory::Read),
     ] {
-        let got = events.iter().find_map(|ev| match ev {
-            IncomingEvent::Item {
-                id,
-                lifecycle: ItemLifecycle::Completed,
-                payload: NormalizedPayload::ToolCall { category, .. },
-                ..
-            } if id.external_id.as_str().ends_with(suffix) => Some(*category),
-            _ => None,
-        });
-        assert_eq!(got, Some(expected_cat), "command {suffix}");
+        assert_eq!(
+            completed_tool(&events, suffix).map(|t| t.0),
+            Some(want),
+            "{suffix}"
+        );
     }
-    let child_gc_cat = events.iter().find_map(|ev| match ev {
+    assert!(events.iter().any(|ev| matches!(
+        ev,
         IncomingEvent::ChildLiveItem {
             item_id,
-            payload: NormalizedPayload::ToolCall { category, .. },
+            payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. },
             ..
-        } if item_id.as_str() == "exec_child_gc" => Some(*category),
-        _ => None,
-    });
-    assert_eq!(child_gc_cat, Some(ToolCategory::Read));
+        } if item_id.as_str() == "exec_child_gc"
+    )));
 
     // 8. turn/plan/updated preserves failed / skipped / cancelled states.
     let plan_states: Vec<NormalizedPlanState> = events
@@ -371,7 +281,7 @@ fn par04_captured_codex_turn_parity_contracts() {
             } => Some(entries.as_slice().iter().map(|e| e.state).collect()),
             _ => None,
         })
-        .expect("plan entries emitted");
+        .expect("plan entries");
     assert_eq!(
         plan_states,
         vec![
@@ -383,82 +293,46 @@ fn par04_captured_codex_turn_parity_contracts() {
     );
 
     // 9. Empty-summary reasoning stub preserves duration_ms == 1080.
-    let reasoning_ms = events.iter().find_map(|ev| match ev {
+    assert!(events.iter().any(|ev| matches!(
+        ev,
         IncomingEvent::Item {
             id,
             lifecycle: ItemLifecycle::Completed,
-            payload:
-                NormalizedPayload::ThoughtSummary {
-                    summary,
-                    duration_ms,
-                    ..
-                },
+            payload: NormalizedPayload::ThoughtSummary { summary, duration_ms: Some(1080), .. },
             ..
-        } if id.external_id.as_str().ends_with("rs_1") && summary.as_str().is_empty() => {
-            *duration_ms
-        }
-        _ => None,
-    });
-    assert_eq!(reasoning_ms, Some(1080));
+        } if id.external_id.as_str().ends_with("rs_1") && summary.as_str().is_empty()
+    )));
 
-    // 10. agentMessage propagates phase (Commentary and FinalAnswer).
-    let phases: Vec<(String, Option<TextPhase>)> = events
-        .iter()
-        .filter_map(|ev| match ev {
+    // 10. agentMessage phase + subAgentActivity model/effort/operation.
+    for (suffix, want) in [
+        ("msg_commentary", Some(TextPhase::Commentary)),
+        ("msg_final", Some(TextPhase::FinalAnswer)),
+    ] {
+        assert!(events.iter().any(|ev| matches!(
+            ev,
             IncomingEvent::Item {
                 id,
                 lifecycle: ItemLifecycle::Completed,
                 payload: NormalizedPayload::Text { phase, .. },
                 ..
-            } if id.external_id.as_str().ends_with("msg_commentary")
-                || id.external_id.as_str().ends_with("msg_final") =>
-            {
-                Some((
-                    id.external_id
-                        .as_str()
-                        .rsplit(':')
-                        .next()
-                        .unwrap_or("")
-                        .to_owned(),
-                    *phase,
-                ))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        phases,
-        vec![
-            ("msg_commentary".into(), Some(TextPhase::Commentary)),
-            ("msg_final".into(), Some(TextPhase::FinalAnswer)),
-        ]
-    );
-
-    // 11. subAgentActivity preserves model, reasoning_effort, and operation.
-    let subagent = events.iter().any(|ev| {
-        matches!(
-            ev,
-            IncomingEvent::ChildThreadItem {
-                payload: NormalizedPayload::Collaboration {
-                    operation: Some(op),
-                    model: Some(model),
-                    reasoning_effort: Some(effort),
-                    ..
-                },
+            } if id.external_id.as_str().ends_with(suffix) && *phase == want
+        )));
+    }
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        IncomingEvent::ChildThreadItem {
+            payload: NormalizedPayload::Collaboration {
+                operation: Some(op),
+                model: Some(model),
+                reasoning_effort: Some(effort),
                 ..
-            } if op.as_str() == "started"
-                && model.as_str() == "gpt-6.3-astra"
-                && effort.as_str() == "xhigh"
-        )
-    });
-    assert!(
-        subagent,
-        "subAgentActivity must preserve operation, model, and reasoning_effort"
-    );
+            },
+            ..
+        } if op.as_str() == "started" && model.as_str() == "gpt-6.3-astra" && effort.as_str() == "xhigh"
+    )));
 
-    // Z1: mutating commands inside unknown commandActions must stay ToolCategory::Execute
-    // (never Read/Search/List, which would skip workspace capture).
-    let mut adapter = live_adapter();
+    // 11. Z1: mutating commands inside unknown commandActions must stay ToolCategory::Execute.
+    let mut neg = live_adapter();
     for (idx, cmd) in [
         "del foo.txt | Select-String x",
         "Stop-Process -Name x | Select-String y",
@@ -495,24 +369,16 @@ fn par04_captured_codex_turn_parity_contracts() {
                 }
             }
         });
-        let disp = adapter
+        let IngressDisposition::Events(batch) = neg
             .ingest(&serde_json::to_vec(&msg).unwrap(), &RepoMapper)
-            .expect("ingest mutating cmd");
-        let IngressDisposition::Events(batch) = disp else {
+            .expect("ingest")
+        else {
             panic!("expected events for {cmd:?}");
         };
-        let cat = batch.iter().find_map(|ev| match ev {
-            IncomingEvent::Item {
-                id: item_id,
-                payload: NormalizedPayload::ToolCall { category, .. },
-                ..
-            } if item_id.external_id.as_str().ends_with(&id) => Some(*category),
-            _ => None,
-        });
         assert_eq!(
-            cat,
+            completed_tool(&batch, &id).map(|t| t.0),
             Some(ToolCategory::Execute),
-            "Z1: mutating command {cmd:?} must classify as Execute, not {cat:?}"
+            "{cmd:?}"
         );
     }
 }

@@ -1,13 +1,13 @@
 //! Black-box contract tests for PAR-03 Claude Code binding parity.
 //!
 //! Contracts locked in:
-//! 1. Replaying the scrubbed captured Claude stream-json turn normalizes PowerShell `exit_code == Some(0)`,
-//!    `Write` -> `Create` + `FileChangeDiff`, `WebSearch` `sources >= 5`, `WebFetch` `url`,
-//!    `Agent` -> `Collaboration` with a child `Read`, non-dropped `ThoughtSummary` from `thinking_tokens`,
+//! 1. Scrubbed captured Claude turn normalizes PowerShell `exit_code == Some(0)`, `Write` -> `Create`
+//!    + `FileChangeDiff`, `WebSearch` `sources >= 5`, `WebFetch` `url`, `Agent` -> `Collaboration`
+//!    with child `Read`, non-dropped `ThoughtSummary` (`estimated_tokens` + `duration_ms`),
 //!    `ToolSearch` -> `Other`, and MCP `display_title`.
-//! 2. `ExitPlanMode` carries `plan_markdown` in `ToolDetail::SwitchMode`, `system:compact_boundary`
-//!    emits `CompactionNotice`, `text_editor_code_execution` populates `locations`, and `.claude/plans/*`
-//!    writes keep `ToolCategory::Think` across `tool_result` without being re-classified as `Edit`.
+//! 2. `ExitPlanMode` `plan_markdown`, `system:compact_boundary` -> `CompactionNotice`,
+//!    `text_editor_code_execution` `locations`, `.claude/plans/*` preserving `ToolCategory::Think`,
+//!    and `WebSearch` `Links: [...]` fallback.
 
 use sage_acp_core::{
     AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper, test_support::prompt_command,
@@ -17,9 +17,9 @@ use sage_acp_protocol::{
     contract::SageRootId,
     intent::{
         FileChangeOperation, NormalizedPayload, SafeResourceLocation, SafeResourceRef,
-        ToolCategory, ToolDetail, UnavailableResourceReason,
+        ToolCategory, ToolDetail, ToolExecution, UnavailableResourceReason,
     },
-    lifecycle::ToolState,
+    lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_binding_claude::sdk::test_support::{frame, ready};
 use serde_json::{Value, json};
@@ -29,11 +29,8 @@ const CLAUDE_FIXTURE: &str = include_str!("fixtures/claude-stream-json-turn.json
 struct RepoMapper;
 
 impl ResourceMapper for RepoMapper {
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        let norm = absolute_path.replace('\\', "/");
+    fn map_existing(&self, abs: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+        let norm = abs.replace('\\', "/");
         let rel = norm
             .strip_prefix("D:/repo/")
             .or_else(|| norm.strip_prefix("/w/"))
@@ -45,8 +42,8 @@ impl ResourceMapper for RepoMapper {
             .map_err(|_| UnavailableResourceReason::Unsupported)
     }
 
-    fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
-        let norm = absolute_path.replace('\\', "/");
+    fn map_missing_display(&self, abs: &str) -> Option<SafeResourceRef> {
+        let norm = abs.replace('\\', "/");
         let rel = norm
             .strip_prefix("D:/repo/")
             .or_else(|| norm.strip_prefix("/w/"))?;
@@ -66,190 +63,153 @@ fn replay_frames(frames: impl IntoIterator<Item = Value>) -> Vec<AdapterEvent> {
     runtime
         .resolve_egress(egress.into_token(), EgressResolution::Written)
         .expect("prompt egress");
-    let mut events = Vec::new();
-    for value in frames {
-        let (batch_events, _) = runtime
-            .ingest(&frame(value), &RepoMapper)
-            .expect("ingest frame")
-            .into_parts();
-        events.extend(batch_events);
-    }
-    events
+    frames
+        .into_iter()
+        .flat_map(|v| {
+            runtime
+                .ingest(&frame(v), &RepoMapper)
+                .expect("ingest")
+                .into_parts()
+                .0
+        })
+        .collect()
+}
+
+fn tool_call<'a>(
+    events: &'a [AdapterEvent],
+    ext_id: &str,
+    completed_only: bool,
+) -> Option<(
+    ToolCategory,
+    &'a ToolExecution,
+    Option<&'a str>,
+    &'a [SafeResourceLocation],
+)> {
+    events.iter().rev().find_map(|ev| match ev {
+        AdapterEvent::Item {
+            id,
+            tool_state,
+            payload:
+                NormalizedPayload::ToolCall {
+                    category,
+                    execution,
+                    output_summary,
+                    locations,
+                    ..
+                },
+            ..
+        } if id.external_id.as_str() == ext_id
+            && (!completed_only || *tool_state == Some(ToolState::Completed)) =>
+        {
+            Some((
+                *category,
+                execution,
+                output_summary.as_ref().map(|s| s.as_str()),
+                locations.as_slice(),
+            ))
+        }
+        _ => None,
+    })
 }
 
 #[test]
 fn par03_captured_claude_turn_parity_contracts() {
-    let frames: Vec<Value> = CLAUDE_FIXTURE
+    let frames = CLAUDE_FIXTURE
         .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).expect("valid fixture json"))
-        .collect();
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid fixture json"));
     let events = replay_frames(frames);
 
     // 1. PowerShell exit_code == Some(0) on success.
-    let ps_done = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            tool_state: Some(ToolState::Completed),
-            payload:
-                NormalizedPayload::ToolCall {
-                    category,
-                    execution,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str() == "toolu_ps_git" => Some((*category, execution.exit_code)),
-        _ => None,
-    });
-    assert_eq!(ps_done, Some((ToolCategory::Execute, Some(0))));
+    let (ps_cat, ps_exec, _, _) = tool_call(&events, "toolu_ps_git", true).expect("ps");
+    assert_eq!(
+        (ps_cat, ps_exec.exit_code),
+        (ToolCategory::Execute, Some(0))
+    );
 
-    // 2. Write -> Create, with ToolDetail::FileChange(Created) and a linked FileChangeDiff.
-    let write_done = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            tool_state: Some(ToolState::Completed),
-            payload:
-                NormalizedPayload::ToolCall {
-                    category,
-                    execution,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str() == "toolu_write" => {
-            Some((*category, execution.detail.clone()))
-        }
-        _ => None,
-    });
-    let Some((write_cat, Some(write_detail))) = write_done else {
-        panic!("expected completed Write tool with FileChange detail");
-    };
-    assert_eq!(write_cat, ToolCategory::Create);
+    // 2. Write -> Create + ToolDetail::FileChange(Created) + linked FileChangeDiff.
+    let (w_cat, w_exec, _, _) = tool_call(&events, "toolu_write", true).expect("write");
+    assert_eq!(w_cat, ToolCategory::Create);
     assert!(matches!(
-        write_detail.as_ref(),
-        ToolDetail::FileChange {
+        w_exec.detail.as_deref(),
+        Some(ToolDetail::FileChange {
             operation: FileChangeOperation::Created,
             additions: Some(1),
             deletions: Some(0),
             ..
-        }
+        })
     ));
-    let has_create_diff = events.iter().any(|ev| {
-        matches!(
-            ev,
-            AdapterEvent::Item {
-                id,
-                payload: NormalizedPayload::FileChangeDiff {
-                    operation: FileChangeOperation::Created,
-                    ..
-                },
-                ..
-            } if id.external_id.as_str() == "toolu_write:diff:0"
-        )
-    });
-    assert!(
-        has_create_diff,
-        "Write must emit linked FileChangeDiff(Created)"
-    );
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::Item {
+            id,
+            payload: NormalizedPayload::FileChangeDiff { operation: FileChangeOperation::Created, .. },
+            ..
+        } if id.external_id.as_str() == "toolu_write:diff:0"
+    )));
 
     // 3. WebSearch sources >= 5.
-    let search_sources = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            tool_state: Some(ToolState::Completed),
-            payload: NormalizedPayload::ToolCall { execution, .. },
-            ..
-        } if id.external_id.as_str() == "toolu_websearch" => match execution.detail.as_deref() {
-            Some(ToolDetail::WebSearch { query, sources }) => {
-                Some((query.as_str().to_owned(), sources.as_slice().len()))
-            }
-            _ => None,
-        },
-        _ => None,
-    });
-    let (query, count) = search_sources.expect("completed WebSearch with detail");
-    assert_eq!(query, "mermaid flowchart syntax");
-    assert!(count >= 5, "expected >= 5 web sources, got {count}");
+    let (_, ws_exec, _, _) = tool_call(&events, "toolu_websearch", true).expect("websearch");
+    assert!(matches!(
+        ws_exec.detail.as_deref(),
+        Some(ToolDetail::WebSearch { query, sources })
+            if query.as_str() == "mermaid flowchart syntax" && sources.as_slice().len() >= 5
+    ));
 
-    // 4. WebFetch carries typed url in ToolDetail::WebFetch.
-    let fetch_url = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            tool_state: Some(ToolState::Completed),
-            payload: NormalizedPayload::ToolCall { execution, .. },
-            ..
-        } if id.external_id.as_str() == "toolu_webfetch" => match execution.detail.as_deref() {
-            Some(ToolDetail::WebFetch { url, .. }) => Some(url.as_str().to_owned()),
-            _ => None,
-        },
-        _ => None,
-    });
-    assert_eq!(fetch_url.as_deref(), Some("https://example.com"));
+    // 4. WebFetch typed url.
+    let (_, wf_exec, _, _) = tool_call(&events, "toolu_webfetch", true).expect("webfetch");
+    assert!(matches!(
+        wf_exec.detail.as_deref(),
+        Some(ToolDetail::WebFetch { url, .. }) if url.as_str() == "https://example.com"
+    ));
 
-    // 5. Agent -> Collaboration with a child Read.
-    let has_collab = events.iter().any(|ev| {
-        matches!(
-            ev,
-            AdapterEvent::ChildThreadItem {
-                payload: NormalizedPayload::Collaboration { .. },
-                child_thread_id,
-                ..
-            } if child_thread_id.as_str() == "toolu_agent"
-        )
-    });
-    assert!(has_collab, "Agent must emit Collaboration ChildThreadItem");
-    let has_child_read = events.iter().any(|ev| {
-        matches!(
-            ev,
-            AdapterEvent::ChildLiveItem {
-                child_thread_id,
-                payload: NormalizedPayload::ToolCall {
-                    category: ToolCategory::Read,
+    // 5. Agent -> Collaboration + child Read.
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::ChildThreadItem {
+            child_thread_id,
+            payload: NormalizedPayload::Collaboration { .. },
+            ..
+        } if child_thread_id.as_str() == "toolu_agent"
+    )));
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::ChildLiveItem {
+            child_thread_id,
+            payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. },
+            ..
+        } if child_thread_id.as_str() == "toolu_agent"
+    )));
+
+    // 6. Encrypted thinking -> non-dropped ThoughtSummary with estimated_tokens AND duration_ms (Z5).
+    let thought = events.iter().rev().find_map(|ev| match ev {
+        AdapterEvent::Item {
+            lifecycle: ItemLifecycle::Completed,
+            payload:
+                NormalizedPayload::ThoughtSummary {
+                    duration_ms,
+                    estimated_tokens,
                     ..
                 },
-                ..
-            } if child_thread_id.as_str() == "toolu_agent"
-        )
+            ..
+        } => Some((*duration_ms, *estimated_tokens)),
+        _ => None,
     });
-    assert!(has_child_read, "Agent subagent must emit child Read tool");
-
-    // 6. thinking_tokens -> non-dropped ThoughtSummary with estimated_tokens.
-    let thought_tokens = events
-        .iter()
-        .filter_map(|ev| match ev {
-            AdapterEvent::Item {
-                payload:
-                    NormalizedPayload::ThoughtSummary {
-                        estimated_tokens, ..
-                    },
-                ..
-            } => *estimated_tokens,
-            _ => None,
-        })
-        .max();
-    assert_eq!(thought_tokens, Some(204));
+    assert!(
+        matches!(thought, Some((Some(_), Some(204)))),
+        "Z5: completed Claude encrypted thinking must carry duration_ms and estimated_tokens=204, got {thought:?}"
+    );
 
     // 7. ToolSearch -> Other.
-    let tool_search_cat = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            payload: NormalizedPayload::ToolCall { category, .. },
-            ..
-        } if id.external_id.as_str() == "toolu_toolsearch" => Some(*category),
-        _ => None,
-    });
-    assert_eq!(tool_search_cat, Some(ToolCategory::Other));
+    assert_eq!(
+        tool_call(&events, "toolu_toolsearch", false).map(|t| t.0),
+        Some(ToolCategory::Other)
+    );
 
-    // 8. MCP call populates ToolDetail::Mcp with display_title from tool_use_meta.
-    let mcp_detail = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            payload: NormalizedPayload::ToolCall { execution, .. },
-            ..
-        } if id.external_id.as_str() == "toolu_mcp" => execution.detail.clone(),
-        _ => None,
-    });
+    // 8. MCP display_title from tool_use_meta.
+    let (_, mcp_exec, _, _) = tool_call(&events, "toolu_mcp", false).expect("mcp");
     assert!(matches!(
-        mcp_detail.as_deref(),
+        mcp_exec.detail.as_deref(),
         Some(ToolDetail::Mcp { server, tool, display_title, .. })
             if server.as_str() == "claude_ai_Claude_Docs"
                 && tool.as_str() == "guide"
@@ -264,104 +224,48 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
             {"type":"tool_use","id":"t-exit","name":"ExitPlanMode","input":{"plan":"# Migration Plan\n1. Schema\n2. UI"}},
             {"type":"tool_use","id":"t-plan","name":"Write","input":{"file_path":"C:\\Users\\user\\.claude\\plans\\draft.md","content":"# Draft"}},
             {"type":"tool_use","id":"t-tece","name":"text_editor_code_execution","input":{"path":"D:\\repo\\sample.py","command":"str_replace"}},
-            {"type":"tool_use","id":"t-ws-text","name":"WebSearch","input":{"query":"rust gpui"}}
+            {"type":"tool_use","id":"t-ws-text","name":"WebSearch","input":{"query":"rust gpui"}},
+            {"type":"tool_use","id":"t-bg","name":"Bash","input":{"command":"sleep 5","run_in_background":true}}
         ]}}),
         json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[
             {"type":"tool_result","tool_use_id":"t-plan","content":"Plan file saved cleanly."},
-            {"type":"tool_result","tool_use_id":"t-ws-text","content":"Links: [{\"title\":\"GPUI\",\"url\":\"https://gpui.rs\"}]"}
-        ]}}),
+            {"type":"tool_result","tool_use_id":"t-ws-text","content":"Links: [{\"title\":\"GPUI\",\"url\":\"https://gpui.rs\"}]"},
+            {"type":"tool_result","tool_use_id":"t-bg","content":"Running in background"}
+        ]},"tool_use_result":{"backgroundTaskId":"bg-1"}}),
         json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":12000,"post_tokens":3000}}),
         json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","usage":{}}),
     ]);
 
-    // ExitPlanMode -> ToolDetail::SwitchMode.plan_markdown
-    let plan_md = events.iter().find_map(|ev| match ev {
+    let (_, exit_exec, _, _) = tool_call(&events, "t-exit", false).expect("exit plan");
+    assert!(matches!(
+        exit_exec.detail.as_deref(),
+        Some(ToolDetail::SwitchMode { plan_markdown: Some(p), .. }) if p.as_str().contains("# Migration Plan")
+    ));
+    assert!(events.iter().any(|ev| matches!(
+        ev,
         AdapterEvent::Item {
-            id,
-            payload: NormalizedPayload::ToolCall { execution, .. },
+            payload: NormalizedPayload::CompactionNotice,
             ..
-        } if id.external_id.as_str() == "t-exit" => match execution.detail.as_deref() {
-            Some(ToolDetail::SwitchMode { plan_markdown, .. }) => {
-                plan_markdown.as_ref().map(|p| p.as_str().to_owned())
-            }
-            _ => None,
-        },
-        _ => None,
-    });
-    assert!(
-        plan_md
-            .as_deref()
-            .is_some_and(|p| p.contains("# Migration Plan")),
-        "ExitPlanMode must populate ToolDetail::SwitchMode.plan_markdown: {plan_md:?}"
-    );
-
-    // compact_boundary -> CompactionNotice
-    assert!(
-        events.iter().any(|ev| matches!(
-            ev,
-            AdapterEvent::Item {
-                payload: NormalizedPayload::CompactionNotice,
-                ..
-            }
-        )),
-        "system:compact_boundary must emit NormalizedPayload::CompactionNotice"
-    );
-
-    // .claude/plans/* Write keeps ToolCategory::Think across tool_result (output_summary not suppressed as Edit)
-    let plan_done = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            tool_state: Some(ToolState::Completed),
-            payload:
-                NormalizedPayload::ToolCall {
-                    category,
-                    output_summary,
-                    ..
-                },
-            ..
-        } if id.external_id.as_str() == "t-plan" => Some((
-            *category,
-            output_summary.as_ref().map(|s| s.as_str().to_owned()),
-        )),
-        _ => None,
-    });
+        }
+    )));
+    let (plan_cat, _, plan_out, _) = tool_call(&events, "t-plan", true).expect("plan write");
     assert_eq!(
-        plan_done,
-        Some((ToolCategory::Think, Some("Plan file saved cleanly.".into())))
+        (plan_cat, plan_out),
+        (ToolCategory::Think, Some("Plan file saved cleanly."))
     );
-
-    // text_editor_code_execution populates locations from input.path
-    let tece_has_loc = events.iter().any(|ev| {
-        matches!(
-            ev,
-            AdapterEvent::Item {
-                id,
-                payload: NormalizedPayload::ToolCall { locations, .. },
-                ..
-            } if id.external_id.as_str() == "t-tece"
-                && locations.as_slice().iter().any(|loc| matches!(
-                    loc,
-                    SafeResourceLocation::Resource { resource } if resource.relative_path.as_str() == "sample.py"
-                ))
-        )
-    });
-    assert!(
-        tece_has_loc,
-        "text_editor_code_execution must populate locations"
+    let (_, _, _, tece_locs) = tool_call(&events, "t-tece", false).expect("tece");
+    assert!(tece_locs.iter().any(|l| matches!(
+        l,
+        SafeResourceLocation::Resource { resource } if resource.relative_path.as_str() == "sample.py"
+    )));
+    let (_, ws_exec, _, _) = tool_call(&events, "t-ws-text", true).expect("ws fallback");
+    assert!(matches!(
+        ws_exec.detail.as_deref(),
+        Some(ToolDetail::WebSearch { sources, .. }) if sources.as_slice().len() == 1
+    ));
+    let (_, bg_exec, _, _) = tool_call(&events, "t-bg", true).expect("bg bash");
+    assert_eq!(
+        bg_exec.exit_code, None,
+        "P3-3: background Bash must not get synthetic exit_code=Some(0)"
     );
-
-    // WebSearch Links: [...] text fallback parses WebSource when tool_use_result.results is absent
-    let ws_fallback = events.iter().find_map(|ev| match ev {
-        AdapterEvent::Item {
-            id,
-            tool_state: Some(ToolState::Completed),
-            payload: NormalizedPayload::ToolCall { execution, .. },
-            ..
-        } if id.external_id.as_str() == "t-ws-text" => match execution.detail.as_deref() {
-            Some(ToolDetail::WebSearch { sources, .. }) => Some(sources.as_slice().len()),
-            _ => None,
-        },
-        _ => None,
-    });
-    assert_eq!(ws_fallback, Some(1));
 }
