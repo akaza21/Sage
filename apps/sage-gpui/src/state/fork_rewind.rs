@@ -119,7 +119,7 @@ impl WorkbenchState {
                             let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
                         } else {
                             if let Some(prompt) = rewound_prompt {
-                                s.restored_drafts.insert(chat_id.clone(), prompt);
+                                s.merge_restored_draft(chat_id.clone(), prompt);
                                 s.request_composer_focus();
                             }
                             let msg = summary.unwrap_or_else(|| {

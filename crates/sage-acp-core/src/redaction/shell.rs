@@ -106,9 +106,10 @@ fn is_windows_path_backslash(
         && prefix
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'\\' | b':'));
+    // P3-16: do not treat `\ ` as a Windows path separator on non-Windows-rooted tokens
+    // so POSIX escaped spaces like `rm -rf a\b\ c` keep POSIX tokenization.
     path_prefix
         && (next_after.is_none()
-            || (next_after.is_some_and(char::is_whitespace) && prefix.contains(&b'\\'))
             || next_after
                 .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '*')))
 }

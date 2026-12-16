@@ -31,15 +31,6 @@ impl Drop for WriteConnection<'_> {
     }
 }
 
-pub struct PinnedReader(pub(crate) Connection);
-
-impl Deref for PinnedReader {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        &self.0
-    }
-}
-
 pub struct ReadConnection<'a>(pub(crate) ReadConnectionInner<'a>);
 
 pub(crate) enum ReadConnectionInner<'a> {

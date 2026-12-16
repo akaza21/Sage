@@ -8,11 +8,43 @@ use sage_acp_protocol::contract::ContractError;
 pub(crate) const REDACTED: &str = "[redacted]";
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum PasswordCliContext {
+pub(crate) enum PasswordCliContext {
     #[default]
     None,
+    ContainerCli,
     ShortLowerP,
     ArchiveLowerAndUpperP,
+}
+
+impl PasswordCliContext {
+    pub(crate) fn advance(&mut self, token: &str) {
+        if matches!(token, ";" | "&&" | "||" | "|" | "&") {
+            *self = Self::None;
+            return;
+        }
+        if *self == Self::ContainerCli {
+            *self = if token.eq_ignore_ascii_case("login") {
+                Self::ShortLowerP
+            } else if !token.starts_with('-') {
+                Self::None
+            } else {
+                Self::ContainerCli
+            };
+        } else {
+            let cli_ctx = classify_password_cli(token);
+            if cli_ctx != Self::None {
+                *self = cli_ctx;
+            }
+        }
+    }
+
+    pub(crate) fn is_short_password_flag(self, token: &str) -> bool {
+        match self {
+            Self::None | Self::ContainerCli => false,
+            Self::ShortLowerP => token == "-p",
+            Self::ArchiveLowerAndUpperP => matches!(token, "-p" | "-P"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -107,16 +139,9 @@ impl SecretContext {
             if matches!(body, ";" | "&&" | "||" | "|") {
                 self.password_cli_context = PasswordCliContext::None;
             } else if !literal_value {
-                let cli_ctx = classify_password_cli(token);
-                if cli_ctx != PasswordCliContext::None {
-                    self.password_cli_context = cli_ctx;
-                }
+                self.password_cli_context.advance(token);
             }
-            let short_p_password = match self.password_cli_context {
-                PasswordCliContext::None => false,
-                PasswordCliContext::ShortLowerP => token == "-p",
-                PasswordCliContext::ArchiveLowerAndUpperP => matches!(token, "-p" | "-P"),
-            };
+            let short_p_password = self.password_cli_context.is_short_password_flag(token);
             let separated_assignment = token
                 .split_once('=')
                 .or_else(|| token.split_once(':'))
@@ -193,20 +218,12 @@ fn classify_password_cli(token: &str) -> PasswordCliContext {
     let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
     match stem {
         "zip" | "unzip" | "7z" | "rar" => PasswordCliContext::ArchiveLowerAndUpperP,
+        "docker" | "podman" | "buildah" | "nerdctl" | "helm" => PasswordCliContext::ContainerCli,
         "mysql" | "mariadb" | "mysqldump" | "psql" | "redis-cli" | "sqlcmd" | "mongo"
         | "mongosh" | "sshpass" | "htpasswd" | "openssl" | "smbclient" | "ftp" | "lftp"
-        | "kinit" | "docker" | "podman" | "buildah" | "nerdctl" | "helm" | "--user"
-        | "--username" => PasswordCliContext::ShortLowerP,
+        | "kinit" | "--user" | "--username" => PasswordCliContext::ShortLowerP,
         _ => PasswordCliContext::None,
     }
-}
-
-pub(crate) fn is_password_cli_or_user_flag(token: &str) -> bool {
-    classify_password_cli(token) != PasswordCliContext::None
-}
-
-pub(crate) fn is_archive_upper_p_cli(token: &str) -> bool {
-    classify_password_cli(token) == PasswordCliContext::ArchiveLowerAndUpperP
 }
 
 fn is_ordinary_prose_word(body: &str) -> bool {

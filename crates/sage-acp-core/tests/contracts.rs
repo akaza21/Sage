@@ -384,6 +384,7 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
     // mixed-case `.Exe` still triggers password-CLI redaction.
     for (prose_cmd, perm_cmd) in [
         ("docker run -P nginx", "docker run -P nginx"),
+        ("docker run -p 8080:80 nginx", "docker run -p 8080:80 nginx"),
         (r"grep -P '\d+' file.txt", r"grep -P '\d+' file.txt"),
         (
             "scp -P 2222 file.txt host:/tmp",
@@ -470,5 +471,13 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
     assert_eq!(
         sanitize_permission_command_with_roots(r"echo hello \", &[root]),
         Err(CommandSummaryError::Hidden)
+    );
+    // P3-16: non-Windows-rooted POSIX backslash-escaped spaces remain a single token.
+    let posix_esc = sanitize_permission_command_with_roots(r"rm -rf a\b\ c", &[root])
+        .expect("P3-16: POSIX escaped-space path stays displayable");
+    assert!(
+        posix_esc.as_str().contains("a\\b\\ c") || posix_esc.as_str().contains("ab c"),
+        "P3-16: escaped space must not split token: {}",
+        posix_esc.as_str()
     );
 }

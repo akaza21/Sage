@@ -57,7 +57,7 @@ impl BackendRuntime {
             .acp
             .load_chat_page(project.clone(), chat, cursor.clone())
             .map_err(invalid)?;
-        if cursor.is_none() && page.next_cursor.is_none() {
+        if page.next_cursor.is_none() {
             self.append_inherited_fork_turns(&project, &mut page);
         }
         Ok(page)

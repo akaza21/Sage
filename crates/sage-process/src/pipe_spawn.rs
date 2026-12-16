@@ -91,6 +91,14 @@ impl Drop for PipedProcess {
 
 static PIPE_SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Serializes child process spawns that may inherit handles alongside `spawn_with_fd34_pipes` (`P2-4`).
+pub fn with_spawn_lock<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = PIPE_SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f()
+}
+
 /// Spawns `program` with `args` and anonymous pipes attached to CRT fd 3 (read) and fd 4 (write),
 /// assigned to a `JobBoundary` before main-thread resume.
 pub fn spawn_with_fd34_pipes(

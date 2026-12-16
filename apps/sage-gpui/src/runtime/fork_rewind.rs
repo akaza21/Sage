@@ -46,8 +46,30 @@ impl BackendRuntime {
         let pid = SageProjectId::parse(project_id).map_err(bad_req)?;
         let cid = SageChatId::parse(chat_id).map_err(bad_req)?;
         let tid = SageTurnId::parse(turn_id).map_err(bad_req)?;
-        let source =
-            sage_acp_store::fork_source(&self.inner.database, &pid, &cid, &tid).map_err(|_| {
+        let source = sage_acp_store::fork_source(&self.inner.database, &pid, &cid, &tid)
+            .or_else(|_| {
+                // FF4: allow forking an inherited parent turn shown inside a forked child chat.
+                let mut cur = cid.clone();
+                for _ in 0..4 {
+                    let parent = self
+                        .inner
+                        .acp
+                        .load_chat_page(pid.clone(), cur, None)
+                        .ok()
+                        .and_then(|p| p.forked_from);
+                    let Some(parent_id) = parent else { break };
+                    if let Ok(found) =
+                        sage_acp_store::fork_source(&self.inner.database, &pid, &parent_id, &tid)
+                    {
+                        return Ok(found);
+                    }
+                    cur = parent_id;
+                }
+                Err(sage_acp_store::StoreError::Conflict {
+                    resource: "forkSource",
+                })
+            })
+            .map_err(|_| {
                 bad_req("This turn cannot be forked right now; start or finish the chat first.")
             })?;
         let external = self
@@ -165,8 +187,7 @@ impl BackendRuntime {
             if combined.len() >= PAGE_TURN_CAP {
                 break;
             }
-            let Ok(parent_page) = sage_acp_store::load_fork_history(
-                &self.inner.database,
+            let Ok(parent_page) = self.inner.acp.load_fork_history(
                 project.clone(),
                 parent_id.clone(),
                 child_id.clone(),

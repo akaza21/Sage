@@ -106,10 +106,17 @@ fn concurrent_child_spawns_do_not_inherit_fd34_pipe_handles() {
     let spawner = std::thread::spawn(move || {
         let mut children = Vec::new();
         while !stop_bg.load(Ordering::Relaxed) {
-            if let Ok(ch) = std::process::Command::new(&cmd_bg)
-                .args(["/c", "timeout /t 4 /nobreak >nul"])
-                .spawn()
-            {
+            // P2-4: `cmd /c more` with piped stdin blocks reliably until stdin closes (unlike
+            // `timeout`, which exits immediately when non-console), proving live concurrent children
+            // do not inherit fd 4 handles.
+            if let Ok(ch) = sage_process::pipe_spawn::with_spawn_lock(|| {
+                std::process::Command::new(&cmd_bg)
+                    .args(["/c", "more"])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+            }) {
                 children.push(ch);
                 if children.len() >= 6 {
                     break;

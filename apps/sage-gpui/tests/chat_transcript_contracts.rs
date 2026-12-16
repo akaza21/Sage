@@ -2543,6 +2543,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     let base_in = TurnActionInput {
         rewind: claude_326,
         turn_has_target: true,
+        next_turn_has_target: true,
         turn_in_current_session: true,
         turn_is_terminal: true,
         turn_is_latest: true,
@@ -2562,6 +2563,15 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             turns_removed: 1,
         },
         "H1: latest hot Claude turn with file changes enables fork, file rewind, and rewind-retry"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            turn_is_latest: false,
+            next_turn_has_target: false,
+            ..base_in
+        })
+        .can_fork,
+        "P3-3: non-latest fork requires next turn target when fork_at needs a boundary target"
     );
     assert!(
         !resolve_turn_message_actions(TurnActionInput {
@@ -2587,13 +2597,13 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         .can_rewind_files,
         "P3-1: file_preview=false must NOT offer Restore files"
     );
-    assert_eq!(
-        resolve_turn_message_actions(TurnActionInput {
-            turn_in_current_session: false,
-            ..base_in
-        }),
-        TurnMessageActions::default(),
-        "CC1: inherited parent turns in a forked chat are read-only"
+    let inherited = resolve_turn_message_actions(TurnActionInput {
+        turn_in_current_session: false,
+        ..base_in
+    });
+    assert!(
+        inherited.can_fork && !inherited.can_rewind_conversation && !inherited.can_rewind_files,
+        "FF4: inherited parent turns in a forked chat remain forkable (not rewindable)"
     );
     assert_eq!(
         resolve_turn_message_actions(TurnActionInput {

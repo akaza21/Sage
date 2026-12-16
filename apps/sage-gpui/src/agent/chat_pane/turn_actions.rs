@@ -23,6 +23,7 @@ pub struct TurnActionInput {
     pub turn_is_terminal: bool,
     pub turn_is_latest: bool,
     pub turn_has_target: bool,
+    pub next_turn_has_target: bool,
     pub turn_in_current_session: bool,
     pub turn_has_file_changes: bool,
     pub turns_removed: usize,
@@ -44,18 +45,14 @@ pub struct TurnMessageActions {
 /// Computes which Fork / Rewind / Retry-in-place controls are valid for a turn strictly from
 /// its session's declared `RewindCapability` and residency (never by harness name).
 pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageActions {
-    if input.read_only
-        || input.chat_running
-        || !input.turn_is_terminal
-        || !input.turn_in_current_session
-    {
+    if input.read_only || input.chat_running || !input.turn_is_terminal {
         return TurnMessageActions::default();
     }
     let rewind = input.rewind;
     let fork_target_ok = if rewind.fork_latest || rewind.targets == RewindTargets::LatestTurn {
         input.turn_is_latest
     } else {
-        input.turn_is_latest || input.turn_has_target
+        input.turn_is_latest || input.next_turn_has_target
     };
     let can_fork = rewind.fork_at && input.session_is_hot && fork_target_ok;
     let rewind_target_ok = if rewind.targets == RewindTargets::LatestTurn {
@@ -63,7 +60,8 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     } else {
         input.turn_has_target
     };
-    let can_rewind_conversation = rewind.effects.conversation
+    let can_rewind_conversation = input.turn_in_current_session
+        && rewind.effects.conversation
         && rewind_target_ok
         && (input.session_is_hot
             || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn));
@@ -215,8 +213,30 @@ pub(super) fn rewind_turn_control(
             .xsmall()
             .compact()
             .tooltip("Rewind to before this message…")
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, win, cx| {
+                if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                    "rewind-menu",
+                    false,
+                    win,
+                    cx,
+                ) {
+                    return;
+                }
                 let target = tid.clone();
+                let dismiss_pane = toggle_pane.clone();
+                crate::popover::PopoverDismissRegistry::register(
+                    "rewind-menu",
+                    std::rc::Rc::new(move |cx| {
+                        dismiss_pane.update(cx, |p, cx| {
+                            let was_open = p.rewind_menu_turn_id.take().is_some();
+                            if was_open {
+                                cx.notify();
+                            }
+                            was_open
+                        })
+                    }),
+                    cx,
+                );
                 toggle_pane.update(cx, |p, cx| {
                     p.rewind_menu_turn_id = Some(target);
                     cx.notify();
@@ -246,6 +266,7 @@ pub(super) fn rewind_turn_control(
             })
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, cx| {
+                crate::popover::PopoverDismissRegistry::unregister("rewind-menu", cx);
                 close_pane.update(cx, |p, cx| {
                     p.rewind_menu_turn_id = None;
                     cx.notify();
@@ -291,12 +312,18 @@ pub(super) fn rewind_turn_control(
         .border_1()
         .border_color(palette.hairline_strong)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_down_out(move |_, _, cx| {
-            outside_pane.update(cx, |p, cx| {
-                if p.rewind_menu_turn_id.take().is_some() {
-                    cx.notify();
-                }
-            });
+        .on_mouse_down_out(move |ev, _, cx| {
+            if !crate::popover::PopoverDismissRegistry::dismiss_outside(
+                "rewind-menu",
+                ev.position,
+                cx,
+            ) {
+                outside_pane.update(cx, |p, cx| {
+                    if p.rewind_menu_turn_id.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            }
         })
         .when_some(warn_label, |row, txt| {
             row.child(

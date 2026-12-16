@@ -17,9 +17,7 @@ use crate::read_pool::ReadPool;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::database_guards::ReadConnectionInner;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-pub use crate::database_guards::{
-    PinnedReader, ReadConnection, SearchReaderGuard, WriteConnection,
-};
+pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnection};
 #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
 use crate::physical_storage::WalConvergenceReceipt;
 use crate::{
@@ -270,10 +268,6 @@ impl Database {
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 impl Database {
-    pub fn pinned_reader(&self) -> AppResult<Option<PinnedReader>> {
-        Ok(self.open_pinned_connection()?.map(PinnedReader))
-    }
-
     pub fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.lock_connection()
     }

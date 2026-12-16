@@ -198,6 +198,56 @@ pub(super) fn render_chronological_turn_rows(
         base_offsets.push(offset);
         offset += proj.items.as_slice().len();
     }
+    // P3-21: precompute per-session suffix turn counts, file-change flags, and next-turn targets in O(n).
+    let mut turns_removed_from = vec![0usize; total_turns];
+    let mut suffix_file_changes = vec![false; total_turns];
+    let mut next_turn_has_target = vec![false; total_turns];
+    let mut sess_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut sess_files: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+    let mut sess_next_target: std::collections::HashMap<&str, bool> =
+        std::collections::HashMap::new();
+    for idx in (0..total_turns).rev() {
+        let (_, proj, from_newest_page) = &chrono_turns[idx];
+        let sid = proj.session_id.as_str();
+        let this_has_files = !super::format::collect_turn_file_changes(proj.items.as_slice())
+            .0
+            .is_empty()
+            || proj.items.as_slice().iter().any(|it| {
+                it.tool_state == Some(sage_acp_protocol::lifecycle::ToolState::Completed)
+                    && matches!(
+                        &it.content,
+                        ItemContent::ToolCall {
+                            presentation: sage_acp_store::ToolPresentation::Edit { .. }
+                                | sage_acp_store::ToolPresentation::Create { .. }
+                                | sage_acp_store::ToolPresentation::Delete { .. }
+                                | sage_acp_store::ToolPresentation::Move { .. },
+                            ..
+                        }
+                    )
+            });
+        let count = sess_counts.get(sid).copied().unwrap_or(0) + 1;
+        let has_files = sess_files.get(sid).copied().unwrap_or(false) || this_has_files;
+        let next_target = sess_next_target.get(sid).copied().unwrap_or(false);
+        sess_counts.insert(sid, count);
+        sess_files.insert(sid, has_files);
+        sess_next_target.insert(sid, proj.conversation_target);
+        // P2-3: when newer pages are unloaded, force confirmation (at least 2 turns affected).
+        turns_removed_from[idx] = if *from_newest_page {
+            count
+        } else {
+            count.saturating_add(1)
+        };
+        suffix_file_changes[idx] = has_files;
+        next_turn_has_target[idx] = next_target;
+    }
+    let head_session = args.chat.page.current_session_id.as_ref().and_then(|sid| {
+        args.chat
+            .page
+            .sessions
+            .as_slice()
+            .iter()
+            .find(|s| &s.id == sid)
+    });
     let is_auth_recovered = |idx: usize| -> bool {
         let proj = chrono_turns[idx].1;
         // P3-1: compute lazily ONLY for AuthRequired turns (O(1) fast path for all other turns).
@@ -229,51 +279,34 @@ pub(super) fn render_chronological_turn_rows(
             .as_slice()
             .iter()
             .find(|s| s.id == proj.session_id);
+        let is_inherited_fork_turn = sess.is_none() && args.chat.page.forked_from.is_some();
         let in_current_session =
             args.chat.page.current_session_id.as_ref() == Some(&proj.session_id);
-        let turns_removed = chrono_turns[idx..]
-            .iter()
-            .filter(|(_, t, _)| t.session_id == proj.session_id)
-            .count();
-        let turn_has_file_changes = chrono_turns[idx..].iter().any(|(_, t, _)| {
-            t.session_id == proj.session_id
-                && (!super::format::collect_turn_file_changes(t.items.as_slice())
-                    .0
-                    .is_empty()
-                    || t.items.as_slice().iter().any(|it| {
-                        it.tool_state == Some(sage_acp_protocol::lifecycle::ToolState::Completed)
-                            && matches!(
-                                &it.content,
-                                ItemContent::ToolCall {
-                                    presentation: sage_acp_store::ToolPresentation::Edit { .. }
-                                        | sage_acp_store::ToolPresentation::Create { .. }
-                                        | sage_acp_store::ToolPresentation::Delete { .. }
-                                        | sage_acp_store::ToolPresentation::Move { .. },
-                                    ..
-                                }
-                            )
-                    }))
-        });
+        let effective_sess = sess.or_else(|| is_inherited_fork_turn.then_some(head_session)?);
         let turn_actions = if hide_user_bubble {
             super::turn_actions::TurnMessageActions::default()
         } else {
-            sess.map(|s| {
-                super::turn_actions::resolve_turn_message_actions(
-                    super::turn_actions::TurnActionInput {
-                        rewind: s.capabilities.rewind,
-                        turn_is_terminal: vm.terminal,
-                        turn_is_latest: is_latest,
-                        turn_has_target: proj.conversation_target,
-                        turn_in_current_session: in_current_session,
-                        turn_has_file_changes,
-                        turns_removed,
-                        session_is_hot: s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
-                        read_only: false,
-                        chat_running: args.chat_running,
-                    },
-                )
-            })
-            .unwrap_or_default()
+            effective_sess
+                .map(|s| {
+                    super::turn_actions::resolve_turn_message_actions(
+                        super::turn_actions::TurnActionInput {
+                            rewind: s.capabilities.rewind,
+                            turn_is_terminal: vm.terminal,
+                            turn_is_latest: is_latest,
+                            turn_has_target: proj.conversation_target,
+                            next_turn_has_target: next_turn_has_target[idx]
+                                || is_inherited_fork_turn,
+                            turn_in_current_session: in_current_session,
+                            turn_has_file_changes: suffix_file_changes[idx],
+                            turns_removed: turns_removed_from[idx],
+                            session_is_hot: s.residency
+                                == sage_acp_protocol::lifecycle::Residency::Hot,
+                            read_only: false,
+                            chat_running: args.chat_running,
+                        },
+                    )
+                })
+                .unwrap_or_default()
         };
         TurnRenderCtx {
             chat_id: args.props.chat_id,
