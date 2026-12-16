@@ -15,8 +15,6 @@ use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 use crate::state::{SidebarSortBy, sort_rail_chats};
 
 use super::MAX_RAIL_CHATS;
-use super::actions::format_relative_age;
-use super::footer::DoneRowInfo;
 use super::state_ops::SidebarSnapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,7 +361,7 @@ pub(super) fn sorted_chats<'a>(
     all
 }
 
-pub(super) fn collect_done_rows(snap: &SidebarSnapshot, now_ms: i64) -> Vec<DoneRowInfo> {
+pub(super) fn collect_done_rows(snap: &SidebarSnapshot) -> Vec<(&ProjectListItem, &AgentRailChat)> {
     let mut rows: Vec<(&ProjectListItem, &AgentRailChat)> = snap
         .projects
         .iter()
@@ -376,29 +374,6 @@ pub(super) fn collect_done_rows(snap: &SidebarSnapshot, now_ms: i64) -> Vec<Done
         })
         .collect();
     rows.sort_by_key(|(_, c)| Reverse(c.updated_at));
-    rows.into_iter()
-        .take(MAX_RAIL_CHATS)
-        .map(|(p, c)| {
-            let title = crate::shell::display_chat_title(&c.title);
-            let age = if snap.show_timestamps {
-                format_relative_age(c.updated_at, now_ms)
-            } else {
-                String::new()
-            };
-            DoneRowInfo {
-                project_id: p.id.clone(),
-                chat_id: c.id.clone(),
-                title,
-                pinned: c.pinned,
-                project_name: (!p.name.trim().is_empty()).then(|| p.name.clone()),
-                harness_brand: resolve_chat_brand(c, &snap.chat_brands, &snap.harnesses),
-                linked_pr: snap
-                    .pull_requests
-                    .get(&c.id)
-                    .and_then(|v| v.first())
-                    .cloned(),
-                age,
-            }
-        })
-        .collect()
+    rows.truncate(MAX_RAIL_CHATS);
+    rows
 }

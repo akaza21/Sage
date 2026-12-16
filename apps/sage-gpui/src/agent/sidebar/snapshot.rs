@@ -17,7 +17,6 @@ pub(super) struct ListViewParams<'a> {
     pub(super) projects: &'a [ProjectListItem],
     pub(super) bootstrap_loaded: bool,
     pub(super) bootstrap_error: Option<&'a str>,
-    pub(super) bootstrap_started_at: Option<std::time::Instant>,
     pub(super) unscoped_chats: &'a [ProjectListItem],
     pub(super) harnesses: &'a [HarnessDefinition],
     pub(super) chat_brands: &'a HashMap<String, HarnessBrand>,
@@ -50,7 +49,6 @@ pub(super) struct SidebarSnapshot {
     pub(super) projects: Vec<ProjectListItem>,
     pub(super) bootstrap_loaded: bool,
     pub(super) bootstrap_error: Option<String>,
-    pub(super) bootstrap_started_at: Option<std::time::Instant>,
     pub(super) unscoped_chats: Vec<ProjectListItem>,
     pub(super) harnesses: Vec<HarnessDefinition>,
     pub(super) chat_brands: HashMap<String, HarnessBrand>,
@@ -116,7 +114,6 @@ impl SidebarSnapshot {
             projects: state.projects.clone(),
             bootstrap_loaded: state.bootstrap_loaded,
             bootstrap_error: state.bootstrap_error.clone(),
-            bootstrap_started_at: state.bootstrap_started_at,
             unscoped_chats: state.unscoped_chats.clone(),
             harnesses: state.harnesses.clone(),
             chat_brands,
@@ -159,7 +156,6 @@ impl SidebarSnapshot {
             projects: &self.projects,
             bootstrap_loaded: self.bootstrap_loaded,
             bootstrap_error: self.bootstrap_error.as_deref(),
-            bootstrap_started_at: self.bootstrap_started_at,
             unscoped_chats: &self.unscoped_chats,
             harnesses: &self.harnesses,
             chat_brands: &self.chat_brands,
@@ -183,7 +179,7 @@ pub(super) fn render_sidebar_bootstrap_state(
     id: &'static str,
     params: &ListViewParams<'_>,
     loading: bool,
-    delay_task: &mut Option<gpui::Task<()>>,
+    delay: &mut crate::loading::DelayedLoadTracker,
     state: gpui::Entity<WorkbenchState>,
     palette: SagePalette,
     cx: &mut gpui::Context<super::AgentSidebar>,
@@ -199,7 +195,7 @@ pub(super) fn render_sidebar_bootstrap_state(
         }) as crate::loading::RetryCallback)
     };
     if let Some(err) = params.bootstrap_error {
-        *delay_task = None;
+        delay.reset();
         return Some(
             div()
                 .px(px(10.0))
@@ -212,20 +208,10 @@ pub(super) fn render_sidebar_bootstrap_state(
                 )),
         );
     }
+    let phase = delay.sync(loading, Some(id), cx, |sb| &mut sb.bootstrap_delay);
     if !loading {
-        *delay_task = None;
         return None;
     }
-    if delay_task.is_none() {
-        *delay_task = Some(crate::loading::schedule_delayed_repaint(cx, |sb| {
-            !sb.statuses_loaded || sb.bootstrap_delay_task.is_some()
-        }));
-    }
-    let phase = params
-        .bootstrap_started_at
-        .map_or(crate::loading::DelayedPhase::Active, |t| {
-            crate::loading::DelayedStatus::phase(t.elapsed())
-        });
     Some(
         div()
             .px(px(10.0))

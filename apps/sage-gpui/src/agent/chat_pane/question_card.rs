@@ -116,11 +116,14 @@ pub(super) fn submit_question_answers(
             {
                 cx.open_url(url.url.as_str());
             }
-            if resolve_permission(state, target, PermissionDecision::Answer(answers), cx) {
-                for inp in inputs_to_clear {
-                    inp.update(cx, |i, cx| i.set_value("", win, cx));
-                }
-            }
+            super::approval::resolve_permission_inner(
+                state,
+                target,
+                PermissionDecision::Answer(answers),
+                None,
+                Some((win.window_handle(), inputs_to_clear)),
+                cx,
+            );
         }
         Err(msg) => {
             state.update(cx, |s, cx| {

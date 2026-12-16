@@ -82,9 +82,7 @@ pub(super) fn render_user_bubble(
                 st.clone(),
             )
         });
-    let fork = props
-        .actions
-        .can_fork
+    let fork = (props.actions.can_fork || props.actions.fork_disabled_reason.is_some())
         .then_some(props.chat_id)
         .flatten()
         .map(|cid| {
@@ -93,32 +91,35 @@ pub(super) fn render_user_bubble(
                 format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
                 cid.to_owned(),
                 props.turn_id.to_owned(),
+                props.actions.fork_disabled_reason,
+                props.actions.in_flight,
                 st.clone(),
             )
         });
-    let rewind = props
-        .actions
-        .can_rewind_conversation
-        .then_some(props.chat_id)
-        .flatten()
-        .map(|cid| {
-            rewind_turn_control(
-                RewindControlProps {
-                    id: format!("rewind-u-{}-{}", props.slot_tag, props.turn_id),
-                    slot_tag: props.slot_tag,
-                    chat_id: cid.to_owned(),
-                    session_id: props.session_id.to_owned(),
-                    turn_id: props.turn_id.to_owned(),
-                    can_rewind_files: props.actions.can_rewind_files,
-                    turns_removed: props.actions.turns_removed,
-                    has_unloaded_newer: props.has_unloaded_newer,
-                    menu_open: props.rewind_menu_open,
-                },
-                pane,
-                st.clone(),
-                palette,
-            )
-        });
+    let rewind = (props.actions.can_rewind_conversation
+        || props.actions.rewind_disabled_reason.is_some())
+    .then_some(props.chat_id)
+    .flatten()
+    .map(|cid| {
+        rewind_turn_control(
+            RewindControlProps {
+                id: format!("rewind-u-{}-{}", props.slot_tag, props.turn_id),
+                slot_tag: props.slot_tag,
+                chat_id: cid.to_owned(),
+                session_id: props.session_id.to_owned(),
+                turn_id: props.turn_id.to_owned(),
+                can_rewind_files: props.actions.can_rewind_files,
+                turns_removed: props.actions.turns_removed,
+                has_unloaded_newer: props.has_unloaded_newer,
+                menu_open: props.rewind_menu_open,
+                disabled_reason: props.actions.rewind_disabled_reason,
+                in_flight: props.actions.in_flight,
+            },
+            pane,
+            st.clone(),
+            palette,
+        )
+    });
     let exp_pane = pane.clone();
     let exp_key = format!("{}-p-{}", props.slot_tag, props.item_id);
     let expanded = effective_expanded;

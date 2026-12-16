@@ -1,46 +1,110 @@
-//! Inline hover quick-action buttons (`⋯` More menu and one-click Done/Reopen tick) for sidebar
-//! chat rows (`HH1`). Placed inside the row's own line 1 / meta-line slots so hovering never
-//! shrinks the row or shifts the right-aligned harness icon.
+//! Inline hover & keyboard quick-action buttons (`⋯` More menu and one-click Done/Reopen tick)
+//! for sidebar chat rows (`HH1`, `P2-7`, `JJ3`, `JJ4`, `JJ5`). Placed inside absolute right-edge
+//! slots so hovering or focusing never changes title width, shifts the PR pill, moves the harness
+//! icon, or increases row height.
+
+use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_workbench_store::ChatPullRequest;
 
 use crate::popover::PopoverAnchor;
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::hover_popover::pr_state_style;
 use super::menus::{ChatActionTarget, ChatOp, run_chat_op};
 
-/// Renders the `⋯` More actions trigger inside line 1's trailing slot (replacing the relative age
-/// label on hover so row width and line-2 harness icon position never change — `HH1`).
-pub(super) fn render_row_more_button(
-    scope: &'static str,
-    chat_id: &str,
-    menu_target: ChatActionTarget,
-    is_active: bool,
-    palette: SagePalette,
+/// Guard window (`JJ5`) to ignore an accidental second click on a sliding row's tick right after
+/// the previous row moved out on Done/Reopen.
+const DONE_DOUBLE_CLICK_GUARD: Duration = Duration::from_millis(500);
+
+fn is_activate_key(ev: &KeyDownEvent) -> bool {
+    let k = ev.keystroke.key.as_str();
+    k.eq_ignore_ascii_case("enter") || k == "space" || k == " "
+}
+
+fn activate_row_done(
+    sidebar: &Entity<AgentSidebar>,
+    target: &ChatActionTarget,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = sidebar.update(cx, |this, _| {
+        if this
+            .last_done_toggle_at
+            .is_some_and(|t| t.elapsed() < DONE_DOUBLE_CLICK_GUARD)
+        {
+            return None;
+        }
+        this.last_done_toggle_at = Some(Instant::now());
+        this.hovered_chat_id = None;
+        this.more_press_chat_id = None;
+        Some(this.state.clone())
+    });
+    if let Some(state) = state {
+        run_chat_op(
+            ChatOp::Done,
+            target,
+            PopoverAnchor::Cursor(0.0, 0.0),
+            &state,
+            sidebar,
+            window,
+            cx,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct QuickActionStyle<'a> {
+    pub scope: &'static str,
+    pub chat_id: &'a str,
+    pub is_active: bool,
+    pub palette: SagePalette,
+}
+
+fn quick_action_shell(
+    dbg_id: String,
+    size_px: f32,
+    tip: &'static str,
+    focus: Option<FocusHandle>,
+    style: QuickActionStyle<'_>,
+    window: &Window,
     cx: &mut Context<AgentSidebar>,
-) -> impl IntoElement {
-    let bounds_cell = crate::popover::BoundsCell::default();
-    let press_cid = chat_id.to_owned();
-    let dbg_btn_id = format!("act-{scope}-{chat_id}");
-    div()
-        .debug_selector(move || dbg_btn_id.clone())
+) -> gpui::Stateful<gpui::Div> {
+    let focused = focus.as_ref().is_some_and(|f| f.is_focused(window));
+    let press_cid = style.chat_id.to_owned();
+    let palette = style.palette;
+    h_flex()
+        .id(SharedString::from(dbg_id.clone()))
+        .debug_selector(move || dbg_id.clone())
         .relative()
         .flex_shrink_0()
+        .size(px(size_px))
+        .items_center()
+        .justify_center()
         .rounded(px(5.0))
-        .bg(if is_active {
+        .cursor_pointer()
+        .bg(if style.is_active {
             palette.row_selected
         } else {
             palette.row_hover
         })
+        .border_1()
+        .border_color(if focused {
+            palette.accent
+        } else {
+            gpui::transparent_black()
+        })
+        .text_color(palette.text_muted)
+        .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
+        .when_some(focus, |d, fh| d.track_focus(&fh))
+        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
@@ -49,129 +113,153 @@ pub(super) fn render_row_more_button(
                 this.hovered_chat_id = Some(press_cid.clone());
             }),
         )
-        .child(crate::popover::bounds_tracker(bounds_cell.clone()))
-        .child(
-            Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
-                .text_color(palette.text_muted)
-                .tooltip("More actions")
-                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.toggle_chat_actions_menu(
-                        menu_target.clone(),
-                        &bounds_cell,
-                        ev.position(),
-                        window,
-                        cx,
-                    );
-                })),
-        )
 }
 
-/// Renders the one-click `"Mark as done"` / `"Reopen"` button on hover (`HH1`).
-/// Routes through the exact same `run_chat_op(ChatOp::Done, ...)` path as the context menu,
-/// stops propagation so the chat is not opened, and sits to the left of the right-aligned harness
-/// icon so the harness icon never moves.
+/// Renders the `⋯` More actions trigger inside line 1's fixed-width right overlay (`HH1`, `P2-7`).
+pub(super) fn render_row_more_button(
+    style: QuickActionStyle<'_>,
+    menu_target: ChatActionTarget,
+    more_focus: Option<FocusHandle>,
+    window: &Window,
+    cx: &mut Context<AgentSidebar>,
+) -> impl IntoElement {
+    let bounds_cell = crate::popover::BoundsCell::default();
+    let click_bounds = bounds_cell.clone();
+    let key_target = menu_target.clone();
+    let key_bounds = bounds_cell.clone();
+    quick_action_shell(
+        format!("act-{}-{}", style.scope, style.chat_id),
+        20.0,
+        "More actions",
+        more_focus,
+        style,
+        window,
+        cx,
+    )
+    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+        cx.stop_propagation();
+        this.toggle_chat_actions_menu(
+            menu_target.clone(),
+            &click_bounds,
+            ev.position(),
+            window,
+            cx,
+        );
+    }))
+    .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+        if is_activate_key(ev) {
+            cx.stop_propagation();
+            let pos = key_bounds
+                .get()
+                .map(|b| b.center())
+                .unwrap_or_else(|| gpui::point(px(0.0), px(0.0)));
+            this.toggle_chat_actions_menu(key_target.clone(), &key_bounds, pos, window, cx);
+        }
+    }))
+    .child(crate::popover::bounds_tracker(bounds_cell))
+    .child(Icon::new(IconName::Ellipsis).size(px(12.5)))
+}
+
+/// Renders the one-click `"Mark as done"` / `"Reopen"` button (`HH1`, `P2-7`, `JJ3`, `JJ4`, `JJ5`).
 pub(super) fn render_row_done_button(
-    scope: &'static str,
-    chat_id: &str,
+    style: QuickActionStyle<'_>,
     target: ChatActionTarget,
-    state: gpui::Entity<crate::state::WorkbenchState>,
-    palette: SagePalette,
+    done_focus: Option<FocusHandle>,
+    window: &Window,
     cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
     let is_done = target.done;
-    let dbg_id = format!("done-{scope}-{chat_id}");
-    let btn_id = SharedString::from(dbg_id.clone());
-    let tip = if is_done { "Reopen" } else { "Mark as done" };
     let icon = if is_done {
-        Icon::new(AssetIcon::RotateCcw).size(px(11.5))
+        Icon::new(AssetIcon::RotateCcw).size(px(11.0))
     } else {
-        Icon::new(IconName::CircleCheck).size(px(12.0))
+        Icon::new(IconName::CircleCheck).size(px(11.5))
     };
-    let hover_cid = chat_id.to_owned();
-    let click_sidebar = cx.entity();
-    div()
-        .debug_selector(move || dbg_id.clone())
-        .flex_shrink_0()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.hovered_chat_id = Some(hover_cid.clone());
-            }),
-        )
-        .child(
-            Button::new(btn_id)
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(icon)
-                .text_color(palette.text_muted)
-                .tooltip(tip)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    run_chat_op(
-                        ChatOp::Done,
-                        &target,
-                        PopoverAnchor::Cursor(0.0, 0.0),
-                        &state,
-                        &click_sidebar,
-                        window,
-                        cx,
-                    );
-                }),
-        )
+    let click_target = target.clone();
+    let sidebar_click = cx.entity();
+    let sidebar_key = cx.entity();
+    quick_action_shell(
+        format!("done-{}-{}", style.scope, style.chat_id),
+        18.0,
+        if is_done { "Reopen" } else { "Mark as done" },
+        done_focus,
+        style,
+        window,
+        cx,
+    )
+    .on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        activate_row_done(&sidebar_click, &click_target, window, cx);
+    })
+    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+        if is_activate_key(ev) {
+            cx.stop_propagation();
+            activate_row_done(&sidebar_key, &target, window, cx);
+        }
+    })
+    .child(icon)
 }
 
-/// Renders the linked GitHub PR pill on a chat row's meta line.
-pub(super) fn render_row_pr_pill(
+/// Renders the absolute right-edge slot on Line 1 (relative age at idle, or `[done?, ⋯]` on hover/focus)
+/// so the title column keeps a fixed width and never shifts (`P2-7`).
+#[expect(clippy::too_many_arguments, reason = "line-1 slot chrome inputs")]
+pub(super) fn render_row_line1_right_slot(
     scope: &'static str,
     chat_id: &str,
-    pr: &ChatPullRequest,
-    state: gpui::Entity<crate::state::WorkbenchState>,
+    age: String,
+    show_more: bool,
+    show_meta: bool,
+    is_active: bool,
+    paired: bool,
+    target: ChatActionTarget,
+    done_fh: Option<FocusHandle>,
+    more_fh: Option<FocusHandle>,
     palette: SagePalette,
+    window: &Window,
     cx: &mut Context<AgentSidebar>,
-) -> impl IntoElement {
-    let (_, pr_col) = pr_state_style(pr.state, palette);
-    let cid_hover = chat_id.to_owned();
-    let open_url = pr.url.clone();
-    h_flex()
-        .id(SharedString::from(format!("pr-{scope}-{chat_id}")))
-        .px(px(4.5))
-        .py(px(0.5))
-        .gap(px(3.0))
-        .rounded(px(4.0))
-        .bg(palette.fill_soft)
-        .items_center()
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
-            if *hov {
-                if this.hovered_pr_chat_id.as_deref() != Some(cid_hover.as_str()) {
-                    this.hovered_pr_chat_id = Some(cid_hover.clone());
-                    cx.notify();
-                }
-            } else if this.hovered_pr_chat_id.as_deref() == Some(cid_hover.as_str()) {
-                this.hovered_pr_chat_id = None;
-                cx.notify();
-            }
-        }))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            let u = open_url.clone();
-            state.update(cx, |s, cx| s.open_or_focus_browser_url(u, cx));
-        })
-        .child(div().size(px(5.0)).rounded_full().bg(pr_col))
-        .child(
-            div()
-                .text_size(px(10.0))
-                .text_color(palette.text_secondary)
-                .child(format!("#{}", pr.number)),
-        )
+) -> Option<AnyElement> {
+    if show_more {
+        let style = QuickActionStyle {
+            scope,
+            chat_id,
+            is_active,
+            palette,
+        };
+        let mut slot = h_flex()
+            .absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .gap(px(2.0))
+            .items_center();
+        if !show_meta {
+            slot = slot.child(render_row_done_button(
+                style,
+                target.clone(),
+                done_fh,
+                window,
+                cx,
+            ));
+        }
+        return Some(
+            slot.child(render_row_more_button(style, target, more_fh, window, cx))
+                .into_any_element(),
+        );
+    }
+    (!age.is_empty()).then(|| {
+        div()
+            .absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .text_size(px(10.5))
+            .text_color(if is_active || paired {
+                palette.text_muted
+            } else {
+                palette.text_dim
+            })
+            .child(age)
+            .into_any_element()
+    })
 }

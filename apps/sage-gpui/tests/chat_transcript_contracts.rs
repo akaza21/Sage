@@ -2549,6 +2549,10 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         turn_is_latest: true,
         turn_has_file_changes: true,
         session_is_hot: true,
+        session_can_resume: true,
+        harness_available: true,
+        parent_chat_exists: true,
+        in_flight: false,
         chat_running: false,
         read_only: false,
         turns_removed: 1,
@@ -2557,10 +2561,13 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         resolve_turn_message_actions(base_in),
         TurnMessageActions {
             can_fork: true,
+            fork_disabled_reason: None,
             can_rewind_conversation: true,
+            rewind_disabled_reason: None,
             can_rewind_files: true,
             retry_uses_rewind: true,
             turns_removed: 1,
+            in_flight: false,
         },
         "H1: latest hot Claude turn with file changes enables fork, file rewind, and rewind-retry"
     );
@@ -2603,8 +2610,46 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         ..base_in
     });
     assert!(
-        inherited.can_fork && !inherited.can_rewind_conversation && !inherited.can_rewind_files,
-        "P2-3/GG6: inherited parent turns remain forkable even while parent session is cold"
+        inherited.can_fork
+            && !inherited.can_rewind_conversation
+            && inherited.rewind_disabled_reason.is_some()
+            && !inherited.can_rewind_files,
+        "P2-3: inherited turns remain forkable while resumable and explain why Rewind is disabled"
+    );
+    let missing_parent = resolve_turn_message_actions(TurnActionInput {
+        turn_in_current_session: false,
+        parent_chat_exists: false,
+        ..base_in
+    });
+    assert!(
+        !missing_parent.can_fork && missing_parent.fork_disabled_reason.is_some(),
+        "P2-3: Fork must be disabled with a reason when the parent chat was deleted"
+    );
+    let missing_harness = resolve_turn_message_actions(TurnActionInput {
+        harness_available: false,
+        ..base_in
+    });
+    assert!(
+        !missing_harness.can_fork && missing_harness.fork_disabled_reason.is_some(),
+        "P2-3: Fork must be disabled with a reason when the harness is uninstalled"
+    );
+    // P2-1: lazy re-fork triggers ONLY on session resume/load failures, never on SignIn/Capacity/Timeout.
+    assert!(
+        sage_acp_service::CodexSessionError::LaunchSetup(
+            sage_acp_service::CodexLaunchSetupError::RunnerStartSessionResume
+        )
+        .is_session_resume_failure()
+            && sage_acp_service::CodexSessionError::LaunchSetup(
+                sage_acp_service::CodexLaunchSetupError::RunnerStartSessionLoad
+            )
+            .is_session_resume_failure()
+            && !sage_acp_service::CodexSessionError::SignInRequired.is_session_resume_failure()
+            && !sage_acp_service::CodexSessionError::Capacity.is_session_resume_failure()
+            && !sage_acp_service::CodexSessionError::LaunchSetup(
+                sage_acp_service::CodexLaunchSetupError::RunnerStartTimeout
+            )
+            .is_session_resume_failure(),
+        "P2-1: only session resume/load failures may trigger lazy unstarted-fork rebind"
     );
     assert!(
         !resolve_turn_message_actions(TurnActionInput {

@@ -93,12 +93,6 @@ impl TerminalTabRegistry {
         live + pending
     }
 
-    pub fn has_pending_for(&self, project_id: &str) -> bool {
-        self.pending_spawns
-            .iter()
-            .any(|p| p.project_id == project_id)
-    }
-
     pub fn can_spawn_for(&self, project_id: &str) -> Result<(), TerminalCapacityError> {
         if self.total_count() >= MAX_TERMINAL_TABS {
             return Err(TerminalCapacityError::GlobalLimit);

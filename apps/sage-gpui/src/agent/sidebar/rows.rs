@@ -3,9 +3,9 @@
 //! and Codex-style right-click context menu).
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -22,9 +22,11 @@ use crate::theme::{SagePalette, harness_brand_icon};
 use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
-use super::row_actions::{RowStatusMark, render_branch_pill, render_row_status_mark};
+use super::row_actions::{
+    RowStatusMark, render_branch_pill, render_row_pr_pill, render_row_status_mark,
+};
 use super::row_quick_actions::{
-    render_row_done_button, render_row_more_button, render_row_pr_pill,
+    QuickActionStyle, render_row_done_button, render_row_line1_right_slot,
 };
 
 pub(super) struct RowCtx<'a> {
@@ -53,6 +55,7 @@ impl AgentSidebar {
         is_done: bool,
         row: &RowCtx<'_>,
         palette: SagePalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = display_chat_title(&chat.title);
@@ -98,7 +101,17 @@ impl AgentSidebar {
             Some(SidebarPopover::ChatActions { target, .. }) if target.chat_id == chat.id
         );
         let more_pressed = self.more_press_chat_id.as_deref() == Some(chat.id.as_str());
-        let show_more = is_hovered || menu_open || more_pressed;
+        let row_fhs = self.row_focus_handles.get(&chat.id).cloned();
+        let is_focused = row_fhs
+            .as_ref()
+            .is_some_and(|(row_fh, _, _)| row_fh.contains_focused(window, cx));
+        let show_more = is_hovered || menu_open || more_pressed || is_focused;
+        let (row_fh, done_fh, more_fh) = match row_fhs {
+            Some((r, d, m)) => (Some(r), Some(d), Some(m)),
+            None => (None, None, None),
+        };
+        let row_key_pid = row.project_id.to_owned();
+        let row_key_cid = chat.id.clone();
         let hover_cid = chat.id.clone();
         let ctx_target = ChatActionTarget {
             project_id: row.project_id.to_owned(),
@@ -139,6 +152,7 @@ impl AgentSidebar {
             palette,
         );
 
+        let has_harness_icon = row.enrichment.show_harness && row.harness_brand.is_some();
         let meta_row = show_meta.then(|| {
             let dev_label = row.device_name.to_owned();
             let pr_st = self.state.clone();
@@ -147,9 +161,11 @@ impl AgentSidebar {
             } else {
                 palette.text_dim
             };
+            // P2-7: natural Wave 43 line height (no fixed 22 px); Done/Reopen sits in an
+            // absolute right overlay so the PR pill, left metadata, and harness icon never shift.
             h_flex()
+                .relative()
                 .w_full()
-                .h(px(22.0))
                 .gap(px(5.0))
                 .items_center()
                 .min_w_0()
@@ -209,45 +225,84 @@ impl AgentSidebar {
                         ))
                     })
                 })
-                .when(show_more, |m| {
-                    m.child(render_row_done_button(
-                        row.scope,
-                        &chat.id,
-                        done_target.clone(),
-                        self.state.clone(),
-                        palette,
-                        cx,
-                    ))
+                .when(has_harness_icon, |m| {
+                    let brand_dbg = format!("brand-{}-{}", row.scope, chat.id);
+                    m.child(
+                        div()
+                            .debug_selector(move || brand_dbg.clone())
+                            .flex_shrink_0()
+                            .child(harness_brand_icon(row.harness_brand, 12.0, brand_tint)),
+                    )
                 })
-                .when(
-                    row.enrichment.show_harness && row.harness_brand.is_some(),
-                    |m| {
-                        let brand_dbg = format!("brand-{}-{}", row.scope, chat.id);
-                        m.child(
-                            div()
-                                .debug_selector(move || brand_dbg.clone())
-                                .flex_shrink_0()
-                                .child(harness_brand_icon(row.harness_brand, 12.0, brand_tint)),
-                        )
-                    },
-                )
+                .when(show_more, |m| {
+                    m.child(
+                        h_flex()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right(if has_harness_icon { px(16.0) } else { px(0.0) })
+                            .items_center()
+                            .child(render_row_done_button(
+                                QuickActionStyle {
+                                    scope: row.scope,
+                                    chat_id: &chat.id,
+                                    is_active,
+                                    palette,
+                                },
+                                done_target.clone(),
+                                done_fh.clone(),
+                                window,
+                                cx,
+                            )),
+                    )
+                })
         });
 
+        let row_fh_key = row_fh.clone();
+        let line1_right = render_row_line1_right_slot(
+            row.scope,
+            &chat.id,
+            age,
+            show_more,
+            show_meta,
+            is_active,
+            paired,
+            menu_target,
+            done_fh,
+            more_fh,
+            palette,
+            window,
+            cx,
+        );
         let dbg_row_id = format!("row-{}-{}", row.scope, chat.id);
+        let dbg_title_id = format!("title-{}-{}", row.scope, chat.id);
+        let row_focus_ring = row_fh.as_ref().is_some_and(|f| f.is_focused(window));
         h_flex()
             .id(SharedString::from(dbg_row_id.clone()))
             .debug_selector(move || dbg_row_id.clone())
             .relative()
-            .min_h(if show_meta { px(42.0) } else { px(32.0) })
+            .min_h(if show_meta { px(40.0) } else { px(30.0) })
             .pl(pad_l)
             .pr(px(4.0))
-            .py(if show_meta { px(5.0) } else { px(2.0) })
+            .py(if show_meta { px(4.0) } else { px(2.0) })
             .gap(px(6.0))
             .rounded(px(8.0))
             .items_center()
+            .when_some(row_fh, |d, fh| d.track_focus(&fh))
+            .when(row_focus_ring, |d| {
+                d.border_1().border_color(palette.accent)
+            })
             .when(is_active, |d| d.bg(palette.row_selected))
             .when(!is_active && paired, |d| d.bg(palette.row_hover))
             .hover(move |s| s.bg(palette.row_hover))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key.eq_ignore_ascii_case("enter")
+                    && row_fh_key.as_ref().is_some_and(|f| f.is_focused(window))
+                {
+                    cx.stop_propagation();
+                    this.open_chat(row_key_pid.clone(), row_key_cid.clone(), cx);
+                }
+            }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let is_this = this.hovered_chat_id.as_deref() == Some(hover_cid.as_str());
                 if *hovered && !is_this {
@@ -311,9 +366,12 @@ impl AgentSidebar {
                             .min_w_0()
                             .gap(px(1.5))
                             .child(
+                                // P2-7: fixed 28 px right reserve + absolute right slot so title
+                                // width & ellipsis never change on hover for any row type.
                                 h_flex()
+                                    .relative()
                                     .w_full()
-                                    .h(px(22.0))
+                                    .pr(px(28.0))
                                     .gap(px(5.0))
                                     .items_center()
                                     .when(chat.pinned && !is_done, |d| {
@@ -325,6 +383,7 @@ impl AgentSidebar {
                                     })
                                     .child(
                                         div()
+                                            .debug_selector(move || dbg_title_id.clone())
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
@@ -348,39 +407,7 @@ impl AgentSidebar {
                                                 .text_color(palette.text_muted),
                                         )
                                     })
-                                    .when(show_more && !show_meta, |d| {
-                                        d.child(render_row_done_button(
-                                            row.scope,
-                                            &chat.id,
-                                            done_target.clone(),
-                                            self.state.clone(),
-                                            palette,
-                                            cx,
-                                        ))
-                                    })
-                                    .when(show_more, |d| {
-                                        d.child(render_row_more_button(
-                                            row.scope,
-                                            &chat.id,
-                                            menu_target.clone(),
-                                            is_active,
-                                            palette,
-                                            cx,
-                                        ))
-                                    })
-                                    .when(!age.is_empty() && !show_more, |d| {
-                                        d.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_size(px(10.5))
-                                                .text_color(if is_active || paired {
-                                                    palette.text_muted
-                                                } else {
-                                                    palette.text_dim
-                                                })
-                                                .child(age),
-                                        )
-                                    }),
+                                    .when_some(line1_right, |d, slot| d.child(slot)),
                             )
                             .when_some(meta_row, |col, m| col.child(m)),
                     ),

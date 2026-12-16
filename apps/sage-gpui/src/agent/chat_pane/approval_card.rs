@@ -342,23 +342,40 @@ pub(super) fn render_docked_approval_card(
                         .justify_end()
                         .gap(px(8.0))
                         .pt(px(2.0))
-                        .child(div().when(in_flight, |d| d.opacity(0.45)).child(
+                        .child(if in_flight {
+                            div()
+                                .id(SharedString::from(format!(
+                                    "perm-skip-{slot_tag}-{item_id}"
+                                )))
+                                .h(px(28.0))
+                                .px(px(11.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(palette.hairline)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.45)
+                                .text_size(px(12.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.text_secondary)
+                                .child("Skip")
+                                .into_any_element()
+                        } else {
                             render_secondary_action_button(
                                 format!("perm-skip-{slot_tag}-{item_id}"),
                                 "Skip",
                                 palette,
                                 move |_, cx| {
-                                    if !in_flight {
-                                        resolve_permission(
-                                            &skip_st,
-                                            &skip_tgt,
-                                            PermissionDecision::DENY,
-                                            cx,
-                                        );
-                                    }
+                                    resolve_permission(
+                                        &skip_st,
+                                        &skip_tgt,
+                                        PermissionDecision::DENY,
+                                        cx,
+                                    );
                                 },
-                            ),
-                        ))
+                            )
+                        })
                         .child(if in_flight {
                             crate::loading::render_sending_pill(
                                 SharedString::from(format!("perm-submit-{slot_tag}-{item_id}")),

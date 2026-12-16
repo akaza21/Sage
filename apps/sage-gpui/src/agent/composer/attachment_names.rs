@@ -114,12 +114,6 @@ impl AttachmentNameStore {
             .map(|(_, name)| name.clone())
     }
 
-    pub fn lookup_data_url(&self, data_url: &str) -> Option<String> {
-        let (_, b64) = data_url.split_once(";base64,")?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-        self.lookup(&bytes)
-    }
-
     pub fn len(&self) -> usize {
         self.entries.len()
     }

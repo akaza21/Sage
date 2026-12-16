@@ -93,9 +93,7 @@ pub(super) fn render_assistant_footer(
             st.clone(),
         )
     });
-    let fork = props
-        .actions
-        .can_fork
+    let fork = (props.actions.can_fork || props.actions.fork_disabled_reason.is_some())
         .then_some(props.chat_id)
         .flatten()
         .map(|cid| {
@@ -104,6 +102,8 @@ pub(super) fn render_assistant_footer(
                 format!("fork-a-{}-{}", props.slot_tag, props.turn_id),
                 cid.to_owned(),
                 props.turn_id.to_owned(),
+                props.actions.fork_disabled_reason,
+                props.actions.in_flight,
                 st,
             )
         });

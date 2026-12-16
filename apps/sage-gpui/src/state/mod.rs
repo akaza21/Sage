@@ -112,14 +112,12 @@ pub struct WorkbenchState {
     pub projects: Vec<ProjectListItem>,
     pub bootstrap_loaded: bool,
     pub bootstrap_error: Option<String>,
-    pub bootstrap_started_at: Option<Instant>,
     pub unscoped_chats: Vec<ProjectListItem>,
     pub active_project: Option<ProjectSummary>,
     pub active_chat_id: Option<String>,
     pub split_chats: Option<AgentChatSplit>,
     pub chat_pages: HashMap<String, LoadedChat>,
     pub chat_load_errors: HashMap<String, String>,
-    pub chat_load_started_at: HashMap<String, Instant>,
     pub harnesses: Vec<HarnessDefinition>,
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
@@ -263,6 +261,7 @@ impl WorkbenchState {
         }
 
         let browser_prefs = runtime.settings().browser_preferences().unwrap_or_default();
+        crate::browser::sync_download_preferences(&browser_prefs);
         let mut this = Self {
             runtime,
             window_mode: layout.window_mode,
@@ -289,14 +288,12 @@ impl WorkbenchState {
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,
-            bootstrap_started_at: Some(Instant::now()),
             unscoped_chats: Vec::new(),
             active_project: None,
             active_chat_id: None,
             split_chats: None,
             chat_pages: HashMap::new(),
             chat_load_errors: HashMap::new(),
-            chat_load_started_at: HashMap::new(),
             harnesses: Vec::new(),
             selected_harness_id: None,
             selected_model_id: None,

@@ -301,11 +301,20 @@ fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
     use sage_gpui::loading::{SpinnerSize, render_skeleton, render_spinner};
     use sage_gpui::theme::SagePalette;
 
-    // P2-7: skeleton ticks on its 600 ms stepped cadence (0 ticks in 500 ms, not vsync display rate),
-    // spinner ticks at its throttled 50 ms cadence (<= 4 ticks in 200 ms), and visible=false stops
-    // all timer ticks cleanly.
+    // P2-5: isolated cached animation views never bust cached sibling views, tick on their
+    // throttled 600 ms (skeleton) / 50 ms (spinner) cadences, and stop completely when visible=false.
+    struct HeavySibling {
+        renders: Arc<AtomicUsize>,
+    }
+    impl Render for HeavySibling {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.fetch_add(1, Ordering::SeqCst);
+            div()
+        }
+    }
     struct Host {
         renders: Arc<AtomicUsize>,
+        sibling: gpui::Entity<HeavySibling>,
         show_spinner: bool,
         visible: bool,
     }
@@ -313,14 +322,19 @@ fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.renders.fetch_add(1, Ordering::SeqCst);
             let p = SagePalette::dark();
-            let mut root = div().child(render_skeleton(
-                "p2-7-sk",
-                gpui::px(80.0),
-                gpui::px(12.0),
-                gpui::px(4.0),
-                &p,
-                self.visible,
-            ));
+            let mut root = div()
+                .child(
+                    gpui::AnyView::from(self.sibling.clone())
+                        .cached(gpui::StyleRefinement::default()),
+                )
+                .child(render_skeleton(
+                    "p2-7-sk",
+                    gpui::px(80.0),
+                    gpui::px(12.0),
+                    gpui::px(4.0),
+                    &p,
+                    self.visible,
+                ));
             if self.show_spinner {
                 root = root.child(render_spinner(
                     "p2-7-spin",
@@ -333,28 +347,40 @@ fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
         }
     }
     let renders = Arc::new(AtomicUsize::new(0));
+    let sibling_renders = Arc::new(AtomicUsize::new(0));
     let r_clone = renders.clone();
-    let (host, vcx) = cx.add_window_view(|_, _| Host {
-        renders: r_clone,
-        show_spinner: false,
-        visible: true,
+    let sr_clone = sibling_renders.clone();
+    let (host, vcx) = cx.add_window_view(|_, cx| {
+        let sibling = cx.new(|_| HeavySibling { renders: sr_clone });
+        Host {
+            renders: r_clone,
+            sibling,
+            show_spinner: false,
+            visible: true,
+        }
     });
     vcx.run_until_parked();
     let before_sk = renders.load(Ordering::SeqCst);
+    let sibling_before = sibling_renders.load(Ordering::SeqCst);
     vcx.executor().advance_clock(Duration::from_millis(500));
     vcx.run_until_parked();
     assert_eq!(
         renders.load(Ordering::SeqCst),
         before_sk,
-        "P2-7: 4-step skeleton must NOT repaint before its 600 ms step interval"
+        "P2-5: 600 ms skeleton must not tick inside 500 ms"
     );
     vcx.executor().advance_clock(Duration::from_millis(750));
     vcx.run_until_parked();
     let after_sk = renders.load(Ordering::SeqCst);
     assert!(
-        (after_sk - before_sk) >= 1 && (after_sk - before_sk) <= 3,
-        "P2-7: skeleton should tick ~2 times over 1.25 s, got {}",
+        (1..=2).contains(&(after_sk - before_sk)),
+        "P2-5: 600 ms skeleton should tick 1-2 times in 1250 ms, got {}",
         after_sk - before_sk
+    );
+    assert_eq!(
+        sibling_renders.load(Ordering::SeqCst),
+        sibling_before,
+        "P2-5: isolated skeleton timer ticks must NEVER bust cached sibling views"
     );
     host.update(vcx, |h, cx| {
         h.show_spinner = true;
@@ -362,12 +388,18 @@ fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
     });
     vcx.run_until_parked();
     let before_spin = renders.load(Ordering::SeqCst);
-    vcx.executor().advance_clock(Duration::from_millis(200));
+    let sibling_before_spin = sibling_renders.load(Ordering::SeqCst);
+    vcx.executor().advance_clock(Duration::from_millis(250));
     vcx.run_until_parked();
-    let spin_ticks = renders.load(Ordering::SeqCst) - before_spin;
+    let spin_delta = renders.load(Ordering::SeqCst) - before_spin;
     assert!(
-        (2..=5).contains(&spin_ticks),
-        "P2-7: 20 fps spinner should tick 3-4 times over 200 ms (not vsync rate), got {spin_ticks}"
+        (1..=6).contains(&spin_delta),
+        "P2-5: 50 ms spinner should tick 1-6 times in 250 ms, got {spin_delta}"
+    );
+    assert_eq!(
+        sibling_renders.load(Ordering::SeqCst),
+        sibling_before_spin,
+        "P2-5: isolated 20 fps spinner ticks must NEVER bust cached sibling views"
     );
     host.update(vcx, |h, cx| {
         h.visible = false;
@@ -380,7 +412,7 @@ fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
     assert_eq!(
         renders.load(Ordering::SeqCst),
         before_hidden,
-        "P2-7: visible=false must schedule zero timer ticks"
+        "P2-5: visible=false must schedule zero repaints"
     );
 
     // P2-6 & P3-4: dedicated completion/error events finish refresh toasts (never intermediate
@@ -434,13 +466,25 @@ fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
             "P2-6: quota failure must settle progress toast into an error toast"
         );
 
-        // P3-4: rapid active-chat switches end with c3 persisted.
+        // P3-4: c3 is already active from create_chat; switching c3 -> c1 -> c2 proves the async
+        // active-tab writer actually commits the final selected chat (c2), not the initial c3.
+        s.select_chat(c3.clone(), cx);
         s.select_chat(c1.clone(), cx);
         s.select_chat(c2.clone(), cx);
-        s.select_chat(c3.clone(), cx);
     });
-    let snap = runtime.bootstrap().expect("bootstrap");
-    assert_eq!(snap.active_tab_id.as_deref(), Some(c3.as_str()));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let snap = runtime.bootstrap().expect("bootstrap");
+        if snap.active_tab_id.as_deref() == Some(c2.as_str()) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "P3-4: expected persisted active_tab_id == {c2}, got {:?}",
+            snap.active_tab_id
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);

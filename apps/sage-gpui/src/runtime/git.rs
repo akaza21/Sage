@@ -71,10 +71,6 @@ impl BackendRuntime {
         self.git_mutate_file(project_id, resource, GitFileMutationAction::Unstage)
     }
 
-    pub fn git_discard(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.git_mutate_file(project_id, resource, GitFileMutationAction::Discard)
-    }
-
     pub fn git_stage_paths(
         &self,
         project_id: &str,
@@ -164,35 +160,6 @@ impl BackendRuntime {
         self.inner
             .tokio
             .block_on(sage_git::checkout::checkout_listed_local_branch(
-                &workspace, branch,
-            ))
-    }
-
-    pub fn git_rename_branch(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        from: &str,
-        to: &str,
-    ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::branch_rename::rename_listed_local_branch(
-                &workspace, from, to,
-            ))
-    }
-
-    pub fn git_delete_branch(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        branch: &str,
-    ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::branch_delete::delete_listed_local_branch(
                 &workspace, branch,
             ))
     }

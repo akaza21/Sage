@@ -6,33 +6,26 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use super::{DelayedPhase, SpinnerSize, render_skeleton, render_spinner};
+use super::{DelayedPhase, SpinnerSize, render_list_skeleton_view, render_spinner};
 use crate::theme::SagePalette;
 
 pub type RetryCallback = Box<dyn Fn(&mut App) + 'static>;
 
-/// Renders a vertical stack of stepped-pulse list skeleton rows (`loading-states-spec.md` rule 2).
+/// Renders a vertical stack of stepped-pulse list skeleton rows driven by ONE shared timer view
+/// with the standard 300 ms `SHOW_DELAY` (`P2-5`, `P2-8`, `loading-states-spec.md` rule 2).
 pub fn render_list_skeleton(
     id_prefix: impl Into<SharedString>,
     rows: usize,
     palette: SagePalette,
     visible: bool,
 ) -> AnyElement {
-    const WIDTHS: [f32; 6] = [180.0, 220.0, 150.0, 200.0, 165.0, 210.0];
-    let prefix = id_prefix.into();
-    let count = rows.clamp(1, 6);
-    let mut col = v_flex().w_full().gap(px(8.0));
-    for idx in 0..count {
-        col = col.child(render_skeleton(
-            SharedString::from(format!("{prefix}-{idx}")),
-            px(WIDTHS[idx % WIDTHS.len()]),
-            px(12.0),
-            px(4.0),
-            &palette,
-            visible,
-        ));
-    }
-    col.into_any_element()
+    render_list_skeleton_view(
+        ElementId::from(id_prefix.into()),
+        rows,
+        &palette,
+        visible,
+        true,
+    )
 }
 
 /// Shared delayed-loading placeholder (`Hidden` -> blank, `Active` -> skeleton, `Slow` -> skeleton
@@ -48,7 +41,13 @@ pub fn render_delayed_loading_box(
     if phase == DelayedPhase::Hidden {
         return col.into_any_element();
     }
-    col = col.child(render_list_skeleton(id, rows, palette, true));
+    col = col.child(render_list_skeleton_view(
+        ElementId::from(id),
+        rows,
+        &palette,
+        true,
+        false,
+    ));
     if phase == DelayedPhase::Slow {
         let mut row = h_flex()
             .gap(px(8.0))

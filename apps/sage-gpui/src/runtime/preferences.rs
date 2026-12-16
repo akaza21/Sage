@@ -156,9 +156,20 @@ impl BackendRuntime {
                         rt.record_probed_commands(&h.id);
                     }
                     let is_manual = matches!(current, QuotaProbeTrigger::ManualRefresh);
-                    match rt.inner.acp.probe_provider_quotas_with_trigger(&current) {
+                    let probe_res = rt.inner.acp.probe_provider_quotas_with_trigger(&current);
+                    let next = rt
+                        .inner
+                        .quota_probe_queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .finish_and_take_next();
+                    // P3-20: if a repeat `/usage` queued another manual run, keep the progress
+                    // toast live until that newer manual run finishes instead of settling early.
+                    let another_manual_follows =
+                        matches!(next, Some(QuotaProbeTrigger::ManualRefresh));
+                    match probe_res {
                         Ok(summary) => {
-                            if is_manual {
+                            if is_manual && !another_manual_follows {
                                 rt.emit(BackendEvent::QuotaProbeFinished {
                                     summary: Some(summary),
                                     error: None,
@@ -168,7 +179,7 @@ impl BackendRuntime {
                             }
                         }
                         Err(err) => {
-                            if is_manual {
+                            if is_manual && !another_manual_follows {
                                 rt.emit(BackendEvent::QuotaProbeFinished {
                                     summary: None,
                                     error: Some(format!("Usage refresh failed: {err}")),
@@ -176,12 +187,6 @@ impl BackendRuntime {
                             }
                         }
                     }
-                    let next = rt
-                        .inner
-                        .quota_probe_queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .finish_and_take_next();
                     match next {
                         Some(next_trigger) => current = next_trigger,
                         None => {

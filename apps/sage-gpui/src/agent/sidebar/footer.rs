@@ -1,60 +1,40 @@
-//! Separate bottom-pinned `Done` tray (closed by default, enriched rows with right-click
-//! menu, hover overview, PR badge, green check header, and drag-resizable scrollable list)
-//! plus Undo Archive banner.
+//! Separate bottom-pinned `Done` tray (closed by default, drag-resizable scrollable list).
+//! Reuses `AgentSidebar::render_chat_row` directly so Done rows keep `⋯`, Reopen (`RotateCcw`),
+//! keyboard focus, press/double-click guards, and zero-reflow layout (`JJ3`, `JJ6`, `P2-9`).
 
 use gpui::{
-    Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
-use sage_domain::harness::HarnessBrand;
-use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_domain::project::{AgentRailChat, ProjectListItem};
 
-use crate::agent::brand_color;
 use crate::shell::splitter::{SplitterKind, render_horizontal_splitter};
-use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::hover_popover::pr_state_style;
-use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
+use super::inbox_projection::{resolve_chat_branch, resolve_chat_brand};
+use super::rows::RowCtx;
+use super::snapshot::ListViewParams;
 
 const DONE_PREVIEW_LIMIT: usize = 3;
 
-#[derive(Debug, Clone)]
-pub(super) struct DoneRowInfo {
-    pub project_id: String,
-    pub chat_id: String,
-    pub title: String,
-    pub pinned: bool,
-    pub project_name: Option<String>,
-    pub harness_brand: Option<HarnessBrand>,
-    pub linked_pr: Option<ChatPullRequest>,
-    pub age: String,
-}
-
 pub(super) struct DoneTrayProps<'a> {
-    pub rows: &'a [DoneRowInfo],
+    pub rows: &'a [(&'a ProjectListItem, &'a AgentRailChat)],
     pub expanded: bool,
     pub show_all: bool,
     pub tray_height: f32,
     pub dragging_handle: bool,
-    pub device_name: &'a str,
-    pub enrichment: SidebarEnrichment,
-    pub active_cid: Option<&'a str>,
-    pub split_ids: Option<(&'a str, &'a str)>,
-    pub renaming_chat: Option<&'a (String, String)>,
+    pub list_params: &'a ListViewParams<'a>,
 }
 
 pub(super) fn render_done_footer(
-    state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
     props: &DoneTrayProps<'_>,
     palette: SagePalette,
     sb_ref: &AgentSidebar,
+    window: &Window,
     cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
     let toggle_sb = sidebar.clone();
@@ -62,6 +42,7 @@ pub(super) fn render_done_footer(
     let count = props.rows.len();
     let extra = count.saturating_sub(DONE_PREVIEW_LIMIT);
     let scrollable_tray = props.expanded && props.show_all && extra > 0;
+    let params = props.list_params;
 
     let mut wrap = v_flex()
         .flex_shrink_0()
@@ -81,6 +62,7 @@ pub(super) fn render_done_footer(
         .child(
             h_flex()
                 .id("sidebar-done-toggle")
+                .debug_selector(|| "sidebar-done-toggle".into())
                 .h(px(28.0))
                 .px(px(10.0))
                 .gap(px(6.0))
@@ -121,13 +103,17 @@ pub(super) fn render_done_footer(
         );
 
     if props.expanded {
-        let visible_rows: &[DoneRowInfo] = if props.show_all {
+        let visible_rows = if props.show_all {
             props.rows
         } else {
             &props.rows[..count.min(DONE_PREVIEW_LIMIT)]
         };
 
-        let mut list = v_flex().id("sidebar-done-list").gap(px(2.0)).pt(px(2.0));
+        let mut list = v_flex()
+            .id("sidebar-done-list")
+            .gap(px(2.0))
+            .pt(px(2.0))
+            .pr(px(12.0));
 
         if visible_rows.is_empty() {
             list = list.child(
@@ -139,243 +125,33 @@ pub(super) fn render_done_footer(
                     .child("No completed chats yet."),
             );
         } else {
-            for row in visible_rows {
-                if props
-                    .renaming_chat
-                    .is_some_and(|(p, c)| p == &row.project_id && c == &row.chat_id)
-                {
-                    list = list.child(sb_ref.render_rename_row(px(10.0), palette, cx));
-                    continue;
-                }
-                let is_active = props.active_cid == Some(row.chat_id.as_str());
-                let paired = props
-                    .split_ids
-                    .is_some_and(|(a, b)| a == row.chat_id || b == row.chat_id);
-                let open_sb = sidebar.clone();
-                let ctx_sb = sidebar.clone();
-                let hov_sb = sidebar.clone();
-                let open_pid = row.project_id.clone();
-                let open_cid = row.chat_id.clone();
-                let hov_cid = row.chat_id.clone();
-                let reopen_st = state.clone();
-                let reopen_cid = row.chat_id.clone();
-                let reopen_sb = sidebar.clone();
-                let brand_col = brand_color(row.harness_brand, &palette);
-                let is_hovered = sb_ref.hovered_chat_id.as_deref() == Some(row.chat_id.as_str());
-                let ctx_target = ChatActionTarget {
-                    project_id: row.project_id.clone(),
-                    chat_id: row.chat_id.clone(),
-                    title: row.title.clone(),
-                    pinned: row.pinned,
-                    done: true,
+            for (project, chat) in visible_rows {
+                let linked_pr = params.pull_requests.get(&chat.id).and_then(|v| v.first());
+                let row_ctx = RowCtx {
+                    scope: "done",
+                    project_id: &project.id,
+                    project_name: (!project.name.trim().is_empty())
+                        .then_some(project.name.as_str()),
+                    branch_name: resolve_chat_branch(
+                        &project.id,
+                        params.project_branches,
+                        linked_pr,
+                    ),
+                    device_name: params.device_name,
+                    harness_brand: resolve_chat_brand(chat, params.chat_brands, params.harnesses),
+                    linked_pr,
+                    diff_stats: params.chat_diff_stats.get(&chat.id).copied(),
+                    enrichment: params.enrichment,
+                    show_branches: params.inbox_prefs.3,
+                    indent: false,
+                    active_cid: params.active_cid,
+                    split_ids: params.split_ids,
+                    show_badges: params.show_badges,
+                    show_timestamps: params.show_timestamps,
+                    now_ms: params.now_ms,
                 };
-
-                let mut meta_parts: Vec<String> = Vec::new();
-                if props.enrichment.show_project
-                    && let Some(pname) = row.project_name.as_deref().filter(|s| !s.is_empty())
-                {
-                    meta_parts.push(pname.to_owned());
-                }
-                if props.enrichment.show_device && !props.device_name.is_empty() {
-                    meta_parts.push(props.device_name.to_owned());
-                }
-                let meta_line = meta_parts.join(" · ");
-                let pr_badge = props
-                    .enrichment
-                    .show_pr
-                    .then_some(row.linked_pr.as_ref())
-                    .flatten();
-
-                list = list.child(
-                    h_flex()
-                        .id(SharedString::from(format!("done-row-{}", row.chat_id)))
-                        .min_h(px(36.0))
-                        .pl(px(10.0))
-                        .pr(px(4.0))
-                        .py(px(4.0))
-                        .gap(px(7.0))
-                        .rounded(px(8.0))
-                        .items_center()
-                        .cursor_pointer()
-                        .relative()
-                        .when(is_active, |d| d.bg(palette.row_selected))
-                        .when(!is_active && paired, |d| d.bg(palette.row_hover))
-                        .hover(move |s| s.bg(palette.row_hover))
-                        .on_hover(move |hovered: &bool, _, cx| {
-                            hov_sb.update(cx, |this, cx| {
-                                if *hovered {
-                                    this.hovered_chat_id = Some(hov_cid.clone());
-                                } else if this.hovered_chat_id.as_deref() == Some(hov_cid.as_str())
-                                {
-                                    this.hovered_chat_id = None;
-                                }
-                                cx.notify();
-                            });
-                        })
-                        .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
-                            let anchor = crate::popover::PopoverAnchor::Cursor(
-                                ev.position.x.into(),
-                                ev.position.y.into(),
-                            );
-                            let pop = SidebarPopover::ChatActions {
-                                target: ctx_target.clone(),
-                                submenu: ChatSubmenu::None,
-                                anchor,
-                            };
-                            ctx_sb.update(cx, |this, cx| this.set_popover(Some(pop), window, cx));
-                        })
-                        .on_click(move |_, _, cx| {
-                            open_sb.update(cx, |this, cx| {
-                                this.open_chat(open_pid.clone(), open_cid.clone(), cx);
-                            });
-                        })
-                        .child(
-                            h_flex()
-                                .w(px(16.0))
-                                .flex_shrink_0()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(IconName::CircleCheck)
-                                        .size(px(13.0))
-                                        .text_color(palette.text_dim),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(1.0))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .gap(px(5.0))
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(12.5))
-                                                .text_color(palette.text_secondary)
-                                                .child(row.title.clone()),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .flex_shrink_0()
-                                                .min_w(px(22.0))
-                                                .justify_end()
-                                                .text_size(px(10.5))
-                                                .text_color(palette.text_dim)
-                                                .when(is_hovered, |a| a.opacity(0.0))
-                                                .child(row.age.clone()),
-                                        ),
-                                )
-                                .when(
-                                    !meta_line.is_empty()
-                                        || pr_badge.is_some()
-                                        || (props.enrichment.show_harness
-                                            && row.harness_brand.is_some()),
-                                    |col| {
-                                        col.child(
-                                            h_flex()
-                                                .w_full()
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .gap(px(5.0))
-                                                .items_center()
-                                                .when(!meta_line.is_empty(), |r| {
-                                                    r.child(
-                                                        div()
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .text_size(px(10.5))
-                                                            .text_color(palette.text_dim)
-                                                            .child(meta_line),
-                                                    )
-                                                })
-                                                .child(div().flex_1().min_w_0())
-                                                .when_some(pr_badge, |r, pr| {
-                                                    let (_, pr_col) =
-                                                        pr_state_style(pr.state, palette);
-                                                    let badge = h_flex()
-                                                        .flex_shrink_0()
-                                                        .px(px(4.0))
-                                                        .gap(px(3.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(palette.fill_soft)
-                                                        .items_center()
-                                                        .child(
-                                                            div()
-                                                                .size(px(4.5))
-                                                                .rounded_full()
-                                                                .bg(pr_col),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(9.5))
-                                                                .text_color(palette.text_secondary)
-                                                                .child(format!("#{}", pr.number)),
-                                                        );
-                                                    r.child(badge)
-                                                })
-                                                .when(
-                                                    props.enrichment.show_harness
-                                                        && row.harness_brand.is_some(),
-                                                    |r| {
-                                                        r.child(div().flex_shrink_0().child(
-                                                            harness_brand_icon(
-                                                                row.harness_brand,
-                                                                12.0,
-                                                                brand_col,
-                                                            ),
-                                                        ))
-                                                    },
-                                                ),
-                                        )
-                                    },
-                                ),
-                        )
-                        .when(is_hovered, |r| {
-                            r.child(
-                                h_flex()
-                                    .absolute()
-                                    .top(px(3.0))
-                                    .right(px(6.0))
-                                    .size(px(20.0))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.0))
-                                    .bg(if is_active {
-                                        palette.row_selected
-                                    } else {
-                                        palette.row_hover
-                                    })
-                                    .child(
-                                        Button::new(SharedString::from(format!(
-                                            "reopen-{}",
-                                            row.chat_id
-                                        )))
-                                        .ghost()
-                                        .xsmall()
-                                        .compact()
-                                        .icon(IconName::Undo2)
-                                        .tooltip("Reopen chat")
-                                        .on_click(
-                                            move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                reopen_sb.update(cx, |this, _| {
-                                                    this.hovered_chat_id = None;
-                                                });
-                                                reopen_st.update(cx, |s, cx| {
-                                                    s.toggle_done_chat(&reopen_cid, cx);
-                                                });
-                                            },
-                                        ),
-                                    ),
-                            )
-                        }),
-                );
+                list =
+                    list.child(sb_ref.render_chat_row(chat, true, &row_ctx, palette, window, cx));
             }
         }
 

@@ -1,22 +1,22 @@
 //! Native chat fork and conversation/file rewind runtime bridge (`H1`, `O4`).
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{
-    ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-};
+use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId, SageTurnId};
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::ActivateSessionCommand;
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::{ChatForkStore, ForkChatError};
 
-use super::model_discovery::DirectProjectRoots;
-use super::session_lifecycle::{invalid_request as bad_req, session_control_err as control_err};
+use super::model_discovery::format_activation_error;
+use super::session_lifecycle::{
+    ColdActivateError, ColdActivateRequest, invalid_request as bad_req,
+    session_control_err as control_err,
+};
 use super::{BackendEvent, BackendRuntime};
 
 impl BackendRuntime {
-    /// Wakes a cold chat head session so native fork or lazy restart re-fork can run (`P2-1`, `P2-3`).
+    /// Wakes a cold chat head session via the single shared `activate_cold_session` path (`P2-1`, `P2-3`, `P3-2`).
     pub(super) async fn wake_cold_session_for_fork(
         &self,
         project_id: &SageProjectId,
@@ -43,15 +43,6 @@ impl BackendRuntime {
             .or(sess.runtime_epoch)
             .ok_or_else(|| bad_req("Parent session cannot be resumed right now."))?;
         let binding = BindingId::new("bindingId", sess.binding_id.as_str()).map_err(bad_req)?;
-        let admitted = self.resolve_binding_or_heal(&binding).await?;
-        let roots = DirectProjectRoots {
-            project_id: project_id.clone(),
-            generation: ProjectGeneration::new(1).map_err(bad_req)?,
-        };
-        let project_root = admitted
-            .project_root(&self.inner.database, &roots)
-            .map_err(bad_req)?;
-        let artifact_digest = admitted.identity().binding_digest_hex.to_owned();
         let access_mode = self
             .inner
             .settings
@@ -59,27 +50,21 @@ impl BackendRuntime {
             .ok()
             .flatten()
             .unwrap_or(SessionAccessMode::WorkspaceWrite);
-        let cmd = ActivateSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: page.projection_revision,
-            client_intent_id: ClientIntentId::new(),
-            session_id: session_id.clone(),
+        self.activate_cold_session(ColdActivateRequest {
+            binding: &binding,
+            project_id,
+            chat_id,
+            projection_revision: page.projection_revision,
+            session_id,
             runtime_epoch,
-            artifact_digest,
-            now_millis: sage_core::time::now_millis(),
-        };
-        self.inner
-            .acp
-            .activate_session_with_full_access(
-                admitted,
-                cmd,
-                project_root,
-                Some(access_mode == SessionAccessMode::FullAccess),
-            )
-            .await
-            .map_err(|e| bad_req(e.user_message()))?;
-        Ok(())
+            want_full_access: access_mode == SessionAccessMode::FullAccess,
+        })
+        .await
+        .map(|_| ())
+        .map_err(|e| match e {
+            ColdActivateError::Setup(err) => err,
+            ColdActivateError::Session(err) => format_activation_error(self, binding.as_str(), err),
+        })
     }
 
     /// Re-forks an unstarted forked child from its durable `chat_lineage` parent when a cold
@@ -136,14 +121,13 @@ impl BackendRuntime {
     }
 
     /// Retries activating a cold unstarted fork child after lazily re-forking from its durable
-    /// parent lineage (`P2-1`), keeping `acp.rs` concise.
+    /// parent lineage (`P2-1`, `P3-2`), reusing `activate_cold_session`.
     pub(super) async fn retry_unstarted_fork_activation(
         &self,
         binding: &BindingId,
         proj_id: &SageProjectId,
         chat_typed: &SageChatId,
         session_id: &SageAgentSessionId,
-        fallback_epoch: sage_acp_protocol::contract::RuntimeEpoch,
         want_full_access: bool,
     ) -> AppResult<RuntimeOwner> {
         const REOPEN_ERR: &str = "The forked conversation could not be reopened after restart. Try starting a new fork from the parent chat.";
@@ -168,39 +152,24 @@ impl BackendRuntime {
             .iter()
             .find(|s| s.id == rebound_sid)
             .and_then(|s| s.next_runtime_epoch.or(s.runtime_epoch))
-            .unwrap_or(fallback_epoch);
-        let admitted_retry = self
-            .resolve_binding_or_heal(binding)
-            .await
-            .map_err(|_| AppError::InvalidRequest(REOPEN_ERR.into()))?;
-        let roots = DirectProjectRoots {
-            project_id: proj_id.clone(),
-            generation: ProjectGeneration::new(1)
-                .map_err(|_| AppError::InvalidRequest(REOPEN_ERR.into()))?,
-        };
-        let retry_root = admitted_retry
-            .project_root(&self.inner.database, &roots)
-            .map_err(|_| AppError::InvalidRequest(REOPEN_ERR.into()))?;
-        let retry_cmd = ActivateSessionCommand {
-            project_id: proj_id.clone(),
-            chat_id: chat_typed.clone(),
-            expected_projection_revision: refreshed.projection_revision,
-            client_intent_id: ClientIntentId::new(),
-            session_id: rebound_sid,
+            .ok_or_else(|| AppError::InvalidRequest(REOPEN_ERR.into()))?;
+        self.activate_cold_session(ColdActivateRequest {
+            binding,
+            project_id: proj_id,
+            chat_id: chat_typed,
+            projection_revision: refreshed.projection_revision,
+            session_id: &rebound_sid,
             runtime_epoch: retry_epoch,
-            artifact_digest: admitted_retry.identity().binding_digest_hex.to_owned(),
-            now_millis: sage_core::time::now_millis(),
-        };
-        self.inner
-            .acp
-            .activate_session_with_full_access(
-                admitted_retry,
-                retry_cmd,
-                retry_root,
-                Some(want_full_access),
-            )
-            .await
-            .map_err(|_| AppError::InvalidRequest(REOPEN_ERR.into()))
+            want_full_access,
+        })
+        .await
+        .map_err(|e| match e {
+            ColdActivateError::Setup(err) => err,
+            ColdActivateError::Session(err) if err.is_session_resume_failure() => {
+                AppError::InvalidRequest(REOPEN_ERR.into())
+            }
+            ColdActivateError::Session(err) => format_activation_error(self, binding.as_str(), err),
+        })
     }
 
     /// Forks `chat_id` at `turn_id` through the native harness session and persists

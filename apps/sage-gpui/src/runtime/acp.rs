@@ -9,9 +9,7 @@ use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, SageChatId,
 use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostPromptIntent;
-use sage_acp_store::{
-    AcpChatPage, ActivateSessionCommand, PrepareTurnCommand, StartSessionCommand,
-};
+use sage_acp_store::{AcpChatPage, PrepareTurnCommand, StartSessionCommand};
 use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::{
@@ -19,7 +17,8 @@ use super::model_discovery::{
     format_activation_error, resolve_launch_effort_choice, resolve_launch_model_for_session,
 };
 use super::session_lifecycle::{
-    SessionReusePlan, apply_session_model, invalid_request as invalid, plan_session_reuse,
+    ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
+    invalid_request as invalid, plan_session_reuse,
 };
 use super::turn_access::{record_turn_access, sync_session_access_choice};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
@@ -121,7 +120,6 @@ impl BackendRuntime {
                     "Project folder is unavailable. Reopen the project and try again.".into(),
                 )
             })?;
-        let artifact_digest = admitted.identity().binding_digest_hex.to_owned();
 
         let mut page = self
             .inner
@@ -276,17 +274,6 @@ impl BackendRuntime {
             let changed = live != prev;
             (live, changed)
         } else {
-            let admitted_act = self.resolve_binding_or_heal(&binding).await?;
-            let activate = ActivateSessionCommand {
-                project_id: proj_id.clone(),
-                chat_id: chat_typed.clone(),
-                expected_projection_revision: page.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                session_id: session_id.clone(),
-                runtime_epoch,
-                artifact_digest,
-                now_millis: sage_core::time::now_millis(),
-            };
             let want_full_access = req.access_mode == SessionAccessMode::FullAccess;
             let unstarted_fork = page.forked_from.is_some()
                 && page
@@ -295,30 +282,35 @@ impl BackendRuntime {
                     .iter()
                     .all(|t| t.session_id != session_id);
             let activated = match self
-                .inner
-                .acp
-                .activate_session_with_full_access(
-                    admitted_act,
-                    activate,
-                    project_root,
-                    Some(want_full_access),
-                )
+                .activate_cold_session(ColdActivateRequest {
+                    binding: &binding,
+                    project_id: &proj_id,
+                    chat_id: &chat_typed,
+                    projection_revision: page.projection_revision,
+                    session_id: &session_id,
+                    runtime_epoch,
+                    want_full_access,
+                })
                 .await
             {
                 Ok(owner) => owner,
-                Err(first_err) if unstarted_fork => {
+                Err(ColdActivateError::Session(first_err))
+                    if unstarted_fork && first_err.is_session_resume_failure() =>
+                {
                     tracing::info!(chat_id = %req.chat_id, ?first_err, "lazy re-fork from lineage");
                     self.retry_unstarted_fork_activation(
                         &binding,
                         &proj_id,
                         &chat_typed,
                         &session_id,
-                        runtime_epoch,
                         want_full_access,
                     )
                     .await?
                 }
-                Err(e) => return Err(format_activation_error(self, &req.binding_id, e)),
+                Err(ColdActivateError::Session(e)) => {
+                    return Err(format_activation_error(self, &req.binding_id, e));
+                }
+                Err(ColdActivateError::Setup(e)) => return Err(e),
             };
             (activated, true)
         };

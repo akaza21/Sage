@@ -227,14 +227,15 @@ pub(super) fn resolve_permission(
     decision: PermissionDecision,
     cx: &mut App,
 ) -> bool {
-    resolve_permission_inner(state, target, decision, None, cx)
+    resolve_permission_inner(state, target, decision, None, None, cx)
 }
 
-fn resolve_permission_inner(
+pub(super) fn resolve_permission_inner(
     state: &Entity<WorkbenchState>,
     target: &PermissionTarget,
     decision: PermissionDecision,
     follow_up_prompt: Option<String>,
+    clear_on_ok: Option<(gpui::AnyWindowHandle, Vec<Entity<InputState>>)>,
     cx: &mut App,
 ) -> bool {
     let intent = PermissionDecisionIntent {
@@ -271,6 +272,13 @@ fn resolve_permission_inner(
                 match res {
                     Ok(()) => {
                         s.reload_chat_page(&project_id, &chat_id);
+                        if let Some((win, inputs)) = clear_on_ok {
+                            let _ = win.update(cx, |_, window, cx| {
+                                for inp in inputs {
+                                    inp.update(cx, |i, cx| i.set_value("", window, cx));
+                                }
+                            });
+                        }
                         if let Some(instruction) = follow_up_prompt {
                             let turn_active = s
                                 .chat_pages
@@ -311,23 +319,21 @@ pub(super) fn deny_and_send_alternative(
     if instruction.is_empty() {
         return;
     }
-    if target.accepts_deny_reason
+    let (decision, follow_up) = if target.accepts_deny_reason
         && let Ok(Some(reason)) = DenyReason::parse(&instruction)
     {
-        if resolve_permission(state, target, PermissionDecision::Deny(Some(reason)), cx) {
-            alt_input.update(cx, |inp, cx| inp.set_value("", window, cx));
-        }
-        return;
-    }
-    if resolve_permission_inner(
+        (PermissionDecision::Deny(Some(reason)), None)
+    } else {
+        (PermissionDecision::DENY, Some(instruction))
+    };
+    resolve_permission_inner(
         state,
         target,
-        PermissionDecision::DENY,
-        Some(instruction),
+        decision,
+        follow_up,
+        Some((window.window_handle(), vec![alt_input.clone()])),
         cx,
-    ) {
-        alt_input.update(cx, |inp, cx| inp.set_value("", window, cx));
-    }
+    );
 }
 
 pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&ItemProjection> {

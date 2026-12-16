@@ -1,7 +1,5 @@
 pub mod batch;
 pub mod branch_create;
-pub mod branch_delete;
-pub mod branch_rename;
 mod branches;
 pub mod budget;
 pub mod change_stamp;
@@ -14,10 +12,8 @@ pub mod conflict;
 pub mod diff;
 mod diff_parse;
 pub mod discovery;
-pub mod git_base;
 mod history;
 mod in_progress;
-pub mod index_status;
 mod merge_commit;
 pub mod mutation;
 mod oid;
@@ -46,7 +42,6 @@ pub(crate) use crate::cli::{
 };
 pub use crate::cli::{RepositoryBoundary, repository_boundary, run_git};
 pub(crate) use crate::diff::repository_diff_base;
-pub(crate) use crate::status::tracking_status;
 pub use crate::status::{project_status, status};
 pub use crate::status_cache::{CachedStatusBaseline, cached_status_baseline};
 

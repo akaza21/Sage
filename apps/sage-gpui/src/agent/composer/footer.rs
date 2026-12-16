@@ -6,6 +6,7 @@ use gpui::{
     Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -129,12 +130,14 @@ pub(super) fn render_composer_footer(
                     .child("Work in"),
             )
         })
-        .child(
+        .child({
+            let dev_tip: SharedString = props.device_name.to_owned().into();
+            let compact = props.narrow || props.split_active;
             h_flex()
                 .id(SharedString::from(format!("comp-foot-dev-{slot_tag}")))
                 .h(px(25.0))
                 .min_w_0()
-                .flex_shrink(1.0)
+                .flex_shrink(if compact { 0.0 } else { 1.0 })
                 .px(px(layout.pill_px))
                 .gap(px(layout.pill_gap))
                 .items_center()
@@ -144,6 +147,7 @@ pub(super) fn render_composer_footer(
                 .border_color(border_for(ComposerPopover::Device))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .tooltip(move |w, cx| Tooltip::new(dev_tip.clone()).build(w, cx))
                 .on_click(move |_, win, cx| {
                     dev_c.update(cx, |c, cx| {
                         c.toggle_popover(ComposerPopover::Device, win, cx);
@@ -155,16 +159,18 @@ pub(super) fn render_composer_footer(
                         .flex_shrink_0()
                         .text_color(palette.text_muted),
                 )
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(layout.device_max_w))
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_body)
-                        .child(props.device_name.to_owned()),
-                ),
-        )
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .max_w(px(layout.device_max_w))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(palette.text_body)
+                            .child(props.device_name.to_owned()),
+                    )
+                })
+        })
         .child(
             h_flex()
                 .id(SharedString::from(format!("comp-foot-proj-{slot_tag}")))
@@ -212,12 +218,14 @@ pub(super) fn render_composer_footer(
         )
         .when(props.has_project, |row| {
             row.when_some(props.branch_name, |row, branch| {
+                let br_tip: SharedString = branch.to_owned().into();
+                let compact = props.narrow || props.split_active;
                 row.child(
                     h_flex()
                         .id(SharedString::from(format!("comp-foot-branch-{slot_tag}")))
                         .h(px(25.0))
                         .min_w_0()
-                        .flex_shrink(1.0)
+                        .flex_shrink(if compact { 0.0 } else { 1.0 })
                         .px(px(layout.pill_px))
                         .gap(px(layout.pill_gap))
                         .items_center()
@@ -227,6 +235,7 @@ pub(super) fn render_composer_footer(
                         .border_color(border_for(ComposerPopover::Branch))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
+                        .tooltip(move |w, cx| Tooltip::new(br_tip.clone()).build(w, cx))
                         .on_click(move |_, win, cx| {
                             branch_c.update(cx, |c, cx| {
                                 c.toggle_popover(ComposerPopover::Branch, win, cx);
@@ -238,15 +247,17 @@ pub(super) fn render_composer_footer(
                                 .flex_shrink_0()
                                 .text_color(palette.text_muted),
                         )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .max_w(px(layout.branch_max_w))
-                                .truncate()
-                                .text_size(px(11.5))
-                                .text_color(palette.text_body)
-                                .child(branch.to_owned()),
-                        ),
+                        .when(!compact, |d| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .max_w(px(layout.branch_max_w))
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(palette.text_body)
+                                    .child(branch.to_owned()),
+                            )
+                        }),
                 )
             })
         })

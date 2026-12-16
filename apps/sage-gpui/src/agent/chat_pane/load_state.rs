@@ -9,7 +9,7 @@ use gpui_component::v_flex;
 
 use super::ChatPane;
 use crate::loading::{
-    DelayedPhase, DelayedStatus, RetryCallback, render_delayed_loading_box, render_load_error_box,
+    DelayedPhase, RetryCallback, render_delayed_loading_box, render_load_error_box,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -36,37 +36,27 @@ fn maybe_render_chat_load_state(
     palette: SagePalette,
     cx: &mut Context<ChatPane>,
 ) -> Option<AnyElement> {
-    let (load_err, load_started, has_page) = {
+    let (load_err, has_page) = {
         let s = pane.state.read(cx);
         (
             chat_id.and_then(|cid| s.chat_load_errors.get(cid).cloned()),
-            chat_id.and_then(|cid| s.chat_load_started_at.get(cid).copied()),
             chat_id.is_some_and(|cid| s.chat_pages.contains_key(cid)),
         )
     };
     let loading = load_err.is_none() && chat_id.is_some() && !has_page;
-    if loading {
-        if pane.chat_load_delay_task.is_none() {
-            pane.chat_load_delay_task = Some(crate::loading::schedule_delayed_repaint(cx, |p| {
-                p.chat_load_delay_task.is_some()
-            }));
-        }
-    } else {
-        pane.chat_load_delay_task = None;
-    }
+    let phase = pane
+        .chat_load_delay
+        .sync(loading, chat_id, cx, |p| &mut p.chat_load_delay);
     let retry_pair = active_pid
         .map(str::to_owned)
         .zip(chat_id.map(str::to_owned));
-    let make_retry = |clear_err: bool| -> Option<RetryCallback> {
+    let make_retry = || -> Option<RetryCallback> {
         retry_pair.clone().map(|(pid, cid)| {
             let st: Entity<WorkbenchState> = pane.state.clone();
             Box::new(move |cx: &mut App| {
                 let (p, c) = (pid.clone(), cid.clone());
                 st.update(cx, |s, cx| {
-                    if clear_err {
-                        s.chat_load_errors.remove(&c);
-                    }
-                    s.reload_chat_page(&p, &c);
+                    s.reload_chat_page_async(p, c, cx);
                     cx.notify();
                 });
             }) as RetryCallback
@@ -81,24 +71,16 @@ fn maybe_render_chat_load_state(
                 "chat-err",
                 format!("Couldn't load chat: {err}"),
                 palette,
-                make_retry(true),
+                make_retry(),
             ),
         ));
     }
     if loading {
-        let phase =
-            load_started.map_or(DelayedPhase::Active, |t| DelayedStatus::phase(t.elapsed()));
         return Some(wrap_with_composer(
             &pane.composer,
             "chat-loading-skeleton",
             phase != DelayedPhase::Hidden,
-            render_delayed_loading_box(
-                "chat-loading-skeleton",
-                4,
-                phase,
-                palette,
-                make_retry(false),
-            ),
+            render_delayed_loading_box("chat-loading-skeleton", 4, phase, palette, make_retry()),
         ));
     }
     None

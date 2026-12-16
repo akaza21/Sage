@@ -100,10 +100,9 @@ fn push_coalesced_delete(pending_ops: &mut VecDeque<PersistOp>, id: u64) {
         .iter_mut()
         .rev()
         .find(|p| matches!(p, PersistOp::DeleteBatch(_)))
+        && ids.len() < MAX_COALESCED_DELETES
     {
-        if ids.len() < MAX_COALESCED_DELETES {
-            ids.push(id);
-        }
+        ids.push(id);
         return;
     }
     if !evict_one_non_delete_if_full(pending_ops)

@@ -216,11 +216,6 @@ impl WorkbenchState {
         resolve_harness_access_mode(admitted, sel.access_mode, plan_mode)
     }
 
-    pub fn effective_access_label(&self) -> String {
-        let key = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
-        self.effective_access_label_for(key, false)
-    }
-
     pub fn effective_access_label_for(&self, chat_key: &str, plan_mode: bool) -> String {
         let mode = self.effective_access_mode_for(chat_key, plan_mode);
         self.harness_for_chat(chat_key)

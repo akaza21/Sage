@@ -159,7 +159,7 @@ pub(super) struct ChatPane {
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
-    pub(super) chat_load_delay_task: Option<Task<()>>,
+    pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
@@ -258,7 +258,7 @@ impl ChatPane {
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,
-            chat_load_delay_task: None,
+            chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
             rewind_menu_turn_id: None,
             pending_jump_anchor: None,
@@ -334,10 +334,10 @@ impl Render for ChatPane {
         }
         let palette = snap.palette;
         let body: AnyElement = if let Some(sub) = snap.active_sub {
-            self.chat_load_delay_task = None;
+            self.chat_load_delay.reset();
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
         } else if has_loaded_turns || has_pending_send {
-            self.chat_load_delay_task = None;
+            self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),
                 harness_brand: snap.harness_brand,

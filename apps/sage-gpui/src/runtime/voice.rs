@@ -52,7 +52,6 @@ impl RuntimeVoiceTarget {
 
 struct ActiveDictation {
     session_id: String,
-    target: RuntimeVoiceTarget,
     child: Child,
     stdin: ChildStdin,
 }
@@ -181,7 +180,6 @@ impl VoiceManager {
         let wire_key = target.wire_key();
         *lock_or_recover(&self.dictation) = Some(ActiveDictation {
             session_id: session_id.clone(),
-            target,
             child,
             stdin,
         });
@@ -319,24 +317,6 @@ impl super::BackendRuntime {
 
     pub fn has_active_voice_worker(&self) -> bool {
         self.inner.voice.has_active_worker()
-    }
-
-    pub fn voice_active_chat_id(&self) -> Option<String> {
-        lock_or_recover(&self.inner.voice.dictation)
-            .as_ref()
-            .and_then(|d| match &d.target {
-                RuntimeVoiceTarget::Composer(key) => Some(key.clone()),
-                RuntimeVoiceTarget::Annotation(_) => None,
-            })
-    }
-
-    pub fn voice_active_annotation_id(&self) -> Option<String> {
-        lock_or_recover(&self.inner.voice.dictation)
-            .as_ref()
-            .and_then(|d| match &d.target {
-                RuntimeVoiceTarget::Annotation(id) => Some(id.clone()),
-                RuntimeVoiceTarget::Composer(_) => None,
-            })
     }
 
     /// Canonical wire key encoding for `VoiceTarget::Annotation`.

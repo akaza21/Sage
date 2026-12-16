@@ -272,8 +272,21 @@ pub(super) fn render_chronological_turn_rows(
         let turn_actions = if hide_user_bubble {
             super::turn_actions::TurnMessageActions::default()
         } else {
-            // P2-3/GG6: evaluate Fork/Rewind against the turn's actual serving session (even when
-            // cold, because `fork_chat_from_turn` wakes cold source sessions automatically).
+            let in_flight = args
+                .props
+                .chat_id
+                .is_some_and(|cid| args.state_snap.fork_rewind_in_flight.contains(cid));
+            let parent_chat_exists = args.chat.page.forked_from.as_ref().is_none_or(|pid| {
+                args.state_snap
+                    .projects
+                    .iter()
+                    .chain(&args.state_snap.unscoped_chats)
+                    .any(|p| p.rail_chats.iter().any(|c| c.id == pid.as_str()))
+            });
+            let harness_available = h.is_some_and(|def| {
+                def.install_state == sage_domain::harness::HarnessInstallState::Available.as_str()
+            });
+            // P2-3: evaluate Fork/Rewind against the turn's actual serving session and resumability.
             sess.map(|s| {
                 super::turn_actions::resolve_turn_message_actions(
                     super::turn_actions::TurnActionInput {
@@ -289,6 +302,11 @@ pub(super) fn render_chronological_turn_rows(
                         turn_has_file_changes: suffix_file_changes[idx],
                         turns_removed: turns_removed_from[idx],
                         session_is_hot: s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
+                        session_can_resume: s.next_runtime_epoch.is_some()
+                            || s.runtime_epoch.is_some(),
+                        harness_available,
+                        parent_chat_exists,
+                        in_flight,
                         read_only: false,
                         chat_running: args.chat_running,
                     },

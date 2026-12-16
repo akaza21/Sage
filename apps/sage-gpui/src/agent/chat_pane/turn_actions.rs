@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::{RewindCapability, RewindTargets};
 
@@ -28,6 +28,10 @@ pub struct TurnActionInput {
     pub turn_has_file_changes: bool,
     pub turns_removed: usize,
     pub session_is_hot: bool,
+    pub session_can_resume: bool,
+    pub harness_available: bool,
+    pub parent_chat_exists: bool,
+    pub in_flight: bool,
     pub read_only: bool,
     pub chat_running: bool,
 }
@@ -36,10 +40,13 @@ pub struct TurnActionInput {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TurnMessageActions {
     pub can_fork: bool,
+    pub fork_disabled_reason: Option<&'static str>,
     pub can_rewind_conversation: bool,
+    pub rewind_disabled_reason: Option<&'static str>,
     pub can_rewind_files: bool,
     pub retry_uses_rewind: bool,
     pub turns_removed: usize,
+    pub in_flight: bool,
 }
 
 /// Computes which Fork / Rewind / Retry-in-place controls are valid for a turn strictly from
@@ -49,26 +56,57 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         return TurnMessageActions::default();
     }
     let rewind = input.rewind;
-    let fork_target_ok = if rewind.fork_latest || rewind.targets == RewindTargets::LatestTurn {
+    let fork_latest_only = rewind.fork_latest || rewind.targets == RewindTargets::LatestTurn;
+    let fork_target_ok = if fork_latest_only {
         input.turn_is_latest
     } else {
         // P3-16: mid-history fork requires BOTH the next turn boundary (Claude) and this turn's
         // own native target (Codex inclusive lastTurnId) so offered Fork buttons never fail.
         input.turn_is_latest || (input.next_turn_has_target && input.turn_has_target)
     };
-    // P2-3/GG6: Fork is admitted even when the serving/parent session is currently cold, because
-    // `fork_chat_from_turn` wakes a cold session cleanly before issuing the native fork.
-    let can_fork = rewind.fork_at && fork_target_ok;
+    // P2-3: offer Fork only when it can succeed; otherwise disabled with a plain-English reason.
+    let (can_fork, fork_disabled_reason) = if !rewind.fork_at || !fork_target_ok {
+        (false, None)
+    } else if !input.harness_available {
+        (
+            false,
+            Some("Install or enable this harness in Settings -> Harnesses to fork."),
+        )
+    } else if !input.session_is_hot && !input.session_can_resume {
+        (false, Some("This session cannot be resumed right now."))
+    } else if !input.turn_in_current_session && !input.parent_chat_exists {
+        (
+            false,
+            Some("The parent chat was deleted, so this inherited turn cannot be forked."),
+        )
+    } else if !input.turn_in_current_session && fork_latest_only {
+        (
+            false,
+            Some("Forking inherited history is only available from the parent chat's latest turn."),
+        )
+    } else {
+        (true, None)
+    };
     let rewind_target_ok = if rewind.targets == RewindTargets::LatestTurn {
         input.turn_is_latest
     } else {
         input.turn_has_target
     };
-    let can_rewind_conversation = input.turn_in_current_session
-        && rewind.effects.conversation
-        && rewind_target_ok
-        && (input.session_is_hot
-            || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn));
+    let (can_rewind_conversation, rewind_disabled_reason) =
+        if !rewind.effects.conversation || !rewind_target_ok {
+            (false, None)
+        } else if !input.turn_in_current_session {
+            (
+                false,
+                Some("Rewind is only available for messages sent in this forked chat."),
+            )
+        } else if input.session_is_hot
+            || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn)
+        {
+            (true, None)
+        } else {
+            (false, None)
+        };
     // CC6 + P3-1: offer Restore files ONLY when the harness supports file_preview AND
     // the cut range actually changed at least one file.
     let can_rewind_files = can_rewind_conversation
@@ -80,7 +118,9 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     let retry_uses_rewind = can_rewind_conversation && input.turn_is_latest;
     TurnMessageActions {
         can_fork,
+        fork_disabled_reason,
         can_rewind_conversation,
+        rewind_disabled_reason,
         can_rewind_files,
         retry_uses_rewind,
         turns_removed: if can_rewind_conversation {
@@ -88,6 +128,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         } else {
             0
         },
+        in_flight: input.in_flight,
     }
 }
 
@@ -143,20 +184,30 @@ pub(super) fn fork_turn_button(
     dbg_selector: String,
     chat_id: String,
     turn_id: String,
+    disabled_reason: Option<&'static str>,
+    in_flight: bool,
     st: Entity<WorkbenchState>,
 ) -> Button {
-    Button::new(SharedString::from(id))
+    let tip = if in_flight {
+        "Waking session…"
+    } else {
+        disabled_reason.unwrap_or("Fork from here")
+    };
+    let btn = Button::new(SharedString::from(id))
         .debug_selector(move || dbg_selector.clone())
         .icon(AssetIcon::GitBranch)
         .ghost()
         .xsmall()
         .compact()
-        .tooltip("Fork from here")
-        .on_click(move |_, _, cx| {
-            let cid = chat_id.clone();
-            let tid = turn_id.clone();
-            st.update(cx, |s, cx| s.fork_chat_from_turn(cid, tid, cx));
-        })
+        .tooltip(tip);
+    if in_flight || disabled_reason.is_some() {
+        return btn.disabled(true);
+    }
+    btn.on_click(move |_, _, cx| {
+        let cid = chat_id.clone();
+        let tid = turn_id.clone();
+        st.update(cx, |s, cx| s.fork_chat_from_turn(cid, tid, cx));
+    })
 }
 
 pub(super) struct RewindControlProps<'a> {
@@ -169,11 +220,13 @@ pub(super) struct RewindControlProps<'a> {
     pub turns_removed: usize,
     pub has_unloaded_newer: bool,
     pub menu_open: bool,
+    pub disabled_reason: Option<&'static str>,
+    pub in_flight: bool,
 }
 
-/// Shared `"Rewind to before this message"` button on user messages (`P1-2`, `P2-6`, `P3-2`, `CC6`):
+/// Shared `"Rewind to before this message"` button on user messages (`P1-2`, `P2-3`, `P2-6`, `P3-2`, `CC6`):
 /// asks confirmation whenever multiple turns would be removed or `"Restore files"` is available,
-/// and closes on outside click or Escape.
+/// shows a disabled button with explanation tooltip on inherited turns, and closes on outside click or Escape.
 pub(super) fn rewind_turn_control(
     props: RewindControlProps<'_>,
     pane: &Entity<ChatPane>,
@@ -190,8 +243,26 @@ pub(super) fn rewind_turn_control(
         turns_removed,
         has_unloaded_newer,
         menu_open,
+        disabled_reason,
+        in_flight,
     } = props;
     let dbg_btn = format!("rewind-u-{slot_tag}-{turn_id}");
+    if in_flight || disabled_reason.is_some() {
+        let tip = if in_flight {
+            "Working…"
+        } else {
+            disabled_reason.unwrap_or("Rewind unavailable")
+        };
+        return Button::new(SharedString::from(id))
+            .debug_selector(move || dbg_btn.clone())
+            .icon(IconName::Undo2)
+            .ghost()
+            .xsmall()
+            .compact()
+            .disabled(true)
+            .tooltip(tip)
+            .into_any_element();
+    }
     let needs_choice = can_rewind_files || turns_removed > 1 || has_unloaded_newer;
     if !needs_choice {
         return Button::new(SharedString::from(id))

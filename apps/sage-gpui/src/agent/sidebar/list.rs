@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -32,9 +32,10 @@ impl AgentSidebar {
         &mut self,
         params: &ListViewParams<'_>,
         palette: SagePalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let scroll = self.render_chat_list_scroll(params, palette, cx);
+        let scroll = self.render_chat_list_scroll(params, palette, window, cx);
         v_flex()
             .id("sb-inbox-hover")
             .flex_1()
@@ -58,13 +59,17 @@ impl AgentSidebar {
         &mut self,
         params: &ListViewParams<'_>,
         palette: SagePalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // JJ6: reserve 12 px on the right inside the scroll container so the overlay scrollbar
+        // sits in its own gutter and never paints over ages, `⋯`, or harness icons.
         let mut list = v_flex()
             .flex_1()
             .min_h_0()
             .gap(px(2.0))
             .py(px(2.0))
+            .pr(px(12.0))
             .overflow_y_scrollbar()
             .id("sb-main-scroll");
 
@@ -79,10 +84,10 @@ impl AgentSidebar {
             {
                 list = list.child(self.render_list_row(
                     ("rec", false, false),
-                    project,
-                    chat,
+                    (project, chat),
                     params,
                     palette,
+                    window,
                     cx,
                 ));
             }
@@ -95,7 +100,7 @@ impl AgentSidebar {
                     "sidebar-projects-skeleton",
                     params,
                     !params.bootstrap_loaded,
-                    &mut self.bootstrap_delay_task,
+                    &mut self.bootstrap_delay,
                     self.state.clone(),
                     palette,
                     cx,
@@ -130,10 +135,10 @@ impl AgentSidebar {
                     for chat in visible.iter().take(limit) {
                         list = list.child(self.render_list_row(
                             ("prj", true, true),
-                            project,
-                            chat,
+                            (project, chat),
                             params,
                             palette,
+                            window,
                             cx,
                         ));
                     }
@@ -203,7 +208,7 @@ impl AgentSidebar {
                 "sidebar-inbox-skeleton",
                 params,
                 !params.bootstrap_loaded || !self.statuses_loaded,
-                &mut self.bootstrap_delay_task,
+                &mut self.bootstrap_delay,
                 self.state.clone(),
                 palette,
                 cx,
@@ -220,10 +225,10 @@ impl AgentSidebar {
         let row = |scope, hide_proj, project, chat, cx: &mut Context<Self>| {
             self.render_list_row(
                 (scope, hide_proj, false),
-                project,
-                chat,
+                (project, chat),
                 params,
                 palette,
+                window,
                 cx,
             )
         };
@@ -365,10 +370,10 @@ impl AgentSidebar {
     fn render_list_row(
         &self,
         (scope, hide_project_label, indent): (&'static str, bool, bool),
-        project: &ProjectListItem,
-        chat: &AgentRailChat,
+        (project, chat): (&ProjectListItem, &AgentRailChat),
         params: &ListViewParams<'_>,
         palette: SagePalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let linked_pr = params.pull_requests.get(&chat.id).and_then(|v| v.first());
@@ -391,7 +396,7 @@ impl AgentSidebar {
             show_timestamps: params.show_timestamps,
             now_ms: params.now_ms,
         };
-        let row_el = self.render_chat_row(chat, false, &row_ctx, palette, cx);
+        let row_el = self.render_chat_row(chat, false, &row_ctx, palette, window, cx);
         if self.inbox_buckets.is_attention_fading(&chat.id) {
             use gpui::{Animation, AnimationExt as _, ease_out_quint};
             div()

@@ -271,11 +271,6 @@ impl WorkbenchState {
         (sidebar_w, plan)
     }
 
-    pub fn resolve_agent_layout_for_viewport(&self, viewport_w: f32) -> AgentLayoutPlan {
-        self.resolve_agent_layout_with_overrides(viewport_w, None, None)
-            .1
-    }
-
     pub fn set_split_percent(&mut self, percent: u8, cx: &mut Context<Self>) {
         let clamped = percent.clamp(MIN_SPLIT_PERCENT, MAX_SPLIT_PERCENT);
         if let Some(split) = &mut self.split_chats

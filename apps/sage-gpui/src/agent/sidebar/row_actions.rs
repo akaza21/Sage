@@ -13,11 +13,11 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::RailSessionStatus;
-use sage_workbench_store::SidebarEnrichment;
+use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use super::AgentSidebar;
 use super::actions::format_relative_age;
-use super::hover_popover::{ThreadHoverInfo, render_thread_hover_popover};
+use super::hover_popover::{ThreadHoverInfo, pr_state_style, render_thread_hover_popover};
 use super::inbox_projection::resolve_chat_brand;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
@@ -109,6 +109,55 @@ pub(super) fn render_branch_pill(
                 .text_size(px(10.0))
                 .text_color(palette.text_secondary)
                 .child(branch.to_owned()),
+        )
+}
+
+/// Renders the linked GitHub PR pill on a chat row's meta line (`P3-3`).
+pub(super) fn render_row_pr_pill(
+    scope: &'static str,
+    chat_id: &str,
+    pr: &ChatPullRequest,
+    state: Entity<crate::state::WorkbenchState>,
+    palette: SagePalette,
+    cx: &mut Context<AgentSidebar>,
+) -> impl IntoElement {
+    let (_, pr_col) = pr_state_style(pr.state, palette);
+    let cid_hover = chat_id.to_owned();
+    let open_url = pr.url.clone();
+    let dbg_id = format!("pr-{scope}-{chat_id}");
+    h_flex()
+        .id(SharedString::from(dbg_id.clone()))
+        .debug_selector(move || dbg_id.clone())
+        .px(px(4.5))
+        .py(px(0.5))
+        .gap(px(3.0))
+        .rounded(px(4.0))
+        .bg(palette.fill_soft)
+        .items_center()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
+            if *hov {
+                if this.hovered_pr_chat_id.as_deref() != Some(cid_hover.as_str()) {
+                    this.hovered_pr_chat_id = Some(cid_hover.clone());
+                    cx.notify();
+                }
+            } else if this.hovered_pr_chat_id.as_deref() == Some(cid_hover.as_str()) {
+                this.hovered_pr_chat_id = None;
+                cx.notify();
+            }
+        }))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let u = open_url.clone();
+            state.update(cx, |s, cx| s.open_or_focus_browser_url(u, cx));
+        })
+        .child(div().size(px(5.0)).rounded_full().bg(pr_col))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(palette.text_secondary)
+                .child(format!("#{}", pr.number)),
         )
 }
 

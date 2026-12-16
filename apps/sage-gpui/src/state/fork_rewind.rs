@@ -39,6 +39,7 @@ impl WorkbenchState {
         if !self.fork_rewind_in_flight.insert(chat_id.clone()) {
             return;
         }
+        cx.notify();
         let Some(project_id) = self.strict_project_id_for_chat(&chat_id) else {
             self.fork_rewind_in_flight.remove(&chat_id);
             self.push_toast("Cannot fork: chat project not found.", true);
@@ -88,6 +89,7 @@ impl WorkbenchState {
         if !self.fork_rewind_in_flight.insert(chat_id.clone()) {
             return;
         }
+        cx.notify();
         let Some(project_id) = self.strict_project_id_for_chat(&chat_id) else {
             self.fork_rewind_in_flight.remove(&chat_id);
             self.push_toast("Cannot rewind: chat project not found.", true);

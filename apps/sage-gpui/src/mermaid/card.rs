@@ -125,10 +125,6 @@ impl DiagramCache {
         self.total_bytes
     }
 
-    pub fn entry_count(&self) -> usize {
-        self.entries.len()
-    }
-
     pub fn advance_frame(&mut self) -> Dropped {
         let finished = self.frame_gen;
         self.frame_gen = self.frame_gen.wrapping_add(1);

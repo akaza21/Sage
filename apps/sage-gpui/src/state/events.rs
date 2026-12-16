@@ -18,13 +18,11 @@ impl WorkbenchState {
         match self.runtime.bootstrap() {
             Ok(snap) => {
                 self.bootstrap_error = None;
-                self.bootstrap_started_at = None;
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
             }
             Err(err) => {
                 self.bootstrap_error = Some(err.to_string());
                 self.bootstrap_loaded = true;
-                self.bootstrap_started_at = None;
             }
         }
     }
@@ -43,6 +41,12 @@ impl WorkbenchState {
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
+        self.chat_load_errors.retain(|cid, _| {
+            self.projects
+                .iter()
+                .chain(&self.unscoped_chats)
+                .any(|p| p.rail_chats.iter().any(|c| c.id == *cid))
+        });
         self.harnesses = self.runtime.harness_definitions();
         let defaults = self.runtime.settings().new_chat_defaults().ok();
         let preferred = if snap.session_id.is_some() {
@@ -165,37 +169,6 @@ impl WorkbenchState {
             self.sync_active_selection_fields();
         }
         self.refresh_chat_pull_requests_cache();
-    }
-
-    pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
-        let mut ids = Vec::with_capacity(2);
-        if let Some(split) = &self.split_chats {
-            ids.push(split.primary_chat_id.clone());
-            ids.push(split.secondary_chat_id.clone());
-        } else if let Some(active) = &self.active_chat_id {
-            ids.push(active.clone());
-        }
-        ids
-    }
-
-    pub fn reload_visible_chats(&mut self) {
-        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
-            self.chat_pages.clear();
-            self.runtime.set_shown_chats(std::iter::empty());
-            return;
-        };
-        let visible = self.visible_chat_ids();
-        self.runtime.set_shown_chats(visible.clone());
-        self.chat_pages.retain(|id, _| visible.contains(id));
-        self.async_refresh
-            .last_chat_page_refresh
-            .retain(|id, _| visible.contains(id));
-        self.async_refresh
-            .pending_chat_page_reloads
-            .retain(|id, _| visible.contains(id));
-        for chat_id in visible {
-            self.reload_chat_page(&project_id, &chat_id);
-        }
     }
 
     pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {

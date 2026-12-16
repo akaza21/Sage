@@ -74,17 +74,12 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 
 impl WorkbenchState {
     pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str) {
-        self.chat_load_started_at
-            .entry(chat_id.to_owned())
-            .or_insert_with(std::time::Instant::now);
         match self.runtime.load_chat_page(project_id, chat_id) {
             Ok(page) => {
                 self.chat_load_errors.remove(chat_id);
-                self.chat_load_started_at.remove(chat_id);
                 self.apply_loaded_chat_page(chat_id, page);
             }
             Err(err) => {
-                self.chat_load_started_at.remove(chat_id);
                 self.chat_load_errors
                     .insert(chat_id.to_owned(), err.to_string());
             }

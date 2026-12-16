@@ -69,6 +69,8 @@ pub(super) struct AgentSidebar {
     pub(super) hovered_project_id: Option<String>,
     pub(super) more_press_chat_id: Option<String>,
     pub(super) more_press_project_id: Option<String>,
+    pub(super) row_focus_handles: HashMap<String, (FocusHandle, FocusHandle, FocusHandle)>,
+    pub(super) last_done_toggle_at: Option<std::time::Instant>,
     sidebar_origin: crate::popover::BoundsCell,
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
     pub(super) dismissed_hover_brand: Option<HarnessBrand>,
@@ -95,7 +97,7 @@ pub(super) struct AgentSidebar {
     pub(super) last_pinned_project_id: Option<String>,
     pub(super) status_refresh_gen: u64,
     pub(super) status_refresh_task: Option<Task<()>>,
-    pub(super) bootstrap_delay_task: Option<Task<()>>,
+    pub(super) bootstrap_delay: crate::loading::DelayedLoadTracker,
     pub(super) was_agent_mode: bool,
     pub(super) last_overlay: Option<ActiveOverlay>,
     pub(super) last_rail_tab: SidebarRailTab,
@@ -153,6 +155,8 @@ impl AgentSidebar {
             hovered_project_id: None,
             more_press_chat_id: None,
             more_press_project_id: None,
+            row_focus_handles: HashMap::new(),
+            last_done_toggle_at: None,
             sidebar_origin: crate::popover::BoundsCell::default(),
             hovered_usage_brand: None,
             dismissed_hover_brand: None,
@@ -179,7 +183,7 @@ impl AgentSidebar {
             last_pinned_project_id: None,
             status_refresh_gen: 0,
             status_refresh_task: None,
-            bootstrap_delay_task: None,
+            bootstrap_delay: crate::loading::DelayedLoadTracker::default(),
             was_agent_mode,
             last_overlay,
             last_rail_tab,
@@ -278,6 +282,27 @@ impl Render for AgentSidebar {
             ));
 
         if !snap.collapsed {
+            let mut live_ids: HashSet<&str> = HashSet::new();
+            for c in snap
+                .projects
+                .iter()
+                .chain(snap.unscoped_chats.iter())
+                .flat_map(|p| p.rail_chats.iter())
+            {
+                live_ids.insert(c.id.as_str());
+                self.row_focus_handles
+                    .entry(c.id.clone())
+                    .or_insert_with(|| {
+                        (
+                            cx.focus_handle().tab_stop(true),
+                            cx.focus_handle().tab_stop(true),
+                            cx.focus_handle().tab_stop(true),
+                        )
+                    });
+            }
+            self.row_focus_handles
+                .retain(|cid, _| live_ids.contains(cid.as_str()));
+
             let split_ids = snap
                 .split_pair
                 .as_ref()
@@ -308,13 +333,12 @@ impl Render for AgentSidebar {
                     merged_branches.insert(pid.clone(), br.clone());
                 }
                 let params = snap.list_params(&merged_branches, split_ids, now_ms);
-                panel = panel.child(self.render_chat_list(&params, snap.palette, cx));
+                panel = panel.child(self.render_chat_list(&params, snap.palette, window, cx));
 
                 if snap.rail_tab == SidebarRailTab::Home {
-                    let done_rows = collect_done_rows(&snap, now_ms);
+                    let done_rows = collect_done_rows(&snap);
                     if !done_rows.is_empty() {
                         panel = panel.child(render_done_footer(
-                            &self.state,
                             &this_entity,
                             &DoneTrayProps {
                                 rows: &done_rows,
@@ -324,14 +348,11 @@ impl Render for AgentSidebar {
                                     .drag_done_tray_height
                                     .unwrap_or(snap.done_tray_height),
                                 dragging_handle: self.dragging_done_tray,
-                                device_name: &snap.device_name,
-                                enrichment: snap.enrichment,
-                                active_cid: snap.active_cid.as_deref(),
-                                split_ids,
-                                renaming_chat: self.renaming_chat.as_ref(),
+                                list_params: &params,
                             },
                             snap.palette,
                             self,
+                            window,
                             cx,
                         ));
                     }

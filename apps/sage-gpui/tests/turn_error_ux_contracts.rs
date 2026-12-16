@@ -492,32 +492,34 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
         "P3-11/FF2: set_active_tab_id must preserve chat_tabs rows so title generation succeeds"
     );
 
-    // EE7b / P2-5: unloaded chat suppresses skeleton under 300 ms, shows skeleton after 300 ms,
-    // and renders a distinct error card (never skeleton) when load fails.
+    // EE7b / P2-4: unloaded chat drives real DelayedLoadTracker time transitions (no injected
+    // timestamp): hidden < 300 ms -> skeleton >= 300 ms -> Slow Retry >= 8 s -> distinct error card.
     state.update(vcx, |s, cx| {
         s.active_chat_id = Some("unloaded-chat-ee7b".into());
         s.chat_pages.remove("unloaded-chat-ee7b");
         s.chat_load_errors.remove("unloaded-chat-ee7b");
-        s.chat_load_started_at
-            .insert("unloaded-chat-ee7b".into(), std::time::Instant::now());
         cx.notify();
     });
     draw_twice(vcx);
     assert!(
         vcx.debug_bounds("chat-loading-skeleton").is_none(),
-        "P2-5 / Done #1: unloaded chat under 300 ms must NOT flash skeleton"
+        "P2-4 / Done #1: unloaded chat under 300 ms must NOT flash skeleton"
     );
-    state.update(vcx, |s, cx| {
-        s.chat_load_started_at.insert(
-            "unloaded-chat-ee7b".into(),
-            std::time::Instant::now() - std::time::Duration::from_millis(400),
-        );
-        cx.notify();
-    });
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(310));
+    vcx.run_until_parked();
     draw_twice(vcx);
     assert!(
         vcx.debug_bounds("chat-loading-skeleton").is_some(),
-        "EE7b false empty state #1: unloaded chat >= 300 ms must render skeleton, not draft hero"
+        "P2-4: unloaded chat >= 300 ms must transition to skeleton via real DelayedLoadTracker"
+    );
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(8));
+    vcx.run_until_parked();
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-loading-skeleton").is_some(),
+        "P2-4: unloaded chat >= 8 s remains in Slow phase with Retry"
     );
     state.update(vcx, |s, cx| {
         s.reload_chat_page(&proj.id, "unloaded-chat-ee7b");
@@ -527,7 +529,20 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
     assert!(
         vcx.debug_bounds("chat-load-error").is_some()
             && vcx.debug_bounds("chat-loading-skeleton").is_none(),
-        "P2-5 / Done #3: failed chat load must render error card with Retry, never stuck skeleton"
+        "P2-4 / Done #3: failed chat load must render error card with Retry, never stuck skeleton"
+    );
+    // P2-8 Done #2: refreshing an already-loaded chat keeps existing transcript content mounted.
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some(chat_id.clone());
+        s.reload_chat_page(&proj.id, &chat_id);
+        cx.notify();
+    });
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-loading-skeleton").is_none()
+            && vcx.debug_bounds("chat-load-error").is_none()
+            && state.read_with(vcx, |s, _| s.chat_pages.contains_key(&chat_id)),
+        "P2-8 Done #2: refreshing a loaded chat keeps transcript mounted without blanking"
     );
 
     // EE7b rules 2, 3, 8, 13: DelayedStatus thresholds, palette-derived voice highlight, progress toast lifecycle.

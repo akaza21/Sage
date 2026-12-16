@@ -44,14 +44,6 @@ pub fn sequence_abort(error: &AppError) -> String {
     operation(error, &SEQUENCE_ABORT)
 }
 
-pub fn rename_branch(error: &AppError) -> String {
-    operation(error, &RENAME_BRANCH)
-}
-
-pub fn delete_branch(error: &AppError) -> String {
-    operation(error, &DELETE_BRANCH)
-}
-
 pub fn checkout(error: &AppError) -> String {
     operation(error, &CHECKOUT)
 }
@@ -98,22 +90,6 @@ const SEQUENCE_ABORT: OperationMessages = OperationMessages {
     unsupported: "Git abort is unavailable on this platform.",
     effect_unknown: "The Git abort outcome is uncertain. Refresh Source Control before continuing.",
     fallback: "Sage could not complete the Git abort.",
-};
-
-const RENAME_BRANCH: OperationMessages = OperationMessages {
-    git: "Git could not rename that local branch. Refresh Source Control, resolve the repository error, and retry.",
-    database: "Sage could not load the active Project for this Git rename branch.",
-    unsupported: "Git rename branch is unavailable on this platform.",
-    effect_unknown: "The Git rename branch outcome is uncertain. Refresh Source Control before continuing.",
-    fallback: "Sage could not complete the Git rename branch.",
-};
-
-const DELETE_BRANCH: OperationMessages = OperationMessages {
-    git: "Git could not delete that local branch. Refresh Source Control, resolve the repository error, and retry.",
-    database: "Sage could not load the active Project for this Git delete branch.",
-    unsupported: "Git delete branch is unavailable on this platform.",
-    effect_unknown: "The Git delete branch outcome is uncertain. Refresh Source Control before continuing.",
-    fallback: "Sage could not complete the Git delete branch.",
 };
 
 const CHECKOUT: OperationMessages = OperationMessages {
@@ -163,39 +139,6 @@ const REVERT: OperationMessages = OperationMessages {
     effect_unknown: "The Git revert outcome is uncertain. Refresh Source Control before continuing.",
     fallback: "Sage could not complete the revert continue.",
 };
-
-pub(crate) fn projection(error: &AppError) -> String {
-    let message = match error {
-        AppError::UnsafeRepositoryConfig(message) => message.as_str(),
-        AppError::RepositoryOutsideRoot(layout) => layout.public_message(),
-        AppError::InvalidRequest(_) => {
-            "Repository status is unavailable because the selected root changed or is no longer valid."
-        }
-        AppError::ResourceLimit(_) => {
-            "Repository status exceeded its bounded safety limit. Refresh Source Control after reducing the repository change set."
-        }
-        AppError::Git(_) => {
-            "Git could not produce the bounded repository projection. Refresh Source Control after resolving the repository state."
-        }
-        AppError::Io(_) => "Repository status could not access the selected root.",
-        AppError::Database(_) => "Repository status could not load the active Project.",
-        AppError::Unsupported(_) => "Repository status is unavailable on this platform.",
-        AppError::GitEffectUnknown(_) => {
-            "Repository status is unavailable while a Git outcome remains uncertain. Refresh Source Control."
-        }
-        AppError::GitContainment { .. } => containment(),
-        AppError::MixedLineEndings
-        | AppError::TaskInterrupted(_)
-        | AppError::NewerProfile { .. }
-        | AppError::UnknownHarness(_)
-        | AppError::HarnessUnavailable(_) => "Repository status is unavailable.",
-    };
-    bounded(message)
-}
-
-pub(crate) fn projection_task() -> String {
-    "Repository status task did not complete. Refresh Source Control.".into()
-}
 
 pub fn containment() -> &'static str {
     "A prior Git process has not finished exiting. Wait for Source Control recovery before retrying."

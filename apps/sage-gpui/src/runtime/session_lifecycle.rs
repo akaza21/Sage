@@ -1,13 +1,34 @@
 //! Session reuse planning, cold-to-warm epoch selection, and live model switching.
 
-use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_acp_protocol::contract::{
+    ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
+    SageChatId, SageProjectId,
+};
+use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{Residency, SessionState};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_config::{
     ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
 };
-use sage_acp_store::SessionProjection;
+use sage_acp_store::{ActivateSessionCommand, SessionProjection};
 use sage_core::error::{AppError, AppResult};
+
+use super::model_discovery::DirectProjectRoots;
+
+pub(super) enum ColdActivateError {
+    Setup(AppError),
+    Session(sage_acp_service::CodexSessionError),
+}
+
+pub(super) struct ColdActivateRequest<'a> {
+    pub binding: &'a BindingId,
+    pub project_id: &'a SageProjectId,
+    pub chat_id: &'a SageChatId,
+    pub projection_revision: ProjectionRevision,
+    pub session_id: &'a SageAgentSessionId,
+    pub runtime_epoch: RuntimeEpoch,
+    pub want_full_access: bool,
+}
 
 /// How `send_prompt_inner` should obtain an active runtime for a chat turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,7 +254,7 @@ impl super::BackendRuntime {
 
     pub(super) async fn resolve_binding_or_heal(
         &self,
-        binding: &sage_acp_protocol::intent::BindingId,
+        binding: &BindingId,
     ) -> AppResult<sage_acp_service::AdmittedBindingRecord<'_>> {
         if let Ok(record) = self.inner.acp.resolve_session_binding(binding) {
             return Ok(record);
@@ -247,6 +268,47 @@ impl super::BackendRuntime {
                     .into(),
             )
         })
+    }
+
+    /// Single shared cold-session activation path used by prompt send, cold fork parent wake,
+    /// and lazy unstarted-fork rebind (`P2-1`, `P2-3`, `P3-2`).
+    pub(super) async fn activate_cold_session(
+        &self,
+        req: ColdActivateRequest<'_>,
+    ) -> Result<RuntimeOwner, ColdActivateError> {
+        let admitted = self
+            .resolve_binding_or_heal(req.binding)
+            .await
+            .map_err(ColdActivateError::Setup)?;
+        let generation =
+            ProjectGeneration::new(1).map_err(|e| ColdActivateError::Setup(invalid_request(e)))?;
+        let roots = DirectProjectRoots {
+            project_id: req.project_id.clone(),
+            generation,
+        };
+        let project_root = admitted
+            .project_root(&self.inner.database, &roots)
+            .map_err(|e| ColdActivateError::Setup(invalid_request(e)))?;
+        let cmd = ActivateSessionCommand {
+            project_id: req.project_id.clone(),
+            chat_id: req.chat_id.clone(),
+            expected_projection_revision: req.projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            session_id: req.session_id.clone(),
+            runtime_epoch: req.runtime_epoch,
+            artifact_digest: admitted.identity().binding_digest_hex.to_owned(),
+            now_millis: sage_core::time::now_millis(),
+        };
+        self.inner
+            .acp
+            .activate_session_with_full_access(
+                admitted,
+                cmd,
+                project_root,
+                Some(req.want_full_access),
+            )
+            .await
+            .map_err(ColdActivateError::Session)
     }
 }
 

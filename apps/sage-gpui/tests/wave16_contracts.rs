@@ -318,6 +318,21 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
                 message: None,
             }],
         });
+        s.chat_pull_requests.insert(
+            "chat-a".into(),
+            vec![sage_workbench_store::ChatPullRequest {
+                repo: "org/repo".into(),
+                number: 42,
+                url: "https://github.com/org/repo/pull/42".into(),
+                state: sage_workbench_store::PullRequestState::Open,
+                title: Some("Fix sidebar".into()),
+                head_ref: Some("main".into()),
+                base_ref: Some("main".into()),
+                author: Some("dev".into()),
+                body_preview: None,
+                fetched_at_ms: Some(1),
+            }],
+        );
         s.projects = vec![ProjectListItem {
             id: "proj-1".into(),
             name: "Sage".into(),
@@ -375,13 +390,38 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     let row_bounds = vcx
         .debug_bounds("row-urg-rev-chat-a")
         .expect("real sidebar chat row bounds");
+    assert!(
+        row_bounds.size.height <= px(48.0),
+        "P2-7: Wave 43 compact row height must be preserved (got {:?})",
+        row_bounds.size.height
+    );
+    let title_idle = vcx
+        .debug_bounds("title-urg-rev-chat-a")
+        .expect("P2-7: title bounds at idle");
+    let pr_idle = vcx
+        .debug_bounds("pr-urg-rev-chat-a")
+        .expect("P2-7: PR pill bounds at idle");
     let brand_idle = vcx
         .debug_bounds("brand-urg-rev-chat-a")
         .expect("HH1: harness brand icon must render at idle");
     move_to(&mut vcx, row_bounds.center());
+    let title_hover = vcx
+        .debug_bounds("title-urg-rev-chat-a")
+        .expect("P2-7: title bounds on hover");
+    let pr_hover = vcx
+        .debug_bounds("pr-urg-rev-chat-a")
+        .expect("P2-7: PR pill bounds on hover");
     let brand_hover = vcx
         .debug_bounds("brand-urg-rev-chat-a")
         .expect("HH1: harness brand icon must remain mounted on hover");
+    assert_eq!(
+        title_idle.size.width, title_hover.size.width,
+        "P2-7: hovering row must never change title width ({title_idle:?} vs {title_hover:?})"
+    );
+    assert_eq!(
+        pr_idle.origin.x, pr_hover.origin.x,
+        "P2-7: hovering row must never shift the PR pill ({pr_idle:?} vs {pr_hover:?})"
+    );
     assert_eq!(
         brand_idle, brand_hover,
         "HH1: hovering row must never shift the harness icon ({brand_idle:?} vs {brand_hover:?})"
@@ -436,7 +476,8 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     release_at(&mut vcx, btn_center);
     assert!(vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
-    // HH1: one-click Done tick button marks chat done via shared ChatOp::Done without opening it.
+    // HH1 / JJ5 / JJ3: one-click Done tick marks chat done without opening it; a rapid second click
+    // within 500 ms is guarded; expanding Done shows BOTH `⋯` and Reopen on hover and Reopen restores it.
     move_to(&mut vcx, row_bounds.center());
     let done_center = vcx
         .debug_bounds("done-urg-rev-chat-a")
@@ -451,6 +492,43 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         state.read_with(&vcx, |s, _| s.active_chat_id.clone()),
         Some("chat-b".to_owned()),
         "HH1: clicking Done tick must stop propagation and not open chat-a"
+    );
+    // JJ5: immediate rapid click on chat-b's tick within 500 ms must NOT mark a second chat done.
+    let b_row = vcx
+        .debug_bounds("row-urg-rev-chat-b")
+        .expect("JJ5: chat-b row must be visible after chat-a moves to Done");
+    move_to(&mut vcx, b_row.center());
+    let b_done = vcx
+        .debug_bounds("done-urg-rev-chat-b")
+        .expect("JJ5: chat-b tick must mount on hover");
+    click_at(&mut vcx, b_done.center());
+    assert!(
+        !state.read_with(&vcx, |s, _| s.done_chat_ids.contains("chat-b")),
+        "JJ5: rapid second click within 500 ms guard must NOT mark chat-b done"
+    );
+    // JJ3: expanding Done renders chat-a through the unified row renderer with BOTH `⋯` and Reopen
+    // on hover, and clicking Reopen after the 500 ms guard moves chat-a back out of Done.
+    let done_hdr = vcx
+        .debug_bounds("sidebar-done-toggle")
+        .expect("JJ3: Done footer toggle must be mounted");
+    click_at(&mut vcx, done_hdr.center());
+    let done_row = vcx
+        .debug_bounds("row-done-chat-a")
+        .expect("JJ3: Done row must render via unified render_chat_row");
+    move_to(&mut vcx, done_row.center());
+    assert!(
+        vcx.debug_bounds("act-done-chat-a").is_some(),
+        "JJ3: Done row hover must keep the `⋯` More actions button"
+    );
+    let reopen_center = vcx
+        .debug_bounds("done-done-chat-a")
+        .expect("JJ3: Done row hover must show Reopen button")
+        .center();
+    std::thread::sleep(std::time::Duration::from_millis(550));
+    click_at(&mut vcx, reopen_center);
+    assert!(
+        !state.read_with(&vcx, |s, _| s.done_chat_ids.contains("chat-a")),
+        "JJ3: clicking Reopen must remove chat-a from Done"
     );
     let _ = std::fs::remove_dir_all(profile);
 }
