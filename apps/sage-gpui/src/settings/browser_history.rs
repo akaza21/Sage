@@ -1,20 +1,23 @@
 //! Settings > Browser Browsing History card and off-UI-thread clear/delete actions (`BP-7`).
 
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::SettingsView;
+use super::browser_history_group::{day_section_label, group_same_day_visits, local_ymd_hm};
 use super::ui::{
     card_row, divider, icon_action_button, linear_card, status_badge, subsection_header_with_right,
 };
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
 use crate::theme::SagePalette;
 
-const HISTORY_PAGE_LIMIT: u32 = 25;
+const HISTORY_PAGE_LIMIT: u32 = 50;
 
 pub(super) fn render_browser_history_section(
     view: &SettingsView,
@@ -81,15 +84,32 @@ pub(super) fn render_browser_history_section(
             ),
         );
     } else {
-        for visit in &bd.history_rows {
-            let visit_id = visit.id;
-            let open_url = visit.url.clone();
-            let title = visit
-                .title
-                .as_deref()
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or(&visit.url)
-                .to_owned();
+        let now_ms = sage_core::time::now_millis();
+        let (ty, tm, td, _, _) = local_ymd_hm(now_ms);
+        let (yy, ym, yd, _, _) = local_ymd_hm(now_ms - 86_400_000);
+        let (today, yesterday) = ((ty, tm, td), (yy, ym, yd));
+        let mut last_day: Option<(i32, u32, u32)> = None;
+        for group in group_same_day_visits(&bd.history_rows) {
+            if last_day != Some(group.day) {
+                last_day = Some(group.day);
+                let header = day_section_label(group.day, today, yesterday);
+                let hdr_sel = format!("browser-history-day-{header}");
+                card = card.child(divider(palette)).child(
+                    div()
+                        .debug_selector(move || hdr_sel.clone())
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .bg(palette.subcard)
+                        .text_size(px(11.0))
+                        .font_semibold()
+                        .text_color(palette.text_muted)
+                        .child(header),
+                );
+            }
+            let first_id = group.ids[0];
+            let remove_ids = group.ids;
+            let count = remove_ids.len();
+            let open_url = group.url.clone();
             let hover_bg = palette.row_hover;
             card = card.child(divider(palette)).child(
                 card_row().child(
@@ -99,8 +119,8 @@ pub(super) fn render_browser_history_section(
                         .gap(px(8.0))
                         .child(
                             h_flex()
-                                .id(SharedString::from(format!("browser-hist-open-{visit_id}")))
-                                .debug_selector(move || format!("browser-history-row-{visit_id}"))
+                                .id(SharedString::from(format!("browser-hist-open-{first_id}")))
+                                .debug_selector(move || format!("browser-history-row-{first_id}"))
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
@@ -114,7 +134,7 @@ pub(super) fn render_browser_history_section(
                                     this.open_history_url_in_browser(open_url.clone(), cx);
                                 }))
                                 .child(crate::browser::render_site_favicon(
-                                    Some(&visit.url),
+                                    Some(&group.url),
                                     15.0,
                                     palette.text_muted,
                                 ))
@@ -123,12 +143,36 @@ pub(super) fn render_browser_history_section(
                                         .flex_1()
                                         .min_w_0()
                                         .child(
-                                            div()
-                                                .text_size(px(12.5))
-                                                .font_medium()
-                                                .text_color(palette.text_primary)
-                                                .truncate()
-                                                .child(title),
+                                            h_flex()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .text_size(px(12.5))
+                                                        .font_medium()
+                                                        .text_color(palette.text_primary)
+                                                        .truncate()
+                                                        .child(group.title),
+                                                )
+                                                .when(count > 1, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .debug_selector(move || {
+                                                                format!(
+                                                                    "browser-history-count-{first_id}"
+                                                                )
+                                                            })
+                                                            .flex_shrink_0()
+                                                            .px(px(5.0))
+                                                            .py(px(1.0))
+                                                            .rounded(px(4.0))
+                                                            .bg(palette.row_selected)
+                                                            .text_size(px(10.5))
+                                                            .text_color(palette.text_muted)
+                                                            .child(format!("×{count}")),
+                                                    )
+                                                }),
                                         )
                                         .child(
                                             div()
@@ -136,22 +180,34 @@ pub(super) fn render_browser_history_section(
                                                 .font_family(mono.clone())
                                                 .text_color(palette.text_muted)
                                                 .truncate()
-                                                .child(visit.url.clone()),
+                                                .child(group.url),
                                         ),
                                 ),
                         )
                         .child(
                             div()
+                                .debug_selector(move || format!("browser-history-time-{first_id}"))
+                                .flex_shrink_0()
+                                .text_size(px(11.0))
+                                .font_family(mono.clone())
+                                .text_color(palette.text_muted)
+                                .child(group.time_label),
+                        )
+                        .child(
+                            div()
                                 .debug_selector(move || {
-                                    format!("browser-history-remove-{visit_id}")
+                                    format!("browser-history-remove-{first_id}")
                                 })
                                 .child(icon_action_button(
-                                    format!("browser-history-remove-{visit_id}"),
+                                    format!("browser-history-remove-{first_id}"),
                                     IconName::Close,
                                     false,
                                     palette,
                                     cx.listener(move |this, _, _, cx| {
-                                        this.remove_browser_history_entry(visit_id, cx);
+                                        this.remove_browser_history_entries(
+                                            remove_ids.clone(),
+                                            cx,
+                                        );
                                     }),
                                 )),
                         ),
@@ -221,14 +277,21 @@ impl SettingsView {
         }));
     }
 
-    pub(super) fn remove_browser_history_entry(&mut self, visit_id: i64, cx: &mut Context<Self>) {
+    pub(super) fn remove_browser_history_entries(
+        &mut self,
+        visit_ids: Vec<i64>,
+        cx: &mut Context<Self>,
+    ) {
         let history = self.state.read(cx).runtime.browsing_history();
-        self.browser_data.history_rows.retain(|v| v.id != visit_id);
+        let drop_set: HashSet<i64> = visit_ids.iter().copied().collect();
+        self.browser_data
+            .history_rows
+            .retain(|v| !drop_set.contains(&v.id));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { history.remove(vec![visit_id]).map_err(|e| e.to_string()) })
+                .spawn(async move { history.remove(visit_ids).map_err(|e| e.to_string()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(err) = res {

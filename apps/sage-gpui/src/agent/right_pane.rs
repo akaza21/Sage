@@ -59,6 +59,8 @@ pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
+    pub(super) browser_thumbnails: HashMap<u64, (usize, std::sync::Arc<gpui::RenderImage>)>,
+    pub(super) browser_tab_bounds: HashMap<u64, crate::popover::BoundsCell>,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
     pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
     pub(super) browser_mem_sample_task: Option<Task<()>>,
@@ -215,6 +217,8 @@ impl AgentRightPane {
             state,
             terminal_dock,
             browsers: HashMap::new(),
+            browser_thumbnails: HashMap::new(),
+            browser_tab_bounds: HashMap::new(),
             browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
             browser_lifecycle_task: None,
             browser_mem_sample_task: None,
@@ -290,6 +294,7 @@ impl AgentRightPane {
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_browser_tabs_lifecycle(window, cx);
+        self.sync_browser_tab_thumbnails(cx);
         if let Some((rid, rel)) = self
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())

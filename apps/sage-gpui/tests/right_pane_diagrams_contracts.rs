@@ -976,3 +976,207 @@ fn terminal_ctrl_v_shift_insert_paste_and_project_authority_contracts() {
     );
     assert!(auth.authorize(&scope_b.project, scope_b.generation).is_ok());
 }
+
+#[gpui::test]
+fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, VisualTestContext};
+    use gpui_component::Root;
+    use sage_gpui::agent::AgentView;
+    use sage_gpui::browser::BrowserPane;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::settings::SettingsView;
+    use sage_gpui::state::{BrowserSettingsTarget, BrowserTabMetaPatch, WorkbenchState};
+    use sage_gpui::terminal::TerminalDock;
+    use sage_workbench_store::{HistoryDb, HistoryWrite, HistoryWriter};
+
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-w48-b2-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+
+    // Seed same-day duplicate visits + previous-day visit in real SQLite history DB.
+    let hist_path = profile.join(sage_browser::BROWSING_HISTORY_FILE_NAME);
+    {
+        let mut db = HistoryDb::open(hist_path.to_str().unwrap()).expect("open history db");
+        let mut writer = HistoryWriter::default();
+        let now = sage_core::time::now_millis();
+        db.apply(
+            &mut writer,
+            &[
+                HistoryWrite::Visit {
+                    tab: "tab-1".into(),
+                    url: "https://dup.example/a".into(),
+                    title: Some("Dup Page".into()),
+                    visited_at: now - 120_000,
+                    same_document: false,
+                },
+                HistoryWrite::Visit {
+                    tab: "tab-2".into(),
+                    url: "https://dup.example/a".into(),
+                    title: Some("Dup Page".into()),
+                    visited_at: now - 60_000,
+                    same_document: false,
+                },
+                HistoryWrite::Visit {
+                    tab: "tab-1".into(),
+                    url: "https://dup.example/a".into(),
+                    title: Some("Dup Page".into()),
+                    visited_at: now - 90_000_000,
+                    same_document: false,
+                },
+            ],
+            now,
+        )
+        .unwrap();
+    }
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let proj = rt.create_project(&repo).expect("proj").project.unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.active_project = Some(proj);
+        s.right_pane_open = true;
+        cx.notify();
+    });
+    let t1 = state.update(cx, |s, cx| {
+        s.open_new_browser_tab(Some("https://one.example/".into()), cx)
+            .unwrap()
+    });
+    let t2 = state.update(cx, |s, cx| {
+        s.open_new_browser_tab(Some("https://two.example/".into()), cx)
+            .unwrap()
+    });
+    let t3 = state.update(cx, |s, cx| {
+        s.open_new_browser_tab(Some("https://three.example/".into()), cx)
+            .unwrap()
+    });
+    state.update(cx, |s, cx| {
+        for (id, title) in [(t1, "One"), (t2, "Two"), (t3, "Three")] {
+            s.apply_browser_tab_patch(
+                id,
+                BrowserTabMetaPatch {
+                    title: Some(title.into()),
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+    });
+
+    // 1. LL3/P3-11: hovering an inactive tab anchors the preview under that tab (not hardcoded left 12)
+    //    and Escape dismisses it cleanly.
+    let win = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let agent = cx.new(|cx| AgentView::new(state.clone(), dock, window, cx));
+        Root::new(agent, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let draw = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    draw(&mut vcx);
+    assert_eq!(t2, 2);
+    let tab2_b = vcx
+        .debug_bounds("rp-tab-browser-2")
+        .expect("tab2 pill bounds");
+    vcx.simulate_mouse_move(tab2_b.center(), None, Modifiers::none());
+    draw(&mut vcx);
+    let card_b = vcx
+        .debug_bounds("rp-browser-tab-hover-preview")
+        .expect("P3-11: hover preview card visible");
+    assert!(
+        f32::from(card_b.origin.y) >= f32::from(tab2_b.bottom()),
+        "P3-11: preview card must open below hovered tab"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("rp-browser-tab-hover-preview").is_none(),
+        "P3-11: Escape must dismiss tab hover preview via PopoverDismissRegistry"
+    );
+
+    // 2. LL7: ⋯ menu renders ChatGPT groups in order and omits "Import cookies and passwords".
+    let bp_win = cx.add_window(|window, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), t3, window, cx));
+        Root::new(bp, window, cx)
+    });
+    let mut bp_vcx = VisualTestContext::from_window(bp_win.into(), cx);
+    draw(&mut bp_vcx);
+    let menu_btn = bp_vcx
+        .debug_bounds("browser-menu-trigger")
+        .expect("menu trigger");
+    bp_vcx.simulate_click(menu_btn.center(), Modifiers::none());
+    draw(&mut bp_vcx);
+    let ordered = [
+        "browser-menu-find",
+        "browser-menu-print",
+        "browser-menu-device",
+        "browser-menu-screenshot",
+        "browser-menu-passwords",
+        "browser-menu-downloads",
+        "browser-menu-history",
+        "browser-menu-clear-data",
+    ];
+    let mut prev_y = f32::NEG_INFINITY;
+    for sel in ordered {
+        let y = f32::from(
+            bp_vcx
+                .debug_bounds(sel)
+                .unwrap_or_else(|| panic!("LL7: missing menu row {sel}"))
+                .origin
+                .y,
+        );
+        assert!(
+            y > prev_y,
+            "LL7: menu row {sel} must appear in ChatGPT order"
+        );
+        prev_y = y;
+    }
+
+    // 3. LL9: Settings > Browser > History groups same-day duplicate URL visits with ×2 badge,
+    //    local HH:MM time, and day headers; separate days stay separate rows.
+    state.update(&mut bp_vcx, |s, cx| {
+        s.open_browser_settings(BrowserSettingsTarget::History, cx);
+    });
+    let s_win = cx.add_window(|window, cx| {
+        let sv = cx.new(|cx| SettingsView::new(state.clone(), window, cx));
+        Root::new(sv, window, cx)
+    });
+    let mut s_vcx = VisualTestContext::from_window(s_win.into(), cx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        draw(&mut s_vcx);
+        if s_vcx.debug_bounds("browser-history-day-Today").is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "LL9: History Today section header did not load"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        s_vcx.debug_bounds("browser-history-row-2").is_some(),
+        "LL9: newest same-day visit group row must render"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-row-1").is_none(),
+        "LL9: duplicate same-day visit must collapse into grouped row"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-count-2").is_some(),
+        "LL9: grouped same-day visit must render ×2 count badge"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-time-2").is_some(),
+        "LL9: history row must render local HH:MM visit time"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-row-3").is_some(),
+        "LL9: previous-day visit must remain a separate row"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -60,10 +60,12 @@ pub(super) fn render_tab_strip(
     let tips = right_pane_toolbar_tooltips(expanded, follow);
     let term_headers = pane.terminal_dock.read(cx).visible_tab_headers();
 
-    let new_st = pane.state.clone();
-    let follow_st = pane.state.clone();
-    let exp_st = pane.state.clone();
-    let close_st = pane.state.clone();
+    let (new_st, follow_st, exp_st, close_st) = (
+        pane.state.clone(),
+        pane.state.clone(),
+        pane.state.clone(),
+        pane.state.clone(),
+    );
     let new_on = active == RightPaneLens::NewTab;
     let new_btn = strip_icon_btn("rp-tab-new", IconName::Plus, tips.new_tab)
         .debug_selector(|| "rp-tab-new".into())
@@ -177,12 +179,8 @@ fn render_tab_pill(
 ) -> impl IntoElement {
     let lens = spec.lens;
     let on = spec.active;
-    let st_sel = pane.state.clone();
-    let st_cls = pane.state.clone();
-    let ent = cx.entity();
-    let ent_hover = cx.entity();
-    let ent_mute = cx.entity();
-    let ent_pin = cx.entity();
+    let (st_sel, st_cls) = (pane.state.clone(), pane.state.clone());
+    let (ent, ent_hover, ent_mute, ent_pin) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
     let hover_browser_id = match lens {
         RightPaneLens::Browser(id) => Some(id),
         _ => None,
@@ -224,9 +222,11 @@ fn render_tab_pill(
 
     let dbg_pill = tag.clone();
     let dbg_close = format!("{tag}-x");
+    let tab_bounds = hover_browser_id.and_then(|id| pane.browser_tab_bounds.get(&id).cloned());
     h_flex()
         .id(SharedString::from(tag.clone()))
         .debug_selector(move || dbg_pill.clone())
+        .relative()
         .group(group_name.clone())
         .h(px(28.0))
         .flex_shrink_0()
@@ -237,6 +237,9 @@ fn render_tab_pill(
         .cursor_pointer()
         .when(on, |d| d.bg(p.row_selected))
         .when(!on, |d| d.hover(|h| h.bg(p.row_hover)))
+        .when_some(tab_bounds, |d, cell| {
+            d.child(crate::popover::bounds_tracker(cell))
+        })
         .when_some(hover_browser_id, |d, bid| {
             d.on_hover(move |hovered, _, cx| {
                 ent_hover.update(cx, |pane, cx| pane.on_browser_tab_hover(bid, *hovered, cx));

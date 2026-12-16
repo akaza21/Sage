@@ -6,6 +6,7 @@ mod browser;
 mod browser_data;
 mod browser_downloads;
 mod browser_history;
+mod browser_history_group;
 mod browser_ops;
 mod chats_page;
 mod chats_titles;
