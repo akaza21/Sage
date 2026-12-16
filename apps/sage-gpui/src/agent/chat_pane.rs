@@ -49,6 +49,7 @@ mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
 mod turn;
+pub(super) mod turn_actions;
 mod turn_items;
 mod user_bubble;
 mod user_bubble_body;
@@ -158,6 +159,7 @@ pub(super) struct ChatPane {
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
     pub(super) crumb_overflow_open: bool,
+    pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     selection: selection_overlay::ChatSelectionState,
     _subscriptions: Vec<Subscription>,
@@ -255,6 +257,7 @@ impl ChatPane {
             shimmer_task: None,
             pending_shimmer_task: None,
             crumb_overflow_open: false,
+            rewind_menu_turn_id: None,
             pending_jump_anchor: None,
             selection,
             _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
@@ -377,12 +380,8 @@ impl Render for ChatPane {
                 );
             })
             .child(snap.hdr)
-            .when_some(snap.return_pill, |this, origin| {
-                this.child(render_return_thread_banner(
-                    origin.title,
-                    &self.state,
-                    &palette,
-                ))
+            .when_some(snap.return_pill, |this, o| {
+                this.child(render_return_thread_banner(o.title, &self.state, &palette))
             })
             .when(show_find, |this| {
                 this.child(render_find_bar(

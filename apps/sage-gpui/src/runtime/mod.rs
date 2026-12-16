@@ -9,6 +9,7 @@ mod artifacts;
 mod chats;
 mod discovery;
 mod event_batch;
+mod fork_rewind;
 mod harnesses;
 pub use self::discovery::HarnessSignInAction;
 pub use self::event_batch::coalesce_backend_events;

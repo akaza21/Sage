@@ -39,8 +39,10 @@ pub use self::chat_pane::{
     format as transcript_format, format_resolved_approval_summary, md_links,
     parse_user_bubble_segments, project_child_transcript_chunks, selectable_md,
     should_reattach_live_for_activity,
+    turn_actions::{TurnMessageActions, resolve_turn_message_actions},
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
+pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
 pub use self::composer::{
     FooterLayoutSpec, composer_bar_harnesses, ranked_slash_entries, resolve_footer_layout,
     split_voice_display_segments, voice_active_word_color,

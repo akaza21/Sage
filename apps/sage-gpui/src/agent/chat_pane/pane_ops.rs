@@ -143,6 +143,7 @@ impl ChatPane {
         self.expanded_diffs.clear();
         self.tool_group_overrides.clear();
         self.expanded_turns.clear();
+        self.rewind_menu_turn_id = None;
         self.collapsed_image_strips.clear();
         self.image_cache.clear();
         self.image_cache_order.clear();
@@ -388,26 +389,18 @@ impl ChatPane {
                 .unwrap_or_default()
         };
 
-        // Pass 2 (cache misses only): parse newly encountered unmounted markdown items once.
         if !misses.is_empty() {
-            for miss in misses {
+            for m in misses {
                 for (seg_idx, count) in self.find_parse_cache.count_unmounted_markdown_matches(
-                    &miss.item_id,
-                    miss.revision,
-                    &miss.text,
-                    query,
-                    scope,
-                    cx,
+                    &m.item_id, m.revision, &m.text, query, scope, cx,
                 ) {
-                    for occurrence_in_item in 0..count {
-                        matches.push(FindMatch {
-                            turn_idx: miss.turn_idx,
-                            item_idx: miss.item_idx,
-                            seg_idx,
-                            occurrence_in_item,
-                            is_user_prompt: false,
-                        });
-                    }
+                    matches.extend((0..count).map(|occurrence_in_item| FindMatch {
+                        turn_idx: m.turn_idx,
+                        item_idx: m.item_idx,
+                        seg_idx,
+                        occurrence_in_item,
+                        is_user_prompt: false,
+                    }));
                 }
             }
             matches.sort_by_key(|m| (m.turn_idx, m.item_idx, m.seg_idx, m.occurrence_in_item));

@@ -220,8 +220,31 @@ pub(super) fn render_chronological_turn_rows(
         later_ok_here || args.state_snap.harness_auth_recovered_after(hid, failed_at)
     };
     let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| -> TurnRenderCtx<'_> {
-        let proj = chrono_turns[idx].1;
+        let (vm, proj, _) = chrono_turns[idx];
         let h = turn_harnesses[idx];
+        let sess = args
+            .chat
+            .page
+            .sessions
+            .as_slice()
+            .iter()
+            .find(|s| s.id == proj.session_id);
+        let turn_actions = if hide_user_bubble {
+            super::turn_actions::TurnMessageActions::default()
+        } else {
+            sess.map(|s| {
+                super::turn_actions::resolve_turn_message_actions(
+                    s.capabilities.rewind,
+                    vm.terminal,
+                    is_latest,
+                    proj.conversation_target,
+                    s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
+                    false,
+                    args.chat_running,
+                )
+            })
+            .unwrap_or_default()
+        };
         TurnRenderCtx {
             chat_id: args.props.chat_id,
             harness_id: h.map(|x| x.id.as_str()),
@@ -232,16 +255,12 @@ pub(super) fn render_chronological_turn_rows(
             read_only: false,
             auth_recovered: is_auth_recovered(idx),
             hide_user_bubble,
-            approval_note: args
-                .state_snap
-                .approval_notes
-                .get(proj.id.as_str())
-                .map(String::as_str),
             base_item_idx: base_offsets[idx],
             active_find: args.props.active_find,
             find_query: args.props.find_query,
             shimmer_phase: args.props.shimmer_phase,
             transcript_display: args.state_snap.transcript_display,
+            turn_actions,
             viewed_images: &args.media.viewed_images[idx],
             resolved_images: &args.media.resolved_images[idx],
             resolved_attachments: &args.media.attachments[idx],

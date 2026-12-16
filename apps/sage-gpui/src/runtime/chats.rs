@@ -198,7 +198,7 @@ impl BackendRuntime {
         Ok(())
     }
 
-    fn invalidate_layout_cache(&self) {
+    pub(super) fn invalidate_layout_cache(&self) {
         *self
             .inner
             .last_layout
@@ -206,7 +206,7 @@ impl BackendRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
+    pub(super) fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
         if let Some(cached) = self
             .inner
             .last_layout

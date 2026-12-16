@@ -8,10 +8,10 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 
 use super::format::format_relative_clock;
 use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
+use super::turn_actions::{TurnMessageActions, fork_turn_button, retry_turn_button};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -56,34 +56,16 @@ pub(super) fn copy_button(
         })
 }
 
-pub(super) fn retry_button(
-    id: String,
-    prompt_text: String,
-    chat_id: String,
-    st: Entity<WorkbenchState>,
-) -> Button {
-    Button::new(SharedString::from(id))
-        .icon(AssetIcon::RefreshCw)
-        .ghost()
-        .xsmall()
-        .compact()
-        .tooltip("Retry prompt")
-        .on_click(move |_, _, cx| {
-            let text = prompt_text.clone();
-            let cid = chat_id.clone();
-            st.update(cx, |s, cx| {
-                let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
-            });
-        })
-}
-
 pub(super) struct AssistantMdProps<'a> {
     pub slot_tag: &'a str,
     pub item_id: &'a str,
+    pub turn_id: &'a str,
+    pub session_id: &'a str,
     pub text: &'a str,
     pub completed_at: i64,
     pub retry_prompt: Option<&'a str>,
     pub chat_id: Option<&'a str>,
+    pub actions: TurnMessageActions,
     pub hl: FindHighlight<'a>,
 }
 
@@ -101,18 +83,36 @@ pub(super) fn render_assistant_footer(
         st.clone(),
     );
     let retry = props.retry_prompt.zip(props.chat_id).map(|(p, cid)| {
-        retry_button(
+        retry_turn_button(
             format!("retry-a-{}-{}", props.slot_tag, props.item_id),
             p.to_owned(),
             cid.to_owned(),
-            st,
+            props.session_id.to_owned(),
+            props.turn_id.to_owned(),
+            props.actions.retry_uses_rewind,
+            st.clone(),
         )
     });
+    let fork = props
+        .actions
+        .can_fork
+        .then_some(props.chat_id)
+        .flatten()
+        .map(|cid| {
+            fork_turn_button(
+                format!("fork-a-{}-{}", props.slot_tag, props.turn_id),
+                format!("fork-a-{}-{}", props.slot_tag, props.turn_id),
+                cid.to_owned(),
+                props.turn_id.to_owned(),
+                st,
+            )
+        });
     h_flex()
         .gap(px(6.0))
         .items_center()
         .child(copy)
         .when_some(retry, |d, btn| d.child(btn))
+        .when_some(fork, |d, btn| d.child(btn))
         .when(!time_label.is_empty(), |d| {
             d.child(
                 div()

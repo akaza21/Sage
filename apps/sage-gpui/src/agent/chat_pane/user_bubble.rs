@@ -13,7 +13,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ChatPane;
 use super::format::{clamp_prompt_preview, format_relative_clock};
-use super::items::{FindHighlight, copy_button, retry_button};
+use super::items::{FindHighlight, copy_button};
+use super::turn_actions::{
+    RewindControlProps, TurnMessageActions, fork_turn_button, retry_turn_button,
+    rewind_turn_control,
+};
 use super::user_bubble_body::render_user_bubble_body;
 use crate::state::{LightboxImageItem, QueuedPrompt, WorkbenchState};
 use crate::theme::SagePalette;
@@ -27,11 +31,15 @@ pub(super) struct UserImageChip {
 pub(super) struct UserBubbleProps<'a> {
     pub slot_tag: &'a str,
     pub item_id: &'a str,
+    pub turn_id: &'a str,
+    pub session_id: &'a str,
     pub text: &'a str,
     pub created_at: i64,
     pub expanded: bool,
     pub chat_id: Option<&'a str>,
     pub can_retry: bool,
+    pub actions: TurnMessageActions,
+    pub rewind_menu_open: bool,
     pub hl: FindHighlight<'a>,
     pub attached_images: &'a [UserImageChip],
 }
@@ -63,11 +71,49 @@ pub(super) fn render_user_bubble(
         .then_some(props.chat_id)
         .flatten()
         .map(|cid| {
-            retry_button(
+            retry_turn_button(
                 format!("retry-u-{}-{}", props.slot_tag, props.item_id),
                 props.text.to_owned(),
                 cid.to_owned(),
+                props.session_id.to_owned(),
+                props.turn_id.to_owned(),
+                props.actions.retry_uses_rewind,
                 st.clone(),
+            )
+        });
+    let fork = props
+        .actions
+        .can_fork
+        .then_some(props.chat_id)
+        .flatten()
+        .map(|cid| {
+            fork_turn_button(
+                format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
+                format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
+                cid.to_owned(),
+                props.turn_id.to_owned(),
+                st.clone(),
+            )
+        });
+    let rewind = props
+        .actions
+        .can_rewind_conversation
+        .then_some(props.chat_id)
+        .flatten()
+        .map(|cid| {
+            rewind_turn_control(
+                RewindControlProps {
+                    id: format!("rewind-u-{}-{}", props.slot_tag, props.turn_id),
+                    slot_tag: props.slot_tag,
+                    chat_id: cid.to_owned(),
+                    session_id: props.session_id.to_owned(),
+                    turn_id: props.turn_id.to_owned(),
+                    can_rewind_files: props.actions.can_rewind_files,
+                    menu_open: props.rewind_menu_open,
+                },
+                pane,
+                st.clone(),
+                palette,
             )
         });
     let exp_pane = pane.clone();
@@ -205,7 +251,9 @@ pub(super) fn render_user_bubble(
                     )
                 })
                 .child(copy)
-                .when_some(retry, |d, btn| d.child(btn)),
+                .when_some(retry, |d, btn| d.child(btn))
+                .when_some(fork, |d, btn| d.child(btn))
+                .when_some(rewind, |d, el| d.child(el)),
         )
         .into_any_element()
 }
