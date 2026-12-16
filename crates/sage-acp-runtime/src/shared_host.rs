@@ -207,7 +207,7 @@ impl<P: ScopePolicy> HostRouter<P> {
                 }
                 let host_id = self.take_host_id();
                 let opens = self.policy.opens_thread(&method);
-                let is_fork = method == "thread/fork";
+                let is_fork = self.policy.is_fork_request(&method);
                 let pending = Pending {
                     host_id,
                     own_id,

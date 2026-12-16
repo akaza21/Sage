@@ -56,22 +56,6 @@ impl AcpService {
         fork_reply(result)
     }
 
-    pub fn load_fork_history(
-        &self,
-        project_id: sage_acp_protocol::contract::SageProjectId,
-        parent_chat_id: sage_acp_protocol::contract::SageChatId,
-        child_chat_id: sage_acp_protocol::contract::SageChatId,
-        cursor: Option<sage_acp_store::TurnPageCursor>,
-    ) -> Result<sage_acp_store::AcpChatPage, sage_acp_store::StoreError> {
-        sage_acp_store::load_fork_history(
-            &self.database,
-            project_id,
-            parent_chat_id,
-            child_chat_id,
-            cursor,
-        )
-    }
-
     pub fn release_native_fork(
         &self,
         source: &ForkSource,

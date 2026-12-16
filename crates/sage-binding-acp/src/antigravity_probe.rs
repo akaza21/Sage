@@ -338,7 +338,7 @@ pub(super) fn spawn_contained(
         command.creation_flags(
             sage_process::console::CREATION_FLAGS | sage_process::process_tree::CREATION_FLAGS,
         );
-        let mut child = command.spawn().ok()?;
+        let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
         let Ok(tree) = ProcessTree::contain_blocking(&child) else {
             let _ = child.kill();
             let _ = child.wait();

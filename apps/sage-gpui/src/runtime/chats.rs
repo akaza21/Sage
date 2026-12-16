@@ -207,7 +207,8 @@ impl BackendRuntime {
     }
 
     /// Persists the user's last selected chat in `project_layouts.active_tab_id` off the UI
-    /// thread via a targeted UPDATE (`CC4`/`P2-2`/`FF2`) without rewriting `chat_tabs`.
+    /// thread via an ordered single-writer coalescing slot (`CC4`/`FF2`/`P3-11`) without
+    /// rewriting `chat_tabs` or allowing rapid switches to overwrite a newer selection.
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
         if let Ok(mut guard) = self.inner.last_layout.lock()
             && let Some(cached) = guard.as_mut()
@@ -218,11 +219,41 @@ impl BackendRuntime {
             }
             cached.active_tab_id = Some(chat_id.to_owned());
         }
+        *self
+            .inner
+            .pending_active_chat
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((project_id.to_owned(), chat_id.to_owned()));
+        if self
+            .inner
+            .active_chat_writer_busy
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
         let db = self.inner.database.clone();
-        let pid = project_id.to_owned();
-        let cid = chat_id.to_owned();
+        let slot = std::sync::Arc::clone(&self.inner.pending_active_chat);
+        let busy = std::sync::Arc::clone(&self.inner.active_chat_writer_busy);
         self.inner.tokio.spawn_blocking(move || {
-            let _ = db.set_active_tab_id(&pid, &cid);
+            loop {
+                let next = slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                let Some((pid, cid)) = next else {
+                    busy.store(false, std::sync::atomic::Ordering::Release);
+                    let recheck = slot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .is_some();
+                    if recheck && !busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                        continue;
+                    }
+                    break;
+                };
+                let _ = db.set_active_tab_id(&pid, &cid);
+            }
         });
     }
 

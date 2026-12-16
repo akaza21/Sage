@@ -152,7 +152,7 @@ fn fetch_via_gh(pr_ref: &PullRequestRef) -> Option<ChatPullRequest> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = cmd.spawn().ok()?;
+    let mut child = sage_process::spawn::spawn_std(&mut cmd).ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::with_capacity(4096);

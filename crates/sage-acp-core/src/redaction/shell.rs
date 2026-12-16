@@ -101,17 +101,40 @@ fn is_windows_path_backslash(
     if is_windows_path_token(&bytes[begin..]) {
         return true;
     }
+    if token_has_posix_escaped_space(&bytes[begin..]) {
+        return false;
+    }
     let prefix = &bytes[begin..index];
     let path_prefix = !prefix.is_empty()
         && prefix
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'\\' | b':'));
-    // P3-16: do not treat `\ ` as a Windows path separator on non-Windows-rooted tokens
-    // so POSIX escaped spaces like `rm -rf a\b\ c` keep POSIX tokenization.
     path_prefix
         && (next_after.is_none()
             || next_after
                 .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '*')))
+}
+
+fn token_has_posix_escaped_space(rest: &[u8]) -> bool {
+    let mut i = 0;
+    while i < rest.len() {
+        let b = rest[i];
+        if b == b'\\' {
+            if let Some(&next) = rest.get(i + 1) {
+                if next.is_ascii_whitespace() {
+                    return true;
+                }
+                i += 2;
+                continue;
+            }
+            return false;
+        }
+        if b.is_ascii_whitespace() {
+            return false;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn is_windows_path_token(bytes: &[u8]) -> bool {

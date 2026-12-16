@@ -28,14 +28,6 @@ pub const fn turn_work_bounds(
     (created_at, ended_at)
 }
 
-/// Formats the live `"Working for Xs"` label using the shared `turn_work_bounds` end timestamp
-/// so settling/live and collapsed/expanded headers never disagree once `terminal_at` is recorded.
-pub fn working_turn_label(created_at: i64, terminal_at: Option<i64>, now_ms: i64) -> String {
-    let (start, end) = turn_work_bounds(created_at, terminal_at, now_ms);
-    format_work_duration(start, end)
-        .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"))
-}
-
 /// Resolves `(started_ms, ended_ms)` for a turn using `terminal_at`, falling back for legacy
 /// terminal rows with `terminal_at == None` to the max item `terminal_at` (never `updated_at`,
 /// which can move after the turn completes). Running turns use `now_ms`.

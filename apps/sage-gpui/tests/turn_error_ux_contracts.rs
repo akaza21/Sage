@@ -172,7 +172,7 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
     use sage_acp_protocol::lifecycle::ServerRequestState;
     use sage_gpui::agent::{
         effective_shell_command_and_input, effective_shell_label, format_resolved_approval_summary,
-        transcript_format::{format_work_duration, working_turn_label},
+        transcript_format::format_work_duration,
     };
 
     let now_ms = 1_750_000_000_000_i64;
@@ -243,10 +243,6 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
     assert_eq!(format_work_duration(1_000, 43_795).as_deref(), Some("43s"));
     assert_eq!(format_work_duration(1_000, 13_400).as_deref(), Some("12s"));
     assert_eq!(format_work_duration(10_000, 10_500), None);
-    assert_eq!(
-        working_turn_label(1_000, Some(43_200), 44_900),
-        "Working for 42s"
-    );
 }
 
 #[test]
@@ -464,5 +460,85 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
         vcx.debug_bounds(open_sel).is_some(),
         "V3: later updated_at bump must not drift rendered Worked for label"
     );
+
+    // P2-6: send failure surfaces a persistent send-error banner above the composer.
+    state.update(vcx, |s, cx| {
+        s.last_send_errors.insert(
+            chat_id.clone(),
+            "Send failed: The harness session had to reset before sending.".into(),
+        );
+        cx.notify();
+    });
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("send-error-banner-primary").is_some(),
+        "P2-6: send failure must paint persistent send-error-banner-primary banner"
+    );
+
+    // P3-11: targeted set_active_tab_id must NEVER delete chat_tabs rows.
+    use sage_workbench_store::WorkbenchStore as _;
+    let (db_check, rt_check) = state.read_with(vcx, |s, _| {
+        (s.runtime.database().clone(), s.runtime.clone())
+    });
+    db_check
+        .set_active_tab_id(&proj.id, &chat_id)
+        .expect("set_active_tab_id succeeds");
+    let snap = rt_check.bootstrap().expect("bootstrap succeeds");
+    assert!(
+        snap.projects
+            .iter()
+            .flat_map(|p| p.rail_chats.iter())
+            .any(|c| c.id == chat_id),
+        "P3-11/FF2: set_active_tab_id must preserve chat_tabs rows so title generation succeeds"
+    );
+
+    // EE7b #1: unloaded chat must show chat-loading-skeleton, never the new-chat hero.
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some("unloaded-chat-ee7b".into());
+        s.chat_pages.remove("unloaded-chat-ee7b");
+        cx.notify();
+    });
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-loading-skeleton").is_some(),
+        "EE7b false empty state #1: unloaded chat must render skeleton, not draft hero"
+    );
+
+    // EE7b rules 2, 3, 8, 13: DelayedStatus thresholds, palette-derived voice highlight, progress toast lifecycle.
+    assert_eq!(
+        sage_gpui::loading::DelayedStatus::phase(std::time::Duration::from_millis(299)),
+        sage_gpui::loading::DelayedPhase::Hidden
+    );
+    assert_eq!(
+        sage_gpui::loading::DelayedStatus::phase(std::time::Duration::from_millis(300)),
+        sage_gpui::loading::DelayedPhase::Active
+    );
+    assert_eq!(
+        sage_gpui::loading::DelayedStatus::phase(std::time::Duration::from_secs(8)),
+        sage_gpui::loading::DelayedPhase::Slow
+    );
+    for theme in [
+        sage_workbench_store::UiTheme::Dark,
+        sage_workbench_store::UiTheme::Light,
+    ] {
+        let pal = state.update(vcx, |s, _| {
+            s.theme = theme;
+            s.palette()
+        });
+        assert_eq!(
+            sage_gpui::agent::voice_active_word_color(&pal),
+            pal.accent_text
+        );
+    }
+    state.update(vcx, |s, cx| {
+        let tid = s.push_progress_toast("Refreshing harnesses…", cx);
+        assert!(s.toasts.iter().any(|t| t.id == tid && t.in_progress));
+        s.finish_progress_toast(tid, "Harnesses updated.", false, cx);
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| t.id == tid && !t.in_progress && t.message == "Harnesses updated.")
+        );
+    });
     let _ = std::fs::remove_dir_all(&base);
 }

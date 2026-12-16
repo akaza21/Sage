@@ -298,7 +298,6 @@ pub(super) fn rewind_turn_control(
         "Confirm rewind".to_owned()
     };
     let cancel_pane = pane.clone();
-    let outside_pane = pane.clone();
     let menu_dbg = format!("rewind-menu-{slot_tag}-{turn_id}");
     h_flex()
         .id(SharedString::from(format!("{id}-menu")))
@@ -313,17 +312,7 @@ pub(super) fn rewind_turn_control(
         .border_color(palette.hairline_strong)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down_out(move |ev, _, cx| {
-            if !crate::popover::PopoverDismissRegistry::dismiss_outside(
-                "rewind-menu",
-                ev.position,
-                cx,
-            ) {
-                outside_pane.update(cx, |p, cx| {
-                    if p.rewind_menu_turn_id.take().is_some() {
-                        cx.notify();
-                    }
-                });
-            }
+            crate::popover::PopoverDismissRegistry::dismiss_outside("rewind-menu", ev.position, cx);
         })
         .when_some(warn_label, |row, txt| {
             row.child(

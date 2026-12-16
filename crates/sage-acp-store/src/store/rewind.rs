@@ -107,6 +107,7 @@ pub fn target(
                 ExternalId::new("nativeTurnId", id).map_err(|_| StoreError::Corrupt("native turn"))
             })
             .transpose()?,
+        inclusive_native_turn_id: None,
         following_messages: u32::try_from(following)
             .map_err(|_| StoreError::Corrupt("rewind position"))?,
         prompt_digest,

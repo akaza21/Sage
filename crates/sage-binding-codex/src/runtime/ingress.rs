@@ -305,7 +305,7 @@ impl CodexRuntime {
             }
             SessionControl::ForkAt { target } => {
                 let native = target
-                    .native_turn_id
+                    .inclusive_native_turn_id
                     .as_ref()
                     .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
                 self.fork_request(Some(native.as_str()))

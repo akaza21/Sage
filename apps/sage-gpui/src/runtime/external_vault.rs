@@ -228,8 +228,7 @@ fn run_cli_bounded(binary: &Path, args: &[&str]) -> Result<WipeBytes, String> {
     }
     #[cfg(unix)]
     process_group::isolate(&mut cmd);
-    let child = cmd
-        .spawn()
+    let child = sage_process::spawn::spawn_std(&mut cmd)
         .map_err(|_| "Failed to launch password manager CLI.".to_owned())?;
     let mut guard = ChildGuard {
         #[cfg(unix)]

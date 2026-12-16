@@ -63,7 +63,7 @@ pub(super) async fn run_admitted(
     if let Some(hook) = &policy.before_spawn_hook {
         hook();
     }
-    let mut child = command.spawn().map_err(AppError::Io)?;
+    let mut child = sage_process::spawn::spawn_tokio(&mut command).map_err(AppError::Io)?;
     #[cfg(any(test, feature = "test-support"))]
     command_counts::record(root, args);
     let tree = match ProcessTree::contain(&child) {

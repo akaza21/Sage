@@ -83,7 +83,7 @@ pub fn exchange_lines<A: Send + 'static, R>(
         use std::os::windows::process::CommandExt;
         command.creation_flags(sage_process::console::CREATION_FLAGS);
     }
-    let mut child = command.spawn().ok()?;
+    let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
     let stdout = child.stdout.take();
     let mut stdin = child.stdin.take();
     let (sender, receiver) = mpsc::sync_channel(probe.capacity);

@@ -738,6 +738,15 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             .and_then(|t| t.native_turn_id.as_ref())
             .map(|id| id.as_str()),
         Some("native-t2"),
-        "CC1: forking from earlier T1 must target T2 so T1 stays included in the fork"
+        "CC1: exclusive target points to T2 so T1 stays included in the fork"
+    );
+    assert_eq!(
+        fork_src_earlier
+            .target
+            .as_ref()
+            .and_then(|t| t.inclusive_native_turn_id.as_ref())
+            .map(|id| id.as_str()),
+        Some("native-t1"),
+        "P3-1: inclusive target points to T1 itself so Codex lastTurnId has zero off-by-one"
     );
 }

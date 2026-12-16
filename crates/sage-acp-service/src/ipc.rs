@@ -7,7 +7,6 @@ use sage_acp_protocol::{
     intent::{BindingId, EffortId, ModelId, PageCursor},
     lifecycle::TurnState,
 };
-use sage_acp_store::AcpChatPage;
 use sage_binding_codex::CodexDiscoveryModel;
 
 mod intent_validation;
@@ -17,10 +16,6 @@ pub use intent_validation::{
     validate_cancel_intent, validate_session_intent, validate_steer_intent,
 };
 
-pub const ACP_PROJECTION_CHANGED_EVENT: &str = "acp-projection-changed-v1";
-pub const ACP_PROJECTION_DELTA_EVENT: &str = "acp-projection-delta-v1";
-pub const ACP_CHILD_PROJECTION_CHANGED_EVENT: &str = "acp-child-projection-changed-v1";
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetAcpChatPageRequest {
@@ -28,49 +23,6 @@ pub struct GetAcpChatPageRequest {
     pub project_generation: ProjectGeneration,
     pub chat_id: SageChatId,
     pub cursor: Option<PageCursor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fork_history_for: Option<SageChatId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GetAcpFileSnapshotRequest {
-    pub project_id: SageProjectId,
-    pub project_generation: ProjectGeneration,
-    pub expected_projection_revision: ProjectionRevision,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
-    pub turn_id: SageTurnId,
-    pub item_id: SageItemId,
-    pub diff_ordinal: u64,
-    #[serde(with = "sage_acp_protocol::file_diff::wire_counter")]
-    pub snapshot_revision: u64,
-    pub root_id: SageRootId,
-    pub relative_path: String,
-    pub content_digest: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpFileSnapshotResponse {
-    pub project_id: SageProjectId,
-    pub projection_revision: ProjectionRevision,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
-    pub turn_id: SageTurnId,
-    pub item_id: SageItemId,
-    pub diff_ordinal: u64,
-    pub root_id: SageRootId,
-    pub relative_path: String,
-    #[serde(with = "sage_acp_protocol::file_diff::wire_counter")]
-    pub snapshot_revision: u64,
-    pub old_text: String,
-    pub new_text: String,
-    pub old_bytes: u64,
-    pub new_bytes: u64,
-    pub content_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,12 +206,6 @@ pub struct CloseAcpSessionRequest {
     pub runtime_epoch: RuntimeEpoch,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpMutationResponse {
-    pub projection: AcpChatPage,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AcpUnavailableReason {
@@ -343,12 +289,4 @@ pub struct SendAcpTurnFailure {
     #[serde(flatten)]
     pub failure: AcpIpcError,
     pub prompt_dispatch: PromptDispatch,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountReadFailure {
-    #[serde(flatten)]
-    pub failure: AcpIpcError,
-    pub account_read_started_at: i64,
 }

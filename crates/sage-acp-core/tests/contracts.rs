@@ -472,12 +472,22 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         sanitize_permission_command_with_roots(r"echo hello \", &[root]),
         Err(CommandSummaryError::Hidden)
     );
-    // P3-16: non-Windows-rooted POSIX backslash-escaped spaces remain a single token.
+    // P3-16: non-Windows-rooted POSIX backslash-escaped spaces unescape to a single token (`ab c`).
     let posix_esc = sanitize_permission_command_with_roots(r"rm -rf a\b\ c", &[root])
         .expect("P3-16: POSIX escaped-space path stays displayable");
+    assert_eq!(
+        posix_esc.as_str(),
+        r"rm -rf a\b\ c",
+        "P3-16: display keeps command text while redactor parses `a\\b\\ c` as single token `ab c`"
+    );
+    let posix_secret = sanitize_permission_command_with_roots(
+        r"curl -H Authorization:Bearer\ secret123 https://example.com",
+        &[root],
+    )
+    .expect("P3-16: POSIX escaped-space secret must redact");
     assert!(
-        posix_esc.as_str().contains("a\\b\\ c") || posix_esc.as_str().contains("ab c"),
-        "P3-16: escaped space must not split token: {}",
-        posix_esc.as_str()
+        !posix_secret.as_str().contains("secret123"),
+        "P3-16: escaped-space secret must be redacted: {}",
+        posix_secret.as_str()
     );
 }

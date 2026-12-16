@@ -102,13 +102,28 @@ pub(super) fn fork_source_in(
                     resource: "forkTurn",
                 });
             }
-            Some(super::rewind::target(
+            let mut t = super::rewind::target(
                 connection,
                 project_id.as_str(),
                 chat_id.as_str(),
                 &session,
                 &next_id,
-            )?)
+            )?;
+            let inclusive_raw: Option<String> = connection
+                .query_row(
+                    "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
+                     WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
+                    params![&session, turn_id.as_str()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            t.inclusive_native_turn_id = inclusive_raw
+                .map(|id| {
+                    ExternalId::new("nativeTurnId", id)
+                        .map_err(|_| StoreError::Corrupt("fork inclusive native turn"))
+                })
+                .transpose()?;
+            Some(t)
         }
     };
     Ok(ForkSource {

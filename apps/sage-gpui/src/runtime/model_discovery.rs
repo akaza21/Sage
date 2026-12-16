@@ -99,7 +99,7 @@ pub(super) fn resolve_launch_effort_choice(
 pub(super) fn format_activation_error(
     rt: &super::BackendRuntime,
     binding_id: &str,
-    err: impl std::fmt::Debug,
+    err: sage_acp_service::CodexSessionError,
 ) -> AppError {
     rt.emit(super::BackendEvent::HarnessesUpdated);
     let err_dbg = format!("{err:?}");
@@ -129,9 +129,8 @@ pub(super) fn format_activation_error(
         return AppError::InvalidRequest(detail);
     }
     tracing::warn!(binding_id, raw_error = %err_dbg, "activate session failed");
-    AppError::InvalidRequest(
-        "Could not start the harness session. Check Settings -> Harnesses and try again.".into(),
-    )
+    // P2-6: surface the specific redacted session-activation reason instead of a single generic string.
+    AppError::InvalidRequest(err.user_message())
 }
 
 async fn wait_live_session_config(

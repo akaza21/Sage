@@ -164,7 +164,7 @@ impl<'a> ProbeTransport<'a> {
         cleanup_end: Instant,
         unresolved: Arc<AtomicUsize>,
     ) -> Option<Self> {
-        let mut child = command.spawn().ok()?;
+        let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
         let tree = match contain(&child) {
             Ok(tree) => tree,
             Err(_) => {

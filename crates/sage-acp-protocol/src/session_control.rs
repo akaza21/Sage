@@ -8,6 +8,9 @@ use super::{contract::SageTurnId, intent::ExternalId};
 pub struct ConversationTarget {
     pub turn_id: SageTurnId,
     pub native_turn_id: Option<ExternalId>,
+    /// Inclusive native turn id for `ForkAt` when a harness takes an inclusive cut (`lastTurnId`)
+    /// instead of an exclusive next-turn boundary (`beforePrompt`) (`P3-1`).
+    pub inclusive_native_turn_id: Option<ExternalId>,
     pub following_messages: u32,
     /// Required for position-based lookup; a durable native ID can stand alone.
     pub prompt_digest: Option<[u8; 32]>,
@@ -18,6 +21,10 @@ impl ConversationTarget {
         self.turn_id.as_str().len()
             + self
                 .native_turn_id
+                .as_ref()
+                .map_or(0, |id| id.as_str().len())
+            + self
+                .inclusive_native_turn_id
                 .as_ref()
                 .map_or(0, |id| id.as_str().len())
             + 4

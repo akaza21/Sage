@@ -20,3 +20,4 @@ pub mod pipe_spawn;
 #[cfg(unix)]
 pub mod process_group;
 pub mod process_tree;
+pub mod spawn;

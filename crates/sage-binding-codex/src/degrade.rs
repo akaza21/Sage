@@ -99,7 +99,7 @@ fn codex_rewind() -> sage_acp_protocol::intent::RewindCapability {
         fork_at: true,
         on_resume: false,
         runtime_checkpoint: true,
-        fork_latest: true,
+        fork_latest: false,
     }
 }
 

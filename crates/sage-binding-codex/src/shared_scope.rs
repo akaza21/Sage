@@ -63,4 +63,8 @@ impl ScopePolicy for CodexScope {
     fn is_handshake_notification(&self, method: &str) -> bool {
         method == "initialized"
     }
+
+    fn is_fork_request(&self, method: &str) -> bool {
+        method == "thread/fork"
+    }
 }

@@ -148,7 +148,7 @@ pub fn run_bounded_command_with_env(
         use std::os::windows::process::CommandExt;
         command.creation_flags(sage_process::console::CREATION_FLAGS);
     }
-    let mut child = command.spawn().ok()?;
+    let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);

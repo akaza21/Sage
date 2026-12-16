@@ -153,6 +153,8 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     pub last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+    pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
+    pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
     pub events: broadcast::Sender<BackendEvent>,
 }
@@ -248,6 +250,8 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             last_layout,
+            pending_active_chat: Arc::new(Mutex::new(None)),
+            active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
             events,
         });

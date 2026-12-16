@@ -178,8 +178,13 @@ impl BackendRuntime {
         let mut child_id = page.chat_id.clone();
         let mut parent_opt = page.forked_from.clone();
         let mut combined = page.turns.as_slice().to_vec();
+        let mut combined_sessions = page.sessions.as_slice().to_vec();
         let mut seen: std::collections::HashSet<String> =
             combined.iter().map(|t| t.id.as_str().to_owned()).collect();
+        let mut seen_sessions: std::collections::HashSet<String> = combined_sessions
+            .iter()
+            .map(|s| s.id.as_str().to_owned())
+            .collect();
         for _ in 0..MAX_FORK_HOPS {
             let Some(parent_id) = parent_opt.take() else {
                 break;
@@ -187,7 +192,8 @@ impl BackendRuntime {
             if combined.len() >= PAGE_TURN_CAP {
                 break;
             }
-            let Ok(parent_page) = self.inner.acp.load_fork_history(
+            let Ok(parent_page) = sage_acp_store::load_fork_history(
+                &self.inner.database,
                 project.clone(),
                 parent_id.clone(),
                 child_id.clone(),
@@ -195,6 +201,11 @@ impl BackendRuntime {
             ) else {
                 break;
             };
+            for sess in parent_page.sessions.as_slice() {
+                if seen_sessions.insert(sess.id.as_str().to_owned()) {
+                    combined_sessions.push(sess.clone());
+                }
+            }
             for turn in parent_page.turns.as_slice() {
                 if combined.len() >= PAGE_TURN_CAP {
                     break;
@@ -210,6 +221,12 @@ impl BackendRuntime {
             && let Ok(bounded) = sage_acp_protocol::contract::BoundedVec::new("turns", combined)
         {
             page.turns = bounded;
+        }
+        if combined_sessions.len() > page.sessions.as_slice().len()
+            && let Ok(bounded) =
+                sage_acp_protocol::contract::BoundedVec::new("sessions", combined_sessions)
+        {
+            page.sessions = bounded;
         }
     }
 }

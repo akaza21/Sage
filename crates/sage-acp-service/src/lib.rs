@@ -40,12 +40,10 @@ pub use delegation::{
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
 pub use ipc::{
-    ACP_CHILD_PROJECTION_CHANGED_EVENT, ACP_PROJECTION_CHANGED_EVENT, ACP_PROJECTION_DELTA_EVENT,
-    AccountReadFailure, AcpCapacityResource, AcpConflictResource, AcpFileSnapshotResponse,
-    AcpIpcError, AcpMutationResponse, AcpUnavailableReason, ActivateAcpSessionRequest,
-    CancelAcpTurnRequest, CloseAcpSessionRequest, CodexAuthPhase, CodexAuthResponse,
-    CodexAuthScope, CodexDiscoveryAccount, CodexDiscoveryResponse, GetAcpChatPageRequest,
-    GetAcpFileSnapshotRequest, GetCodexDiscoveryRequest, SendAcpTurnFailure, SendAcpTurnRequest,
+    AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason,
+    ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, CodexAuthPhase,
+    CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount, CodexDiscoveryResponse,
+    GetAcpChatPageRequest, GetCodexDiscoveryRequest, SendAcpTurnFailure, SendAcpTurnRequest,
     StagedSelection, StartAcpSessionRequest, SteerAcpTurnRequest, validate_cancel_intent,
     validate_session_intent, validate_steer_intent,
 };

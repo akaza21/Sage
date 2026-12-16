@@ -167,10 +167,12 @@ fn fmt_tokens(tokens: u64) -> String {
 }
 
 pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
+    // GG3: keep the closed muted track clearly legible and hide sub-5% sliver arcs so a low-usage
+    // context indicator never reads as a stuck loading spinner; hover popover still shows exact %.
     let track = if palette.is_dark {
-        gpui::hsla(0.0, 0.0, 1.0, 0.22)
+        palette.text_muted.opacity(0.45)
     } else {
-        gpui::hsla(240.0 / 360.0, 0.05, 0.15, 0.20)
+        palette.text_muted.opacity(0.38)
     };
     let fill = if pct >= 85 {
         palette.danger
@@ -190,7 +192,7 @@ pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoEle
                 .size(px(14.0))
                 .text_color(track),
         )
-        .when(pct > 0, |d| {
+        .when(pct >= 5, |d| {
             d.child(
                 div().absolute().inset_0().child(
                     gpui::svg()
