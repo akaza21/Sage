@@ -10,17 +10,20 @@
 //!   oldest on overflow so frozen/hidden tabs never build an unbounded queue — `W3`);
 //! - browser-level events (no `"sessionId"`) to a single host-level handler.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::cdp_wire::{extract_top_level_cdp_id, wipe_bytes, wipe_string};
+use super::cdp_wire::{
+    PIPE_CLOSED_ERR, SessionInterceptor, SessionSlot, extract_top_level_cdp_id, lock, wipe_bytes,
+    wipe_string,
+};
 
 #[derive(Debug, Clone)]
 pub(super) enum CdpError {
@@ -42,80 +45,9 @@ impl CdpError {
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MAX_SESSION_EVENTS: usize = 128;
-const PIPE_CLOSED_ERR: &str = "CDP pipe closed by browser";
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
 type BrowserEventHandler = Box<dyn FnMut(Value) + Send>;
-type SessionInterceptor = Arc<dyn Fn(&Value) -> Option<(&'static str, Value)> + Send + Sync>;
-
-#[derive(Default)]
-struct SessionQueue {
-    events: VecDeque<Value>,
-    closed: bool,
-    interceptor: Option<SessionInterceptor>,
-}
-
-#[derive(Default)]
-struct SessionSlot {
-    queue: Mutex<SessionQueue>,
-    cv: Condvar,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-impl SessionSlot {
-    fn push(&self, msg: Value) {
-        let mut q = lock(&self.queue);
-        if q.closed {
-            return;
-        }
-        if q.events.len() >= MAX_SESSION_EVENTS {
-            // P3-6: evict oldest low-priority event before dropping control events.
-            if let Some(pos) = q.events.iter().position(|e| {
-                !matches!(
-                    e["method"].as_str().unwrap_or(""),
-                    "Target.attachedToTarget" | "Target.detachedFromTarget" | "Page.windowOpen"
-                )
-            }) {
-                q.events.remove(pos);
-            } else {
-                q.events.pop_front();
-            }
-        }
-        q.events.push_back(msg);
-        self.cv.notify_one();
-    }
-
-    fn try_recv(&self, timeout: Duration) -> Result<Option<Value>, String> {
-        let mut q = lock(&self.queue);
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(ev) = q.events.pop_front() {
-                return Ok(Some(ev));
-            }
-            if q.closed {
-                return Err(PIPE_CLOSED_ERR.into());
-            }
-            let Some(rem) = (!timeout.is_zero())
-                .then(|| deadline.checked_duration_since(Instant::now()))
-                .flatten()
-            else {
-                return Ok(None);
-            };
-            let (next, res) = self
-                .cv
-                .wait_timeout(q, rem)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            q = next;
-            if res.timed_out() && q.events.is_empty() && !q.closed {
-                return Ok(None);
-            }
-        }
-    }
-}
 
 pub(super) struct CdpPipeBus {
     writer: Mutex<BufWriter<File>>,
@@ -167,27 +99,34 @@ impl CdpPipeBus {
         lock(&slot.queue).interceptor = Some(interceptor);
     }
     pub(super) fn unregister_session(&self, session_id: &str) {
-        if let Some(slot) = lock(&self.sessions).remove(session_id) {
+        // Drop `self.sessions` lock before locking the slot queue.
+        let slot = lock(&self.sessions).remove(session_id);
+        if let Some(slot) = slot {
             lock(&slot.queue).closed = true;
             slot.cv.notify_all();
         }
     }
+
     pub(super) fn try_recv_session_event(
         &self,
         session_id: &str,
         timeout: Duration,
     ) -> Result<Option<Value>, String> {
-        match lock(&self.sessions).get(session_id).cloned() {
+        // P1-1: clone the Arc and release `self.sessions` BEFORE blocking on the slot condvar;
+        // holding `self.sessions` across `try_recv` starves the reader thread and freezes frames.
+        let slot = lock(&self.sessions).get(session_id).cloned();
+        match slot {
             Some(slot) => slot.try_recv(timeout),
-            None if self.is_closed() => Err("CDP pipe closed by browser".to_owned()),
+            None if self.is_closed() => Err(PIPE_CLOSED_ERR.to_owned()),
             None => Ok(None),
         }
     }
+
     pub(super) fn drain_session_events(&self, session_id: &str) -> Vec<Value> {
-        lock(&self.sessions)
-            .get(session_id)
-            .cloned()
-            .map_or_else(Vec::new, |s| lock(&s.queue).events.drain(..).collect())
+        let slot = lock(&self.sessions).get(session_id).cloned();
+        slot.map_or_else(Vec::new, |slot| {
+            lock(&slot.queue).events.drain(..).collect()
+        })
     }
     pub(super) fn send_command_async(
         &self,
@@ -316,10 +255,12 @@ impl CdpPipeBus {
 
     fn mark_all_closed(&self) {
         self.closed.store(true, Ordering::Release);
-        for (_, tx) in std::mem::take(&mut *lock(&self.pending)) {
+        let pending = std::mem::take(&mut *lock(&self.pending));
+        for (_, tx) in pending {
             let _ = tx.send(Err(CdpError::Transport(PIPE_CLOSED_ERR.into())));
         }
-        for slot in lock(&self.sessions).values().cloned().collect::<Vec<_>>() {
+        let slots: Vec<Arc<SessionSlot>> = lock(&self.sessions).values().cloned().collect();
+        for slot in slots {
             lock(&slot.queue).closed = true;
             slot.cv.notify_all();
         }
@@ -327,7 +268,8 @@ impl CdpPipeBus {
 
     fn dispatch(&self, msg: Value) {
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
-            if let Some(tx) = lock(&self.pending).remove(&id) {
+            let pending_tx = lock(&self.pending).remove(&id);
+            if let Some(tx) = pending_tx {
                 let res = match msg.get("error") {
                     Some(e) => Err(CdpError::Command(
                         e["message"].as_str().unwrap_or("CDP error").into(),
@@ -339,7 +281,10 @@ impl CdpPipeBus {
             return;
         }
         if let Some(sid) = msg.get("sessionId").and_then(Value::as_str) {
-            if let Some(slot) = lock(&self.sessions).get(sid).cloned() {
+            // P1-1 / P3-2: release `self.sessions` BEFORE running the interceptor or writing to
+            // the pipe so concurrent callers never stall or deadlock on the session map.
+            let slot = lock(&self.sessions).get(sid).cloned();
+            if let Some(slot) = slot {
                 let interceptor = lock(&slot.queue).interceptor.clone();
                 if let Some((method, params)) = interceptor.and_then(|f| f(&msg)) {
                     let _ = self.send_command_async(Some(sid), method, params);

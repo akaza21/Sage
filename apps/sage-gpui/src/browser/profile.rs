@@ -94,7 +94,23 @@ pub fn cleanup_legacy_sibling_browser_profile_checked(
     if lock_file.try_lock().is_err() {
         return false;
     }
+    // P3-10: keep the exclusive lock held while removing every other entry inside `legacy` so
+    // an older build cannot acquire the lock mid-cleanup, then drop and remove the empty dir.
+    if let Ok(entries) = std::fs::read_dir(&legacy) {
+        for entry in entries.flatten().take(MAX_STALE_SWEEP_ENTRIES) {
+            let path = entry.path();
+            if path == lock_path {
+                continue;
+            }
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+        }
+    }
     drop(lock_file);
+    let _ = std::fs::remove_file(&lock_path);
     remove_profile_dir_retry(&legacy);
     !legacy.exists()
 }

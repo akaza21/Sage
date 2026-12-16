@@ -11,11 +11,12 @@ use gpui::Context;
 use sage_workbench_store::PersistedBrowserTab;
 
 use crate::browser::lifecycle::{BrowserTabState, MAX_BROWSER_TABS_PER_PROJECT};
-use crate::browser::{
-    MAX_URL_BYTES, sanitize_url_for_persistence as clean_url, validate_and_normalize_url,
-};
+use crate::browser::validate_and_normalize_url;
 
-use super::browser_tab_writer::{BrowserTabWriter, PersistOp};
+use super::browser_tab_writer::{
+    BrowserTabWriter, PersistOp, apply_persist_op_sync, build_persisted_row,
+    coalesce_overflow_tab_op, hydrate_persisted_browser_tabs,
+};
 use super::{BrowserTabMeta, BrowserTabMetaPatch, RightPaneLens, WorkbenchState};
 
 const TAB_PERSIST_DEBOUNCE: Duration = Duration::from_secs(1);
@@ -44,16 +45,29 @@ impl WorkbenchState {
             .map(|w| (w.tx.clone(), Arc::clone(&w.cap_hit)))
     }
 
-    fn send_tab_op(&mut self, op: PersistOp) {
+    fn send_tab_op(&mut self, op: PersistOp, cx: Option<&mut Context<Self>>) {
         let Some((tx, cap_hit)) = self.writer_handle() else {
             return;
         };
         if cap_hit.swap(false, Ordering::AcqRel) {
             self.push_toast(CAP_TOAST, false);
         }
-        if let Err(TrySendError::Disconnected(_)) = tx.try_send(op) {
-            self.async_refresh.browser_tab_writer = None;
-            self.push_toast(WRITER_STOPPED_TOAST, true);
+        match tx.try_send(op) {
+            Ok(()) => {}
+            Err(TrySendError::Full(overflow)) => {
+                coalesce_overflow_tab_op(
+                    overflow,
+                    &mut self.async_refresh.dirty_browser_tab_ids,
+                    &mut self.async_refresh.pending_browser_tab_ops,
+                );
+                if let Some(cx) = cx {
+                    self.schedule_tab_persist_timer(cx);
+                }
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.async_refresh.browser_tab_writer = None;
+                self.push_toast(WRITER_STOPPED_TOAST, true);
+            }
         }
     }
 
@@ -61,41 +75,13 @@ impl WorkbenchState {
         let Ok(rows) = self.runtime.settings().load_browser_tabs() else {
             return;
         };
-        let mut max_id = 0u64;
-        self.browser_tabs = rows
-            .into_iter()
-            .map(|r| {
-                max_id = max_id.max(r.id);
-                BrowserTabMeta {
-                    id: r.id,
-                    project_id: r.project_id,
-                    url: r.url,
-                    title: r.title,
-                    lifecycle_state: BrowserTabState::Unloaded,
-                    is_active: r.is_active,
-                    ..Default::default()
-                }
-            })
-            .collect();
-        self.next_browser_tab_id = max_id.saturating_add(1).max(1);
+        let (tabs, next_id) = hydrate_persisted_browser_tabs(rows);
+        self.browser_tabs = tabs;
+        self.next_browser_tab_id = next_id;
     }
 
     fn persisted_row_for(&self, id: u64) -> Option<PersistedBrowserTab> {
-        let target = self.browser_tabs.iter().find(|t| t.id == id)?;
-        let position = self
-            .browser_tabs
-            .iter()
-            .filter(|t| t.project_id == target.project_id)
-            .position(|t| t.id == id)
-            .unwrap_or(0);
-        Some(PersistedBrowserTab {
-            id: target.id,
-            project_id: target.project_id.clone(),
-            url: target.url.as_deref().map(|u| clean_url(u, MAX_URL_BYTES)),
-            title: target.title.clone(),
-            position,
-            is_active: target.is_active,
-        })
+        build_persisted_row(&self.browser_tabs, id)
     }
 
     fn drain_dirty_rows(&mut self) -> Vec<PersistedBrowserTab> {
@@ -109,7 +95,8 @@ impl WorkbenchState {
 
     fn enqueue_dirty_upserts(&mut self, cx: &mut Context<Self>) {
         let rows = self.drain_dirty_rows();
-        if rows.is_empty() {
+        let has_pending = !self.async_refresh.pending_browser_tab_ops.is_empty();
+        if rows.is_empty() && !has_pending {
             return;
         }
         let Some((writer_tx, cap_hit)) = self.writer_handle() else {
@@ -118,15 +105,34 @@ impl WorkbenchState {
         if cap_hit.swap(false, Ordering::AcqRel) {
             self.push_toast(CAP_TOAST, false);
         }
+        while let Some(op) = self.async_refresh.pending_browser_tab_ops.pop_front() {
+            match writer_tx.try_send(op) {
+                Ok(()) => {}
+                Err(TrySendError::Full(back)) => {
+                    self.async_refresh.pending_browser_tab_ops.push_front(back);
+                    self.async_refresh
+                        .dirty_browser_tab_ids
+                        .extend(rows.into_iter().map(|r| r.id));
+                    self.schedule_tab_persist_timer(cx);
+                    return;
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    self.async_refresh.browser_tab_writer = None;
+                    self.push_toast(WRITER_STOPPED_TOAST, true);
+                    return;
+                }
+            }
+        }
+        if rows.is_empty() {
+            return;
+        }
         match writer_tx.try_send(PersistOp::UpsertBatch(rows)) {
             Ok(()) => {}
             Err(TrySendError::Full(PersistOp::UpsertBatch(overflow))) => {
                 self.async_refresh
                     .dirty_browser_tab_ids
                     .extend(overflow.into_iter().map(|r| r.id));
-                if let Some(&id) = self.async_refresh.dirty_browser_tab_ids.iter().next() {
-                    self.schedule_debounced_tab_persist(id, cx);
-                }
+                self.schedule_tab_persist_timer(cx);
             }
             Err(TrySendError::Full(_)) => {}
             Err(TrySendError::Disconnected(_)) => {
@@ -138,6 +144,10 @@ impl WorkbenchState {
 
     fn schedule_debounced_tab_persist(&mut self, id: u64, cx: &mut Context<Self>) {
         self.async_refresh.dirty_browser_tab_ids.insert(id);
+        self.schedule_tab_persist_timer(cx);
+    }
+
+    fn schedule_tab_persist_timer(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let first = *self
             .async_refresh
@@ -156,15 +166,15 @@ impl WorkbenchState {
         }));
     }
 
-    pub(crate) fn spawn_delete_browser_tab(&mut self, id: u64, _cx: &mut Context<Self>) {
+    pub(crate) fn spawn_delete_browser_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         self.async_refresh.dirty_browser_tab_ids.remove(&id);
-        self.send_tab_op(PersistOp::Delete(id));
+        self.send_tab_op(PersistOp::Delete(id), Some(cx));
     }
 
     pub(crate) fn update_active_browser_tab_marker(
         &mut self,
         active_tab_id: Option<u64>,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let active_pid = self.active_project.as_ref().map(|p| p.id.clone());
         let mut changed = false;
@@ -176,22 +186,33 @@ impl WorkbenchState {
             }
         }
         if changed {
-            self.send_tab_op(PersistOp::SetActive(active_pid, active_tab_id));
+            self.send_tab_op(PersistOp::SetActive(active_pid, active_tab_id), Some(cx));
         }
     }
 
     /// Flushes all debounced upserts and waits for the serial DB writer to drain every queued
-    /// upsert, delete, and active-tab marker before app exit (`Y8`).
+    /// upsert, delete, and active-tab marker before app exit (`Y8`, `P2-2`).
     pub fn flush_browser_tab_persistence(&mut self) {
+        let pending: Vec<PersistOp> = self
+            .async_refresh
+            .pending_browser_tab_ops
+            .drain(..)
+            .collect();
         let rows = self.drain_dirty_rows();
         if let Some(writer) = &self.async_refresh.browser_tab_writer {
+            for op in pending {
+                let _ = writer.tx.send(op);
+            }
             if !rows.is_empty() {
                 let _ = writer.tx.send(PersistOp::UpsertBatch(rows));
             }
             let _ = writer.flush_sync();
         } else {
-            for row in rows {
-                let _ = self.runtime.settings().upsert_browser_tab(&row);
+            for op in pending {
+                apply_persist_op_sync(&self.runtime, op);
+            }
+            if !rows.is_empty() {
+                apply_persist_op_sync(&self.runtime, PersistOp::UpsertBatch(rows));
             }
         }
     }
@@ -235,7 +256,7 @@ impl WorkbenchState {
                     .is_none_or(|p| valid.iter().any(|v| v == p))
             });
             if self.browser_tabs.len() != before {
-                self.send_tab_op(PersistOp::PruneMissing(valid));
+                self.send_tab_op(PersistOp::PruneMissing(valid), None);
             }
         }
         let pid = self.active_project.as_ref().map(|p| p.id.as_str());
@@ -315,7 +336,7 @@ impl WorkbenchState {
             self.pending_browser_navs.push((id, u));
         }
         if let Some(row) = self.persisted_row_for(id) {
-            self.send_tab_op(PersistOp::UpsertBatch(vec![row]));
+            self.send_tab_op(PersistOp::UpsertBatch(vec![row]), Some(cx));
         }
         if active {
             self.open_right_pane_lens(RightPaneLens::Browser(id), cx);

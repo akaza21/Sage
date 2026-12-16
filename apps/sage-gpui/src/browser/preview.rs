@@ -213,22 +213,12 @@ fn render_live_frame(
                         .object_fit(ObjectFit::Contain),
                 )
                 .when_some(pane.ime_marked_text.clone(), |el, marked| {
-                    el.child(
-                        div()
-                            .debug_selector(|| "browser-ime-composition".into())
-                            .absolute()
-                            .bottom(px(8.0))
-                            .left(px(8.0))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(6.0))
-                            .bg(p.popover)
-                            .border_1()
-                            .border_color(p.accent)
-                            .text_xs()
-                            .text_color(p.text_primary)
-                            .child(marked),
-                    )
+                    el.child(super::preview_fallback::render_ime_composition_pill(
+                        marked,
+                        pane.last_click_pos,
+                        pane.frame_bounds.get(),
+                        p,
+                    ))
                 }),
         )
         .when_some(status_note, |el, note| {

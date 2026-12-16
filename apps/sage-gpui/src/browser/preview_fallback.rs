@@ -1,8 +1,8 @@
 //! Bounded HTTP fallback preview cards and "Open in System Browser" CTA for `BrowserPane`.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, StyledExt as _,
@@ -15,6 +15,38 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::fetch::{PreviewDocument, PreviewState};
 use super::ntp::render_ntp;
+
+/// Renders the floating IME composition pill anchored near the last click position (`BB24`/`P3-13`).
+pub(super) fn render_ime_composition_pill(
+    marked: String,
+    last_click_pos: Option<gpui::Point<gpui::Pixels>>,
+    frame_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    p: SagePalette,
+) -> AnyElement {
+    let pill = div()
+        .debug_selector(|| "browser-ime-composition".into())
+        .absolute()
+        .px(px(8.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .bg(p.popover)
+        .border_1()
+        .border_color(p.accent)
+        .text_xs()
+        .text_color(p.text_primary)
+        .child(marked);
+    match (last_click_pos, frame_bounds) {
+        (Some(pos), Some(bounds)) => {
+            let max_x = (f32::from(bounds.size.width) - 120.0).max(8.0);
+            let max_y = (f32::from(bounds.size.height) - 28.0).max(8.0);
+            let rel_x = (f32::from(pos.x - bounds.origin.x)).clamp(8.0, max_x);
+            let rel_y = (f32::from(pos.y - bounds.origin.y) + 18.0).clamp(8.0, max_y);
+            pill.left(px(rel_x)).top(px(rel_y))
+        }
+        _ => pill.bottom(px(8.0)).left(px(8.0)),
+    }
+    .into_any_element()
+}
 
 pub(super) fn render_fallback(
     pane: &BrowserPane,

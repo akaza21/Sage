@@ -3,7 +3,7 @@
 //! hover pre-thaw (frozen only), per-tab mute, and cached loopback dev-server discovery.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
@@ -77,8 +77,6 @@ pub(super) fn render_browser_audio_btn(
         .into_any_element()
 }
 
-const CRASH_RELAUNCH_BACKOFF: Duration = Duration::from_secs(5);
-
 impl AgentRightPane {
     pub(super) fn ensure_browser_tab(
         &mut self,
@@ -106,16 +104,11 @@ impl AgentRightPane {
             }
         };
         let lc_state = self.browser_lifecycle.state(id);
-        let in_backoff = self
-            .browser_crash_backoff
-            .get(&id)
-            .is_some_and(|t| now.saturating_duration_since(*t) < CRASH_RELAUNCH_BACKOFF);
         let needs_wake = browser.read(cx).is_idle()
             && matches!(
                 lc_state,
                 BrowserTabState::Unloaded | BrowserTabState::Waking
-            )
-            && !in_backoff;
+            );
         browser.update(cx, |b, cx| {
             b.set_frozen(false, cx);
             b.set_visible(true, cx);
@@ -123,10 +116,7 @@ impl AgentRightPane {
                 b.load_url(url, window, cx);
             }
         });
-        if needs_wake {
-            self.browser_crash_backoff.remove(&id);
-        }
-        if !in_backoff && lc_state != BrowserTabState::Awake {
+        if lc_state != BrowserTabState::Awake {
             self.browser_lifecycle.mark_awake(id, now);
             self.set_tab_state(id, BrowserTabState::Awake, cx);
         }
@@ -162,15 +152,11 @@ impl AgentRightPane {
         // drop hidden unloaded panes so re-selecting them wakes cleanly from meta.url.
         for dead_id in pending_unloads {
             self.browser_lifecycle.mark_unloaded(dead_id);
-            if Some(dead_id) == active_visible_id {
-                self.browser_crash_backoff.insert(dead_id, now);
-            } else {
+            if Some(dead_id) != active_visible_id {
                 self.browsers.remove(&dead_id);
             }
         }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
-        self.browser_crash_backoff
-            .retain(|id, _| open_ids.contains(id));
         self.browsers.retain(|id, _| {
             open_ids.contains(id)
                 && (Some(*id) == active_visible_id

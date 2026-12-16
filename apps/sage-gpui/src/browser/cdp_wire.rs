@@ -1,7 +1,92 @@
-//! Low-level CDP wire helpers: top-level JSON `"id"` parsing for oversized replies (`BB18`)
-//! and volatile byte wiping for sensitive credential frames.
+//! Low-level CDP wire & session-queue primitives: top-level JSON `"id"` parsing for oversized
+//! replies (`BB18`, `P3-11`), volatile byte wiping for credential frames, and bounded per-session
+//! event queues (`W3`, `P2-3`).
 
+use std::collections::VecDeque;
 use std::sync::atomic::{Ordering, compiler_fence};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+pub(super) const MAX_SESSION_EVENTS: usize = 128;
+pub(super) const PIPE_CLOSED_ERR: &str = "CDP pipe closed by browser";
+
+pub(super) type SessionInterceptor =
+    Arc<dyn Fn(&Value) -> Option<(&'static str, Value)> + Send + Sync>;
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Default)]
+pub(super) struct SessionQueue {
+    pub(super) events: VecDeque<Value>,
+    pub(super) closed: bool,
+    pub(super) interceptor: Option<SessionInterceptor>,
+}
+
+#[derive(Default)]
+pub(super) struct SessionSlot {
+    pub(super) queue: Mutex<SessionQueue>,
+    pub(super) cv: Condvar,
+}
+
+impl SessionSlot {
+    pub(super) fn push(&self, msg: Value) {
+        let mut queue = lock(&self.queue);
+        if queue.closed {
+            return;
+        }
+        if queue.events.len() >= MAX_SESSION_EVENTS {
+            // P3-6 / P2-3: evict oldest low-priority event before dropping navigation or target lifecycle events.
+            if let Some(pos) = queue.events.iter().position(|ev| {
+                !matches!(
+                    ev["method"].as_str().unwrap_or(""),
+                    "Target.attachedToTarget"
+                        | "Target.detachedFromTarget"
+                        | "Page.windowOpen"
+                        | "Page.frameNavigated"
+                )
+            }) {
+                queue.events.remove(pos);
+            } else {
+                queue.events.pop_front();
+            }
+        }
+        queue.events.push_back(msg);
+        self.cv.notify_one();
+    }
+
+    pub(super) fn try_recv(&self, timeout: Duration) -> Result<Option<Value>, String> {
+        let mut queue = lock(&self.queue);
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(ev) = queue.events.pop_front() {
+                return Ok(Some(ev));
+            }
+            if queue.closed {
+                return Err(PIPE_CLOSED_ERR.into());
+            }
+            let Some(remaining) = (!timeout.is_zero())
+                .then(|| deadline.checked_duration_since(Instant::now()))
+                .flatten()
+            else {
+                return Ok(None);
+            };
+            let (next, wait_res) = self
+                .cv
+                .wait_timeout(queue, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue = next;
+            if wait_res.timed_out() && queue.events.is_empty() && !queue.closed {
+                return Ok(None);
+            }
+        }
+    }
+}
 
 pub(super) fn wipe_bytes(bytes: &mut [u8]) {
     for b in bytes {
@@ -17,43 +102,51 @@ pub(super) fn wipe_string(s: &mut String) {
     s.clear();
 }
 
-/// Parses a top-level unsigned `"id"` field from a truncated JSON object prefix (`BB18`),
-/// ignoring nested `"id"` keys inside `"params"` or strings.
+/// Parses a top-level unsigned `"id"` field from a truncated JSON object prefix (`BB18`, `P3-11`),
+/// ignoring nested `"id"` keys inside `"params"` or strings and safely handling prefixes split
+/// mid-UTF-8 codepoint via `valid_up_to()`.
 pub fn extract_top_level_cdp_id(prefix: &[u8]) -> Option<u64> {
-    let s = std::str::from_utf8(prefix).ok()?;
-    let (mut i, mut depth) = (0usize, 0usize);
-    while let Some(&b) = prefix.get(i) {
-        match b {
+    let valid_len = match std::str::from_utf8(prefix) {
+        Ok(s) => s.len(),
+        Err(err) => err.valid_up_to(),
+    };
+    let slice = &prefix[..valid_len];
+    let text = std::str::from_utf8(slice).ok()?;
+    let (mut idx, mut depth) = (0usize, 0usize);
+    while let Some(&byte) = slice.get(idx) {
+        match byte {
             b'{' | b'[' => {
                 depth += 1;
-                i += 1;
+                idx += 1;
             }
             b'}' | b']' => {
                 depth = depth.saturating_sub(1);
-                i += 1;
+                idx += 1;
             }
             b'"' => {
-                let start = i + 1;
-                i += 1;
-                while i < prefix.len() && prefix[i] != b'"' {
-                    i += 1 + usize::from(prefix[i] == b'\\');
+                let start = idx + 1;
+                idx += 1;
+                while idx < slice.len() && slice[idx] != b'"' {
+                    idx += 1 + usize::from(slice[idx] == b'\\');
                 }
-                let key = s.get(start..i)?;
-                i = (i + 1).min(prefix.len());
-                while prefix.get(i).is_some_and(u8::is_ascii_whitespace) {
-                    i += 1;
+                let key = text.get(start..idx)?;
+                idx = (idx + 1).min(slice.len());
+                while slice.get(idx).is_some_and(u8::is_ascii_whitespace) {
+                    idx += 1;
                 }
-                if depth == 1 && key == "id" && prefix.get(i) == Some(&b':') {
-                    let rest = s[i + 1..].trim_start();
-                    let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+                if depth == 1 && key == "id" && slice.get(idx) == Some(&b':') {
+                    let rest = text[idx + 1..].trim_start();
+                    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
                     let delim = rest
                         .as_bytes()
-                        .get(n)
+                        .get(digits)
                         .is_none_or(|c| matches!(c, b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n'));
-                    return (n > 0 && delim).then(|| rest[..n].parse().ok()).flatten();
+                    return (digits > 0 && delim)
+                        .then(|| rest[..digits].parse().ok())
+                        .flatten();
                 }
             }
-            _ => i += 1,
+            _ => idx += 1,
         }
     }
     None

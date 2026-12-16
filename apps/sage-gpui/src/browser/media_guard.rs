@@ -1,11 +1,13 @@
-//! Per-context audio detection & CDP-held mute guard (`W4`/`W5`/`Y3`/`BB4`/`BB16`) plus
-//! per-session CDP event handling (`Page.windowOpen`, OOPIF `Target.attachedToTarget`).
+//! Lightweight audio detection & persistent CDP-held mute guard (`W4`/`W5`/`P2-3`/`P2-4`) plus
+//! per-session CDP event handling (`Page.windowOpen`, `Page.frameNavigated`, OOPIF iframes).
 //!
-//! Unmuted tabs keep page prototypes untouched (`P3-5`). When muted, each default execution
-//! context (main frame + same-process iframes + OOPIF child sessions) receives ONE idempotent
-//! closure-private lock with ZERO properties/symbols on `window`, held only as a CDP
-//! `Runtime.RemoteObjectId` keyed by `(session_id, context_id)`. Pre-existing WebAudio
-//! `AudioContext` instances are queried via `Runtime.queryObjects` without prototype patching.
+//! - Unmuted tabs keep page prototypes untouched and never call `Runtime.enable` or
+//!   `Runtime.queryObjects` (`P2-4`).
+//! - When muted, each session (main + OOPIF child iframes) installs ONE closure-private lock
+//!   with zero `window` properties/symbols, plus `Page.addScriptToEvaluateOnNewDocument` so new
+//!   navigations and same-process iframes start locked before any page script executes (`P2-3`).
+//! - Unmuting toggles the existing controller to `false` (WITHOUT releasing it) and removes the
+//!   new-document script so re-muting on the same document reliably re-engages the original lock.
 
 use std::collections::HashMap;
 
@@ -15,7 +17,6 @@ use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::viewport_hygiene::classify_window_open_event;
 
 const MAX_CHILD_IFRAME_SESSIONS: usize = 32;
-const MAX_CONTEXTS_PER_SESSION: usize = 32;
 
 const READONLY_MEDIA_CHECK_JS: &str = "(() => { \
   for (const el of document.querySelectorAll('audio,video')) { \
@@ -24,15 +25,19 @@ const READONLY_MEDIA_CHECK_JS: &str = "(() => { \
   return false; \
 })()";
 
-const AUDIO_PROTO_JS: &str = "typeof AudioContext === 'function' ? AudioContext.prototype : \
-  (typeof webkitAudioContext === 'function' ? webkitAudioContext.prototype : null)";
-const WEBAUDIO_RUNNING_FN: &str =
-    "function() { return this.some(c => c && c.state === 'running'); }";
-const WEBAUDIO_SUSPEND_FN: &str = "function() { for (const c of this) { try { if (c && c.state === 'running') c.suspend(); } catch (_) {} } return true; }";
-const WEBAUDIO_RESUME_FN: &str = "function() { for (const c of this) { try { if (c && c.state === 'suspended') c.resume(); } catch (_) {} } return true; }";
+/// Closure-private mute lock template with ZERO properties/symbols on `window`.
+/// Listens on a per-session unguessable 128-bit UUID `CustomEvent` channel so unmute/re-mute
+/// toggles the original closure even when installed by `Page.addScriptToEvaluateOnNewDocument`.
+fn build_mute_lock_script(event_name: &str) -> String {
+    let mut s = String::with_capacity(MUTE_LOCK_SCRIPT_BODY.len() + 160);
+    s.push_str(MUTE_LOCK_SCRIPT_BODY);
+    s.push_str(&format!(
+        " window.addEventListener('{event_name}', (e) => ctrl(!!e.detail), true); return ctrl; }})()"
+    ));
+    s
+}
 
-/// Closure-private mute lock script with ZERO properties/symbols on `window`.
-const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
+const MUTE_LOCK_SCRIPT_BODY: &str = "(() => { \
   let muted = true; \
   const contexts = new Set(); \
   const mp = typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement.prototype : null; \
@@ -78,19 +83,23 @@ const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
     } \
   }, true); \
   applyMedia(true); \
-  return (flag) => { \
+  const ctrl = (flag) => { \
     muted = !!flag; \
     applyMedia(muted); \
     for (const c of contexts) { \
       try { if (c.state === 'closed') contexts.delete(c); else if (muted) c.suspend(); else c.resume(); } catch (_) {} \
     } \
     return muted; \
-  }; \
-})()";
+  };";
 
 pub(super) struct AudioGuard {
-    active_contexts: HashMap<String, Vec<i64>>,
-    remote_controls: HashMap<(String, i64), String>,
+    /// Held CDP `RemoteObjectId` per session; retained across unmute so re-mute toggles the
+    /// original closure (`P2-3`). Cleared on top-frame navigation or session detach.
+    remote_controls: HashMap<String, String>,
+    /// Active `Page.addScriptToEvaluateOnNewDocument` script id per session while muted (`P2-3`).
+    doc_script_ids: HashMap<String, String>,
+    /// Unguessable per-tab 128-bit `CustomEvent` channel name for toggling the lock (`P2-3`).
+    channel_event: String,
     child_sessions: Vec<String>,
     pending_new_tab_urls: Vec<String>,
     muted: bool,
@@ -99,8 +108,9 @@ pub(super) struct AudioGuard {
 impl AudioGuard {
     pub(super) fn new() -> Self {
         Self {
-            active_contexts: HashMap::new(),
             remote_controls: HashMap::new(),
+            doc_script_ids: HashMap::new(),
+            channel_event: format!("sage-m-{}", uuid::Uuid::new_v4().simple()),
             child_sessions: Vec::new(),
             pending_new_tab_urls: Vec::new(),
             muted: false,
@@ -109,32 +119,10 @@ impl AudioGuard {
 
     pub(super) fn cleanup(&mut self, bus: &CdpPipeBus) {
         self.remote_controls.clear();
-        self.active_contexts.clear();
+        self.doc_script_ids.clear();
         for child_sid in self.child_sessions.drain(..) {
             bus.unregister_session(&child_sid);
         }
-    }
-
-    fn contexts_for(&self, sid: &str) -> Vec<i64> {
-        self.active_contexts
-            .get(sid)
-            .filter(|v| !v.is_empty())
-            .cloned()
-            .unwrap_or_else(|| vec![0])
-    }
-
-    fn eval_in_ctx(
-        bus: &CdpPipeBus,
-        sid: &str,
-        ctx_id: Option<i64>,
-        expr: &str,
-        by_val: bool,
-    ) -> Result<Value, CdpError> {
-        let mut p = json!({ "expression": expr, "returnByValue": by_val });
-        if let Some(id) = ctx_id {
-            p["contextId"] = json!(id);
-        }
-        bus.send_command(Some(sid), "Runtime.evaluate", p)
     }
 
     fn call_controller(
@@ -155,89 +143,74 @@ impl AudioGuard {
         )
     }
 
-    fn query_webaudio(bus: &CdpPipeBus, sid: &str, ctx_id: Option<i64>, fn_decl: &str) -> bool {
-        let Ok(proto) = Self::eval_in_ctx(bus, sid, ctx_id, AUDIO_PROTO_JS, false) else {
-            return false;
-        };
-        let Some(pid) = proto.pointer("/result/objectId").and_then(Value::as_str) else {
-            return false;
-        };
-        let queried = bus.send_command(
+    fn install_new_doc_lock(&mut self, bus: &CdpPipeBus, sid: &str) {
+        if self.doc_script_ids.contains_key(sid) {
+            return;
+        }
+        let source = build_mute_lock_script(&self.channel_event);
+        if let Ok(res) = bus.send_command(
             Some(sid),
-            "Runtime.queryObjects",
-            json!({ "prototypeObjectId": pid }),
-        );
-        let _ = bus.send_command_async(
-            Some(sid),
-            "Runtime.releaseObject",
-            json!({ "objectId": pid }),
-        );
-        let Some(aid) = queried.ok().and_then(|v| {
-            v.pointer("/objects/objectId")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        }) else {
-            return false;
-        };
-        let res = bus.send_command(
-            Some(sid),
-            "Runtime.callFunctionOn",
-            json!({ "objectId": aid, "functionDeclaration": fn_decl, "returnByValue": true }),
-        );
-        let _ = bus.send_command_async(
-            Some(sid),
-            "Runtime.releaseObject",
-            json!({ "objectId": aid }),
-        );
-        res.ok()
-            .and_then(|v| v.pointer("/result/value").and_then(Value::as_bool))
-            .unwrap_or(false)
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": source }),
+        ) && let Some(id) = res.get("identifier").and_then(Value::as_str)
+        {
+            self.doc_script_ids.insert(sid.to_owned(), id.to_owned());
+        }
     }
 
-    fn apply_mute_in_context(&mut self, bus: &CdpPipeBus, sid: &str, ctx_id: i64) {
-        let key = (sid.to_owned(), ctx_id);
-        let ctx_opt = (ctx_id > 0).then_some(ctx_id);
-        let reused = self.remote_controls.get(&key).cloned().is_some_and(|oid| {
-            let ok = Self::call_controller(bus, sid, &oid, true).is_ok();
-            if !ok {
-                self.remote_controls.remove(&key);
-            }
-            ok
-        });
-        if !reused
-            && let Ok(res) = Self::eval_in_ctx(bus, sid, ctx_opt, MUTE_LOCK_SCRIPT_JS, false)
-            && let Some(oid) = res.pointer("/result/objectId").and_then(Value::as_str)
-        {
-            self.remote_controls.insert(key, oid.to_owned());
+    fn dispatch_channel_toggle(&self, bus: &CdpPipeBus, sid: &str, flag: bool) {
+        let expr = format!(
+            "window.dispatchEvent(new CustomEvent('{}', {{ detail: {} }}))",
+            self.channel_event,
+            if flag { "true" } else { "false" }
+        );
+        let _ = bus.send_command(
+            Some(sid),
+            "Runtime.evaluate",
+            json!({ "expression": expr, "returnByValue": true }),
+        );
+    }
+
+    fn remove_new_doc_lock(&mut self, bus: &CdpPipeBus, sid: &str) {
+        if let Some(id) = self.doc_script_ids.remove(sid) {
+            let _ = bus.send_command_async(
+                Some(sid),
+                "Page.removeScriptToEvaluateOnNewDocument",
+                json!({ "identifier": id }),
+            );
         }
-        Self::query_webaudio(bus, sid, ctx_opt, WEBAUDIO_SUSPEND_FN);
     }
 
     fn apply_mute_on_session(&mut self, bus: &CdpPipeBus, sid: &str) {
-        for ctx_id in self.contexts_for(sid) {
-            self.apply_mute_in_context(bus, sid, ctx_id);
+        self.install_new_doc_lock(bus, sid);
+        let reused = self.remote_controls.get(sid).cloned().is_some_and(|oid| {
+            let ok = Self::call_controller(bus, sid, &oid, true).is_ok();
+            if !ok {
+                self.remote_controls.remove(sid);
+            }
+            ok
+        });
+        if !reused {
+            self.dispatch_channel_toggle(bus, sid, true);
+            let expr = build_mute_lock_script(&self.channel_event);
+            if let Ok(res) = bus.send_command(
+                Some(sid),
+                "Runtime.evaluate",
+                json!({ "expression": expr, "returnByValue": false }),
+            ) && let Some(oid) = res.pointer("/result/objectId").and_then(Value::as_str)
+            {
+                self.remote_controls.insert(sid.to_owned(), oid.to_owned());
+            }
         }
     }
 
     fn release_mute_on_session(&mut self, bus: &CdpPipeBus, sid: &str) {
-        let keys: Vec<_> = self
-            .remote_controls
-            .keys()
-            .filter(|(s, _)| s == sid)
-            .cloned()
-            .collect();
-        for key in keys {
-            if let Some(oid) = self.remote_controls.remove(&key) {
-                let _ = Self::call_controller(bus, sid, &oid, false);
-                let _ = bus.send_command_async(
-                    Some(sid),
-                    "Runtime.releaseObject",
-                    json!({ "objectId": oid }),
-                );
-            }
-        }
-        for ctx_id in self.contexts_for(sid) {
-            Self::query_webaudio(bus, sid, (ctx_id > 0).then_some(ctx_id), WEBAUDIO_RESUME_FN);
+        self.remove_new_doc_lock(bus, sid);
+        self.dispatch_channel_toggle(bus, sid, false);
+        if let Some(oid) = self.remote_controls.get(sid).cloned()
+            && Self::call_controller(bus, sid, &oid, false).is_err()
+        {
+            self.remote_controls.remove(sid);
         }
     }
 
@@ -254,43 +227,14 @@ impl AudioGuard {
                     self.pending_new_tab_urls.push(url);
                 }
             }
-            "Runtime.executionContextCreated" => {
-                let is_default = msg
-                    .pointer("/params/context/auxData/isDefault")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if is_default
-                    && !sid.is_empty()
-                    && let Some(ctx_id) = msg.pointer("/params/context/id").and_then(Value::as_i64)
-                {
-                    let list = self.active_contexts.entry(sid.to_owned()).or_default();
-                    if !list.contains(&ctx_id) {
-                        if list.len() >= MAX_CONTEXTS_PER_SESSION {
-                            let old = list.remove(0);
-                            self.remote_controls.remove(&(sid.to_owned(), old));
-                        }
-                        list.push(ctx_id);
-                    }
-                    if self.muted {
-                        self.apply_mute_in_context(bus, sid, ctx_id);
-                    }
+            "Page.frameNavigated" => {
+                let is_top = msg
+                    .pointer("/params/frame/parentId")
+                    .and_then(Value::as_str)
+                    .is_none();
+                if is_top && !sid.is_empty() {
+                    self.remote_controls.remove(sid);
                 }
-            }
-            "Runtime.executionContextDestroyed" => {
-                if !sid.is_empty()
-                    && let Some(ctx_id) = msg
-                        .pointer("/params/executionContextId")
-                        .and_then(Value::as_i64)
-                {
-                    if let Some(list) = self.active_contexts.get_mut(sid) {
-                        list.retain(|&id| id != ctx_id);
-                    }
-                    self.remote_controls.remove(&(sid.to_owned(), ctx_id));
-                }
-            }
-            "Runtime.executionContextsCleared" if !sid.is_empty() => {
-                self.active_contexts.remove(sid);
-                self.remote_controls.retain(|(s, _), _| s != sid);
             }
             "Target.attachedToTarget" => {
                 let is_iframe = msg
@@ -308,7 +252,6 @@ impl AudioGuard {
                     let child_sid = child_sid.to_owned();
                     bus.register_session(child_sid.clone());
                     let _ = bus.send_command_async(Some(&child_sid), "Page.enable", json!({}));
-                    let _ = bus.send_command_async(Some(&child_sid), "Runtime.enable", json!({}));
                     if self.muted {
                         self.apply_mute_on_session(bus, &child_sid);
                     }
@@ -318,8 +261,8 @@ impl AudioGuard {
             "Target.detachedFromTarget" => {
                 if let Some(child_sid) = msg.pointer("/params/sessionId").and_then(Value::as_str) {
                     self.child_sessions.retain(|s| s != child_sid);
-                    self.active_contexts.remove(child_sid);
-                    self.remote_controls.retain(|(s, _), _| s != child_sid);
+                    self.remote_controls.remove(child_sid);
+                    self.doc_script_ids.remove(child_sid);
                     bus.unregister_session(child_sid);
                 }
             }
@@ -376,20 +319,16 @@ impl AudioGuard {
         Ok(())
     }
 
-    fn is_session_audible(&self, bus: &CdpPipeBus, sid: &str) -> Result<bool, CdpError> {
-        for ctx_id in self.contexts_for(sid) {
-            let ctx_opt = (ctx_id > 0).then_some(ctx_id);
-            let val = Self::eval_in_ctx(bus, sid, ctx_opt, READONLY_MEDIA_CHECK_JS, true)?;
-            if val
-                .pointer("/result/value")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-                || Self::query_webaudio(bus, sid, ctx_opt, WEBAUDIO_RUNNING_FN)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    fn is_session_audible(bus: &CdpPipeBus, sid: &str) -> Result<bool, CdpError> {
+        let val = bus.send_command(
+            Some(sid),
+            "Runtime.evaluate",
+            json!({ "expression": READONLY_MEDIA_CHECK_JS, "returnByValue": true }),
+        )?;
+        Ok(val
+            .pointer("/result/value")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
     }
 
     pub(super) fn poll_audible(
@@ -402,13 +341,12 @@ impl AudioGuard {
         if is_sandbox || self.muted {
             return Ok(false);
         }
-        if self.is_session_audible(bus, session_id)? {
+        if Self::is_session_audible(bus, session_id)? {
             return Ok(true);
         }
         Ok(self
             .child_sessions
-            .clone()
             .iter()
-            .any(|s| self.is_session_audible(bus, s).unwrap_or(false)))
+            .any(|sid| Self::is_session_audible(bus, sid).unwrap_or(false)))
     }
 }
