@@ -16,7 +16,6 @@ use super::{
 };
 
 pub const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
-pub(crate) const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";
 
 const NOTICE_CHARS: usize = 480;
 
@@ -104,7 +103,7 @@ impl AntigravityBindingRegistration {
             self.unavailable(),
             Some(AntigravityAdmissionUnavailable::VersionUnsupported)
         )
-        .then_some(ANTIGRAVITY_MIN_VERSION)
+        .then_some(sage_acp_core::ANTIGRAVITY_MIN_VERSION)
     }
 
     pub fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
@@ -172,7 +171,7 @@ impl AntigravityBindingRegistration {
             normalize_version(version).ok_or(AntigravityAdmissionUnavailable::VersionUnreadable)?;
         let parsed = ReleaseVersion::parse(&normalized_version)
             .ok_or(AntigravityAdmissionUnavailable::VersionUnreadable)?;
-        let minimum = ReleaseVersion::parse(ANTIGRAVITY_MIN_VERSION)
+        let minimum = ReleaseVersion::parse(sage_acp_core::ANTIGRAVITY_MIN_VERSION)
             .ok_or(AntigravityAdmissionUnavailable::CandidateInvalid)?;
         if parsed < minimum {
             return Err(AntigravityAdmissionUnavailable::VersionUnsupported);
@@ -281,7 +280,10 @@ mod tests {
             registration.unavailable(),
             Some(AntigravityAdmissionUnavailable::VersionUnsupported)
         );
-        assert_eq!(registration.refused_below(), Some(ANTIGRAVITY_MIN_VERSION));
+        assert_eq!(
+            registration.refused_below(),
+            Some(sage_acp_core::ANTIGRAVITY_MIN_VERSION)
+        );
 
         registration.apply_discovery(Some(&InstalledHarness {
             id: "antigravity",

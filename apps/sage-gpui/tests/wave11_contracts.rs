@@ -61,6 +61,8 @@ fn test_harness(id: &str, name: &str, binding_id: &str, brand: HarnessBrand) -> 
         resolved_path: None,
         binary_source: None,
         install_command: None,
+        update_command: None,
+        minimum_version: None,
         config_dir_env_var: None,
     }
 }

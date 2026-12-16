@@ -75,6 +75,8 @@ fn harness_def(
         resolved_path: (install_state == "available").then(|| format!("/usr/local/bin/{id}")),
         binary_source: None,
         install_command: None,
+        update_command: None,
+        minimum_version: None,
         config_dir_env_var: None,
     }
 }

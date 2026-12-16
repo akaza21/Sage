@@ -61,6 +61,7 @@ impl BindingRecord {
         match &self.admission {
             Admission::ClaudeSdk(admission) => admission.refused_below(),
             Admission::Antigravity(admission) => admission.refused_below(),
+            Admission::PiNative(admission) => admission.refused_below(),
             _ => None,
         }
     }

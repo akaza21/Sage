@@ -323,6 +323,11 @@ impl PiBindingRegistration {
         }
     }
 
+    pub fn refused_below(&self) -> Option<&'static str> {
+        (self.unavailable() == Some(PiAdmissionUnavailable::VersionUnsupported))
+            .then_some(sage_acp_core::BRIDGE_PI_VERSION)
+    }
+
     fn lock_state(&self) -> std::sync::MutexGuard<'_, RegistrationState> {
         self.state
             .lock()

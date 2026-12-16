@@ -86,6 +86,8 @@ fn harness_fixture(
         resolved_path: None,
         binary_source: None,
         install_command: None,
+        update_command: None,
+        minimum_version: None,
         config_dir_env_var: None,
     }
 }

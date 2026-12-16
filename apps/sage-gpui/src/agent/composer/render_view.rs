@@ -10,6 +10,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
+use super::outdated_banner::{outdated_harness_prompt_for, render_outdated_harness_banner};
 use super::pill::{PillProps, render_composer_pill};
 use super::popover_router::{ActivePopoverCtx, render_active_popover};
 use super::queued::{render_popover_anchor, resolve_location_labels};
@@ -277,6 +278,7 @@ impl Render for ComposerView {
             Some(el) => (Some(el), None),
             None => (None, None),
         };
+        let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
         let access_notice = self.access_change_notice.clone();
         let notice_dismiss_c = this_ent.clone();
         let notice_hover = palette.row_hover;
@@ -301,6 +303,14 @@ impl Render for ComposerView {
                     }
                 }),
             )
+            .when_some(outdated_prompt, |col, prompt| {
+                col.child(render_outdated_harness_banner(
+                    &prompt,
+                    slot_tag,
+                    &self.state,
+                    &palette,
+                ))
+            })
             .when_some(access_notice, |col, msg| {
                 col.child(
                     h_flex()

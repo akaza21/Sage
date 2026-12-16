@@ -448,3 +448,74 @@ fn claude_npm_js_shim_and_opencode_native_binary_admission_contracts() {
         "OpenCode must admit native opencode executable directly"
     );
 }
+
+#[test]
+fn h3_unified_minimum_version_floors_and_below_floor_catalog_surface() {
+    // H3: ONE unified floor table across curated harnesses.
+    for (id, expected_floor, expected_cmd_part) in [
+        ("codex", "0.167.0", "@openai/codex"),
+        ("claude-code", "2.1.300", "claude update"),
+        ("pi", "1.5.0", "pi-coding-agent"),
+        ("antigravity", "1.5.1", "antigravity"),
+    ] {
+        assert_eq!(
+            sage_acp_core::minimum_harness_version(id),
+            Some(expected_floor),
+            "{id}"
+        );
+        assert!(
+            sage_acp_core::harness_update_command(id)
+                .is_some_and(|c| c.contains(expected_cmd_part)),
+            "{id} update command missing"
+        );
+    }
+
+    // H3: Pi below 1.5.0 surfaces `VersionTooOld` + `minimum_version` via `BindingRecord::refused_below()`.
+    let dir = TestTempDir::new("sage-cat-h3");
+    let pi_entry = dir.join("pi.js");
+    let node_bin = dir.join("node.exe");
+    write_file(&pi_entry, b"pi");
+    write_file(&node_bin, b"node");
+    let (reg, cat) = new_catalog();
+    let codex_bin = dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+    write_file(&codex_bin, b"observed-old-codex");
+    discover(
+        &cat,
+        vec![item("codex", codex_bin, Some("codex-cli 0.146.0"))],
+    );
+    reg.pi_admission()
+        .apply_discovery(sage_acp_core::PiLaunchDiscovery::Present(Box::new(
+            sage_acp_core::DiscoveredPiLaunch {
+                entrypoint_path: pi_entry,
+                entrypoint_sha256: "a".repeat(64),
+                package_version: "1.4.0".into(),
+                node_engine: ">=20.0.0".into(),
+                node_path: node_bin,
+                node_sha256: "b".repeat(64),
+                node_version: "22.0.0".into(),
+            },
+        )));
+    let defs = cat.definitions();
+    let pi_def = by_id(&defs, "pi");
+    assert_eq!(pi_def.unavailable_reason, Some(Reason::VersionTooOld));
+    assert_eq!(pi_def.minimum_version.as_deref(), Some("1.5.0"));
+    assert!(pi_def.description.contains("Requires 1.5.0 or newer."));
+    assert!(
+        pi_def
+            .update_command
+            .as_deref()
+            .is_some_and(|c| c.contains("pi-coding-agent"))
+    );
+
+    // H3: Codex below 0.167.0 surfaces `VersionTooOld` + `minimum_version` loudly in catalog.
+    let codex_def = by_id(&defs, "codex");
+    assert_eq!(codex_def.unavailable_reason, Some(Reason::VersionTooOld));
+    assert_eq!(codex_def.minimum_version.as_deref(), Some("0.167.0"));
+    assert!(codex_def.description.contains("Requires 0.167.0 or newer."));
+    assert!(
+        codex_def
+            .update_command
+            .as_deref()
+            .is_some_and(|c| c.contains("@openai/codex"))
+    );
+}

@@ -72,6 +72,8 @@ pub enum InstallLayout {
 }
 
 pub const ANTIGRAVITY_LAUNCH_ENV: &[(&str, &str)] = &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")];
+pub const CLAUDE_MIN_VERSION: &str = "2.1.300";
+pub const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";
 
 #[derive(Debug, Clone, Copy)]
 pub struct KnownHarnessSpec {
@@ -82,6 +84,8 @@ pub struct KnownHarnessSpec {
     pub sign_in: Option<KnownHarnessSignIn>,
     pub brand: Option<HarnessBrand>,
     pub install_command: Option<&'static str>,
+    pub update_command: Option<&'static str>,
+    pub minimum_version: Option<&'static str>,
     pub config_dir_env_var: Option<&'static str>,
     pub launch_env: &'static [(&'static str, &'static str)],
     pub usage_probe_on_demand_only: bool,
@@ -124,6 +128,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Codex),
         install_command: Some("npm install -g @openai/codex"),
+        update_command: Some("npm install -g @openai/codex@latest"),
+        minimum_version: Some(sage_acp_protocol::codex_compatibility::CODEX_MIN_VERSION),
         config_dir_env_var: Some("CODEX_HOME"),
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -140,6 +146,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Claude),
         install_command: Some(CLAUDE_INSTALL_COMMAND),
+        update_command: Some("claude update"),
+        minimum_version: Some(CLAUDE_MIN_VERSION),
         config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -156,6 +164,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Pi),
         install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
+        update_command: Some("npm install -g @earendil-works/pi-coding-agent@latest"),
+        minimum_version: Some(crate::BRIDGE_PI_VERSION),
         config_dir_env_var: None,
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -172,6 +182,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: None,
         install_command: Some("npm install -g @google/gemini-cli"),
+        update_command: Some("npm install -g @google/gemini-cli@latest"),
+        minimum_version: None,
         config_dir_env_var: None,
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -188,6 +200,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::OpenCode),
         install_command: Some("npm install -g opencode-ai"),
+        update_command: Some("npm install -g opencode-ai@latest"),
+        minimum_version: None,
         config_dir_env_var: None,
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -204,6 +218,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: None,
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
+        update_command: CURSOR_AGENT_INSTALL_COMMAND,
+        minimum_version: None,
         config_dir_env_var: None,
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -220,6 +236,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Antigravity),
         install_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
+        update_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
+        minimum_version: Some(ANTIGRAVITY_MIN_VERSION),
         config_dir_env_var: None,
         launch_env: ANTIGRAVITY_LAUNCH_ENV,
         usage_probe_on_demand_only: true,
@@ -232,6 +250,8 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         sign_in: None,
         brand: None,
         install_command: None,
+        update_command: None,
+        minimum_version: None,
         config_dir_env_var: None,
         launch_env: &[],
         usage_probe_on_demand_only: false,
@@ -240,6 +260,16 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
 
 pub fn known_harness_spec(id: &str) -> Option<&'static KnownHarnessSpec> {
     KNOWN_HARNESS_SPECS.iter().find(|spec| spec.id == id)
+}
+
+/// Unified minimum-version floor lookup across all curated harnesses (`H3`).
+pub fn minimum_harness_version(id: &str) -> Option<&'static str> {
+    known_harness_spec(id).and_then(|spec| spec.minimum_version)
+}
+
+/// Unified curated update command lookup across all curated harnesses (`H3`).
+pub fn harness_update_command(id: &str) -> Option<&'static str> {
+    known_harness_spec(id).and_then(|spec| spec.update_command)
 }
 
 pub fn known_harness_id_for_binding(binding_id: &str) -> Option<&'static str> {

@@ -1,4 +1,19 @@
-use sage_domain::harness::{HarnessDefinition, HarnessTransport};
+use sage_acp_core::ReleaseVersion;
+use sage_domain::harness::{HarnessDefinition, HarnessTransport, HarnessUnavailableReason};
+
+fn apply_below_floor_notice(definition: &mut HarnessDefinition, reported: &str) {
+    if let Some(minimum) = sage_acp_core::minimum_harness_version(&definition.id)
+        && let (Some(found), Some(floor)) = (
+            ReleaseVersion::parse(reported),
+            ReleaseVersion::parse(minimum),
+        )
+        && found < floor
+    {
+        definition.minimum_version = Some(minimum.to_owned());
+        definition.unavailable_reason = Some(HarnessUnavailableReason::VersionTooOld);
+        definition.description = format!("{} Requires {minimum} or newer.", definition.description);
+    }
+}
 
 pub(crate) fn annotate_binding(
     definition: &mut HarnessDefinition,
@@ -16,12 +31,17 @@ pub(crate) fn annotate_binding(
                 bound.characterisation.runs_tested_features(),
                 bound.start_mode,
             );
+            // H3: surface below-floor builds loudly (e.g. Codex < 0.167.0) instead of silent degrade.
+            apply_below_floor_notice(definition, &bound.reported_version);
         }
         None if definition.install_state != "detecting" => {
             definition.unavailable_reason = record.unavailable_reason();
             if let Some(minimum) = record.refused_below() {
+                definition.minimum_version = Some(minimum.to_owned());
                 definition.description =
                     format!("{} Requires {minimum} or newer.", definition.description);
+            } else if let Some(installed) = definition.version.clone() {
+                apply_below_floor_notice(definition, &installed);
             }
         }
         None => {}
@@ -91,6 +111,8 @@ pub(crate) fn definition(
         resolved_path: None,
         binary_source: None,
         install_command: None,
+        update_command: None,
+        minimum_version: None,
         config_dir_env_var: None,
     };
     definition

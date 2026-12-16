@@ -206,6 +206,8 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
         resolved_path: None,
         binary_source: None,
         install_command: None,
+        update_command: None,
+        minimum_version: None,
         config_dir_env_var: None,
     };
     let harnesses = vec![

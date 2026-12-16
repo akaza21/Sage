@@ -43,6 +43,12 @@ pub struct HarnessDefinition {
     /// Curated one-liner command to install this harness when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_command: Option<String>,
+    /// Curated one-liner command to update this harness when below floor or outdated (`H3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_command: Option<String>,
+    /// Minimum release version Sage requires when the installed build is below floor (`H3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_version: Option<String>,
     /// Environment variable used when overriding this harness's config directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir_env_var: Option<String>,

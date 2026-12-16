@@ -1,0 +1,188 @@
+//! In-composer outdated-harness prompt (`H3`), driven strictly by `HarnessDefinition` metadata
+//! (zero harness-name branching): headline `"<Harness> <installed> is older than Sage needs (<floor>)"`,
+//! exact update command with Copy, `"Re-check"`, and `"Settings"` drawer link.
+
+use gpui::{
+    AnyElement, ClipboardItem, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
+
+use crate::state::{SettingsSection, WorkbenchState};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutdatedHarnessPrompt {
+    pub harness_id: String,
+    pub headline: String,
+    pub update_command: Option<String>,
+}
+
+/// Derives the in-app outdated-harness prompt whenever the selected harness is below its
+/// supported version floor (`VersionTooOld` or populated `minimum_version`).
+pub fn outdated_harness_prompt_for(harness: &HarnessDefinition) -> Option<OutdatedHarnessPrompt> {
+    let is_too_old = harness.unavailable_reason == Some(HarnessUnavailableReason::VersionTooOld)
+        || harness.minimum_version.is_some();
+    if !is_too_old {
+        return None;
+    }
+    let floor = harness
+        .minimum_version
+        .as_deref()
+        .or_else(|| sage_acp_core::minimum_harness_version(&harness.id))?;
+    let installed = harness
+        .version
+        .as_deref()
+        .or(harness.bound_version.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let headline = match installed {
+        Some(ver) => format!("{} {ver} is older than Sage needs ({floor})", harness.name),
+        None => format!("{} is older than Sage needs ({floor})", harness.name),
+    };
+    let update_command = harness
+        .update
+        .as_ref()
+        .map(|u| u.command.clone())
+        .or_else(|| harness.update_command.clone())
+        .or_else(|| sage_acp_core::harness_update_command(&harness.id).map(str::to_owned));
+    Some(OutdatedHarnessPrompt {
+        harness_id: harness.id.clone(),
+        headline,
+        update_command,
+    })
+}
+
+pub(super) fn render_outdated_harness_banner(
+    prompt: &OutdatedHarnessPrompt,
+    slot_tag: &str,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let hid = prompt.harness_id.clone();
+    let dbg_root = format!("outdated-harness-banner-{slot_tag}-{hid}");
+    let recheck_st = state.clone();
+    let settings_st = state.clone();
+    let copy_st = state.clone();
+    let cmd_chip = prompt.update_command.as_ref().map(|cmd| {
+        let cmd_text = cmd.clone();
+        let copy_cmd = cmd.clone();
+        let dbg_copy = format!("outdated-harness-copy-{slot_tag}-{hid}");
+        h_flex()
+            .gap(px(6.0))
+            .items_center()
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(px(6.0))
+            .bg(palette.subcard)
+            .border_1()
+            .border_color(palette.hairline)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(px(11.0))
+                    .text_color(palette.text_primary)
+                    .child(cmd_text),
+            )
+            .child(
+                Button::new(SharedString::from(format!(
+                    "outdated-copy-{slot_tag}-{hid}"
+                )))
+                .debug_selector(move || dbg_copy.clone())
+                .icon(IconName::Copy)
+                .label("Copy")
+                .ghost()
+                .xsmall()
+                .compact()
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
+                    copy_st.update(cx, |s, cx| {
+                        s.push_toast("Copied update command", false);
+                        cx.notify();
+                    });
+                }),
+            )
+    });
+    let dbg_recheck = format!("outdated-harness-recheck-{slot_tag}-{hid}");
+    let dbg_settings = format!("outdated-harness-settings-{slot_tag}-{hid}");
+    v_flex()
+        .id(SharedString::from(format!(
+            "outdated-banner-{slot_tag}-{hid}"
+        )))
+        .debug_selector(move || dbg_root.clone())
+        .mb(px(6.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .gap(px(6.0))
+        .rounded(px(8.0))
+        .bg(palette.surface_elevated)
+        .border_1()
+        .border_color(palette.warning.opacity(0.35))
+        .child(
+            h_flex()
+                .gap(px(7.0))
+                .items_center()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(13.0))
+                        .flex_shrink_0()
+                        .text_color(palette.warning),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text_primary)
+                        .child(prompt.headline.clone()),
+                ),
+        )
+        .when_some(cmd_chip, |col, chip| col.child(chip))
+        .child(
+            h_flex()
+                .gap(px(6.0))
+                .items_center()
+                .child(
+                    Button::new(SharedString::from(format!(
+                        "outdated-recheck-{slot_tag}-{hid}"
+                    )))
+                    .debug_selector(move || dbg_recheck.clone())
+                    .icon(IconName::RefreshCw)
+                    .label("Re-check")
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .on_click(move |_, _, cx| {
+                        recheck_st.update(cx, |s, cx| {
+                            s.runtime.spawn_refresh_harnesses_and_caches();
+                            s.push_toast("Re-checking installed harnesses…", false);
+                            cx.notify();
+                        });
+                    }),
+                )
+                .child(
+                    Button::new(SharedString::from(format!(
+                        "outdated-settings-{slot_tag}-{hid}"
+                    )))
+                    .debug_selector(move || dbg_settings.clone())
+                    .icon(IconName::Settings)
+                    .label("Settings")
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .on_click(move |_, _, cx| {
+                        settings_st.update(cx, |s, cx| {
+                            s.open_settings_section(SettingsSection::Harnesses, cx);
+                        });
+                    }),
+                ),
+        )
+        .into_any_element()
+}

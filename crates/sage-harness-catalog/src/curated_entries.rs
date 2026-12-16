@@ -160,6 +160,11 @@ impl HarnessCatalog {
                 definition.version = discovered.version.as_deref().and_then(safe_display_version);
             }
             version_details::annotate(definition, spec, &self.published);
+            definition.update_command = definition
+                .update
+                .as_ref()
+                .map(|u| u.command.clone())
+                .or_else(|| spec.and_then(|s| s.update_command.map(str::to_owned)));
             definition.version_checking = self.discovered.is_version_checking(&definition.id);
             let Some(record) = self.registry.for_harness(&definition.id) else {
                 continue;
