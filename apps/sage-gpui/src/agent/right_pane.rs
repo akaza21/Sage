@@ -88,7 +88,7 @@ pub(super) struct AgentRightPane {
     pub(super) comment_input: Entity<InputState>,
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
-    pub(super) new_tab_search_idx: usize,
+    new_tab_search: new_tab_lists::NewTabSearchState,
     pub(super) selected_artifact_id: Option<String>,
     focus_tracker: header_model::RightPaneFocusTracker,
     db_artifacts: artifact_store::DbArtifactsCache,
@@ -106,7 +106,7 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let comment_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment for the agent..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment for the agent…"));
         let ask_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
         let new_tab_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search files or enter a URL"));
@@ -141,10 +141,8 @@ impl AgentRightPane {
             cx.subscribe_in(
                 &new_tab_url_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => this.on_new_tab_query_changed(cx),
-                    InputEvent::PressEnter { .. } => this.submit_new_tab_url(window, cx),
-                    _ => {}
+                |this, _, event: &InputEvent, window, cx| {
+                    this.on_new_tab_input_event(event, window, cx);
                 },
             ),
             file_tree::RightPaneFileTree::subscribe_filter(&file_tree.filter_input, window, cx),
@@ -245,7 +243,7 @@ impl AgentRightPane {
             comment_input,
             ask_input,
             new_tab_url_input,
-            new_tab_search_idx: 0,
+            new_tab_search: new_tab_lists::NewTabSearchState::default(),
             selected_artifact_id: None,
             focus_tracker,
             db_artifacts: artifact_store::DbArtifactsCache::default(),

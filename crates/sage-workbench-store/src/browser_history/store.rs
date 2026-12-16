@@ -281,10 +281,14 @@ pub(crate) fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<u
         return Ok(0);
     }
     let placeholders = vec!["?"; ids.len()].join(",");
-    connection.execute(
+    let removed = connection.execute(
         &format!("DELETE FROM browser_visits WHERE id IN ({placeholders})"),
         params_from_iter(ids),
-    )
+    )?;
+    if removed > 0 {
+        let _ = prune_orphaned_favicons(connection);
+    }
+    Ok(removed)
 }
 
 pub(crate) fn upsert_favicon(
@@ -343,14 +347,41 @@ pub(crate) fn list_favicons(connection: &Connection) -> rusqlite::Result<Vec<(St
     Ok(rows)
 }
 
+pub(crate) fn remove_favicon(connection: &Connection, origin: &str) -> rusqlite::Result<usize> {
+    connection.execute(
+        "DELETE FROM origin_favicons WHERE origin = ?1",
+        params![origin],
+    )
+}
+
+fn prune_orphaned_favicons(connection: &Connection) -> rusqlite::Result<usize> {
+    connection.execute(
+        "DELETE FROM origin_favicons
+         WHERE NOT EXISTS (
+           SELECT 1 FROM browser_visits v
+           WHERE substr(v.url, 1, length(origin_favicons.origin)) = origin_favicons.origin
+             AND (
+               length(v.url) = length(origin_favicons.origin)
+               OR substr(v.url, length(origin_favicons.origin) + 1, 1) IN ('/', '?', '#')
+             )
+         )",
+        [],
+    )
+}
+
 pub(crate) fn remove_range(connection: &Connection, from: i64, to: i64) -> rusqlite::Result<usize> {
-    if from == i64::MIN && to == i64::MAX {
+    let all = from == i64::MIN && to == i64::MAX;
+    if all {
         let _ = connection.execute("DELETE FROM origin_favicons", []);
     }
-    connection.execute(
+    let removed = connection.execute(
         "DELETE FROM browser_visits WHERE visited_at >= ?1 AND visited_at < ?2",
         params![from, to],
-    )
+    )?;
+    if !all && removed > 0 {
+        let _ = prune_orphaned_favicons(connection);
+    }
+    Ok(removed)
 }
 
 fn escape_like(text: &str) -> String {

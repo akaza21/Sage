@@ -1,8 +1,9 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 pub const MAX_FAVICON_BYTES: usize = 32 * 1024;
+const MAX_FAVICON_DIM_PX: u32 = 64;
 
-/// Validates a bounded PNG favicon (45..=32 KiB, valid IHDR/IEND, dimensions 1..=1024 px).
+/// Validates a bounded PNG favicon (45..=32 KiB, valid IHDR/IEND, dimensions 1..=64 px).
 pub fn admit_favicon_png(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() < 45 || bytes.len() > MAX_FAVICON_BYTES {
         return None;
@@ -15,7 +16,7 @@ pub fn admit_favicon_png(bytes: &[u8]) -> Option<&[u8]> {
     }
     let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
     let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    if width == 0 || height == 0 || width > 1024 || height > 1024 {
+    if width == 0 || height == 0 || width > MAX_FAVICON_DIM_PX || height > MAX_FAVICON_DIM_PX {
         return None;
     }
     Some(bytes)

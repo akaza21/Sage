@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use crate::popover::{popover_menu_row, popover_surface, render_anchored_popover};
+use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -97,14 +98,13 @@ pub(super) fn render_browser_menu(
                 pane.find_open,
                 &p,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.find_open = !this.find_open;
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.menu_open = false;
-                if !this.find_open {
-                    this.find_matches = None;
-                    this.find_task = None;
+                if this.find_open {
+                    this.close_find_bar(cx);
+                } else {
+                    this.open_find_bar(window, cx);
                 }
-                cx.notify();
             })),
         )
         .child(
@@ -130,6 +130,55 @@ pub(super) fn render_browser_menu(
                 &p,
             )
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pin_form(window, cx))),
+        )
+        .child(separator(p))
+        .child(
+            popover_menu_row(
+                "browser-menu-history",
+                Some(IconName::BookOpen),
+                "History",
+                false,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = false;
+                this.state.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Browser, cx)
+                });
+                cx.notify();
+            })),
+        )
+        .child(
+            popover_menu_row(
+                "browser-menu-clear-data",
+                Some(IconName::Delete),
+                "Clear browsing data…",
+                false,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = false;
+                this.state.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Browser, cx)
+                });
+                cx.notify();
+            })),
+        )
+        .child(
+            popover_menu_row(
+                "browser-menu-settings",
+                Some(IconName::Settings2),
+                "Browser settings",
+                false,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = false;
+                this.state.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Browser, cx)
+                });
+                cx.notify();
+            })),
         )
         .child(separator(p))
         .child(

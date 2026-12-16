@@ -1,5 +1,5 @@
 //! Lightweight audio detection & persistent CDP-held mute guard (`W4`/`W5`/`P2-3`/`P2-4`) plus
-//! per-session CDP event handling (`Page.windowOpen`, `Page.frameNavigated`, OOPIF iframes).
+//! per-session CDP event handling (`Page.frameNavigated`, `Page.navigatedWithinDocument`, OOPIF iframes).
 //!
 //! - Unmuted tabs keep page prototypes untouched and never call `Runtime.enable` or
 //!   `Runtime.queryObjects` (`P2-4`).
@@ -14,7 +14,6 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::viewport_hygiene::classify_window_open_event;
 
 const MAX_CHILD_IFRAME_SESSIONS: usize = 32;
 
@@ -52,9 +51,10 @@ fn build_webaudio_probe_script(probe_event: &str) -> String {
 }
 
 /// Closure-private mute lock template with ZERO properties/symbols on `window`.
-/// Listens on a per-session unguessable 128-bit UUID `CustomEvent` channel with an ack flag
-/// (`P2-1`) so re-muting on a document that loaded muted toggles the original closure without
-/// re-evaluating over `configurable: false` descriptors.
+/// Listens on a per-session main-world `CustomEvent` channel with an ack flag (`P2-1`) so
+/// re-muting on a document that loaded muted toggles the original closure without re-evaluating
+/// over `configurable: false` descriptors. Note: main-world DOM/AudioContext patching means a
+/// hostile script hooking `EventTarget.prototype.addEventListener` can observe the event name.
 fn build_mute_lock_script(event_name: &str) -> String {
     let mut s = String::with_capacity(MUTE_LOCK_SCRIPT_BODY.len() + 200);
     s.push_str(MUTE_LOCK_SCRIPT_BODY);
@@ -134,8 +134,8 @@ pub(super) struct AudioGuard {
     audio_probe_event: String,
     probe_installed: HashMap<String, String>,
     child_sessions: Vec<String>,
-    pending_new_tab_urls: Vec<String>,
     muted: bool,
+    pub(super) navigated_url: Option<String>,
 }
 
 impl AudioGuard {
@@ -147,9 +147,13 @@ impl AudioGuard {
             audio_probe_event: format!("sage-a-{}", uuid::Uuid::new_v4().simple()),
             probe_installed: HashMap::new(),
             child_sessions: Vec::new(),
-            pending_new_tab_urls: Vec::new(),
             muted: false,
+            navigated_url: None,
         }
+    }
+
+    pub(super) fn install_initial_probe(&mut self, bus: &CdpPipeBus, sid: &str) {
+        self.ensure_webaudio_probe(bus, sid);
     }
 
     pub(super) fn cleanup(&mut self, bus: &CdpPipeBus) {
@@ -284,13 +288,6 @@ impl AudioGuard {
         }
         let sid = msg["sessionId"].as_str().unwrap_or("");
         match msg["method"].as_str().unwrap_or("") {
-            "Page.windowOpen" => {
-                if self.pending_new_tab_urls.len() < 4
-                    && let Some(url) = classify_window_open_event(msg)
-                {
-                    self.pending_new_tab_urls.push(url);
-                }
-            }
             "Page.frameNavigated" => {
                 let is_top = msg
                     .pointer("/params/frame/parentId")
@@ -298,6 +295,22 @@ impl AudioGuard {
                     .is_none();
                 if is_top && !sid.is_empty() {
                     self.remote_controls.remove(sid);
+                    if let Some(url) = msg
+                        .pointer("/params/frame/url")
+                        .and_then(Value::as_str)
+                        .filter(|u| !u.is_empty() && *u != "about:blank")
+                    {
+                        self.navigated_url = Some(url.to_owned());
+                    }
+                }
+            }
+            "Page.navigatedWithinDocument" => {
+                if let Some(url) = msg
+                    .pointer("/params/url")
+                    .and_then(Value::as_str)
+                    .filter(|u| !u.is_empty())
+                {
+                    self.navigated_url = Some(url.to_owned());
                 }
             }
             "Target.attachedToTarget" => {
@@ -356,8 +369,8 @@ impl AudioGuard {
         }
     }
 
-    pub(super) fn drain_new_tab_urls(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pending_new_tab_urls)
+    pub(super) fn take_navigated_url(&mut self) -> Option<String> {
+        self.navigated_url.take()
     }
 
     pub(super) fn set_muted(

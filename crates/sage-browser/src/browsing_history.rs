@@ -50,6 +50,10 @@ enum Read {
     Favicons {
         reply: Reply<Vec<(String, Vec<u8>)>>,
     },
+    RemoveFavicon {
+        origin: String,
+        reply: Reply<usize>,
+    },
 }
 
 struct Shared {
@@ -115,6 +119,11 @@ impl BrowsingHistory {
 
     pub fn load_favicons(&self) -> Result<Vec<(String, Vec<u8>)>, BrowsingHistoryError> {
         self.ask(|reply| Read::Favicons { reply })
+    }
+
+    pub fn remove_favicon(&self, origin: &str) -> Result<usize, BrowsingHistoryError> {
+        let origin = origin.to_owned();
+        self.ask(|reply| Read::RemoveFavicon { origin, reply })
     }
 
     fn write(&self, write: Write) -> bool {
@@ -330,6 +339,11 @@ fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read
         Read::Favicons { reply } => {
             let _ = reply
                 .send(opened.and_then(|connection| connection.list_favicons().map_err(failed)));
+        }
+        Read::RemoveFavicon { origin, reply } => {
+            let _ = reply.send(
+                opened.and_then(|connection| connection.remove_favicon(&origin).map_err(failed)),
+            );
         }
     }
 }

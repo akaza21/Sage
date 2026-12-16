@@ -92,23 +92,6 @@ pub(super) fn parse_autofill_outcome(val: &Value) -> AutofillOutcome {
     }
 }
 
-pub(super) fn build_find_script(query: &str) -> Result<Option<String>, String> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let encoded = serde_json::to_string(trimmed)
-        .map_err(|e| format!("Failed to encode search query: {e}"))?;
-    Ok(Some(format!(
-        "(() => {{ const q = ({encoded}).toLowerCase(); \
-         const t = (document.body ? (document.body.innerText || '') : '')\
-           .slice(0, 500000).toLowerCase(); \
-         let c = 0, p = 0; \
-         while ((p = t.indexOf(q, p)) !== -1) {{ c++; p += q.length; if (c >= 9999) break; }} \
-         return c; }})()"
-    )))
-}
-
 pub(super) fn build_inspect_script(x: f64, y: f64) -> Result<String, String> {
     if !x.is_finite() || !y.is_finite() {
         return Err("Invalid inspect coordinates".to_owned());

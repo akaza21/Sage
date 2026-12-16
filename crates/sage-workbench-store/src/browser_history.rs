@@ -61,4 +61,9 @@ impl HistoryDb {
     pub fn list_favicons(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
         store::list_favicons(&self.0).map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
+
+    pub fn remove_favicon(&self, origin: &str) -> Result<usize, AppError> {
+        store::remove_favicon(&self.0, origin)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
 }

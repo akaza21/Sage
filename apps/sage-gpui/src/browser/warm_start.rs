@@ -59,7 +59,11 @@ pub(super) enum WorkerCommand {
     OpenLinkAt(f64, f64),
     Key(KeyInputSpec),
     InsertText(String),
-    Find(String),
+    Find {
+        query: String,
+        step: i32,
+    },
+    ClearFind,
     Inspect {
         x: f64,
         y: f64,
@@ -126,7 +130,7 @@ impl DeviceViewport {
 pub(super) struct WorkerBatch {
     pub frame: Option<(u64, super::LiveFrame)>,
     pub nav_error: Option<(u64, BrowserNavError)>,
-    pub find: Option<(u64, usize)>,
+    pub find: Option<(u64, super::find_in_page::FindResult)>,
     pub inspect: Option<(
         u64,
         String,
@@ -137,6 +141,7 @@ pub(super) struct WorkerBatch {
     pub audible: Option<bool>,
     pub ephemeral_profile_warning: bool,
     pub error: Option<(u64, String, bool, bool)>,
+    pub page_closed_tab: bool,
     pub warm_ready: bool,
     pub closed: bool,
     dirty: bool,

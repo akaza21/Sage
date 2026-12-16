@@ -13,7 +13,7 @@ use sage_gpui::agent::artifact_surface::{
     build_right_pane_tabs, resolve_artifact_update_focus, right_pane_toolbar_tooltips,
 };
 use sage_gpui::browser::{
-    compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
+    compute_physical_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
     prefers_color_scheme_value, sanitize_url_for_prompt,
 };
 use sage_gpui::mermaid::{compute_diagram_display_layout, diagram_theme_hex, render_mermaid};
@@ -27,14 +27,23 @@ use sage_terminal::TerminalError;
 #[test]
 fn browser_viewport_theme_sync_and_prompt_url_hygiene_contracts() {
     // Dynamic desktop viewport follows rendered right-pane bounds instead of letterboxing at 1024x720.
-    let (w, h, scale) = compute_browser_viewport(true, (1024, 720), Some((540.0, 860.0)), 100);
-    assert_eq!((w, h, scale), (540, 860, 1.0));
+    let vp = compute_physical_browser_viewport(true, (1024, 720), Some((540.0, 860.0)), 100, 1.0);
+    assert_eq!(
+        (vp.css_width, vp.css_height, vp.device_scale),
+        (540, 860, 1.0)
+    );
     assert!(!desktop_viewport_needs_sync(Some((540, 860)), (542, 861)));
     assert!(desktop_viewport_needs_sync(Some((540, 860)), (620, 860)));
 
+    // P3-9: 50% zoom on a wide pane keeps physical width == pane * display_scale (never narrower).
+    let wide_50 =
+        compute_physical_browser_viewport(true, (1024, 720), Some((1600.0, 900.0)), 50, 1.5);
+    assert_eq!((wide_50.css_width, wide_50.physical_width), (3200, 2400));
+
     // Emulated mobile/tablet presets ignore desktop container bounds.
-    let (mw, mh, _) = compute_browser_viewport(false, (390, 844), Some((900.0, 900.0)), 100);
-    assert_eq!((mw, mh), (390, 844));
+    let mobile =
+        compute_physical_browser_viewport(false, (390, 844), Some((900.0, 900.0)), 100, 1.0);
+    assert_eq!((mobile.css_width, mobile.css_height), (390, 844));
 
     // CDP Emulation.setEmulatedMedia payload matches Light/Dark theme.
     assert_eq!(prefers_color_scheme_value(false), "light");

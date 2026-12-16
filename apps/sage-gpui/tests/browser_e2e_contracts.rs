@@ -11,16 +11,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, KeyDownEvent, Keystroke, Modifiers, VisualTestContext};
 use sage_gpui::browser::{
-    ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserPane,
-    BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
-    MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, PopupTargetAction, UrlSecurityKind,
-    build_chromium_launch_args_for_mode, cache_favicon_png, cached_local_dev_servers,
-    classify_popup_target, classify_window_open_event, compute_physical_browser_viewport,
-    decode_admitted_favicon_data_url, format_display_url, has_cached_favicon,
-    is_sandbox_request_allowed, load_recent_origins, looks_like_url, prepare_browser_profile,
-    query_history_suggestions, reserved_browser_chord, resolve_omnibox_input,
-    sandbox_fetch_command, sanitize_url_for_persistence, search_url, shared_host_is_alive,
-    shared_host_memory_bytes, url_security_kind,
+    ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserNavError,
+    BrowserPane, BrowserTabLifecycle, BrowserTabState, FindResult, LifecycleAction,
+    MAX_NTP_RECENT_ORIGINS, MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision,
+    PopupTargetAction, UrlSecurityKind, build_chromium_launch_args_for_mode, cache_favicon_png,
+    cached_local_dev_servers, classify_popup_target, compute_physical_browser_viewport,
+    decode_admitted_favicon_data_url, format_display_url, is_sandbox_request_allowed,
+    load_recent_origins, looks_like_url, prepare_browser_profile, query_history_suggestions,
+    reserved_browser_chord, resolve_omnibox_input, sandbox_fetch_command,
+    sanitize_url_for_persistence, search_url, shared_host_is_alive, shared_host_memory_bytes,
+    url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -172,22 +172,7 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     );
     assert!(cleaned.contains("tab=1"));
 
-    // 4. Popup gesture gate + orphan target cleanup + artifact sandbox off-origin denial.
-    assert_eq!(
-        classify_window_open_event(&json!({
-            "method": "Page.windowOpen",
-            "params": { "url": "https://ok.example/a", "userGesture": false }
-        })),
-        None
-    );
-    assert_eq!(
-        classify_window_open_event(&json!({
-            "method": "Page.windowOpen",
-            "params": { "url": "https://ok.example/a", "userGesture": true }
-        }))
-        .as_deref(),
-        Some("https://ok.example/a")
-    );
+    // 4. Single popup adoption path (`P2-1`) + orphan target cleanup + artifact sandbox off-origin denial.
     let known_targets: std::collections::HashSet<String> =
         ["MAIN".to_owned()].into_iter().collect();
     assert_eq!(
@@ -330,18 +315,57 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
             "{bad:?}"
         );
     }
+    // GG4: unfocused address bar shows host only (plus non-default port); Show Full URL keeps full URL.
     assert_eq!(
         format_display_url("https://example.com/docs?q=1", false),
-        "example.com/docs?q=1"
+        "example.com"
+    );
+    assert_eq!(
+        format_display_url("http://localhost:3000/app", false),
+        "localhost:3000"
     );
     assert_eq!(
         format_display_url("https://example.com/", false),
         "example.com"
     );
     assert_eq!(
-        format_display_url("https://example.com/", true),
-        "https://example.com/"
+        format_display_url("https://example.com/docs?q=1", true),
+        "https://example.com/docs?q=1"
     );
+    // GG2: FindResult badge formatting contract.
+    assert_eq!(
+        FindResult {
+            active: 0,
+            total: 0,
+            capped: false
+        }
+        .badge_text(),
+        "No results"
+    );
+    assert_eq!(
+        FindResult {
+            active: 3,
+            total: 17,
+            capped: false
+        }
+        .badge_text(),
+        "3 of 17"
+    );
+    assert_eq!(
+        FindResult {
+            active: 1,
+            total: 1000,
+            capped: true
+        }
+        .badge_text(),
+        "1 of 1000+"
+    );
+    // P3-10: missing browser binary never displays a network-error page.
+    let no_engine = BrowserNavError::classify(
+        "https://example.com",
+        "No Chromium, Chrome, or Edge binary found on this machine.",
+    );
+    assert_eq!(no_engine.heading, "Browser engine not found");
     assert_eq!(
         url_security_kind(Some("https://a.example/")),
         UrlSecurityKind::SecureHttps
@@ -765,7 +789,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     while Instant::now() < deadline {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title() == Some("PipePage")) {
+        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title().as_deref() == Some("PipePage")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -780,7 +804,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
             .map(|t| t.message.clone())
             .collect::<Vec<_>>()),
     );
-    let loaded_title = pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned));
+    let loaded_title = pane_ent.read_with(&vcx, |bp, _| bp.tab_title());
     assert_ne!(
         loaded_title.as_deref(),
         Some("SYM_LEAK"),
@@ -812,7 +836,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     while Instant::now() < type_deadline {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title() == Some("pg:hi[]")) {
+        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title().as_deref() == Some("pg:hi[]")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -823,7 +847,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         "BB25/R4: typing `[` / `]` via real keybindings on focused BrowserPage must not toggle sidebar"
     );
     assert_eq!(
-        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
         Some("pg:hi[]".to_owned()),
         "Z1/R4: keystrokes (incl. []) must reach the page input through real keybindings"
     );
@@ -835,7 +859,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         while Instant::now() < dl {
             vcx.run_until_parked();
             vcx.update(|w, cx| w.draw(cx).clear(cx));
-            if pane_ent.read_with(vcx, |bp, _| bp.tab_title() == Some(want)) {
+            if pane_ent.read_with(vcx, |bp, _| bp.tab_title().as_deref() == Some(want)) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -851,7 +875,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     });
     wait_title(&mut vcx, "signed-in");
     assert_eq!(
-        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
         Some("signed-in".to_owned())
     );
     assert_eq!(
@@ -863,7 +887,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     });
     wait_title(&mut vcx, "signed-out");
     assert_eq!(
-        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
         Some("signed-out".to_owned()),
         "BP-7: clear_site_data_for_origin must clear HttpOnly cookies in real Chromium"
     );
@@ -921,13 +945,13 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     while Instant::now() < sb_type_deadline {
         sb_vcx.run_until_parked();
         sb_vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if sb_ent.read_with(&sb_vcx, |bp, _| bp.tab_title() == Some("sb:ok")) {
+        if sb_ent.read_with(&sb_vcx, |bp, _| bp.tab_title().as_deref() == Some("sb:ok")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(
-        sb_ent.read_with(&sb_vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        sb_ent.read_with(&sb_vcx, |bp, _| bp.tab_title()),
         Some("sb:ok".to_owned()),
         "X1: keystrokes on focused sandbox browser-live-frame must reach artifact input"
     );
@@ -1374,6 +1398,7 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
         None
     );
     let hist = rt.browsing_history();
+    assert!(hist.record_visit("tab-1", "https://wiki.example/page", Some("Wiki Page"),));
     assert!(hist.record_favicon("https://wiki.example", &tiny_png));
     let persisted = hist.load_favicons().expect("load persisted favicons");
     assert!(
@@ -1399,7 +1424,33 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
         &tiny_png,
         &svg
     ));
-    assert!(has_cached_favicon("https://wiki.example/other"));
+    // P2-3: re-caching identical bytes for the same origin succeeds without re-decoding.
+    assert!(cache_favicon_png(
+        "https://wiki.example/other",
+        &tiny_png,
+        &svg
+    ));
+    // GG1: empty query returns recent history suggestions for focused search boxes.
+    assert!(
+        !query_history_suggestions(&hist, "").is_empty(),
+        "GG1: empty query must return recent history suggestions"
+    );
+    // P3-8: deleting a visit removes its orphaned favicon; oversized (>64px) PNGs are rejected.
+    let mut big_png = tiny_png.clone();
+    big_png[16..20].copy_from_slice(&128u32.to_be_bytes());
+    big_png[20..24].copy_from_slice(&128u32.to_be_bytes());
+    assert!(
+        !cache_favicon_png("https://big.example/", &big_png, &svg),
+        "P3-8: favicons > 64px must be rejected"
+    );
+    let _ = hist.remove_favicon("https://wiki.example");
+    assert!(
+        hist.load_favicons()
+            .expect("favicons")
+            .iter()
+            .all(|(o, _)| o != "https://wiki.example"),
+        "P3-8: remove_favicon must delete origin row"
+    );
 
     // EE8: window resize updates measured desktop viewport via prepaint without any state change.
     let wh = vcx.update(|w, _| w.window_handle());
@@ -1426,6 +1477,11 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
         vcx.debug_bounds("browser-error-page").is_some()
             && vcx.debug_bounds("browser-blank-loading").is_none(),
         "EE7a/FF5: error surface must render distinct error page, never loading state"
+    );
+    assert_eq!(
+        bp_ent.read_with(&vcx, |bp, _| bp.tab_title()).as_deref(),
+        Some("This site can't be reached"),
+        "GG5: error page tab title must match heading"
     );
 
     let _ = std::fs::remove_dir_all(&base);

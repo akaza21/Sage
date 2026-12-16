@@ -270,14 +270,20 @@ impl BrowserPane {
             if self.nav_seq == seq {
                 self.apply_live_frame(frame, cx);
             } else if seq == 0 && matches!(self.surface, EngineSurface::Live(_)) {
-                self.replace_surface(EngineSurface::Live(frame), cx);
+                let meta_changed = frame.favicon_png.is_some()
+                    || self.current_url.as_deref() != Some(frame.url.as_str());
+                if meta_changed {
+                    self.apply_live_frame(frame, cx);
+                } else {
+                    self.replace_surface(EngineSurface::Live(frame), cx);
+                }
             }
         }
-        if let Some((seq, count)) = batch.find
+        if let Some((seq, res)) = batch.find
             && self.find_seq == seq
             && self.find_open
         {
-            self.find_matches = Some(count);
+            self.find_matches = Some(res);
         }
         if let Some((seq, chat_key, outcome)) = batch.inspect
             && self.nav_seq == seq
@@ -287,8 +293,7 @@ impl BrowserPane {
                 Err(err) => self.toast(err, true, cx),
             }
         }
-        let adopted_any = !batch.adopted_popups.is_empty();
-        if adopted_any || !batch.new_tab_urls.is_empty() {
+        if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
             let opener_tab_id = self.browser_tab_id;
             let opener_pid = opener_tab_id.and_then(|tid| {
                 self.state
@@ -301,13 +306,20 @@ impl BrowserPane {
                     s.open_popup_browser_tab_after(opener_tab_id, opener_pid.clone(), handle, cx)
                 });
             }
-            if !adopted_any {
-                for url in batch.new_tab_urls {
-                    self.state.update(cx, |s, cx| {
-                        s.open_browser_tab_after(opener_tab_id, opener_pid.clone(), Some(url), cx)
-                    });
-                }
+            for url in batch.new_tab_urls {
+                self.state.update(cx, |s, cx| {
+                    s.open_browser_tab_after(opener_tab_id, opener_pid.clone(), Some(url), cx)
+                });
             }
+        }
+        if batch.page_closed_tab
+            && let Some(tab_id) = self.browser_tab_id
+        {
+            self.teardown_session(cx);
+            self.state.update(cx, |s, cx| {
+                s.close_right_pane_tab(crate::state::RightPaneLens::Browser(tab_id), cx);
+            });
+            return;
         }
         if batch.closed {
             self.handle_worker_closed(worker_id, cx);

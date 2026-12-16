@@ -23,7 +23,9 @@ pub(super) fn render_toolbar(
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
     let annotate = pane.annotate_active;
-    let security = if matches!(pane.surface, super::EngineSurface::Error(_)) {
+    let security = if matches!(pane.surface, super::EngineSurface::Error(_))
+        || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
+    {
         UrlSecurityKind::Failed
     } else {
         url_security_kind(pane.current_url.as_deref())
@@ -225,63 +227,6 @@ pub(super) fn render_toolbar(
     bar.into_any_element()
 }
 
-pub(super) fn render_find_bar(
-    pane: &BrowserPane,
-    p: SagePalette,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    let badge = match pane.find_matches {
-        Some(1) => "1 match".to_owned(),
-        Some(n) => format!("{n} matches"),
-        None => String::new(),
-    };
-    h_flex()
-        .h(px(34.0))
-        .px(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .bg(p.subcard)
-        .debug_selector(|| "browser-find-bar".into())
-        .border_b_1()
-        .border_color(p.hairline)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(13.0))
-                .text_color(p.text_muted),
-        )
-        .child(
-            div().flex_1().min_w_0().child(
-                Input::new(&pane.find_input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false),
-            ),
-        )
-        .when(!badge.is_empty(), |el| {
-            el.child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(5.0))
-                    .bg(p.row_selected)
-                    .text_size(px(11.0))
-                    .text_color(p.text_secondary)
-                    .child(badge),
-            )
-        })
-        .child(
-            nav_icon_btn("browser-find-close", IconName::Close, true, p).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.find_open = false;
-                    this.find_matches = None;
-                    this.find_task = None;
-                    cx.notify();
-                },
-            )),
-        )
-        .into_any_element()
-}
-
 pub(super) fn render_device_bar(
     pane: &BrowserPane,
     p: SagePalette,
@@ -370,7 +315,12 @@ pub(super) fn render_device_bar(
         .into_any_element()
 }
 
-fn nav_icon_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> Stateful<Div> {
+pub(super) fn nav_icon_btn(
+    id: &'static str,
+    icon: IconName,
+    enabled: bool,
+    p: SagePalette,
+) -> Stateful<Div> {
     let fg: Hsla = if enabled {
         p.text_secondary
     } else {

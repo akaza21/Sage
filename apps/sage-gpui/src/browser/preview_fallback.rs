@@ -86,6 +86,17 @@ impl BrowserNavError {
                 ],
                 code,
             },
+            "ERR_NO_BROWSER_ENGINE" => Self {
+                url: url.to_owned(),
+                host,
+                heading: "Browser engine not found".to_owned(),
+                detail: "Sage couldn't find Chromium, Chrome, or Edge on this machine.".to_owned(),
+                suggestions: vec![
+                    "Install Microsoft Edge, Google Chrome, or Chromium",
+                    "Use Open externally to view this page in your default browser",
+                ],
+                code,
+            },
             "ERR_INVALID_URL" => Self {
                 url: url.to_owned(),
                 host,
@@ -120,7 +131,9 @@ fn extract_net_error_code(raw: &str) -> String {
         }
     }
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("timeout") || lower.contains("timed out") {
+    if lower.contains("no chromium") || lower.contains("chrome, or edge binary found") {
+        "ERR_NO_BROWSER_ENGINE".to_owned()
+    } else if lower.contains("timeout") || lower.contains("timed out") {
         "ERR_TIMED_OUT".to_owned()
     } else if lower.contains("refused") {
         "ERR_CONNECTION_REFUSED".to_owned()

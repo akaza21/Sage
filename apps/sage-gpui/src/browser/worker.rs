@@ -10,12 +10,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::cdp_input::ScrollPending;
+use super::cdp_pipe::CdpPipeBus;
 use super::chromium::ChromiumSession;
 use super::preview_fallback::BrowserNavError;
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
 use super::worker_dispatch::WorkerCtx;
+
+type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
 const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 33;
@@ -31,6 +34,7 @@ struct Slot {
 pub(super) struct SessionWorker {
     id: u64,
     shared: Arc<(Mutex<Slot>, Condvar)>,
+    bus_slot: LiveBusSlot,
 }
 
 impl Drop for SessionWorker {
@@ -42,8 +46,10 @@ impl Drop for SessionWorker {
 impl SessionWorker {
     pub(super) fn spawn(launch: WorkerLaunch) -> Result<(Self, WorkerOutbox), String> {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
+        let bus_slot: LiveBusSlot = Arc::new(Mutex::new(None));
         let out = WorkerOutbox::new();
         let ts = shared.clone();
+        let bs = bus_slot.clone();
         let id = launch.id;
         let ctx = WorkerCtx {
             svg: launch.svg.clone(),
@@ -52,13 +58,29 @@ impl SessionWorker {
         };
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
-            .spawn(move || run_worker(launch, ts, ctx))
+            .spawn(move || run_worker(launch, ts, bs, ctx))
             .map_err(|e| format!("Failed to spawn browser worker thread: {e}"))?;
-        Ok((Self { id, shared }, out))
+        Ok((
+            Self {
+                id,
+                shared,
+                bus_slot,
+            },
+            out,
+        ))
     }
 
     pub(super) const fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Sends `Page.stopLoading` directly over the live CDP pipe without waiting behind an
+    /// in-flight 30 s `Page.navigate` RPC on the worker thread (`P3-10`).
+    pub(super) fn stop_loading_immediately(&self) {
+        let active = lock(&self.bus_slot).clone();
+        if let Some((bus, sid)) = active {
+            let _ = bus.send_command_async(Some(&sid), "Page.stopLoading", serde_json::json!({}));
+        }
     }
 
     pub(super) fn submit_command(&self, seq: u64, cmd: WorkerCommand) {
@@ -82,7 +104,8 @@ impl SessionWorker {
             &cmd,
             C::SetViewport(_)
                 | C::SetColorScheme(_)
-                | C::Find(_)
+                | C::Find { step: 0, .. }
+                | C::ClearFind
                 | C::SetScreencast(_)
                 | C::SetFrozen(_)
                 | C::SetMuted(_)
@@ -136,11 +159,12 @@ impl SessionWorker {
     }
 }
 
-struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, WorkerOutbox);
+struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, LiveBusSlot, WorkerOutbox);
 
 impl Drop for DoneGuard {
     fn drop(&mut self) {
-        self.1.mark_closed();
+        *lock(&self.1) = None;
+        self.2.mark_closed();
         lock(&self.0.0).finished = true;
         self.0.1.notify_all();
     }
@@ -177,8 +201,13 @@ fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>,
     }
 }
 
-fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: WorkerCtx) {
-    let _guard = DoneGuard(shared.clone(), ctx.out.clone());
+fn run_worker(
+    launch: WorkerLaunch,
+    shared: Arc<(Mutex<Slot>, Condvar)>,
+    bus_slot: LiveBusSlot,
+    ctx: WorkerCtx,
+) {
+    let _guard = DoneGuard(shared.clone(), bus_slot.clone(), ctx.out.clone());
     let (mut screencast_enabled, mut frozen, is_sandbox) =
         (launch.visible, false, launch.sandbox.is_some());
     let (mode, session_res) = match launch.mode {
@@ -207,6 +236,7 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
             return;
         }
     };
+    *lock(&bus_slot) = Some((Arc::clone(&session.bus), session.session_id.clone()));
     if session.ephemeral_profile_fallback {
         ctx.out.push(|b| b.ephemeral_profile_warning = true);
     }
@@ -277,6 +307,10 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
         } else {
             true
         };
+        if session.target_closed_by_page() {
+            ctx.out.push(|b| b.page_closed_tab = true);
+            break;
+        }
         let adopted = session.drain_adopted_popups();
         if !adopted.is_empty() {
             ctx.out.push(|b| {
@@ -287,15 +321,8 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
                 }
             });
         }
-        let opened = session.drain_new_tab_urls();
-        if !opened.is_empty() {
-            ctx.out.push(|b| {
-                for url in opened {
-                    if b.new_tab_urls.len() < 4 {
-                        b.new_tab_urls.push(url);
-                    }
-                }
-            });
+        if !is_sandbox && !frozen && session.take_navigated_url().is_some() {
+            let _ = ctx.frame(0, session.capture_frame(), false);
         }
         if !is_sandbox && !frozen && last_audio_poll.elapsed() >= Duration::from_secs(1) {
             last_audio_poll = Instant::now();

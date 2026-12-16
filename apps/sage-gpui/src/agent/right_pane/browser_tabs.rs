@@ -255,7 +255,7 @@ impl AgentRightPane {
                         let b = browser.read(cx);
                         changed = true;
                         patch.url = b.current_url().map(str::to_owned);
-                        patch.title = b.tab_title().map(str::to_owned);
+                        patch.title = b.tab_title();
                         patch.audible = Some(false);
                         patch.loading = Some(false);
                     }
@@ -390,7 +390,7 @@ impl AgentRightPane {
     ) -> String {
         let pane = self.browsers.get(&meta.id).map(|b| b.read(cx));
         if let Some(t) = pane
-            .and_then(|b| b.tab_title().map(str::to_owned))
+            .and_then(|b| b.tab_title())
             .or_else(|| meta.title.clone())
             .filter(|t| !t.trim().is_empty())
         {

@@ -17,6 +17,7 @@ use crate::runtime::BackendRuntime;
 
 const TAB_WRITER_QUEUE_CAP: usize = 64;
 const MAX_PENDING_TAB_OPS: usize = 64;
+const MAX_COALESCED_DELETES: usize = 512;
 const TAB_WRITER_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const TAB_PERSIST_DEBOUNCE: Duration = Duration::from_secs(1);
 const TAB_PERSIST_MAX_WAIT: Duration = Duration::from_secs(5);
@@ -65,6 +66,7 @@ pub(super) fn hydrate_persisted_browser_tabs(
 pub(super) enum PersistOp {
     UpsertBatch(Vec<PersistedBrowserTab>),
     Delete(u64),
+    DeleteBatch(Vec<u64>),
     SetActive(Option<String>, Option<u64>),
     PruneMissing(Vec<String>),
     Flush(mpsc::SyncSender<bool>),
@@ -76,7 +78,7 @@ fn evict_one_non_delete_if_full(pending_ops: &mut VecDeque<PersistOp>) -> bool {
     }
     if let Some(pos) = pending_ops
         .iter()
-        .position(|op| !matches!(op, PersistOp::Delete(_)))
+        .position(|op| !matches!(op, PersistOp::Delete(_) | PersistOp::DeleteBatch(_)))
     {
         pending_ops.remove(pos);
         true
@@ -85,8 +87,36 @@ fn evict_one_non_delete_if_full(pending_ops: &mut VecDeque<PersistOp>) -> bool {
     }
 }
 
+fn push_coalesced_delete(pending_ops: &mut VecDeque<PersistOp>, id: u64) {
+    let already = pending_ops.iter().any(|p| match p {
+        PersistOp::Delete(d) => *d == id,
+        PersistOp::DeleteBatch(ids) => ids.contains(&id),
+        _ => false,
+    });
+    if already {
+        return;
+    }
+    if let Some(PersistOp::DeleteBatch(ids)) = pending_ops
+        .iter_mut()
+        .rev()
+        .find(|p| matches!(p, PersistOp::DeleteBatch(_)))
+    {
+        if ids.len() < MAX_COALESCED_DELETES {
+            ids.push(id);
+        }
+        return;
+    }
+    if !evict_one_non_delete_if_full(pending_ops)
+        && let Some(PersistOp::Delete(first)) = pending_ops.pop_front()
+    {
+        pending_ops.push_back(PersistOp::DeleteBatch(vec![first, id]));
+        return;
+    }
+    pending_ops.push_back(PersistOp::DeleteBatch(vec![id]));
+}
+
 /// Coalesces overflow `PersistOp` entries into bounded pending queues when the writer channel
-/// is temporarily full so deletes, active-tab markers, prunes, and new tabs are never dropped (`P2-2`, `P3-14`).
+/// is temporarily full so deletes, active-tab markers, prunes, and new tabs are never dropped (`P2-2`, `P3-14`, `P3-17`).
 pub(super) fn coalesce_overflow_tab_op(
     op: PersistOp,
     dirty_ids: &mut HashSet<u64>,
@@ -96,14 +126,12 @@ pub(super) fn coalesce_overflow_tab_op(
         PersistOp::UpsertBatch(rows) => dirty_ids.extend(rows.into_iter().map(|r| r.id)),
         PersistOp::Delete(id) => {
             dirty_ids.remove(&id);
-            if !pending_ops
-                .iter()
-                .any(|p| matches!(p, PersistOp::Delete(d) if *d == id))
-            {
-                let _ = evict_one_non_delete_if_full(pending_ops);
-                if pending_ops.len() < MAX_PENDING_TAB_OPS {
-                    pending_ops.push_back(PersistOp::Delete(id));
-                }
+            push_coalesced_delete(pending_ops, id);
+        }
+        PersistOp::DeleteBatch(ids) => {
+            for id in ids {
+                dirty_ids.remove(&id);
+                push_coalesced_delete(pending_ops, id);
             }
         }
         PersistOp::SetActive(pid, tid) => {
@@ -131,6 +159,11 @@ pub(super) fn apply_persist_op_sync(rt: &BackendRuntime, op: PersistOp) {
         }
         PersistOp::Delete(id) => {
             let _ = rt.settings().delete_browser_tab(id);
+        }
+        PersistOp::DeleteBatch(ids) => {
+            for id in ids {
+                let _ = rt.settings().delete_browser_tab(id);
+            }
         }
         PersistOp::SetActive(pid, tid) => {
             let _ = rt.settings().set_active_browser_tab(pid.as_deref(), tid);
@@ -166,6 +199,11 @@ impl BrowserTabWriter {
                         }
                         PersistOp::Delete(id) => {
                             let _ = rt.settings().delete_browser_tab(id);
+                        }
+                        PersistOp::DeleteBatch(ids) => {
+                            for id in ids {
+                                let _ = rt.settings().delete_browser_tab(id);
+                            }
                         }
                         PersistOp::SetActive(pid, tid) => {
                             let _ = rt.settings().set_active_browser_tab(pid.as_deref(), tid);

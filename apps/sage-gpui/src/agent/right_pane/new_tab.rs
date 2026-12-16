@@ -3,87 +3,17 @@
 
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::browser::looks_like_url;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::new_tab_lists::{render_new_tab_file_matches, render_pinned_apps};
-
-impl AgentRightPane {
-    pub(super) fn on_new_tab_query_changed(&mut self, cx: &mut Context<Self>) {
-        self.new_tab_search_idx = 0;
-        if !self.new_tab_url_input.read(cx).value().trim().is_empty() {
-            self.file_tree.sync_for_active_project(&self.state, cx);
-            self.file_tree.ensure_flat_index(&self.state, cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn submit_new_tab_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.new_tab_url_input.read(cx).value().trim().to_owned();
-        if query.is_empty() {
-            return;
-        }
-        if !looks_like_url(&query) {
-            let lower = query.to_lowercase();
-            let matches: Vec<_> = self
-                .file_tree
-                .flat_index
-                .iter()
-                .filter(|e| e.resource.relative_path.to_lowercase().contains(&lower))
-                .take(8)
-                .collect();
-            let idx = self.new_tab_search_idx.min(matches.len().saturating_sub(1));
-            if let Some(entry) = matches.get(idx) {
-                let res = entry.resource.clone();
-                self.new_tab_search_idx = 0;
-                self.new_tab_url_input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                self.state
-                    .update(cx, |s, cx| s.open_file_in_editor(res, cx));
-                return;
-            }
-            return;
-        }
-        self.new_tab_search_idx = 0;
-        self.new_tab_url_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.open_browser_url(query, window, cx);
-    }
-
-    pub(super) fn step_new_tab_search(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let query = self
-            .new_tab_url_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_lowercase();
-        if query.is_empty() || looks_like_url(&query) {
-            return;
-        }
-        let count = self
-            .file_tree
-            .flat_index
-            .iter()
-            .filter(|e| e.resource.relative_path.to_lowercase().contains(&query))
-            .take(8)
-            .count();
-        if count == 0 {
-            self.new_tab_search_idx = 0;
-            return;
-        }
-        self.new_tab_search_idx =
-            (self.new_tab_search_idx as isize + delta).rem_euclid(count as isize) as usize;
-        cx.notify();
-    }
-}
+use super::new_tab_lists::{render_new_tab_suggestions_overlay, render_pinned_apps};
 
 pub(super) fn render_new_tab(
     pane: &AgentRightPane,
@@ -156,8 +86,11 @@ pub(super) fn render_new_tab(
             p,
         ));
 
-    let search_hits = (!query.is_empty() && !looks_like_url(&query))
-        .then(|| render_new_tab_file_matches(pane, &query, p, cx));
+    let search_overlay = pane
+        .new_tab_search
+        .focused
+        .then(|| render_new_tab_suggestions_overlay(pane, &query, p, cx))
+        .flatten();
     let pinned_section = render_pinned_apps(pinned_apps, p, cx);
     let ent_keys = cx.entity();
 
@@ -177,11 +110,11 @@ pub(super) fn render_new_tab(
         .gap(px(22.0))
         .overflow_y_scrollbar()
         .child(
-            v_flex()
+            div()
+                .relative()
                 .w_full()
                 .max_w(px(580.0))
                 .mx_auto()
-                .gap(px(8.0))
                 .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
                     if ev.keystroke.key.eq_ignore_ascii_case("down") {
                         ent_keys.update(cx, |this, cx| this.step_new_tab_search(1, cx));
@@ -189,10 +122,15 @@ pub(super) fn render_new_tab(
                     } else if ev.keystroke.key.eq_ignore_ascii_case("up") {
                         ent_keys.update(cx, |this, cx| this.step_new_tab_search(-1, cx));
                         cx.stop_propagation();
+                    } else if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                        ent_keys.update(cx, |this, cx| this.close_new_tab_suggestions(cx));
+                        cx.stop_propagation();
                     }
                 })
                 .child(
                     h_flex()
+                        .id("rp-nt-search-box")
+                        .debug_selector(|| "rp-nt-search-box".into())
                         .h(px(40.0))
                         .px(px(14.0))
                         .gap(px(8.0))
@@ -218,7 +156,7 @@ pub(super) fn render_new_tab(
                             ),
                         ),
                 )
-                .when_some(search_hits, |d, hits| d.child(hits)),
+                .when_some(search_overlay, |d, overlay| d.child(overlay)),
         )
         .child(
             v_flex()

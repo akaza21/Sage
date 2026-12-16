@@ -12,6 +12,7 @@ mod clear_data;
 mod dom_scripts;
 mod favicons;
 mod fetch;
+mod find_in_page;
 mod ime_input;
 mod init;
 pub mod keys;
@@ -44,14 +45,13 @@ pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
 };
-pub(crate) use favicons::hydrate_favicons_from_history;
-pub use favicons::{
-    cache_favicon_png, decode_admitted_favicon_data_url, has_cached_favicon, render_site_favicon,
-};
+pub use favicons::{cache_favicon_png, decode_admitted_favicon_data_url, render_site_favicon};
+pub(crate) use favicons::{flush_dropped_favicons, hydrate_favicons_from_history};
 pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
     cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
 };
+pub use find_in_page::{FindResult, MAX_FIND_MATCHES};
 pub use keys::{
     BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
     BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, reserved_browser_chord,
@@ -62,6 +62,7 @@ pub use lifecycle::{
 };
 pub(crate) use ntp::render_browser_tab_icon;
 pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
+pub(crate) use omnibox::render_history_suggestion_row;
 pub use omnibox::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
@@ -78,10 +79,9 @@ pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes};
 pub(crate) use target_handle::AdoptedPopupHandle;
 pub use viewport_hygiene::{
     ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, PhysicalViewport,
-    classify_window_open_event, compute_browser_viewport, compute_physical_browser_viewport,
-    desktop_viewport_needs_sync, emulated_color_scheme_params, is_sandbox_request_allowed,
-    prefers_color_scheme_value, sandbox_fetch_command, sanitize_url_for_persistence,
-    sanitize_url_for_prompt,
+    compute_physical_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
+    is_sandbox_request_allowed, prefers_color_scheme_value, sandbox_fetch_command,
+    sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
 
 use std::cell::Cell;
@@ -119,7 +119,7 @@ pub struct BrowserPane {
     pub(super) annotate_active: bool,
     pub(super) menu_open: bool,
     pub(super) find_open: bool,
-    pub(super) find_matches: Option<usize>,
+    pub(super) find_matches: Option<find_in_page::FindResult>,
     pub(super) device_toolbar_open: bool,
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
@@ -156,6 +156,7 @@ pub struct BrowserPane {
     pub(super) autofill_error: Option<String>,
     pub(super) autofill_url: Option<String>,
     pub(super) autofill_task: Option<Task<()>>,
+    pub(super) autofill_delay_task: Option<Task<()>>,
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
@@ -231,7 +232,7 @@ impl Render for BrowserPane {
                     }))
                     .child(toolbar::render_toolbar(self, palette, cx))
                     .when(self.find_open, |el| {
-                        el.child(toolbar::render_find_bar(self, palette, cx))
+                        el.child(find_in_page::render_find_bar(self, palette, cx))
                     })
                     .when(self.device_toolbar_open, |el| {
                         el.child(toolbar::render_device_bar(self, palette, cx))

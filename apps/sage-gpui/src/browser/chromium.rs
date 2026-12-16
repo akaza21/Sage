@@ -1,6 +1,7 @@
 //! Lazy opt-in OS Chromium/Edge headless CDP session over anonymous pipes (`W1`, `W3`, `W4`, `W5`).
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -35,6 +36,7 @@ pub(super) struct FrameSnapshot {
     pub viewport_height: u32,
     pub display_scale: f64,
     pub favicon_png: Option<(String, Vec<u8>)>,
+    pub is_error_page: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -67,11 +69,16 @@ pub(super) struct ChromiumSession {
     pub(super) last_url: String,
     pub(super) last_can_go_back: bool,
     pub(super) last_can_go_forward: bool,
+    pub(super) last_is_error_page: bool,
     pub(super) sandbox: Option<ArtifactSandboxConfig>,
     pub(super) ephemeral_profile_fallback: bool,
-    last_favicon_origin: Option<String>,
+    pub(super) last_favicon_origin: Option<String>,
+    pub(super) favicon_attempts: Option<(String, u8)>,
     popup_rx: Option<mpsc::Receiver<(String, String)>>,
     popup_host: Option<(Arc<SharedBrowserHost>, String)>,
+    target_destroyed: Option<Arc<AtomicBool>>,
+    pub(super) find_frame_id: Option<String>,
+    pub(super) find_world_id: Option<i64>,
 }
 
 impl Drop for ChromiumSession {
@@ -97,6 +104,9 @@ impl ChromiumSession {
         let popup_rx = popup_host
             .as_ref()
             .map(|(h, tid)| h.register_popup_listener(tid));
+        let target_destroyed = popup_host
+            .as_ref()
+            .map(|(h, tid)| h.register_target_destroyed_flag(tid));
         let mut session = Self {
             _target: target,
             bus,
@@ -115,11 +125,16 @@ impl ChromiumSession {
             last_url: String::new(),
             last_can_go_back: false,
             last_can_go_forward: false,
+            last_is_error_page: false,
             sandbox,
             ephemeral_profile_fallback,
             last_favicon_origin: None,
+            favicon_attempts: None,
             popup_rx,
             popup_host,
+            target_destroyed,
+            find_frame_id: None,
+            find_world_id: None,
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -160,15 +175,23 @@ impl ChromiumSession {
         let mut out = Vec::new();
         while out.len() < 4 {
             match rx.try_recv() {
-                Ok((target_id, initial_url)) => out.push(AdoptedPopupHandle {
-                    host: Arc::clone(host),
-                    target_id,
-                    initial_url,
-                }),
+                Ok((target_id, initial_url)) => {
+                    out.push(AdoptedPopupHandle::new(
+                        Arc::clone(host),
+                        target_id,
+                        initial_url,
+                    ));
+                }
                 Err(_) => break,
             }
         }
         out
+    }
+
+    pub(super) fn target_closed_by_page(&self) -> bool {
+        self.target_destroyed
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Acquire))
     }
 
     fn init_page(&mut self) -> Result<(), CdpError> {
@@ -193,6 +216,8 @@ impl ChromiumSession {
                     "flatten": true,
                 }),
             );
+            self.audio
+                .install_initial_probe(&self.bus, &self.session_id);
         }
         Ok(())
     }
@@ -248,31 +273,8 @@ impl ChromiumSession {
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
             favicon_png,
+            is_error_page: self.last_is_error_page,
         })
-    }
-
-    fn maybe_capture_favicon(&mut self, url: &str) -> Option<(String, Vec<u8>)> {
-        if self.sandbox.is_some() {
-            return None;
-        }
-        let origin = super::clear_data::origin_of_url(url)?;
-        if self.last_favicon_origin.as_deref() == Some(origin.as_str()) {
-            return None;
-        }
-        self.last_favicon_origin = Some(origin.clone());
-        let res = self
-            .send_cdp(
-                "Runtime.evaluate",
-                json!({
-                    "expression": super::favicons::FAVICON_CAPTURE_JS,
-                    "awaitPromise": true,
-                    "returnByValue": true,
-                }),
-            )
-            .ok()?;
-        let data_url = res.pointer("/result/value").and_then(Value::as_str)?;
-        let png = super::favicons::decode_admitted_favicon_data_url(data_url)?;
-        Some((origin, png))
     }
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
@@ -296,29 +298,6 @@ impl ChromiumSession {
         }
         self.screencast_active = false;
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
-    }
-
-    fn read_nav_state(&mut self) -> Result<(String, String, bool, bool), CdpError> {
-        let hist = match self.send_cdp("Page.getNavigationHistory", json!({})) {
-            Ok(h) => h,
-            Err(e) if e.is_transport() => return Err(e),
-            Err(_) => return Ok((String::new(), String::new(), false, false)),
-        };
-        let idx = hist["currentIndex"].as_u64().unwrap_or(0) as usize;
-        let entries = hist["entries"].as_array();
-        let cur = entries.and_then(|e| e.get(idx));
-        let field = |k| cur.and_then(|v| v[k].as_str()).unwrap_or("").to_owned();
-        let (title, url, back, fwd) = (
-            field("title"),
-            field("url"),
-            idx > 0,
-            idx + 1 < entries.map_or(0, Vec::len),
-        );
-        self.last_title.clone_from(&title);
-        self.last_url.clone_from(&url);
-        self.last_can_go_back = back;
-        self.last_can_go_forward = fwd;
-        Ok((title, url, back, fwd))
     }
 
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
@@ -360,8 +339,8 @@ impl ChromiumSession {
             .drain_events(&self.bus, &self.session_id, self.sandbox.is_some());
     }
 
-    pub(super) fn drain_new_tab_urls(&mut self) -> Vec<String> {
-        self.audio.drain_new_tab_urls()
+    pub(super) fn take_navigated_url(&mut self) -> Option<String> {
+        self.audio.take_navigated_url()
     }
 
     pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {

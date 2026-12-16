@@ -10,23 +10,47 @@ use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
 use super::shared_host::{SharedBrowserHost, acquire_shared_host_tab};
 
 /// Handle to a live Chromium popup target waiting to be attached by its new `BrowserPane` tab (`EE6`).
+/// Dropping an unattached handle closes the Chromium target so no hidden page ever leaks (`P2-2`).
 pub(crate) struct AdoptedPopupHandle {
     pub(super) host: Arc<SharedBrowserHost>,
     pub(super) target_id: String,
     pub(super) initial_url: String,
+    attached: bool,
+}
+
+impl Drop for AdoptedPopupHandle {
+    fn drop(&mut self) {
+        if !self.attached {
+            self.host.close_page_target(&self.target_id, None);
+        }
+    }
 }
 
 impl AdoptedPopupHandle {
+    pub(super) fn new(
+        host: Arc<SharedBrowserHost>,
+        target_id: String,
+        initial_url: String,
+    ) -> Self {
+        Self {
+            host,
+            target_id,
+            initial_url,
+            attached: false,
+        }
+    }
+
     pub(crate) fn initial_url(&self) -> Option<String> {
         let trimmed = self.initial_url.trim();
         (!trimmed.is_empty() && trimmed != "about:blank").then(|| trimmed.to_owned())
     }
 
-    pub(super) fn attach(self) -> Result<BrowserTargetHandle, String> {
+    pub(super) fn attach(mut self) -> Result<BrowserTargetHandle, String> {
         let session_id = self.host.attach_existing_target_session(&self.target_id)?;
+        self.attached = true;
         Ok(BrowserTargetHandle::SharedTab {
-            host: self.host,
-            target_id: self.target_id,
+            host: Arc::clone(&self.host),
+            target_id: self.target_id.clone(),
             session_id,
         })
     }

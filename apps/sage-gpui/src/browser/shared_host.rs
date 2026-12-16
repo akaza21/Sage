@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 
 use serde_json::{Value, json};
@@ -20,12 +20,14 @@ use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 
 type PopupSenderMap = Arc<Mutex<HashMap<String, mpsc::SyncSender<(String, String)>>>>;
+type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
 pub(super) struct SharedBrowserHost {
     bus: Arc<CdpPipeBus>,
     ephemeral_fallback: bool,
     known_targets: Arc<Mutex<HashSet<String>>>,
     popup_senders: PopupSenderMap,
+    destroyed_flags: DestroyedFlagMap,
     creating_count: Arc<AtomicUsize>,
     target: Mutex<LaunchedTarget>,
 }
@@ -122,8 +124,21 @@ impl SharedBrowserHost {
         rx
     }
 
+    pub(super) fn register_target_destroyed_flag(&self, target_id: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.destroyed_flags
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(target_id.to_owned(), Arc::clone(&flag));
+        flag
+    }
+
     pub(super) fn unregister_popup_listener(&self, opener_target_id: &str) {
         self.popup_senders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(opener_target_id);
+        self.destroyed_flags
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(opener_target_id);
@@ -177,6 +192,7 @@ impl SharedBrowserHost {
         let bus = Arc::downgrade(&self.bus);
         let known = Arc::clone(&self.known_targets);
         let senders = Arc::clone(&self.popup_senders);
+        let destroyed = Arc::clone(&self.destroyed_flags);
         let creating = Arc::clone(&self.creating_count);
         self.bus
             .set_browser_event_handler(Box::new(move |msg: Value| {
@@ -192,6 +208,13 @@ impl SharedBrowserHost {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(tid);
+                    if let Some(flag) = destroyed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(tid)
+                    {
+                        flag.store(true, Ordering::Release);
+                    }
                     return;
                 }
                 let mut known_guard = known
@@ -340,6 +363,7 @@ pub(super) fn acquire_shared_host_tab(
         ephemeral_fallback,
         known_targets: Arc::new(Mutex::new(HashSet::new())),
         popup_senders: Arc::new(Mutex::new(HashMap::new())),
+        destroyed_flags: Arc::new(Mutex::new(HashMap::new())),
         creating_count: Arc::new(AtomicUsize::new(0)),
         target: Mutex::new(target),
     });

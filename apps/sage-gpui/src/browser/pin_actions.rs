@@ -39,11 +39,15 @@ impl BrowserPane {
         if query.trim().is_empty() {
             self.find_matches = None;
             self.find_task = None;
+            if let Some(worker) = &self.worker {
+                self.find_seq = self.find_seq.wrapping_add(1);
+                worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
+            }
             cx.notify();
             return;
         }
         if self.worker.is_none() {
-            self.find_matches = Some(0);
+            self.find_matches = Some(super::find_in_page::FindResult::default());
             self.find_task = None;
             cx.notify();
             return;
@@ -57,13 +61,40 @@ impl BrowserPane {
                     return;
                 }
                 if let Some(worker) = &this.worker {
-                    worker.submit_command(seq, WorkerCommand::Find(query));
+                    worker.submit_command(seq, WorkerCommand::Find { query, step: 0 });
                 } else {
-                    this.find_matches = Some(0);
+                    this.find_matches = Some(super::find_in_page::FindResult::default());
                     cx.notify();
                 }
             });
         }));
+    }
+
+    pub(super) fn step_find_in_page(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let query = self.find_input.read(cx).value().to_string();
+        if query.trim().is_empty() {
+            return;
+        }
+        self.find_task = None;
+        self.find_seq = self.find_seq.wrapping_add(1);
+        let seq = self.find_seq;
+        if let Some(worker) = &self.worker {
+            worker.submit_command(seq, WorkerCommand::Find { query, step: delta });
+        } else {
+            self.find_matches = Some(super::find_in_page::FindResult::default());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_find_bar(&mut self, cx: &mut Context<Self>) {
+        self.find_open = false;
+        self.find_matches = None;
+        self.find_task = None;
+        if let Some(worker) = &self.worker {
+            self.find_seq = self.find_seq.wrapping_add(1);
+            worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
+        }
+        cx.notify();
     }
 
     pub(super) fn copy_current_url(&mut self, cx: &mut Context<Self>) {

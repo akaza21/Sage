@@ -70,12 +70,17 @@ impl BrowserPane {
             window,
             |this, _, event: &InputEvent, window, cx| this.on_ntp_input_event(event, window, cx),
         );
-        let find_sub =
-            cx.subscribe_in(&find_input, window, |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                    this.run_find_in_page(cx);
+        let find_sub = cx.subscribe_in(
+            &find_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => this.run_find_in_page(cx),
+                InputEvent::PressEnter { secondary, shift } => {
+                    this.step_find_in_page(if *secondary || *shift { -1 } else { 1 }, cx);
                 }
-            });
+                _ => {}
+            },
+        );
         let pin_url_sub = cx.subscribe_in(
             &pin_url_input,
             window,
@@ -168,6 +173,7 @@ impl BrowserPane {
             autofill_error: None,
             autofill_url: None,
             autofill_task: None,
+            autofill_delay_task: None,
             pane_focus: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             pending_preview_focus: false,

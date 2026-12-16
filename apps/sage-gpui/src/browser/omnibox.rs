@@ -22,6 +22,8 @@ use super::{BrowserPane, EngineSurface};
 #[derive(Default)]
 pub(super) struct OmniboxState {
     pub(super) open: bool,
+    pub(super) ntp_open: bool,
+    pub(super) ntp_focused: bool,
     pub(super) site_info_open: bool,
     pub(super) suggestions: Vec<OmniboxSuggestion>,
     pub(super) selected: Option<usize>,
@@ -151,25 +153,43 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         match event {
+            InputEvent::Focus => {
+                self.omnibox.ntp_focused = true;
+                let q = self.ntp_input.read(cx).value().to_string();
+                self.refresh_suggestions(q, true, cx);
+            }
+            InputEvent::Blur => {
+                self.omnibox.ntp_focused = false;
+                self.close_omnibox_suggestions(cx);
+            }
             InputEvent::Change => {
-                if !self.ntp_input.read(cx).value().trim().is_empty() {
+                let q = self.ntp_input.read(cx).value().to_string();
+                if !q.trim().is_empty() {
                     self.warm_start(cx);
+                }
+                if self.omnibox.ntp_focused {
+                    self.refresh_suggestions(q, true, cx);
                 }
             }
             InputEvent::PressEnter { .. } => {
+                let selected_url = self
+                    .omnibox
+                    .selected
+                    .and_then(|idx| self.omnibox.suggestions.get(idx))
+                    .map(|s| s.url.clone());
                 let raw = self.ntp_input.read(cx).value().to_string();
-                if !raw.trim().is_empty() {
+                self.close_omnibox_suggestions(cx);
+                if selected_url.is_some() || !raw.trim().is_empty() {
                     self.ntp_input
                         .update(cx, |inp, cx| inp.set_value("", window, cx));
-                    self.submit_omnibox_input(raw, None, window, cx);
+                    self.submit_omnibox_input(raw, selected_url, window, cx);
                 }
             }
-            InputEvent::Focus | InputEvent::Blur => {}
         }
     }
 
     pub(super) fn on_url_bar_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        if !self.omnibox.open || self.omnibox.suggestions.is_empty() {
+        if (!self.omnibox.open && !self.omnibox.ntp_open) || self.omnibox.suggestions.is_empty() {
             return;
         }
         let len = self.omnibox.suggestions.len();
@@ -200,6 +220,7 @@ impl BrowserPane {
 
     pub(super) fn close_omnibox_suggestions(&mut self, cx: &mut Context<Self>) {
         self.omnibox.open = false;
+        self.omnibox.ntp_open = false;
         self.omnibox.selected = None;
         self.omnibox.suggestions.clear();
         self.omnibox.task = None;
@@ -207,7 +228,15 @@ impl BrowserPane {
     }
 
     fn refresh_omnibox_suggestions(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() || query.trim().is_empty() {
+        if query.trim().is_empty() {
+            self.close_omnibox_suggestions(cx);
+            return;
+        }
+        self.refresh_suggestions(query, false, cx);
+    }
+
+    fn refresh_suggestions(&mut self, query: String, for_ntp: bool, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
             self.close_omnibox_suggestions(cx);
             return;
         }
@@ -220,12 +249,19 @@ impl BrowserPane {
                 .spawn(async move { query_history_suggestions(&history, &query) })
                 .await;
             let _ = this.update(cx, |pane, cx| {
-                if pane.omnibox.seq != seq || !pane.url_focused {
+                let still_focused = if for_ntp {
+                    pane.omnibox.ntp_focused
+                } else {
+                    pane.url_focused
+                };
+                if pane.omnibox.seq != seq || !still_focused {
                     return;
                 }
                 pane.omnibox.suggestions = hits;
                 pane.omnibox.selected = None;
-                pane.omnibox.open = !pane.omnibox.suggestions.is_empty();
+                let any = !pane.omnibox.suggestions.is_empty();
+                pane.omnibox.open = !for_ntp && any;
+                pane.omnibox.ntp_open = for_ntp && any;
                 cx.notify();
             });
         }));
@@ -268,53 +304,99 @@ impl BrowserPane {
     }
 }
 
+fn build_suggestions_card(
+    pane: &BrowserPane,
+    prefix: &'static str,
+    clear_ntp: bool,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> gpui::Div {
+    let selected = pane.omnibox.selected;
+    let mut card = popover_surface(&p).w_full().p(px(4.0)).gap(px(2.0));
+    for (idx, item) in pane.omnibox.suggestions.iter().enumerate() {
+        let target = item.url.clone();
+        card = card.child(
+            render_history_suggestion_row(
+                SharedString::from(format!("{prefix}-{idx}")),
+                item,
+                selected == Some(idx),
+                &p,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.close_omnibox_suggestions(cx);
+                if clear_ntp {
+                    this.ntp_input
+                        .update(cx, |inp, cx| inp.set_value("", window, cx));
+                }
+                this.load_url(target.clone(), window, cx);
+            })),
+        );
+    }
+    card
+}
+
+pub(super) fn render_ntp_suggestions_overlay(
+    pane: &BrowserPane,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> AnyElement {
+    let card = build_suggestions_card(pane, "browser-ntp-hit", true, p, cx)
+        .debug_selector(|| "browser-ntp-suggestions".into());
+    gpui::deferred(
+        div()
+            .absolute()
+            .top(px(44.0))
+            .left_0()
+            .right_0()
+            .child(card),
+    )
+    .with_priority(2)
+    .into_any_element()
+}
+
+pub(crate) fn render_history_suggestion_row(
+    id: SharedString,
+    item: &OmniboxSuggestion,
+    selected: bool,
+    p: &SagePalette,
+) -> gpui::Stateful<gpui::Div> {
+    let host_label = format_display_url(&item.url, false);
+    let sel_id = id.clone();
+    popover_menu_row_shell(id, p)
+        .debug_selector(move || sel_id.to_string())
+        .when(selected, |d| d.bg(p.row_selected))
+        .child(super::favicons::render_site_favicon(
+            Some(&item.url),
+            15.0,
+            p.text_muted,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(p.text_primary)
+                .child(item.title.clone()),
+        )
+        .child(
+            div()
+                .max_w(px(150.0))
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(p.text_muted)
+                .child(host_label),
+        )
+}
+
 pub(super) fn render_omnibox_suggestions(
     pane: &BrowserPane,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let selected = pane.omnibox.selected;
-    let mut card = popover_surface(&p)
+    let card = build_suggestions_card(pane, "browser-omni-hit", false, p, cx)
         .w(px(360.0))
-        .max_w(px(520.0))
-        .p(px(4.0))
-        .gap(px(2.0));
-    for (idx, item) in pane.omnibox.suggestions.iter().enumerate() {
-        let is_sel = selected == Some(idx);
-        let target = item.url.clone();
-        let host_label = format_display_url(&item.url, false);
-        card = card.child(
-            popover_menu_row_shell(SharedString::from(format!("browser-omni-hit-{idx}")), &p)
-                .debug_selector(move || format!("browser-omni-hit-{idx}"))
-                .when(is_sel, |d| d.bg(p.row_selected))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.close_omnibox_suggestions(cx);
-                    this.load_url(target.clone(), window, cx);
-                }))
-                .child(super::favicons::render_site_favicon(
-                    Some(&item.url),
-                    14.0,
-                    p.text_muted,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(p.text_primary)
-                        .child(item.title.clone()),
-                )
-                .child(
-                    div()
-                        .max_w(px(150.0))
-                        .truncate()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child(host_label),
-                ),
-        );
-    }
+        .max_w(px(520.0));
     let anchor = div()
         .absolute()
         .top(px(40.0))

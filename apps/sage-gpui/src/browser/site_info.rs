@@ -22,7 +22,9 @@ pub(super) fn render_site_info_popover(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let origin = pane.current_url.as_deref().and_then(origin_of_url);
-    let sec = if matches!(pane.surface, super::EngineSurface::Error(_)) {
+    let sec = if matches!(pane.surface, super::EngineSurface::Error(_))
+        || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
+    {
         UrlSecurityKind::Failed
     } else {
         url_security_kind(pane.current_url.as_deref())
@@ -238,6 +240,11 @@ impl BrowserPane {
             cx.stop_propagation();
             return;
         }
+        if self.find_open {
+            self.close_find_bar(cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.nav.loading || matches!(self.surface, super::EngineSurface::BlankPage) {
             self.stop_loading(cx);
             cx.stop_propagation();
@@ -252,13 +259,21 @@ impl BrowserPane {
     ) {
         self.omnibox.site_info_open = false;
         let reload_after = self.is_live();
+        let history = self.state.read(cx).runtime.browsing_history();
         let origin_bg = origin.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { clear_site_data_for_origin(&origin_bg) })
+                .spawn(async move {
+                    let out = clear_site_data_for_origin(&origin_bg);
+                    if out.is_ok() {
+                        let _ = history.remove_favicon(&origin_bg);
+                    }
+                    out
+                })
                 .await;
             let _ = this.update_in(cx, |pane, window, cx| {
+                super::favicons::flush_dropped_favicons(cx);
                 match res {
                     Ok(_) => {
                         if reload_after {

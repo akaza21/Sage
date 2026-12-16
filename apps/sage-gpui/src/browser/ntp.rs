@@ -17,7 +17,8 @@ use sage_browser::BrowsingHistory;
 use url::Url;
 
 use crate::loading::{
-    DelayedPhase, DelayedStatus, SHOW_DELAY, SpinnerSize, render_skeleton, render_spinner,
+    DelayedPhase, DelayedStatus, SpinnerSize, render_skeleton, render_spinner,
+    schedule_delayed_repaint,
 };
 use crate::theme::SagePalette;
 
@@ -112,13 +113,8 @@ impl BrowserPane {
             self.ntp.dev_probe_loaded = false;
         }
         if !self.ntp.dev_probe_loaded {
-            self.ntp.delay_task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SHOW_DELAY).await;
-                let _ = this.update(cx, |pane, cx| {
-                    if !pane.ntp.dev_probe_loaded {
-                        cx.notify();
-                    }
-                });
+            self.ntp.delay_task = Some(schedule_delayed_repaint(cx, |pane| {
+                !pane.ntp.dev_probe_loaded
             }));
         }
         self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
@@ -135,6 +131,7 @@ impl BrowserPane {
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
+                super::favicons::flush_dropped_favicons(cx);
                 pane.ntp.dev_ports = ports;
                 pane.ntp.dev_probe_loaded = true;
                 pane.ntp.delay_task = None;
@@ -154,31 +151,43 @@ pub(super) fn render_ntp(
     let recent = &pane.ntp.recent_origins;
     let pinned = &pane.pinned_apps;
 
-    let search_box = h_flex()
-        .id("browser-ntp-search")
-        .debug_selector(|| "browser-ntp-search".into())
+    let search_box = div()
+        .relative()
         .w_full()
         .max_w(px(460.0))
-        .h(px(38.0))
-        .px(px(12.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(10.0))
-        .bg(p.composer)
-        .border_1()
-        .border_color(p.hairline_strong)
+        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+            this.on_url_bar_key_down(ev, cx);
+        }))
         .child(
-            Icon::new(IconName::Search)
-                .size(px(14.0))
-                .text_color(p.text_muted),
+            h_flex()
+                .id("browser-ntp-search")
+                .debug_selector(|| "browser-ntp-search".into())
+                .w_full()
+                .h(px(38.0))
+                .px(px(12.0))
+                .gap(px(8.0))
+                .items_center()
+                .rounded(px(10.0))
+                .bg(p.composer)
+                .border_1()
+                .border_color(p.hairline_strong)
+                .child(
+                    Icon::new(IconName::Search)
+                        .size(px(14.0))
+                        .text_color(p.text_muted),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&pane.ntp_input)
+                            .small()
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+                ),
         )
-        .child(
-            div().flex_1().min_w_0().child(
-                Input::new(&pane.ntp_input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false),
-            ),
+        .when(
+            pane.omnibox.ntp_open && !pane.omnibox.suggestions.is_empty(),
+            |wrap| wrap.child(super::omnibox::render_ntp_suggestions_overlay(pane, p, cx)),
         );
 
     let dev_section = v_flex()

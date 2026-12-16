@@ -145,12 +145,6 @@ pub fn clear_browsing_data(
         let cleared_live = run_on_live_shared_host(|bus, sid| {
             if want_cookies {
                 let _ = bus.send_command(Some(sid), "Network.clearBrowserCookies", json!({}));
-                // P3-10: wildcard origin clears storage even for origins beyond the top-256 history cap.
-                let _ = bus.send_command(
-                    Some(sid),
-                    "Storage.clearDataForOrigin",
-                    json!({ "origin": "*", "storageTypes": "all" }),
-                );
                 for origin in &origins {
                     let _ = bus.send_command(
                         Some(sid),
@@ -193,6 +187,7 @@ pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, Strin
                 .to_owned(),
         );
     }
+    super::favicons::remove_cached_favicon(&origin);
     Ok(true)
 }
 

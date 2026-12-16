@@ -138,7 +138,9 @@ pub fn search_url(engine: SearchEngine, query: &str) -> String {
     }
 }
 
-/// Formats a URL for the unfocused address bar respecting Settings -> Show Full URL (`BP-2`).
+/// Formats a URL for the unfocused address bar respecting Settings -> Show Full URL (`BP-2`, `GG4`).
+/// At rest (`show_full_url == false`), shows host only (plus `:port` if non-default), matching
+/// `04-loaded.png`. When `show_full_url == true` (or focused), shows the complete URL.
 pub fn format_display_url(raw: &str, show_full_url: bool) -> String {
     if show_full_url {
         return raw.to_owned();
@@ -149,23 +151,10 @@ pub fn format_display_url(raw: &str, show_full_url: bool) -> String {
     let Some(host) = parsed.host_str() else {
         return raw.to_owned();
     };
-    let mut out = match parsed.port() {
+    match parsed.port() {
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
-    };
-    let path = parsed.path();
-    if path != "/" {
-        out.push_str(path);
     }
-    if let Some(q) = parsed.query() {
-        out.push('?');
-        out.push_str(q);
-    }
-    if let Some(f) = parsed.fragment() {
-        out.push('#');
-        out.push_str(f);
-    }
-    out
 }
 
 fn is_refused_local_or_unsafe(trimmed: &str) -> bool {
@@ -342,11 +331,9 @@ pub fn resolve_omnibox_input(
 }
 
 /// Queries up to 6 distinct history suggestions matching `query` (runs off UI thread).
+/// An empty query returns the most recent distinct visited URLs (`GG1`, ref `02-ntp-focused-suggestions.png`).
 pub fn query_history_suggestions(history: &BrowsingHistory, query: &str) -> Vec<OmniboxSuggestion> {
     let q = query.trim();
-    if q.is_empty() {
-        return Vec::new();
-    }
     let Ok(page) = history.page(q.to_owned(), None, 24) else {
         return Vec::new();
     };

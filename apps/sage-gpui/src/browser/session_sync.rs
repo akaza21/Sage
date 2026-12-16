@@ -27,16 +27,27 @@ impl BrowserPane {
         }
     }
 
-    pub fn tab_title(&self) -> Option<&str> {
+    pub fn tab_title(&self) -> Option<String> {
         match &self.surface {
+            EngineSurface::Live(frame) if frame.is_error_page => {
+                Some("This site can't be reached".to_owned())
+            }
             EngineSurface::Live(frame) => {
-                (!frame.title.trim().is_empty()).then_some(frame.title.trim())
+                let t = frame.title.trim();
+                if !t.is_empty() {
+                    Some(t.to_owned())
+                } else {
+                    let host = super::omnibox::format_display_url(&frame.url, false);
+                    (!host.is_empty()).then_some(host)
+                }
             }
-            EngineSurface::Error(err) => {
-                let host = err.host.trim();
-                Some(if host.is_empty() { &err.heading } else { host })
-            }
-            _ => None,
+            EngineSurface::Error(err) => Some(err.heading.clone()),
+            EngineSurface::BlankPage => self
+                .current_url
+                .as_deref()
+                .map(|u| super::omnibox::format_display_url(u, false))
+                .filter(|h| !h.is_empty()),
+            EngineSurface::Idle => None,
         }
     }
 
@@ -76,6 +87,7 @@ impl BrowserPane {
                     Some(super::omnibox::format_display_url(&frame.url, show_full));
             }
             if !self.mode.is_artifact_sandbox()
+                && !frame.is_error_page
                 && let Some(clean_url) = super::omnibox_rules::sanitize_history_url(&frame.url)
             {
                 let tab_key = self.tab_key();
@@ -98,6 +110,7 @@ impl BrowserPane {
                     let nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
                     self.nav.set_favicon_png(&clean_url, nav_id, Some(png));
                     super::favicons::cache_favicon_png(origin, png, &cx.svg_renderer());
+                    super::favicons::flush_dropped_favicons(cx);
                     history.record_favicon(origin, png);
                 }
             }
@@ -119,7 +132,7 @@ impl BrowserPane {
         };
         let patch = crate::state::BrowserTabMetaPatch {
             url: self.current_url.clone(),
-            title: self.tab_title().map(str::to_owned),
+            title: self.tab_title(),
             audible: Some(self.audible),
             muted: Some(self.muted),
             loading: Some(self.nav.loading),

@@ -75,6 +75,14 @@ pub(crate) fn admit_method_shape(method: &str) -> Result<(), BrowserFailure> {
     }
 }
 
+/// Admits an allow-listed CDP command for opt-in, per-origin-approved Developer Mode (`P3-7`).
+///
+/// Direct cookie/storage CDP domains (`Network.getCookies`, `Network.getAllCookies`,
+/// `Storage.getCookies`) are strictly outside `ALLOWED` and always rejected with `Denied`.
+/// Note: Developer Mode is an explicit, audited, per-origin user grant that intentionally
+/// permits `Runtime.evaluate` in the granted page; any JavaScript evaluated inside a page
+/// can inherently inspect non-HttpOnly page DOM state, so we do NOT maintain a bypassable
+/// substring denylist over `Runtime.evaluate` expressions.
 pub(crate) fn admit_command(
     method: &str,
     params: &Map<String, Value>,
@@ -86,30 +94,10 @@ pub(crate) fn admit_command(
     if !params.keys().all(|key| keys.contains(&key.as_str())) {
         return Err(BrowserFailure::Denied);
     }
-    if method == "Runtime.evaluate"
-        && let Some(expr) = params.get("expression").and_then(Value::as_str)
-        && references_cookie_api(expr)
-    {
-        return Err(BrowserFailure::Denied);
-    }
     if method == "Page.captureScreenshot" {
         ScreenshotCapture::parse(params)?;
     }
     Ok(())
-}
-
-/// Denies direct cookie API reads via developer-mode `Runtime.evaluate` (`P3-12`, `BP-7`).
-fn references_cookie_api(expr: &str) -> bool {
-    let compact: String = expr
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_lowercase();
-    compact.contains(".cookie")
-        || compact.contains("['cookie']")
-        || compact.contains("[\"cookie\"]")
-        || compact.contains("[`cookie`]")
-        || compact.contains("cookiestore")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

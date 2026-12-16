@@ -89,8 +89,16 @@ impl WorkerCtx {
             },
             C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec), false),
             C::InsertText(text) => return self.frame(seq, insert_text(s, &text), false),
-            C::Find(q) => match s.find_in_page(&q) {
-                Ok(n) => return self.ok(|b| b.find = Some((seq, n))),
+            C::Find { query, step } => match s.find_in_page(&query, step) {
+                Ok((res, snap)) => {
+                    let _ = self.ok(|b| b.find = Some((seq, res)));
+                    return self.frame(0, Ok(snap), false);
+                }
+                Err(e) if e.is_transport() => e,
+                _ => return true,
+            },
+            C::ClearFind => match s.clear_find_in_page() {
+                Ok(snap) => return self.frame(0, Ok(snap), false),
                 Err(e) if e.is_transport() => e,
                 _ => return true,
             },

@@ -15,8 +15,8 @@ use super::chromium::{
     CdpError, ChromiumSession, FrameSnapshot, InspectedElement, MAX_SCREENSHOT_BYTES,
 };
 use super::dom_scripts::{
-    AutofillOutcome, build_autofill_script, build_find_script, build_inspect_script,
-    encode_json_string_prealloc, parse_autofill_outcome, parse_inspected_element,
+    AutofillOutcome, build_autofill_script, build_inspect_script, encode_json_string_prealloc,
+    parse_autofill_outcome, parse_inspected_element,
 };
 
 #[derive(Clone)]
@@ -32,6 +32,7 @@ pub(super) struct LiveFrame {
     pub pixel_height: u32,
     pub display_scale: f64,
     pub favicon_png: Option<(String, Vec<u8>)>,
+    pub is_error_page: bool,
 }
 
 impl LiveFrame {
@@ -57,6 +58,7 @@ impl LiveFrame {
             pixel_height: u32::from(sz.height).max(1),
             display_scale: s.display_scale.clamp(1.0, 4.0),
             favicon_png: s.favicon_png,
+            is_error_page: s.is_error_page,
         })
     }
 }
@@ -297,13 +299,6 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
-    pub(super) fn find_in_page(&mut self, query: &str) -> Result<usize, CdpError> {
-        let Some(expr) = build_find_script(query).map_err(CdpError::Command)? else {
-            return Ok(0);
-        };
-        Ok(self.eval_value(&expr)?.as_u64().unwrap_or(0) as usize)
-    }
-
     pub(super) fn inspect_at(&mut self, x: f64, y: f64) -> Result<InspectedElement, CdpError> {
         if self.sandbox.is_some() {
             return Err(CdpError::Command(
@@ -353,6 +348,7 @@ impl ChromiumSession {
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
             favicon_png: None,
+            is_error_page: self.last_is_error_page,
         }))
     }
 

@@ -149,14 +149,20 @@ impl BrowserPane {
     }
 
     pub(super) fn sync_desktop_viewport_if_needed(&mut self, cx: &mut Context<Self>) {
+        let next = self.effective_viewport();
+        let scale_changed = (self.last_synced_display_scale - next.display_scale).abs() > 0.01;
         if self.viewport != DeviceViewport::Desktop {
+            if scale_changed {
+                self.last_synced_display_scale = next.display_scale;
+                if let Some(worker) = &self.worker {
+                    worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(next));
+                }
+            }
             return;
         }
         if self.measured_container_px().is_none() {
             return;
         }
-        let next = self.effective_viewport();
-        let scale_changed = (self.last_synced_display_scale - next.display_scale).abs() > 0.01;
         if !scale_changed
             && !desktop_viewport_needs_sync(
                 self.last_synced_desktop_vp,
@@ -221,6 +227,7 @@ impl BrowserPane {
         let seq = self.bump_nav_seq();
         self.settle_nav_aborted(prev_nav_id, true, cx);
         if let Some(worker) = &self.worker {
+            worker.stop_loading_immediately();
             worker.submit_command(seq, WorkerCommand::StopLoading);
             worker.submit_command(seq, WorkerCommand::CaptureFrame);
             if let Some(prev) = self.last_live_frame.clone() {

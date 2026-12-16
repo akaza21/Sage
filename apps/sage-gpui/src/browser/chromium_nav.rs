@@ -113,4 +113,75 @@ impl ChromiumSession {
             }
         }
     }
+
+    pub(super) fn read_nav_state(&mut self) -> Result<(String, String, bool, bool), CdpError> {
+        let hist = match self.send_cdp("Page.getNavigationHistory", json!({})) {
+            Ok(h) => h,
+            Err(e) if e.is_transport() => return Err(e),
+            Err(_) => return Ok((String::new(), String::new(), false, false)),
+        };
+        let idx = hist["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let entries = hist["entries"].as_array();
+        let cur = entries.and_then(|e| e.get(idx));
+        let field = |k| cur.and_then(|v| v[k].as_str()).unwrap_or("").to_owned();
+        let (title, url, back, fwd) = (
+            field("title"),
+            field("url"),
+            idx > 0,
+            idx + 1 < entries.map_or(0, Vec::len),
+        );
+        let is_error_page = self
+            .send_cdp("Page.getFrameTree", json!({}))
+            .ok()
+            .is_some_and(|tree| {
+                let frame = tree.pointer("/frameTree/frame");
+                let has_unreachable = frame
+                    .and_then(|f| f.get("unreachableUrl"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty());
+                let frame_url = frame
+                    .and_then(|f| f.get("url"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                has_unreachable || frame_url.starts_with("chrome-error://")
+            });
+        self.last_title.clone_from(&title);
+        self.last_url.clone_from(&url);
+        self.last_can_go_back = back;
+        self.last_can_go_forward = fwd;
+        self.last_is_error_page = is_error_page;
+        Ok((title, url, back, fwd))
+    }
+
+    pub(super) fn maybe_capture_favicon(&mut self, url: &str) -> Option<(String, Vec<u8>)> {
+        if self.sandbox.is_some() || self.last_is_error_page {
+            return None;
+        }
+        let origin = super::clear_data::origin_of_url(url)?;
+        if self.last_favicon_origin.as_deref() == Some(origin.as_str()) {
+            return None;
+        }
+        let attempts = match &self.favicon_attempts {
+            Some((prev, n)) if prev == &origin => *n,
+            _ => 0,
+        };
+        if attempts >= 2 {
+            return None;
+        }
+        self.favicon_attempts = Some((origin.clone(), attempts + 1));
+        let res = self
+            .send_cdp(
+                "Runtime.evaluate",
+                json!({
+                    "expression": super::favicons::FAVICON_CAPTURE_JS,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
+            )
+            .ok()?;
+        let data_url = res.pointer("/result/value").and_then(Value::as_str)?;
+        let png = super::favicons::decode_admitted_favicon_data_url(data_url)?;
+        self.last_favicon_origin = Some(origin.clone());
+        Some((origin, png))
+    }
 }

@@ -58,17 +58,18 @@ pub fn compute_physical_browser_viewport(
         preset_dims
     };
     let zoom = (f64::from(zoom_pct) / 100.0).clamp(0.5, 2.0);
+    // P3-9: keep css_dim * device_scale == physical_dim across extreme zoom (50%..200%).
+    let device_scale = (dpr * zoom).clamp(0.5, 4.0);
     let css_width = (f64::from(base_w) / zoom)
         .round()
-        .clamp(MIN_VIEWPORT_PX, MAX_VIEWPORT_PX) as u32;
+        .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
     let css_height = (f64::from(base_h) / zoom)
         .round()
-        .clamp(MIN_VIEWPORT_PX, MAX_VIEWPORT_PX) as u32;
-    let device_scale = (dpr * zoom).clamp(0.5, 4.0);
-    let physical_width = (f64::from(base_w) * dpr)
+        .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
+    let physical_width = (f64::from(css_width) * device_scale)
         .round()
         .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
-    let physical_height = (f64::from(base_h) * dpr)
+    let physical_height = (f64::from(css_height) * device_scale)
         .round()
         .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
     PhysicalViewport {
@@ -80,18 +81,6 @@ pub fn compute_physical_browser_viewport(
         display_scale: dpr,
         zoom,
     }
-}
-
-/// Computes the CDP viewport `(width, height, device_scale)` at 1.0 display scale.
-pub fn compute_browser_viewport(
-    is_desktop: bool,
-    preset_dims: (u32, u32),
-    container_px: Option<(f32, f32)>,
-    zoom_pct: u32,
-) -> (u32, u32, f64) {
-    let vp =
-        compute_physical_browser_viewport(is_desktop, preset_dims, container_px, zoom_pct, 1.0);
-    (vp.css_width, vp.css_height, vp.device_scale)
 }
 
 /// Returns `true` when the desktop preview viewport changed enough to warrant a CDP resize.
@@ -465,19 +454,4 @@ pub fn sandbox_fetch_command(
             json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
         ))
     }
-}
-
-/// Extracts a validated URL from a CDP `Page.windowOpen` event ONLY when triggered by a real
-/// user gesture (`params.userGesture == true`), preventing background script popup storms.
-pub fn classify_window_open_event(msg: &Value) -> Option<String> {
-    if msg["method"].as_str() != Some("Page.windowOpen") {
-        return None;
-    }
-    if msg.pointer("/params/userGesture").and_then(Value::as_bool) != Some(true) {
-        return None;
-    }
-    let raw = msg.pointer("/params/url").and_then(Value::as_str)?;
-    super::fetch::validate_and_normalize_url(raw)
-        .ok()
-        .map(|u| u.to_string())
 }
