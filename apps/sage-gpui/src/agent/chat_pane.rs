@@ -94,7 +94,8 @@ pub use self::md_style::{
 use self::pending_turn::{handle_pane_focus_click, render_chat_overview_overlay};
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
-    LoadedChatBodyProps, render_loaded_chat_body, render_return_thread_banner,
+    LoadedChatBodyProps, RenderLifecycleSync, render_loaded_chat_body, render_return_thread_banner,
+    sync_render_lifecycle,
 };
 use self::shimmer::shimmer_phase_now;
 pub use self::subagent_project::{
@@ -287,32 +288,19 @@ impl Render for ChatPane {
                 owns,
             )
         };
-        if self.last_chat_id != chat_id {
-            self.last_chat_id = chat_id.clone();
-            self.clear_transient_state(cx);
-            self.approval_input
-                .update(cx, |inp, cx| inp.set_value("", window, cx));
-        }
-        self.earlier_turns
-            .flush_scroll_restore(&self.scroll_handle, &pane, window);
-        self.resize_anchor.sync_on_render(
-            &self.scroll_handle,
-            slot_tag,
-            self.follow_bottom.is_following(),
+        sync_render_lifecycle(
+            self,
+            &RenderLifecycleSync {
+                chat_id: chat_id.as_deref(),
+                slot_tag,
+                revision,
+                show_find,
+                find_query: &find_query,
+            },
             &pane,
             window,
             cx,
         );
-        self.sync_pending_approval_state(chat_id.as_deref(), window, cx);
-        if show_find {
-            self.sync_find_cache(chat_id.as_deref(), revision, &find_query, cx);
-            self.flush_pending_find_enter_jump(cx);
-        } else {
-            self.find_matches.clear();
-            self.find_match_items.clear();
-            self.find_cache_key = None;
-            self.find_parse_cache.clear();
-        }
         let active_find = self.find_matches.get(self.find_match_idx).copied();
         let active_find_query =
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
@@ -369,6 +357,11 @@ impl Render for ChatPane {
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .debug_selector(move || format!("chat-pane-{slot_tag}"))
             .size_full()
+            .on_action(
+                cx.listener(|this, _: &crate::shell::DismissOverlay, _, cx| {
+                    this.dismiss_rewind_menu_overlay(cx);
+                }),
+            )
             .on_click(move |_, window, cx| {
                 handle_pane_focus_click(
                     &focus_st,

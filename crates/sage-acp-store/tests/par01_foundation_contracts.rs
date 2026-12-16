@@ -591,7 +591,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         },
     )
     .unwrap();
-    let bb3_page = load_chat_page(&conn, project_id, chat_id, None).unwrap();
+    let bb3_page = load_chat_page(&conn, project_id.clone(), chat_id.clone(), None).unwrap();
     let bb3_perm = bb3_page.turns.as_slice()[0]
         .items
         .as_slice()
@@ -618,5 +618,126 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ),
         "BB3/BB13: SQLite reload must preserve is_plan_approval and keep user_deny_note distinct from reason: {:?}",
         bb3_perm.content
+    );
+
+    // CC1 + CC2: inclusive fork semantics. Forking from the latest completed turn sends no
+    // `beforeTurnId` target (None) and records inclusive history (`load_fork_history` includes T1);
+    // forking from earlier T1 in a 2-turn chat targets T2 (cutting before T2, keeping T1).
+    let mut fork_caps = caps.clone();
+    fork_caps.rewind.fork_at = true;
+    fork_caps.rewind.targets = sage_acp_protocol::intent::RewindTargets::AnyUserMessage;
+    conn.execute(
+        "UPDATE agent_sessions SET capabilities_json=?1 WHERE id=?2",
+        params![
+            serde_json::to_string(&fork_caps).unwrap(),
+            session_id.as_str()
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE turns SET state='completed', terminal_at=500 WHERE id=?1",
+        [turn_id.as_str()],
+    )
+    .unwrap();
+    {
+        let tx = conn.transaction().unwrap();
+        sage_acp_store::record_native_turn(
+            &tx,
+            &sage_acp_store::AdapterStoreOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                turn_id: turn_id.clone(),
+                runtime_epoch,
+                binding_digest: hex64.clone(),
+                external_session_id: ExternalId::new("e", "ext-sess-1").unwrap(),
+            },
+            &ExternalId::new("n", "native-t1").unwrap(),
+            500,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    drop(conn);
+    let fork_src_1 = sage_acp_store::fork_source(&db, &project_id, &chat_id, &turn_id).unwrap();
+    assert!(
+        fork_src_1.target.is_none(),
+        "CC1/CC2: forking from latest completed turn must not cut before itself"
+    );
+    let child1 = SageChatId::parse("chat-fork-1").unwrap();
+    let mut conn = db.write_connection().unwrap();
+    {
+        let tx = conn.transaction().unwrap();
+        insert_chat_records(
+            &tx,
+            project_id.as_str(),
+            child1.as_str(),
+            "Forked 1",
+            "{}",
+            505,
+        )
+        .unwrap();
+        sage_acp_store::install_fork(
+            &tx,
+            &fork_src_1,
+            &child1,
+            &ExternalId::new("e", "ext-fork-1").unwrap(),
+            510,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    drop(conn);
+    let inherited1 = sage_acp_store::load_fork_history(
+        &db,
+        project_id.clone(),
+        chat_id.clone(),
+        child1.clone(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        inherited1.turns.as_slice().len(),
+        1,
+        "CC1: child forked from turn 1 must inherit turn 1 inclusively"
+    );
+
+    let turn2_id = SageTurnId::parse("turn-par01-2").unwrap();
+    let mut conn = db.write_connection().unwrap();
+    conn.execute(
+        "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at) VALUES(?1,?2,?3,?4,1,1,?5,'completed','correlated',1,520,530,530)",
+        params![turn2_id.as_str(), project_id.as_str(), chat_id.as_str(), session_id.as_str(), ClientIntentId::new().as_str()],
+    )
+    .unwrap();
+    {
+        let tx = conn.transaction().unwrap();
+        sage_acp_store::record_native_turn(
+            &tx,
+            &sage_acp_store::AdapterStoreOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                turn_id: turn2_id.clone(),
+                runtime_epoch,
+                binding_digest: hex64.clone(),
+                external_session_id: ExternalId::new("e", "ext-sess-1").unwrap(),
+            },
+            &ExternalId::new("n", "native-t2").unwrap(),
+            530,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    drop(conn);
+    let fork_src_earlier =
+        sage_acp_store::fork_source(&db, &project_id, &chat_id, &turn_id).unwrap();
+    assert_eq!(
+        fork_src_earlier
+            .target
+            .as_ref()
+            .and_then(|t| t.native_turn_id.as_ref())
+            .map(|id| id.as_str()),
+        Some("native-t2"),
+        "CC1: forking from earlier T1 must target T2 so T1 stays included in the fork"
     );
 }

@@ -40,6 +40,51 @@ fn centered_turn_slot(child: impl IntoElement) -> gpui::Div {
         .child(child)
 }
 
+pub(super) struct RenderLifecycleSync<'a> {
+    pub(super) chat_id: Option<&'a str>,
+    pub(super) slot_tag: &'a str,
+    pub(super) revision: u64,
+    pub(super) show_find: bool,
+    pub(super) find_query: &'a str,
+}
+
+pub(super) fn sync_render_lifecycle(
+    pane_ref: &mut ChatPane,
+    sync: &RenderLifecycleSync<'_>,
+    pane: &Entity<ChatPane>,
+    window: &mut gpui::Window,
+    cx: &mut Context<ChatPane>,
+) {
+    if pane_ref.last_chat_id.as_deref() != sync.chat_id {
+        pane_ref.last_chat_id = sync.chat_id.map(str::to_owned);
+        pane_ref.clear_transient_state(cx);
+        pane_ref
+            .approval_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+    }
+    pane_ref
+        .earlier_turns
+        .flush_scroll_restore(&pane_ref.scroll_handle, pane, window);
+    pane_ref.resize_anchor.sync_on_render(
+        &pane_ref.scroll_handle,
+        sync.slot_tag,
+        pane_ref.follow_bottom.is_following(),
+        pane,
+        window,
+        cx,
+    );
+    pane_ref.sync_pending_approval_state(sync.chat_id, window, cx);
+    if sync.show_find {
+        pane_ref.sync_find_cache(sync.chat_id, sync.revision, sync.find_query, cx);
+        pane_ref.flush_pending_find_enter_jump(cx);
+    } else {
+        pane_ref.find_matches.clear();
+        pane_ref.find_match_items.clear();
+        pane_ref.find_cache_key = None;
+        pane_ref.find_parse_cache.clear();
+    }
+}
+
 pub(super) fn render_loaded_chat_body(
     pane_ref: &mut ChatPane,
     props: &LoadedChatBodyProps<'_>,

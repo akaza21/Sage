@@ -467,4 +467,13 @@ fn par04_captured_codex_turn_parity_contracts() {
         vec!["pid-tail", "pid-dev"],
         "BB7: active foreground processId must be excluded while read-only tail -f and npm run dev stay"
     );
+
+    // CC2: Codex fork requests persist the forked rollout (`"ephemeral": false`, no `beforeTurnId`).
+    let thread_id = RequiredText::new("threadId", "thread-par04").unwrap();
+    let fork_req = sage_binding_codex::OutgoingRequest::fork(902, &thread_id, None)
+        .expect("codex latest-turn fork request");
+    let fork_json: serde_json::Value = serde_json::from_slice(&fork_req.bytes).expect("fork json");
+    assert_eq!(fork_json["method"], "thread/fork");
+    assert_eq!(fork_json["params"]["ephemeral"], json!(false));
+    assert!(fork_json["params"].get("beforeTurnId").is_none());
 }

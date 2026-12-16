@@ -57,6 +57,9 @@ impl WorkbenchState {
                 }
             }
         }
+        if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            self.runtime.persist_active_chat_id(&pid, &chat_id);
+        }
         self.active_chat_id = Some(chat_id);
         self.reload_visible_chats();
         self.sync_active_selection_fields();

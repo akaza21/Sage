@@ -1,31 +1,66 @@
 //! Async GPUI state actions for native chat Fork (`H1`), Rewind (`H1`), and Retry-in-place (`O4`).
 
 use gpui::Context;
+use sage_acp_store::{ItemContent, TextRole};
 
 use super::WorkbenchState;
 
+fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
+    let loaded = state.chat_pages.get(chat_id)?;
+    let turn = loaded
+        .page
+        .turns
+        .as_slice()
+        .iter()
+        .find(|t| t.id.as_str() == turn_id)?;
+    turn.items
+        .as_slice()
+        .iter()
+        .find_map(|item| match &item.content {
+            ItemContent::UserPrompt { text }
+            | ItemContent::Text {
+                role: TextRole::User,
+                text,
+                ..
+            } if !text.as_str().trim().is_empty() => Some(text.as_str().to_owned()),
+            _ => None,
+        })
+}
+
 impl WorkbenchState {
-    /// Forks `chat_id` from `turn_id` on a background thread, then refreshes and selects the child chat.
+    /// Forks `chat_id` from `turn_id` on a background thread, inheriting parent composer
+    /// settings (`CC2`), then refreshes and selects the linked child chat.
     pub fn fork_chat_from_turn(
         &mut self,
         chat_id: String,
         turn_id: String,
         cx: &mut Context<Self>,
     ) {
+        if !self.fork_rewind_in_flight.insert(chat_id.clone()) {
+            return;
+        }
         let Some(project_id) = self.strict_project_id_for_chat(&chat_id) else {
+            self.fork_rewind_in_flight.remove(&chat_id);
             self.push_toast("Cannot fork: chat project not found.", true);
             cx.notify();
             return;
         };
+        let parent_selection = self.selection_for_chat(&chat_id);
         let rt = self.runtime.clone();
+        let source_chat = chat_id.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
                 .spawn(async move { rt.fork_chat_from_turn(&project_id, &chat_id, &turn_id) })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                s.fork_rewind_in_flight.remove(&source_chat);
                 match res {
                     Ok(child_id) => {
+                        s.insert_chat_selection(child_id.clone(), parent_selection);
+                        if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
+                            s.runtime.persist_active_chat_id(&pid, &child_id);
+                        }
                         s.reload_bootstrap_selecting(Some(child_id));
                         s.push_toast("Forked chat", false);
                     }
@@ -37,8 +72,10 @@ impl WorkbenchState {
         .detach();
     }
 
-    /// Rewinds `chat_id` before `turn_id` (optionally restoring files and/or resending `resend_prompt`
-    /// in place for `O4` Retry).
+    /// Rewinds `chat_id` before `turn_id` (optionally restoring files and/or resending
+    /// `resend_prompt` in place for `O4` Retry). Restores the rewound turn's prompt text into
+    /// the composer when not resending (`CC5`/`P2-6`), and preloads the updated page off the UI
+    /// thread (`P3-19`).
     pub fn rewind_chat_to_turn(
         &mut self,
         chat_id: String,
@@ -48,11 +85,19 @@ impl WorkbenchState {
         resend_prompt: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !self.fork_rewind_in_flight.insert(chat_id.clone()) {
+            return;
+        }
         let Some(project_id) = self.strict_project_id_for_chat(&chat_id) else {
+            self.fork_rewind_in_flight.remove(&chat_id);
             self.push_toast("Cannot rewind: chat project not found.", true);
             cx.notify();
             return;
         };
+        let rewound_prompt = resend_prompt
+            .is_none()
+            .then(|| turn_user_prompt_text(self, &chat_id, &turn_id))
+            .flatten();
         let rt = self.runtime.clone();
         let pid_bg = project_id.clone();
         let cid_bg = chat_id.clone();
@@ -64,12 +109,19 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                s.fork_rewind_in_flight.remove(&chat_id);
                 match res {
-                    Ok(summary) => {
-                        s.reload_chat_page(&project_id, &chat_id);
+                    Ok((summary, refreshed_page)) => {
+                        if let Some(page) = refreshed_page {
+                            s.apply_loaded_chat_page(&chat_id, page);
+                        }
                         if let Some(prompt) = resend_prompt {
                             let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
                         } else {
+                            if let Some(prompt) = rewound_prompt {
+                                s.restored_drafts.insert(chat_id.clone(), prompt);
+                                s.request_composer_focus();
+                            }
                             let msg = summary.unwrap_or_else(|| {
                                 if restore_files {
                                     "Rewound conversation and restored files".to_owned()

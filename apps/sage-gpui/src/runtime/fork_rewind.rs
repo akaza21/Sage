@@ -63,6 +63,16 @@ impl BackendRuntime {
         {
             Ok(child_id) => {
                 let _ = self.inner.acp.release_native_fork(&source, &external, true);
+                if let Ok(child_cid) = SageChatId::parse(child_id.clone())
+                    && let Ok(child_page) = self.inner.acp.load_chat_page(pid, child_cid, None)
+                    && let Some(child_sid) = child_page.current_session_id
+                {
+                    let _ = self.inner.settings.carry_chat_access(
+                        source.session_id.as_str(),
+                        child_sid.as_str(),
+                        sage_core::time::now_millis(),
+                    );
+                }
                 self.invalidate_layout_cache();
                 Ok(child_id)
             }
@@ -86,7 +96,7 @@ impl BackendRuntime {
         session_id: &str,
         turn_id: &str,
         restore_files: bool,
-    ) -> AppResult<Option<String>> {
+    ) -> AppResult<(Option<String>, Option<sage_acp_store::AcpChatPage>)> {
         let pid = SageProjectId::parse(project_id).map_err(bad_req)?;
         let cid = SageChatId::parse(chat_id).map_err(bad_req)?;
         let sid = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
@@ -131,6 +141,54 @@ impl BackendRuntime {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
         });
-        Ok(summary.map(|s| s.as_str().to_owned()))
+        let refreshed = self.load_chat_page(project_id, chat_id).ok();
+        Ok((summary.map(|s| s.as_str().to_owned()), refreshed))
+    }
+
+    /// Appends inherited parent turns up to the fork boundary onto a forked child chat page (`CC1`).
+    pub(super) fn append_inherited_fork_turns(
+        &self,
+        project: &SageProjectId,
+        page: &mut sage_acp_store::AcpChatPage,
+    ) {
+        const MAX_FORK_HOPS: usize = 4;
+        const PAGE_TURN_CAP: usize = 20;
+        let mut child_id = page.chat_id.clone();
+        let mut parent_opt = page.forked_from.clone();
+        let mut combined = page.turns.as_slice().to_vec();
+        let mut seen: std::collections::HashSet<String> =
+            combined.iter().map(|t| t.id.as_str().to_owned()).collect();
+        for _ in 0..MAX_FORK_HOPS {
+            let Some(parent_id) = parent_opt.take() else {
+                break;
+            };
+            if combined.len() >= PAGE_TURN_CAP {
+                break;
+            }
+            let Ok(parent_page) = sage_acp_store::load_fork_history(
+                &self.inner.database,
+                project.clone(),
+                parent_id.clone(),
+                child_id.clone(),
+                None,
+            ) else {
+                break;
+            };
+            for turn in parent_page.turns.as_slice() {
+                if combined.len() >= PAGE_TURN_CAP {
+                    break;
+                }
+                if seen.insert(turn.id.as_str().to_owned()) {
+                    combined.push(turn.clone());
+                }
+            }
+            child_id = parent_id;
+            parent_opt = parent_page.forked_from;
+        }
+        if combined.len() > page.turns.as_slice().len()
+            && let Ok(bounded) = sage_acp_protocol::contract::BoundedVec::new("turns", combined)
+        {
+            page.turns = bounded;
+        }
     }
 }

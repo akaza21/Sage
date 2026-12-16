@@ -177,11 +177,18 @@ impl WorkbenchState {
         let model_id =
             sage_domain::harness::ModelOption::launched(self.cached_models_for_harness(&hid), None)
                 .map(|m| m.id.clone());
+        let access_mode = self
+            .runtime
+            .settings()
+            .chat_draft_access(chat_id)
+            .ok()
+            .flatten()
+            .map(|c| c.mode);
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),
             model_id,
             effort: None,
-            access_mode: None,
+            access_mode,
         })
     }
 

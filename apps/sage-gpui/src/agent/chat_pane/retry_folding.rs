@@ -229,18 +229,48 @@ pub(super) fn render_chronological_turn_rows(
             .as_slice()
             .iter()
             .find(|s| s.id == proj.session_id);
+        let in_current_session =
+            args.chat.page.current_session_id.as_ref() == Some(&proj.session_id);
+        let turns_removed = chrono_turns[idx..]
+            .iter()
+            .filter(|(_, t, _)| t.session_id == proj.session_id)
+            .count();
+        let turn_has_file_changes = chrono_turns[idx..].iter().any(|(_, t, _)| {
+            t.session_id == proj.session_id
+                && (!super::format::collect_turn_file_changes(t.items.as_slice())
+                    .0
+                    .is_empty()
+                    || t.items.as_slice().iter().any(|it| {
+                        it.tool_state == Some(sage_acp_protocol::lifecycle::ToolState::Completed)
+                            && matches!(
+                                &it.content,
+                                ItemContent::ToolCall {
+                                    presentation: sage_acp_store::ToolPresentation::Edit { .. }
+                                        | sage_acp_store::ToolPresentation::Create { .. }
+                                        | sage_acp_store::ToolPresentation::Delete { .. }
+                                        | sage_acp_store::ToolPresentation::Move { .. },
+                                    ..
+                                }
+                            )
+                    }))
+        });
         let turn_actions = if hide_user_bubble {
             super::turn_actions::TurnMessageActions::default()
         } else {
             sess.map(|s| {
                 super::turn_actions::resolve_turn_message_actions(
-                    s.capabilities.rewind,
-                    vm.terminal,
-                    is_latest,
-                    proj.conversation_target,
-                    s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
-                    false,
-                    args.chat_running,
+                    super::turn_actions::TurnActionInput {
+                        rewind: s.capabilities.rewind,
+                        turn_is_terminal: vm.terminal,
+                        turn_is_latest: is_latest,
+                        turn_has_target: proj.conversation_target,
+                        turn_in_current_session: in_current_session,
+                        turn_has_file_changes,
+                        turns_removed,
+                        session_is_hot: s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
+                        read_only: false,
+                        chat_running: args.chat_running,
+                    },
                 )
             })
             .unwrap_or_default()

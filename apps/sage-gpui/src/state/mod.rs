@@ -20,6 +20,7 @@ mod overview_ops;
 mod pending_send;
 pub mod scroll_memory;
 mod selection;
+mod selection_access;
 mod split_ops;
 mod steer;
 mod subagent_ops;
@@ -198,6 +199,8 @@ pub struct WorkbenchState {
     pub(crate) harness_signed_in_at: HashMap<String, i64>,
     pub(crate) composer_focus_seq: u64,
     pub(crate) focused_composer_handle: Option<(&'static str, gpui::FocusHandle)>,
+    /// Chats with an active fork/rewind operation in flight so double-clicks never duplicate (`P3-2`).
+    pub(crate) fork_rewind_in_flight: HashSet<String>,
     pub(crate) root_focus_handle: Option<gpui::FocusHandle>,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
@@ -370,6 +373,7 @@ impl WorkbenchState {
             harness_signed_in_at: HashMap::new(),
             composer_focus_seq: 0,
             focused_composer_handle: None,
+            fork_rewind_in_flight: HashSet::new(),
             root_focus_handle: None,
             next_chip_id: 1,
             next_attach_id: 1,

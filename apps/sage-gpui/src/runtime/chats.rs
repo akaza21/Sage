@@ -206,6 +206,26 @@ impl BackendRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
+    /// Persists the user's last selected chat in `project_layouts.active_tab_id` (`CC4`).
+    pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
+        let mut layout = self.current_layout_for(project_id);
+        if layout.active_tab_id.as_deref() == Some(chat_id) {
+            return;
+        }
+        if !layout
+            .tabs
+            .iter()
+            .any(|t| t.kind == "chat" && t.id == chat_id)
+        {
+            return;
+        }
+        layout.active_tab_id = Some(chat_id.to_owned());
+        let _ = self.inner.database.persist_project_layout(&layout);
+        if let Ok(mut guard) = self.inner.last_layout.lock() {
+            *guard = Some(layout);
+        }
+    }
+
     pub(super) fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
         if let Some(cached) = self
             .inner

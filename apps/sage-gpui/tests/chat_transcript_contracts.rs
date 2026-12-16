@@ -1921,17 +1921,24 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     let earliest_mounted_y = turn_ids
         .iter()
         .find_map(|tid| (tid != &anchor_tid).then(|| turn_y(vcx, tid)).flatten());
-    assert_ne!(
-        y_after_home,
-        Some(y_before_pgup),
-        "BB25/L4: Home must move viewport away from bottom anchor (before={y_before_pgup}, after_home={y_after_home:?})"
-    );
     assert!(
-        earliest_mounted_y.is_some_and(|y| (-40.0..320.0).contains(&y)),
-        "R9/L4: Home must bring the earliest mounted turn into the top of the viewport (earliest_mounted_y={earliest_mounted_y:?})"
+        y_after_home.is_none_or(|y| y > y_before_pgup + 100.0),
+        "P3-16/L4: Home must move viewport upward from bottom anchor (before={y_before_pgup}, after_home={y_after_home:?})"
+    );
+    let home_earliest_y = earliest_mounted_y.expect("R9/L4: earliest turn mounted after Home");
+    assert!(
+        (-40.0..320.0).contains(&home_earliest_y),
+        "R9/L4: Home must bring earliest mounted turn into top of viewport (y={home_earliest_y})"
     );
     vcx.simulate_keystrokes("pagedown");
     draw_settle(vcx);
+    let after_pgdn_earliest = turn_ids
+        .iter()
+        .find_map(|tid| (tid != &anchor_tid).then(|| turn_y(vcx, tid)).flatten());
+    assert!(
+        after_pgdn_earliest.is_none_or(|y| y < home_earliest_y - 100.0),
+        "P3-16/L4: PageDown must scroll transcript downward (home={home_earliest_y}, after_pgdn={after_pgdn_earliest:?})"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -2459,8 +2466,11 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-done")
-            .is_some(),
-        "L-S5: approved SwitchMode plan markdown card must remain visible in transcript"
+            .is_some()
+            && vcx
+                .debug_bounds("turn-work-hdr:closed:Worked for 5s")
+                .is_none(),
+        "L-S5/R6/P3-16: approved SwitchMode plan card must render while redundant 'Drafted plan' work row is suppressed"
     );
     // BB20 + AA4: transitioning t3 from Running -> Completed hides the live preview row.
     state.update(vcx, |s, cx| {
@@ -2504,10 +2514,11 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     use sage_acp_protocol::intent::{RewindCapability, RewindEffects, RewindTargets};
     use sage_domain::harness::{HarnessDefinition, HarnessTransport, HarnessUnavailableReason};
     use sage_gpui::agent::{
-        TurnMessageActions, outdated_harness_prompt_for, resolve_turn_message_actions,
+        TurnActionInput, TurnMessageActions, outdated_harness_prompt_for,
+        resolve_turn_message_actions,
     };
 
-    // H1: table-driven capability matrix across Claude, Codex (>=0.167 / <0.167), Pi, Antigravity.
+    // H1 + P1-2 + CC6 + P3-1 + P3-3: contract checks for turn-action capability gating.
     let claude_326 = RewindCapability {
         effects: RewindEffects {
             conversation: true,
@@ -2520,88 +2531,78 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         runtime_checkpoint: false,
         fork_latest: false,
     };
-    let codex_ok = RewindCapability {
+    let claude_no_preview = RewindCapability {
         effects: RewindEffects {
             conversation: true,
-            files: false,
+            files: true,
             file_preview: false,
         },
-        targets: RewindTargets::AnyTurn,
-        fork_at: true,
-        on_resume: false,
-        runtime_checkpoint: true,
-        fork_latest: false,
-    };
-    let pi_cap = RewindCapability {
-        targets: RewindTargets::AnyUserMessage,
-        fork_at: true,
-        ..Default::default()
+        ..claude_326
     };
     let acp_cap = RewindCapability::latest_fork(false);
-    for (name, cap, hot, expect) in [
-        (
-            "claude-hot",
-            claude_326,
-            true,
-            TurnMessageActions {
-                can_fork: true,
-                can_rewind_conversation: true,
-                can_rewind_files: true,
-                retry_uses_rewind: true,
-            },
-        ),
-        (
-            "claude-cold",
-            claude_326,
-            false,
-            TurnMessageActions {
-                can_fork: false,
-                can_rewind_conversation: true,
-                can_rewind_files: false,
-                retry_uses_rewind: true,
-            },
-        ),
-        (
-            "codex-hot",
-            codex_ok,
-            true,
-            TurnMessageActions {
-                can_fork: true,
-                can_rewind_conversation: true,
-                can_rewind_files: false,
-                retry_uses_rewind: true,
-            },
-        ),
-        (
-            "codex-below-floor",
-            RewindCapability::default(),
-            true,
-            TurnMessageActions::default(),
-        ),
-        (
-            "pi-hot",
-            pi_cap,
-            true,
-            TurnMessageActions {
-                can_fork: true,
-                can_rewind_conversation: false,
-                can_rewind_files: false,
-                retry_uses_rewind: false,
-            },
-        ),
-        (
-            "antigravity-acp",
-            acp_cap,
-            true,
-            TurnMessageActions::default(),
-        ),
-    ] {
-        assert_eq!(
-            resolve_turn_message_actions(cap, true, false, true, hot, false, false),
-            expect,
-            "H1 matrix mismatch for {name}"
-        );
-    }
+    let base_in = TurnActionInput {
+        rewind: claude_326,
+        turn_has_target: true,
+        turn_in_current_session: true,
+        turn_is_terminal: true,
+        turn_is_latest: true,
+        turn_has_file_changes: true,
+        session_is_hot: true,
+        chat_running: false,
+        read_only: false,
+        turns_removed: 1,
+    };
+    assert_eq!(
+        resolve_turn_message_actions(base_in),
+        TurnMessageActions {
+            can_fork: true,
+            can_rewind_conversation: true,
+            can_rewind_files: true,
+            retry_uses_rewind: true,
+            turns_removed: 1,
+        },
+        "H1: latest hot Claude turn with file changes enables fork, file rewind, and rewind-retry"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            turn_is_latest: false,
+            ..base_in
+        })
+        .retry_uses_rewind,
+        "P1-2: Retry on an older turn must NOT silently rewind later turns"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            turn_has_file_changes: false,
+            ..base_in
+        })
+        .can_rewind_files,
+        "CC6: read-only turn must NOT offer Restore files"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            rewind: claude_no_preview,
+            ..base_in
+        })
+        .can_rewind_files,
+        "P3-1: file_preview=false must NOT offer Restore files"
+    );
+    assert_eq!(
+        resolve_turn_message_actions(TurnActionInput {
+            turn_in_current_session: false,
+            ..base_in
+        }),
+        TurnMessageActions::default(),
+        "CC1: inherited parent turns in a forked chat are read-only"
+    );
+    assert_eq!(
+        resolve_turn_message_actions(TurnActionInput {
+            rewind: acp_cap,
+            ..base_in
+        }),
+        TurnMessageActions::default(),
+        "H1: unsupported ACP session hides Fork/Rewind"
+    );
 
     // H1 + H3 GPUI test: Fork & Rewind controls respect capabilities; outdated harness prompt shows in composer.
     let base = std::env::temp_dir().join(format!("sage-h1-h3-gpui-{}", std::process::id()));
@@ -2664,6 +2665,34 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         };
     page.current_session_id = Some(sess_id.clone());
     page.sessions = BoundedVec::new("sessions", vec![mk_sess(caps.clone())]).unwrap();
+    let turn_edit = ItemProjection {
+        id: SageItemId::parse("i-edit1").unwrap(),
+        project_id: page.project_id.clone(),
+        chat_id: page.chat_id.clone(),
+        session_id: sess_id.clone(),
+        turn_id: tid.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 2,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: ItemLifecycle::Completed,
+        tool_state: Some(sage_acp_protocol::lifecycle::ToolState::Completed),
+        content: ItemContent::ToolCall {
+            presentation: sage_acp_store::ToolPresentation::Edit {
+                label: SafeText::new("l", "Edit src/lib.rs").unwrap(),
+                resources: BoundedVec::default(),
+                additions: Some(2),
+                deletions: Some(1),
+                preview_hunk: None,
+            },
+            input_summary: None,
+            output_summary: None,
+        },
+        revision: EntityRevision::ZERO,
+        created_at: 10_500,
+        updated_at: 10_500,
+        terminal_at: Some(10_500),
+    };
     let turn = TurnProjection {
         conversation_target: true,
         attached_context: Vec::new(),
@@ -2703,6 +2732,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
                     updated_at: 10_000,
                     terminal_at: Some(10_000),
                 },
+                turn_edit,
                 ItemProjection {
                     id: SageItemId::parse("i-a1").unwrap(),
                     project_id: page.project_id.clone(),
@@ -2710,7 +2740,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
                     session_id: sess_id.clone(),
                     turn_id: tid.clone(),
                     runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                    ordinal: 2,
+                    ordinal: 3,
                     origin: ItemOrigin::Primary,
                     activity_id: None,
                     lifecycle: ItemLifecycle::Completed,
@@ -2814,7 +2844,36 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             && vcx
                 .debug_bounds("rewind-choice-files-primary-turn-h1-1")
                 .is_some(),
-        "H1: clicking rewind on file-rewind-capable session must offer conversation-only and restore-files choices"
+        "H1/CC6: clicking rewind on a file-editing turn offers conversation-only and restore-files"
+    );
+    // P3-2: pressing Escape closes the rewind choice overlay.
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("rewind-choice-conv-primary-turn-h1-1")
+            .is_none(),
+        "P3-2: Escape must dismiss the rewind choice menu"
+    );
+    // CC3 + CC4: persisted per-chat access mode and active chat id survive bootstrap reload.
+    let rt_check = state.read_with(vcx, |s, _| s.runtime.clone());
+    let cid2 = rt_check.create_chat(&pid).unwrap();
+    let _ = rt_check.settings().set_chat_access(
+        sess_id.as_str(),
+        sage_acp_protocol::access_mode::SessionAccessMode::Plan,
+        100,
+    );
+    rt_check.persist_active_chat_id(&pid, &cid2);
+    let snap = rt_check.bootstrap().expect("bootstrap snapshot");
+    assert_eq!(
+        snap.active_tab_id.as_deref(),
+        Some(cid2.as_str()),
+        "CC4: persisted active chat id must survive restart in bootstrap snapshot"
+    );
+    assert_eq!(
+        rt_check.settings().chat_access(sess_id.as_str()).unwrap(),
+        Some(sage_acp_protocol::access_mode::SessionAccessMode::Plan),
+        "CC3: persisted per-chat access mode must reload across restart"
     );
     // H3: outdated harness banner renders above composer with Copy / Re-check / Settings.
     assert!(

@@ -241,7 +241,11 @@ impl OutgoingRequest {
         thread_id: &RequiredText<512>,
         before: Option<&str>,
     ) -> Result<Self, RequestError> {
-        let mut params = json!({"threadId": thread_id.as_str(), "excludeTurns": true});
+        let mut params = json!({
+            "threadId": thread_id.as_str(),
+            "excludeTurns": true,
+            "ephemeral": false
+        });
         if let Some(before) = before {
             params["beforeTurnId"] = json!(before);
         }

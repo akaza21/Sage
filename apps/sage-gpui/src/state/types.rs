@@ -420,6 +420,7 @@ pub(super) struct AsyncRefreshState {
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
     pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
+    pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
     pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,

@@ -5,9 +5,8 @@ use std::time::Instant;
 
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
-use sage_ui_model::ChatViewModelCache;
 
-use super::{LoadedChat, RightPaneLens, WorkbenchState};
+use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::BackendEvent;
 
 impl WorkbenchState {
@@ -117,13 +116,19 @@ impl WorkbenchState {
                     .as_deref()
                     .is_some_and(|cid| !rail_ids.contains(cid))
             {
-                self.active_chat_id = self
-                    .projects
-                    .iter()
-                    .chain(self.unscoped_chats.iter())
-                    .find(|p| p.id == project.id)
-                    .and_then(|p| p.rail_chats.first())
-                    .map(|c| c.id.clone());
+                let persisted_active = snap
+                    .active_tab_id
+                    .as_deref()
+                    .filter(|cid| rail_ids.contains(*cid))
+                    .map(str::to_owned);
+                self.active_chat_id = persisted_active.or_else(|| {
+                    self.projects
+                        .iter()
+                        .chain(self.unscoped_chats.iter())
+                        .find(|p| p.id == project.id)
+                        .and_then(|p| p.rail_chats.first())
+                        .map(|c| c.id.clone())
+                });
             }
             // S-94 invariant: whenever a split pair is active, `active_chat_id` must belong
             // to that pair so panes, highlight, title bar, and sidebar logos always agree.
@@ -181,23 +186,6 @@ impl WorkbenchState {
         for chat_id in visible {
             self.reload_chat_page(&project_id, &chat_id);
         }
-    }
-
-    pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str) {
-        let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
-            return;
-        };
-        self.scan_chat_pull_requests(chat_id, &page);
-        if let Some(entry) = self.chat_pages.get_mut(chat_id) {
-            entry.view = entry.cache.apply_page(&page).clone();
-            entry.page = page;
-        } else {
-            let mut cache = ChatViewModelCache::new();
-            let view = cache.apply_page(&page).clone();
-            self.chat_pages
-                .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
-        }
-        self.seed_chat_selection_from_page(chat_id);
     }
 
     pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {

@@ -52,10 +52,15 @@ impl BackendRuntime {
     ) -> AppResult<AcpChatPage> {
         let project = SageProjectId::parse(project_id).map_err(invalid)?;
         let chat = SageChatId::parse(chat_id).map_err(invalid)?;
-        self.inner
+        let mut page = self
+            .inner
             .acp
-            .load_chat_page(project, chat, cursor)
-            .map_err(invalid)
+            .load_chat_page(project.clone(), chat, cursor.clone())
+            .map_err(invalid)?;
+        if cursor.is_none() && page.next_cursor.is_none() {
+            self.append_inherited_fork_turns(&project, &mut page);
+        }
+        Ok(page)
     }
 
     /// Cancels an in-flight cold-start `send_prompt_async` task for `chat_id` if one is running.

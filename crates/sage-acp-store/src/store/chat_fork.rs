@@ -91,19 +91,25 @@ pub(super) fn fork_source_in(
         });
     }
     super::turn_undo::intent::ensure_settled_in(connection, project_id.as_str(), chat_id.as_str())?;
-    let target = if rewind.fork_latest
-        || rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn
-    {
-        require_latest_completed(connection, &session, turn_id)?;
-        None
-    } else {
-        Some(super::rewind::target(
-            connection,
-            project_id.as_str(),
-            chat_id.as_str(),
-            &session,
-            turn_id.as_str(),
-        )?)
+    let next_turn_id = next_visible_turn_after_completed(connection, &session, turn_id)?;
+    let target = match next_turn_id {
+        None => None,
+        Some(next_id) => {
+            if rewind.fork_latest
+                || rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn
+            {
+                return Err(StoreError::Conflict {
+                    resource: "forkTurn",
+                });
+            }
+            Some(super::rewind::target(
+                connection,
+                project_id.as_str(),
+                chat_id.as_str(),
+                &session,
+                &next_id,
+            )?)
+        }
     };
     Ok(ForkSource {
         project_id: project_id.clone(),
@@ -119,36 +125,52 @@ pub(super) fn fork_source_in(
     })
 }
 
-/// The fork is cut at the native thread's latest reply, so the Turn must be
-/// the session's latest visible one and no undone Turn may still wait in
-/// that thread for its rewind.
-fn require_latest_completed(
+/// Validates that `turn_id` is a visible completed Turn of `session` with no
+/// pending rewind, and returns the next visible Turn id if an earlier Turn was
+/// chosen (so `ForkAt` cuts before that next Turn and keeps `turn_id` inclusive).
+fn next_visible_turn_after_completed(
     connection: &Connection,
     session: &str,
     turn_id: &SageTurnId,
-) -> Result<(), StoreError> {
+) -> Result<Option<String>, StoreError> {
     if super::turn_undo::pending_thread_rewind(connection, session)?.is_some() {
         return Err(StoreError::Conflict {
             resource: "forkTurn",
         });
     }
-    let latest: Option<(String, String)> = connection
+    let current: Option<(i64, String)> = connection
         .query_row(
             concat!(
-                "SELECT t.id,t.state FROM turns t WHERE t.session_id=?1 AND ",
+                "SELECT t.ordinal,t.state FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
                 super::turn_undo::visible_turn!("t.session_id", "t.id"),
-                " ORDER BY t.ordinal DESC LIMIT 1"
+                " LIMIT 1"
             ),
-            [session],
+            params![session, turn_id.as_str()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    match latest {
-        Some((id, state)) if id == turn_id.as_str() && state == "completed" => Ok(()),
-        _ => Err(StoreError::Conflict {
+    let Some((ordinal, state)) = current else {
+        return Err(StoreError::Conflict {
             resource: "forkTurn",
-        }),
+        });
+    };
+    if state != "completed" {
+        return Err(StoreError::Conflict {
+            resource: "forkTurn",
+        });
     }
+    connection
+        .query_row(
+            concat!(
+                "SELECT t.id FROM turns t WHERE t.session_id=?1 AND t.ordinal>?2 AND ",
+                super::turn_undo::visible_turn!("t.session_id", "t.id"),
+                " ORDER BY t.ordinal ASC LIMIT 1"
+            ),
+            params![session, ordinal],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
 }
 
 /// Installs the fork's head session (cold, `ready`, bound to the native fork
@@ -224,7 +246,7 @@ pub fn install_fork(
         "state": "committed",
         "parentChatId": source.chat_id.as_str(),
         "sourceTurnId": source.turn_id.as_str(),
-        "beforePrompt": source.target.is_some(),
+        "beforePrompt": false,
         "sourceSequence": transaction.query_row("SELECT COALESCE(MAX(sequence),0) FROM session_facts WHERE session_id=?1",[source.session_id.as_str()],|r|r.get::<_,i64>(0))?,
     })
     .to_string();

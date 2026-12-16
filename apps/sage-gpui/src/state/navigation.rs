@@ -4,7 +4,7 @@
 use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 
-use super::{MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
+use super::{LoadedChat, MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
 
 /// Opens a native folder picker and registers the chosen directory as a Sage project.
 pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
@@ -73,6 +73,31 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 }
 
 impl WorkbenchState {
+    pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str) {
+        let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
+            return;
+        };
+        self.apply_loaded_chat_page(chat_id, page);
+    }
+
+    pub(super) fn apply_loaded_chat_page(
+        &mut self,
+        chat_id: &str,
+        page: sage_acp_store::AcpChatPage,
+    ) {
+        self.scan_chat_pull_requests(chat_id, &page);
+        if let Some(entry) = self.chat_pages.get_mut(chat_id) {
+            entry.view = entry.cache.apply_page(&page).clone();
+            entry.page = page;
+        } else {
+            let mut cache = sage_ui_model::ChatViewModelCache::new();
+            let view = cache.apply_page(&page).clone();
+            self.chat_pages
+                .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
+        }
+        self.seed_chat_selection_from_page(chat_id);
+    }
+
     pub(super) fn reset_per_chat_transients(&mut self, next_chat_id: &str) {
         if self
             .subagent_stack
@@ -139,6 +164,9 @@ impl WorkbenchState {
         self.ensure_nav_history_seeded();
         self.reset_per_chat_transients(&chat_id);
         self.active_chat_id = Some(chat_id.clone());
+        if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            self.runtime.persist_active_chat_id(&pid, &chat_id);
+        }
         self.sync_active_selection_fields();
         self.record_current_nav_entry();
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {

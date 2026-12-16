@@ -1,11 +1,11 @@
-//! Capability-driven per-message Fork / Rewind / Retry actions (`H1`, `O4`).
+//! Capability-driven per-message Fork / Rewind / Retry actions (`H1`, `O4`, `P1-2`, `CC6`).
 //!
 //! Driven exclusively by `RewindCapability` from `SessionProjection::capabilities.rewind`
 //! (zero harness-name branching). Unsupported actions are hidden completely.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
@@ -16,6 +16,21 @@ use super::ChatPane;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
+/// Inputs used to derive valid per-turn message actions strictly from declared capability.
+#[derive(Debug, Clone, Copy)]
+pub struct TurnActionInput {
+    pub rewind: RewindCapability,
+    pub turn_is_terminal: bool,
+    pub turn_is_latest: bool,
+    pub turn_has_target: bool,
+    pub turn_in_current_session: bool,
+    pub turn_has_file_changes: bool,
+    pub turns_removed: usize,
+    pub session_is_hot: bool,
+    pub read_only: bool,
+    pub chat_running: bool,
+}
+
 /// Observable per-turn message actions admitted by the session's `RewindCapability`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TurnMessageActions {
@@ -23,49 +38,68 @@ pub struct TurnMessageActions {
     pub can_rewind_conversation: bool,
     pub can_rewind_files: bool,
     pub retry_uses_rewind: bool,
+    pub turns_removed: usize,
 }
 
 /// Computes which Fork / Rewind / Retry-in-place controls are valid for a turn strictly from
 /// its session's declared `RewindCapability` and residency (never by harness name).
-pub fn resolve_turn_message_actions(
-    rewind: RewindCapability,
-    turn_is_terminal: bool,
-    turn_is_latest: bool,
-    turn_has_target: bool,
-    session_is_hot: bool,
-    read_only: bool,
-    chat_running: bool,
-) -> TurnMessageActions {
-    if read_only || chat_running || !turn_is_terminal {
+pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageActions {
+    if input.read_only
+        || input.chat_running
+        || !input.turn_is_terminal
+        || !input.turn_in_current_session
+    {
         return TurnMessageActions::default();
     }
+    let rewind = input.rewind;
     let fork_target_ok = if rewind.fork_latest || rewind.targets == RewindTargets::LatestTurn {
-        turn_is_latest
+        input.turn_is_latest
     } else {
-        turn_has_target
+        input.turn_is_latest || input.turn_has_target
     };
-    let can_fork = rewind.fork_at && session_is_hot && fork_target_ok;
+    let can_fork = rewind.fork_at && input.session_is_hot && fork_target_ok;
     let rewind_target_ok = if rewind.targets == RewindTargets::LatestTurn {
-        turn_is_latest
+        input.turn_is_latest
     } else {
-        turn_has_target
+        input.turn_has_target
     };
     let can_rewind_conversation = rewind.effects.conversation
         && rewind_target_ok
-        && (session_is_hot || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn));
+        && (input.session_is_hot
+            || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn));
+    // CC6 + P3-1: offer Restore files ONLY when the harness supports file_preview AND
+    // the cut range actually changed at least one file.
     let can_rewind_files = can_rewind_conversation
-        && session_is_hot
+        && input.session_is_hot
         && rewind.effects.files
-        && (rewind.effects.file_preview || turn_is_latest);
+        && rewind.effects.file_preview
+        && input.turn_has_file_changes;
+    // P1-2: Retry-in-place rewinds ONLY on the latest turn so older turns never delete later turns.
+    let retry_uses_rewind = can_rewind_conversation && input.turn_is_latest;
     TurnMessageActions {
         can_fork,
         can_rewind_conversation,
         can_rewind_files,
-        retry_uses_rewind: can_rewind_conversation,
+        retry_uses_rewind,
+        turns_removed: if can_rewind_conversation {
+            input.turns_removed.max(1)
+        } else {
+            0
+        },
     }
 }
 
-/// Shared Retry button (`O4`): rewinds in place when supported, otherwise resends the prompt.
+impl ChatPane {
+    pub(super) fn dismiss_rewind_menu_overlay(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.rewind_menu_turn_id.take().is_some() {
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }
+}
+
+/// Shared Retry button (`O4`, `P1-2`): rewinds in place on the latest turn only, otherwise resends.
 pub(super) fn retry_turn_button(
     id: String,
     prompt_text: String,
@@ -76,7 +110,7 @@ pub(super) fn retry_turn_button(
     st: Entity<WorkbenchState>,
 ) -> Button {
     let tip = if use_rewind {
-        "Retry from here (rewinds turn)"
+        "Retry from here (rewinds latest turn)"
     } else {
         "Retry prompt"
     };
@@ -130,11 +164,13 @@ pub(super) struct RewindControlProps<'a> {
     pub session_id: String,
     pub turn_id: String,
     pub can_rewind_files: bool,
+    pub turns_removed: usize,
     pub menu_open: bool,
 }
 
-/// Shared `"Rewind to here"` button on user messages; offers inline `"Conversation only"` vs
-/// `"Restore files"` choice when the harness admits file restoration.
+/// Shared `"Rewind to before this message"` button on user messages (`P1-2`, `P2-6`, `P3-2`, `CC6`):
+/// asks confirmation whenever multiple turns would be removed or `"Restore files"` is available,
+/// and closes on outside click or Escape.
 pub(super) fn rewind_turn_control(
     props: RewindControlProps<'_>,
     pane: &Entity<ChatPane>,
@@ -148,17 +184,19 @@ pub(super) fn rewind_turn_control(
         session_id,
         turn_id,
         can_rewind_files,
+        turns_removed,
         menu_open,
     } = props;
     let dbg_btn = format!("rewind-u-{slot_tag}-{turn_id}");
-    if !can_rewind_files {
+    let needs_choice = can_rewind_files || turns_removed > 1;
+    if !needs_choice {
         return Button::new(SharedString::from(id))
             .debug_selector(move || dbg_btn.clone())
             .icon(IconName::Undo2)
             .ghost()
             .xsmall()
             .compact()
-            .tooltip("Rewind to here")
+            .tooltip("Rewind to before this message")
             .on_click(move |_, _, cx| {
                 let (cid, sid, tid) = (chat_id.clone(), session_id.clone(), turn_id.clone());
                 st.update(cx, |s, cx| {
@@ -176,7 +214,7 @@ pub(super) fn rewind_turn_control(
             .ghost()
             .xsmall()
             .compact()
-            .tooltip("Rewind to here…")
+            .tooltip("Rewind to before this message…")
             .on_click(move |_, _, cx| {
                 let target = tid.clone();
                 toggle_pane.update(cx, |p, cx| {
@@ -186,7 +224,7 @@ pub(super) fn rewind_turn_control(
             })
             .into_any_element();
     }
-    let choice_pill = |suffix: &str, label: &'static str, restore_files: bool| {
+    let choice_pill = |suffix: &str, label: String, restore_files: bool| {
         let (cid, sid, tid) = (chat_id.clone(), session_id.clone(), turn_id.clone());
         let close_pane = pane.clone();
         let st_c = st.clone();
@@ -225,8 +263,25 @@ pub(super) fn rewind_turn_control(
             })
             .child(label)
     };
+    let later_count = turns_removed.saturating_sub(1);
+    let warn_label = (later_count > 0).then(|| {
+        if later_count == 1 {
+            "Removes 1 later turn:".to_owned()
+        } else {
+            format!("Removes {later_count} later turns:")
+        }
+    });
+    let conv_label = if can_rewind_files {
+        "Conversation only".to_owned()
+    } else {
+        "Confirm rewind".to_owned()
+    };
     let cancel_pane = pane.clone();
+    let outside_pane = pane.clone();
+    let menu_dbg = format!("rewind-menu-{slot_tag}-{turn_id}");
     h_flex()
+        .id(SharedString::from(format!("{id}-menu")))
+        .debug_selector(move || menu_dbg.clone())
         .gap(px(4.0))
         .px(px(6.0))
         .py(px(1.5))
@@ -235,8 +290,26 @@ pub(super) fn rewind_turn_control(
         .bg(palette.surface_elevated)
         .border_1()
         .border_color(palette.hairline_strong)
-        .child(choice_pill("conv", "Conversation only", false))
-        .child(choice_pill("files", "Restore files", true))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down_out(move |_, _, cx| {
+            outside_pane.update(cx, |p, cx| {
+                if p.rewind_menu_turn_id.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .when_some(warn_label, |row, txt| {
+            row.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(palette.text_muted)
+                    .child(txt),
+            )
+        })
+        .child(choice_pill("conv", conv_label, false))
+        .when(can_rewind_files, |row| {
+            row.child(choice_pill("files", "Restore files".to_owned(), true))
+        })
         .child(
             Button::new(SharedString::from(format!("{id}-cancel")))
                 .icon(IconName::Close)

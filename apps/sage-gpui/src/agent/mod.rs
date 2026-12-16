@@ -39,7 +39,7 @@ pub use self::chat_pane::{
     format as transcript_format, format_resolved_approval_summary, md_links,
     parse_user_bubble_segments, project_child_transcript_chunks, selectable_md,
     should_reattach_live_for_activity,
-    turn_actions::{TurnMessageActions, resolve_turn_message_actions},
+    turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
