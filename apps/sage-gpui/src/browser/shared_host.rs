@@ -238,6 +238,23 @@ pub fn shared_host_memory_bytes() -> u64 {
     host.memory_bytes()
 }
 
+/// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently
+/// running shared Chromium host (`BP-7`). Returns `false` if no shared host is alive.
+pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool {
+    let Some(host) = shared_host_slot().try_lock().ok().and_then(|g| g.upgrade()) else {
+        return false;
+    };
+    if !host.is_alive() {
+        return false;
+    }
+    let Ok((target_id, session_id)) = host.create_page_target() else {
+        return false;
+    };
+    f(&host.bus, &session_id);
+    host.close_page_target(&target_id, Some(&session_id));
+    true
+}
+
 pub(super) enum BrowserTargetHandle {
     Isolated {
         target: LaunchedTarget,

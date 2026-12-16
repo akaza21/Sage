@@ -611,6 +611,19 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         tabs_before + 1,
         "W10: Ctrl+T on focused BrowserPane must open a new browser tab"
     );
+    // P3-17: real Ctrl+F / Cmd+F keystroke on BrowserPane opens the find-in-page bar.
+    let find_chord = if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    };
+    vcx.simulate_keystrokes(find_chord);
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-find-bar").is_some(),
+        "P3-17: Ctrl+F on BrowserPane must open the rendered find bar"
+    );
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -662,20 +675,37 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                         .next()
                         .and_then(|l| l.split_whitespace().nth(1))
                         .unwrap_or("/");
-                    let body = if path.starts_with("/exfil") {
+                    let (extra_hdr, body) = if path.starts_with("/exfil") {
                         exfil_t.fetch_add(1, Ordering::Relaxed);
-                        "exfil".to_owned()
+                        ("", "exfil".to_owned())
+                    } else if path.starts_with("/login") {
+                        (
+                            "Set-Cookie: sid=bp7ok; Path=/; Max-Age=3600; HttpOnly\r\n",
+                            "<!doctype html><title>LoggedIn</title>ok".to_owned(),
+                        )
+                    } else if path.starts_with("/whoami") {
+                        let signed_in = req.lines().any(|l| {
+                            l.to_ascii_lowercase().starts_with("cookie:") && l.contains("sid=bp7ok")
+                        });
+                        let title = if signed_in { "signed-in" } else { "signed-out" };
+                        ("", format!("<!doctype html><title>{title}</title>{title}"))
                     } else if path.starts_with("/sandbox") {
                         sb_t.fetch_add(1, Ordering::Relaxed);
-                        format!(
-                            "<!doctype html><title>SB</title><input id='q' autofocus oninput=\"document.title='sb:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>try{{fetch('http://127.0.0.1:{exfil_port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{exfil_port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{exfil_port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
+                        (
+                            "",
+                            format!(
+                                "<!doctype html><title>SB</title><input id='q' autofocus oninput=\"document.title='sb:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>try{{fetch('http://127.0.0.1:{exfil_port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{exfil_port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{exfil_port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
+                            ),
                         )
                     } else {
                         page_t.fetch_add(1, Ordering::Relaxed);
-                        "<!doctype html><title>PipePage</title><input id='q' autofocus oninput=\"document.title='pg:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>if(Object.getOwnPropertySymbols(window).length>0)document.title='SYM_LEAK';</script>".to_owned()
+                        (
+                            "",
+                            "<!doctype html><title>PipePage</title><input id='q' autofocus oninput=\"document.title='pg:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>if(Object.getOwnPropertySymbols(window).length>0)document.title='SYM_LEAK';</script>".to_owned(),
+                        )
                     };
                     let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes());
@@ -775,6 +805,46 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
         Some("pg:hi[]".to_owned()),
         "Z1/R4: keystrokes (incl. []) must reach the page input through real keybindings"
+    );
+
+    // BP-7 real Chromium: /login sets HttpOnly cookie -> /whoami is "signed-in" ->
+    // clear_site_data_for_origin clears it -> /whoami is "signed-out".
+    let wait_title = |vcx: &mut VisualTestContext, want: &str| {
+        let dl = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < dl {
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            if pane_ent.read_with(vcx, |bp, _| bp.tab_title() == Some(want)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let origin = format!("http://127.0.0.1:{port}");
+    pane_ent.update_in(&mut vcx, |bp, w, cx| {
+        bp.load_url(format!("{origin}/login"), w, cx)
+    });
+    wait_title(&mut vcx, "LoggedIn");
+    pane_ent.update_in(&mut vcx, |bp, w, cx| {
+        bp.load_url(format!("{origin}/whoami"), w, cx)
+    });
+    wait_title(&mut vcx, "signed-in");
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        Some("signed-in".to_owned())
+    );
+    assert_eq!(
+        sage_gpui::browser::clear_site_data_for_origin(&origin),
+        Ok(true)
+    );
+    pane_ent.update_in(&mut vcx, |bp, w, cx| {
+        bp.load_url(format!("{origin}/whoami"), w, cx)
+    });
+    wait_title(&mut vcx, "signed-out");
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        Some("signed-out".to_owned()),
+        "BP-7: clear_site_data_for_origin must clear HttpOnly cookies in real Chromium"
     );
 
     // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.
@@ -912,12 +982,20 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
         reserved_browser_chord,
     };
 
-    // BB18: top-level JSON `"id"` ignores nested `"params":{"id":99}`.
+    // BB18 + P3-11: top-level JSON `"id"` ignores nested `"params":{"id":99}` and survives a
+    // multi-byte UTF-8 character straddling the 4096-byte prefix slice boundary.
     assert_eq!(
         extract_top_level_cdp_id(br#"{"params":{"id":99},"id":42,"result":{}"#),
         Some(42)
     );
     assert_eq!(extract_top_level_cdp_id(br#"{"params":{"id":99}"#), None);
+    let mut wide_utf8 = format!(r#"{{"id":77,"result":{{"text":"{}"}}}}"#, "a".repeat(4069));
+    wide_utf8.insert(4095, 'é');
+    assert_eq!(
+        extract_top_level_cdp_id(wide_utf8.as_bytes()),
+        Some(77),
+        "P3-11: multi-byte UTF-8 straddling byte 4096 must not drop top-level id"
+    );
 
     // BB9: legacy sibling browser-profile cleanup refuses non-default dirs and unmarked dirs,
     // and removes marked unlocked default sibling dirs only.
@@ -968,4 +1046,156 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
         reserved_browser_chord(&chord_ev),
         Some(BrowserChord::FindInPage)
     );
+}
+
+#[gpui::test]
+fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAppContext) {
+    use sage_gpui::browser::{
+        ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data, origin_of_url,
+    };
+    use sage_gpui::settings::SettingsView;
+    use sage_gpui::state::SettingsSection;
+
+    cx.update(gpui_component::init);
+    cx.background_executor.allow_parking();
+    let base = std::env::temp_dir().join(format!("sage-bp7-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let bprof = rt.browser_profile_dir();
+    let default_dir = bprof.join("Default");
+    std::fs::create_dir_all(default_dir.join("Cache")).unwrap();
+    std::fs::write(default_dir.join("Cookies"), b"cookie-bytes").unwrap();
+    std::fs::write(default_dir.join("Cache").join("entry"), b"cache").unwrap();
+
+    let hist = rt.browsing_history();
+    hist.record_visit("browser-1", "https://alpha.example/home", Some("Alpha"));
+    hist.record_visit("browser-1", "https://beta.example/docs", Some("Beta"));
+    assert_eq!(
+        origin_of_url("https://alpha.example:8443/home?x=1"),
+        Some("https://alpha.example:8443".into())
+    );
+    assert_eq!(origin_of_url("file:///C:/a.html"), None);
+
+    // 1. Time-ranged clear removes recent history but leaves offline cookies & cache intact.
+    let ranged = clear_browsing_data(
+        &ClearBrowsingDataRequest {
+            range: ClearTimeRange::LastHour,
+            clear_history: true,
+            clear_cookies: true,
+            clear_cache: true,
+        },
+        &hist,
+        &bprof,
+    )
+    .expect("ranged clear");
+    assert_eq!(ranged.history_removed, 2);
+    assert!(!ranged.cookies_cleared && !ranged.cache_cleared);
+    assert!(default_dir.join("Cookies").exists());
+    assert!(default_dir.join("Cache").exists());
+
+    // 2. All-time clear removes offline cookies & cache files and clears remaining history.
+    hist.record_visit("browser-1", "https://gamma.example/", Some("Gamma"));
+    let all = clear_browsing_data(
+        &ClearBrowsingDataRequest {
+            range: ClearTimeRange::AllTime,
+            clear_history: true,
+            clear_cookies: true,
+            clear_cache: true,
+        },
+        &hist,
+        &bprof,
+    )
+    .expect("all-time clear");
+    assert_eq!(all.history_removed, 1);
+    assert!(all.cookies_cleared && all.cache_cleared);
+    assert!(!default_dir.join("Cookies").exists());
+    assert!(!default_dir.join("Cache").exists());
+
+    // 3. Real BrowserPane address-bar site-info popover opens on security icon click and closes on Escape.
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let (bp_ent, bp_win) = {
+        let mut holder = None;
+        let w = cx.add_window(|window, cx| {
+            let p = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), tab_id, window, cx));
+            holder = Some(p.clone());
+            gpui_component::Root::new(p, window, cx)
+        });
+        (holder.unwrap(), w)
+    };
+    let mut bp_vcx = VisualTestContext::from_window(bp_win.into(), cx);
+    bp_ent.update_in(&mut bp_vcx, |bp, window, cx| {
+        bp.load_url("https://alpha.example/home".into(), window, cx);
+    });
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let sec_b = bp_vcx
+        .debug_bounds("browser-url-security")
+        .expect("security icon bounds");
+    bp_vcx.simulate_click(sec_b.center(), Modifiers::none());
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        bp_vcx.debug_bounds("browser-site-info").is_some()
+            && bp_vcx.debug_bounds("browser-site-clear-data").is_some(),
+        "BP-7: clicking security icon must open site-info popover with per-site Clear button"
+    );
+    bp_vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    bp_vcx.simulate_keystrokes("escape");
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        bp_vcx.debug_bounds("browser-site-info").is_none(),
+        "BP-7: Escape must close the site-info popover"
+    );
+
+    // 4. Real SettingsView > Browser Clear browsing data modal disables cookies/cache for non-All-time ranges.
+    hist.record_visit("browser-1", "https://docs.rs/gpui", Some("GPUI Docs"));
+    state.update(cx, |s, cx| {
+        s.open_settings_section(SettingsSection::Browser, cx);
+    });
+    let st_win = state.clone();
+    let (_sv, sv_vcx) = cx.add_window_view(move |window, cx| {
+        gpui_component::Root::new(
+            cx.new(|cx| SettingsView::new(st_win, window, cx)),
+            window,
+            cx,
+        )
+    });
+    let wh = sv_vcx.update(|w, _| w.window_handle());
+    sv_vcx.simulate_window_resize(wh, gpui::size(gpui::px(1100.0), gpui::px(900.0)));
+    for _ in 0..4 {
+        sv_vcx.run_until_parked();
+        sv_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let open_clear = sv_vcx
+        .debug_bounds("browser-open-clear-data")
+        .expect("BP-7 Clear browsing data button");
+    sv_vcx.simulate_click(open_clear.center(), Modifiers::none());
+    sv_vcx.run_until_parked();
+    sv_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        sv_vcx.debug_bounds("browser-clear-data-modal").is_some()
+            && sv_vcx
+                .debug_bounds("browser-clear-chk-cookies:enabled")
+                .is_some(),
+        "BP-7: All time range enables Cookies & site data checkbox"
+    );
+    let last_hr = sv_vcx
+        .debug_bounds("browser-clear-range-last-hour")
+        .expect("Last hour chip");
+    sv_vcx.simulate_click(last_hr.center(), Modifiers::none());
+    sv_vcx.run_until_parked();
+    sv_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        sv_vcx
+            .debug_bounds("browser-clear-chk-cookies:disabled")
+            .is_some()
+            && sv_vcx
+                .debug_bounds("browser-clear-chk-cache:disabled")
+                .is_some(),
+        "BP-7: non-All-time range must disable Cookies and Cache checkboxes"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

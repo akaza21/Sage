@@ -150,7 +150,7 @@ impl BrowsingHistory {
         self.ask(|reply| Read::Remove { ids, reply })
     }
 
-    pub(crate) fn remove_range(&self, from: i64, to: i64) -> Result<usize, BrowsingHistoryError> {
+    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, BrowsingHistoryError> {
         self.ask(|reply| Read::RemoveRange { from, to, reply })
     }
 

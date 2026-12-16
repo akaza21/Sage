@@ -11,6 +11,8 @@ use sage_workbench_store::{
 };
 
 use super::SettingsView;
+use super::browser_data::render_browser_privacy_section;
+use super::browser_history::render_browser_history_section;
 use super::browser_ops::{
     render_delete_controls, render_pinned_app_editor, render_preview_runtime_card,
 };
@@ -172,6 +174,8 @@ pub(super) fn render_browser(
             prefs_card,
             palette,
         ))
+        .child(render_browser_privacy_section(view, palette, cx))
+        .child(render_browser_history_section(view, palette, &mono, cx))
         .child(
             v_flex()
                 .w_full()

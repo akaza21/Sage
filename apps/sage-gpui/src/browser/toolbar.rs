@@ -132,6 +132,20 @@ pub(super) fn render_toolbar(
                         .flex()
                         .items_center()
                         .gap(px(4.0))
+                        .px(px(3.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(|h| h.bg(p.row_hover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            window.focus(&this.pane_focus, cx);
+                            this.omnibox.site_info_open = !this.omnibox.site_info_open;
+                            this.menu_open = false;
+                            this.autofill_open = false;
+                            this.omnibox.open = false;
+                            cx.notify();
+                        }))
                         .child(sec_icon)
                         .when(security == UrlSecurityKind::InsecureHttp, |d| {
                             d.child(
@@ -247,6 +261,7 @@ pub(super) fn render_find_bar(
         .gap(px(8.0))
         .items_center()
         .bg(p.subcard)
+        .debug_selector(|| "browser-find-bar".into())
         .border_b_1()
         .border_color(p.hairline)
         .child(

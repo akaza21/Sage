@@ -22,6 +22,7 @@ use super::{BrowserPane, EngineSurface};
 #[derive(Default)]
 pub(super) struct OmniboxState {
     pub(super) open: bool,
+    pub(super) site_info_open: bool,
     pub(super) suggestions: Vec<OmniboxSuggestion>,
     pub(super) selected: Option<usize>,
     pub(super) task: Option<Task<()>>,

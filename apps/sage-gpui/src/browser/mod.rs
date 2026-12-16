@@ -7,6 +7,7 @@ mod cdp_pipe;
 mod cdp_wire;
 mod chromium;
 mod chromium_launch;
+mod clear_data;
 mod dom_scripts;
 mod fetch;
 pub mod keys;
@@ -23,6 +24,7 @@ mod preview_fallback;
 mod profile;
 mod session;
 mod shared_host;
+mod site_info;
 mod toolbar;
 pub mod viewport_hygiene;
 mod warm_start;
@@ -30,6 +32,10 @@ mod worker;
 
 pub use cdp_wire::extract_top_level_cdp_id;
 pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
+pub use clear_data::{
+    ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
+    clear_site_data_for_origin, origin_of_url,
+};
 pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
     cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
@@ -383,14 +389,15 @@ impl Render for BrowserPane {
                             this.open_find_bar(window, cx);
                         }),
                     )
+                    .on_action(
+                        cx.listener(|this, _: &crate::shell::DismissOverlay, _, cx| {
+                            if !this.dismiss_pane_popovers(cx) {
+                                cx.propagate();
+                            }
+                        }),
+                    )
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                        if ev.keystroke.key.eq_ignore_ascii_case("escape")
-                            && (this.nav.loading
-                                || matches!(this.surface, EngineSurface::Loading { .. }))
-                        {
-                            this.stop_loading(cx);
-                            cx.stop_propagation();
-                        }
+                        this.handle_pane_escape(ev, cx);
                     }))
                     .child(toolbar::render_toolbar(self, palette, cx))
                     .when(self.find_open, |el| {
@@ -402,15 +409,8 @@ impl Render for BrowserPane {
                     .child(pinned::render_pinned_strip(self, palette, cx))
             })
             .child(preview::render_preview_surface(self, palette, cx))
-            .when(!sandbox && self.menu_open, |el| {
-                el.child(menu::render_browser_menu(self, palette, cx))
+            .when(!sandbox, |el| {
+                el.children(site_info::render_pane_popovers(self, palette, cx))
             })
-            .when(!sandbox && self.autofill_open, |el| {
-                el.child(autofill::render_autofill_popover(self, palette, cx))
-            })
-            .when(
-                !sandbox && self.omnibox.open && !self.omnibox.suggestions.is_empty(),
-                |el| el.child(omnibox::render_omnibox_suggestions(self, palette, cx)),
-            )
     }
 }

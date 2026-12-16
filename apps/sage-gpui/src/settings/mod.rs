@@ -3,6 +3,8 @@
 mod actions;
 mod appearance_actions;
 mod browser;
+mod browser_data;
+mod browser_history;
 mod browser_ops;
 mod chats_page;
 mod chats_titles;
@@ -138,6 +140,7 @@ pub struct SettingsView {
     pub(super) resource_poll_gen: u64,
     pub(super) browser_prefs: BrowserPreferences,
     pub(super) browser_dev_mode: bool,
+    browser_data: browser_data::BrowserDataState,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) pinned_project_id: Option<String>,
     pub(super) pinned_apps_loaded: bool,
@@ -189,7 +192,20 @@ impl SettingsView {
         crate::theme::sync_appearance_tokens(&snap.ui_appearance);
         crate::theme::apply_sage_theme_preset(init_theme, init_preset, Some(window), cx);
         let inputs = SettingsInputs::new(&snap.device_name, window, cx);
-        let subscriptions = self::init::build_settings_subscriptions(&state, &inputs, window, cx);
+        let browser_data = browser_data::BrowserDataState::new(window, cx);
+        let mut subscriptions =
+            self::init::build_settings_subscriptions(&state, &inputs, window, cx);
+        subscriptions.push(cx.subscribe_in(
+            &browser_data.history_search_input,
+            window,
+            |this, _, ev: &gpui_component::input::InputEvent, _, cx| {
+                if matches!(ev, gpui_component::input::InputEvent::Change)
+                    && this.active_section == SettingsSection::Browser
+                {
+                    this.refresh_browser_history(cx);
+                }
+            },
+        ));
         let SettingsInputs {
             search_input,
             device_name_input,
@@ -252,6 +268,7 @@ impl SettingsView {
             resource_poll_gen: 0,
             browser_prefs: snap.browser_prefs,
             browser_dev_mode: snap.browser_dev_mode,
+            browser_data,
             pinned_apps: Vec::new(),
             pinned_project_id: None,
             pinned_apps_loaded: false,

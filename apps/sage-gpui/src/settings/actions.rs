@@ -133,6 +133,9 @@ impl SettingsView {
                     .active_project
                     .as_ref()
                     .map(|p| p.id.clone());
+                if !self.browser_data.history_loaded && !self.browser_data.history_loading {
+                    self.refresh_browser_history(cx);
+                }
                 if (!self.pinned_apps_loaded || self.pinned_project_id != current_project)
                     && !self.pinned_apps_loading
                 {
