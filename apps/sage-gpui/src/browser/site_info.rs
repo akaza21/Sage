@@ -232,7 +232,12 @@ impl BrowserPane {
         closed
     }
 
-    pub(super) fn handle_pane_escape(&mut self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn handle_pane_escape(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         if !ev.keystroke.key.eq_ignore_ascii_case("escape") {
             return;
         }
@@ -241,7 +246,7 @@ impl BrowserPane {
             return;
         }
         if self.find_open {
-            self.close_find_bar(cx);
+            self.close_find_bar(window, cx);
             cx.stop_propagation();
             return;
         }

@@ -49,7 +49,7 @@ impl AnnotationComposerView {
         cx: &mut Context<Self>,
     ) -> Self {
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment or instruction..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment or instruction…"));
         input.update(cx, |inp, cx| inp.focus(window, cx));
         let focus_handle = cx.focus_handle();
 

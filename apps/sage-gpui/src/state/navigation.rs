@@ -74,10 +74,21 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 
 impl WorkbenchState {
     pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str) {
-        let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
-            return;
-        };
-        self.apply_loaded_chat_page(chat_id, page);
+        self.chat_load_started_at
+            .entry(chat_id.to_owned())
+            .or_insert_with(std::time::Instant::now);
+        match self.runtime.load_chat_page(project_id, chat_id) {
+            Ok(page) => {
+                self.chat_load_errors.remove(chat_id);
+                self.chat_load_started_at.remove(chat_id);
+                self.apply_loaded_chat_page(chat_id, page);
+            }
+            Err(err) => {
+                self.chat_load_started_at.remove(chat_id);
+                self.chat_load_errors
+                    .insert(chat_id.to_owned(), err.to_string());
+            }
+        }
     }
 
     pub(super) fn apply_loaded_chat_page(
@@ -335,6 +346,34 @@ impl WorkbenchState {
         });
         cx.notify();
         id
+    }
+
+    /// Starts harness refresh with one reusable progress toast slot (`P2-6`).
+    pub fn start_harness_refresh_with_toast(
+        &mut self,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.runtime.spawn_refresh_harnesses_and_caches();
+        let active_exists = self
+            .harness_refresh_toast_id
+            .is_some_and(|id| self.toasts.iter().any(|t| t.id == id && t.in_progress));
+        if !active_exists {
+            let id = self.push_progress_toast(message, cx);
+            self.harness_refresh_toast_id = Some(id);
+        }
+    }
+
+    /// Starts manual provider usage refresh with one reusable progress toast slot (`P2-6`).
+    pub fn start_quota_refresh_with_toast(&mut self, cx: &mut Context<Self>) {
+        self.runtime.spawn_quota_probe();
+        let active_exists = self
+            .quota_refresh_toast_id
+            .is_some_and(|id| self.toasts.iter().any(|t| t.id == id && t.in_progress));
+        if !active_exists {
+            let id = self.push_progress_toast("Refreshing provider usage…", cx);
+            self.quota_refresh_toast_id = Some(id);
+        }
     }
 
     /// Completes an in-progress toast, converting it into a normal auto-dismissing toast (`D4`).

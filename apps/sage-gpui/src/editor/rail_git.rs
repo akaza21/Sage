@@ -47,6 +47,7 @@ pub(super) struct GitRailState {
     pub(super) confirm_discard_all_root: Option<String>,
     pub(super) confirm_smart_commit_root: Option<String>,
     pub(super) busy: bool,
+    pub(super) committing: bool,
     clear_commit_pending: Vec<String>,
     pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
@@ -81,6 +82,7 @@ impl GitRailState {
             confirm_discard_all_root: None,
             confirm_smart_commit_root: None,
             busy: false,
+            committing: false,
             clear_commit_pending: Vec::new(),
             clear_branch_input_pending: false,
             git_task: None,
@@ -144,10 +146,12 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.busy = true;
+        self.committing = meta.clear_commit_root.is_some();
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx.background_executor().spawn(async move { work() }).await;
             let _ = this.update(cx, |rail, cx| {
                 rail.git.busy = false;
+                rail.git.committing = false;
                 rail.git.git_task = None;
                 match outcome {
                     Ok(status) => {

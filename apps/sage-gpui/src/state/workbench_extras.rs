@@ -137,8 +137,37 @@ impl WorkbenchState {
     /// Opens Settings directly on `section` (e.g. `Harnesses`, `Voice`, `Appearance`).
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.requested_settings_section = Some(section);
+        if section != SettingsSection::Browser {
+            self.requested_browser_target = None;
+        }
         self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
         self.open_settings(cx);
+    }
+
+    /// Completes an optional tracked refresh progress toast with either success or error (`P2-6`).
+    pub(super) fn finish_tracked_refresh_toast(
+        &mut self,
+        slot_id: Option<u64>,
+        ok_msg: &str,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = slot_id {
+            match error {
+                Some(msg) => self.finish_progress_toast(id, msg, true, cx),
+                None => self.finish_progress_toast(id, ok_msg, false, cx),
+            }
+        }
+    }
+
+    /// Opens Browser settings at a specific sub-destination (`P3-7`).
+    pub fn open_browser_settings(
+        &mut self,
+        target: super::BrowserSettingsTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.requested_browser_target = Some(target);
+        self.open_settings_section(SettingsSection::Browser, cx);
     }
 
     pub fn open_onboarding(&mut self, cx: &mut Context<Self>) {

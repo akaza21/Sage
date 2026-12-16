@@ -130,21 +130,8 @@ impl ChromiumSession {
             idx > 0,
             idx + 1 < entries.map_or(0, Vec::len),
         );
-        let is_error_page = self
-            .send_cdp("Page.getFrameTree", json!({}))
-            .ok()
-            .is_some_and(|tree| {
-                let frame = tree.pointer("/frameTree/frame");
-                let has_unreachable = frame
-                    .and_then(|f| f.get("unreachableUrl"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty());
-                let frame_url = frame
-                    .and_then(|f| f.get("url"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                has_unreachable || frame_url.starts_with("chrome-error://")
-            });
+        // P2-9: read error-page state from cached `Page.frameNavigated` events (zero extra RPC).
+        let is_error_page = self.audio.top_frame_is_error;
         self.last_title.clone_from(&title);
         self.last_url.clone_from(&url);
         self.last_can_go_back = back;

@@ -50,6 +50,29 @@ pub fn extract_pending_github_pr_urls(
 }
 
 impl WorkbenchState {
+    pub(crate) fn is_git_auto_refreshing(&self) -> bool {
+        self.async_refresh.git_refresh_task.is_some()
+    }
+
+    pub(super) fn clear_in_flight_pr_urls(&mut self, chat_id: &str, synced_urls: &[String]) {
+        if let Some(set) = self.in_flight_pr_urls.get_mut(chat_id) {
+            for url in synced_urls {
+                set.remove(url);
+            }
+            if set.is_empty() {
+                self.in_flight_pr_urls.remove(chat_id);
+            }
+        }
+    }
+
+    pub(crate) fn has_in_flight_prs_for_chat(&self, chat_id: Option<&str>) -> bool {
+        chat_id.is_some_and(|cid| {
+            self.in_flight_pr_urls
+                .get(cid)
+                .is_some_and(|s| !s.is_empty())
+        })
+    }
+
     pub fn refresh_active_repositories_if_needed(&mut self, cx: &mut Context<Self>) {
         if !self.is_active_project_private()
             && self.repositories.roots.is_empty()
@@ -347,19 +370,26 @@ impl WorkbenchState {
         chat_id: &str,
         page: &sage_acp_store::AcpChatPage,
     ) {
+        let empty = HashSet::new();
+        let existing_in_flight = self.in_flight_pr_urls.get(chat_id).unwrap_or(&empty);
         let urls = extract_pending_github_pr_urls(
             page,
             self.chat_pull_requests.get(chat_id).map(Vec::as_slice),
-            &self.in_flight_pr_urls,
+            existing_in_flight,
         );
         if urls.is_empty() {
             return;
         }
-        if self.in_flight_pr_urls.len() >= MAX_IN_FLIGHT_PR_URLS {
+        let total: usize = self.in_flight_pr_urls.values().map(HashSet::len).sum();
+        if total >= MAX_IN_FLIGHT_PR_URLS {
             self.in_flight_pr_urls.clear();
         }
+        let entry = self
+            .in_flight_pr_urls
+            .entry(chat_id.to_owned())
+            .or_default();
         for url in &urls {
-            self.in_flight_pr_urls.insert(url.clone());
+            entry.insert(url.clone());
         }
         self.runtime
             .sync_chat_pull_requests_async(chat_id.to_owned(), urls);

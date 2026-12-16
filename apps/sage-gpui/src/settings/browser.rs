@@ -80,7 +80,7 @@ pub(super) fn render_browser(
         .child(divider(palette))
         .child(setting_row(
             "Developer Mode (CDP Access)",
-            "Allow bounded Chrome DevTools Protocol inspection methods during Preview sessions.",
+            "Allow bounded Chrome DevTools Protocol inspection during Preview sessions. Scripts run in page context and can read non-HttpOnly cookies.",
             palette,
             h_flex()
                 .items_center()

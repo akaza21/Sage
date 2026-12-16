@@ -41,7 +41,7 @@ pub(super) struct ArtifactAnnotationsState {
 impl ArtifactAnnotationsState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
         let edit_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Update annotation comment..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Update annotation comment…"));
         Self {
             store: AnnotationStore::new(),
             composer: None,

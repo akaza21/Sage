@@ -42,10 +42,7 @@ pub(super) fn render_mcp_row(
         .or_else(|| env.output_summary.map(str::trim).filter(|s| !s.is_empty()));
     let expandable = effective_input.is_some() || effective_result.is_some();
     let tail = if live {
-        progress
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or(Some("running"))
+        progress.map(str::trim).filter(|s| !s.is_empty())
     } else {
         match state {
             Some(ToolState::Completed) => Some("ok"),
@@ -247,7 +244,6 @@ pub(super) fn render_other_row(
     let effective_output = output_summary.map(str::trim).filter(|s| !s.is_empty());
     let expandable = effective_input.is_some() || effective_output.is_some();
     let status_tail = match state {
-        Some(ToolState::InProgress | ToolState::Pending) => Some("running"),
         Some(ToolState::Failed) => Some("failed"),
         Some(ToolState::WaitingForApproval) => Some("approval"),
         Some(ToolState::Declined | ToolState::Cancelled) => Some("stopped"),

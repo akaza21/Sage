@@ -256,13 +256,8 @@ impl OnboardingView {
                     });
                 }),
                 cx.listener(|this, _, _, cx| {
-                    this.state
-                        .read(cx)
-                        .runtime
-                        .spawn_refresh_harnesses_and_caches();
                     this.state.update(cx, |s, cx| {
-                        let id = s.push_progress_toast("Checking harnesses…", cx);
-                        s.harness_refresh_toast_id = Some(id);
+                        s.start_harness_refresh_with_toast("Checking harnesses…", cx);
                     });
                 }),
             ))

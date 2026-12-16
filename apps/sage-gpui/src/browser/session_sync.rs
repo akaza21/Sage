@@ -30,7 +30,17 @@ impl BrowserPane {
     pub fn tab_title(&self) -> Option<String> {
         match &self.surface {
             EngineSurface::Live(frame) if frame.is_error_page => {
-                Some("This site can't be reached".to_owned())
+                // P3-10: prefer Chromium's own error-page title when meaningful (not raw URL).
+                let t = frame.title.trim();
+                if !t.is_empty()
+                    && !t.starts_with("chrome-error://")
+                    && !t.eq_ignore_ascii_case(frame.url.trim())
+                    && !t.contains("://")
+                {
+                    Some(t.to_owned())
+                } else {
+                    Some("This site can't be reached".to_owned())
+                }
             }
             EngineSurface::Live(frame) => {
                 let t = frame.title.trim();

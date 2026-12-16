@@ -58,6 +58,14 @@ pub(super) fn render_toolbar(
             .on_click(cx.listener(|this, _, window, cx| this.reload_page(window, cx)))
     };
 
+    let show_full_url = pane.state.read(cx).browser_prefs.show_full_url;
+    let centered_host = (!pane.url_focused && !show_full_url)
+        .then(|| {
+            pane.current_url
+                .as_deref()
+                .map(|u| super::omnibox::format_display_url(u, false))
+        })
+        .flatten();
     let bar = h_flex()
         .h(px(42.0))
         .w_full()
@@ -166,14 +174,39 @@ pub(super) fn render_toolbar(
                             )
                         }),
                 )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&pane.url_input)
-                            .small()
-                            .appearance(false)
-                            .bordered(false),
-                    ),
-                ),
+                .child(if let Some(host) = centered_host {
+                    h_flex()
+                        .id("browser-url-host-pill")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .items_center()
+                        .justify_center()
+                        .pr(px(18.0))
+                        .cursor_text()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.focus_address_bar(window, cx);
+                        }))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(p.text_primary)
+                                .child(host),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            Input::new(&pane.url_input)
+                                .small()
+                                .appearance(false)
+                                .bordered(false),
+                        )
+                        .into_any_element()
+                }),
         )
         .child(
             div()

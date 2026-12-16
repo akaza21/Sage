@@ -207,7 +207,7 @@ pub(super) fn render_chronological_turn_rows(
     let mut sess_next_target: std::collections::HashMap<&str, bool> =
         std::collections::HashMap::new();
     for idx in (0..total_turns).rev() {
-        let (_, proj, from_newest_page) = &chrono_turns[idx];
+        let (_, proj, _) = &chrono_turns[idx];
         let sid = proj.session_id.as_str();
         let this_has_files = !super::format::collect_turn_file_changes(proj.items.as_slice())
             .0
@@ -231,9 +231,6 @@ pub(super) fn render_chronological_turn_rows(
         sess_counts.insert(sid, count);
         sess_files.insert(sid, has_files);
         sess_next_target.insert(sid, proj.conversation_target);
-        // P3-5: chrono_turns always spans up through the newest loaded page, so `count` is the
-        // exact suffix count in this session (never add a spurious +1 for older loaded pages).
-        let _ = from_newest_page;
         turns_removed_from[idx] = count;
         suffix_file_changes[idx] = has_files;
         next_turn_has_target[idx] = next_target;
@@ -271,17 +268,21 @@ pub(super) fn render_chronological_turn_rows(
             .find(|s| s.id == proj.session_id);
         let in_current_session =
             args.chat.page.current_session_id.as_ref() == Some(&proj.session_id);
+        let has_unloaded_newer = pane_ref.earlier_turns.has_newer_unloaded();
         let turn_actions = if hide_user_bubble {
             super::turn_actions::TurnMessageActions::default()
         } else {
-            // P2-5/GG6: evaluate Fork/Rewind strictly against the turn's actual serving session
-            // and its real next-turn target (never borrow the child's head session for inherited turns).
+            // P2-3/GG6: evaluate Fork/Rewind against the turn's actual serving session (even when
+            // cold, because `fork_chat_from_turn` wakes cold source sessions automatically).
             sess.map(|s| {
                 super::turn_actions::resolve_turn_message_actions(
                     super::turn_actions::TurnActionInput {
                         rewind: s.capabilities.rewind,
                         turn_is_terminal: vm.terminal,
-                        turn_is_latest: is_latest && in_current_session,
+                        turn_is_latest: (is_latest && in_current_session && !has_unloaded_newer)
+                            || (!in_current_session
+                                && !next_turn_has_target[idx]
+                                && turns_removed_from[idx] == 1),
                         turn_has_target: proj.conversation_target,
                         next_turn_has_target: next_turn_has_target[idx],
                         turn_in_current_session: in_current_session,

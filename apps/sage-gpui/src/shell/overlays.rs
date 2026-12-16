@@ -18,9 +18,7 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::chat_search::{ChatSearchState, run_chat_search_job};
-use super::chat_search_text::{
-    chat_search_empty_label, render_chat_search_loading, render_chat_search_row,
-};
+use super::chat_search_text::{render_chat_search_loading, render_chat_search_row};
 use super::commands::{CommandId, execute_command, filter_commands};
 use super::lightbox::render_image_lightbox;
 use super::onboarding::OnboardingView;
@@ -337,8 +335,8 @@ impl OverlayHost {
         let query = self.chat_search.query();
         let body = if matches.is_empty() && pending {
             render_chat_search_loading("chat-search-spinner", true, palette)
-        } else if let Some(label) = chat_search_empty_label(!matches.is_empty(), false) {
-            empty_hint(label, palette).into_any_element()
+        } else if matches.is_empty() {
+            empty_hint("No matching chats.", palette).into_any_element()
         } else {
             v_flex()
                 .gap(px(2.0))

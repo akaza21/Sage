@@ -44,7 +44,7 @@ pub const fn right_pane_toolbar_tooltips(
 }
 
 /// Builds the right-pane header tab list so the active tab ALWAYS accurately names the
-/// view currently rendered in the pane body (including `"Home"` over the launcher,
+/// view currently rendered in the pane body (including `"New tab"` over the launcher,
 /// never showing only `"Changes"` while the launcher is active).
 pub fn build_right_pane_tabs(
     open_tabs: &[RightPaneLens],
@@ -69,7 +69,7 @@ pub fn build_right_pane_tabs(
         let closable = !tabs.is_empty();
         tabs.push(RightPaneTabSpec {
             lens: RightPaneLens::NewTab,
-            label: "Home".to_owned(),
+            label: "New tab".to_owned(),
             active: true,
             closable,
             has_unread_badge: false,

@@ -35,6 +35,50 @@ pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> I
     }
 }
 
+/// Renders the docked approval card header row (icon, title, optional `1 of N` badge).
+pub(super) fn render_approval_header(
+    category: ToolCategory,
+    summary: &str,
+    heading: String,
+    pending_count: usize,
+    palette: &SagePalette,
+) -> AnyElement {
+    h_flex()
+        .gap(px(8.0))
+        .items_center()
+        .child(
+            approval_category_icon(category, summary)
+                .size(px(15.0))
+                .text_color(palette.accent_text),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .text_size(px(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.text_primary)
+                .child(heading),
+        )
+        .when(pending_count > 1, |row| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(6.0))
+                    .py(px(1.5))
+                    .rounded(px(5.0))
+                    .bg(palette.fill_soft)
+                    .border_1()
+                    .border_color(palette.hairline)
+                    .text_size(px(10.5))
+                    .text_color(palette.text_muted)
+                    .child(format!("1 of {pending_count}")),
+            )
+        })
+        .into_any_element()
+}
+
 /// Renders either the scrollable Markdown plan preview (for `ExitPlanMode`) or the monospace
 /// command summary box (with a Deny-by-default warning when the command is hidden).
 pub(super) fn render_approval_summary_body(
@@ -263,7 +307,6 @@ pub(super) fn render_switch_mode_row(
     };
     let tone = match tool_state {
         Some(ToolState::Failed) => palette.danger,
-        Some(ToolState::InProgress | ToolState::Pending) => palette.accent,
         _ => palette.text_muted,
     };
     h_flex()

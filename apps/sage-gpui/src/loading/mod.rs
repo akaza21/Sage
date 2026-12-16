@@ -1,20 +1,26 @@
-//! Shared loading primitives for all Sage surfaces (`EE7a`, `loading-states-spec.md`).
+//! Shared loading primitives for all Sage surfaces (`EE7a`, `P2-7`, `loading-states-spec.md`).
 //!
-//! - [`render_spinner`]: rotating `LoaderCircle` (1 rev/s), `text_muted` by default, repaints only
-//!   while visible.
-//! - [`render_skeleton`]: `text_muted` (~15% alpha) block/pill with a low-cost 4-step pulse over
-//!   2.4 s (`1.0` -> `0.55`), repaints only while visible.
+//! - [`render_spinner`]: rotating `LoaderCircle` (1 rev/s, throttled to 20 fps via a keyed timer
+//!   view instead of vsync `with_animation`) that stops immediately when `visible == false`,
+//!   unmounted, or in a 0×0 viewport.
+//! - [`render_skeleton`]: `text_muted` (~15% alpha) block/pill with a 4-step pulse over 2.4 s
+//!   (`1.0` -> `0.55`, ticking only every 600 ms / ~1.7 Hz instead of display refresh rate).
 //! - [`DelayedStatus`]: suppresses fast loads under 300 ms (`Hidden`), shows active status between
 //!   300 ms and 8 s (`Active`), and surfaces a slow-wait hint after 8 s (`Slow`).
+
+mod placeholders;
+pub use placeholders::{
+    RetryCallback, render_delayed_loading_box, render_list_skeleton, render_load_error_box,
+    render_sending_pill,
+};
 
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, Hsla, IntoElement as _,
-    ParentElement as _, Pixels, SharedString, Styled, Task, Transformation, div, percentage, px,
-    svg,
+    AnyElement, App, Context, ElementId, Hsla, IntoElement, Pixels, Render, RenderOnce, Styled,
+    Task, Transformation, Window, div, percentage, px, svg,
 };
-use gpui_component::{IconName, IconNamed as _, v_flex};
+use gpui_component::{IconName, IconNamed as _};
 
 use crate::theme::SagePalette;
 
@@ -22,6 +28,11 @@ pub const SPINNER_PERIOD: Duration = Duration::from_secs(1);
 pub const SKELETON_PERIOD: Duration = Duration::from_millis(2400);
 pub const SHOW_DELAY: Duration = Duration::from_millis(300);
 pub const SLOW_THRESHOLD: Duration = Duration::from_secs(8);
+
+const SPINNER_TICK_INTERVAL: Duration = Duration::from_millis(50);
+const SPINNER_STEPS_PER_REV: u32 = 20;
+const SKELETON_TICK_INTERVAL: Duration = Duration::from_millis(600);
+const SKELETON_STEPS_PER_CYCLE: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpinnerSize {
@@ -116,28 +127,166 @@ pub fn stepped_skeleton_opacity(phase: f32) -> f32 {
     1.0 - step * 0.45
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum AnimSpec {
+    Spinner {
+        size: SpinnerSize,
+        color: Hsla,
+    },
+    Skeleton {
+        width: Pixels,
+        height: Pixels,
+        radius: Pixels,
+        base_color: Hsla,
+    },
+}
+
+impl AnimSpec {
+    const fn tick_interval(self) -> Duration {
+        match self {
+            Self::Spinner { .. } => SPINNER_TICK_INTERVAL,
+            Self::Skeleton { .. } => SKELETON_TICK_INTERVAL,
+        }
+    }
+}
+
+struct LoadingAnimView {
+    spec: AnimSpec,
+    visible: bool,
+    step: u32,
+    timer: Option<Task<()>>,
+}
+
+impl LoadingAnimView {
+    fn new(spec: AnimSpec, visible: bool, cx: &mut Context<Self>) -> Self {
+        let mut view = Self {
+            spec,
+            visible: false,
+            step: 0,
+            timer: None,
+        };
+        view.sync(spec, visible, cx);
+        view
+    }
+
+    fn sync(&mut self, spec: AnimSpec, visible: bool, cx: &mut Context<Self>) {
+        let interval_changed = self.spec.tick_interval() != spec.tick_interval();
+        self.spec = spec;
+        if !visible {
+            self.visible = false;
+            self.timer = None;
+            return;
+        }
+        self.visible = true;
+        if interval_changed {
+            self.timer = None;
+        }
+        if self.timer.is_none() {
+            let interval = self.spec.tick_interval();
+            self.timer = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(interval).await;
+                    let keep = this
+                        .update(cx, |view, cx| {
+                            if !view.visible {
+                                view.timer = None;
+                                return false;
+                            }
+                            view.step = view.step.wrapping_add(1);
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+}
+
+impl Render for LoadingAnimView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        match self.spec {
+            AnimSpec::Spinner { size, color } => {
+                let delta =
+                    (self.step % SPINNER_STEPS_PER_REV) as f32 / (SPINNER_STEPS_PER_REV as f32);
+                svg()
+                    .path(IconName::LoaderCircle.path())
+                    .size(px(size.px_value()))
+                    .flex_shrink_0()
+                    .text_color(color)
+                    .with_transformation(Transformation::rotate(percentage(delta)))
+                    .into_any_element()
+            }
+            AnimSpec::Skeleton {
+                width,
+                height,
+                radius,
+                base_color,
+            } => {
+                let phase = (self.step % SKELETON_STEPS_PER_CYCLE) as f32
+                    / (SKELETON_STEPS_PER_CYCLE as f32);
+                let opacity = if self.visible {
+                    stepped_skeleton_opacity(phase)
+                } else {
+                    1.0
+                };
+                div()
+                    .w(width)
+                    .h(height)
+                    .rounded(radius)
+                    .flex_shrink_0()
+                    .bg(base_color.opacity(opacity))
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+#[derive(IntoElement)]
+struct LoadingAnimHost {
+    id: ElementId,
+    spec: AnimSpec,
+    visible: bool,
+}
+
+impl RenderOnce for LoadingAnimHost {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let vp = window.viewport_size();
+        let active = self.visible && vp.width > px(0.0) && vp.height > px(0.0);
+        let view = window.use_keyed_state(self.id, cx, |_, cx| {
+            LoadingAnimView::new(self.spec, active, cx)
+        });
+        view.update(cx, |v, cx| v.sync(self.spec, active, cx));
+        view
+    }
+}
+
 /// Renders the shared rotating `LoaderCircle` spinner (`loading-states-spec.md` rule 6).
 ///
 /// Pass `visible = false` when the owning tab or surface is hidden/asleep so zero animation
-/// frames are scheduled.
+/// frames are scheduled. Ticks repaint only the isolated spinner view, never the parent view.
 pub fn render_spinner(
     id: impl Into<ElementId>,
     size: SpinnerSize,
     color: Hsla,
     visible: bool,
 ) -> AnyElement {
-    let sz = px(size.px_value());
-    let base = svg()
-        .path(IconName::LoaderCircle.path())
-        .size(sz)
-        .flex_shrink_0()
-        .text_color(color);
     if !visible {
-        return base.into_any_element();
+        return svg()
+            .path(IconName::LoaderCircle.path())
+            .size(px(size.px_value()))
+            .flex_shrink_0()
+            .text_color(color)
+            .into_any_element();
     }
-    base.with_animation(id, Animation::new(SPINNER_PERIOD).repeat(), |el, delta| {
-        el.with_transformation(Transformation::rotate(percentage(delta)))
-    })
+    LoadingAnimHost {
+        id: id.into(),
+        spec: AnimSpec::Spinner { size, color },
+        visible,
+    }
     .into_any_element()
 }
 
@@ -151,39 +300,24 @@ pub fn render_skeleton(
     visible: bool,
 ) -> AnyElement {
     let base_color = palette.text_muted.opacity(0.15);
-    let block = div().w(width).h(height).rounded(radius).flex_shrink_0();
     if !visible {
-        return block.bg(base_color).into_any_element();
+        return div()
+            .w(width)
+            .h(height)
+            .rounded(radius)
+            .flex_shrink_0()
+            .bg(base_color)
+            .into_any_element();
     }
-    block
-        .with_animation(
-            id,
-            Animation::new(SKELETON_PERIOD).repeat(),
-            move |el, delta| el.bg(base_color.opacity(stepped_skeleton_opacity(delta))),
-        )
-        .into_any_element()
-}
-
-/// Renders a vertical stack of stepped-pulse list skeleton rows (`loading-states-spec.md` rule 2).
-pub fn render_list_skeleton(
-    id_prefix: impl Into<SharedString>,
-    rows: usize,
-    palette: SagePalette,
-    visible: bool,
-) -> AnyElement {
-    const WIDTHS: [f32; 6] = [180.0, 220.0, 150.0, 200.0, 165.0, 210.0];
-    let prefix = id_prefix.into();
-    let count = rows.clamp(1, 6);
-    let mut col = v_flex().w_full().gap(px(8.0));
-    for idx in 0..count {
-        col = col.child(render_skeleton(
-            SharedString::from(format!("{prefix}-{idx}")),
-            px(WIDTHS[idx % WIDTHS.len()]),
-            px(12.0),
-            px(4.0),
-            &palette,
-            visible,
-        ));
+    LoadingAnimHost {
+        id: id.into(),
+        spec: AnimSpec::Skeleton {
+            width,
+            height,
+            radius,
+            base_color,
+        },
+        visible,
     }
-    col.into_any_element()
+    .into_any_element()
 }

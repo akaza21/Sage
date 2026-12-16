@@ -69,7 +69,7 @@ fn browser_viewport_theme_sync_and_prompt_url_hygiene_contracts() {
 #[test]
 fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() {
     // When launcher (`NewTab`) is active while `Changes` is open in the background,
-    // header MUST show active `Home` tab (never ONLY `Changes`).
+    // header MUST show active `New tab` tab (never ONLY `Changes`).
     let launcher_tabs =
         build_right_pane_tabs(&[RightPaneLens::Changes], RightPaneLens::NewTab, &[], false);
     let active = launcher_tabs
@@ -77,7 +77,7 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
         .find(|t| t.active)
         .expect("must have active header tab");
     assert_eq!(active.lens, RightPaneLens::NewTab);
-    assert_eq!(active.label, "Home");
+    assert_eq!(active.label, "New tab");
     assert!(
         launcher_tabs
             .iter()

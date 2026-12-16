@@ -51,7 +51,6 @@ pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
     cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
 };
-pub use find_in_page::{FindResult, MAX_FIND_MATCHES};
 pub use keys::{
     BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
     BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, reserved_browser_chord,
@@ -65,8 +64,8 @@ pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
 pub(crate) use omnibox::render_history_suggestion_row;
 pub use omnibox::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
-    format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
-    sanitize_history_url, search_url, url_security_kind,
+    format_display_url, format_suggestion_url, looks_like_url, query_history_suggestions,
+    resolve_omnibox_input, sanitize_history_url, search_url, url_security_kind,
 };
 pub use popup_target::{PopupTargetAction, classify_popup_target};
 pub use preview_fallback::{BrowserNavError, sanitize_browser_toast_error};
@@ -119,7 +118,7 @@ pub struct BrowserPane {
     pub(super) annotate_active: bool,
     pub(super) menu_open: bool,
     pub(super) find_open: bool,
-    pub(super) find_matches: Option<find_in_page::FindResult>,
+    find_matches: Option<find_in_page::FindResult>,
     pub(super) device_toolbar_open: bool,
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
@@ -227,8 +226,8 @@ impl Render for BrowserPane {
                             }
                         }),
                     )
-                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                        this.handle_pane_escape(ev, cx);
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                        this.handle_pane_escape(ev, window, cx);
                     }))
                     .child(toolbar::render_toolbar(self, palette, cx))
                     .when(self.find_open, |el| {

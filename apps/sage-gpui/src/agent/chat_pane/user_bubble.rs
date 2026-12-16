@@ -40,6 +40,7 @@ pub(super) struct UserBubbleProps<'a> {
     pub can_retry: bool,
     pub actions: TurnMessageActions,
     pub rewind_menu_open: bool,
+    pub has_unloaded_newer: bool,
     pub hl: FindHighlight<'a>,
     pub attached_images: &'a [UserImageChip],
 }
@@ -110,6 +111,7 @@ pub(super) fn render_user_bubble(
                     turn_id: props.turn_id.to_owned(),
                     can_rewind_files: props.actions.can_rewind_files,
                     turns_removed: props.actions.turns_removed,
+                    has_unloaded_newer: props.has_unloaded_newer,
                     menu_open: props.rewind_menu_open,
                 },
                 pane,

@@ -13,6 +13,7 @@ use super::overlays::OverlayHost;
 
 pub(super) struct QuickOpenState {
     entries: Vec<WorkspaceEntry>,
+    last_project_id: Option<String>,
     truncated: bool,
     loading: bool,
     /// Dropping this task cancels any in-flight walk when Quick Open closes or reopens.
@@ -23,6 +24,7 @@ impl QuickOpenState {
     pub(super) fn new() -> Self {
         Self {
             entries: Vec::new(),
+            last_project_id: None,
             truncated: false,
             loading: false,
             walk_task: None,
@@ -32,6 +34,7 @@ impl QuickOpenState {
     pub(super) fn clear(&mut self) {
         self.walk_task = None;
         self.entries.clear();
+        self.last_project_id = None;
         self.truncated = false;
         self.loading = false;
     }
@@ -47,7 +50,10 @@ impl QuickOpenState {
             return;
         };
         let runtime = snap.runtime.clone();
-        self.entries.clear();
+        if self.last_project_id.as_deref() != Some(project_id.as_str()) {
+            self.entries.clear();
+            self.last_project_id = Some(project_id.clone());
+        }
         self.truncated = false;
         self.loading = true;
         self.walk_task = Some(cx.spawn(async move |this, cx| {

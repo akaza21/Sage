@@ -74,6 +74,27 @@ impl SettingsView {
         });
     }
 
+    fn apply_browser_settings_target(
+        &mut self,
+        target: Option<crate::state::BrowserSettingsTarget>,
+    ) {
+        use crate::state::BrowserSettingsTarget;
+        match target.unwrap_or(BrowserSettingsTarget::General) {
+            BrowserSettingsTarget::General => {
+                self.browser_data.clear_modal_open = false;
+                self.browser_data.pending_focus_history_search = false;
+            }
+            BrowserSettingsTarget::History => {
+                self.browser_data.clear_modal_open = false;
+                self.browser_data.pending_focus_history_search = true;
+            }
+            BrowserSettingsTarget::ClearData => {
+                self.browser_data.clear_modal_open = true;
+                self.browser_data.pending_focus_history_search = false;
+            }
+        }
+    }
+
     pub(super) fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active_section = section;
         self.confirm_delete_pinned = None;
@@ -182,11 +203,20 @@ impl SettingsView {
         let just_opened = !self.was_visible;
         self.was_visible = true;
 
-        let (sec_rev, req_sec, pinned_rev, voice_rev, editor_settings, transcript_display) = {
+        let (
+            sec_rev,
+            req_sec,
+            req_browser_target,
+            pinned_rev,
+            voice_rev,
+            editor_settings,
+            transcript_display,
+        ) = {
             let s = self.state.read(cx);
             (
                 s.settings_section_rev,
                 s.requested_settings_section,
+                s.requested_browser_target,
                 s.pinned_apps_rev,
                 s.voice_state.status_rev,
                 s.editor_settings.clone(),
@@ -198,11 +228,17 @@ impl SettingsView {
         if sec_rev != self.last_settings_section_rev {
             self.last_settings_section_rev = sec_rev;
             if let Some(target) = req_sec {
+                if target == SettingsSection::Browser {
+                    self.apply_browser_settings_target(req_browser_target);
+                }
                 self.select_section(target, cx);
                 return;
             }
         }
         if just_opened {
+            if self.active_section == SettingsSection::Browser && req_browser_target.is_some() {
+                self.apply_browser_settings_target(req_browser_target);
+            }
             self.select_section(self.active_section, cx);
             return;
         }

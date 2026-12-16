@@ -295,12 +295,10 @@ pub(super) fn render_manage_bar(
                 .on_click(move |_, _, cx| {
                     let ref_hid = ref_hid.clone();
                     refresh_st.update(cx, |s, cx| {
-                        s.runtime.spawn_refresh_harnesses_and_caches();
+                        s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
                         if !ref_hid.is_empty() {
                             s.request_harness_models_async(ref_hid, cx);
                         }
-                        let id = s.push_progress_toast("Refreshing harnesses…", cx);
-                        s.harness_refresh_toast_id = Some(id);
                     });
                 })
                 .child(

@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use crate::popover::{popover_menu_row, popover_surface, render_anchored_popover};
-use crate::state::SettingsSection;
+use crate::state::BrowserSettingsTarget;
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -101,7 +101,7 @@ pub(super) fn render_browser_menu(
             .on_click(cx.listener(|this, _, window, cx| {
                 this.menu_open = false;
                 if this.find_open {
-                    this.close_find_bar(cx);
+                    this.close_find_bar(window, cx);
                 } else {
                     this.open_find_bar(window, cx);
                 }
@@ -143,7 +143,7 @@ pub(super) fn render_browser_menu(
             .on_click(cx.listener(|this, _, _, cx| {
                 this.menu_open = false;
                 this.state.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Browser, cx)
+                    s.open_browser_settings(BrowserSettingsTarget::History, cx)
                 });
                 cx.notify();
             })),
@@ -159,7 +159,7 @@ pub(super) fn render_browser_menu(
             .on_click(cx.listener(|this, _, _, cx| {
                 this.menu_open = false;
                 this.state.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Browser, cx)
+                    s.open_browser_settings(BrowserSettingsTarget::ClearData, cx)
                 });
                 cx.notify();
             })),
@@ -175,7 +175,7 @@ pub(super) fn render_browser_menu(
             .on_click(cx.listener(|this, _, _, cx| {
                 this.menu_open = false;
                 this.state.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Browser, cx)
+                    s.open_browser_settings(BrowserSettingsTarget::General, cx)
                 });
                 cx.notify();
             })),

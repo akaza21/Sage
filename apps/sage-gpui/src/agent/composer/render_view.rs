@@ -233,7 +233,7 @@ impl Render for ComposerView {
                 disabled_reason: vm.disabled_reason,
                 harness_status: (!matches!(
                     vm.harness_status.as_str(),
-                    "Ready" | "Test simulator" | "Idle"
+                    "Ready" | "Test simulator" | "Idle" | "Live" | "Closed"
                 ))
                 .then_some(vm.harness_status),
                 harness_brand: h_brand,

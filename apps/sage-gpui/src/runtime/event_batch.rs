@@ -129,6 +129,8 @@ pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
                 first
             }
             BackendEvent::ChatPullRequestsUpdated { .. }
+            | BackendEvent::HarnessRefreshFinished { .. }
+            | BackendEvent::QuotaProbeFinished { .. }
             | BackendEvent::VoiceDownloadFinished(_)
             | BackendEvent::VoiceDictationEvent { .. }
             | BackendEvent::VoiceDictationEnded { .. }

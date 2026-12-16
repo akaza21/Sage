@@ -23,20 +23,6 @@ pub struct ChatSearchHitRow {
     pub matched_title: bool,
 }
 
-/// Returns the empty-state label for Chat Search while keeping async FTS searches calm.
-pub const fn chat_search_empty_label(
-    has_results: bool,
-    search_pending: bool,
-) -> Option<&'static str> {
-    if has_results {
-        None
-    } else if search_pending {
-        Some("Searching transcripts…")
-    } else {
-        Some("No matching chats.")
-    }
-}
-
 /// Strips raw markdown syntax (fenced code headers like ```` ```rust ````, ATX `# ` headings,
 /// blockquote `> `, links `[text](url)`, `**bold**`, `~~strike~~`, inline backticks) from a
 /// transcript snippet while preserving snake_case identifiers and plain text.

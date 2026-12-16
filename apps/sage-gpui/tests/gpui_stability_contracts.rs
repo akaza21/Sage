@@ -22,8 +22,8 @@ use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_gpui::agent::{InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{
-    CommandId, chat_search_empty_label, clean_search_snippet_markdown, display_chat_title,
-    filter_commands, find_case_insensitive_match_ranges, search_chats_full_text,
+    CommandId, clean_search_snippet_markdown, display_chat_title, filter_commands,
+    find_case_insensitive_match_ranges, search_chats_full_text,
 };
 use sage_gpui::state::{
     ActiveOverlay, AgentRightPaneMode, SidebarRailTab, WorkbenchState,
@@ -172,16 +172,7 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         AgentRightPaneMode::Inline { width } if width >= 280.0
     ));
 
-    // S-54: Chat Search loading copy, markdown stripping, and UTF-8 substring highlight ranges.
-    assert_eq!(
-        chat_search_empty_label(false, true),
-        Some("Searching transcripts…")
-    );
-    assert_eq!(
-        chat_search_empty_label(false, false),
-        Some("No matching chats.")
-    );
-    assert_eq!(chat_search_empty_label(true, true), None);
+    // S-54: Chat Search markdown stripping and UTF-8 substring highlight ranges.
     let cleaned = clean_search_snippet_markdown(
         "## Heading\n> See **bold** `load_chat_page` and [docs](https://example.com)\n```rust\nfn main() {}\n```",
     );

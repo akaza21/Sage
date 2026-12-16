@@ -371,7 +371,7 @@ pub(crate) fn render_overview_popover(
                     state,
                     &snap.repositories,
                     prs,
-                    !snap.in_flight_pr_urls.is_empty(),
+                    snap.has_in_flight_prs_for_chat(active_cid),
                     palette,
                 )),
         )

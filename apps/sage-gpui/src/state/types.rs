@@ -31,6 +31,14 @@ pub enum SettingsSection {
     Editor,
 }
 
+/// Specific sub-destination when opening `SettingsSection::Browser` from the browser menu (`P3-7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserSettingsTarget {
+    General,
+    History,
+    ClearData,
+}
+
 /// Per-chat harness, model, thinking effort, and access mode selection (prevents split-pane
 /// and chat-switch clobbering across concurrent chats).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

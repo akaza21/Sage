@@ -2599,11 +2599,22 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     );
     let inherited = resolve_turn_message_actions(TurnActionInput {
         turn_in_current_session: false,
+        session_is_hot: false,
         ..base_in
     });
     assert!(
         inherited.can_fork && !inherited.can_rewind_conversation && !inherited.can_rewind_files,
-        "FF4: inherited parent turns in a forked chat remain forkable (not rewindable)"
+        "P2-3/GG6: inherited parent turns remain forkable even while parent session is cold"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            turn_is_latest: false,
+            turn_has_target: false,
+            next_turn_has_target: true,
+            ..base_in
+        })
+        .can_fork,
+        "P3-16: mid-history fork must require the turn's own native target too"
     );
     assert_eq!(
         resolve_turn_message_actions(TurnActionInput {

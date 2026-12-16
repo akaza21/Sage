@@ -44,7 +44,7 @@ pub(super) struct ChatSelectionState {
 impl ChatSelectionState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<ChatPane>) -> (Self, Subscription) {
         let edit_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Update annotation comment..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Update annotation comment…"));
         let edit_sub = cx.subscribe_in(&edit_input, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. })
                 && let Some(id) = this.selection.editing_id.clone()

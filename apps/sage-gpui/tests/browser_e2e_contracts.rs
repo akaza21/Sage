@@ -12,15 +12,14 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, KeyDownEvent, Keystroke, Modifiers, VisualTestContext};
 use sage_gpui::browser::{
     ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserNavError,
-    BrowserPane, BrowserTabLifecycle, BrowserTabState, FindResult, LifecycleAction,
-    MAX_NTP_RECENT_ORIGINS, MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision,
-    PopupTargetAction, UrlSecurityKind, build_chromium_launch_args_for_mode, cache_favicon_png,
-    cached_local_dev_servers, classify_popup_target, compute_physical_browser_viewport,
-    decode_admitted_favicon_data_url, format_display_url, is_sandbox_request_allowed,
-    load_recent_origins, looks_like_url, prepare_browser_profile, query_history_suggestions,
-    reserved_browser_chord, resolve_omnibox_input, sandbox_fetch_command,
-    sanitize_url_for_persistence, search_url, shared_host_is_alive, shared_host_memory_bytes,
-    url_security_kind,
+    BrowserPane, BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
+    MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, PopupTargetAction, UrlSecurityKind,
+    build_chromium_launch_args_for_mode, cache_favicon_png, cached_local_dev_servers,
+    classify_popup_target, compute_physical_browser_viewport, decode_admitted_favicon_data_url,
+    format_display_url, format_suggestion_url, is_sandbox_request_allowed, load_recent_origins,
+    looks_like_url, prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
+    resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
+    shared_host_is_alive, shared_host_memory_bytes, url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -332,39 +331,18 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         format_display_url("https://example.com/docs?q=1", true),
         "https://example.com/docs?q=1"
     );
-    // GG2: FindResult badge formatting contract.
+    // P3-8: suggestion rows keep host + path so distinct pages on the same host are distinguishable.
     assert_eq!(
-        FindResult {
-            active: 0,
-            total: 0,
-            capped: false
-        }
-        .badge_text(),
-        "No results"
+        format_suggestion_url("https://example.com/docs/a"),
+        "example.com/docs/a"
     );
     assert_eq!(
-        FindResult {
-            active: 3,
-            total: 17,
-            capped: false
-        }
-        .badge_text(),
-        "3 of 17"
+        format_suggestion_url("https://example.com/docs/b"),
+        "example.com/docs/b"
     );
-    assert_eq!(
-        FindResult {
-            active: 1,
-            total: 1000,
-            capped: true
-        }
-        .badge_text(),
-        "1 of 1000+"
-    );
-    // P3-10: missing browser binary never displays a network-error page.
-    let no_engine = BrowserNavError::classify(
-        "https://example.com",
-        "No Chromium, Chrome, or Edge binary found on this machine.",
-    );
+    assert_eq!(format_suggestion_url("https://example.com/"), "example.com");
+    // P3-10 / P3-18: typed missing browser engine error never displays a network-error page.
+    let no_engine = BrowserNavError::no_browser_engine("https://example.com");
     assert_eq!(no_engine.heading, "Browser engine not found");
     assert_eq!(
         url_security_kind(Some("https://a.example/")),
@@ -1482,6 +1460,26 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
         bp_ent.read_with(&vcx, |bp, _| bp.tab_title()).as_deref(),
         Some("This site can't be reached"),
         "GG5: error page tab title must match heading"
+    );
+
+    // II1: opening Find -> Escape restores focus to BrowserPane so Ctrl+F reopens Find immediately.
+    bp_ent.update_in(&mut vcx, |bp, window, cx| bp.open_find_bar(window, cx));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-find-bar").is_some(),
+        "II1: Find bar must open on BrowserFindInPage"
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-find-bar").is_none(),
+        "II1: Escape must close Find bar"
+    );
+    vcx.dispatch_action(sage_gpui::browser::BrowserFindInPage);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-find-bar").is_some(),
+        "II1: after Escape closes Find, focus must return to BrowserPane so Ctrl+F reopens Find"
     );
 
     let _ = std::fs::remove_dir_all(&base);

@@ -106,6 +106,12 @@ impl BackendRuntime {
     /// startup `Background` probe), and skips `usage_probe_on_demand_only` harnesses on startup.
     pub fn spawn_quota_probe_with_trigger(&self, trigger: QuotaProbeTrigger) {
         if sage_acp_core::visibility::is_window_minimized() {
+            if matches!(trigger, QuotaProbeTrigger::ManualRefresh) {
+                self.emit(BackendEvent::QuotaProbeFinished {
+                    summary: None,
+                    error: Some("Window is minimized; usage refresh skipped.".into()),
+                });
+            }
             return;
         }
         let initial = {
@@ -139,7 +145,8 @@ impl BackendRuntime {
             disarmed: false,
         };
         let rt = self.clone();
-        let _ = std::thread::Builder::new()
+        let is_manual_initial = matches!(initial, QuotaProbeTrigger::ManualRefresh);
+        let spawned = std::thread::Builder::new()
             .name("sage-quota-probe".into())
             .spawn(move || {
                 let mut guard = guard;
@@ -148,8 +155,26 @@ impl BackendRuntime {
                     for h in rt.harness_definitions() {
                         rt.record_probed_commands(&h.id);
                     }
-                    if let Ok(summary) = rt.inner.acp.probe_provider_quotas_with_trigger(&current) {
-                        rt.emit(BackendEvent::QuotaUpdated(summary));
+                    let is_manual = matches!(current, QuotaProbeTrigger::ManualRefresh);
+                    match rt.inner.acp.probe_provider_quotas_with_trigger(&current) {
+                        Ok(summary) => {
+                            if is_manual {
+                                rt.emit(BackendEvent::QuotaProbeFinished {
+                                    summary: Some(summary),
+                                    error: None,
+                                });
+                            } else {
+                                rt.emit(BackendEvent::QuotaUpdated(summary));
+                            }
+                        }
+                        Err(err) => {
+                            if is_manual {
+                                rt.emit(BackendEvent::QuotaProbeFinished {
+                                    summary: None,
+                                    error: Some(format!("Usage refresh failed: {err}")),
+                                });
+                            }
+                        }
                     }
                     let next = rt
                         .inner
@@ -166,6 +191,12 @@ impl BackendRuntime {
                     }
                 }
             });
+        if spawned.is_err() && is_manual_initial {
+            self.emit(BackendEvent::QuotaProbeFinished {
+                summary: None,
+                error: Some("Couldn't start usage refresh.".into()),
+            });
+        }
     }
 
     /// Persists newly probed slash commands for a harness off the render path.

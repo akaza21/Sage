@@ -15,8 +15,17 @@ impl WorkbenchState {
     }
 
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
-        if let Ok(snap) = self.runtime.bootstrap() {
-            self.apply_bootstrap_snapshot(snap, preferred_chat_id);
+        match self.runtime.bootstrap() {
+            Ok(snap) => {
+                self.bootstrap_error = None;
+                self.bootstrap_started_at = None;
+                self.apply_bootstrap_snapshot(snap, preferred_chat_id);
+            }
+            Err(err) => {
+                self.bootstrap_error = Some(err.to_string());
+                self.bootstrap_loaded = true;
+                self.bootstrap_started_at = None;
+            }
         }
     }
 
@@ -262,9 +271,6 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
-                if let Some(id) = self.harness_refresh_toast_id.take() {
-                    self.finish_progress_toast(id, "Harnesses updated.", false, cx);
-                }
                 if !self.apply_default_agent_to_active_untouched_draft() {
                     let preferred = self
                         .runtime
@@ -288,6 +294,11 @@ impl WorkbenchState {
                     }
                 }
             }
+            BackendEvent::HarnessRefreshFinished { error } => {
+                self.harnesses = self.runtime.harness_definitions();
+                let id = self.harness_refresh_toast_id.take();
+                self.finish_tracked_refresh_toast(id, "Harnesses updated.", error, cx);
+            }
             BackendEvent::HarnessModelsReady { harness_id, models } => {
                 self.apply_probed_models_for_harness(harness_id, models);
             }
@@ -302,9 +313,7 @@ impl WorkbenchState {
                 prs,
                 synced_urls,
             } => {
-                for url in synced_urls {
-                    self.in_flight_pr_urls.remove(&url);
-                }
+                self.clear_in_flight_pr_urls(&chat_id, &synced_urls);
                 if prs.is_empty() {
                     self.chat_pull_requests.remove(&chat_id);
                 } else {
@@ -313,9 +322,13 @@ impl WorkbenchState {
             }
             BackendEvent::QuotaUpdated(summary) => {
                 self.provider_usage = Some(summary);
-                if let Some(id) = self.quota_refresh_toast_id.take() {
-                    self.finish_progress_toast(id, "Provider usage updated.", false, cx);
+            }
+            BackendEvent::QuotaProbeFinished { summary, error } => {
+                if let Some(s) = summary {
+                    self.provider_usage = Some(s);
                 }
+                let id = self.quota_refresh_toast_id.take();
+                self.finish_tracked_refresh_toast(id, "Provider usage updated.", error, cx);
             }
             BackendEvent::VoiceProgress(progress) => {
                 self.voice_state.downloading = progress.stage != "ready";

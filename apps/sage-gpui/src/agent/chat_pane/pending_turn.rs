@@ -102,6 +102,7 @@ pub(super) fn render_pending_send_turn(
             can_retry: false,
             actions: Default::default(),
             rewind_menu_open: false,
+            has_unloaded_newer: false,
             hl: FindHighlight::default(),
             attached_images: &attached_images,
         },
@@ -122,7 +123,6 @@ pub(super) fn render_pending_send_turn(
     } else {
         palette.accent
     };
-    let pulse = 0.4 + 0.6 * ((shimmer_phase * std::f32::consts::TAU).sin() * 0.5 + 0.5);
 
     v_flex().gap(px(12.0)).w_full().child(bubble).child(
         h_flex()
@@ -133,7 +133,7 @@ pub(super) fn render_pending_send_turn(
             .child(crate::loading::render_spinner(
                 "pending-turn-spin",
                 crate::loading::SpinnerSize::Sm,
-                palette.accent.opacity(pulse),
+                palette.accent,
                 true,
             ))
             .child(render_shimmer_text(
@@ -365,36 +365,6 @@ pub(super) fn chat_has_live_work(chat: &crate::state::LoadedChat) -> bool {
         || chat.view.turns.iter().any(|t| {
             t.running || t.live_thought_id.is_some() || t.tool_rollups.iter().any(|r| r.live)
         })
-}
-
-pub(super) fn render_chat_loading_skeleton(
-    slot_tag: &str,
-    composer: &Entity<crate::agent::composer::ComposerView>,
-    palette: SagePalette,
-) -> AnyElement {
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .size_full()
-        .child(
-            v_flex()
-                .debug_selector(|| "chat-loading-skeleton".to_owned())
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .max_w(px(744.0))
-                .mx_auto()
-                .px(px(24.0))
-                .py(px(28.0))
-                .child(crate::loading::render_list_skeleton(
-                    SharedString::from(format!("chat-loading-skeleton-{slot_tag}")),
-                    4,
-                    palette,
-                    true,
-                )),
-        )
-        .child(composer.clone())
-        .into_any_element()
 }
 
 pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> (bool, bool, bool) {

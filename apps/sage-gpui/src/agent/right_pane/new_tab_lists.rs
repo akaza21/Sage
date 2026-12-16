@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputEvent;
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::{
@@ -13,7 +13,7 @@ use crate::browser::{
     render_history_suggestion_row, render_site_favicon, resolve_omnibox_input,
 };
 use crate::file_icons::render_file_icon;
-use crate::popover::popover_surface;
+use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, split_path};
@@ -207,7 +207,6 @@ pub(super) fn render_new_tab_suggestions_overlay(
         return None;
     }
     let selected = pane.new_tab_search.selected;
-    let hover = p.row_hover;
     let mut box_el = popover_surface(p)
         .debug_selector(|| "rp-nt-suggestions".into())
         .w_full()
@@ -254,17 +253,9 @@ pub(super) fn render_new_tab_suggestions_overlay(
         let ent_click = cx.entity();
         let (name, dir) = split_path(&entry.resource.relative_path);
         box_el = box_el.child(
-            h_flex()
-                .id(SharedString::from(format!("rp-nt-hit-{offset}")))
+            popover_menu_row_shell(SharedString::from(format!("rp-nt-hit-{offset}")), p)
                 .debug_selector(move || format!("rp-nt-hit-{offset}"))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .rounded(px(6.0))
-                .items_center()
-                .cursor_pointer()
                 .when(selected == Some(idx), |s| s.bg(p.row_selected))
-                .hover(move |s| s.bg(hover))
                 .on_mouse_move(move |_, _, cx| {
                     ent.update(cx, |this, cx| {
                         if this.new_tab_search.selected != Some(idx) {
@@ -338,14 +329,11 @@ pub(super) fn render_pinned_apps(
         let url = app.url.clone();
         let ent = cx.entity();
         section = section.child(
-            h_flex()
-                .id(SharedString::from(format!("rp-nt-pin-{idx}")))
+            popover_menu_row_shell(SharedString::from(format!("rp-nt-pin-{idx}")), p)
                 .h(px(36.0))
                 .px(px(10.0))
                 .gap(px(10.0))
                 .rounded(px(8.0))
-                .cursor_pointer()
-                .hover(|h| h.bg(p.row_hover))
                 .on_click(move |_, window, cx| {
                     let target = url.clone();
                     ent.update(cx, |pane, cx| pane.open_browser_url(target, window, cx));

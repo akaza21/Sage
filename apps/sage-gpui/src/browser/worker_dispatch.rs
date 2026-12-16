@@ -95,9 +95,12 @@ impl WorkerCtx {
                     return self.frame(0, Ok(snap), false);
                 }
                 Err(e) if e.is_transport() => e,
-                _ => return true,
+                Err(e) => {
+                    tracing::warn!(error = %e.into_message(), "find_in_page failed");
+                    return self.ok(|b| b.find = Some((seq, Default::default())));
+                }
             },
-            C::ClearFind => match s.clear_find_in_page() {
+            C::ClearFind(vp) => match s.clear_find_in_page(vp) {
                 Ok(snap) => return self.frame(0, Ok(snap), false),
                 Err(e) if e.is_transport() => e,
                 _ => return true,

@@ -121,7 +121,6 @@ pub(super) fn render_working_turn_indicator(
     } else {
         palette.accent
     };
-    let pulse = 0.4 + 0.6 * ((shimmer_phase * std::f32::consts::TAU).sin() * 0.5 + 0.5);
     h_flex()
         .gap(px(6.0))
         .items_center()
@@ -130,7 +129,7 @@ pub(super) fn render_working_turn_indicator(
         .child(crate::loading::render_spinner(
             "working-turn-spin",
             crate::loading::SpinnerSize::Sm,
-            palette.accent.opacity(pulse),
+            palette.accent,
             true,
         ))
         .child(render_shimmer_text(

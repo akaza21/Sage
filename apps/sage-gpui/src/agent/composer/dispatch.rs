@@ -95,7 +95,10 @@ pub(super) fn compute_composer_view_model(
     project_composer_view(&ComposerAvailabilityInput {
         active_turn,
         available_binding: cur_h.is_some_and(|h| h.binding_id.is_some()),
-        chat_loading: chat_key != DRAFT_CHAT_KEY && loaded.is_none() && !active_turn,
+        chat_loading: chat_key != DRAFT_CHAT_KEY
+            && loaded.is_none()
+            && !active_turn
+            && !s.chat_load_errors.contains_key(chat_key),
         harness_available: cur_h.is_some_and(|h| h.install_state == "available"),
         harness_discovery_phase: discovery_phase,
         selected_harness_name: cur_h.map(|h| h.name.clone()),
@@ -240,11 +243,7 @@ pub(super) fn execute_slash_action(
             s.overlay = Some(ActiveOverlay::QuickOpen);
             cx.notify();
         }
-        SlashAction::Usage => {
-            s.runtime.spawn_quota_probe();
-            let id = s.push_progress_toast("Refreshing provider usage…", cx);
-            s.quota_refresh_toast_id = Some(id);
-        }
+        SlashAction::Usage => s.start_quota_refresh_with_toast(cx),
         SlashAction::Editor => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
         SlashAction::Settings => s.open_settings(cx),
         SlashAction::New => s.create_projectless_new_chat(cx),

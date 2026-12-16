@@ -332,7 +332,7 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (palette, in_modal) = {
             let s = self.state.read(cx);
             (s.palette(), s.overlay == Some(ActiveOverlay::SettingsModal))
@@ -347,6 +347,13 @@ impl Render for SettingsView {
         } else {
             visible_sections.first().copied()
         };
+        if display_section == Some(SettingsSection::Browser)
+            && std::mem::take(&mut self.browser_data.pending_focus_history_search)
+        {
+            self.browser_data
+                .history_search_input
+                .update(cx, |inp, cx| inp.focus(window, cx));
+        }
 
         h_flex()
             .items_start()

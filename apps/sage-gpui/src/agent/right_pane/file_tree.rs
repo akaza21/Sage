@@ -45,7 +45,7 @@ pub(super) struct RightPaneFileTree {
 
 impl RightPaneFileTree {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
-        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files..."));
+        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         Self {
             filter_input,
             loaded_project_id: None,

@@ -20,6 +20,7 @@ mod header_breadcrumb;
 mod image_cache;
 mod images_strip;
 mod items;
+mod load_state;
 pub mod md_links;
 mod md_preprocess;
 mod md_style;
@@ -71,7 +72,6 @@ pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub use self::approval_ui::format_resolved_approval_summary;
 use self::draft::{
     ChatPaneRenderSnapshot, SnapshotCaptureArgs, compute_chat_pane_width, make_overflow_toggle,
-    render_draft_view,
 };
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
@@ -159,6 +159,7 @@ pub(super) struct ChatPane {
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
+    pub(super) chat_load_delay_task: Option<Task<()>>,
     pub(super) crumb_overflow_open: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
@@ -257,6 +258,7 @@ impl ChatPane {
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,
+            chat_load_delay_task: None,
             crumb_overflow_open: false,
             rewind_menu_turn_id: None,
             pending_jump_anchor: None,
@@ -309,11 +311,9 @@ impl Render for ChatPane {
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
-        let shimmer_phase = if has_live_turn || has_pending_send {
-            shimmer_phase_now()
-        } else {
-            0.0
-        };
+        let shimmer_phase = (has_live_turn || has_pending_send)
+            .then(shimmer_phase_now)
+            .unwrap_or(0.0);
         let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
@@ -333,12 +333,11 @@ impl Render for ChatPane {
             self.crumb_overflow_open = false;
         }
         let palette = snap.palette;
-        let chat_page_loading = chat_id
-            .as_deref()
-            .is_some_and(|cid| !self.state.read(cx).chat_pages.contains_key(cid));
         let body: AnyElement = if let Some(sub) = snap.active_sub {
+            self.chat_load_delay_task = None;
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
         } else if has_loaded_turns || has_pending_send {
+            self.chat_load_delay_task = None;
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),
                 harness_brand: snap.harness_brand,
@@ -348,10 +347,15 @@ impl Render for ChatPane {
                 shimmer_phase,
             };
             render_loaded_chat_body(self, &props, &palette, &pane, window, cx)
-        } else if chat_page_loading {
-            pending_turn::render_chat_loading_skeleton(slot_tag, &self.composer, palette)
         } else {
-            render_draft_view(&snap.draft, &self.state, &self.composer, &palette, cx)
+            load_state::render_unloaded_chat_body(
+                self,
+                chat_id.as_deref(),
+                snap.active_pid.as_deref(),
+                &snap.draft,
+                palette,
+                cx,
+            )
         };
         let overview_el = snap
             .owns_overview

@@ -132,6 +132,7 @@ pub(super) fn render_working_item(
                     can_retry: false,
                     actions: super::turn_actions::TurnMessageActions::default(),
                     rewind_menu_open: false,
+                    has_unloaded_newer: false,
                     hl,
                     attached_images: &[],
                 },

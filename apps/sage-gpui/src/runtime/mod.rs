@@ -84,6 +84,9 @@ pub enum BackendEvent {
         chat_id: String,
     },
     HarnessesUpdated,
+    HarnessRefreshFinished {
+        error: Option<String>,
+    },
     HarnessModelsReady {
         harness_id: String,
         models: Vec<ModelOption>,
@@ -96,6 +99,10 @@ pub enum BackendEvent {
         synced_urls: Vec<String>,
     },
     QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
+    QuotaProbeFinished {
+        summary: Option<sage_acp_service::ProviderUsageSummaryDto>,
+        error: Option<String>,
+    },
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {

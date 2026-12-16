@@ -105,15 +105,15 @@ impl BackendRuntime {
                 rt.inner.harness_version_cache.clear();
                 rt.inner.harnesses.invalidate_probe_caches();
                 rt.rediscover_harnesses_blocking();
-                rt.emit(BackendEvent::Toast {
-                    message: "Harnesses refreshed.".into(),
-                    is_error: false,
-                });
+                rt.emit(BackendEvent::HarnessRefreshFinished { error: None });
             });
         if spawned.is_err() {
             self.inner
                 .harness_refresh_in_flight
                 .store(false, Ordering::Release);
+            self.emit(BackendEvent::HarnessRefreshFinished {
+                error: Some("Couldn't start harness refresh.".into()),
+            });
         }
     }
 

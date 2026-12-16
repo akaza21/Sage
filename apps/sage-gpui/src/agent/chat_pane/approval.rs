@@ -227,6 +227,16 @@ pub(super) fn resolve_permission(
     decision: PermissionDecision,
     cx: &mut App,
 ) -> bool {
+    resolve_permission_inner(state, target, decision, None, cx)
+}
+
+fn resolve_permission_inner(
+    state: &Entity<WorkbenchState>,
+    target: &PermissionTarget,
+    decision: PermissionDecision,
+    follow_up_prompt: Option<String>,
+    cx: &mut App,
+) -> bool {
     let intent = PermissionDecisionIntent {
         project_id: target.project_id.clone(),
         chat_id: target.chat_id.clone(),
@@ -237,24 +247,57 @@ pub(super) fn resolve_permission(
         decision,
     };
     let req_key = target.request_id.as_str().to_owned();
-    state.update(cx, |s, cx| {
+    let runtime = state.update(cx, |s, cx| {
         if !s.permissions_in_flight.insert(req_key.clone()) {
-            return false;
+            return None;
         }
-        let ok = match s.runtime.resolve_permission(intent) {
-            Ok(()) => {
-                s.reload_chat_page(target.project_id.as_str(), target.chat_id.as_str());
-                true
-            }
-            Err(err) => {
-                s.push_toast(format!("Permission failed: {err}"), true);
-                false
-            }
-        };
-        s.permissions_in_flight.remove(&req_key);
         cx.notify();
-        ok
+        Some(s.runtime.clone())
+    });
+    let Some(runtime) = runtime else {
+        return false;
+    };
+    let project_id = target.project_id.as_str().to_owned();
+    let chat_id = target.chat_id.as_str().to_owned();
+    let state_ent = state.clone();
+    cx.spawn(async move |cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move { runtime.resolve_permission(intent) })
+            .await;
+        cx.update(|cx| {
+            state_ent.update(cx, |s, cx| {
+                s.permissions_in_flight.remove(&req_key);
+                match res {
+                    Ok(()) => {
+                        s.reload_chat_page(&project_id, &chat_id);
+                        if let Some(instruction) = follow_up_prompt {
+                            let turn_active = s
+                                .chat_pages
+                                .get(&chat_id)
+                                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
+                            if turn_active {
+                                let _ = s.queue_prompt(&chat_id, instruction, cx);
+                            } else {
+                                let _ = s.dispatch_prompt_to_chat(
+                                    Some(chat_id.clone()),
+                                    instruction,
+                                    false,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        s.push_toast(format!("Permission failed: {err}"), true);
+                    }
+                }
+                cx.notify();
+            });
+        });
     })
+    .detach();
+    true
 }
 
 pub(super) fn deny_and_send_alternative(
@@ -276,23 +319,13 @@ pub(super) fn deny_and_send_alternative(
         }
         return;
     }
-    if !resolve_permission(state, target, PermissionDecision::DENY, cx) {
-        return;
-    }
-    let chat_id = target.chat_id.as_str().to_owned();
-    let accepted = state.update(cx, |s, cx| {
-        let turn_active = s
-            .chat_pages
-            .get(&chat_id)
-            .is_some_and(|loaded| loaded.view.cancellable_turn_id.is_some());
-        if turn_active {
-            s.queue_prompt(&chat_id, instruction, cx)
-        } else {
-            s.dispatch_prompt_to_chat(Some(chat_id), instruction, false, cx)
-                .is_ok()
-        }
-    });
-    if accepted {
+    if resolve_permission_inner(
+        state,
+        target,
+        PermissionDecision::DENY,
+        Some(instruction),
+        cx,
+    ) {
         alt_input.update(cx, |inp, cx| inp.set_value("", window, cx));
     }
 }

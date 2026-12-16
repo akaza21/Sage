@@ -53,21 +53,16 @@ pub(super) fn render_subagent_transcript_view(
     let mut scroll_handle = ScrollHandle::new();
     let mut auto_load_key: Option<CacheKey> = None;
 
-    if view.loading {
+    if view.loading && view.snapshot.is_none() {
         body = body.child(
-            h_flex()
-                .gap(px(8.0))
-                .py(px(20.0))
-                .items_center()
-                .text_size(px(13.0))
-                .text_color(palette.text_muted)
-                .child(crate::loading::render_spinner(
-                    SharedString::from(format!("subagent-load-spin-{slot_tag}")),
-                    crate::loading::SpinnerSize::Sm,
-                    palette.text_muted,
+            div()
+                .py(px(16.0))
+                .child(crate::loading::render_list_skeleton(
+                    SharedString::from(format!("subagent-load-sk-{slot_tag}")),
+                    4,
+                    *palette,
                     true,
-                ))
-                .child("Loading subagent transcript…"),
+                )),
         );
     } else if let Some(err) = view.error.as_deref() {
         body = body.child(

@@ -18,6 +18,7 @@ use crate::theme::SagePalette;
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
+    pub pending_focus_history_search: bool,
     pub clear_range: ClearTimeRange,
     pub clear_history: bool,
     pub clear_cookies: bool,
@@ -41,6 +42,7 @@ impl BrowserDataState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search browsing history…"));
         Self {
             clear_modal_open: false,
+            pending_focus_history_search: false,
             clear_range: ClearTimeRange::AllTime,
             clear_history: true,
             clear_cookies: true,
@@ -157,7 +159,7 @@ pub(super) fn render_browser_privacy_section(
                         "browser-clear-chk-cookies",
                         "Cookies and site data",
                         if all_time {
-                            "Signs you out of sites and clears local storage."
+                            "Signs you out of sites and clears cookies, cache, and storage for visited origins."
                         } else {
                             "Only available when Time range is set to All time (Chromium CDP cookies carry no timestamp)."
                         },

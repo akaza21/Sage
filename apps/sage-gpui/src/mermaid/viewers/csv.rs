@@ -43,7 +43,7 @@ impl RenderOnce for CsvViewerView {
             cx,
             |window, cx| {
                 let filter_input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows..."));
+                    cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows…"));
                 let sub = cx.subscribe_in(&filter_input, window, |_, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
                         cx.notify();

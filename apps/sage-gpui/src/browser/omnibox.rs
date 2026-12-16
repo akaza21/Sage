@@ -13,8 +13,8 @@ use crate::theme::SagePalette;
 
 pub use super::omnibox_rules::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
-    format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
-    sanitize_history_url, search_url, url_security_kind,
+    format_display_url, format_suggestion_url, looks_like_url, query_history_suggestions,
+    resolve_omnibox_input, sanitize_history_url, search_url, url_security_kind,
 };
 use super::{BrowserPane, EngineSurface};
 
@@ -360,7 +360,7 @@ pub(crate) fn render_history_suggestion_row(
     selected: bool,
     p: &SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
-    let host_label = format_display_url(&item.url, false);
+    let url_label = format_suggestion_url(&item.url);
     let sel_id = id.clone();
     popover_menu_row_shell(id, p)
         .debug_selector(move || sel_id.to_string())
@@ -381,11 +381,11 @@ pub(crate) fn render_history_suggestion_row(
         )
         .child(
             div()
-                .max_w(px(150.0))
+                .max_w(px(180.0))
                 .truncate()
                 .text_size(px(11.0))
                 .text_color(p.text_muted)
-                .child(host_label),
+                .child(url_label),
         )
 }
 

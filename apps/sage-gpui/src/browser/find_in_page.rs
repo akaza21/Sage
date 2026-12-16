@@ -16,18 +16,19 @@ use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::toolbar::nav_icon_btn;
 
-pub const MAX_FIND_MATCHES: usize = 1000;
+pub(super) const FIND_BAR_HEIGHT: u32 = 34;
+pub(super) const MAX_FIND_MATCHES: usize = 1000;
 
 /// Result of an isolated-world CDP Find-in-page query (`GG2`, `BROWSER-PARITY-SPEC.md` d4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct FindResult {
+pub(super) struct FindResult {
     pub active: usize,
     pub total: usize,
     pub capped: bool,
 }
 
 impl FindResult {
-    pub fn badge_text(self) -> String {
+    pub(super) fn badge_text(self) -> String {
         if self.total == 0 {
             "No results".to_owned()
         } else if self.capped {
@@ -59,6 +60,8 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
     }
     let encoded = serde_json::to_string(trimmed)
         .map_err(|e| format!("Failed to encode search query: {e}"))?;
+    let css = serde_json::to_string(FIND_HIGHLIGHT_CSS)
+        .map_err(|e| format!("Failed to encode find CSS: {e}"))?;
     Ok(Some(format!(
         "(() => {{ \
           const rawQ = ({encoded}); \
@@ -66,6 +69,14 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
           const step = {step}; \
           const maxMatches = {MAX_FIND_MATCHES}; \
           const maxChars = 500000; \
+          if (!globalThis.__sageFindSheet && typeof CSSStyleSheet === 'function' && document.adoptedStyleSheets) {{ \
+            try {{ \
+              const sh = new CSSStyleSheet(); \
+              sh.replaceSync({css}); \
+              document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; \
+              globalThis.__sageFindSheet = sh; \
+            }} catch (_) {{}} \
+          }} \
           const clear = () => {{ \
             if (typeof CSS !== 'undefined' && CSS.highlights) {{ \
               CSS.highlights.delete('sage-find'); \
@@ -81,6 +92,8 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
             if (document.body) {{ \
               const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','TEXTAREA','INPUT']); \
               const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); \
+              const segs = []; \
+              let joined = ''; \
               let scanned = 0; \
               let node; \
               while ((node = w.nextNode())) {{ \
@@ -92,19 +105,37 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
                 }} \
                 const txt = node.nodeValue || ''; \
                 if (!txt) continue; \
-                scanned += txt.length; \
-                if (scanned > maxChars) break; \
+                if (scanned + txt.length > maxChars) {{ capped = true; break; }} \
                 const low = txt.toLowerCase(); \
-                let pos = 0; \
-                while ((pos = low.indexOf(q, pos)) !== -1) {{ \
-                  if (ranges.length >= maxMatches) {{ capped = true; break; }} \
-                  const r = document.createRange(); \
-                  r.setStart(node, pos); \
-                  r.setEnd(node, pos + q.length); \
-                  ranges.push(r); \
-                  pos += q.length; \
+                segs.push({{ node, start: joined.length, lowLen: low.length, origLen: txt.length }}); \
+                joined += low; \
+                scanned += txt.length; \
+              }} \
+              const loc = (idx) => {{ \
+                let lo = 0, hi = segs.length - 1; \
+                while (lo <= hi) {{ \
+                  const mid = (lo + hi) >> 1; \
+                  const s = segs[mid]; \
+                  if (idx < s.start) hi = mid - 1; \
+                  else if (idx >= s.start + s.lowLen) lo = mid + 1; \
+                  else return [s.node, Math.min(idx - s.start, s.origLen)]; \
                 }} \
-                if (capped) break; \
+                const last = segs[segs.length - 1]; \
+                return last ? [last.node, last.origLen] : null; \
+              }}; \
+              let pos = 0; \
+              while ((pos = joined.indexOf(q, pos)) !== -1) {{ \
+                if (ranges.length >= maxMatches) {{ capped = true; break; }} \
+                const a = loc(pos), b = loc(pos + q.length - 1); \
+                if (a && b) {{ \
+                  try {{ \
+                    const r = document.createRange(); \
+                    r.setStart(a[0], a[1]); \
+                    r.setEnd(b[0], Math.min(b[1] + 1, (b[0].nodeValue || '').length)); \
+                    ranges.push(r); \
+                  }} catch (_) {{}} \
+                }} \
+                pos += q.length; \
               }} \
             }} \
             st = {{ q, ranges, active: ranges.length > 0 ? 0 : -1, capped }}; \
@@ -143,28 +174,26 @@ fn parse_find_result(val: &Value) -> FindResult {
 
 impl ChromiumSession {
     fn ensure_find_world(&mut self) -> Result<i64, CdpError> {
-        let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
-        let frame_id = tree
-            .pointer("/frameTree/frame/id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| CdpError::Command("Failed to resolve top browser frame.".into()))?
-            .to_owned();
+        let frame_id = match self.audio.top_frame_id.clone() {
+            Some(id) => id,
+            None => {
+                let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
+                tree.pointer("/frameTree/frame/id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        CdpError::Command("Failed to resolve top browser frame.".into())
+                    })?
+                    .to_owned()
+            }
+        };
         if self.find_frame_id.as_deref() == Some(frame_id.as_str())
             && let Some(ctx_id) = self.find_world_id
         {
             return Ok(ctx_id);
         }
-        let _ = self.send_cdp("DOM.enable", json!({}));
-        let _ = self.send_cdp("CSS.enable", json!({}));
-        if let Ok(sheet) = self.send_cdp("CSS.createStyleSheet", json!({ "frameId": frame_id }))
-            && let Some(sheet_id) = sheet["styleSheetId"].as_str()
-        {
-            let _ = self.send_cdp(
-                "CSS.setStyleSheetText",
-                json!({ "styleSheetId": sheet_id, "text": FIND_HIGHLIGHT_CSS }),
-            );
-        }
+        // II3: isolated world creates its own `CSSStyleSheet` via `document.adoptedStyleSheets`,
+        // avoiding slow `DOM.enable` + `CSS.enable` + `CSS.createStyleSheet` RPCs on first search.
         let world = self.send_cdp(
             "Page.createIsolatedWorld",
             json!({ "frameId": frame_id, "worldName": "sage-find" }),
@@ -183,7 +212,7 @@ impl ChromiumSession {
         step: i32,
     ) -> Result<(FindResult, FrameSnapshot), CdpError> {
         let Some(expr) = build_isolated_find_script(query, step).map_err(CdpError::Command)? else {
-            let snap = self.clear_find_in_page()?;
+            let snap = self.clear_find_in_page(None)?;
             return Ok((FindResult::default(), snap));
         };
         let ctx_id = self.ensure_find_world()?;
@@ -206,12 +235,19 @@ impl ChromiumSession {
         Ok((result, snap))
     }
 
-    pub(super) fn clear_find_in_page(&mut self) -> Result<FrameSnapshot, CdpError> {
+    pub(super) fn clear_find_in_page(
+        &mut self,
+        resize_after: Option<super::warm_start::ViewportSpec>,
+    ) -> Result<FrameSnapshot, CdpError> {
         if let Some(ctx_id) = self.find_world_id {
             let _ = self.send_cdp(
                 "Runtime.evaluate",
                 json!({ "contextId": ctx_id, "expression": CLEAR_FIND_JS, "returnByValue": true }),
             );
+        }
+        // II2: resize and repaint in one worker step so closing Find leaves zero dark bottom strip.
+        if let Some(vp) = resize_after {
+            let _ = self.apply_viewport_metrics_only(vp);
         }
         self.capture_frame()
     }
@@ -233,7 +269,7 @@ pub(super) fn render_find_bar(
         .debug_selector(|| "browser-find-bar".into())
         .border_b_1()
         .border_color(p.hairline)
-        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
             let k = ev.keystroke.key.as_str();
             let m = ev.keystroke.modifiers;
             let primary = if cfg!(target_os = "macos") {
@@ -242,7 +278,7 @@ pub(super) fn render_find_bar(
                 m.control
             };
             if k.eq_ignore_ascii_case("escape") {
-                this.close_find_bar(cx);
+                this.close_find_bar(window, cx);
                 cx.stop_propagation();
             } else if k.eq_ignore_ascii_case("f3")
                 || (primary && !m.alt && k.eq_ignore_ascii_case("g"))
@@ -298,7 +334,7 @@ pub(super) fn render_find_bar(
         .child(
             nav_icon_btn("browser-find-close", IconName::Close, true, p)
                 .debug_selector(|| "browser-find-close".into())
-                .on_click(cx.listener(|this, _, _, cx| this.close_find_bar(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.close_find_bar(window, cx))),
         )
         .into_any_element()
 }

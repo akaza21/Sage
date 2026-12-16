@@ -140,6 +140,7 @@ pub(super) fn render_turn(
                     },
                     rewind_menu_open: pidx == 0
                         && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
+                    has_unloaded_newer: pane_ref.earlier_turns.has_newer_unloaded(),
                     hl,
                     attached_images: imgs,
                 },

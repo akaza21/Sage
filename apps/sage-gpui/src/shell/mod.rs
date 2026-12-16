@@ -47,7 +47,7 @@ use crate::theme::UI_FONT_FAMILY;
 
 pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
-    chat_search_empty_label, clean_search_snippet_markdown, find_case_insensitive_match_ranges,
+    clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
 pub use self::commands::{COMMANDS, CommandId, CommandSpec, filter_commands};
 use self::keybindings::WORKBENCH_KEY_CONTEXT;

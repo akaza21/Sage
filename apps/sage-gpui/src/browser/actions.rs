@@ -21,13 +21,17 @@ impl BrowserPane {
         }
         self.find_open = true;
         self.menu_open = false;
-        self.find_input.update(cx, |inp, cx| {
+        let has_query = self.find_input.update(cx, |inp, cx| {
             inp.focus(window, cx);
             let len = inp.text().len();
             if len > 0 {
                 inp.set_selected_range(0..len, cx);
             }
+            len > 0
         });
+        if has_query {
+            self.run_find_in_page(cx);
+        }
         cx.notify();
     }
 

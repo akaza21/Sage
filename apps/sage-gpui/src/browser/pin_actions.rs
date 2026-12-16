@@ -41,7 +41,7 @@ impl BrowserPane {
             self.find_task = None;
             if let Some(worker) = &self.worker {
                 self.find_seq = self.find_seq.wrapping_add(1);
-                worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
+                worker.submit_command(self.find_seq, WorkerCommand::ClearFind(None));
             }
             cx.notify();
             return;
@@ -86,13 +86,37 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(super) fn close_find_bar(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find_open {
+            return;
+        }
         self.find_open = false;
         self.find_matches = None;
         self.find_task = None;
+        // II2: compute immediate post-close Desktop viewport (+FIND_BAR_HEIGHT) so ClearFind
+        // clears highlights and resizes in one clean frame with zero bottom dark strip.
+        let resize_after = if self.viewport == super::DeviceViewport::Desktop
+            && let Some((w, h, scale_x100)) = self.measured_layout.get()
+        {
+            let next_h = h.saturating_add(super::find_in_page::FIND_BAR_HEIGHT);
+            self.measured_layout.set(Some((w, next_h, scale_x100)));
+            self.resize_task = None;
+            let vp = self.effective_viewport();
+            self.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
+            self.last_synced_display_scale = vp.display_scale;
+            Some(vp)
+        } else {
+            None
+        };
         if let Some(worker) = &self.worker {
             self.find_seq = self.find_seq.wrapping_add(1);
-            worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
+            worker.submit_command(self.find_seq, WorkerCommand::ClearFind(resize_after));
+        }
+        // II1: return keyboard focus to the live page (or pane) so Ctrl+F and typing keep working.
+        if self.is_live() {
+            window.focus(&self.preview_focus, cx);
+        } else {
+            window.focus(&self.pane_focus, cx);
         }
         cx.notify();
     }

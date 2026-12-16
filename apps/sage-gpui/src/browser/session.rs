@@ -279,6 +279,38 @@ impl BrowserPane {
                 }
             }
         }
+        if let Some((title, url, back, fwd, is_error)) = batch.nav_meta {
+            self.can_go_back = back;
+            self.can_go_forward = fwd;
+            if let EngineSurface::Live(ref mut live) = self.surface {
+                live.title = title;
+                live.url = url.clone();
+                live.can_go_back = back;
+                live.can_go_forward = fwd;
+                live.is_error_page = is_error;
+            }
+            if !url.is_empty() && !is_error {
+                self.current_url = Some(url.clone());
+                if !self.url_focused {
+                    let show_full = self.state.read(cx).browser_prefs.show_full_url;
+                    self.pending_url_sync =
+                        Some(super::omnibox::format_display_url(&url, show_full));
+                }
+            }
+            self.sync_tab_meta(cx);
+        }
+        if let Some((origin, png)) = batch.favicon {
+            let svg = cx.svg_renderer();
+            if super::favicons::cache_favicon_png(&origin, &png, &svg) {
+                super::favicons::flush_dropped_favicons(cx);
+                let _ = self
+                    .state
+                    .read(cx)
+                    .runtime
+                    .browsing_history()
+                    .record_favicon(&origin, &png);
+            }
+        }
         if let Some((seq, res)) = batch.find
             && self.find_seq == seq
             && self.find_open

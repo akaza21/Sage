@@ -214,3 +214,64 @@ pub(super) async fn apply_session_model(
         "Timed out switching session model to '{target}'."
     )))
 }
+
+impl super::BackendRuntime {
+    pub fn models_for_harness(&self, harness_id: &str) -> Vec<sage_domain::harness::ModelOption> {
+        self.inner.harnesses.models(harness_id).unwrap_or_default()
+    }
+
+    /// Non-probing cached/known model lookup safe on the UI thread (0ms stall).
+    pub fn known_models_for_harness(
+        &self,
+        harness_id: &str,
+    ) -> Vec<sage_domain::harness::ModelOption> {
+        self.inner
+            .harnesses
+            .known_models(harness_id)
+            .unwrap_or_default()
+    }
+
+    pub(super) async fn resolve_binding_or_heal(
+        &self,
+        binding: &sage_acp_protocol::intent::BindingId,
+    ) -> AppResult<sage_acp_service::AdmittedBindingRecord<'_>> {
+        if let Ok(record) = self.inner.acp.resolve_session_binding(binding) {
+            return Ok(record);
+        }
+        let rt = self.clone();
+        let _ = tokio::task::spawn_blocking(move || rt.rediscover_harnesses_blocking()).await;
+        self.inner.acp.resolve_session_binding(binding).map_err(|e| {
+            tracing::warn!(binding_id = binding.as_str(), raw_error = ?e, "binding unavailable");
+            AppError::InvalidRequest(
+                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
+                    .into(),
+            )
+        })
+    }
+}
+
+pub(super) fn invalid_request(err: impl std::fmt::Display) -> AppError {
+    AppError::InvalidRequest(err.to_string())
+}
+
+pub(super) fn session_control_err(err: sage_acp_core::SessionControlError) -> AppError {
+    use sage_acp_core::SessionControlError;
+    match err {
+        SessionControlError::Refused(Some(msg))
+        | SessionControlError::RecoveryRequired(Some(msg)) => {
+            AppError::InvalidRequest(msg.as_str().to_owned())
+        }
+        SessionControlError::Refused(None) => {
+            AppError::InvalidRequest("The harness declined to rewind this turn.".into())
+        }
+        SessionControlError::Unavailable => AppError::InvalidRequest(
+            "Rewind is not available for this turn in the current session state.".into(),
+        ),
+        SessionControlError::RecoveryRequired(None) => AppError::InvalidRequest(
+            "Rewind could not be confirmed; reload the chat and try again.".into(),
+        ),
+        SessionControlError::Late => AppError::InvalidRequest(
+            "This turn changed before rewind ran; reload and try again.".into(),
+        ),
+    }
+}

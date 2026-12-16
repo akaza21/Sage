@@ -135,7 +135,11 @@ pub(super) struct AudioGuard {
     probe_installed: HashMap<String, String>,
     child_sessions: Vec<String>,
     muted: bool,
-    pub(super) navigated_url: Option<String>,
+    pub(super) top_frame_id: Option<String>,
+    pub(super) top_frame_is_error: bool,
+    last_top_url: Option<String>,
+    pub(super) nav_meta_dirty: bool,
+    pub(super) favicon_pending_url: Option<String>,
 }
 
 impl AudioGuard {
@@ -148,7 +152,11 @@ impl AudioGuard {
             probe_installed: HashMap::new(),
             child_sessions: Vec::new(),
             muted: false,
-            navigated_url: None,
+            top_frame_id: None,
+            top_frame_is_error: false,
+            last_top_url: None,
+            nav_meta_dirty: false,
+            favicon_pending_url: None,
         }
     }
 
@@ -295,13 +303,34 @@ impl AudioGuard {
                     .is_none();
                 if is_top && !sid.is_empty() {
                     self.remote_controls.remove(sid);
-                    if let Some(url) = msg
+                    if let Some(fid) = msg
+                        .pointer("/params/frame/id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        self.top_frame_id = Some(fid.to_owned());
+                    }
+                    let unreachable = msg
+                        .pointer("/params/frame/unreachableUrl")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty());
+                    let frame_url = msg
                         .pointer("/params/frame/url")
                         .and_then(Value::as_str)
-                        .filter(|u| !u.is_empty() && *u != "about:blank")
-                    {
-                        self.navigated_url = Some(url.to_owned());
+                        .unwrap_or("");
+                    self.top_frame_is_error =
+                        unreachable || frame_url.starts_with("chrome-error://");
+                    if !frame_url.is_empty() && frame_url != "about:blank" {
+                        self.last_top_url = Some(frame_url.to_owned());
+                        self.nav_meta_dirty = true;
                     }
+                }
+            }
+            "Page.loadEventFired" => {
+                if !self.top_frame_is_error
+                    && let Some(url) = self.last_top_url.clone()
+                {
+                    self.favicon_pending_url = Some(url);
                 }
             }
             "Page.navigatedWithinDocument" => {
@@ -310,7 +339,11 @@ impl AudioGuard {
                     .and_then(Value::as_str)
                     .filter(|u| !u.is_empty())
                 {
-                    self.navigated_url = Some(url.to_owned());
+                    self.last_top_url = Some(url.to_owned());
+                    self.nav_meta_dirty = true;
+                    if !self.top_frame_is_error {
+                        self.favicon_pending_url = Some(url.to_owned());
+                    }
                 }
             }
             "Target.attachedToTarget" => {
@@ -367,10 +400,6 @@ impl AudioGuard {
                 self.handle_event(bus, is_sandbox, &msg);
             }
         }
-    }
-
-    pub(super) fn take_navigated_url(&mut self) -> Option<String> {
-        self.navigated_url.take()
     }
 
     pub(super) fn set_muted(

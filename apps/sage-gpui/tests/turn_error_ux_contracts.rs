@@ -492,16 +492,42 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
         "P3-11/FF2: set_active_tab_id must preserve chat_tabs rows so title generation succeeds"
     );
 
-    // EE7b #1: unloaded chat must show chat-loading-skeleton, never the new-chat hero.
+    // EE7b / P2-5: unloaded chat suppresses skeleton under 300 ms, shows skeleton after 300 ms,
+    // and renders a distinct error card (never skeleton) when load fails.
     state.update(vcx, |s, cx| {
         s.active_chat_id = Some("unloaded-chat-ee7b".into());
         s.chat_pages.remove("unloaded-chat-ee7b");
+        s.chat_load_errors.remove("unloaded-chat-ee7b");
+        s.chat_load_started_at
+            .insert("unloaded-chat-ee7b".into(), std::time::Instant::now());
+        cx.notify();
+    });
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-loading-skeleton").is_none(),
+        "P2-5 / Done #1: unloaded chat under 300 ms must NOT flash skeleton"
+    );
+    state.update(vcx, |s, cx| {
+        s.chat_load_started_at.insert(
+            "unloaded-chat-ee7b".into(),
+            std::time::Instant::now() - std::time::Duration::from_millis(400),
+        );
         cx.notify();
     });
     draw_twice(vcx);
     assert!(
         vcx.debug_bounds("chat-loading-skeleton").is_some(),
-        "EE7b false empty state #1: unloaded chat must render skeleton, not draft hero"
+        "EE7b false empty state #1: unloaded chat >= 300 ms must render skeleton, not draft hero"
+    );
+    state.update(vcx, |s, cx| {
+        s.reload_chat_page(&proj.id, "unloaded-chat-ee7b");
+        cx.notify();
+    });
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-load-error").is_some()
+            && vcx.debug_bounds("chat-loading-skeleton").is_none(),
+        "P2-5 / Done #3: failed chat load must render error card with Retry, never stuck skeleton"
     );
 
     // EE7b rules 2, 3, 8, 13: DelayedStatus thresholds, palette-derived voice highlight, progress toast lifecycle.

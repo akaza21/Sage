@@ -3,9 +3,8 @@
 //! badges, write-in input, and Linear `Skip` / `Submit` actions.
 
 use gpui::{
-    AnyElement, App, Entity, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*,
-    px,
+    AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::input::Input;
 use gpui_component::{Sizable as _, h_flex, v_flex};
@@ -21,7 +20,7 @@ use super::approval::{
 use super::approval_ui::{
     render_kbd_badge, render_primary_submit_button, render_secondary_action_button,
 };
-use super::plan_card::{approval_category_icon, render_approval_summary_body};
+use super::plan_card::{render_approval_header, render_approval_summary_body};
 use crate::theme::SagePalette;
 
 pub(super) fn render_docked_approval_card(
@@ -89,6 +88,10 @@ pub(super) fn render_docked_approval_card(
     let is_plan = is_plan_approval_card(*is_plan_approval, summary.as_str());
     let is_hidden_cmd = is_hidden_command_summary(summary.as_str());
     let write_in_active = !alt_input.read(cx).value().trim().is_empty();
+    let in_flight = wb
+        .read(cx)
+        .permissions_in_flight
+        .contains(target.request_id.as_str());
     let heading = if is_plan {
         "Review plan".to_owned()
     } else if label.as_str().trim().is_empty() {
@@ -241,7 +244,7 @@ pub(super) fn render_docked_approval_card(
                                 });
                             }
                         }
-                        "enter" => {
+                        "enter" if !in_flight => {
                             cx.stop_propagation();
                             if !key_alt.read(cx).value().trim().is_empty() {
                                 deny_and_send_alternative(
@@ -263,41 +266,13 @@ pub(super) fn render_docked_approval_card(
                         _ => {}
                     }
                 })
-                .child(
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(
-                            approval_category_icon(*category, summary.as_str())
-                                .size(px(15.0))
-                                .text_color(palette.accent_text),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text_primary)
-                                .child(heading),
-                        )
-                        .when(pending_count > 1, |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(6.0))
-                                    .py(px(1.5))
-                                    .rounded(px(5.0))
-                                    .bg(palette.fill_soft)
-                                    .border_1()
-                                    .border_color(palette.hairline)
-                                    .text_size(px(10.5))
-                                    .text_color(palette.text_muted)
-                                    .child(format!("1 of {pending_count}")),
-                            )
-                        }),
-                )
+                .child(render_approval_header(
+                    *category,
+                    summary.as_str(),
+                    heading,
+                    pending_count,
+                    palette,
+                ))
                 .when(!summary.as_str().is_empty(), |d| {
                     d.child(render_approval_summary_body(
                         slot_tag,
@@ -367,37 +342,52 @@ pub(super) fn render_docked_approval_card(
                         .justify_end()
                         .gap(px(8.0))
                         .pt(px(2.0))
-                        .child(render_secondary_action_button(
-                            format!("perm-skip-{slot_tag}-{item_id}"),
-                            "Skip",
-                            palette,
-                            move |_, cx| {
-                                resolve_permission(
-                                    &skip_st,
-                                    &skip_tgt,
-                                    PermissionDecision::DENY,
-                                    cx,
-                                );
-                            },
+                        .child(div().when(in_flight, |d| d.opacity(0.45)).child(
+                            render_secondary_action_button(
+                                format!("perm-skip-{slot_tag}-{item_id}"),
+                                "Skip",
+                                palette,
+                                move |_, cx| {
+                                    if !in_flight {
+                                        resolve_permission(
+                                            &skip_st,
+                                            &skip_tgt,
+                                            PermissionDecision::DENY,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            ),
                         ))
-                        .child(render_primary_submit_button(
-                            format!("perm-submit-{slot_tag}-{item_id}"),
-                            "Submit",
-                            Some(AssetIcon::CornerDownLeft),
-                            palette,
-                            move |win, cx| {
-                                if !sub_inp.read(cx).value().trim().is_empty() {
-                                    deny_and_send_alternative(&sub_st, &sub_tgt, &sub_inp, win, cx);
-                                } else {
-                                    resolve_permission(
-                                        &sub_st,
-                                        &sub_tgt,
-                                        active_decision.clone(),
-                                        cx,
-                                    );
-                                }
-                            },
-                        )),
+                        .child(if in_flight {
+                            crate::loading::render_sending_pill(
+                                SharedString::from(format!("perm-submit-{slot_tag}-{item_id}")),
+                                "perm-submit-sending",
+                                "Sending…",
+                                palette,
+                            )
+                        } else {
+                            render_primary_submit_button(
+                                format!("perm-submit-{slot_tag}-{item_id}"),
+                                "Submit",
+                                Some(AssetIcon::CornerDownLeft),
+                                palette,
+                                move |win, cx| {
+                                    if !sub_inp.read(cx).value().trim().is_empty() {
+                                        deny_and_send_alternative(
+                                            &sub_st, &sub_tgt, &sub_inp, win, cx,
+                                        );
+                                    } else {
+                                        resolve_permission(
+                                            &sub_st,
+                                            &sub_tgt,
+                                            active_decision.clone(),
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )
+                        }),
                 ),
         )
         .into_any_element()

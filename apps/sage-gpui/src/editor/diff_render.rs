@@ -22,12 +22,20 @@ pub(super) fn render_diff_content(
         return empty_notice(format!("Unable to load diff: {err}"), palette, true);
     }
     let Some(diff) = &view.diff else {
-        let msg = if view.loading {
-            "Loading diff…"
-        } else {
-            "No diff loaded."
-        };
-        return empty_notice(msg.into(), palette, false);
+        if view.loading {
+            return div()
+                .flex_1()
+                .size_full()
+                .p(px(16.0))
+                .child(crate::loading::render_list_skeleton(
+                    format!("ed-diff-sk-{}", view.tab_id),
+                    6,
+                    palette,
+                    true,
+                ))
+                .into_any_element();
+        }
+        return empty_notice("No diff loaded.".into(), palette, false);
     };
     if diff.binary {
         return empty_notice(

@@ -27,10 +27,10 @@ pub(super) fn new_artifact_editor(
     cx: &mut Context<AgentRightPane>,
 ) -> ArtifactEditorState {
     let editor_input = cx.new(|cx| {
-        TextareaState::new(window, cx).placeholder("Edit artifact markdown or diagram source...")
+        TextareaState::new(window, cx).placeholder("Edit artifact markdown or diagram source…")
     });
     let comment_input =
-        cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment or instruction..."));
+        cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment or instruction…"));
     let save_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("docs/plan.md"));
     ArtifactEditorState {
         mode: ArtifactViewMode::Preview,

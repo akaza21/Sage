@@ -13,13 +13,14 @@ use sage_acp_store::{
     AcpChatPage, ActivateSessionCommand, PrepareTurnCommand, StartSessionCommand,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_domain::harness::ModelOption;
 
 use super::model_discovery::{
     DirectProjectRoots, SendPromptRequest, apply_session_access_mode, apply_session_effort,
     format_activation_error, resolve_launch_effort_choice, resolve_launch_model_for_session,
 };
-use super::session_lifecycle::{SessionReusePlan, apply_session_model, plan_session_reuse};
+use super::session_lifecycle::{
+    SessionReusePlan, apply_session_model, invalid_request as invalid, plan_session_reuse,
+};
 use super::turn_access::{record_turn_access, sync_session_access_choice};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
@@ -28,18 +29,6 @@ use super::{BackendEvent, BackendRuntime};
 mod cancel_reg;
 
 impl BackendRuntime {
-    pub fn models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
-        self.inner.harnesses.models(harness_id).unwrap_or_default()
-    }
-
-    /// Non-probing cached/known model lookup safe on the UI thread (0ms stall).
-    pub fn known_models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
-        self.inner
-            .harnesses
-            .known_models(harness_id)
-            .unwrap_or_default()
-    }
-
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {
         self.load_chat_page_with_cursor(project_id, chat_id, None)
     }
@@ -299,7 +288,13 @@ impl BackendRuntime {
                 now_millis: sage_core::time::now_millis(),
             };
             let want_full_access = req.access_mode == SessionAccessMode::FullAccess;
-            let activated = self
+            let unstarted_fork = page.forked_from.is_some()
+                && page
+                    .turns
+                    .as_slice()
+                    .iter()
+                    .all(|t| t.session_id != session_id);
+            let activated = match self
                 .inner
                 .acp
                 .activate_session_with_full_access(
@@ -309,7 +304,22 @@ impl BackendRuntime {
                     Some(want_full_access),
                 )
                 .await
-                .map_err(|e| format_activation_error(self, &req.binding_id, e))?;
+            {
+                Ok(owner) => owner,
+                Err(first_err) if unstarted_fork => {
+                    tracing::info!(chat_id = %req.chat_id, ?first_err, "lazy re-fork from lineage");
+                    self.retry_unstarted_fork_activation(
+                        &binding,
+                        &proj_id,
+                        &chat_typed,
+                        &session_id,
+                        runtime_epoch,
+                        want_full_access,
+                    )
+                    .await?
+                }
+                Err(e) => return Err(format_activation_error(self, &req.binding_id, e)),
+            };
             (activated, true)
         };
         if record_commands {
@@ -400,26 +410,4 @@ impl BackendRuntime {
         }
         send(prompt, "dispatch_turn")
     }
-
-    async fn resolve_binding_or_heal(
-        &self,
-        binding: &BindingId,
-    ) -> AppResult<sage_acp_service::AdmittedBindingRecord<'_>> {
-        if let Ok(record) = self.inner.acp.resolve_session_binding(binding) {
-            return Ok(record);
-        }
-        let rt = self.clone();
-        let _ = tokio::task::spawn_blocking(move || rt.rediscover_harnesses_blocking()).await;
-        self.inner.acp.resolve_session_binding(binding).map_err(|e| {
-            tracing::warn!(binding_id = binding.as_str(), raw_error = ?e, "binding unavailable");
-            AppError::InvalidRequest(
-                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
-                    .into(),
-            )
-        })
-    }
-}
-
-fn invalid(err: impl std::fmt::Display) -> AppError {
-    AppError::InvalidRequest(err.to_string())
 }

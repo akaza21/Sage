@@ -52,9 +52,13 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     let fork_target_ok = if rewind.fork_latest || rewind.targets == RewindTargets::LatestTurn {
         input.turn_is_latest
     } else {
-        input.turn_is_latest || input.next_turn_has_target
+        // P3-16: mid-history fork requires BOTH the next turn boundary (Claude) and this turn's
+        // own native target (Codex inclusive lastTurnId) so offered Fork buttons never fail.
+        input.turn_is_latest || (input.next_turn_has_target && input.turn_has_target)
     };
-    let can_fork = rewind.fork_at && input.session_is_hot && fork_target_ok;
+    // P2-3/GG6: Fork is admitted even when the serving/parent session is currently cold, because
+    // `fork_chat_from_turn` wakes a cold session cleanly before issuing the native fork.
+    let can_fork = rewind.fork_at && fork_target_ok;
     let rewind_target_ok = if rewind.targets == RewindTargets::LatestTurn {
         input.turn_is_latest
     } else {
@@ -163,6 +167,7 @@ pub(super) struct RewindControlProps<'a> {
     pub turn_id: String,
     pub can_rewind_files: bool,
     pub turns_removed: usize,
+    pub has_unloaded_newer: bool,
     pub menu_open: bool,
 }
 
@@ -183,10 +188,11 @@ pub(super) fn rewind_turn_control(
         turn_id,
         can_rewind_files,
         turns_removed,
+        has_unloaded_newer,
         menu_open,
     } = props;
     let dbg_btn = format!("rewind-u-{slot_tag}-{turn_id}");
-    let needs_choice = can_rewind_files || turns_removed > 1;
+    let needs_choice = can_rewind_files || turns_removed > 1 || has_unloaded_newer;
     if !needs_choice {
         return Button::new(SharedString::from(id))
             .debug_selector(move || dbg_btn.clone())
@@ -285,13 +291,13 @@ pub(super) fn rewind_turn_control(
             .child(label)
     };
     let later_count = turns_removed.saturating_sub(1);
-    let warn_label = (later_count > 0).then(|| {
-        if later_count == 1 {
-            "Removes 1 later turn:".to_owned()
-        } else {
-            format!("Removes {later_count} later turns:")
-        }
-    });
+    let warn_label = match (later_count, has_unloaded_newer) {
+        (0, false) => None,
+        (0, true) => Some("Removes later turns not loaded:".to_owned()),
+        (1, false) => Some("Removes 1 later turn:".to_owned()),
+        (n, false) => Some(format!("Removes {n} later turns:")),
+        (n, true) => Some(format!("Removes {n} and later turns not loaded:")),
+    };
     let conv_label = if can_rewind_files {
         "Conversation only".to_owned()
     } else {

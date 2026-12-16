@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use super::cdp_input::ScrollPending;
 use super::cdp_pipe::CdpPipeBus;
 use super::chromium::ChromiumSession;
-use super::preview_fallback::BrowserNavError;
+use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
@@ -105,7 +105,7 @@ impl SessionWorker {
             C::SetViewport(_)
                 | C::SetColorScheme(_)
                 | C::Find { step: 0, .. }
-                | C::ClearFind
+                | C::ClearFind(_)
                 | C::SetScreencast(_)
                 | C::SetFrozen(_)
                 | C::SetMuted(_)
@@ -174,7 +174,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>, ctx: &WorkerCtx) {
+fn report_launch_err(
+    seq: u64,
+    mode: StartMode,
+    err: LaunchError,
+    slot: &Mutex<Slot>,
+    ctx: &WorkerCtx,
+) {
     let target = match mode {
         StartMode::Navigate(u) => Some((seq, Some(u))),
         StartMode::AdoptPopup(h) => Some((seq, h.initial_url())),
@@ -194,10 +200,14 @@ fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>,
     if let Some(u) = url
         && !ctx.is_sandbox
     {
-        let nav_err = BrowserNavError::classify(&u, &err);
+        let nav_err = match err {
+            LaunchError::NoBrowserEngine => BrowserNavError::no_browser_engine(&u),
+            LaunchError::Failed(msg) => BrowserNavError::classify(&u, &msg),
+        };
         ctx.out.push(|b| b.nav_error = Some((sq, nav_err)));
     } else {
-        ctx.out.push(|b| b.error = Some((sq, err, true, true)));
+        ctx.out
+            .push(|b| b.error = Some((sq, err.into_message(), true, true)));
     }
 }
 
@@ -213,7 +223,8 @@ fn run_worker(
     let (mode, session_res) = match launch.mode {
         StartMode::AdoptPopup(handle) => {
             let initial_url = handle.initial_url();
-            let res = ChromiumSession::attach_adopted(handle, launch.viewport, launch.dark_mode);
+            let res = ChromiumSession::attach_adopted(handle, launch.viewport, launch.dark_mode)
+                .map_err(LaunchError::Failed);
             (
                 StartMode::Navigate(initial_url.unwrap_or_default()),
                 res.map(|s| (s, true)),
@@ -307,7 +318,7 @@ fn run_worker(
         } else {
             true
         };
-        if session.target_closed_by_page() {
+        if is_adopted_popup && session.target_closed_by_page() {
             ctx.out.push(|b| b.page_closed_tab = true);
             break;
         }
@@ -321,8 +332,22 @@ fn run_worker(
                 }
             });
         }
-        if !is_sandbox && !frozen && session.take_navigated_url().is_some() {
-            let _ = ctx.frame(0, session.capture_frame(), false);
+        // P2-9: update nav metadata from events without taking a screenshot, and run favicon
+        // capture lazily only after Page.loadEventFired when no user input commands are waiting.
+        if !is_sandbox && !frozen {
+            if let Some(meta) = session.take_nav_meta_update() {
+                ctx.out.push(|b| b.nav_meta = Some(meta));
+            }
+            let input_idle = {
+                let g = lock(&shared.0);
+                !g.shutdown && g.pending_cmds.is_empty() && !g.pending_scroll.has_motion()
+            };
+            if input_idle
+                && let Some(fav_url) = session.take_pending_favicon_url()
+                && let Some(fav) = session.maybe_capture_favicon(&fav_url)
+            {
+                ctx.out.push(|b| b.favicon = Some(fav));
+            }
         }
         if !is_sandbox && !frozen && last_audio_poll.elapsed() >= Duration::from_secs(1) {
             last_audio_poll = Instant::now();

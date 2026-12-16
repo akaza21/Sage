@@ -289,3 +289,159 @@ fn split_chats_persist_across_apply_chat_focus_and_resync_reload(cx: &mut TestAp
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }
+
+#[gpui::test]
+fn wave44_loading_isolation_refresh_toasts_and_active_chat_persist_contracts(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use gpui::{Context, IntoElement, ParentElement as _, Render, Window, div};
+    use sage_gpui::loading::{SpinnerSize, render_skeleton, render_spinner};
+    use sage_gpui::theme::SagePalette;
+
+    // P2-7: skeleton ticks on its 600 ms stepped cadence (0 ticks in 500 ms, not vsync display rate),
+    // spinner ticks at its throttled 50 ms cadence (<= 4 ticks in 200 ms), and visible=false stops
+    // all timer ticks cleanly.
+    struct Host {
+        renders: Arc<AtomicUsize>,
+        show_spinner: bool,
+        visible: bool,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.fetch_add(1, Ordering::SeqCst);
+            let p = SagePalette::dark();
+            let mut root = div().child(render_skeleton(
+                "p2-7-sk",
+                gpui::px(80.0),
+                gpui::px(12.0),
+                gpui::px(4.0),
+                &p,
+                self.visible,
+            ));
+            if self.show_spinner {
+                root = root.child(render_spinner(
+                    "p2-7-spin",
+                    SpinnerSize::Sm,
+                    p.text_muted,
+                    self.visible,
+                ));
+            }
+            root
+        }
+    }
+    let renders = Arc::new(AtomicUsize::new(0));
+    let r_clone = renders.clone();
+    let (host, vcx) = cx.add_window_view(|_, _| Host {
+        renders: r_clone,
+        show_spinner: false,
+        visible: true,
+    });
+    vcx.run_until_parked();
+    let before_sk = renders.load(Ordering::SeqCst);
+    vcx.executor().advance_clock(Duration::from_millis(500));
+    vcx.run_until_parked();
+    assert_eq!(
+        renders.load(Ordering::SeqCst),
+        before_sk,
+        "P2-7: 4-step skeleton must NOT repaint before its 600 ms step interval"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(750));
+    vcx.run_until_parked();
+    let after_sk = renders.load(Ordering::SeqCst);
+    assert!(
+        (after_sk - before_sk) >= 1 && (after_sk - before_sk) <= 3,
+        "P2-7: skeleton should tick ~2 times over 1.25 s, got {}",
+        after_sk - before_sk
+    );
+    host.update(vcx, |h, cx| {
+        h.show_spinner = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let before_spin = renders.load(Ordering::SeqCst);
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    vcx.run_until_parked();
+    let spin_ticks = renders.load(Ordering::SeqCst) - before_spin;
+    assert!(
+        (2..=5).contains(&spin_ticks),
+        "P2-7: 20 fps spinner should tick 3-4 times over 200 ms (not vsync rate), got {spin_ticks}"
+    );
+    host.update(vcx, |h, cx| {
+        h.visible = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let before_hidden = renders.load(Ordering::SeqCst);
+    vcx.executor().advance_clock(Duration::from_millis(1000));
+    vcx.run_until_parked();
+    assert_eq!(
+        renders.load(Ordering::SeqCst),
+        before_hidden,
+        "P2-7: visible=false must schedule zero timer ticks"
+    );
+
+    // P2-6 & P3-4: dedicated completion/error events finish refresh toasts (never intermediate
+    // HarnessesUpdated / QuotaUpdated), repeat clicks reuse one toast slot, and rapid
+    // persist_active_chat_id switches end with the newest chat persisted.
+    let profile = temp_dir("w44-toasts-profile");
+    let repo = temp_dir("w44-toasts-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let pid = runtime.create_project(&repo).unwrap().project.unwrap().id;
+    let c1 = runtime.create_chat(&pid).unwrap();
+    let c2 = runtime.create_chat(&pid).unwrap();
+    let c3 = runtime.create_chat(&pid).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
+        let in_prog_1 = s.toasts.iter().filter(|t| t.in_progress).count();
+        s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
+        assert_eq!(
+            s.toasts.iter().filter(|t| t.in_progress).count(),
+            in_prog_1,
+            "P2-6: repeat refresh click must reuse existing progress toast slot"
+        );
+        s.handle_backend_event(BackendEvent::HarnessesUpdated, cx);
+        assert_eq!(
+            s.toasts.iter().filter(|t| t.in_progress).count(),
+            in_prog_1,
+            "P2-6: intermediate HarnessesUpdated must NOT prematurely finish refresh toast"
+        );
+        s.handle_backend_event(BackendEvent::HarnessRefreshFinished { error: None }, cx);
+        assert_eq!(s.toasts.iter().filter(|t| t.in_progress).count(), 0);
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| !t.in_progress && !t.is_error && t.message == "Harnesses updated.")
+        );
+
+        s.start_quota_refresh_with_toast(cx);
+        assert_eq!(s.toasts.iter().filter(|t| t.in_progress).count(), 1);
+        s.handle_backend_event(
+            BackendEvent::QuotaProbeFinished {
+                summary: None,
+                error: Some("probe failed".into()),
+            },
+            cx,
+        );
+        assert_eq!(s.toasts.iter().filter(|t| t.in_progress).count(), 0);
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| t.is_error && !t.in_progress && t.message == "probe failed"),
+            "P2-6: quota failure must settle progress toast into an error toast"
+        );
+
+        // P3-4: rapid active-chat switches end with c3 persisted.
+        s.select_chat(c1.clone(), cx);
+        s.select_chat(c2.clone(), cx);
+        s.select_chat(c3.clone(), cx);
+    });
+    let snap = runtime.bootstrap().expect("bootstrap");
+    assert_eq!(snap.active_tab_id.as_deref(), Some(c3.as_str()));
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}

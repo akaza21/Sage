@@ -14,6 +14,7 @@ pub(super) use super::cdp_pipe::CdpError;
 use super::cdp_pipe::CdpPipeBus;
 use super::chromium_launch::detect_chromium_binary;
 use super::media_guard::AudioGuard;
+use super::preview_fallback::LaunchError;
 use super::shared_host::SharedBrowserHost;
 use super::target_handle::{AdoptedPopupHandle, BrowserTargetHandle, acquire_browser_target};
 use super::viewport_hygiene::{
@@ -55,7 +56,8 @@ pub(super) struct ChromiumSession {
     _target: BrowserTargetHandle,
     pub(super) bus: Arc<CdpPipeBus>,
     pub(super) session_id: String,
-    audio: AudioGuard,
+    pub(super) audio: AudioGuard,
+    is_adopted_popup: bool,
     pub(super) viewport_width: u32,
     pub(super) viewport_height: u32,
     pub(super) physical_width: u32,
@@ -97,6 +99,7 @@ impl ChromiumSession {
         dark_mode: bool,
         sandbox: Option<ArtifactSandboxConfig>,
         ephemeral_profile_fallback: bool,
+        is_adopted_popup: bool,
     ) -> Result<Self, String> {
         let bus = target.bus();
         let session_id = target.session_id().to_owned();
@@ -112,6 +115,7 @@ impl ChromiumSession {
             bus,
             session_id,
             audio: AudioGuard::new(),
+            is_adopted_popup,
             viewport_width: vp.css_width,
             viewport_height: vp.css_height,
             physical_width: vp.physical_width,
@@ -145,18 +149,25 @@ impl ChromiumSession {
         dark_mode: bool,
         sandbox: Option<ArtifactSandboxConfig>,
         persistent_profile_dir: Option<&Path>,
-    ) -> Result<Self, String> {
-        let binary = detect_chromium_binary().ok_or_else(|| {
-            "No Chromium, Chrome, or Edge binary found on this machine.".to_owned()
-        })?;
+    ) -> Result<Self, LaunchError> {
+        let binary = detect_chromium_binary().ok_or(LaunchError::NoBrowserEngine)?;
         let (target, ephemeral_profile_fallback) = acquire_browser_target(
             &binary,
             vp.css_width,
             vp.css_height,
             sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str()),
             persistent_profile_dir,
-        )?;
-        Self::from_target(target, vp, dark_mode, sandbox, ephemeral_profile_fallback)
+        )
+        .map_err(LaunchError::Failed)?;
+        Self::from_target(
+            target,
+            vp,
+            dark_mode,
+            sandbox,
+            ephemeral_profile_fallback,
+            false,
+        )
+        .map_err(LaunchError::Failed)
     }
 
     pub(super) fn attach_adopted(
@@ -165,7 +176,7 @@ impl ChromiumSession {
         dark_mode: bool,
     ) -> Result<Self, String> {
         let target = handle.attach()?;
-        Self::from_target(target, vp, dark_mode, None, false)
+        Self::from_target(target, vp, dark_mode, None, false, true)
     }
 
     pub(super) fn drain_adopted_popups(&mut self) -> Vec<AdoptedPopupHandle> {
@@ -189,9 +200,13 @@ impl ChromiumSession {
     }
 
     pub(super) fn target_closed_by_page(&self) -> bool {
-        self.target_destroyed
-            .as_ref()
-            .is_some_and(|f| f.load(Ordering::Acquire))
+        // P3-14: only close the tab automatically for adopted popups (`window.close()`), never
+        // for normal shared tabs whose target could close on browser crash/restart.
+        self.is_adopted_popup
+            && self
+                .target_destroyed
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Acquire))
     }
 
     fn init_page(&mut self) -> Result<(), CdpError> {
@@ -226,8 +241,18 @@ impl ChromiumSession {
         &mut self,
         vp: super::warm_start::ViewportSpec,
     ) -> Result<FrameSnapshot, CdpError> {
-        self.viewport_width = vp.css_width.clamp(240, 2560);
-        self.viewport_height = vp.css_height.clamp(240, 2560);
+        self.apply_viewport_metrics_only(vp)?;
+        thread::sleep(Duration::from_millis(80));
+        self.capture_frame()
+    }
+
+    pub(super) fn apply_viewport_metrics_only(
+        &mut self,
+        vp: super::warm_start::ViewportSpec,
+    ) -> Result<(), CdpError> {
+        // P3-1: match `compute_physical_browser_viewport` 4096 ceiling so 50% zoom fills wide panes.
+        self.viewport_width = vp.css_width.clamp(240, 4096);
+        self.viewport_height = vp.css_height.clamp(240, 4096);
         self.physical_width = vp.physical_width.clamp(240, 4096);
         self.physical_height = vp.physical_height.clamp(240, 4096);
         self.display_scale = vp.display_scale.clamp(1.0, 4.0);
@@ -238,8 +263,7 @@ impl ChromiumSession {
             let _ = self.stop_screencast();
             let _ = self.start_screencast();
         }
-        thread::sleep(Duration::from_millis(80));
-        self.capture_frame()
+        Ok(())
     }
 
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
@@ -261,7 +285,7 @@ impl ChromiumSession {
                 "Captured screenshot exceeds 16 MiB cap".into(),
             ));
         }
-        let favicon_png = self.maybe_capture_favicon(&url);
+        // P2-9: favicon capture runs asynchronously after Page.loadEventFired off the input path.
         Ok(FrameSnapshot {
             image_bytes,
             is_jpeg: true,
@@ -272,7 +296,7 @@ impl ChromiumSession {
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
-            favicon_png,
+            favicon_png: None,
             is_error_page: self.last_is_error_page,
         })
     }
@@ -339,8 +363,18 @@ impl ChromiumSession {
             .drain_events(&self.bus, &self.session_id, self.sandbox.is_some());
     }
 
-    pub(super) fn take_navigated_url(&mut self) -> Option<String> {
-        self.audio.take_navigated_url()
+    pub(super) fn take_nav_meta_update(&mut self) -> Option<(String, String, bool, bool, bool)> {
+        self.drain_and_process_events();
+        if !std::mem::take(&mut self.audio.nav_meta_dirty) {
+            return None;
+        }
+        let (title, url, back, fwd) = self.read_nav_state().ok()?;
+        Some((title, url, back, fwd, self.last_is_error_page))
+    }
+
+    pub(super) fn take_pending_favicon_url(&mut self) -> Option<String> {
+        self.drain_and_process_events();
+        self.audio.favicon_pending_url.take()
     }
 
     pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {

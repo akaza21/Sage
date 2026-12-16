@@ -71,9 +71,15 @@ impl OutlineState {
         if !force && next_key == self.outline_key {
             return;
         }
+        let path_changed = match (&self.outline_key, &next_key) {
+            (Some((p1, r1, f1, _)), Some((p2, r2, f2, _))) => p1 != p2 || r1 != r2 || f1 != f2,
+            _ => true,
+        };
         self.outline_key = next_key.clone();
         self.outline_task = None;
-        self.symbols.clear();
+        if path_changed {
+            self.symbols.clear();
+        }
         let Some((pid, res)) = active_tab else {
             self.loading = false;
             return;

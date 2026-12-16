@@ -63,7 +63,7 @@ pub(super) enum WorkerCommand {
         query: String,
         step: i32,
     },
-    ClearFind,
+    ClearFind(Option<ViewportSpec>),
     Inspect {
         x: f64,
         y: f64,
@@ -129,6 +129,8 @@ impl DeviceViewport {
 #[derive(Default)]
 pub(super) struct WorkerBatch {
     pub frame: Option<(u64, super::LiveFrame)>,
+    pub nav_meta: Option<(String, String, bool, bool, bool)>,
+    pub favicon: Option<(String, Vec<u8>)>,
     pub nav_error: Option<(u64, BrowserNavError)>,
     pub find: Option<(u64, super::find_in_page::FindResult)>,
     pub inspect: Option<(
