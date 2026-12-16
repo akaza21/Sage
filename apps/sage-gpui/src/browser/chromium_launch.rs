@@ -162,7 +162,7 @@ use super::profile::{
     PreparedProfile, prepare_ephemeral_profile, remove_profile_dir_retry, sweep_stale_profiles,
 };
 
-const LAUNCH_TIMEOUT: Duration = Duration::from_secs(8);
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(super) struct LaunchedTarget {
     pub process: PipedProcess,

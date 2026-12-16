@@ -4,6 +4,7 @@
 //! Zero Chromium process starts until the user types or submits a query/URL.
 
 use std::collections::HashSet;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -15,9 +16,13 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_browser::BrowsingHistory;
 use url::Url;
 
+use crate::loading::{
+    DelayedPhase, DelayedStatus, SHOW_DELAY, SpinnerSize, render_skeleton, render_spinner,
+};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
+use super::favicons::{hydrate_favicons_from_history, render_site_favicon};
 use super::omnibox::format_display_url;
 
 pub const MAX_NTP_RECENT_ORIGINS: usize = 8;
@@ -72,17 +77,24 @@ pub fn load_recent_origins(history: &BrowsingHistory) -> Vec<RecentOriginEntry> 
 /// Disposable New Tab Page state owned by `BrowserPane` (`BP-3`).
 pub(super) struct NtpState {
     pub(super) dev_ports: Vec<u16>,
+    pub(super) dev_probe_loaded: bool,
+    pub(super) dev_probe_started: Instant,
     pub(super) recent_origins: Vec<RecentOriginEntry>,
     pub(super) refresh_task: Option<Task<()>>,
+    pub(super) delay_task: Option<Task<()>>,
     pub(super) needs_autofocus: bool,
 }
 
 impl NtpState {
     pub(super) fn new(sandbox: bool) -> Self {
+        let cached = super::fetch::cached_dev_servers_snapshot();
         Self {
-            dev_ports: super::fetch::cached_dev_servers_snapshot(),
+            dev_probe_loaded: sandbox || !cached.is_empty(),
+            dev_ports: cached,
+            dev_probe_started: Instant::now(),
             recent_origins: Vec::new(),
             refresh_task: None,
+            delay_task: None,
             needs_autofocus: !sandbox,
         }
     }
@@ -94,10 +106,26 @@ impl BrowserPane {
             return;
         }
         let history = self.state.read(cx).runtime.browsing_history();
+        let svg = cx.svg_renderer();
+        self.ntp.dev_probe_started = Instant::now();
+        if force && self.ntp.dev_ports.is_empty() {
+            self.ntp.dev_probe_loaded = false;
+        }
+        if !self.ntp.dev_probe_loaded {
+            self.ntp.delay_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SHOW_DELAY).await;
+                let _ = this.update(cx, |pane, cx| {
+                    if !pane.ntp.dev_probe_loaded {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
             let (ports, recent) = cx
                 .background_executor()
                 .spawn(async move {
+                    hydrate_favicons_from_history(&history, &svg);
                     let ports = super::fetch::cached_local_dev_servers(
                         super::fetch::COMMON_DEV_PORTS,
                         force,
@@ -108,6 +136,8 @@ impl BrowserPane {
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 pane.ntp.dev_ports = ports;
+                pane.ntp.dev_probe_loaded = true;
+                pane.ntp.delay_task = None;
                 pane.ntp.recent_origins = recent;
                 cx.notify();
             });
@@ -174,8 +204,41 @@ pub(super) fn render_ntp(
                         })),
                 ),
         )
-        .child(if dev_ports.is_empty() {
+        .child(if !pane.ntp.dev_probe_loaded && dev_ports.is_empty() {
+            // EE7a (false empty state #3): wait 300 ms before showing skeletons; never show
+            // "No local dev servers detected…" before the first probe finishes.
+            match DelayedStatus::phase(pane.ntp.dev_probe_started.elapsed()) {
+                DelayedPhase::Hidden => div()
+                    .id("browser-ntp-dev-pending")
+                    .debug_selector(|| "browser-ntp-dev-pending".into())
+                    .h(px(26.0))
+                    .into_any_element(),
+                DelayedPhase::Active | DelayedPhase::Slow => h_flex()
+                    .id("browser-ntp-dev-skeleton")
+                    .debug_selector(|| "browser-ntp-dev-skeleton".into())
+                    .gap(px(6.0))
+                    .child(render_skeleton(
+                        "ntp-dev-sk-1",
+                        px(96.0),
+                        px(26.0),
+                        px(7.0),
+                        &p,
+                        pane.visible,
+                    ))
+                    .child(render_skeleton(
+                        "ntp-dev-sk-2",
+                        px(110.0),
+                        px(26.0),
+                        px(7.0),
+                        &p,
+                        pane.visible,
+                    ))
+                    .into_any_element(),
+            }
+        } else if dev_ports.is_empty() {
             div()
+                .id("browser-ntp-dev-empty")
+                .debug_selector(|| "browser-ntp-dev-empty".into())
                 .text_xs()
                 .text_color(p.text_muted)
                 .child("No local dev servers detected on common ports.")
@@ -230,11 +293,11 @@ pub(super) fn render_ntp(
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.load_url(target.clone(), window, cx);
                             }))
-                            .child(
-                                Icon::new(IconName::Globe)
-                                    .size(px(12.5))
-                                    .text_color(p.text_muted),
-                            )
+                            .child(render_site_favicon(
+                                Some(&entry.origin_url),
+                                14.0,
+                                p.text_muted,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -274,11 +337,7 @@ pub(super) fn render_ntp(
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.load_url(target.clone(), window, cx);
                             }))
-                            .child(
-                                Icon::new(IconName::Globe)
-                                    .size(px(13.0))
-                                    .text_color(p.text_muted),
-                            )
+                            .child(render_site_favicon(Some(&app.url), 14.0, p.text_muted))
                             .child(
                                 div()
                                     .flex_1()
@@ -325,41 +384,23 @@ fn section_heading(title: &'static str, p: SagePalette) -> AnyElement {
         .into_any_element()
 }
 
-/// Renders a browser tab pill's leading icon: accent spinner while loading, or host badge (`BP-2`).
+/// Renders a browser tab pill's leading icon: rotating muted spinner while loading (`R8`),
+/// or real 15 px site favicon with neutral globe fallback (`EE9`, replacing the old letter badge).
 pub(crate) fn render_browser_tab_icon(
+    tab_id: u64,
     loading: bool,
+    visible: bool,
     url: Option<&str>,
     fg: gpui::Hsla,
     p: &SagePalette,
 ) -> AnyElement {
     if loading {
-        return Icon::new(IconName::Loader)
-            .size(px(13.0))
-            .text_color(p.accent)
-            .into_any_element();
+        return render_spinner(
+            SharedString::from(format!("browser-tab-spin-{tab_id}")),
+            SpinnerSize::Xs,
+            p.text_muted,
+            visible,
+        );
     }
-    if let Some(letter) = url
-        .and_then(|u| Url::parse(u).ok())
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .and_then(|h| h.strip_prefix("www.").unwrap_or(&h).chars().next())
-        .map(|c| c.to_ascii_uppercase().to_string())
-    {
-        return div()
-            .size(px(15.0))
-            .rounded(px(4.0))
-            .bg(p.composer)
-            .border_1()
-            .border_color(p.hairline)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(9.5))
-            .text_color(fg)
-            .child(letter)
-            .into_any_element();
-    }
-    Icon::new(IconName::Globe)
-        .size(px(13.0))
-        .text_color(fg)
-        .into_any_element()
+    render_site_favicon(url, 15.0, fg)
 }

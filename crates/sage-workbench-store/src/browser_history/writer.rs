@@ -21,6 +21,11 @@ pub enum Write {
         tab: String,
         title: String,
     },
+    Favicon {
+        origin: String,
+        png: Vec<u8>,
+        updated_at: i64,
+    },
 }
 
 #[derive(Clone)]
@@ -85,6 +90,13 @@ impl Writer {
                     if let Some(last) = pending.latest(tab) {
                         store::set_title(&transaction, last.id, title)?;
                     }
+                }
+                Write::Favicon {
+                    origin,
+                    png,
+                    updated_at,
+                } => {
+                    store::upsert_favicon(&transaction, origin, png, *updated_at)?;
                 }
             }
         }

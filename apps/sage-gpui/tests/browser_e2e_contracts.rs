@@ -13,12 +13,14 @@ use gpui::{AppContext as _, KeyDownEvent, Keystroke, Modifiers, VisualTestContex
 use sage_gpui::browser::{
     ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserPane,
     BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
-    MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, UrlSecurityKind,
-    build_chromium_launch_args_for_mode, cached_local_dev_servers, classify_window_open_event,
-    format_display_url, is_sandbox_request_allowed, load_recent_origins, looks_like_url,
-    prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
-    resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
-    shared_host_is_alive, shared_host_memory_bytes, should_close_popup_target, url_security_kind,
+    MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, PopupTargetAction, UrlSecurityKind,
+    build_chromium_launch_args_for_mode, cache_favicon_png, cached_local_dev_servers,
+    classify_popup_target, classify_window_open_event, compute_physical_browser_viewport,
+    decode_admitted_favicon_data_url, format_display_url, has_cached_favicon,
+    is_sandbox_request_allowed, load_recent_origins, looks_like_url, prepare_browser_profile,
+    query_history_suggestions, reserved_browser_chord, resolve_omnibox_input,
+    sandbox_fetch_command, sanitize_url_for_persistence, search_url, shared_host_is_alive,
+    shared_host_memory_bytes, url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -189,28 +191,43 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     let known_targets: std::collections::HashSet<String> =
         ["MAIN".to_owned()].into_iter().collect();
     assert_eq!(
-        should_close_popup_target(
+        classify_popup_target(
             &json!({
                 "method": "Target.targetCreated",
-                "params": { "targetInfo": { "type": "page", "targetId": "POP1", "openerId": "MAIN" } }
+                "params": { "targetInfo": { "type": "page", "targetId": "POP1", "openerId": "MAIN", "url": "https://auth.example/login" } }
             }),
             &known_targets,
             false,
-        )
-        .as_deref(),
-        Some("POP1")
+        ),
+        PopupTargetAction::Adopt {
+            opener_id: "MAIN".into(),
+            target_id: "POP1".into(),
+            url: "https://auth.example/login".into(),
+        },
+        "EE6: popup opened by a known tab must be adopted to preserve window.opener"
     );
     assert_eq!(
-        should_close_popup_target(
+        classify_popup_target(
+            &json!({
+                "method": "Target.targetCreated",
+                "params": { "targetInfo": { "type": "page", "targetId": "POP2", "openerId": "UNKNOWN" } }
+            }),
+            &known_targets,
+            false,
+        ),
+        PopupTargetAction::Close("POP2".into()),
+        "EE6: popup from an unknown opener must still be closed"
+    );
+    assert_eq!(
+        classify_popup_target(
             &json!({
                 "method": "Target.targetInfoChanged",
                 "params": { "targetInfo": { "type": "page", "targetId": "NOOP1", "url": "https://popup.example/" } }
             }),
             &known_targets,
             false,
-        )
-        .as_deref(),
-        Some("NOOP1"),
+        ),
+        PopupTargetAction::Close("NOOP1".into()),
         "P3-11: Target.targetInfoChanged must close noopener popups that navigated after about:blank"
     );
     let sb_cfg = ArtifactSandboxConfig {
@@ -545,14 +562,18 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         "BP-2: Reload turns into Stop while loading"
     );
     assert!(
-        vcx.debug_bounds("browser-loading-bar").is_some(),
-        "BP-2: progress bar while loading"
+        vcx.debug_bounds("browser-loading-bar").is_none(),
+        "EE2: static 2px green browser-loading-bar must stay deleted"
+    );
+    assert!(
+        vcx.debug_bounds("browser-blank-loading").is_some(),
+        "EE1: brand-new tab first load shows plain page bg (no Loading… or raw URL)"
     );
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
-        vcx.debug_bounds("browser-loading-bar").is_none(),
+        vcx.debug_bounds("browser-stop").is_none(),
         "BP-2: Escape stops loading"
     );
 
@@ -982,7 +1003,7 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
         reserved_browser_chord,
     };
 
-    // BB18 + P3-11: top-level JSON `"id"` ignores nested `"params":{"id":99}` and survives a
+    // BB18 + P3-15: top-level JSON `"id"` ignores nested `"params":{"id":99}` and survives a
     // multi-byte UTF-8 character straddling the 4096-byte prefix slice boundary.
     assert_eq!(
         extract_top_level_cdp_id(br#"{"params":{"id":99},"id":42,"result":{}"#),
@@ -991,10 +1012,12 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
     assert_eq!(extract_top_level_cdp_id(br#"{"params":{"id":99}"#), None);
     let mut wide_utf8 = format!(r#"{{"id":77,"result":{{"text":"{}"}}}}"#, "a".repeat(4069));
     wide_utf8.insert(4095, 'é');
+    let truncated_4096 = &wide_utf8.as_bytes()[..4096];
+    assert!(std::str::from_utf8(truncated_4096).is_err());
     assert_eq!(
-        extract_top_level_cdp_id(wide_utf8.as_bytes()),
+        extract_top_level_cdp_id(truncated_4096),
         Some(77),
-        "P3-11: multi-byte UTF-8 straddling byte 4096 must not drop top-level id"
+        "P3-15: truncated 4096-byte prefix splitting 'é' must still parse top-level id"
     );
 
     // BB9: legacy sibling browser-profile cleanup refuses non-default dirs and unmarked dirs,
@@ -1112,6 +1135,44 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     assert!(!default_dir.join("Cookies").exists());
     assert!(!default_dir.join("Cache").exists());
 
+    // 2b. P3-9 + P3-11: offline per-site clear returns Err (never fake success); history search & delete work.
+    assert!(
+        sage_gpui::browser::clear_site_data_for_origin("https://alpha.example").is_err(),
+        "P3-9: clear_site_data_for_origin must return Err when browser engine is not running"
+    );
+    hist.record_visit("browser-1", "https://alpha.example/guide", Some("Guide"));
+    hist.record_visit("browser-1", "https://beta.example/api", Some("API"));
+    let guide_hits = hist.page("guide".into(), None, 10).expect("search guide");
+    assert_eq!(guide_hits.visits.len(), 1);
+    assert_eq!(hist.remove(vec![guide_hits.visits[0].id]).unwrap(), 1);
+    assert!(
+        hist.page("guide".into(), None, 10)
+            .unwrap()
+            .visits
+            .is_empty()
+    );
+    assert_eq!(hist.page("api".into(), None, 10).unwrap().visits.len(), 1);
+
+    // FF3 + FF5: navigation errors classify into clean Chrome-style error pages; raw CDP text never reaches toasts.
+    for (raw, want_code) in [
+        ("net::ERR_NAME_NOT_RESOLVED", "ERR_NAME_NOT_RESOLVED"),
+        ("net::ERR_CONNECTION_REFUSED", "ERR_CONNECTION_REFUSED"),
+        (
+            "net::ERR_CERT_AUTHORITY_INVALID",
+            "ERR_CERT_AUTHORITY_INVALID",
+        ),
+        ("CDP Page.navigate: pipe timeout", "ERR_TIMED_OUT"),
+    ] {
+        let nav_err =
+            sage_gpui::browser::BrowserNavError::classify("https://down.example/path", raw);
+        assert_eq!(nav_err.code, want_code);
+        assert_eq!(nav_err.host, "down.example");
+        assert!(!nav_err.detail.contains("CDP"));
+    }
+    let clean_toast =
+        sage_gpui::browser::sanitize_browser_toast_error("CDP Page.navigate: pipe timeout");
+    assert!(!clean_toast.contains("CDP") && !clean_toast.contains("pipe timeout"));
+
     // 3. Real BrowserPane address-bar site-info popover opens on security icon click and closes on Escape.
     let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
@@ -1197,5 +1258,175 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
                 .is_some(),
         "BP-7: non-All-time range must disable Cookies and Cache checkboxes"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use gpui_component::ActiveTheme as _;
+    use sage_gpui::loading::{DelayedPhase, DelayedStatus, stepped_skeleton_opacity};
+    use sage_gpui::theme::{apply_sage_theme, reset_appearance_tokens, sync_appearance_tokens};
+    use sage_workbench_store::{UiAppearance, UiTheme};
+    use std::time::Duration;
+
+    cx.update(gpui_component::init);
+    cx.background_executor.allow_parking();
+
+    // EE5: physical-pixel sharp rendering at HiDPI scale 1.5 and zoom 75%.
+    let phys = compute_physical_browser_viewport(true, (1024, 720), Some((1000.0, 800.0)), 75, 1.5);
+    assert_eq!((phys.css_width, phys.css_height), (1333, 1067));
+    assert!((phys.device_scale - 1.125).abs() < 1e-6);
+    assert_eq!((phys.physical_width, phys.physical_height), (1500, 1200));
+
+    // EE3: address-bar/input selection stays neutral blue-slate (NOT green) even with green accent.
+    let mut green_app = UiAppearance::default();
+    green_app.dark_theme.accent = "#22C55E".into();
+    green_app.light_theme.accent = "#22C55E".into();
+    sync_appearance_tokens(&green_app);
+    for ui_theme in [UiTheme::Dark, UiTheme::Light] {
+        let sel = cx.update(|cx| {
+            apply_sage_theme(ui_theme, None, cx);
+            cx.theme().colors.selection
+        });
+        assert!(
+            (sel.h - 214.0 / 360.0).abs() < 0.05,
+            "EE3: {ui_theme:?} text selection must be neutral blue-slate, not accent green (h={})",
+            sel.h * 360.0
+        );
+    }
+    reset_appearance_tokens();
+
+    // EE7a (loading-states-spec.md): 300ms delay suppresses fast loads, 8s shows slow message, stepped skeleton.
+    assert_eq!(
+        DelayedStatus::phase(Duration::from_millis(299)),
+        DelayedPhase::Hidden
+    );
+    assert_eq!(
+        DelayedStatus::label(Duration::from_millis(120), "Working…", "Still…"),
+        None
+    );
+    assert_eq!(
+        DelayedStatus::label(Duration::from_millis(300), "Working…", "Still…"),
+        Some("Working…")
+    );
+    assert_eq!(
+        DelayedStatus::label(Duration::from_secs(8), "Working…", "Still…"),
+        Some("Still…")
+    );
+    let s0 = stepped_skeleton_opacity(0.0);
+    let s_mid = stepped_skeleton_opacity(0.5);
+    assert!((s0 - 1.0).abs() < 1e-4 && (s_mid - 0.55).abs() < 1e-4);
+
+    // EE6 + EE8 + EE9 + EE7a (progress toast, NTP no false empty state, error != loading, resize prepaint).
+    let base = std::env::temp_dir().join(format!("sage-w42-parity-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = BackendRuntime::open_in(profile).expect("runtime");
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+
+    // EE6: popup tab inserts directly next to opener while keeping opener tab intact.
+    let t1 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let t2 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let pop = state.update(cx, |s, cx| {
+        s.open_browser_tab_after(
+            Some(t1),
+            None,
+            Some("https://oauth.example/login".into()),
+            cx,
+        )
+        .unwrap()
+    });
+    let order: Vec<u64> = state.read_with(cx, |s, _| s.browser_tabs.iter().map(|t| t.id).collect());
+    assert_eq!(
+        order,
+        vec![t1, pop, t2],
+        "EE6: popup tab must open immediately after opener"
+    );
+
+    // EE7a contract test #4: progress toast stays in_progress until finish_progress_toast completes it.
+    let toast_id = state.update(cx, |s, cx| s.push_progress_toast("Checking…", cx));
+    assert!(state.read_with(cx, |s, _| {
+        s.toasts.iter().any(|t| t.id == toast_id && t.in_progress)
+    }));
+    state.update(cx, |s, cx| {
+        s.finish_progress_toast(toast_id, "Done", false, cx)
+    });
+    assert!(
+        state.read_with(cx, |s, _| s
+            .toasts
+            .iter()
+            .any(|t| t.id == toast_id && !t.in_progress && t.message == "Done")),
+        "EE7a: progress toast must stay until completed and then transition to finished toast"
+    );
+
+    // EE9: valid PNG admitted & persisted in browsing-history.db v2; non-PNG rejected.
+    let tiny_png: Vec<u8> = STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")
+        .expect("valid 1x1 PNG fixture");
+    let data_url = format!("data:image/png;base64,{}", STANDARD.encode(&tiny_png));
+    assert_eq!(
+        decode_admitted_favicon_data_url(&data_url).as_deref(),
+        Some(tiny_png.as_slice())
+    );
+    assert_eq!(
+        decode_admitted_favicon_data_url("data:image/png;base64,bm90LXBuZw=="),
+        None
+    );
+    let hist = rt.browsing_history();
+    assert!(hist.record_favicon("https://wiki.example", &tiny_png));
+    let persisted = hist.load_favicons().expect("load persisted favicons");
+    assert!(
+        persisted
+            .iter()
+            .any(|(o, b)| o == "https://wiki.example" && b == &tiny_png)
+    );
+
+    // EE8 + EE7a (#3 error != loading + NTP no false empty state on initial render).
+    let (bp_ent, bp_win) = {
+        let mut holder = None;
+        let w = cx.add_window(|window, cx| {
+            let p = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), t1, window, cx));
+            holder = Some(p.clone());
+            gpui_component::Root::new(p, window, cx)
+        });
+        (holder.unwrap(), w)
+    };
+    let mut vcx = VisualTestContext::from_window(bp_win.into(), cx);
+    let svg = vcx.update(|_, cx| cx.svg_renderer());
+    assert!(cache_favicon_png(
+        "https://wiki.example/page",
+        &tiny_png,
+        &svg
+    ));
+    assert!(has_cached_favicon("https://wiki.example/other"));
+
+    // EE8: window resize updates measured desktop viewport via prepaint without any state change.
+    let wh = vcx.update(|w, _| w.window_handle());
+    vcx.simulate_window_resize(wh, gpui::size(gpui::px(900.0), gpui::px(700.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let vp1 = bp_ent.read_with(&vcx, |bp, _| bp.synced_desktop_viewport());
+    vcx.simulate_window_resize(wh, gpui::size(gpui::px(640.0), gpui::px(520.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let vp2 = bp_ent.read_with(&vcx, |bp, _| bp.synced_desktop_viewport());
+    assert!(
+        vp1.is_some() && vp2.is_some() && vp1 != vp2,
+        "EE8: resizing pane must update desktop viewport via prepaint ({vp1:?} -> {vp2:?})"
+    );
+
+    // EE7a contract test #3: error surface renders browser-error-page, distinct from browser-blank-loading.
+    bp_ent.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url("file:///C:/blocked.html".into(), window, cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-error-page").is_some()
+            && vcx.debug_bounds("browser-blank-loading").is_none(),
+        "EE7a/FF5: error surface must render distinct error page, never loading state"
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }

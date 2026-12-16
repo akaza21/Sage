@@ -34,7 +34,7 @@ pub(super) struct BrowserDataState {
 impl BrowserDataState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
         let history_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search browsing history..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search browsing history…"));
         Self {
             clear_modal_open: false,
             clear_range: ClearTimeRange::AllTime,

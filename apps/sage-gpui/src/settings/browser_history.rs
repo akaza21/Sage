@@ -48,10 +48,24 @@ pub(super) fn render_browser_history_section(
     if bd.history_loading && bd.history_rows.is_empty() {
         card = card.child(divider(palette)).child(
             card_row().child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child("Loading browsing history…"),
+                v_flex()
+                    .gap(px(8.0))
+                    .child(crate::loading::render_skeleton(
+                        "settings-history-sk-1",
+                        px(240.0),
+                        px(14.0),
+                        px(4.0),
+                        &palette,
+                        true,
+                    ))
+                    .child(crate::loading::render_skeleton(
+                        "settings-history-sk-2",
+                        px(180.0),
+                        px(12.0),
+                        px(4.0),
+                        &palette,
+                        true,
+                    )),
             ),
         );
     } else if bd.history_rows.is_empty() {
@@ -81,11 +95,13 @@ pub(super) fn render_browser_history_section(
                         .justify_between()
                         .gap(px(8.0))
                         .child(
-                            v_flex()
+                            h_flex()
                                 .id(SharedString::from(format!("browser-hist-open-{visit_id}")))
                                 .debug_selector(move || format!("browser-history-row-{visit_id}"))
                                 .flex_1()
                                 .min_w_0()
+                                .items_center()
+                                .gap(px(8.0))
                                 .px(px(4.0))
                                 .py(px(2.0))
                                 .rounded(px(5.0))
@@ -94,21 +110,31 @@ pub(super) fn render_browser_history_section(
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_history_url_in_browser(open_url.clone(), cx);
                                 }))
+                                .child(crate::browser::render_site_favicon(
+                                    Some(&visit.url),
+                                    15.0,
+                                    palette.text_muted,
+                                ))
                                 .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .truncate()
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_family(mono.clone())
-                                        .text_color(palette.text_muted)
-                                        .truncate()
-                                        .child(visit.url.clone()),
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_size(px(12.5))
+                                                .font_medium()
+                                                .text_color(palette.text_primary)
+                                                .truncate()
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .font_family(mono.clone())
+                                                .text_color(palette.text_muted)
+                                                .truncate()
+                                                .child(visit.url.clone()),
+                                        ),
                                 ),
                         )
                         .child(
@@ -158,12 +184,14 @@ impl SettingsView {
             .value()
             .to_string();
         let history = self.state.read(cx).runtime.browsing_history();
+        let svg = cx.svg_renderer();
         self.browser_data.history_loading = true;
         cx.notify();
         self.browser_data.history_task = Some(cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
                 .spawn(async move {
+                    crate::browser::hydrate_favicons_from_history(&history, &svg);
                     history
                         .page(query, None, HISTORY_PAGE_LIMIT)
                         .map(|p| p.visits)

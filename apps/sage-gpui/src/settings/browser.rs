@@ -106,10 +106,24 @@ pub(super) fn render_browser(
             |el| {
                 el.child(
                     card_row().child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(palette.text_muted)
-                            .child("Loading pinned web apps..."),
+                        v_flex()
+                            .gap(px(8.0))
+                            .child(crate::loading::render_skeleton(
+                                "settings-pinned-sk-1",
+                                px(220.0),
+                                px(14.0),
+                                px(4.0),
+                                &palette,
+                                true,
+                            ))
+                            .child(crate::loading::render_skeleton(
+                                "settings-pinned-sk-2",
+                                px(170.0),
+                                px(12.0),
+                                px(4.0),
+                                &palette,
+                                true,
+                            )),
                     ),
                 )
             },

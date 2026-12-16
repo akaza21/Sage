@@ -1,0 +1,157 @@
+//! RAII CDP target handles (shared persistent tab vs isolated sandbox) and adopted popup handles.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::cdp_pipe::CdpPipeBus;
+use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
+use super::shared_host::{SharedBrowserHost, acquire_shared_host_tab};
+
+/// Handle to a live Chromium popup target waiting to be attached by its new `BrowserPane` tab (`EE6`).
+pub(crate) struct AdoptedPopupHandle {
+    pub(super) host: Arc<SharedBrowserHost>,
+    pub(super) target_id: String,
+    pub(super) initial_url: String,
+}
+
+impl AdoptedPopupHandle {
+    pub(crate) fn initial_url(&self) -> Option<String> {
+        let trimmed = self.initial_url.trim();
+        (!trimmed.is_empty() && trimmed != "about:blank").then(|| trimmed.to_owned())
+    }
+
+    pub(super) fn attach(self) -> Result<BrowserTargetHandle, String> {
+        let session_id = self.host.attach_existing_target_session(&self.target_id)?;
+        Ok(BrowserTargetHandle::SharedTab {
+            host: self.host,
+            target_id: self.target_id,
+            session_id,
+        })
+    }
+}
+
+pub(super) enum BrowserTargetHandle {
+    Isolated {
+        target: LaunchedTarget,
+        session_id: String,
+    },
+    SharedTab {
+        host: Arc<SharedBrowserHost>,
+        target_id: String,
+        session_id: String,
+    },
+}
+
+impl BrowserTargetHandle {
+    pub(super) fn bus(&self) -> Arc<CdpPipeBus> {
+        match self {
+            Self::Isolated { target, .. } => Arc::clone(&target.bus),
+            Self::SharedTab { host, .. } => host.bus(),
+        }
+    }
+
+    pub(super) fn session_id(&self) -> &str {
+        match self {
+            Self::Isolated { session_id, .. } | Self::SharedTab { session_id, .. } => session_id,
+        }
+    }
+
+    pub(super) fn shared_host_and_target(&self) -> Option<(Arc<SharedBrowserHost>, String)> {
+        match self {
+            Self::SharedTab {
+                host, target_id, ..
+            } => Some((Arc::clone(host), target_id.clone())),
+            Self::Isolated { .. } => None,
+        }
+    }
+}
+
+impl Drop for BrowserTargetHandle {
+    fn drop(&mut self) {
+        match self {
+            Self::Isolated { target, session_id } => {
+                target.bus.unregister_session(session_id);
+            }
+            Self::SharedTab {
+                host,
+                target_id,
+                session_id,
+            } => {
+                host.close_page_target(target_id, Some(session_id));
+            }
+        }
+    }
+}
+
+fn attach_isolated_page(target: &LaunchedTarget) -> Result<String, String> {
+    let res = target
+        .bus
+        .send_command(None, "Target.getTargets", json!({}))
+        .map_err(|e| e.into_message())?;
+    let existing = res["targetInfos"].as_array().and_then(|infos| {
+        infos
+            .iter()
+            .find(|t| t["type"].as_str() == Some("page"))
+            .and_then(|t| t["targetId"].as_str())
+            .map(str::to_owned)
+    });
+    let target_id = match existing {
+        Some(id) => id,
+        None => {
+            let created = target
+                .bus
+                .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
+                .map_err(|e| e.into_message())?;
+            created["targetId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Sandbox Chromium missing page targetId".to_owned())?
+                .to_owned()
+        }
+    };
+    let attached = target
+        .bus
+        .send_command(
+            None,
+            "Target.attachToTarget",
+            json!({ "targetId": target_id, "flatten": true }),
+        )
+        .map_err(|e| e.into_message())?;
+    let session_id = attached["sessionId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Sandbox Chromium attachToTarget missing sessionId".to_owned())?
+        .to_owned();
+    target.bus.register_session(session_id.clone());
+    Ok(session_id)
+}
+
+/// Acquires a CDP page target over `--remote-debugging-pipe`: isolated ephemeral process for
+/// HTML artifact sandboxes, or a fresh independent page target on the single shared Chromium
+/// persistent profile for standard tabs. Returns `(handle, ephemeral_fallback_warning)`.
+pub(super) fn acquire_browser_target(
+    binary: &Path,
+    width: u32,
+    height: u32,
+    artifact_sandbox_allowed_url: Option<&str>,
+    persistent_profile_dir: Option<&Path>,
+) -> Result<(BrowserTargetHandle, bool), String> {
+    if artifact_sandbox_allowed_url.is_some() {
+        let target =
+            spawn_headless_target(binary, width, height, artifact_sandbox_allowed_url, None)?;
+        let session_id = attach_isolated_page(&target)?;
+        return Ok((BrowserTargetHandle::Isolated { target, session_id }, false));
+    }
+    let (host, target_id, session_id, warn) =
+        acquire_shared_host_tab(binary, width, height, persistent_profile_dir)?;
+    Ok((
+        BrowserTargetHandle::SharedTab {
+            host,
+            target_id,
+            session_id,
+        },
+        warn,
+    ))
+}

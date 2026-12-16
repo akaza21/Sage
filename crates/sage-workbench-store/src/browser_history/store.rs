@@ -9,7 +9,11 @@ pub const MAX_PAGE: u32 = 100;
 pub const MAX_HIGHLIGHTS: u32 = 12;
 pub const MAX_SEARCH_CHARS: usize = 256;
 pub const MAX_REMOVE: usize = 100;
-const SCHEMA_VERSION: i64 = 1;
+const MAX_FAVICONS: i64 = 256;
+const MAX_FAVICON_STORE_BYTES: i64 = 4 * 1024 * 1024;
+const MAX_FAVICON_ORIGIN_BYTES: usize = 512;
+const MAX_FAVICON_PNG_BYTES: usize = 32 * 1024;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,31 +69,43 @@ fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     if version >= SCHEMA_VERSION {
         return Ok(());
     }
-    let legacy = transaction.query_row(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'browser_visits'",
-        [],
-        |row| row.get::<_, i64>(0),
-    )? > 0;
-    if legacy {
-        transaction.execute_batch("ALTER TABLE browser_visits RENAME TO browser_visits_v0;")?;
-    }
-    transaction.execute_batch(
-        "CREATE TABLE browser_visits (
-           id INTEGER PRIMARY KEY AUTOINCREMENT,
-           url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2048),
-           title TEXT CHECK (title IS NULL OR length(title) BETWEEN 1 AND 256),
-           visited_at INTEGER NOT NULL CHECK (visited_at >= 0)
-         ) STRICT;",
-    )?;
-    if legacy {
+    if version < 1 {
+        let legacy = transaction.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'browser_visits'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if legacy {
+            transaction.execute_batch("ALTER TABLE browser_visits RENAME TO browser_visits_v0;")?;
+        }
         transaction.execute_batch(
-            "INSERT INTO browser_visits (id, url, title, visited_at)
-               SELECT id, url, title, visited_at FROM browser_visits_v0;
-             DROP TABLE browser_visits_v0;",
+            "CREATE TABLE browser_visits (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2048),
+               title TEXT CHECK (title IS NULL OR length(title) BETWEEN 1 AND 256),
+               visited_at INTEGER NOT NULL CHECK (visited_at >= 0)
+             ) STRICT;",
+        )?;
+        if legacy {
+            transaction.execute_batch(
+                "INSERT INTO browser_visits (id, url, title, visited_at)
+                   SELECT id, url, title, visited_at FROM browser_visits_v0;
+                 DROP TABLE browser_visits_v0;",
+            )?;
+        }
+        transaction
+            .execute_batch("CREATE INDEX browser_visits_by_time ON browser_visits(visited_at);")?;
+    }
+    if version < 2 {
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS origin_favicons (
+               origin TEXT PRIMARY KEY CHECK (length(origin) BETWEEN 1 AND 512),
+               png BLOB NOT NULL CHECK (length(png) BETWEEN 45 AND 32768),
+               updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS origin_favicons_by_time ON origin_favicons(updated_at);",
         )?;
     }
-    transaction
-        .execute_batch("CREATE INDEX browser_visits_by_time ON browser_visits(visited_at);")?;
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()
 }
@@ -271,7 +287,66 @@ pub(crate) fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<u
     )
 }
 
+pub(crate) fn upsert_favicon(
+    transaction: &Transaction<'_>,
+    origin: &str,
+    png: &[u8],
+    updated_at: i64,
+) -> rusqlite::Result<()> {
+    if origin.is_empty()
+        || origin.len() > MAX_FAVICON_ORIGIN_BYTES
+        || png.len() < 45
+        || png.len() > MAX_FAVICON_PNG_BYTES
+        || updated_at < 0
+    {
+        return Ok(());
+    }
+    transaction.execute(
+        "INSERT INTO origin_favicons (origin, png, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(origin) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at",
+        params![origin, png, updated_at],
+    )?;
+    transaction.execute(
+        "DELETE FROM origin_favicons
+         WHERE origin IN (
+           SELECT origin FROM origin_favicons
+           ORDER BY updated_at DESC, origin ASC
+           LIMIT -1 OFFSET ?1
+         )",
+        params![MAX_FAVICONS],
+    )?;
+    while transaction.query_row(
+        "SELECT COALESCE(SUM(length(png)), 0) FROM origin_favicons",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? > MAX_FAVICON_STORE_BYTES
+    {
+        let deleted = transaction.execute(
+            "DELETE FROM origin_favicons
+             WHERE origin IN (SELECT origin FROM origin_favicons ORDER BY updated_at ASC LIMIT 1)",
+            [],
+        )?;
+        if deleted == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn list_favicons(connection: &Connection) -> rusqlite::Result<Vec<(String, Vec<u8>)>> {
+    let mut stmt = connection
+        .prepare("SELECT origin, png FROM origin_favicons ORDER BY updated_at DESC LIMIT ?1")?;
+    let rows = stmt
+        .query_map(params![MAX_FAVICONS], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 pub(crate) fn remove_range(connection: &Connection, from: i64, to: i64) -> rusqlite::Result<usize> {
+    if from == i64::MIN && to == i64::MAX {
+        let _ = connection.execute("DELETE FROM origin_favicons", []);
+    }
     connection.execute(
         "DELETE FROM browser_visits WHERE visited_at >= ?1 AND visited_at < ?2",
         params![from, to],

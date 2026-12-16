@@ -103,6 +103,9 @@ impl AgentRightPane {
                 b
             }
         };
+        let pending_popup = self
+            .state
+            .update(cx, |s, _| s.take_pending_browser_popup(id));
         let lc_state = self.browser_lifecycle.state(id);
         let needs_wake = browser.read(cx).is_idle()
             && matches!(
@@ -112,7 +115,9 @@ impl AgentRightPane {
         browser.update(cx, |b, cx| {
             b.set_frozen(false, cx);
             b.set_visible(true, cx);
-            if needs_wake && let Some(url) = saved_url {
+            if let Some(handle) = pending_popup {
+                b.attach_adopted_popup(handle, window, cx);
+            } else if needs_wake && let Some(url) = saved_url {
                 b.load_url(url, window, cx);
             }
         });

@@ -5,8 +5,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use gpui_component::h_flex;
 use gpui_component::input::InputEvent;
-use gpui_component::{Icon, IconName, h_flex};
 
 use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
@@ -291,11 +291,11 @@ pub(super) fn render_omnibox_suggestions(
                     this.close_omnibox_suggestions(cx);
                     this.load_url(target.clone(), window, cx);
                 }))
-                .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(12.5))
-                        .text_color(p.text_muted),
-                )
+                .child(super::favicons::render_site_favicon(
+                    Some(&item.url),
+                    14.0,
+                    p.text_muted,
+                ))
                 .child(
                     div()
                         .flex_1()

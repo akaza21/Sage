@@ -18,7 +18,6 @@ mod pause;
 mod permission;
 mod pinned_error;
 mod redact;
-mod site_permissions;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
@@ -33,8 +32,9 @@ pub use contract::{
 pub(crate) use contract::{validate_request, validate_result};
 pub use error::{
     AttachmentError, BrowsingHistoryError, DeviceAdmitError, DownloadError, ElementError,
-    NavigationError, PageCaptureError, SitePermissionError, SitePermissionStoreError,
+    NavigationError, PageCaptureError,
 };
+pub use favicon::{admit_favicon_png, admitted_data_url};
 pub use pinned_error::PinnedAppCallError;
 pub use redact::redact_console;
 pub(crate) use redact::{redact_url, safe_page_text};
@@ -164,10 +164,4 @@ pub use pause::{HAND_BACK_WAIT, POLL as PAUSE_POLL, PauseSignals, paused, run_wi
 pub use permission::{
     BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionChoice,
     BrowserPermissionDecider, BrowserPermissionGate, BrowserPermissionPrompt, PendingBrowserResult,
-};
-pub use site_permissions::{
-    Decision as SitePermissionDecision, MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS,
-    PermissionDecisionView, PermissionKind, PermissionPrompt, PermissionSnapshot,
-    RequestOutcome as SitePermissionRequestOutcome, SitePermissionStore, SitePermissions,
-    site_origin,
 };

@@ -86,10 +86,30 @@ pub(crate) fn admit_command(
     if !params.keys().all(|key| keys.contains(&key.as_str())) {
         return Err(BrowserFailure::Denied);
     }
+    if method == "Runtime.evaluate"
+        && let Some(expr) = params.get("expression").and_then(Value::as_str)
+        && references_cookie_api(expr)
+    {
+        return Err(BrowserFailure::Denied);
+    }
     if method == "Page.captureScreenshot" {
         ScreenshotCapture::parse(params)?;
     }
     Ok(())
+}
+
+/// Denies direct cookie API reads via developer-mode `Runtime.evaluate` (`P3-12`, `BP-7`).
+fn references_cookie_api(expr: &str) -> bool {
+    let compact: String = expr
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact.contains(".cookie")
+        || compact.contains("['cookie']")
+        || compact.contains("[\"cookie\"]")
+        || compact.contains("[`cookie`]")
+        || compact.contains("cookiestore")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

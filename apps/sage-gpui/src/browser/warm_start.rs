@@ -9,25 +9,30 @@ use gpui::SvgRenderer;
 use super::LiveFrame;
 use super::cdp_input::KeyInputSpec;
 use super::dom_scripts::AutofillOutcome;
-use super::fetch::PreviewState;
+use super::preview_fallback::BrowserNavError;
+use super::target_handle::AdoptedPopupHandle;
 use super::viewport_hygiene::ArtifactSandboxConfig;
 
 #[derive(Default)]
 pub(super) enum EngineSurface {
     #[default]
     Idle,
-    Loading {
-        url: String,
-        message: String,
-    },
+    /// Brand-new tab waiting for its first painted frame (`EE1`): plain page background only.
+    BlankPage,
     Live(LiveFrame),
-    Fallback {
-        state: PreviewState,
-        engine_note: Option<String>,
-    },
+    Error(BrowserNavError),
 }
 
-pub(super) type ViewportSpec = (u32, u32, f64, bool);
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ViewportSpec {
+    pub css_width: u32,
+    pub css_height: u32,
+    pub device_scale: f64,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub display_scale: f64,
+    pub mobile: bool,
+}
 
 pub(super) struct WorkerLaunch {
     pub id: u64,
@@ -74,6 +79,7 @@ pub(super) enum WorkerCommand {
 pub(super) enum StartMode {
     Navigate(String),
     WarmStandby,
+    AdoptPopup(AdoptedPopupHandle),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -119,7 +125,7 @@ impl DeviceViewport {
 #[derive(Default)]
 pub(super) struct WorkerBatch {
     pub frame: Option<(u64, super::LiveFrame)>,
-    pub fallback: Option<(u64, super::fetch::PreviewState, Option<String>)>,
+    pub nav_error: Option<(u64, BrowserNavError)>,
     pub find: Option<(u64, usize)>,
     pub inspect: Option<(
         u64,
@@ -127,6 +133,7 @@ pub(super) struct WorkerBatch {
         Result<super::chromium::InspectedElement, String>,
     )>,
     pub new_tab_urls: Vec<String>,
+    pub adopted_popups: Vec<AdoptedPopupHandle>,
     pub audible: Option<bool>,
     pub ephemeral_profile_warning: bool,
     pub error: Option<(u64, String, bool, bool)>,

@@ -202,8 +202,8 @@ fn render_tab_pill(
     };
     let group_name = SharedString::from(format!("grp-{tag}"));
     let leading_icon = match browser_meta.as_ref() {
-        Some((_, _, _, loading, url)) => {
-            crate::browser::render_browser_tab_icon(*loading, url.as_deref(), fg, p)
+        Some((bid, _, _, loading, url)) => {
+            crate::browser::render_browser_tab_icon(*bid, *loading, true, url.as_deref(), fg, p)
         }
         None => Icon::new(icon_for_lens(lens))
             .size(px(13.0))

@@ -88,15 +88,7 @@ pub struct ClearBrowsingDataReport {
     pub cache_cleared: bool,
 }
 
-/// Extracts a clean `scheme://host[:port]` origin from an HTTP(S) URL.
-pub fn origin_of_url(raw: &str) -> Option<String> {
-    let parsed = url::Url::parse(raw.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    let origin = parsed.origin().ascii_serialization();
-    (!origin.is_empty() && origin != "null").then_some(origin)
-}
+pub use super::omnibox_rules::origin_of_url;
 
 fn collect_recent_origins(history: &BrowsingHistory) -> Vec<String> {
     let Ok(page) = history.page(String::new(), None, MAX_ORIGINS_FOR_CLEAR as u32) else {
@@ -139,7 +131,10 @@ pub fn clear_browsing_data(
     if req.clear_history {
         let now_ms = sage_core::time::now_millis();
         report.history_removed = match req.range.cutoff_ms(now_ms) {
-            None => history.clear().map_err(|e| e.to_string())?,
+            None => {
+                super::favicons::clear_cached_favicons();
+                history.clear().map_err(|e| e.to_string())?
+            }
             Some(from_ms) => history
                 .remove_range(from_ms, i64::MAX)
                 .map_err(|e| e.to_string())?,
@@ -150,6 +145,12 @@ pub fn clear_browsing_data(
         let cleared_live = run_on_live_shared_host(|bus, sid| {
             if want_cookies {
                 let _ = bus.send_command(Some(sid), "Network.clearBrowserCookies", json!({}));
+                // P3-10: wildcard origin clears storage even for origins beyond the top-256 history cap.
+                let _ = bus.send_command(
+                    Some(sid),
+                    "Storage.clearDataForOrigin",
+                    json!({ "origin": "*", "storageTypes": "all" }),
+                );
                 for origin in &origins {
                     let _ = bus.send_command(
                         Some(sid),
@@ -174,8 +175,8 @@ pub fn clear_browsing_data(
     Ok(report)
 }
 
-/// Clears cookies and site storage for one normalized HTTP(S) origin via CDP (`BP-7`).
-/// Returns `Ok(true)` if the live shared Chromium host cleared the origin, `Ok(false)` if idle.
+/// Clears cookies and site storage for one normalized HTTP(S) origin via CDP (`BP-7`, `P3-9`).
+/// Returns `Err` when no live shared Chromium host is running so callers never report false success.
 pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, String> {
     let origin = origin_of_url(raw_url_or_origin)
         .ok_or_else(|| "Only http:// and https:// sites have clearable site data.".to_owned())?;
@@ -186,7 +187,13 @@ pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, Strin
             json!({ "origin": origin, "storageTypes": "all" }),
         );
     });
-    Ok(ran)
+    if !ran {
+        return Err(
+            "No live browser session is running; use Settings -> Browser -> Clear browsing data."
+                .to_owned(),
+        );
+    }
+    Ok(true)
 }
 
 fn clear_offline_profile_storage(

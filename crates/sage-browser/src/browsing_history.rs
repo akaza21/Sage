@@ -47,6 +47,9 @@ enum Read {
         to: i64,
         reply: Reply<usize>,
     },
+    Favicons {
+        reply: Reply<Vec<(String, Vec<u8>)>>,
+    },
 }
 
 struct Shared {
@@ -97,6 +100,21 @@ impl BrowsingHistory {
             tab: tab.to_owned(),
             title: title.to_owned(),
         });
+    }
+
+    pub fn record_favicon(&self, origin: &str, png: &[u8]) -> bool {
+        if crate::favicon::admit_favicon_png(png).is_none() {
+            return false;
+        }
+        self.write(Write::Favicon {
+            origin: origin.to_owned(),
+            png: png.to_vec(),
+            updated_at: now_ms(),
+        })
+    }
+
+    pub fn load_favicons(&self) -> Result<Vec<(String, Vec<u8>)>, BrowsingHistoryError> {
+        self.ask(|reply| Read::Favicons { reply })
     }
 
     fn write(&self, write: Write) -> bool {
@@ -308,6 +326,10 @@ fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read
             let _ = reply.send(
                 opened.and_then(|connection| connection.remove_range(from, to).map_err(failed)),
             );
+        }
+        Read::Favicons { reply } => {
+            let _ = reply
+                .send(opened.and_then(|connection| connection.list_favicons().map_err(failed)));
         }
     }
 }

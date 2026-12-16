@@ -1,25 +1,156 @@
-//! Bounded HTTP fallback preview cards and "Open in System Browser" CTA for `BrowserPane`.
+//! Clean Chrome/ChatGPT-style browser navigation error page (`FF5`, `FF3`) and floating IME pill.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
+use url::Url;
 
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
-use super::fetch::{PreviewDocument, PreviewState};
-use super::ntp::render_ntp;
 
-/// Renders the floating IME composition pill anchored near the last click position (`BB24`/`P3-13`).
+/// Structured browser navigation error rendered as a native browser error page (`FF5`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserNavError {
+    pub url: String,
+    pub host: String,
+    pub heading: String,
+    pub detail: String,
+    pub suggestions: Vec<&'static str>,
+    pub code: String,
+}
+
+impl BrowserNavError {
+    /// Classifies a CDP/Chromium navigation failure into a plain-language browser error page
+    /// matching Chrome/ChatGPT (`07-error-dns.png`). Never exposes raw `"CDP ..."` jargon (`FF3`).
+    pub fn classify(url: &str, raw_error: &str) -> Self {
+        let host = Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| url.trim().to_owned());
+        let label = if host.is_empty() {
+            "This site".to_owned()
+        } else {
+            host.clone()
+        };
+        let code = extract_net_error_code(raw_error);
+        match code.as_str() {
+            "ERR_NAME_NOT_RESOLVED" => Self {
+                url: url.to_owned(),
+                host,
+                heading: "This site can't be reached".to_owned(),
+                detail: format!("{label}'s server IP address could not be found."),
+                suggestions: vec![
+                    "Checking the address for a typo",
+                    "Checking your internet connection",
+                ],
+                code,
+            },
+            "ERR_CONNECTION_REFUSED" => Self {
+                url: url.to_owned(),
+                host,
+                heading: "This site can't be reached".to_owned(),
+                detail: format!("{label} refused to connect."),
+                suggestions: vec![
+                    "Checking that the server is running",
+                    "Checking the host and port number",
+                ],
+                code,
+            },
+            "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => Self {
+                url: url.to_owned(),
+                host,
+                heading: "This site can't be reached".to_owned(),
+                detail: format!("{label} took too long to respond."),
+                suggestions: vec![
+                    "Checking your internet connection",
+                    "Reloading the page in a moment",
+                ],
+                code,
+            },
+            c if c.starts_with("ERR_CERT_") || c.starts_with("ERR_SSL_") => Self {
+                url: url.to_owned(),
+                host,
+                heading: "Your connection is not private".to_owned(),
+                detail: format!("Sage couldn't verify the security certificate for {label}."),
+                suggestions: vec![
+                    "Checking that the site address is correct",
+                    "Checking your system date and time",
+                ],
+                code,
+            },
+            "ERR_INVALID_URL" => Self {
+                url: url.to_owned(),
+                host,
+                heading: "This site can't be reached".to_owned(),
+                detail: raw_error.trim().to_owned(),
+                suggestions: vec!["Checking the address for a typo"],
+                code,
+            },
+            _ => Self {
+                url: url.to_owned(),
+                host,
+                heading: "This site can't be reached".to_owned(),
+                detail: format!("{label} could not be loaded right now."),
+                suggestions: vec![
+                    "Checking the address for a typo",
+                    "Checking your internet connection",
+                ],
+                code,
+            },
+        }
+    }
+}
+
+fn extract_net_error_code(raw: &str) -> String {
+    if let Some(idx) = raw.find("ERR_") {
+        let code: String = raw[idx..]
+            .chars()
+            .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+            .collect();
+        if code.len() > 4 {
+            return code;
+        }
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("timeout") || lower.contains("timed out") {
+        "ERR_TIMED_OUT".to_owned()
+    } else if lower.contains("refused") {
+        "ERR_CONNECTION_REFUSED".to_owned()
+    } else if lower.contains("dns") || lower.contains("not resolved") {
+        "ERR_NAME_NOT_RESOLVED".to_owned()
+    } else if lower.contains("cert") || lower.contains("ssl") || lower.contains("tls") {
+        "ERR_SSL_PROTOCOL_ERROR".to_owned()
+    } else if lower.contains("invalid url") || lower.contains("unsupported scheme") {
+        "ERR_INVALID_URL".to_owned()
+    } else {
+        "ERR_FAILED".to_owned()
+    }
+}
+
+/// Sanitizes internal browser/CDP transport errors before showing any toast (`FF3`).
+pub fn sanitize_browser_toast_error(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("pipe timeout") || lower.contains("timed out") {
+        "The browser took too long to respond. Try reloading the page.".to_owned()
+    } else if lower.contains("pipe closed") || lower.starts_with("cdp ") {
+        "The browser session restarted. Reload to continue.".to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Renders the floating IME composition pill anchored near the active caret or last click (`P3-17`).
 pub(super) fn render_ime_composition_pill(
     marked: String,
-    last_click_pos: Option<gpui::Point<gpui::Pixels>>,
+    anchor_pos: Option<gpui::Point<gpui::Pixels>>,
     frame_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     p: SagePalette,
 ) -> AnyElement {
@@ -35,7 +166,7 @@ pub(super) fn render_ime_composition_pill(
         .text_xs()
         .text_color(p.text_primary)
         .child(marked);
-    match (last_click_pos, frame_bounds) {
+    match (anchor_pos, frame_bounds) {
         (Some(pos), Some(bounds)) => {
             let max_x = (f32::from(bounds.size.width) - 120.0).max(8.0);
             let max_y = (f32::from(bounds.size.height) - 28.0).max(8.0);
@@ -48,228 +179,85 @@ pub(super) fn render_ime_composition_pill(
     .into_any_element()
 }
 
-pub(super) fn render_fallback(
-    pane: &BrowserPane,
-    state: &PreviewState,
-    engine_note: Option<&str>,
+/// Renders a clean Chrome/ChatGPT-style navigation error page (`FF5`, ref `07-error-dns.png`).
+pub(super) fn render_browser_error_page(
+    err: &BrowserNavError,
     p: SagePalette,
-    mono: &SharedString,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let body = match state {
-        PreviewState::Idle => render_ntp(pane, p, cx),
-        PreviewState::Loaded(doc) => render_loaded_doc(doc, p, mono, cx),
-        PreviewState::ExternalOnly { url, host, reason } => {
-            render_external_only(url, host, reason, p, mono, cx)
-        }
-        PreviewState::Error { url, message } => render_error(url, message, p, cx),
-    };
+    let reload_url = err.url.clone();
     v_flex()
-        .w_full()
-        .when_some(engine_note, |el, note| {
-            el.child(
-                h_flex()
-                    .px_3()
-                    .py(px(6.0))
-                    .gap(px(6.0))
-                    .items_center()
-                    .bg(p.row_selected)
-                    .border_b_1()
-                    .border_color(p.hairline)
-                    .child(
-                        Icon::new(IconName::CircleAlert)
-                            .size(px(12.0))
-                            .text_color(p.warning),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(p.text_secondary)
-                            .child(format!(
-                                "Basic preview (browser engine unavailable: {note})"
-                            )),
-                    ),
-            )
-        })
-        .child(body)
-        .into_any_element()
-}
-
-fn render_loaded_doc(
-    doc: &PreviewDocument,
-    p: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    let (badge_bg, badge_fg) = if (200..300).contains(&doc.status_code) {
-        (p.diff_add_bg, p.success)
-    } else if (300..400).contains(&doc.status_code) {
-        (p.row_selected, p.warning)
-    } else {
-        (p.danger_surface, p.danger)
-    };
-    let open_url = doc.url.clone();
-    v_flex()
-        .p_4()
-        .gap_3()
+        .id("browser-error-page")
+        .debug_selector(|| "browser-error-page".into())
+        .flex_1()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .p(px(32.0))
         .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
+            v_flex()
+                .w_full()
+                .max_w(px(460.0))
+                .gap(px(12.0))
                 .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .truncate()
-                        .child(doc.title.clone()),
+                    Icon::new(IconName::Globe)
+                        .size(px(28.0))
+                        .text_color(p.text_muted),
                 )
                 .child(
                     div()
-                        .px_2()
-                        .py(px(2.0))
-                        .rounded_full()
-                        .bg(badge_bg)
-                        .text_xs()
-                        .font_family(mono.clone())
-                        .text_color(badge_fg)
-                        .flex_shrink_0()
-                        .child(format!("{} {}", doc.status_code, doc.status_text)),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_family(mono.clone())
-                .text_color(p.text_muted)
-                .child(format!(
-                    "{} · {} · {} B · {} ms",
-                    doc.host, doc.content_type, doc.bytes_read, doc.elapsed_ms
-                )),
-        )
-        .when_some(doc.redirect_location.clone(), |el, loc| {
-            el.child(
-                div()
-                    .text_xs()
-                    .text_color(p.warning)
-                    .child(format!("Redirects to: {loc}")),
-            )
-        })
-        .child(
-            div()
-                .p_3()
-                .rounded_md()
-                .bg(p.card)
-                .border_1()
-                .border_color(p.hairline)
-                .text_xs()
-                .font_family(mono.clone())
-                .text_color(p.text_secondary)
-                .child(doc.snippet.clone()),
-        )
-        .child(open_system_browser_btn("preview-loaded-open", open_url, cx))
-        .into_any_element()
-}
-
-fn render_external_only(
-    url: &str,
-    host: &str,
-    reason: &str,
-    p: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    v_flex()
-        .p_4()
-        .gap_3()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(IconName::Globe).text_color(p.accent))
-                .child(div().text_sm().font_semibold().child(host.to_owned())),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_family(mono.clone())
-                .text_color(p.text_muted)
-                .child(url.to_owned()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.text_secondary)
-                .child(reason.to_owned()),
-        )
-        .child(open_system_browser_btn(
-            "preview-open-https",
-            url.to_owned(),
-            cx,
-        ))
-        .into_any_element()
-}
-
-fn render_error(
-    url: &str,
-    message: &str,
-    p: SagePalette,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    let retry_url = url.to_owned();
-    let ext_url = url.to_owned();
-    v_flex()
-        .p_4()
-        .gap_3()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(IconName::CircleAlert).text_color(p.danger))
-                .child(div().text_sm().font_semibold().child("Preview unavailable")),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.text_secondary)
-                .child(message.to_owned()),
-        )
-        .when(!url.is_empty(), |el| {
-            el.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("preview-retry")
-                            .label("Retry")
-                            .icon(IconName::RefreshCw)
-                            .small()
-                            .secondary()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.load_url(retry_url.clone(), window, cx);
+                        .text_size(px(18.0))
+                        .font_semibold()
+                        .text_color(p.text_primary)
+                        .child(err.heading.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(p.text_secondary)
+                        .whitespace_normal()
+                        .child(err.detail.clone()),
+                )
+                .when(!err.suggestions.is_empty(), |col| {
+                    col.child(
+                        v_flex()
+                            .gap(px(4.0))
+                            .pt(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(p.text_muted)
+                                    .child("Try:"),
+                            )
+                            .children(err.suggestions.iter().map(|tip| {
+                                div()
+                                    .pl(px(12.0))
+                                    .text_size(px(12.0))
+                                    .text_color(p.text_secondary)
+                                    .child(format!("• {tip}"))
                             })),
                     )
-                    .child(open_system_browser_btn("preview-error-open", ext_url, cx)),
-            )
-        })
-        .into_any_element()
-}
-
-fn open_system_browser_btn(
-    id: &'static str,
-    url: String,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .child(
-            Button::new(id)
-                .label("Open in System Browser")
-                .icon(IconName::ExternalLink)
-                .small()
-                .primary()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_external(url.clone(), cx);
-                })),
+                })
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(p.text_dim)
+                        .child(err.code.clone()),
+                )
+                .when(!reload_url.is_empty(), |col| {
+                    col.child(
+                        h_flex().pt(px(6.0)).child(
+                            Button::new("browser-error-reload")
+                                .debug_selector(|| "browser-error-reload".into())
+                                .label("Reload")
+                                .small()
+                                .secondary()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.load_url(reload_url.clone(), window, cx);
+                                })),
+                        ),
+                    )
+                }),
         )
         .into_any_element()
 }

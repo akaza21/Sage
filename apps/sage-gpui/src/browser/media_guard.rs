@@ -25,14 +25,44 @@ const READONLY_MEDIA_CHECK_JS: &str = "(() => { \
   return false; \
 })()";
 
+/// Passive lightweight WebAudio tracker (`P3-19`): wraps `AudioContext`/`webkitAudioContext`
+/// construction without muting or calling `Runtime.enable`/`Runtime.queryObjects`, answering
+/// audible probes over a per-tab unguessable `CustomEvent` channel.
+fn build_webaudio_probe_script(probe_event: &str) -> String {
+    format!(
+        "(() => {{ \
+          const active = new Set(); \
+          for (const name of ['AudioContext', 'webkitAudioContext']) {{ \
+            const Orig = window[name]; \
+            if (typeof Orig !== 'function') continue; \
+            const d = Object.getOwnPropertyDescriptor(window, name); \
+            if (d && d.configurable === false) continue; \
+            const Wrapped = new Proxy(Orig, {{ construct(t, a, nt) {{ \
+              const c = Reflect.construct(t, a, nt); active.add(c); return c; \
+            }} }}); \
+            try {{ Object.defineProperty(window, name, {{ value: Wrapped, writable: true, configurable: true }}); }} catch (_) {{}} \
+          }} \
+          window.addEventListener('{probe_event}', (e) => {{ \
+            for (const c of active) {{ \
+              try {{ if (c.state === 'closed') active.delete(c); else if (c.state === 'running') {{ e.detail.playing = true; return; }} }} catch (_) {{}} \
+            }} \
+          }}, true); \
+        }})()"
+    )
+}
+
 /// Closure-private mute lock template with ZERO properties/symbols on `window`.
-/// Listens on a per-session unguessable 128-bit UUID `CustomEvent` channel so unmute/re-mute
-/// toggles the original closure even when installed by `Page.addScriptToEvaluateOnNewDocument`.
+/// Listens on a per-session unguessable 128-bit UUID `CustomEvent` channel with an ack flag
+/// (`P2-1`) so re-muting on a document that loaded muted toggles the original closure without
+/// re-evaluating over `configurable: false` descriptors.
 fn build_mute_lock_script(event_name: &str) -> String {
-    let mut s = String::with_capacity(MUTE_LOCK_SCRIPT_BODY.len() + 160);
+    let mut s = String::with_capacity(MUTE_LOCK_SCRIPT_BODY.len() + 200);
     s.push_str(MUTE_LOCK_SCRIPT_BODY);
     s.push_str(&format!(
-        " window.addEventListener('{event_name}', (e) => ctrl(!!e.detail), true); return ctrl; }})()"
+        " window.addEventListener('{event_name}', (e) => {{ \
+            if (e && e.detail && typeof e.detail === 'object') {{ e.detail.handled = true; ctrl(!!e.detail.mute); }} \
+            else {{ ctrl(!!e.detail); }} \
+          }}, true); return ctrl; }})()"
     ));
     s
 }
@@ -100,6 +130,9 @@ pub(super) struct AudioGuard {
     doc_script_ids: HashMap<String, String>,
     /// Unguessable per-tab 128-bit `CustomEvent` channel name for toggling the lock (`P2-3`).
     channel_event: String,
+    /// Unguessable per-tab 128-bit `CustomEvent` channel for passive WebAudio detection (`P3-19`).
+    audio_probe_event: String,
+    probe_installed: HashMap<String, String>,
     child_sessions: Vec<String>,
     pending_new_tab_urls: Vec<String>,
     muted: bool,
@@ -111,6 +144,8 @@ impl AudioGuard {
             remote_controls: HashMap::new(),
             doc_script_ids: HashMap::new(),
             channel_event: format!("sage-m-{}", uuid::Uuid::new_v4().simple()),
+            audio_probe_event: format!("sage-a-{}", uuid::Uuid::new_v4().simple()),
+            probe_installed: HashMap::new(),
             child_sessions: Vec::new(),
             pending_new_tab_urls: Vec::new(),
             muted: false,
@@ -120,9 +155,30 @@ impl AudioGuard {
     pub(super) fn cleanup(&mut self, bus: &CdpPipeBus) {
         self.remote_controls.clear();
         self.doc_script_ids.clear();
+        self.probe_installed.clear();
         for child_sid in self.child_sessions.drain(..) {
             bus.unregister_session(&child_sid);
         }
+    }
+
+    fn ensure_webaudio_probe(&mut self, bus: &CdpPipeBus, sid: &str) {
+        if self.probe_installed.contains_key(sid) {
+            return;
+        }
+        let source = build_webaudio_probe_script(&self.audio_probe_event);
+        if let Ok(res) = bus.send_command(
+            Some(sid),
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": source }),
+        ) && let Some(id) = res.get("identifier").and_then(Value::as_str)
+        {
+            self.probe_installed.insert(sid.to_owned(), id.to_owned());
+        }
+        let _ = bus.send_command(
+            Some(sid),
+            "Runtime.evaluate",
+            json!({ "expression": source, "returnByValue": true }),
+        );
     }
 
     fn call_controller(
@@ -158,17 +214,22 @@ impl AudioGuard {
         }
     }
 
-    fn dispatch_channel_toggle(&self, bus: &CdpPipeBus, sid: &str, flag: bool) {
+    fn dispatch_channel_toggle(&self, bus: &CdpPipeBus, sid: &str, flag: bool) -> bool {
         let expr = format!(
-            "window.dispatchEvent(new CustomEvent('{}', {{ detail: {} }}))",
-            self.channel_event,
-            if flag { "true" } else { "false" }
+            "(() => {{ const d = {{ mute: {}, handled: false }}; \
+             window.dispatchEvent(new CustomEvent('{}', {{ detail: d }})); \
+             return !!d.handled; }})()",
+            if flag { "true" } else { "false" },
+            self.channel_event
         );
-        let _ = bus.send_command(
+        bus.send_command(
             Some(sid),
             "Runtime.evaluate",
             json!({ "expression": expr, "returnByValue": true }),
-        );
+        )
+        .ok()
+        .and_then(|v| v.pointer("/result/value").and_then(Value::as_bool))
+        .unwrap_or(false)
     }
 
     fn remove_new_doc_lock(&mut self, bus: &CdpPipeBus, sid: &str) {
@@ -183,30 +244,33 @@ impl AudioGuard {
 
     fn apply_mute_on_session(&mut self, bus: &CdpPipeBus, sid: &str) {
         self.install_new_doc_lock(bus, sid);
-        let reused = self.remote_controls.get(sid).cloned().is_some_and(|oid| {
+        // P2-1: try the existing controller or channel listener FIRST so documents that loaded
+        // while muted (via addScriptToEvaluateOnNewDocument) toggle cleanly without re-evaluating
+        // over `configurable: false` descriptors.
+        let reused_ctrl = self.remote_controls.get(sid).cloned().is_some_and(|oid| {
             let ok = Self::call_controller(bus, sid, &oid, true).is_ok();
             if !ok {
                 self.remote_controls.remove(sid);
             }
             ok
         });
-        if !reused {
-            self.dispatch_channel_toggle(bus, sid, true);
-            let expr = build_mute_lock_script(&self.channel_event);
-            if let Ok(res) = bus.send_command(
-                Some(sid),
-                "Runtime.evaluate",
-                json!({ "expression": expr, "returnByValue": false }),
-            ) && let Some(oid) = res.pointer("/result/objectId").and_then(Value::as_str)
-            {
-                self.remote_controls.insert(sid.to_owned(), oid.to_owned());
-            }
+        if reused_ctrl || self.dispatch_channel_toggle(bus, sid, true) {
+            return;
+        }
+        let expr = build_mute_lock_script(&self.channel_event);
+        if let Ok(res) = bus.send_command(
+            Some(sid),
+            "Runtime.evaluate",
+            json!({ "expression": expr, "returnByValue": false }),
+        ) && let Some(oid) = res.pointer("/result/objectId").and_then(Value::as_str)
+        {
+            self.remote_controls.insert(sid.to_owned(), oid.to_owned());
         }
     }
 
     fn release_mute_on_session(&mut self, bus: &CdpPipeBus, sid: &str) {
         self.remove_new_doc_lock(bus, sid);
-        self.dispatch_channel_toggle(bus, sid, false);
+        let _ = self.dispatch_channel_toggle(bus, sid, false);
         if let Some(oid) = self.remote_controls.get(sid).cloned()
             && Self::call_controller(bus, sid, &oid, false).is_err()
         {
@@ -263,6 +327,7 @@ impl AudioGuard {
                     self.child_sessions.retain(|s| s != child_sid);
                     self.remote_controls.remove(child_sid);
                     self.doc_script_ids.remove(child_sid);
+                    self.probe_installed.remove(child_sid);
                     bus.unregister_session(child_sid);
                 }
             }
@@ -319,11 +384,23 @@ impl AudioGuard {
         Ok(())
     }
 
-    fn is_session_audible(bus: &CdpPipeBus, sid: &str) -> Result<bool, CdpError> {
+    fn is_session_audible(
+        bus: &CdpPipeBus,
+        sid: &str,
+        audio_probe_event: &str,
+    ) -> Result<bool, CdpError> {
+        let expr = format!(
+            "(() => {{ \
+              if ({READONLY_MEDIA_CHECK_JS}) return true; \
+              const d = {{ playing: false }}; \
+              window.dispatchEvent(new CustomEvent('{audio_probe_event}', {{ detail: d }})); \
+              return !!d.playing; \
+            }})()"
+        );
         let val = bus.send_command(
             Some(sid),
             "Runtime.evaluate",
-            json!({ "expression": READONLY_MEDIA_CHECK_JS, "returnByValue": true }),
+            json!({ "expression": expr, "returnByValue": true }),
         )?;
         Ok(val
             .pointer("/result/value")
@@ -341,12 +418,18 @@ impl AudioGuard {
         if is_sandbox || self.muted {
             return Ok(false);
         }
-        if Self::is_session_audible(bus, session_id)? {
+        self.ensure_webaudio_probe(bus, session_id);
+        let probe = self.audio_probe_event.clone();
+        if Self::is_session_audible(bus, session_id, &probe)? {
             return Ok(true);
         }
-        Ok(self
-            .child_sessions
-            .iter()
-            .any(|sid| Self::is_session_audible(bus, sid).unwrap_or(false)))
+        let children = self.child_sessions.clone();
+        for sid in children {
+            self.ensure_webaudio_probe(bus, &sid);
+            if Self::is_session_audible(bus, &sid, &probe).unwrap_or(false) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }

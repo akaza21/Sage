@@ -9,6 +9,16 @@ use super::fetch::validate_and_normalize_url;
 
 pub const MAX_OMNIBOX_SUGGESTIONS: usize = 6;
 
+/// Extracts a clean `scheme://host[:port]` origin from an HTTP(S) URL.
+pub fn origin_of_url(raw: &str) -> Option<String> {
+    let parsed = Url::parse(raw.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let origin = parsed.origin().ascii_serialization();
+    (!origin.is_empty() && origin != "null").then_some(origin)
+}
+
 /// Result of resolving user input submitted in the browser address bar or NTP search box (`BP-2`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OmniboxDecision {
@@ -30,6 +40,7 @@ pub enum UrlSecurityKind {
     SecureHttps,
     Loopback,
     InsecureHttp,
+    Failed,
 }
 
 pub fn url_security_kind(url: Option<&str>) -> UrlSecurityKind {

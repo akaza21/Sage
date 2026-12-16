@@ -57,4 +57,8 @@ impl HistoryDb {
         store::remove_range(&self.0, from, to)
             .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
+
+    pub fn list_favicons(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
+        store::list_favicons(&self.0).map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
 }

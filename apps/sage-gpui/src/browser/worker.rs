@@ -9,15 +9,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::SvgRenderer;
-
-use super::LiveFrame;
-use super::cdp_input::{ScrollPending, dispatch_key, insert_text};
-use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
-use super::fetch;
+use super::cdp_input::ScrollPending;
+use super::chromium::ChromiumSession;
+use super::preview_fallback::BrowserNavError;
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
+use super::worker_dispatch::WorkerCtx;
 
 const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 33;
@@ -148,137 +146,6 @@ impl Drop for DoneGuard {
     }
 }
 
-struct WorkerCtx {
-    svg: SvgRenderer,
-    out: WorkerOutbox,
-    is_sandbox: bool,
-}
-
-impl WorkerCtx {
-    fn ok(&self, f: impl FnOnce(&mut WorkerBatch)) -> bool {
-        self.out.push(f);
-        true
-    }
-
-    fn err(&self, seq: u64, err: CdpError, is_navigation: bool) -> bool {
-        let dead = err.is_transport();
-        self.out
-            .push(|b| b.error = Some((seq, err.into_message(), dead, is_navigation)));
-        !dead
-    }
-
-    fn frame(&self, seq: u64, res: Result<FrameSnapshot, CdpError>, is_navigation: bool) -> bool {
-        match res.map(|snap| LiveFrame::decode(snap, &self.svg)) {
-            Ok(Ok(frame)) => self.ok(|b| b.frame = Some((seq, frame))),
-            Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
-            Err(err) => self.err(seq, err, is_navigation),
-        }
-    }
-
-    fn unit(&self, seq: u64, res: Result<(), CdpError>) -> bool {
-        match res {
-            Err(e) if e.is_transport() => self.err(seq, e, false),
-            _ => true,
-        }
-    }
-
-    fn run(
-        &self,
-        s: &mut ChromiumSession,
-        seq: u64,
-        cmd: WorkerCommand,
-        screencast_enabled: &mut bool,
-        frozen: &mut bool,
-    ) -> bool {
-        use WorkerCommand as C;
-        let is_nav = matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload);
-        let err = match cmd {
-            C::Navigate(url) => match s.navigate(&url) {
-                Ok(snap) => return self.frame(seq, Ok(snap), true),
-                Err(e) if e.is_transport() || self.is_sandbox => e,
-                Err(e) => {
-                    let st = fetch::fetch_preview(&url);
-                    return self.ok(|b| b.fallback = Some((seq, st, Some(e.into_message()))));
-                }
-            },
-            C::CaptureFrame => return self.frame(seq, s.capture_frame(), false),
-            C::GoBack => return self.frame(seq, s.go_back(), true),
-            C::GoForward => return self.frame(seq, s.go_forward(), true),
-            C::Reload => return self.frame(seq, s.reload(), true),
-            C::StopLoading => return self.unit(seq, s.stop_loading()),
-            C::SetViewport((w, h, sc, m)) => {
-                return self.frame(seq, s.set_viewport(w, h, sc, m), false);
-            }
-            C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
-            C::Click(x, y) => return self.frame(seq, s.click_at(x, y), false),
-            C::OpenLinkAt(x, y) => match s.link_url_at(x, y) {
-                Ok(Some(url)) => {
-                    return self.ok(|b| {
-                        if b.new_tab_urls.len() < 4 {
-                            b.new_tab_urls.push(url);
-                        }
-                    });
-                }
-                Err(e) if e.is_transport() => e,
-                _ => return true,
-            },
-            C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec), false),
-            C::InsertText(text) => return self.frame(seq, insert_text(s, &text), false),
-            C::Find(q) => match s.find_in_page(&q) {
-                Ok(n) => return self.ok(|b| b.find = Some((seq, n))),
-                Err(e) if e.is_transport() => e,
-                _ => return true,
-            },
-            C::Inspect { x, y, chat_key } => match s.inspect_at(x, y) {
-                Ok(el) => return self.ok(|b| b.inspect = Some((seq, chat_key, Ok(el)))),
-                Err(e) if e.is_transport() => e,
-                Err(e) => {
-                    return self.ok(|b| b.inspect = Some((seq, chat_key, Err(e.into_message()))));
-                }
-            },
-            C::SetScreencast(enable) => {
-                *screencast_enabled = enable;
-                let res = if enable {
-                    s.start_screencast()
-                } else {
-                    s.stop_screencast()
-                };
-                return self.unit(seq, res);
-            }
-            C::SetFrozen(next_frozen) => {
-                *frozen = next_frozen;
-                if next_frozen {
-                    *screencast_enabled = false;
-                }
-                return self.unit(seq, s.set_frozen(next_frozen));
-            }
-            C::SetMuted(muted) => {
-                if muted {
-                    let _ = self.ok(|b| b.audible = Some(false));
-                }
-                return self.unit(seq, s.set_muted(muted));
-            }
-            C::Autofill {
-                expected_origin,
-                username,
-                password,
-                reply,
-            } => match s.autofill_credentials(&expected_origin, &username, &password) {
-                Ok((outcome, snap)) => {
-                    let _ = reply.send(Ok(outcome));
-                    return snap.is_none_or(|frame| self.frame(seq, Ok(frame), false));
-                }
-                Err(e) => {
-                    let dead = e.is_transport();
-                    let _ = reply.send(Err(e.clone().into_message()));
-                    if dead { e } else { return true }
-                }
-            },
-        };
-        self.err(seq, err, is_nav)
-    }
-}
-
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -286,6 +153,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>, ctx: &WorkerCtx) {
     let target = match mode {
         StartMode::Navigate(u) => Some((seq, Some(u))),
+        StartMode::AdoptPopup(h) => Some((seq, h.initial_url())),
         StartMode::WarmStandby => {
             lock(slot)
                 .pending_cmds
@@ -302,8 +170,8 @@ fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>,
     if let Some(u) = url
         && !ctx.is_sandbox
     {
-        let st = fetch::fetch_preview(&u);
-        ctx.out.push(|b| b.fallback = Some((sq, st, Some(err))));
+        let nav_err = BrowserNavError::classify(&u, &err);
+        ctx.out.push(|b| b.nav_error = Some((sq, nav_err)));
     } else {
         ctx.out.push(|b| b.error = Some((sq, err, true, true)));
     }
@@ -311,21 +179,31 @@ fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>,
 
 fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: WorkerCtx) {
     let _guard = DoneGuard(shared.clone(), ctx.out.clone());
-    let (w, h, sc, m) = launch.viewport;
     let (mut screencast_enabled, mut frozen, is_sandbox) =
         (launch.visible, false, launch.sandbox.is_some());
-    let mut session = match ChromiumSession::launch(
-        w,
-        h,
-        sc,
-        m,
-        launch.dark_mode,
-        launch.sandbox,
-        launch.persistent_profile_dir.as_deref(),
-    ) {
-        Ok(s) => s,
+    let (mode, session_res) = match launch.mode {
+        StartMode::AdoptPopup(handle) => {
+            let initial_url = handle.initial_url();
+            let res = ChromiumSession::attach_adopted(handle, launch.viewport, launch.dark_mode);
+            (
+                StartMode::Navigate(initial_url.unwrap_or_default()),
+                res.map(|s| (s, true)),
+            )
+        }
+        other => {
+            let res = ChromiumSession::launch(
+                launch.viewport,
+                launch.dark_mode,
+                launch.sandbox,
+                launch.persistent_profile_dir.as_deref(),
+            );
+            (other, res.map(|s| (s, false)))
+        }
+    };
+    let (mut session, is_adopted_popup) = match session_res {
+        Ok(pair) => pair,
         Err(err) => {
-            report_launch_err(launch.seq, launch.mode, err, &shared.0, &ctx);
+            report_launch_err(launch.seq, mode, err, &shared.0, &ctx);
             return;
         }
     };
@@ -337,17 +215,23 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
     if lock(&shared.0).shutdown {
         return;
     }
-    let alive = match launch.mode {
-        StartMode::Navigate(u) => ctx.run(
-            &mut session,
-            launch.seq,
-            WorkerCommand::Navigate(u),
-            &mut screencast_enabled,
-            &mut frozen,
-        ),
-        StartMode::WarmStandby => {
-            screencast_enabled = false;
-            ctx.ok(|b| b.warm_ready = true)
+    let alive = if is_adopted_popup {
+        session.wait_for_ready();
+        session.drain_and_process_events();
+        ctx.frame(launch.seq, session.capture_frame(), true)
+    } else {
+        match mode {
+            StartMode::Navigate(u) => ctx.run(
+                &mut session,
+                launch.seq,
+                WorkerCommand::Navigate(u),
+                &mut screencast_enabled,
+                &mut frozen,
+            ),
+            StartMode::WarmStandby | StartMode::AdoptPopup(_) => {
+                screencast_enabled = false;
+                ctx.ok(|b| b.warm_ready = true)
+            }
         }
     };
     if !alive {
@@ -393,6 +277,16 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
         } else {
             true
         };
+        let adopted = session.drain_adopted_popups();
+        if !adopted.is_empty() {
+            ctx.out.push(|b| {
+                for handle in adopted {
+                    if b.adopted_popups.len() < 4 {
+                        b.adopted_popups.push(handle);
+                    }
+                }
+            });
+        }
         let opened = session.drain_new_tab_urls();
         if !opened.is_empty() {
             ctx.out.push(|b| {

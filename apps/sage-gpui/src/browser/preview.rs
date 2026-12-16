@@ -1,20 +1,15 @@
 //! Live GPU PNG preview surface (click, scroll, DOM Annotate), idle, and loading renderers.
 
-use std::ops::Range;
-
 use gpui::{
-    AnyElement, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler,
-    ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ObjectFit, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Size, Styled,
-    StyledImage as _, UTF16Selection, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, Bounds, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, ScrollDelta,
+    ScrollEvent, Styled, Window, canvas, div, img, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::theme::SagePalette;
 
-use super::preview_fallback::render_fallback;
+use super::preview_fallback::render_browser_error_page;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
 pub(super) fn render_preview_surface(
@@ -22,14 +17,17 @@ pub(super) fn render_preview_surface(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let mono = cx.theme().mono_font_family.clone();
     let content = match &pane.surface {
         EngineSurface::Idle => super::ntp::render_ntp(pane, p, cx),
-        EngineSurface::Loading { url, message } => render_loading(url, message, p, &mono),
+        EngineSurface::BlankPage => div()
+            .id("browser-blank-loading")
+            .debug_selector(|| "browser-blank-loading".into())
+            .flex_1()
+            .size_full()
+            .bg(p.window)
+            .into_any_element(),
         EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
-        EngineSurface::Fallback { state, engine_note } => {
-            render_fallback(pane, state, engine_note.as_deref(), p, &mono, cx)
-        }
+        EngineSurface::Error(err) => render_browser_error_page(err, p, cx),
     };
 
     if let Some(max_w) = pane.viewport.max_width_px(pane.rotated) {
@@ -61,6 +59,8 @@ pub(super) fn render_preview_surface(
     }
 
     let surface_bounds = pane.surface_bounds.clone();
+    let measured_layout = pane.measured_layout.clone();
+    let entity = cx.entity();
     let base = v_flex()
         .id("browser-preview-scroll")
         .relative()
@@ -71,7 +71,17 @@ pub(super) fn render_preview_surface(
         .when(pane.annotate_active, |el| {
             el.border_t_1().border_color(p.accent)
         })
-        .child(crate::popover::bounds_tracker(surface_bounds));
+        .child(
+            canvas(
+                move |bounds, window, cx| {
+                    surface_bounds.set(Some(bounds));
+                    notify_bounds_change(bounds, window, &measured_layout, &entity, cx);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
     if matches!(pane.surface, EngineSurface::Live(_)) {
         base.child(content).into_any_element()
     } else {
@@ -88,9 +98,13 @@ fn render_live_frame(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let bounds_cell = pane.frame_bounds.clone();
+    let measured_layout = pane.measured_layout.clone();
     let preview_focus = pane.preview_focus.clone();
     let entity = cx.entity();
+    let prepaint_entity = entity.clone();
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
+    let draw_w = (frame.pixel_width as f32 / frame.display_scale as f32).max(1.0);
+    let draw_h = (frame.pixel_height as f32 / frame.display_scale as f32).max(1.0);
     let annotate = pane.annotate_active;
     let status_note = pane.last_inspected.clone().or_else(|| {
         annotate
@@ -121,7 +135,8 @@ fn render_live_frame(
                         this.last_click_pos = Some(ev.position);
                         window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
-                            && let Some((x, y)) = map_point_to_viewport(ev.position, bounds, vw, vh)
+                            && let Some((x, y)) =
+                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
                         {
                             if this.annotate_active {
                                 this.dispatch_inspect(x, y, cx);
@@ -139,7 +154,8 @@ fn render_live_frame(
                         this.menu_open = false;
                         window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
-                            && let Some((x, y)) = map_point_to_viewport(ev.position, bounds, vw, vh)
+                            && let Some((x, y)) =
+                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
                         {
                             this.dispatch_open_link_at(x, y, cx);
                         }
@@ -188,14 +204,25 @@ fn render_live_frame(
                         let (x, y) = this
                             .frame_bounds
                             .get()
-                            .and_then(|b| map_point_to_viewport(ev.position, b, vw, vh))
+                            .and_then(|b| {
+                                map_point_to_viewport(ev.position, b, draw_w, draw_h, vw, vh)
+                            })
                             .unwrap_or((f64::from(vw) * 0.5, f64::from(vh) * 0.5));
                         this.dispatch_scroll(x, y, dx, dy, cx);
                     }
                 }))
                 .child(
                     canvas(
-                        move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                        move |bounds, window, cx| {
+                            bounds_cell.set(Some(bounds));
+                            notify_bounds_change(
+                                bounds,
+                                window,
+                                &measured_layout,
+                                &prepaint_entity,
+                                cx,
+                            );
+                        },
                         move |bounds, _, window, cx| {
                             window.handle_input(
                                 &preview_focus,
@@ -209,8 +236,9 @@ fn render_live_frame(
                 )
                 .child(
                     img(ImageSource::Render(frame.image.clone()))
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
+                        .w(px(draw_w))
+                        .h(px(draw_h))
+                        .flex_shrink_0(),
                 )
                 .when_some(pane.ime_marked_text.clone(), |el, marked| {
                     el.child(super::preview_fallback::render_ime_composition_pill(
@@ -252,27 +280,45 @@ fn render_live_frame(
         .into_any_element()
 }
 
+type MeasuredLayoutCell = std::rc::Rc<std::cell::Cell<Option<(u32, u32, u32)>>>;
+
+fn notify_bounds_change(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    measured_layout: &MeasuredLayoutCell,
+    entity: &gpui::Entity<BrowserPane>,
+    cx: &mut gpui::App,
+) {
+    let w = f32::from(bounds.size.width).round().max(0.0) as u32;
+    let h = f32::from(bounds.size.height).round().max(0.0) as u32;
+    let scale_x100 = (window.scale_factor() * 100.0).round().max(100.0) as u32;
+    if w < 160 || h < 160 {
+        return;
+    }
+    let key = (w, h, scale_x100);
+    if measured_layout.get() != Some(key) {
+        measured_layout.set(Some(key));
+        let ent = entity.clone();
+        let scale = f64::from(scale_x100) / 100.0;
+        window.defer(cx, move |_, cx| {
+            ent.update(cx, |pane, cx| pane.on_measured_bounds_changed(scale, cx));
+        });
+    }
+}
+
 fn map_point_to_viewport(
     pos: Point<Pixels>,
     bounds: Bounds<Pixels>,
+    draw_w: f32,
+    draw_h: f32,
     vw: u32,
     vh: u32,
 ) -> Option<(f64, f64)> {
-    let bw = f32::from(bounds.size.width);
-    let bh = f32::from(bounds.size.height);
-    if bw <= 1.0 || bh <= 1.0 || vw == 0 || vh == 0 {
+    if draw_w <= 1.0 || draw_h <= 1.0 || vw == 0 || vh == 0 {
         return None;
     }
-    let img_aspect = vw as f32 / vh as f32;
-    let (draw_w, draw_h, off_x, off_y) = if (bw / bh) > img_aspect {
-        let dw = bh * img_aspect;
-        (dw, bh, (bw - dw) * 0.5, 0.0)
-    } else {
-        let dh = bw / img_aspect;
-        (bw, dh, 0.0, (bh - dh) * 0.5)
-    };
-    let lx = f32::from(pos.x - bounds.origin.x) - off_x;
-    let ly = f32::from(pos.y - bounds.origin.y) - off_y;
+    let lx = f32::from(pos.x - bounds.origin.x);
+    let ly = f32::from(pos.y - bounds.origin.y);
     if lx < 0.0 || lx > draw_w || ly < 0.0 || ly > draw_h {
         return None;
     }
@@ -280,131 +326,4 @@ fn map_point_to_viewport(
         f64::from(lx / draw_w) * f64::from(vw),
         f64::from(ly / draw_h) * f64::from(vh),
     ))
-}
-
-pub(super) fn render_loading(
-    url: &str,
-    msg: &str,
-    p: SagePalette,
-    mono: &SharedString,
-) -> AnyElement {
-    v_flex()
-        .p_4()
-        .gap_2()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(IconName::Loader).small().text_color(p.accent))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.text_primary)
-                        .child(msg.to_owned()),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_family(mono.clone())
-                .text_color(p.text_muted)
-                .child(url.to_owned()),
-        )
-        .into_any_element()
-}
-
-impl EntityInputHandler for BrowserPane {
-    fn text_for_range(
-        &mut self,
-        _range: Range<usize>,
-        _adjusted_range: &mut Option<Range<usize>>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<String> {
-        None
-    }
-
-    fn selected_text_range(
-        &mut self,
-        _: bool,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        self.is_live().then_some(UTF16Selection {
-            range: 0..0,
-            reversed: false,
-        })
-    }
-
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.ime_marked_text
-            .as_deref()
-            .map(|t| 0..t.encode_utf16().count())
-    }
-
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.ime_marked_text.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = item.text().filter(|t| !t.is_empty()) {
-            self.dispatch_text_input(&text, cx);
-        }
-    }
-
-    fn replace_text_in_range(
-        &mut self,
-        _range: Option<Range<usize>>,
-        text: &str,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ime_marked_text = None;
-        if matches!(text, "" | "\r" | "\n" | "\t" | "\x08" | "\x1b" | "\x7f") {
-            return;
-        }
-        tracing::debug!(len = text.len(), "browser preview replace_text_in_range");
-        self.dispatch_text_input(text, cx);
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        _range: Option<Range<usize>>,
-        new_text: &str,
-        _new_selected_range: Option<Range<usize>>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ime_marked_text = (!new_text.is_empty()).then(|| new_text.to_owned());
-        cx.notify();
-    }
-
-    fn bounds_for_range(
-        &mut self,
-        _range_utf16: Range<usize>,
-        element_bounds: Bounds<Pixels>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        let origin = self
-            .last_click_pos
-            .filter(|pt| element_bounds.contains(pt))
-            .unwrap_or(element_bounds.origin);
-        Some(Bounds::new(origin, Size::new(px(1.0), px(18.0))))
-    }
-
-    fn character_index_for_point(
-        &mut self,
-        _point: Point<Pixels>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<usize> {
-        None
-    }
-
-    fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        self.is_live() && !self.menu_open && !self.autofill_open
-    }
 }

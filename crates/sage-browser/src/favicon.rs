@@ -2,7 +2,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 pub const MAX_FAVICON_BYTES: usize = 32 * 1024;
 
-pub(crate) fn admitted_data_url(bytes: &[u8]) -> Option<String> {
+/// Validates a bounded PNG favicon (45..=32 KiB, valid IHDR/IEND, dimensions 1..=1024 px).
+pub fn admit_favicon_png(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() < 45 || bytes.len() > MAX_FAVICON_BYTES {
         return None;
     }
@@ -17,5 +18,10 @@ pub(crate) fn admitted_data_url(bytes: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || width > 1024 || height > 1024 {
         return None;
     }
-    Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+    Some(bytes)
+}
+
+pub fn admitted_data_url(bytes: &[u8]) -> Option<String> {
+    let valid = admit_favicon_png(bytes)?;
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(valid)))
 }

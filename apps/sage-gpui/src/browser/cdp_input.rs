@@ -28,6 +28,10 @@ pub(super) struct LiveFrame {
     pub can_go_forward: bool,
     pub viewport_width: u32,
     pub viewport_height: u32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub display_scale: f64,
+    pub favicon_png: Option<(String, Vec<u8>)>,
 }
 
 impl LiveFrame {
@@ -40,6 +44,7 @@ impl LiveFrame {
         let image = Image::from_bytes(fmt, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
+        let sz = image.size(0);
         Ok(Self {
             image,
             title: s.title,
@@ -48,6 +53,10 @@ impl LiveFrame {
             can_go_forward: s.can_go_forward,
             viewport_width: s.viewport_width,
             viewport_height: s.viewport_height,
+            pixel_width: u32::from(sz.width).max(1),
+            pixel_height: u32::from(sz.height).max(1),
+            display_scale: s.display_scale.clamp(1.0, 4.0),
+            favicon_png: s.favicon_png,
         })
     }
 }
@@ -342,6 +351,8 @@ impl ChromiumSession {
             can_go_forward: self.last_can_go_forward,
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
+            display_scale: self.display_scale,
+            favicon_png: None,
         }))
     }
 

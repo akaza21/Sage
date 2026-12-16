@@ -74,4 +74,26 @@ fn bp7_agent_cdp_allowlist_denies_cookie_methods() {
             "BP-7: agent CDP gate must deny {forbidden}"
         );
     }
+
+    // P3-12: Runtime.evaluate must also reject expressions reading document.cookie or cookieStore.
+    for expr in [
+        "document.cookie",
+        "window['document']['cookie']",
+        "cookieStore.getAll()",
+    ] {
+        let mut params = Map::new();
+        params.insert("expression".into(), serde_json::json!(expr));
+        let req = BrowserRequest {
+            scope: scope.clone(),
+            command: BrowserCommand::Cdp {
+                method: "Runtime.evaluate".to_owned(),
+                params,
+            },
+        };
+        assert_eq!(
+            dispatch(&mut gate, req),
+            Err(BrowserFailure::Denied),
+            "P3-12: Runtime.evaluate must deny cookie access expression {expr}"
+        );
+    }
 }

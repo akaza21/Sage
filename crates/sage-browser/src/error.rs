@@ -71,23 +71,3 @@ pub enum NavigationError {
     #[error("{0}")]
     Unavailable(&'static str),
 }
-
-#[derive(Debug, thiserror::Error)]
-pub enum SitePermissionStoreError {
-    #[error(transparent)]
-    App(#[from] sage_core::error::AppError),
-    #[error("{0}")]
-    Message(String),
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SitePermissionError {
-    #[error("invalid permission origin")]
-    InvalidOrigin,
-    #[error("no saved permission for this site")]
-    NotFound,
-    #[error("Sage keeps at most {0} site permissions")]
-    LimitReached(usize),
-    #[error(transparent)]
-    Store(#[from] SitePermissionStoreError),
-}

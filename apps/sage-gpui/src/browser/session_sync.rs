@@ -1,0 +1,132 @@
+//! Live-frame commit, browsing history/favicon recording, and tab metadata synchronization.
+
+use gpui::Context;
+
+use super::{BrowserPane, EngineSurface, LiveFrame};
+
+impl BrowserPane {
+    pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
+        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
+            && !self
+                .last_live_frame
+                .as_ref()
+                .is_some_and(|f| std::sync::Arc::ptr_eq(&f.image, &old.image))
+        {
+            crate::editor::image_tab::drop_render_image(old.image, cx);
+        }
+    }
+
+    pub(super) fn set_last_live_frame(&mut self, next: Option<LiveFrame>, cx: &mut Context<Self>) {
+        if let Some(old) = std::mem::replace(&mut self.last_live_frame, next)
+            && !matches!(
+                &self.surface,
+                EngineSurface::Live(cur) if std::sync::Arc::ptr_eq(&cur.image, &old.image)
+            )
+        {
+            crate::editor::image_tab::drop_render_image(old.image, cx);
+        }
+    }
+
+    pub fn tab_title(&self) -> Option<&str> {
+        match &self.surface {
+            EngineSurface::Live(frame) => {
+                (!frame.title.trim().is_empty()).then_some(frame.title.trim())
+            }
+            EngineSurface::Error(err) => {
+                let host = err.host.trim();
+                Some(if host.is_empty() { &err.heading } else { host })
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn notify_tab_unloaded(&self, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.browser_tab_id {
+            self.state
+                .update(cx, |s, cx| s.mark_browser_tab_unloaded(tab_id, cx));
+        }
+    }
+
+    pub(super) fn tab_key(&self) -> String {
+        self.browser_tab_id
+            .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"))
+    }
+
+    pub(super) fn settle_nav_aborted(&mut self, nav_id: u64, canceled: bool, cx: &Context<Self>) {
+        let history = self.state.read(cx).runtime.browsing_history();
+        let comp = sage_browser::NavigationCompletion {
+            success: false,
+            web_error: if canceled {
+                sage_browser::WEB_ERROR_OPERATION_CANCELED
+            } else {
+                sage_browser::WEB_ERROR_UNKNOWN
+            },
+            source: None,
+        };
+        let _ = self.nav.settle(&self.tab_key(), nav_id, comp, &history);
+        self.nav.loading = false;
+    }
+
+    pub(super) fn apply_live_frame(&mut self, frame: LiveFrame, cx: &mut Context<Self>) {
+        if !frame.url.is_empty() && frame.url != "about:blank" {
+            self.current_url = Some(frame.url.clone());
+            if !self.url_focused {
+                let show_full = self.state.read(cx).browser_prefs.show_full_url;
+                self.pending_url_sync =
+                    Some(super::omnibox::format_display_url(&frame.url, show_full));
+            }
+            if !self.mode.is_artifact_sandbox()
+                && let Some(clean_url) = super::omnibox_rules::sanitize_history_url(&frame.url)
+            {
+                let tab_key = self.tab_key();
+                let history = self.state.read(cx).runtime.browsing_history();
+                if self.nav.loading {
+                    let id = self.nav.navigation_id.unwrap_or(self.nav_seq);
+                    self.nav.finish(&tab_key, id, Some(&clean_url), &history);
+                } else if self.nav.committed_url.is_none() {
+                    let id = self.nav.navigation_id.map_or(1, |n| n.saturating_add(1));
+                    self.nav.start(id, &clean_url);
+                    self.nav.finish(&tab_key, id, Some(&clean_url), &history);
+                } else if self.nav.committed_url.as_deref() != Some(clean_url.as_str()) {
+                    self.nav.source_changed(&tab_key, &clean_url, &history);
+                }
+                if !frame.title.trim().is_empty() {
+                    self.nav
+                        .set_document_title(&tab_key, &clean_url, &frame.title, &history);
+                }
+                if let Some((origin, png)) = frame.favicon_png.as_ref() {
+                    let nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
+                    self.nav.set_favicon_png(&clean_url, nav_id, Some(png));
+                    super::favicons::cache_favicon_png(origin, png, &cx.svg_renderer());
+                    history.record_favicon(origin, png);
+                }
+            }
+        }
+        // W8 (P2-6): Chromium's native navigation history is the sole live Back/Forward source.
+        (self.can_go_back, self.can_go_forward, self.nav.loading) =
+            (frame.can_go_back, frame.can_go_forward, false);
+        self.set_last_live_frame(Some(frame.clone()), cx);
+        self.replace_surface(EngineSurface::Live(frame), cx);
+        self.sync_tab_meta(cx);
+        if self.find_open {
+            self.run_find_in_page(cx);
+        }
+    }
+
+    pub(super) fn sync_tab_meta(&self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.browser_tab_id else {
+            return;
+        };
+        let patch = crate::state::BrowserTabMetaPatch {
+            url: self.current_url.clone(),
+            title: self.tab_title().map(str::to_owned),
+            audible: Some(self.audible),
+            muted: Some(self.muted),
+            loading: Some(self.nav.loading),
+            lifecycle_state: None,
+        };
+        self.state.update(cx, |s, cx| {
+            s.apply_browser_tab_patch(tab_id, patch, cx);
+        });
+    }
+}

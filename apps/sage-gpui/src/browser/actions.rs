@@ -5,8 +5,9 @@ use std::time::Duration;
 use gpui::{Context, Focusable as _, KeyDownEvent, Window};
 
 use super::cdp_input::key_input_from_gpui;
-use super::fetch::{self, PreviewState};
+use super::fetch;
 use super::omnibox::format_display_url;
+use super::preview_fallback::BrowserNavError;
 use super::viewport_hygiene::desktop_viewport_needs_sync;
 use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
@@ -99,13 +100,7 @@ impl BrowserPane {
             Err(message) => {
                 self.pending_preview_focus = false;
                 self.replace_surface(
-                    EngineSurface::Fallback {
-                        state: PreviewState::Error {
-                            url: raw.trim().to_owned(),
-                            message,
-                        },
-                        engine_note: None,
-                    },
+                    EngineSurface::Error(BrowserNavError::classify(raw.trim(), &message)),
                     cx,
                 );
                 self.sync_tab_meta(cx);
@@ -144,18 +139,37 @@ impl BrowserPane {
         }
     }
 
+    pub(super) fn on_measured_bounds_changed(
+        &mut self,
+        display_scale: f64,
+        cx: &mut Context<Self>,
+    ) {
+        self.display_scale = display_scale.clamp(1.0, 4.0);
+        self.sync_desktop_viewport_if_needed(cx);
+    }
+
     pub(super) fn sync_desktop_viewport_if_needed(&mut self, cx: &mut Context<Self>) {
-        if self.viewport != DeviceViewport::Desktop || self.worker.is_none() {
+        if self.viewport != DeviceViewport::Desktop {
             return;
         }
         if self.measured_container_px().is_none() {
             return;
         }
         let next = self.effective_viewport();
-        if !desktop_viewport_needs_sync(self.last_synced_desktop_vp, (next.0, next.1)) {
+        let scale_changed = (self.last_synced_display_scale - next.display_scale).abs() > 0.01;
+        if !scale_changed
+            && !desktop_viewport_needs_sync(
+                self.last_synced_desktop_vp,
+                (next.css_width, next.css_height),
+            )
+        {
             return;
         }
-        self.last_synced_desktop_vp = Some((next.0, next.1));
+        self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
+        self.last_synced_display_scale = next.display_scale;
+        if self.worker.is_none() {
+            return;
+        }
         self.resize_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SYNC_DEBOUNCE).await;
             let _ = this.update(cx, |this, cx| {
@@ -164,7 +178,8 @@ impl BrowserPane {
                     return;
                 }
                 let vp = this.effective_viewport();
-                this.last_synced_desktop_vp = Some((vp.0, vp.1));
+                this.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
+                this.last_synced_display_scale = vp.display_scale;
                 if let Some(worker) = &this.worker {
                     worker.submit_command(this.nav_seq, WorkerCommand::SetViewport(vp));
                 }
@@ -199,7 +214,7 @@ impl BrowserPane {
     }
 
     pub(super) fn stop_loading(&mut self, cx: &mut Context<Self>) {
-        if !self.nav.loading && !matches!(self.surface, EngineSurface::Loading { .. }) {
+        if !self.nav.loading && !matches!(self.surface, EngineSurface::BlankPage) {
             return;
         }
         let prev_nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
@@ -229,13 +244,11 @@ impl BrowserPane {
         }
         self.nav.loading = true;
         let was_standby = std::mem::take(&mut self.standby);
-        self.replace_surface(
-            EngineSurface::Loading {
-                url: url.clone(),
-                message: "Loading…".to_owned(),
-            },
-            cx,
-        );
+        // EE1: keep the last live page visible during subsequent navigations; show only the
+        // plain page background on a brand-new tab's first load (never "Loading…" or raw URL).
+        if !matches!(self.surface, EngineSurface::Live(_)) {
+            self.replace_surface(EngineSurface::BlankPage, cx);
+        }
         if let Some(worker) = &self.worker {
             worker.submit_command(seq, WorkerCommand::Navigate(url));
             if was_standby && self.visible {
@@ -245,6 +258,7 @@ impl BrowserPane {
             let viewport = self.effective_viewport();
             self.start_worker(seq, StartMode::Navigate(url), viewport, cx);
         }
+        self.sync_tab_meta(cx);
         cx.notify();
     }
 
@@ -316,8 +330,9 @@ impl BrowserPane {
     fn apply_viewport_change(&mut self, cx: &mut Context<Self>) {
         self.resize_task = None;
         let viewport = self.effective_viewport();
-        self.last_synced_desktop_vp =
-            (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
+        self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
+            .then_some((viewport.css_width, viewport.css_height));
+        self.last_synced_display_scale = viewport.display_scale;
         if let Some(worker) = &self.worker {
             worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(viewport));
         }

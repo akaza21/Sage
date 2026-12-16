@@ -5,7 +5,7 @@ use gpui::{
     ParentElement, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
@@ -23,7 +23,11 @@ pub(super) fn render_toolbar(
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
     let annotate = pane.annotate_active;
-    let security = url_security_kind(pane.current_url.as_deref());
+    let security = if matches!(pane.surface, super::EngineSurface::Error(_)) {
+        UrlSecurityKind::Failed
+    } else {
+        url_security_kind(pane.current_url.as_deref())
+    };
     let sec_icon: AnyElement = match security {
         UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock)
             .size(px(12.5))
@@ -32,6 +36,10 @@ pub(super) fn render_toolbar(
         UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert)
             .size(px(13.0))
             .text_color(p.warning)
+            .into_any_element(),
+        UrlSecurityKind::Failed => Icon::new(IconName::CircleAlert)
+            .size(px(13.0))
+            .text_color(p.text_muted)
             .into_any_element(),
         UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe)
             .size(px(13.0))
@@ -201,17 +209,8 @@ pub(super) fn render_toolbar(
                 ),
         )
         .child(
-            div()
-                .id("browser-menu-trigger")
-                .size(px(28.0))
-                .flex_shrink_0()
-                .rounded(px(7.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
+            nav_icon_btn("browser-menu-trigger", IconName::EllipsisVertical, true, p)
                 .when(pane.menu_open, |d| d.bg(p.row_selected))
-                .hover(|h| h.bg(p.row_hover))
                 .on_click(cx.listener(|this, _, win, cx| {
                     this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
                         "browser-menu",
@@ -221,28 +220,9 @@ pub(super) fn render_toolbar(
                     );
                     this.autofill_open = false;
                     cx.notify();
-                }))
-                .child(
-                    Icon::new(IconName::EllipsisVertical)
-                        .size(px(14.0))
-                        .text_color(p.text_secondary),
-                ),
+                })),
         );
-    v_flex()
-        .w_full()
-        .flex_shrink_0()
-        .child(bar)
-        .when(loading, |col| {
-            col.child(
-                div()
-                    .id("browser-loading-bar")
-                    .debug_selector(|| "browser-loading-bar".into())
-                    .w_full()
-                    .h(px(2.0))
-                    .bg(p.accent),
-            )
-        })
-        .into_any_element()
+    bar.into_any_element()
 }
 
 pub(super) fn render_find_bar(
@@ -307,7 +287,8 @@ pub(super) fn render_device_bar(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let (w, h, _, _) = pane.effective_viewport();
+    let vp = pane.effective_viewport();
+    let (w, h) = (vp.css_width, vp.css_height);
     h_flex()
         .h(px(34.0))
         .px(px(10.0))

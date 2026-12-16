@@ -19,6 +19,7 @@ impl BrowserPane {
     pub(super) fn clear_autofill_state(&mut self) {
         self.autofill_open = false;
         self.autofill_loading = false;
+        self.autofill_started_at = None;
         self.autofill_items.clear();
         self.autofill_error = None;
         self.autofill_url = None;
@@ -54,6 +55,7 @@ impl BrowserPane {
         let runtime = self.state.read(cx).runtime.clone();
         self.autofill_open = true;
         self.autofill_loading = true;
+        self.autofill_started_at = Some(std::time::Instant::now());
         self.autofill_error = None;
         self.autofill_items.clear();
         self.autofill_url = Some(url.clone());
@@ -228,19 +230,34 @@ pub(super) fn render_autofill_popover(
         )
         .child(div().h(px(1.0)).w_full().bg(p.hairline))
         .when(pane.autofill_loading, |el| {
-            el.child(
-                h_flex()
-                    .py(px(10.0))
-                    .gap(px(6.0))
-                    .items_center()
-                    .child(Icon::new(IconName::Loader).xsmall().text_color(p.accent))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(p.text_muted)
-                            .child("Checking saved accounts..."),
-                    ),
-            )
+            let elapsed = pane
+                .autofill_started_at
+                .map_or_else(std::time::Duration::default, |t| t.elapsed());
+            let label = crate::loading::DelayedStatus::label(
+                elapsed,
+                "Checking saved accounts…",
+                "Still checking saved accounts…",
+            );
+            el.when_some(label, |el, txt| {
+                el.child(
+                    h_flex()
+                        .py(px(10.0))
+                        .gap(px(6.0))
+                        .items_center()
+                        .child(crate::loading::render_spinner(
+                            "browser-autofill-spin",
+                            crate::loading::SpinnerSize::Xs,
+                            p.text_muted,
+                            pane.visible,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(p.text_muted)
+                                .child(txt),
+                        ),
+                )
+            })
         })
         .when_some(pane.autofill_error.clone(), |el, err| {
             el.child(

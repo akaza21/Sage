@@ -6,19 +6,39 @@ use url::Url;
 pub const DEFAULT_DESKTOP_VIEWPORT: (u32, u32) = (1024, 720);
 const MIN_VIEWPORT_PX: f64 = 240.0;
 const MAX_VIEWPORT_PX: f64 = 2560.0;
+const MAX_PHYSICAL_PX: f64 = 4096.0;
 const RESIZE_SYNC_THRESHOLD_PX: u32 = 4;
 
-/// Computes the CDP viewport `(width, height, device_scale)` for the live browser preview.
+/// Physical-pixel-exact CDP viewport metrics (`EE5`).
 ///
-/// In `Desktop` mode, dynamically tracks the rendered right-pane container bounds so the page
-/// fills the preview canvas without top/bottom letterboxing. In emulated device modes, preserves
-/// the selected device preset dimensions.
-pub fn compute_browser_viewport(
+/// Chromium lays out the page in CSS pixels (`css_width × css_height = logical / zoom`),
+/// rasterizes at `device_scale = display_scale * zoom`, and captures at exact pane physical
+/// pixels (`physical_width × physical_height = logical * display_scale`) so GPUI draws 1:1
+/// with zero resampling blur at every DPI and zoom level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhysicalViewport {
+    pub css_width: u32,
+    pub css_height: u32,
+    pub device_scale: f64,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub display_scale: f64,
+    pub zoom: f64,
+}
+
+/// Computes physical-pixel-exact CDP viewport metrics for the live browser preview (`EE5`).
+pub fn compute_physical_browser_viewport(
     is_desktop: bool,
     preset_dims: (u32, u32),
     container_px: Option<(f32, f32)>,
     zoom_pct: u32,
-) -> (u32, u32, f64) {
+    display_scale: f64,
+) -> PhysicalViewport {
+    let dpr = if display_scale.is_finite() && display_scale > 0.0 {
+        display_scale.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
     let (base_w, base_h) = if is_desktop
         && let Some((cw, ch)) = container_px
         && cw.is_finite()
@@ -37,14 +57,41 @@ pub fn compute_browser_viewport(
     } else {
         preset_dims
     };
-    let scale = (f64::from(zoom_pct) / 100.0).clamp(0.5, 2.0);
-    let w = (f64::from(base_w) / scale)
+    let zoom = (f64::from(zoom_pct) / 100.0).clamp(0.5, 2.0);
+    let css_width = (f64::from(base_w) / zoom)
         .round()
         .clamp(MIN_VIEWPORT_PX, MAX_VIEWPORT_PX) as u32;
-    let h = (f64::from(base_h) / scale)
+    let css_height = (f64::from(base_h) / zoom)
         .round()
         .clamp(MIN_VIEWPORT_PX, MAX_VIEWPORT_PX) as u32;
-    (w, h, scale)
+    let device_scale = (dpr * zoom).clamp(0.5, 4.0);
+    let physical_width = (f64::from(base_w) * dpr)
+        .round()
+        .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
+    let physical_height = (f64::from(base_h) * dpr)
+        .round()
+        .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
+    PhysicalViewport {
+        css_width,
+        css_height,
+        device_scale,
+        physical_width,
+        physical_height,
+        display_scale: dpr,
+        zoom,
+    }
+}
+
+/// Computes the CDP viewport `(width, height, device_scale)` at 1.0 display scale.
+pub fn compute_browser_viewport(
+    is_desktop: bool,
+    preset_dims: (u32, u32),
+    container_px: Option<(f32, f32)>,
+    zoom_pct: u32,
+) -> (u32, u32, f64) {
+    let vp =
+        compute_physical_browser_viewport(is_desktop, preset_dims, container_px, zoom_pct, 1.0);
+    (vp.css_width, vp.css_height, vp.device_scale)
 }
 
 /// Returns `true` when the desktop preview viewport changed enough to warrant a CDP resize.

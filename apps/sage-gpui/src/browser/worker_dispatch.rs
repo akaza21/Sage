@@ -1,0 +1,145 @@
+//! Per-command CDP dispatch helpers for `SessionWorker` (`worker.rs`).
+
+use gpui::SvgRenderer;
+
+use super::LiveFrame;
+use super::cdp_input::{dispatch_key, insert_text};
+use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
+use super::preview_fallback::BrowserNavError;
+use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
+
+pub(super) struct WorkerCtx {
+    pub svg: SvgRenderer,
+    pub out: WorkerOutbox,
+    pub is_sandbox: bool,
+}
+
+impl WorkerCtx {
+    pub(super) fn ok(&self, f: impl FnOnce(&mut WorkerBatch)) -> bool {
+        self.out.push(f);
+        true
+    }
+
+    pub(super) fn err(&self, seq: u64, err: CdpError, is_navigation: bool) -> bool {
+        let dead = err.is_transport();
+        self.out
+            .push(|b| b.error = Some((seq, err.into_message(), dead, is_navigation)));
+        !dead
+    }
+
+    pub(super) fn frame(
+        &self,
+        seq: u64,
+        res: Result<FrameSnapshot, CdpError>,
+        is_navigation: bool,
+    ) -> bool {
+        match res.map(|snap| LiveFrame::decode(snap, &self.svg)) {
+            Ok(Ok(frame)) => self.ok(|b| b.frame = Some((seq, frame))),
+            Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
+            Err(err) => self.err(seq, err, is_navigation),
+        }
+    }
+
+    pub(super) fn unit(&self, seq: u64, res: Result<(), CdpError>) -> bool {
+        match res {
+            Err(e) if e.is_transport() => self.err(seq, e, false),
+            _ => true,
+        }
+    }
+
+    pub(super) fn run(
+        &self,
+        s: &mut ChromiumSession,
+        seq: u64,
+        cmd: WorkerCommand,
+        screencast_enabled: &mut bool,
+        frozen: &mut bool,
+    ) -> bool {
+        use WorkerCommand as C;
+        let is_nav = matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload);
+        let err = match cmd {
+            C::Navigate(url) => match s.navigate(&url) {
+                Ok(snap) => return self.frame(seq, Ok(snap), true),
+                Err(e) if e.is_transport() || self.is_sandbox => e,
+                Err(e) => {
+                    let nav_err = BrowserNavError::classify(&url, &e.into_message());
+                    return self.ok(|b| b.nav_error = Some((seq, nav_err)));
+                }
+            },
+            C::CaptureFrame => return self.frame(seq, s.capture_frame(), false),
+            C::GoBack => return self.frame(seq, s.go_back(), true),
+            C::GoForward => return self.frame(seq, s.go_forward(), true),
+            C::Reload => return self.frame(seq, s.reload(), true),
+            C::StopLoading => return self.unit(seq, s.stop_loading()),
+            C::SetViewport(vp) => {
+                return self.frame(seq, s.set_viewport(vp), false);
+            }
+            C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
+            C::Click(x, y) => return self.frame(seq, s.click_at(x, y), false),
+            C::OpenLinkAt(x, y) => match s.link_url_at(x, y) {
+                Ok(Some(url)) => {
+                    return self.ok(|b| {
+                        if b.new_tab_urls.len() < 4 {
+                            b.new_tab_urls.push(url);
+                        }
+                    });
+                }
+                Err(e) if e.is_transport() => e,
+                _ => return true,
+            },
+            C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec), false),
+            C::InsertText(text) => return self.frame(seq, insert_text(s, &text), false),
+            C::Find(q) => match s.find_in_page(&q) {
+                Ok(n) => return self.ok(|b| b.find = Some((seq, n))),
+                Err(e) if e.is_transport() => e,
+                _ => return true,
+            },
+            C::Inspect { x, y, chat_key } => match s.inspect_at(x, y) {
+                Ok(el) => return self.ok(|b| b.inspect = Some((seq, chat_key, Ok(el)))),
+                Err(e) if e.is_transport() => e,
+                Err(e) => {
+                    return self.ok(|b| b.inspect = Some((seq, chat_key, Err(e.into_message()))));
+                }
+            },
+            C::SetScreencast(enable) => {
+                *screencast_enabled = enable;
+                let res = if enable {
+                    s.start_screencast()
+                } else {
+                    s.stop_screencast()
+                };
+                return self.unit(seq, res);
+            }
+            C::SetFrozen(next_frozen) => {
+                *frozen = next_frozen;
+                if next_frozen {
+                    *screencast_enabled = false;
+                }
+                return self.unit(seq, s.set_frozen(next_frozen));
+            }
+            C::SetMuted(muted) => {
+                if muted {
+                    let _ = self.ok(|b| b.audible = Some(false));
+                }
+                return self.unit(seq, s.set_muted(muted));
+            }
+            C::Autofill {
+                expected_origin,
+                username,
+                password,
+                reply,
+            } => match s.autofill_credentials(&expected_origin, &username, &password) {
+                Ok((outcome, snap)) => {
+                    let _ = reply.send(Ok(outcome));
+                    return snap.is_none_or(|frame| self.frame(seq, Ok(frame), false));
+                }
+                Err(e) => {
+                    let dead = e.is_transport();
+                    let _ = reply.send(Err(e.clone().into_message()));
+                    if dead { e } else { return true }
+                }
+            },
+        };
+        self.err(seq, err, is_nav)
+    }
+}

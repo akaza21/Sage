@@ -22,7 +22,11 @@ pub(super) fn render_site_info_popover(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let origin = pane.current_url.as_deref().and_then(origin_of_url);
-    let sec = url_security_kind(pane.current_url.as_deref());
+    let sec = if matches!(pane.surface, super::EngineSurface::Error(_)) {
+        UrlSecurityKind::Failed
+    } else {
+        url_security_kind(pane.current_url.as_deref())
+    };
     let (sec_icon, sec_color, sec_label) = match sec {
         UrlSecurityKind::SecureHttps => (
             Icon::new(AssetIcon::Lock)
@@ -44,6 +48,13 @@ pub(super) fn render_site_info_popover(
                 .text_color(p.warning),
             p.warning,
             "Connection is not secure (HTTP)",
+        ),
+        UrlSecurityKind::Failed => (
+            Icon::new(IconName::CircleAlert)
+                .size(px(13.0))
+                .text_color(p.text_muted),
+            p.text_muted,
+            "Could not connect to this site",
         ),
         UrlSecurityKind::Empty => (
             Icon::new(IconName::Globe)
@@ -227,7 +238,7 @@ impl BrowserPane {
             cx.stop_propagation();
             return;
         }
-        if self.nav.loading || matches!(self.surface, super::EngineSurface::Loading { .. }) {
+        if self.nav.loading || matches!(self.surface, super::EngineSurface::BlankPage) {
             self.stop_loading(cx);
             cx.stop_propagation();
         }
