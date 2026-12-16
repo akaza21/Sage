@@ -6,6 +6,7 @@ use super::store;
 
 const MAX_TABS_TRACKED: usize = 32;
 pub(crate) const SAME_DOCUMENT_FOLD_MS: i64 = 5_000;
+const SAME_URL_DEDUPE_MS: i64 = 60_000;
 pub(crate) const PRUNE_EVERY: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,7 @@ pub enum Write {
 #[derive(Clone)]
 struct LastVisit {
     tab: String,
+    url: String,
     id: i64,
     visited_at: i64,
 }
@@ -71,6 +73,20 @@ impl Writer {
                     if !store::admissible(url, *visited_at) {
                         continue;
                     }
+                    // P3-5: dedupe repeat same-URL visits within 60 s per tab (not globally).
+                    let same_url = pending
+                        .latest(tab)
+                        .filter(|last| {
+                            last.url == *url
+                                && (*visited_at - last.visited_at).abs() <= SAME_URL_DEDUPE_MS
+                        })
+                        .map(|last| last.id);
+                    if let Some(id) = same_url
+                        && store::touch_visit(&transaction, id, title.as_deref(), *visited_at)?
+                    {
+                        pending.remember(tab, url, id, *visited_at);
+                        continue;
+                    }
                     let fold = pending
                         .latest(tab)
                         .filter(|last| {
@@ -80,11 +96,12 @@ impl Writer {
                     if let Some(id) = fold
                         && store::replace_url(&transaction, id, url, title.as_deref())?
                     {
+                        pending.remember(tab, url, id, *visited_at);
                         continue;
                     }
                     let id = store::insert(&transaction, url, title.as_deref(), *visited_at)?;
                     inserted += 1;
-                    pending.remember(tab, id, *visited_at);
+                    pending.remember(tab, url, id, *visited_at);
                 }
                 Write::Title { tab, title } => {
                     if let Some(last) = pending.latest(tab) {
@@ -116,13 +133,14 @@ impl Writer {
         self.last.iter().find(|last| last.tab == tab)
     }
 
-    fn remember(&mut self, tab: &str, id: i64, visited_at: i64) {
+    fn remember(&mut self, tab: &str, url: &str, id: i64, visited_at: i64) {
         self.last.retain(|last| last.tab != tab);
         if self.last.len() == MAX_TABS_TRACKED {
             self.last.pop_front();
         }
         self.last.push_back(LastVisit {
             tab: tab.to_owned(),
+            url: url.to_owned(),
             id,
             visited_at,
         });

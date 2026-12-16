@@ -96,20 +96,40 @@ impl WorkerCtx {
                 return self.frame(seq, s.set_viewport(vp), false);
             }
             C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
-            C::Click(x, y) => return self.frame(seq, s.click_at(x, y), false),
-            C::OpenLinkAt(x, y) => match s.link_url_at(x, y) {
-                Ok(Some(url)) => {
-                    return self.ok(|b| {
-                        if b.new_tab_urls.len() < 4 {
-                            b.new_tab_urls.push(url);
-                        }
-                    });
+            C::Click(x, y) => {
+                if let Some(fid) = s.audio.top_frame_id.as_deref() {
+                    super::downloads::note_user_browser_gesture(fid);
                 }
-                Err(e) if e.is_transport() => e,
-                _ => return true,
-            },
-            C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec), false),
-            C::InsertText(text) => return self.frame(seq, insert_text(s, &text), false),
+                return self.frame(seq, s.click_at(x, y), false);
+            }
+            C::OpenLinkAt(x, y) => {
+                if let Some(fid) = s.audio.top_frame_id.as_deref() {
+                    super::downloads::note_user_browser_gesture(fid);
+                }
+                match s.link_url_at(x, y) {
+                    Ok(Some(url)) => {
+                        return self.ok(|b| {
+                            if b.new_tab_urls.len() < 4 {
+                                b.new_tab_urls.push(url);
+                            }
+                        });
+                    }
+                    Err(e) if e.is_transport() => e,
+                    _ => return true,
+                }
+            }
+            C::Key(spec) => {
+                if let Some(fid) = s.audio.top_frame_id.as_deref() {
+                    super::downloads::note_user_browser_gesture(fid);
+                }
+                return self.frame(seq, dispatch_key(s, &spec), false);
+            }
+            C::InsertText(text) => {
+                if let Some(fid) = s.audio.top_frame_id.as_deref() {
+                    super::downloads::note_user_browser_gesture(fid);
+                }
+                return self.frame(seq, insert_text(s, &text), false);
+            }
             C::Find { query, step } => match s.find_in_page(&query, step) {
                 Ok((res, snap)) => {
                     // JJ2: decode frame first and push match count + updated frame atomically in
@@ -148,7 +168,6 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => e,
                 _ => return true,
             },
-            C::SetCommentMode(active) => return self.unit(seq, s.set_comment_mode(active)),
             C::CommentHover(x, y) => match s.hover_comment_node(x, y) {
                 Ok(rect) => return self.ok(|b| b.comment_hover = Some(rect)),
                 Err(e) if e.is_transport() => e,

@@ -137,7 +137,7 @@ fn bp8_download_folder_refuses_unc_and_registry_enforces_caps() {
 fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
     use sage_browser::{
         DownloadDeadline, DownloadPublishMode, DownloadRegistry, NavigationProvenance,
-        publish_staged, publish_staged_cross_volume,
+        publish_staged,
     };
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
@@ -148,19 +148,22 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
     std::fs::create_dir_all(&src_dir).unwrap();
     std::fs::create_dir_all(&dst_dir).unwrap();
 
-    // P2-1: cross-volume publish streams multi-MB file without 3 s deadline loss and leaves 0 orphans.
+    // P2-1 / P3-1: public publish_staged streams multi-MB file cleanly with zero orphans.
     let payload = vec![0x5Au8; 2 * 1024 * 1024];
     let staged_ok = src_dir.join("large.bin");
     std::fs::write(&staged_ok, &payload).unwrap();
     let cancel = AtomicBool::new(false);
-    let landed = publish_staged_cross_volume(
+    let mut progress_calls = 0usize;
+    let landed = publish_staged(
         &staged_ok,
         &dst_dir,
         "large.bin",
         DownloadPublishMode::Unique,
+        DownloadDeadline::after(Duration::from_secs(3)),
         &cancel,
+        &mut |_, _| progress_calls += 1,
     )
-    .expect("cross-volume publish succeeds");
+    .expect("public publish_staged succeeds");
     assert_eq!(std::fs::read(&landed).unwrap().len(), payload.len());
     assert!(!staged_ok.exists(), "source removed only after Ok publish");
     let orphans: Vec<_> = std::fs::read_dir(&dst_dir)
@@ -176,19 +179,22 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
         orphans.is_empty(),
         "P2-1: zero .sage-download-* orphans: {orphans:?}"
     );
+    let _ = progress_calls;
 
-    // P2-1 / P3-3: canceled cross-volume copy preserves staged source and leaves zero orphans.
+    // P2-1 / P3-2 / P3-3: canceled publish preserves staged source, returns Interrupted, leaves 0 orphans.
     let staged_fail = src_dir.join("retryable.bin");
     std::fs::write(&staged_fail, b"keep-for-retry").unwrap();
     let canceled = AtomicBool::new(true);
-    let err = publish_staged_cross_volume(
+    let err = publish_staged(
         &staged_fail,
         &dst_dir,
         "retryable.bin",
         DownloadPublishMode::Unique,
+        DownloadDeadline::after(Duration::from_secs(3)),
         &canceled,
+        &mut |_, _| {},
     )
-    .expect_err("canceled copy must fail");
+    .expect_err("canceled publish must fail");
     assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(
         std::fs::read(&staged_fail).unwrap(),
@@ -220,6 +226,7 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
         DownloadPublishMode::ReplaceConfirmed,
         DownloadDeadline::after(Duration::from_secs(3)),
         &cancel,
+        &mut |_, _| {},
     )
     .expect("confirmed Save As replacement succeeds");
     assert_eq!(out, dst_dir.join("target.txt"));

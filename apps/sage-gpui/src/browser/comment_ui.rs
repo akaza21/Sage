@@ -248,6 +248,12 @@ fn render_floating_toolbar(
                 this.annotation.bar_drag_start = None;
             }),
         )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| {
+                this.annotation.bar_drag_start = None;
+            }),
+        )
         .child(
             div()
                 .id("browser-annotation-drag")

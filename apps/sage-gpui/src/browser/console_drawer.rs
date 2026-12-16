@@ -2,13 +2,15 @@
 //! `Log.entryAdded` ONLY while open, redacts & caps entries via `sage_browser::DiagnosticRings`,
 //! and unsubscribes + suspends immediately on close (sleep rule).
 
+use std::collections::VecDeque;
+
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
-use sage_browser::{ConsoleEntry, DiagnosticRings};
+use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
 use serde_json::{Value, json};
 
@@ -32,19 +34,11 @@ pub enum ConsoleFilter {
 impl ConsoleFilter {
     const ALL: [Self; 3] = [Self::All, Self::Errors, Self::Warnings];
 
-    const fn id(self) -> &'static str {
+    const fn id_label(self) -> (&'static str, &'static str) {
         match self {
-            Self::All => "all",
-            Self::Errors => "errors",
-            Self::Warnings => "warnings",
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Errors => "Errors",
-            Self::Warnings => "Warnings",
+            Self::All => ("all", "All"),
+            Self::Errors => ("errors", "Errors"),
+            Self::Warnings => ("warnings", "Warnings"),
         }
     }
 
@@ -57,12 +51,14 @@ impl ConsoleFilter {
     }
 }
 
-/// Per-tab console state backed by `sage_browser::DiagnosticRings`.
+/// Per-tab console state backed by `sage_browser::DiagnosticRings` (`P3-9`: incremental cache of
+/// cheap ref-counted `SharedString` rows, zero per-event ring rebuild and zero per-render clone).
 pub struct ConsoleDrawerState {
     pub open: bool,
     pub filter: ConsoleFilter,
     rings: DiagnosticRings,
-    cached_entries: Vec<ConsoleEntry>,
+    last_cursor: Option<u64>,
+    cached_entries: VecDeque<(SharedString, SharedString)>,
 }
 
 impl Default for ConsoleDrawerState {
@@ -73,7 +69,8 @@ impl Default for ConsoleDrawerState {
             open: false,
             filter: ConsoleFilter::All,
             rings,
-            cached_entries: Vec::new(),
+            last_cursor: None,
+            cached_entries: VecDeque::new(),
         }
     }
 }
@@ -86,9 +83,11 @@ impl ConsoleDrawerState {
         self.open = open;
         if open {
             self.rings = self.rings.resumed();
+            self.last_cursor = None;
             self.rebuild_cache();
         } else {
             self.rings.suspend();
+            self.last_cursor = None;
             self.cached_entries.clear();
         }
     }
@@ -101,20 +100,34 @@ impl ConsoleDrawerState {
     }
 
     pub fn push_event(&mut self, level: &str, text: &str) {
-        self.rings.push_console(level, text);
-        self.rebuild_cache();
-    }
-
-    pub fn push_cdp_event(&mut self, msg: &Value) -> bool {
-        let Some((level, text)) = extract_cdp_console_event(msg) else {
-            return false;
-        };
-        self.push_event(&level, &text);
-        true
+        let mut bounded = String::new();
+        push_bounded_utf8(&mut bounded, text);
+        self.rings.push_console(level, &bounded);
+        if !self.open {
+            return;
+        }
+        match self.rings.console(self.last_cursor, 4) {
+            Ok((cursor, rows)) => {
+                self.last_cursor = Some(cursor);
+                for entry in rows {
+                    if self.filter.matches(&entry.level) {
+                        if self.cached_entries.len() >= BROWSER_LIMITS.diagnostic_entries {
+                            self.cached_entries.pop_front();
+                        }
+                        self.cached_entries.push_back((
+                            SharedString::from(entry.level),
+                            SharedString::from(entry.text),
+                        ));
+                    }
+                }
+            }
+            Err(_) => self.rebuild_cache(),
+        }
     }
 
     pub fn clear(&mut self) {
         self.rings.clear_console();
+        self.last_cursor = None;
         self.cached_entries.clear();
     }
 
@@ -122,20 +135,25 @@ impl ConsoleDrawerState {
         self.rings.is_suspended()
     }
 
-    pub fn entries(&self) -> &[ConsoleEntry] {
+    pub fn entries(&self) -> &VecDeque<(SharedString, SharedString)> {
         &self.cached_entries
     }
 
     fn rebuild_cache(&mut self) {
-        self.cached_entries = self
-            .rings
-            .console(None, BROWSER_LIMITS.diagnostic_entries)
-            .map(|(_, rows)| {
-                rows.into_iter()
+        match self.rings.console(None, BROWSER_LIMITS.diagnostic_entries) {
+            Ok((cursor, rows)) => {
+                self.last_cursor = Some(cursor);
+                self.cached_entries = rows
+                    .into_iter()
                     .filter(|e| self.filter.matches(&e.level))
-                    .collect()
-            })
-            .unwrap_or_default();
+                    .map(|e| (SharedString::from(e.level), SharedString::from(e.text)))
+                    .collect();
+            }
+            Err(_) => {
+                self.last_cursor = None;
+                self.cached_entries.clear();
+            }
+        }
     }
 }
 
@@ -167,9 +185,10 @@ pub(super) fn render_console_drawer(
     let entries = pane.console.entries();
     let mut filters = h_flex().items_center().gap(px(4.0));
     for f in ConsoleFilter::ALL {
+        let (id, label) = f.id_label();
         filters = filters.child(filter_chip(
-            SharedString::from(format!("browser-console-filter-{}", f.id())),
-            f.label(),
+            SharedString::from(format!("browser-console-filter-{id}")),
+            label,
             pane.console.filter == f,
             true,
             &p,
@@ -198,8 +217,8 @@ pub(super) fn render_console_drawer(
                 .child("No console output yet."),
         );
     } else {
-        for entry in entries {
-            let (badge_fg, row_bg) = match entry.level.as_str() {
+        for (level, text) in entries {
+            let (badge_fg, row_bg) = match level.as_ref() {
                 "error" | "assert" => (p.danger, p.danger_surface.opacity(0.35)),
                 "warning" | "warn" => (p.warning, p.warning.opacity(0.10)),
                 _ => (p.text_muted, gpui::transparent_black()),
@@ -220,7 +239,7 @@ pub(super) fn render_console_drawer(
                             .font_family(mono.clone())
                             .text_size(px(10.5))
                             .text_color(badge_fg)
-                            .child(entry.level.clone()),
+                            .child(level.clone()),
                     )
                     .child(
                         div()
@@ -229,7 +248,7 @@ pub(super) fn render_console_drawer(
                             .font_family(mono.clone())
                             .text_size(px(11.5))
                             .text_color(p.text_primary)
-                            .child(entry.text.clone()),
+                            .child(text.clone()),
                     ),
             );
         }
@@ -389,14 +408,14 @@ impl ChromiumSession {
             return Ok(());
         }
         self.console_subscribed = enable;
-        if enable {
-            let _ = self.send_cdp("Runtime.enable", json!({}));
-            let _ = self.send_cdp("Log.enable", json!({}));
+        let (r, l) = if enable {
+            ("Runtime.enable", "Log.enable")
         } else {
             self.pending_console.clear();
-            let _ = self.send_cdp("Log.disable", json!({}));
-            let _ = self.send_cdp("Runtime.disable", json!({}));
-        }
+            ("Runtime.disable", "Log.disable")
+        };
+        let _ = self.send_cdp(r, json!({}));
+        let _ = self.send_cdp(l, json!({}));
         Ok(())
     }
 
@@ -407,9 +426,6 @@ impl ChromiumSession {
     }
 
     pub(super) fn take_console_events(&mut self) -> Vec<(String, String)> {
-        if self.pending_console.is_empty() {
-            return Vec::new();
-        }
         std::mem::take(&mut self.pending_console)
     }
 }

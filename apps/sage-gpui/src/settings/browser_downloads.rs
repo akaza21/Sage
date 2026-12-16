@@ -10,7 +10,6 @@ use gpui_component::{IconName, h_flex, v_flex};
 use sage_browser::{
     DownloadDeadline, admit_download_folder_before, default_downloads_dir, is_unc_download_path,
 };
-use sage_workbench_store::BrowserPreferences;
 
 use super::SettingsView;
 use super::ui::{action_button, card_section, divider, linear_card, setting_row, switch_control};
@@ -71,7 +70,7 @@ pub(super) fn render_browser_downloads_section(
                                 false,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
-                                    this.set_browser_download_dir(None, cx);
+                                    this.update_browser_prefs(|p| p.download_dir = None, cx);
                                 }),
                             )),
                     )
@@ -89,7 +88,7 @@ pub(super) fn render_browser_downloads_section(
                     ask_download,
                     palette,
                     cx.listener(move |this, _, _, cx| {
-                        this.set_browser_ask_download(!ask_download, cx);
+                        this.update_browser_prefs(|p| p.ask_download = !ask_download, cx);
                     }),
                 )),
         ));
@@ -140,33 +139,12 @@ impl SettingsView {
                     );
                     return;
                 };
-                this.set_browser_download_dir(Some(admitted.display().to_string()), cx);
+                this.update_browser_prefs(
+                    |p| p.download_dir = Some(admitted.display().to_string()),
+                    cx,
+                );
             });
         })
         .detach();
-    }
-
-    pub(super) fn set_browser_download_dir(
-        &mut self,
-        download_dir: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.save_browser_prefs(
-            BrowserPreferences {
-                download_dir,
-                ..self.browser_prefs.clone()
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn set_browser_ask_download(&mut self, ask_download: bool, cx: &mut Context<Self>) {
-        self.save_browser_prefs(
-            BrowserPreferences {
-                ask_download,
-                ..self.browser_prefs.clone()
-            },
-            cx,
-        );
     }
 }

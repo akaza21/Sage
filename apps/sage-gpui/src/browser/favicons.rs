@@ -18,6 +18,7 @@ use gpui::{
 use gpui_component::{Icon, IconName};
 use sage_browser::{BrowsingHistory, admit_favicon_png};
 
+use super::cdp_wire::lock;
 use super::omnibox_rules::origin_of_url;
 
 const MAX_CACHED_FAVICONS: usize = 256;
@@ -159,11 +160,7 @@ fn cache() -> &'static Mutex<FaviconCache> {
 
 /// Drops any evicted, replaced, or cleared favicon `RenderImage`s from GPUI's GPU sprite atlas (`P2-3`).
 pub(crate) fn flush_dropped_favicons(cx: &mut App) {
-    let stale = cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take_pending_drops();
-    for img in stale {
+    for img in lock(cache()).take_pending_drops() {
         crate::editor::image_tab::drop_render_image(img, cx);
     }
 }
@@ -178,21 +175,14 @@ pub fn cache_favicon_png(origin: &str, png: &[u8], svg: &SvgRenderer) -> bool {
         return false;
     }
     let hash = hash_bytes(png);
-    if cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .has_same_hash(&norm_origin, hash)
-    {
+    if lock(cache()).has_same_hash(&norm_origin, hash) {
         return true;
     }
     let Ok(img_data) = Image::from_bytes(ImageFormat::Png, png.to_vec()).to_image_data(svg.clone())
     else {
         return false;
     };
-    cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(norm_origin, hash, img_data);
+    lock(cache()).insert(norm_origin, hash, img_data);
     true
 }
 
@@ -214,29 +204,20 @@ pub(crate) fn hydrate_favicons_from_history(history: &BrowsingHistory, svg: &Svg
 /// Clears all in-memory decoded favicons and marks them for GPU atlas eviction (`P2-3`).
 pub(super) fn clear_cached_favicons() {
     FAVICONS_HYDRATED.store(false, Ordering::Release);
-    cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
+    lock(cache()).clear();
 }
 
 /// Removes one origin's in-memory decoded favicon and marks it for GPU atlas eviction (`P2-3`/`P3-8`).
 pub(super) fn remove_cached_favicon(origin: &str) {
     if let Some(norm) = origin_of_url(origin) {
-        cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&norm);
+        lock(cache()).remove(&norm);
     }
 }
 
 /// Renders a 15–16 px site favicon for `url`, falling back to a quiet neutral globe icon (`EE9`).
 pub fn render_site_favicon(url: Option<&str>, size_px: f32, fallback_color: Hsla) -> AnyElement {
     if let Some(origin) = url.and_then(origin_of_url)
-        && let Some(icon) = cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&origin)
+        && let Some(icon) = lock(cache()).get(&origin)
     {
         return img(ImageSource::Render(icon))
             .size(px(size_px))

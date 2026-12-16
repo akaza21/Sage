@@ -60,30 +60,20 @@ impl BrowserPane {
                         && let Some(full) = self.current_url.clone()
                         && self.url_input.read(cx).value().as_str() != full.as_str()
                     {
-                        // L1-again: programmatic full-URL expansion on focus must NOT emit a
-                        // user-edit change that cancels pending click select-all.
                         self.set_url_input_value(full, window, cx);
                     }
-                    let input = self.url_input.clone();
-                    let pending_click = self.pending_url_select_all;
-                    let keep_edit = self.url_dirty;
-                    window.defer(cx, move |_, cx| {
-                        input.update(cx, |inp, cx| {
+                    if !self.url_dirty {
+                        self.url_input.update(cx, |inp, cx| {
                             let n = inp.text().len();
-                            if !keep_edit
-                                && n > 0
-                                && (pending_click || inp.selected_range().is_empty())
-                            {
+                            if n > 0 {
                                 inp.set_selected_range(0..n, cx);
                             }
                         });
-                    });
+                    }
                 }
             }
             InputEvent::Blur => {
                 self.url_focused = false;
-                self.pending_url_select_all = false;
-                self.url_mouse_down_pos = None;
                 self.close_omnibox_suggestions(cx);
                 // KK10: keep in-progress typed text across window blur/refocus; revert only on
                 // Escape, navigation commit, or tab switch.
@@ -98,8 +88,6 @@ impl BrowserPane {
                     return;
                 }
                 self.programmatic_url_value = None;
-                self.pending_url_select_all = false;
-                self.url_mouse_down_pos = None;
                 self.url_dirty = true;
                 if self.url_focused {
                     self.refresh_omnibox_suggestions(q, cx);
@@ -154,8 +142,6 @@ impl BrowserPane {
     }
 
     fn submit_url_bar_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pending_url_select_all = false;
-        self.url_dirty = false;
         let selected_url = self
             .omnibox
             .selected
@@ -163,7 +149,17 @@ impl BrowserPane {
             .map(|s| s.url.clone());
         let raw = self.url_input.read(cx).value().to_string();
         self.close_omnibox_suggestions(cx);
-        self.submit_omnibox_input(raw, selected_url, window, cx);
+        let engine = self.state.read(cx).browser_prefs.search_engine;
+        match resolve_omnibox_input(&raw, selected_url.as_deref(), engine) {
+            OmniboxDecision::Navigate(url) => {
+                self.url_dirty = false;
+                self.load_url(url, window, cx);
+            }
+            OmniboxDecision::Refused(msg) => {
+                self.toast(msg, true, cx);
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn revert_url_bar_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

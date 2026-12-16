@@ -44,7 +44,12 @@ impl CommentDrag {
 }
 
 /// Converts a picked element into a concise, human-readable label (never a raw HTML tag like `pre`).
-pub fn readable_element_label(page: &PageElement, role: &str, name: &str, is_area: bool) -> String {
+pub(super) fn readable_element_label(
+    page: &PageElement,
+    role: &str,
+    name: &str,
+    is_area: bool,
+) -> String {
     if is_area {
         return format!(
             "Area screenshot ({}×{})",
@@ -98,12 +103,6 @@ fn human_role_label(role: &str) -> &'static str {
 }
 
 impl ChromiumSession {
-    pub(super) fn set_comment_mode(&mut self, _active: bool) -> Result<(), CdpError> {
-        // N2: hover outline and markers are painted in GPUI over the live frame (thin 1 px blue
-        // border, zero DevTools tooltip/fill).
-        Ok(())
-    }
-
     pub(super) fn hover_comment_node(
         &mut self,
         x: f64,
@@ -158,7 +157,8 @@ impl ChromiumSession {
               const tag = (el.tagName || '').toLowerCase(); \
               const type = (el.getAttribute('type') || '').toLowerCase(); \
               const ac = (el.getAttribute('autocomplete') || '').toLowerCase(); \
-              const controls = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable; \
+              const controls = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable \
+                || !!el.shadowRoot || !!(el.querySelector && el.querySelector('input,textarea,select,[contenteditable],iframe')); \
               const sensitive = type === 'password' || type === 'hidden' \
                 || ac.includes('password') || ac.includes('cc-') || ac.includes('one-time'); \
               const id = el.id || ''; \
@@ -181,19 +181,24 @@ impl ChromiumSession {
                 "No element found at that location.".into(),
             ));
         }
-        let page = parse_page_element(&val);
+        let mut page = parse_page_element(&val);
+        if !page.text.is_empty() {
+            page.text = sage_browser::redact_console(&page.text);
+        }
         let role = val["role"].as_str().unwrap_or("generic");
-        let name = val["name"].as_str().unwrap_or("");
+        let name = sage_browser::redact_console(val["name"].as_str().unwrap_or(""));
         let url = val["url"].as_str().unwrap_or(&self.last_url).to_owned();
-        let picked = pick_element(&page, role, name, tab_id, &url)
+        let picked = pick_element(&page, role, &name, tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
-        let readable_label = readable_element_label(&page, role, name, false);
-        // P2-5 / N8: never attach an unmasked PNG of form controls or sensitive fields.
-        let clip = if page.sensitive || page.controls {
-            None
-        } else {
-            self.capture_clipped_png_redacted(page.rect)
-        };
+        let readable_label = readable_element_label(&page, role, &name, false);
+        // P2-1 / N8: never attach PNG pixels if the region overlaps any form control, sensitive
+        // input, shadow-DOM input, canvas, or iframe.
+        let clip =
+            if page.sensitive || page.controls || self.region_has_sensitive_or_iframe(page.rect) {
+                None
+            } else {
+                self.capture_clipped_png(page.rect)
+            };
         Ok(CommentPickResult {
             picked,
             readable_label,
@@ -247,7 +252,11 @@ impl ChromiumSession {
         let picked = pick_element(&page, "region", "selected area", tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, "region", "selected area", true);
-        let clip = self.capture_clipped_png_redacted(rect);
+        let clip = if self.region_has_sensitive_or_iframe(rect) {
+            None
+        } else {
+            self.capture_clipped_png(rect)
+        };
         Ok(CommentPickResult {
             picked,
             readable_label,
@@ -256,7 +265,7 @@ impl ChromiumSession {
         })
     }
 
-    fn eval_isolated_or_main(&mut self, expression: &str) -> Result<Value, CdpError> {
+    pub(super) fn eval_isolated_or_main(&mut self, expression: &str) -> Result<Value, CdpError> {
         if let Ok(tree) = self.send_cdp("Page.getFrameTree", json!({}))
             && let Some(fid) = tree
                 .pointer("/frameTree/frame/id")
@@ -277,19 +286,41 @@ impl ChromiumSession {
         self.eval_value(expression)
     }
 
-    fn capture_clipped_png_redacted(&mut self, rect: ElementRect) -> Option<Vec<u8>> {
-        const MASK_ID: &str = "__sage_secret_mask__";
-        let _ = self.eval_isolated_or_main(&format!(
-            "(() => {{ if (document.getElementById('{MASK_ID}')) return; \
-             const s = document.createElement('style'); s.id = '{MASK_ID}'; \
-             s.textContent = 'input,textarea,[contenteditable]{{color:transparent!important;text-shadow:none!important;-webkit-text-fill-color:transparent!important;}}'; \
-             (document.head || document.documentElement).appendChild(s); }})()"
-        ));
-        let shot = self.capture_clipped_png(rect);
-        let _ = self.eval_isolated_or_main(&format!(
-            "(() => {{ const s = document.getElementById('{MASK_ID}'); if (s) s.remove(); }})()"
-        ));
-        shot
+    /// Fail-closed check (`P2-1`): returns `true` when any form control, contenteditable, canvas,
+    /// iframe, or open shadow-DOM descendant intersects `rect` (or when inspection fails).
+    fn region_has_sensitive_or_iframe(&mut self, rect: ElementRect) -> bool {
+        let (x, y, r, b) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+        let expr = format!(
+            "(() => {{ \
+              const rx = {x:.2}, ry = {y:.2}, rr = {r:.2}, rb = {b:.2}; \
+              const hits = (el) => {{ \
+                const q = el.getBoundingClientRect ? el.getBoundingClientRect() : null; \
+                return q && q.width > 0 && q.height > 0 && q.left < rr && q.right > rx && q.top < rb && q.bottom > ry; \
+              }}; \
+              const isSensitive = (el) => {{ \
+                const tag = (el.tagName || '').toLowerCase(); \
+                if (tag === 'iframe' || tag === 'frame' || tag === 'object' || tag === 'embed' \
+                  || tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'canvas') return true; \
+                if (el.isContentEditable) return true; \
+                const ac = (el.getAttribute && el.getAttribute('autocomplete') || '').toLowerCase(); \
+                return ac.includes('password') || ac.includes('cc-') || ac.includes('one-time'); \
+              }}; \
+              const walk = (root) => {{ \
+                const nodes = root.querySelectorAll ? root.querySelectorAll('*') : []; \
+                for (let i = 0; i < nodes.length; i++) {{ \
+                  const n = nodes[i]; \
+                  if (isSensitive(n) && hits(n)) return true; \
+                  if (n.shadowRoot && walk(n.shadowRoot)) return true; \
+                }} \
+                return false; \
+              }}; \
+              return walk(document); \
+            }})()"
+        );
+        self.eval_isolated_or_main(&expr)
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
     }
 
     fn capture_clipped_png(&mut self, rect: ElementRect) -> Option<Vec<u8>> {

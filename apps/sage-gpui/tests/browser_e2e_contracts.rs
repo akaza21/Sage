@@ -1205,6 +1205,12 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     });
     bp_vcx.run_until_parked();
     bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    // LL8: HTTPS hides the padlock at rest; focus the address bar to access the site-info icon.
+    bp_ent.update_in(&mut bp_vcx, |bp, window, cx| {
+        bp.focus_address_bar(window, cx);
+    });
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
     let sec_b = bp_vcx
         .debug_bounds("browser-url-security")
         .expect("security icon bounds");
@@ -1546,7 +1552,8 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     let _ = take_download_toasts();
 
     let base = std::env::temp_dir().join(format!("sage-bp8-dl-{}", uuid::Uuid::new_v4()));
-    let staging = std::env::temp_dir().join("sage-downloads-staging");
+    let staging =
+        std::env::temp_dir().join(format!("sage-downloads-staging-{}", std::process::id()));
     let dest_dir = base.join("Downloads");
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::create_dir_all(&dest_dir).unwrap();
@@ -1908,7 +1915,22 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         "retry-body"
     );
 
-    // 6. P3-14 auto-download burst throttle + 8-active cap across origins.
+    // 5b. P3-2: canceling a download clears error/retryable and emits zero error toasts.
+    let _ = take_download_toasts();
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g-cancel-1", "frameId": "tab-c", "url": "http://127.0.0.1:9102/c", "suggestedFilename": "cancel.bin" }
+    }));
+    let c_row = wait_row("cancel.bin", DownloadRowState::InProgress);
+    assert!(cancel_download(c_row.id), "P3-2: cancel must succeed");
+    let canceled = wait_row("cancel.bin", DownloadRowState::Canceled);
+    assert!(!canceled.retryable && canceled.error.is_none());
+    assert!(
+        take_download_toasts().is_empty(),
+        "P3-2: user cancel must not push an error toast"
+    );
+
+    // 6. P3-14/P3-15: auto-download burst throttle per (tab, origin) + opaque origin isolation.
     for row in browser_downloads_snapshot() {
         let _ = cancel_download(row.id);
     }
@@ -1917,7 +1939,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     for i in 0..3 {
         handle_cdp_download_event(&serde_json::json!({
             "method": "Browser.downloadWillBegin",
-            "params": { "guid": format!("g-burst-{i}"), "url": "http://127.0.0.1:9200/auto", "suggestedFilename": format!("b{i}.bin") }
+            "params": { "guid": format!("g-burst-{i}"), "frameId": "tab-b", "url": "http://127.0.0.1:9200/auto", "suggestedFilename": format!("b{i}.bin") }
         }));
     }
     let burst_toasts = take_download_toasts();
@@ -1926,6 +1948,15 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
             .iter()
             .any(|(m, err)| *err && m.contains("automatic downloads")),
         "P3-14: 3rd unprompted download from same origin in 2s must be throttled: {burst_toasts:?}"
+    );
+    // P3-15: opaque (data:/blob:) downloads from a DIFFERENT tab do not share tab-b's bucket.
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g-opaque-other", "frameId": "tab-other", "url": "data:text/plain,hi", "suggestedFilename": "other.txt" }
+    }));
+    assert!(
+        take_download_toasts().is_empty(),
+        "P3-15: another tab's opaque download must not inherit tab-b's burst throttle"
     );
     for row in browser_downloads_snapshot() {
         let _ = cancel_download(row.id);
@@ -2111,12 +2142,11 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
 fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, VisualTestContext};
     use gpui_component::Root;
-    use sage_browser::{ElementRect, ElementViewport, PageElement, admit_screenshot};
+    use sage_browser::admit_screenshot;
     use sage_core::limits::BROWSER_LIMITS;
     use sage_gpui::browser::{
         BrowserChord, BrowserPane, ConsoleDrawerState, ConsoleFilter, build_chromium_launch_args,
-        normalize_browser_user_agent, readable_element_label, reserved_browser_chord,
-        sanitize_history_url,
+        reserved_browser_chord, sanitize_history_url,
     };
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::WorkbenchState;
@@ -2125,89 +2155,59 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     cx.update(gpui_component::init);
     cx.update(sage_gpui::shell::register_keybindings);
 
-    // 1. P2-5 / N5 / N8: readable_element_label never exposes raw tag ("pre") or typed secrets.
-    let page = PageElement {
-        selector: "input#pw.auth".to_owned(),
-        positional: "input".to_owned(),
-        text: "my-typed-password-123".to_owned(),
-        sensitive: true,
-        controls: true,
-        title: "Login".to_owned(),
-        rect: ElementRect {
-            x: 12.0,
-            y: 24.0,
-            width: 240.0,
-            height: 36.0,
-        },
-        viewport: ElementViewport {
-            x: 0.0,
-            y: 0.0,
-            width: 1024.0,
-            height: 768.0,
-            client_width: 1024.0,
-            client_height: 768.0,
-            scale: 1.0,
-        },
-    };
-    assert_eq!(
-        readable_element_label(&page, "textbox", "secret", false),
-        "Form field (redacted)"
-    );
-    let mut pre_el = page.clone();
-    pre_el.sensitive = false;
-    pre_el.controls = false;
-    pre_el.text.clear();
-    assert_eq!(
-        readable_element_label(&pre_el, "pre", "", false),
-        "Code block"
-    );
+    // 1. Screenshot admission bounds.
     assert!(admit_screenshot(240, 36, 1024).is_ok());
     assert!(admit_screenshot(240, 36, BROWSER_LIMITS.screenshot_bytes + 1).is_err());
 
-    // 2. P2-2 / P3-8: ConsoleDrawerState handles multibyte >2048 B & 5 MB strings without panic,
-    // caches filtered slice, redacts tokens, and suspends when closed.
+    // 2. P2-2 / P3-8 / P3-9: ConsoleDrawerState handles multibyte >2048 B & 5 MB strings without
+    // panic, bounds exact UTF-8 byte lengths, redacts tokens, and suspends when closed.
     let mut console = ConsoleDrawerState::default();
     assert!(console.is_suspended());
     console.push_event("log", "ignored-while-closed");
     assert!(console.entries().is_empty());
     console.set_open(true);
     assert!(!console.is_suspended());
-    for (case_label, arg_text) in [
-        ("multibyte-over-2048", "é".repeat(2000)),
-        ("five-mb-ascii", "A".repeat(5 * 1024 * 1024)),
+    let cap = BROWSER_LIMITS.diagnostic_text_bytes;
+    for (case_label, arg_text, prefix) in [
+        ("multibyte-over-cap", "é".repeat(2000), "é"),
+        ("five-mb-ascii", "A".repeat(5 * 1024 * 1024), "A"),
     ] {
-        assert!(
-            console.push_cdp_event(&serde_json::json!({
-                "method": "Runtime.consoleAPICalled",
-                "params": { "type": "log", "args": [{ "value": arg_text }] }
-            })),
-            "P2-2 ({case_label}): console event must be accepted"
+        console.push_event("log", &arg_text);
+        let last = console.entries().back().expect("entry present");
+        assert_eq!(
+            last.1.len(),
+            cap,
+            "P2-2 ({case_label}): must bound to exact {cap} B on char boundary"
         );
-        let last = console.entries().last().expect("entry present");
         assert!(
-            last.text.len() <= 2048,
-            "P2-2 ({case_label}): must bound to <= 2048 B"
+            last.1.starts_with(prefix),
+            "P3-9 ({case_label}): incremental cache must append newest entry"
         );
     }
     console.push_event("error", "Authorization: Bearer abcdef1234567890");
     console.set_filter(ConsoleFilter::Errors);
     assert_eq!(console.entries().len(), 1);
-    assert!(!console.entries()[0].text.contains("abcdef1234567890"));
+    assert!(!console.entries()[0].1.contains("abcdef1234567890"));
     console.clear();
     assert!(console.entries().is_empty());
     console.set_open(false);
     assert!(console.is_suspended());
 
-    // R5/KK12 + S2/KK16: normal Chrome UA, AutomationControlled disabled, exact query preserved.
+    // P2-5 / R5 / KK12 + S2/KK16: normal Chrome UA at launch (never HeadlessChrome),
+    // AutomationControlled disabled, exact query preserved.
     let launch_args = build_chromium_launch_args(std::path::Path::new("C:\\tmp\\p"), 1024, 720);
     assert!(
         launch_args
             .iter()
             .any(|a| a == "--disable-blink-features=AutomationControlled")
     );
-    assert_eq!(
-        normalize_browser_user_agent("Mozilla/5.0 HeadlessChrome/159.0.0.0 Safari/537.36"),
-        "Mozilla/5.0 Chrome/159.0.0.0 Safari/537.36"
+    let ua_arg = launch_args
+        .iter()
+        .find(|a| a.starts_with("--user-agent="))
+        .expect("P2-5: standard launch args must carry --user-agent= so workers & targets share Chrome UA");
+    assert!(
+        ua_arg.contains("Chrome/") && !ua_arg.contains("HeadlessChrome/"),
+        "P2-5: launch UA must be standard Chrome: {ua_arg}"
     );
     assert_eq!(
         sanitize_history_url("https://httpbin.org/anything?q=a%3B%20b&token=secret").as_deref(),
@@ -2285,6 +2285,44 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         bp_vcx.debug_bounds("browser-toggle-pin-form").is_none(),
         "T6: Pinned Apps bar must be deleted"
     );
+    // P3-14: rich chip images count against MAX_ATTACHMENTS (8) across chips & attachments.
+    state.update(&mut bp_vcx, |s, cx| {
+        let img_png = || (sage_acp_protocol::intent::ImageMediaType::Png, vec![1u8; 8]);
+        assert!(s.push_rich_context_chip(
+            "__draft__",
+            "6 annotations".into(),
+            "p1".into(),
+            vec!["1. A".into()],
+            (0..6).map(|_| img_png()).collect(),
+            cx,
+        ));
+        assert!(s.push_rich_context_chip(
+            "__draft__",
+            "5 annotations".into(),
+            "p2".into(),
+            vec!["1. B".into()],
+            (0..5).map(|_| img_png()).collect(),
+            cx,
+        ));
+        let total_imgs: usize = s
+            .context_chips_for("__draft__")
+            .iter()
+            .map(|c| c.images.len())
+            .sum();
+        assert_eq!(
+            total_imgs,
+            sage_gpui::state::MAX_ATTACHMENTS,
+            "P3-14: total chip images must be capped at MAX_ATTACHMENTS (8)"
+        );
+        s.clear_composer_extras("__draft__", cx);
+    });
+    // P2-4: local password vault revision bumps on delete_all so autofill probes auto-invalidate.
+    let rev_before = rt.passwords().revision();
+    let _ = rt.passwords().delete_all();
+    assert!(
+        rt.passwords().revision() > rev_before,
+        "P2-4: password vault mutation must bump revision to invalidate autofill probe cache"
+    );
     // T4/KK11 + A2/A3: loading starts on load_url, clears on Stop ×, and clicking host pill
     // expands full URL immediately so immediate typing works without losing keystrokes.
     bp.update_in(&mut bp_vcx, |b, w, cx| {
@@ -2292,15 +2330,16 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     });
     bp_vcx.run_until_parked();
     bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
-    if let Some(stop_pt) = bp_vcx.debug_bounds("browser-stop") {
-        bp_vcx.simulate_click(stop_pt.center(), gpui::Modifiers::none());
-        bp_vcx.run_until_parked();
-        bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(
-            bp_vcx.debug_bounds("browser-reload").is_some(),
-            "T4/KK11: clicking stop × must clear loading flag back to reload"
-        );
-    }
+    let stop_pt = bp_vcx
+        .debug_bounds("browser-stop")
+        .expect("T4/KK11: load_url must show stop × while loading");
+    bp_vcx.simulate_click(stop_pt.center(), gpui::Modifiers::none());
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        bp_vcx.debug_bounds("browser-reload").is_some(),
+        "T4/KK11: clicking stop × must clear loading flag back to reload"
+    );
     let host_pill = bp_vcx
         .debug_bounds("browser-url-host-pill")
         .expect("A2: unfocused address bar must show centered host pill");

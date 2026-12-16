@@ -50,10 +50,8 @@ pub fn detect_local_dev_servers(ports: &[u16]) -> Vec<u16> {
 /// - Serves cached results for up to `DEV_PROBE_CACHE_TTL` (10 s) when probing the same port set.
 /// - Coalesces concurrent callers onto a single in-flight probe.
 pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> {
-    let (lock, cv) = probe_cache();
-    let mut guard = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mu, cv) = probe_cache();
+    let mut guard = super::cdp_wire::lock(mu);
     loop {
         if !force_refresh
             && guard.last_ports_key.as_slice() == ports
@@ -81,9 +79,7 @@ pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> 
 
     let ports_found = detect_local_dev_servers(ports);
 
-    let mut guard = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut guard = super::cdp_wire::lock(mu);
     guard.last_ports_key = ports.to_vec();
     guard.last_ports = ports_found.clone();
     guard.cached_at = Some(Instant::now());
@@ -94,10 +90,7 @@ pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> 
 
 /// Returns the latest cached local dev-server ports without initiating a network probe.
 pub fn cached_dev_servers_snapshot() -> Vec<u16> {
-    let (lock, _) = probe_cache();
-    let guard = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = super::cdp_wire::lock(&probe_cache().0);
     if guard
         .cached_at
         .is_some_and(|ts| ts.elapsed() < DEV_PROBE_CACHE_TTL)

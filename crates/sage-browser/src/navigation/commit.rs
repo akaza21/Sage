@@ -40,6 +40,9 @@ impl TabNavigation {
             self.loading = false;
         } else if self.fallback_url.is_none() {
             let previous = std::mem::replace(&mut self.committed_url, url.map(str::to_owned));
+            if previous.as_deref() != url {
+                self.title = None;
+            }
             if let Some(url) = url
                 && visit
                 && !traversed
@@ -81,11 +84,30 @@ impl TabNavigation {
             self.last_error = Some("Back or Forward could not reach the saved page");
             self.loading = false;
         } else if self.fallback_url.is_none() {
+            // LL2/P2-2: cross-document clicks must clear the previous document's title and record
+            // a fresh visit (never `same_document`, which merges onto the previous page's row and
+            // inherits its title); true `#fragment` jumps keep the current document's title.
+            let prev_doc = self
+                .committed_url
+                .as_deref()
+                .and_then(|u| u.split('#').next());
+            let cross_doc = prev_doc != url.split('#').next();
+            if cross_doc {
+                self.title = None;
+            }
             if !traversed {
-                record_same_document(browsing_history, label, self, url);
+                if cross_doc {
+                    let queued = browsing_history.record_visit(label, url, None);
+                    self.visited_url = queued.then(|| url.to_owned());
+                } else {
+                    record_same_document(browsing_history, label, self, url);
+                }
             } else if self.visited_url.is_some() && self.visited_url == self.committed_url {
-                let queued =
-                    browsing_history.record_same_document(label, url, self.title.as_deref());
+                let queued = if cross_doc {
+                    browsing_history.record_visit(label, url, None)
+                } else {
+                    browsing_history.record_same_document(label, url, self.title.as_deref())
+                };
                 self.visited_url = queued.then(|| url.to_owned());
             }
             self.committed_url = Some(url.to_owned());

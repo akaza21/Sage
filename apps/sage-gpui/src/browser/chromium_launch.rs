@@ -200,23 +200,19 @@ pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        let bases = [
-            std::env::var_os("ProgramFiles").map(PathBuf::from),
-            std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
-            std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
-        ];
-        // Prefer Chrome/Chromium over Edge on Windows (Edge spawns extra sidebar/hub/shopping
-        // background processes even in headless mode).
         let rels = [
             r"Google\Chrome\Application\chrome.exe",
             r"Chromium\Application\chrome.exe",
             r"Microsoft\Edge\Application\msedge.exe",
         ];
+        let bases = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
         for rel in rels {
-            for base in bases.iter().flatten() {
-                let candidate = base.join(rel);
-                if candidate.is_file() {
-                    return Some(candidate);
+            for var in bases {
+                if let Some(base) = std::env::var_os(var) {
+                    let p = PathBuf::from(base).join(rel);
+                    if p.is_file() {
+                        return Some(p);
+                    }
                 }
             }
         }
@@ -288,32 +284,68 @@ fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
     Some(format!("{host}:{port}"))
 }
 
-/// Strips `"Headless"` from a real Chromium User-Agent string (`HeadlessChrome/` -> `Chrome/`)
-/// so sites see a standard Chrome browser instead of a headless automation bot (`R5`/`KK12`).
-pub fn normalize_browser_user_agent(raw: &str) -> String {
+/// Strips `"Headless"` from a real Chromium User-Agent string (`HeadlessChrome/` -> `Chrome/`).
+pub(super) fn normalize_browser_user_agent(raw: &str) -> String {
     raw.replace("HeadlessChrome/", "Chrome/")
 }
 
-/// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
-/// sandbox mode (pipe-only CDP, DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP
-/// disabled, all outbound TCP — including loopback except the preview server's exact `host:port`
-/// — routed to dead discard proxy `127.0.0.1:9`, and password manager/autofill disabled).
+fn detect_binary_chrome_major(binary: Option<&Path>) -> String {
+    binary
+        .and_then(Path::parent)
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let s = e.file_name().to_str()?.to_owned();
+            let mut it = s.split('.');
+            let maj = it.next()?.parse::<u32>().ok()?;
+            (it.clone().count() == 3 && it.all(|p| p.parse::<u32>().is_ok())).then_some(maj)
+        })
+        .max()
+        .map_or_else(|| "136".to_owned(), |n| n.to_string())
+}
+
+fn default_chrome_user_agent(major: &str) -> String {
+    let os = if cfg!(target_os = "macos") {
+        "Macintosh; Intel Mac OS X 10_15_7"
+    } else if cfg!(target_os = "windows") {
+        "Windows NT 10.0; Win64; x64"
+    } else {
+        "X11; Linux x86_64"
+    };
+    format!(
+        "Mozilla/5.0 ({os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    )
+}
+
 pub fn build_chromium_launch_args_for_mode(
     profile_dir: &Path,
     width: u32,
     height: u32,
     artifact_sandbox_allowed_url: Option<&str>,
 ) -> Vec<String> {
-    let artifact_sandbox = artifact_sandbox_allowed_url.is_some();
-    let disabled_features = if artifact_sandbox {
+    build_launch_args_inner(
+        profile_dir,
+        width,
+        height,
+        artifact_sandbox_allowed_url,
+        None,
+    )
+}
+
+fn build_launch_args_inner(
+    profile_dir: &Path,
+    width: u32,
+    height: u32,
+    artifact_sandbox_allowed_url: Option<&str>,
+    binary: Option<&Path>,
+) -> Vec<String> {
+    let sb = artifact_sandbox_allowed_url.is_some();
+    let disabled_features = if sb {
         format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
     } else {
         format!("--disable-features={BASE_DISABLED_FEATURES}")
-    };
-    let renderer_limit = if artifact_sandbox {
-        "--renderer-process-limit=2"
-    } else {
-        "--renderer-process-limit=12"
     };
     let mut args: Vec<String> = [
         "--headless=new",
@@ -330,7 +362,11 @@ pub fn build_chromium_launch_args_for_mode(
         "--metrics-recording-only",
         "--no-pings",
         "--disable-blink-features=AutomationControlled",
-        renderer_limit,
+        if sb {
+            "--renderer-process-limit=2"
+        } else {
+            "--renderer-process-limit=12"
+        },
         disabled_features.as_str(),
         "--remote-debugging-pipe",
     ]
@@ -338,15 +374,24 @@ pub fn build_chromium_launch_args_for_mode(
     .map(str::to_owned)
     .collect();
     if let Some(allowed_url) = artifact_sandbox_allowed_url {
-        args.push("--mute-audio".to_owned());
-        args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned());
-        args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned());
-        args.push("--proxy-server=http://127.0.0.1:9".to_owned());
         let bypass = match sandbox_allowed_host_port(allowed_url) {
             Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
             None => "--proxy-bypass-list=<-loopback>".to_owned(),
         };
+        args.extend(
+            [
+                "--mute-audio",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--proxy-server=http://127.0.0.1:9",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
         args.push(bypass);
+    } else {
+        let ua = default_chrome_user_agent(&detect_binary_chrome_major(binary));
+        args.push(format!("--user-agent={ua}"));
     }
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.push(format!("--window-size={width},{height}"));
@@ -368,28 +413,28 @@ pub(super) fn spawn_headless_target(
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
     };
-    let artifact_sandbox = artifact_sandbox_allowed_url.is_some();
-    let args = build_chromium_launch_args_for_mode(
+    let args = build_launch_args_inner(
         &profile_dir,
         width,
         height,
         artifact_sandbox_allowed_url,
+        Some(binary),
     );
-    let job_cap = if artifact_sandbox { 32 } else { 64 };
+    let job_cap = if artifact_sandbox_allowed_url.is_some() {
+        32
+    } else {
+        64
+    };
     #[cfg(windows)]
     let spawned = spawn_with_fd34_pipes(binary, &args, job_cap)
         .map_err(|e| format!("Failed to launch {} via pipe: {e:?}", binary.display()));
     #[cfg(unix)]
     let spawned = spawn_unix_fd34(binary, &args);
-    let (process, to_child, from_child) = match spawned {
-        Ok(parts) => parts,
-        Err(err) => {
-            if ephemeral_profile {
-                remove_profile_dir_retry(&profile_dir);
-            }
-            return Err(err);
+    let (process, to_child, from_child) = spawned.inspect_err(|_| {
+        if ephemeral_profile {
+            remove_profile_dir_retry(&profile_dir);
         }
-    };
+    })?;
     let bus = CdpPipeBus::start(to_child, from_child);
     let target = LaunchedTarget {
         process,

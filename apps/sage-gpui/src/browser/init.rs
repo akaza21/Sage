@@ -207,8 +207,6 @@ impl BrowserPane {
             muted: false,
             url_focused: false,
             url_dirty: false,
-            pending_url_select_all: false,
-            url_mouse_down_pos: None,
             programmatic_url_value: None,
             omnibox: omnibox::OmniboxState::default(),
             ntp: ntp::NtpState::new(mode.is_artifact_sandbox()),

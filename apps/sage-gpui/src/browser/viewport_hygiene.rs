@@ -161,64 +161,42 @@ pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
     no_frag[..end].to_owned()
 }
 
+const SENSITIVE_PARAM_KEYS: &[&str] = &[
+    "token",
+    "key",
+    "apikey",
+    "secret",
+    "auth",
+    "authorization",
+    "code",
+    "password",
+    "passwd",
+    "pwd",
+    "jwt",
+    "session",
+    "sid",
+    "sig",
+    "signature",
+    "credential",
+    "credentials",
+    "bearer",
+    "cookie",
+    "oauth",
+    "ticket",
+];
+
 fn is_sensitive_param_key(key: &str) -> bool {
     let lower = key.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return false;
     }
-    if matches!(
-        lower.as_str(),
-        "token"
-            | "key"
-            | "apikey"
-            | "secret"
-            | "auth"
-            | "authorization"
-            | "code"
-            | "password"
-            | "passwd"
-            | "pwd"
-            | "jwt"
-            | "session"
-            | "sid"
-            | "sig"
-            | "signature"
-            | "credential"
-            | "credentials"
-            | "bearer"
-            | "cookie"
-            | "oauth"
-            | "ticket"
-    ) {
-        return true;
-    }
-    lower.split(['_', '-', '.', '[', ']']).any(|seg| {
-        matches!(
-            seg,
-            "token"
-                | "key"
-                | "apikey"
-                | "secret"
-                | "auth"
-                | "code"
-                | "password"
-                | "passwd"
-                | "pwd"
-                | "jwt"
-                | "session"
-                | "sig"
-                | "signature"
-                | "credential"
-                | "credentials"
-                | "bearer"
-                | "cookie"
-                | "oauth"
-        )
-    }) || lower.contains("token")
-        || lower.contains("secret")
-        || lower.contains("password")
-        || lower.contains("sessionid")
-        || lower.contains("apikey")
+    SENSITIVE_PARAM_KEYS.contains(&lower.as_str())
+        || lower
+            .split(['_', '-', '.', '[', ']'])
+            .any(|seg| SENSITIVE_PARAM_KEYS.contains(&seg))
+        || ["token", "secret", "password", "sessionid", "apikey"]
+            .iter()
+            .any(|needle| lower.contains(needle))
 }
 
 fn fragment_has_sensitive_param(fragment: &str) -> bool {

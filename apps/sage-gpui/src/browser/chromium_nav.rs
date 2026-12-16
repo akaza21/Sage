@@ -94,7 +94,18 @@ impl ChromiumSession {
         let entries = hist["entries"]
             .as_array()
             .ok_or_else(|| CdpError::Command("Missing history".into()))?;
-        let target = idx + delta;
+        let mut target = idx + delta;
+        let step = if delta < 0 { -1 } else { 1 };
+        while target >= 0 && (target as usize) < entries.len() {
+            let u = entries[target as usize]["url"]
+                .as_str()
+                .unwrap_or("")
+                .trim();
+            if !u.is_empty() && !u.eq_ignore_ascii_case("about:blank") {
+                break;
+            }
+            target += step;
+        }
         if target < 0 || target as usize >= entries.len() {
             return self.capture_frame();
         }
@@ -135,18 +146,22 @@ impl ChromiumSession {
             return Ok(Vec::new());
         };
         let iter: Vec<&Value> = if forward {
-            entries.iter().skip(idx + 1).take(12).collect()
+            entries.iter().skip(idx + 1).collect()
         } else {
-            entries.iter().take(idx).rev().take(12).collect()
+            entries.iter().take(idx).rev().collect()
         };
         Ok(iter
             .into_iter()
             .filter_map(|e| {
                 let id = e["id"].as_i64()?;
-                let url = e["url"].as_str().unwrap_or("").to_owned();
+                let url = e["url"].as_str().unwrap_or("").trim().to_owned();
+                if url.is_empty() || url.eq_ignore_ascii_case("about:blank") {
+                    return None;
+                }
                 let title = e["title"].as_str().unwrap_or("").to_owned();
                 Some(super::context_menu::NavHistoryEntry { id, title, url })
             })
+            .take(12)
             .collect())
     }
 
@@ -166,7 +181,7 @@ impl ChromiumSession {
               return {{ link: a ? (a.href || '') : '', sel }}; \
             }})()"
         );
-        let Ok(val) = self.eval_value(&expr) else {
+        let Ok(val) = self.eval_isolated_or_main(&expr) else {
             return Ok(Default::default());
         };
         let link_url = val["link"]
@@ -193,9 +208,43 @@ impl ChromiumSession {
             && let Some(raw_ua) = ver["userAgent"].as_str().filter(|s| !s.is_empty())
         {
             let ua = super::chromium_launch::normalize_browser_user_agent(raw_ua);
-            if ua != raw_ua {
-                let _ = self.send_cdp("Emulation.setUserAgentOverride", json!({ "userAgent": ua }));
-            }
+            let full = ua
+                .split("Chrome/")
+                .nth(1)
+                .and_then(|r| r.split_whitespace().next())
+                .filter(|v| !v.is_empty())
+                .unwrap_or("136.0.0.0");
+            let major = full
+                .split('.')
+                .next()
+                .filter(|m| !m.is_empty())
+                .unwrap_or("136");
+            #[cfg(target_os = "windows")]
+            let (platform, pver, arch) = ("Windows", "15.0.0", "x86");
+            #[cfg(target_os = "macos")]
+            let (platform, pver, arch) = ("macOS", "14.0.0", "arm");
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let (platform, pver, arch) = ("Linux", "6.0.0", "x86");
+            let params = json!({
+                "userAgent": ua,
+                "userAgentMetadata": {
+                    "brands": [
+                        { "brand": "Google Chrome", "version": major },
+                        { "brand": "Chromium", "version": major },
+                        { "brand": "Not=A?Brand", "version": "24" }
+                    ],
+                    "fullVersionList": [
+                        { "brand": "Google Chrome", "version": full },
+                        { "brand": "Chromium", "version": full },
+                        { "brand": "Not=A?Brand", "version": "24.0.0.0" }
+                    ],
+                    "fullVersion": full,
+                    "platform": platform, "platformVersion": pver,
+                    "architecture": arch, "model": "", "mobile": false, "bitness": "64", "wow64": false
+                }
+            });
+            self.ua_override_params = Some(params.clone());
+            let _ = self.send_cdp("Emulation.setUserAgentOverride", params);
         }
     }
 

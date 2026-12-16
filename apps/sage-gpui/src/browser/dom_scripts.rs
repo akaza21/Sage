@@ -67,19 +67,11 @@ pub(super) fn build_autofill_script(
 }
 
 pub(super) fn parse_autofill_outcome(val: &Value) -> AutofillOutcome {
+    let b = |k| val.get(k).and_then(Value::as_bool).unwrap_or(false);
     AutofillOutcome {
-        origin_mismatch: val
-            .get("origin_mismatch")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        filled_password: val
-            .get("filled_password")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        filled_username: val
-            .get("filled_username")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        origin_mismatch: b("origin_mismatch"),
+        filled_password: b("filled_password"),
+        filled_username: b("filled_username"),
     }
 }
 

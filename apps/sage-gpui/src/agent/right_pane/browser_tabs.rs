@@ -305,36 +305,14 @@ impl AgentRightPane {
             .read(cx)
             .browser_tab_meta(id)
             .and_then(|m| m.title.clone());
-        if let Some(browser) = self.browsers.get(&id) {
-            browser.update(cx, |b, cx| b.toggle_pin_current_url(title, url, cx));
-        } else {
-            let runtime = self.state.read(cx).runtime.clone();
-            let pid = self
-                .state
-                .read(cx)
-                .active_project
-                .as_ref()
-                .map(|p| p.id.clone());
-            let label = title.unwrap_or_else(|| crate::browser::format_display_url(&url, false));
-            cx.spawn(async move |this, cx| {
-                let res = cx
-                    .background_executor()
-                    .spawn(async move { runtime.add_pinned_app(&label, &url, pid.as_deref()) })
-                    .await;
-                let _ = this.update(cx, |pane, cx| {
-                    pane.state.update(cx, |s, cx| {
-                        if res.is_ok() {
-                            s.rail_revision = s.rail_revision.wrapping_add(1);
-                            s.push_toast("Pinned web app saved.", false);
-                        } else if let Err(err) = res {
-                            s.push_toast(format!("Could not pin app: {err}"), true);
-                        }
-                        cx.notify();
-                    });
-                });
-            })
-            .detach();
-        }
+        let browser = self.browsers.get(&id).map(gpui::Entity::downgrade);
+        crate::browser::BrowserPane::toggle_pin_url_for_state(
+            self.state.clone(),
+            browser,
+            title,
+            url,
+            cx,
+        );
         cx.notify();
     }
 

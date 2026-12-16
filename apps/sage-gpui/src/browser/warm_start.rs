@@ -73,7 +73,6 @@ pub(super) enum WorkerCommand {
         step: i32,
     },
     ClearFind,
-    SetCommentMode(bool),
     CommentHover(f64, f64),
     CommentPickElement {
         x: f64,
@@ -186,10 +185,7 @@ impl WorkerOutbox {
     }
 
     pub(super) fn push(&self, f: impl FnOnce(&mut WorkerBatch)) {
-        let mut g = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = super::cdp_wire::lock(&self.0);
         f(&mut g);
         g.dirty = true;
         drop(g);
@@ -197,20 +193,14 @@ impl WorkerOutbox {
     }
 
     pub(super) fn mark_closed(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .closed = true;
+        super::cdp_wire::lock(&self.0).closed = true;
         self.1.notify_one();
     }
 
     pub(super) async fn recv(&self) -> Option<WorkerBatch> {
         loop {
             let b = {
-                let mut g = self
-                    .0
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut g = super::cdp_wire::lock(&self.0);
                 let closed = g.closed;
                 let taken = std::mem::take(&mut *g);
                 g.closed = closed;

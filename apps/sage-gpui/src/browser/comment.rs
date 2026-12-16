@@ -63,10 +63,8 @@ impl BrowserPane {
             self.comment_drag = None;
             self.annotation.hover_css_rect = None;
             self.annotation.area_capture_armed = false;
+            self.annotation.markers_hidden = false;
             self.dismiss_pane_popovers(cx);
-            if let Some(worker) = &self.worker {
-                worker.submit_command(self.nav_seq, WorkerCommand::SetCommentMode(true));
-            }
             if self.is_live() {
                 window.focus(&self.preview_focus, cx);
             }
@@ -78,30 +76,33 @@ impl BrowserPane {
         self.comment_mode
     }
 
-    /// Exits annotation mode while preserving accumulated marks until Send or Discard (`N9`).
+    /// Exits annotation mode and clears pending marks and floating bar (`P2-6`).
     pub(super) fn exit_comment_mode(&mut self, cx: &mut Context<Self>) {
         if !self.comment_mode
             && self.comment_drag.is_none()
             && self.annotation.hover_css_rect.is_none()
+            && self.annotation.marks.is_empty()
         {
             return;
         }
         self.comment_mode = false;
-        self.comment_drag = None;
-        self.annotation.hover_css_rect = None;
         self.annotation.area_capture_armed = false;
-        self.annotation.bar_drag_start = None;
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetCommentMode(false));
-        }
+        self.annotation.markers_hidden = false;
+        self.clear_annotations_for_navigation();
         cx.notify();
     }
 
-    pub(super) fn discard_annotations(&mut self, cx: &mut Context<Self>) {
+    /// Clears stale annotation marks on main-frame navigation (`P2-6`).
+    pub(super) fn clear_annotations_for_navigation(&mut self) {
         self.annotation.marks.clear();
         self.annotation.hover_css_rect = None;
-        self.annotation.area_capture_armed = false;
+        self.annotation.bar_drag_start = None;
         self.comment_drag = None;
+    }
+
+    pub(super) fn discard_annotations(&mut self, cx: &mut Context<Self>) {
+        self.annotation.area_capture_armed = false;
+        self.clear_annotations_for_navigation();
         cx.notify();
     }
 
@@ -218,6 +219,7 @@ impl BrowserPane {
         let refs: Vec<&BrowserElement> = confirmed.iter().collect();
         let mut payload = String::new();
         render_element_prompt(&mut payload, &refs);
+        let payload = sage_browser::redact_console(payload.trim_start());
         let count = confirmed.len();
         let label = if count == 1 {
             "1 annotation".to_owned()
@@ -231,17 +233,8 @@ impl BrowserPane {
             .clone()
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
         self.state.update(cx, |s, cx| {
-            let added = s.push_rich_context_chip(
-                &chat_key,
-                label.clone(),
-                payload.trim_start().to_owned(),
-                details,
-                images,
-                cx,
-            );
-            if added {
-                s.push_toast(format!("Attached {label} to chat."), false);
-            }
+            // LL6: the composer chip itself is the feedback; do not emit an extra toast.
+            let _ = s.push_rich_context_chip(&chat_key, label, payload, details, images, cx);
             cx.notify();
         });
         self.exit_comment_mode(cx);

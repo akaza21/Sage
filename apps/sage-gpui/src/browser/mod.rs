@@ -48,18 +48,15 @@ mod worker;
 mod worker_dispatch;
 
 pub use cdp_wire::extract_top_level_cdp_id;
-pub use chromium_launch::{
-    build_chromium_launch_args, build_chromium_launch_args_for_mode, normalize_browser_user_agent,
-};
+pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
 pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
 };
-pub use comment_cdp::readable_element_label;
 pub use console_drawer::{ConsoleDrawerState, ConsoleFilter};
 pub use downloads::{
     DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot, has_active_downloads,
-    has_download_entries, sync_download_preferences, take_download_toasts,
+    sync_download_preferences, take_download_toasts,
 };
 pub use downloads_actions::{
     cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
@@ -203,8 +200,6 @@ pub struct BrowserPane {
     pub(super) muted: bool,
     pub(super) url_focused: bool,
     pub(super) url_dirty: bool,
-    pub(super) pending_url_select_all: bool,
-    pub(super) url_mouse_down_pos: Option<gpui::Point<Pixels>>,
     pub(super) programmatic_url_value: Option<String>,
     omnibox: omnibox::OmniboxState,
     ntp: ntp::NtpState,

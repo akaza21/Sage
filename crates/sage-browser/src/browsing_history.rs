@@ -62,8 +62,8 @@ enum Read {
     ListDownloads {
         reply: Reply<Vec<PersistedDownload>>,
     },
-    RemoveDownloadByPath {
-        final_path: String,
+    RemoveDownloadById {
+        id: i64,
         reply: Reply<usize>,
     },
     ClearDownloads {
@@ -152,9 +152,8 @@ impl BrowsingHistory {
         self.ask(|reply| Read::ListDownloads { reply })
     }
 
-    pub fn remove_download_by_path(&self, final_path: &str) -> Result<usize, BrowsingHistoryError> {
-        let final_path = final_path.to_owned();
-        self.ask(|reply| Read::RemoveDownloadByPath { final_path, reply })
+    pub fn remove_download_by_id(&self, id: i64) -> Result<usize, BrowsingHistoryError> {
+        self.ask(|reply| Read::RemoveDownloadById { id, reply })
     }
 
     pub fn clear_downloads(&self) -> Result<usize, BrowsingHistoryError> {
@@ -397,12 +396,10 @@ fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read
             let _ = reply
                 .send(opened.and_then(|connection| connection.list_downloads().map_err(failed)));
         }
-        Read::RemoveDownloadByPath { final_path, reply } => {
-            let _ = reply.send(opened.and_then(|connection| {
-                connection
-                    .remove_download_by_path(&final_path)
-                    .map_err(failed)
-            }));
+        Read::RemoveDownloadById { id, reply } => {
+            let _ = reply.send(
+                opened.and_then(|connection| connection.remove_download_by_id(id).map_err(failed)),
+            );
         }
         Read::ClearDownloads { reply } => {
             let _ = reply

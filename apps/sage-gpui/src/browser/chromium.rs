@@ -72,6 +72,7 @@ pub(super) struct ChromiumSession {
     pub(super) find_world_id: Option<i64>,
     pub(super) console_subscribed: bool,
     pub(super) pending_console: Vec<(String, String)>,
+    pub(super) ua_override_params: Option<Value>,
 }
 
 impl Drop for ChromiumSession {
@@ -134,6 +135,7 @@ impl ChromiumSession {
             find_world_id: None,
             console_subscribed: false,
             pending_console: Vec::new(),
+            ua_override_params: None,
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -170,28 +172,17 @@ impl ChromiumSession {
         vp: super::warm_start::ViewportSpec,
         dark_mode: bool,
     ) -> Result<Self, String> {
-        let target = handle.attach()?;
-        Self::from_target(target, vp, dark_mode, None, false, true)
+        Self::from_target(handle.attach()?, vp, dark_mode, None, false, true)
     }
 
     pub(super) fn drain_adopted_popups(&mut self) -> Vec<AdoptedPopupHandle> {
         let (Some(rx), Some((host, _))) = (&self.popup_rx, &self.popup_host) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        while out.len() < 4 {
-            match rx.try_recv() {
-                Ok((target_id, initial_url)) => {
-                    out.push(AdoptedPopupHandle::new(
-                        Arc::clone(host),
-                        target_id,
-                        initial_url,
-                    ));
-                }
-                Err(_) => break,
-            }
-        }
-        out
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .take(4)
+            .map(|(tid, url)| AdoptedPopupHandle::new(Arc::clone(host), tid, url))
+            .collect()
     }
 
     pub(super) fn target_closed_by_page(&self) -> bool {
@@ -221,11 +212,7 @@ impl ChromiumSession {
             self.apply_normal_chrome_user_agent();
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
-                json!({
-                    "autoAttach": true,
-                    "waitForDebuggerOnStart": false,
-                    "flatten": true,
-                }),
+                json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }),
             );
             self.audio
                 .install_initial_probe(&self.bus, &self.session_id);
@@ -347,6 +334,7 @@ impl ChromiumSession {
     }
 
     pub(super) fn handle_session_event(&mut self, msg: &Value) -> Result<(), CdpError> {
+        apply_ua_to_child_session(&self.bus, self.ua_override_params.as_ref(), msg);
         self.record_console_event_if_subscribed(msg);
         self.audio
             .handle_event(&self.bus, self.sandbox.is_some(), msg);
@@ -354,10 +342,15 @@ impl ChromiumSession {
     }
 
     pub(super) fn drain_and_process_events(&mut self) {
-        let sub = self.console_subscribed && self.sandbox.is_none();
-        let pending = &mut self.pending_console;
+        let (sub, pending, bus, ua) = (
+            self.console_subscribed && self.sandbox.is_none(),
+            &mut self.pending_console,
+            &self.bus,
+            self.ua_override_params.as_ref(),
+        );
         self.audio
-            .drain_events_with(&self.bus, &self.session_id, self.sandbox.is_some(), |msg| {
+            .drain_events_with(bus, &self.session_id, self.sandbox.is_some(), |msg| {
+                apply_ua_to_child_session(bus, ua, msg);
                 if sub {
                     super::console_drawer::push_pending_cdp_console(pending, msg);
                 }
@@ -385,11 +378,13 @@ impl ChromiumSession {
     pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
         if frozen {
             let _ = self.stop_screencast();
-            let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": "frozen" }));
         } else {
             self.drain_and_process_events();
-            let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": "active" }));
         }
+        let _ = self.send_cdp(
+            "Page.setWebLifecycleState",
+            json!({ "state": if frozen { "frozen" } else { "active" } }),
+        );
         Ok(())
     }
 
@@ -404,11 +399,11 @@ impl ChromiumSession {
     }
 
     pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
-        let res = self.send_cdp(
+        Ok(self.send_cdp(
             "Runtime.evaluate",
             json!({ "expression": expression, "returnByValue": true }),
-        )?;
-        Ok(res["result"]["value"].clone())
+        )?["result"]["value"]
+            .clone())
     }
 
     pub(super) fn send_cdp_sensitive(
@@ -431,5 +426,14 @@ impl ChromiumSession {
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
         self.bus
             .send_command(Some(&self.session_id), method, params)
+    }
+}
+
+fn apply_ua_to_child_session(bus: &CdpPipeBus, ua_params: Option<&Value>, msg: &Value) {
+    if let Some(params) = ua_params
+        && msg["method"].as_str() == Some("Target.attachedToTarget")
+        && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_str)
+    {
+        let _ = bus.send_command_async(Some(sid), "Emulation.setUserAgentOverride", params.clone());
     }
 }

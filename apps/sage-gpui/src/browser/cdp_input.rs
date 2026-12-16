@@ -124,19 +124,10 @@ pub(super) fn key_input_from_gpui(ev: &KeyDownEvent) -> Option<KeyInputSpec> {
         return None;
     }
     let m = &ks.modifiers;
-    let mut modifiers = 0u8;
-    if m.alt {
-        modifiers |= 1;
-    }
-    if m.control {
-        modifiers |= 2;
-    }
-    if m.platform {
-        modifiers |= 4;
-    }
-    if m.shift {
-        modifiers |= 8;
-    }
+    let modifiers = u8::from(m.alt)
+        | (u8::from(m.control) << 1)
+        | (u8::from(m.platform) << 2)
+        | (u8::from(m.shift) << 3);
     let has_shortcut_mod = m.control || m.alt || m.platform;
     let text = if has_shortcut_mod {
         None
@@ -210,41 +201,22 @@ pub(super) fn dispatch_key(
 ) -> Result<FrameSnapshot, CdpError> {
     let (cdp_key, code, vk) = cdp_key_mapping(&spec.key, spec.text.as_deref());
     tracing::debug!(key = %cdp_key, code = %code, vk, mods = spec.modifiers, has_text = spec.text.is_some(), "browser cdp Input.dispatchKeyEvent");
-    session.send_cdp(
-        "Input.dispatchKeyEvent",
+    let key_msg = |kind: &str| {
         json!({
-            "type": "rawKeyDown",
-            "key": cdp_key,
-            "code": code,
-            "windowsVirtualKeyCode": vk,
-            "nativeVirtualKeyCode": vk,
-            "modifiers": spec.modifiers,
-        }),
-    )?;
+            "type": kind, "key": cdp_key, "code": code,
+            "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "modifiers": spec.modifiers,
+        })
+    };
+    session.send_cdp("Input.dispatchKeyEvent", key_msg("rawKeyDown"))?;
     if let Some(ref text) = spec.text
         && !text.is_empty()
     {
         session.send_cdp(
             "Input.dispatchKeyEvent",
-            json!({
-                "type": "char",
-                "text": text,
-                "unmodifiedText": text,
-                "modifiers": spec.modifiers,
-            }),
+            json!({ "type": "char", "text": text, "unmodifiedText": text, "modifiers": spec.modifiers }),
         )?;
     }
-    session.send_cdp(
-        "Input.dispatchKeyEvent",
-        json!({
-            "type": "keyUp",
-            "key": cdp_key,
-            "code": code,
-            "windowsVirtualKeyCode": vk,
-            "nativeVirtualKeyCode": vk,
-            "modifiers": spec.modifiers,
-        }),
-    )?;
+    session.send_cdp("Input.dispatchKeyEvent", key_msg("keyUp"))?;
     thread::sleep(Duration::from_millis(40));
     session.capture_frame()
 }

@@ -78,70 +78,61 @@ impl BrowserNavError {
             host.clone()
         };
         let code = extract_net_error_code(raw_error);
-        match code.as_str() {
-            "ERR_NAME_NOT_RESOLVED" => Self {
-                url: url.to_owned(),
-                host,
-                heading: "This site can't be reached".to_owned(),
-                detail: format!("{label}'s server IP address could not be found."),
-                suggestions: vec![
+        let (heading, detail, suggestions): (&str, String, Vec<&'static str>) = match code.as_str()
+        {
+            "ERR_NAME_NOT_RESOLVED" => (
+                "This site can't be reached",
+                format!("{label}'s server IP address could not be found."),
+                vec![
                     "Checking the address for a typo",
                     "Checking your internet connection",
                 ],
-                code,
-            },
-            "ERR_CONNECTION_REFUSED" => Self {
-                url: url.to_owned(),
-                host,
-                heading: "This site can't be reached".to_owned(),
-                detail: format!("{label} refused to connect."),
-                suggestions: vec![
+            ),
+            "ERR_CONNECTION_REFUSED" => (
+                "This site can't be reached",
+                format!("{label} refused to connect."),
+                vec![
                     "Checking that the server is running",
                     "Checking the host and port number",
                 ],
-                code,
-            },
-            "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => Self {
-                url: url.to_owned(),
-                host,
-                heading: "This site can't be reached".to_owned(),
-                detail: format!("{label} took too long to respond."),
-                suggestions: vec![
+            ),
+            "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => (
+                "This site can't be reached",
+                format!("{label} took too long to respond."),
+                vec![
                     "Checking your internet connection",
                     "Reloading the page in a moment",
                 ],
-                code,
-            },
-            c if c.starts_with("ERR_CERT_") || c.starts_with("ERR_SSL_") => Self {
-                url: url.to_owned(),
-                host,
-                heading: "Your connection is not private".to_owned(),
-                detail: format!("Sage couldn't verify the security certificate for {label}."),
-                suggestions: vec![
+            ),
+            c if c.starts_with("ERR_CERT_") || c.starts_with("ERR_SSL_") => (
+                "Your connection is not private",
+                format!("Sage couldn't verify the security certificate for {label}."),
+                vec![
                     "Checking that the site address is correct",
                     "Checking your system date and time",
                 ],
-                code,
-            },
-            "ERR_INVALID_URL" => Self {
-                url: url.to_owned(),
-                host,
-                heading: "This site can't be reached".to_owned(),
-                detail: raw_error.trim().to_owned(),
-                suggestions: vec!["Checking the address for a typo"],
-                code,
-            },
-            _ => Self {
-                url: url.to_owned(),
-                host,
-                heading: "This site can't be reached".to_owned(),
-                detail: format!("{label} could not be loaded right now."),
-                suggestions: vec![
+            ),
+            "ERR_INVALID_URL" => (
+                "This site can't be reached",
+                raw_error.trim().to_owned(),
+                vec!["Checking the address for a typo"],
+            ),
+            _ => (
+                "This site can't be reached",
+                format!("{label} could not be loaded right now."),
+                vec![
                     "Checking the address for a typo",
                     "Checking your internet connection",
                 ],
-                code,
-            },
+            ),
+        };
+        Self {
+            url: url.to_owned(),
+            host,
+            heading: heading.to_owned(),
+            detail,
+            suggestions,
+            code,
         }
     }
 }

@@ -42,7 +42,9 @@ pub(crate) fn record_download(
         || final_path.len() > 2048
         || completed_at < 0
     {
-        return Ok(0);
+        return Err(rusqlite::Error::InvalidParameterName(
+            "invalid persisted browser download row".into(),
+        ));
     }
     let tx = connection.transaction()?;
     tx.execute(
@@ -93,14 +95,8 @@ pub(crate) fn list_downloads(connection: &Connection) -> rusqlite::Result<Vec<Pe
     Ok(rows)
 }
 
-pub(crate) fn remove_download_by_path(
-    connection: &Connection,
-    final_path: &str,
-) -> rusqlite::Result<usize> {
-    connection.execute(
-        "DELETE FROM browser_downloads WHERE final_path = ?1",
-        params![final_path],
-    )
+pub(crate) fn remove_download_by_id(connection: &Connection, id: i64) -> rusqlite::Result<usize> {
+    connection.execute("DELETE FROM browser_downloads WHERE id = ?1", params![id])
 }
 
 pub(crate) fn clear_downloads(connection: &Connection) -> rusqlite::Result<usize> {

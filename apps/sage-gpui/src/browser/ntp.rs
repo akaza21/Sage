@@ -16,7 +16,7 @@ use sage_browser::BrowsingHistory;
 use url::Url;
 
 use crate::loading::{
-    DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner,
+    DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
 use crate::theme::SagePalette;
 
@@ -408,7 +408,7 @@ pub(crate) fn render_browser_tab_icon(
             .flex()
             .items_center()
             .justify_center()
-            .child(render_spinner(
+            .child(render_spinner_unfocused(
                 SharedString::from(format!("browser-tab-ring-{tab_id}")),
                 SpinnerSize::Md,
                 p.text_primary,

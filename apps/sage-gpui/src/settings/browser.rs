@@ -54,7 +54,9 @@ pub(super) fn render_browser(
                     search_engine == eng,
                     true,
                     &palette,
-                    cx.listener(move |this, _, _, cx| this.set_search_engine(eng, cx)),
+                    cx.listener(move |this, _, _, cx| {
+                        this.update_browser_prefs(|p| p.search_engine = eng, cx);
+                    }),
                 )),
         );
     }
@@ -71,7 +73,7 @@ pub(super) fn render_browser(
                     show_full_url,
                     palette,
                     cx.listener(move |this, _, _, cx| {
-                        this.set_show_full_url(!show_full_url, cx);
+                        this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
                     }),
                 )),
         ))
@@ -344,31 +346,13 @@ fn render_pinned_app_row(
 }
 
 impl SettingsView {
-    pub(super) fn set_show_full_url(&mut self, show_full_url: bool, cx: &mut Context<Self>) {
-        self.save_browser_prefs(
-            BrowserPreferences {
-                show_full_url,
-                ..self.browser_prefs.clone()
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn set_search_engine(
+    pub(super) fn update_browser_prefs(
         &mut self,
-        search_engine: SearchEngine,
+        f: impl FnOnce(&mut BrowserPreferences),
         cx: &mut Context<Self>,
     ) {
-        self.save_browser_prefs(
-            BrowserPreferences {
-                search_engine,
-                ..self.browser_prefs.clone()
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn save_browser_prefs(&mut self, next: BrowserPreferences, cx: &mut Context<Self>) {
+        let mut next = self.browser_prefs.clone();
+        f(&mut next);
         let rt = self.state.read(cx).runtime.clone();
         match rt.settings().set_browser_preferences(next) {
             Ok(saved) => {

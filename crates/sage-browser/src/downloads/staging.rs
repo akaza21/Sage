@@ -14,14 +14,25 @@ pub enum PublishMode {
     ReplaceConfirmed,
 }
 
+fn check_canceled(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "download canceled",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
-pub struct Staging {
+pub(crate) struct Staging {
     directory: PathBuf,
-    pub path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 impl Staging {
-    pub fn create(folder: &Path) -> io::Result<Self> {
+    pub(crate) fn create(folder: &Path) -> io::Result<Self> {
         let directory = folder.join(format!(".sage-download-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory)?;
         Ok(Self {
@@ -31,9 +42,15 @@ impl Staging {
     }
 
     /// Streams `source` into this staging file in 64 KiB chunks without imposing the short
-    /// metadata deadline on byte copies (`P2-1`), checking `cancel` between chunks.
-    pub fn copy_from(&self, source: &Path, cancel: &AtomicBool) -> io::Result<u64> {
+    /// metadata deadline on byte copies (`P2-1`, `P3-1`), checking `cancel` and reporting progress.
+    pub(crate) fn copy_from(
+        &self,
+        source: &Path,
+        cancel: &AtomicBool,
+        on_progress: &mut dyn FnMut(u64, u64),
+    ) -> io::Result<u64> {
         let mut src = File::open(source)?;
+        let expected = src.metadata().map(|m| m.len()).unwrap_or(0);
         let mut dst = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -41,25 +58,21 @@ impl Staging {
         let mut buf = vec![0u8; COPY_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
-            if cancel.load(Ordering::Acquire) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "download canceled",
-                ));
-            }
+            check_canceled(cancel)?;
             let n = src.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             dst.write_all(&buf[..n])?;
             total = total.saturating_add(n as u64);
+            on_progress(total, expected.max(total));
         }
         dst.sync_all()?;
         Ok(total)
     }
 
     /// Single atomic candidate/replace publish loop shared by reservation and staged downloads.
-    pub fn publish(
+    pub(crate) fn publish(
         &self,
         folder: &Path,
         name: &str,
@@ -71,7 +84,7 @@ impl Staging {
 
     /// Always removes the staging file and temporary `.sage-download-*` directory regardless of
     /// whether any prior deadline expired (`P2-1`).
-    pub fn cleanup(self) {
+    pub(crate) fn cleanup(self) {
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_dir(&self.directory);
     }
@@ -119,26 +132,29 @@ pub fn publish_staged(
     mode: PublishMode,
     metadata_deadline: Deadline,
     cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<PathBuf> {
+    check_canceled(cancel)?;
     match move_staged_path(staging_path, folder, name, mode, metadata_deadline) {
         Ok(dest) => Ok(dest),
         Err(err) if is_cross_device(&err) => {
-            publish_cross_volume(staging_path, folder, name, mode, cancel)
+            publish_cross_volume(staging_path, folder, name, mode, cancel, on_progress)
         }
         Err(err) => Err(err),
     }
 }
 
-pub fn publish_cross_volume(
+fn publish_cross_volume(
     staging_path: &Path,
     folder: &Path,
     name: &str,
     mode: PublishMode,
     cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<PathBuf> {
     let staged = Staging::create(folder)?;
     let res = (|| -> io::Result<PathBuf> {
-        staged.copy_from(staging_path, cancel)?;
+        staged.copy_from(staging_path, cancel, on_progress)?;
         staged.publish(
             folder,
             name,

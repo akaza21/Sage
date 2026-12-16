@@ -74,6 +74,10 @@ pub(super) fn render_toolbar(
     let centered_host = (!pane.url_focused && !pane.url_dirty && !show_full_url)
         .then(|| active_display_url.map(|u| super::omnibox::format_display_url(u, false)))
         .flatten();
+    let show_sec_badge = pane.url_focused
+        || pane.url_dirty
+        || pane.omnibox.site_info_open
+        || security != UrlSecurityKind::SecureHttps;
     let ask_pill = super::comment_ui::render_ask_harness_pill(pane, p, cx);
     let bar = h_flex()
         .h(px(42.0))
@@ -130,90 +134,95 @@ pub(super) fn render_toolbar(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
-                .capture_any_mouse_down(cx.listener(
-                    |this, ev: &gpui::MouseDownEvent, window, cx| {
-                        if ev.button == MouseButton::Left {
-                            this.on_url_bar_mouse_down(ev.position, window, cx);
-                        }
-                    },
-                ))
-                .capture_any_mouse_up(cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
-                    if ev.button == MouseButton::Left {
-                        this.on_url_bar_mouse_up(ev.position, window, cx);
-                    }
-                }))
                 .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                     this.on_url_bar_key_down(ev, window, cx);
                 }))
+                .when(show_sec_badge, |bar| {
+                    bar.child(
+                        div()
+                            .id("browser-url-security")
+                            .debug_selector(|| "browser-url-security".into())
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .px(px(3.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(|h| h.bg(p.row_hover))
+                            .tooltip(|win, cx| Tooltip::new("Site information").build(win, cx))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.url_focused = false;
+                                window.focus(&this.pane_focus, cx);
+                                this.omnibox.site_info_open = !this.omnibox.site_info_open;
+                                this.menu_open = false;
+                                this.autofill_open = false;
+                                this.omnibox.open = false;
+                                cx.notify();
+                            }))
+                            .child(sec_icon)
+                            .when(security == UrlSecurityKind::InsecureHttp, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(p.warning)
+                                        .child("Not secure"),
+                                )
+                            }),
+                    )
+                })
                 .child(
                     div()
-                        .id("browser-url-security")
-                        .debug_selector(|| "browser-url-security".into())
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .px(px(3.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(|h| h.bg(p.row_hover))
-                        .tooltip(|win, cx| Tooltip::new("Site information").build(win, cx))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            window.focus(&this.pane_focus, cx);
-                            this.omnibox.site_info_open = !this.omnibox.site_info_open;
-                            this.menu_open = false;
-                            this.autofill_open = false;
-                            this.omnibox.open = false;
-                            cx.notify();
-                        }))
-                        .child(sec_icon)
-                        .when(security == UrlSecurityKind::InsecureHttp, |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(p.warning)
-                                    .child("Not secure"),
-                            )
-                        }),
-                )
-                .child(if let Some(host) = centered_host {
-                    h_flex()
-                        .id("browser-url-host-pill")
-                        .debug_selector(|| "browser-url-host-pill".into())
+                        .id("browser-url-input-wrap")
+                        .relative()
                         .flex_1()
                         .min_w_0()
                         .h_full()
+                        .flex()
                         .items_center()
-                        .justify_center()
-                        .cursor_text()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.focus_address_bar(window, cx);
-                            }),
-                        )
+                        .capture_any_mouse_down(cx.listener(
+                            |this, ev: &gpui::MouseDownEvent, window, cx| {
+                                if ev.button == MouseButton::Left && !this.url_focused {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    this.focus_address_bar(window, cx);
+                                }
+                            },
+                        ))
                         .child(
                             div()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .text_color(p.text_primary)
-                                .child(host),
+                                .flex_1()
+                                .min_w_0()
+                                .when(centered_host.is_some(), |d| d.opacity(0.0))
+                                .child(
+                                    Input::new(&pane.url_input)
+                                        .small()
+                                        .appearance(false)
+                                        .bordered(false),
+                                ),
                         )
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            Input::new(&pane.url_input)
-                                .small()
-                                .appearance(false)
-                                .bordered(false),
-                        )
-                        .into_any_element()
-                }),
+                        .when_some(centered_host, |wrap, host| {
+                            wrap.child(
+                                h_flex()
+                                    .id("browser-url-host-pill")
+                                    .debug_selector(|| "browser-url-host-pill".into())
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(p.composer)
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_text()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(12.5))
+                                            .text_color(p.text_primary)
+                                            .child(host),
+                                    ),
+                            )
+                        }),
+                ),
         )
         .when(autofill_on, |bar| {
             bar.child(
@@ -254,7 +263,7 @@ pub(super) fn render_toolbar(
         .child(
             nav_icon_btn(
                 "browser-menu-trigger",
-                IconName::EllipsisVertical,
+                IconName::Ellipsis,
                 "More options",
                 true,
                 p,

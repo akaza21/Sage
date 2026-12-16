@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{App, ClipboardItem, Context, Entity, Window};
+
+use crate::state::WorkbenchState;
 
 use super::BrowserPane;
 use super::fetch;
@@ -11,17 +13,21 @@ use super::worker::WorkerCommand;
 const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
 impl BrowserPane {
+    fn clear_find_runtime(&mut self) {
+        self.find_matches = None;
+        self.find_task = None;
+        self.find_in_flight = false;
+        self.find_pending_step = 0;
+        if let Some(worker) = &self.worker {
+            self.find_seq = self.find_seq.wrapping_add(1);
+            worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
+        }
+    }
+
     pub(super) fn run_find_in_page(&mut self, cx: &mut Context<Self>) {
         let query = self.find_input.read(cx).value().to_string();
         if query.trim().is_empty() {
-            self.find_matches = None;
-            self.find_task = None;
-            self.find_in_flight = false;
-            self.find_pending_step = 0;
-            if let Some(worker) = &self.worker {
-                self.find_seq = self.find_seq.wrapping_add(1);
-                worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
-            }
+            self.clear_find_runtime();
             cx.notify();
             return;
         }
@@ -78,20 +84,16 @@ impl BrowserPane {
             return;
         }
         self.find_open = false;
-        self.find_matches = None;
-        self.find_task = None;
-        self.find_in_flight = false;
-        self.find_pending_step = 0;
-        if let Some(worker) = &self.worker {
-            self.find_seq = self.find_seq.wrapping_add(1);
-            worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
-        }
+        self.clear_find_runtime();
         // II1: return keyboard focus to the live page (or pane) so Ctrl+F and typing keep working.
-        if self.is_live() {
-            window.focus(&self.preview_focus, cx);
-        } else {
-            window.focus(&self.pane_focus, cx);
-        }
+        window.focus(
+            if self.is_live() {
+                &self.preview_focus
+            } else {
+                &self.pane_focus
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -169,52 +171,79 @@ impl BrowserPane {
         self.pinned_apps.iter().any(|app| app.url == url)
     }
 
-    /// One-click Pin / Unpin for the tab-hover pin icon beside `×` (`T6`).
-    pub(crate) fn toggle_pin_current_url(
-        &mut self,
+    /// Single shared Pin / Unpin toggle (`P3-13`, `T6`) used for both live and sleeping tabs.
+    pub(crate) fn toggle_pin_url_for_state(
+        state: Entity<WorkbenchState>,
+        browser: Option<gpui::WeakEntity<BrowserPane>>,
         title: Option<String>,
         url: String,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) {
-        if let Some(existing) = self.pinned_apps.iter().find(|app| app.url == url) {
-            let id = existing.id.clone();
-            self.delete_pinned_app(id, cx);
-            return;
-        }
         let normalized = match fetch::validate_and_normalize_url(&url) {
             Ok(u) => u.to_string(),
             Err(err) => {
-                self.toast(err, true, cx);
+                state.update(cx, |s, cx| {
+                    s.push_toast(err, true);
+                    cx.notify();
+                });
                 return;
             }
         };
         let label = title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| super::omnibox::format_display_url(&normalized, false));
-        let runtime = self.state.read(cx).runtime.clone();
-        let project_id = self.pinned_project_id.clone();
-        self.pin_task = Some(cx.spawn(async move |this, cx| {
-            let outcome =
-                cx.background_executor()
-                    .spawn(async move {
-                        runtime.add_pinned_app(&label, &normalized, project_id.as_deref())
-                    })
-                    .await;
-            let _ = this.update(cx, |this, cx| {
-                match outcome {
-                    Ok(updated) => {
-                        this.pinned_apps = updated;
-                        this.state.update(cx, |s, cx| {
-                            s.rail_revision = s.rail_revision.wrapping_add(1);
-                            s.push_toast("Pinned web app saved.", false);
-                            cx.notify();
-                        });
+        let (runtime, project_id) = {
+            let s = state.read(cx);
+            (
+                s.runtime.clone(),
+                s.active_project.as_ref().map(|p| p.id.clone()),
+            )
+        };
+        cx.spawn(async move |cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let existing = runtime
+                        .pinned_apps(project_id.as_deref())
+                        .into_iter()
+                        .find(|a| a.url == url || a.url == normalized);
+                    if let Some(app) = existing {
+                        runtime
+                            .delete_pinned_app(&app.id, project_id.as_deref())
+                            .map(|updated| (false, updated))
+                    } else {
+                        runtime
+                            .add_pinned_app(&label, &normalized, project_id.as_deref())
+                            .map(|updated| (true, updated))
                     }
-                    Err(err) => this.toast(format!("Could not pin app: {err}"), true, cx),
+                })
+                .await;
+            state.update(cx, |s, cx| {
+                match outcome {
+                    Ok((pinned, updated)) => {
+                        if let Some(b) = browser {
+                            let _ = b.update(cx, |pane, cx| {
+                                pane.pinned_apps = updated;
+                                cx.notify();
+                            });
+                        }
+                        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
+                        s.rail_revision = s.rail_revision.wrapping_add(1);
+                        s.push_toast(
+                            if pinned {
+                                "Pinned web app saved."
+                            } else {
+                                "Pinned web app removed."
+                            },
+                            false,
+                        );
+                    }
+                    Err(err) => s.push_toast(format!("Could not update pinned app: {err}"), true),
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
     }
 
     pub(super) fn submit_pin_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -249,31 +278,6 @@ impl BrowserPane {
                         });
                     }
                     Err(err) => this.toast(format!("Could not pin app: {err}"), true, cx),
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    pub(super) fn delete_pinned_app(&mut self, id: String, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let project_id = self.pinned_project_id.clone();
-        self.pin_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move { runtime.delete_pinned_app(&id, project_id.as_deref()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                match outcome {
-                    Ok(updated) => {
-                        this.pinned_apps = updated;
-                        this.state.update(cx, |s, cx| {
-                            s.rail_revision = s.rail_revision.wrapping_add(1);
-                            s.push_toast("Pinned web app removed.", false);
-                            cx.notify();
-                        });
-                    }
-                    Err(err) => this.toast(format!("Could not remove app: {err}"), true, cx),
                 }
                 cx.notify();
             });

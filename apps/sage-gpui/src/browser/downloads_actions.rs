@@ -8,7 +8,9 @@ use std::sync::atomic::Ordering;
 use sage_browser::{DownloadDeadline, default_downloads_dir, submit_download};
 use serde_json::json;
 
-use super::downloads::{HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, bump_revision, lock_downloads};
+use super::downloads::{
+    HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, bump_revision, lock_downloads, mark_download_missing,
+};
 use super::downloads_ops::{
     PublishJob, admit_or_default_download_folder, complete_save_as_download,
     prepare_default_publish_job, schedule_publish,
@@ -70,10 +72,7 @@ pub fn cancel_download(id: u64) -> bool {
         let guid = g.meta.get(&id).map(|m| m.guid.clone());
         let path = g.meta.get_mut(&id).map(|meta| {
             meta.cancel_flag.store(true, Ordering::Release);
-            meta.awaiting_dangerous = false;
-            meta.awaiting_save_as = false;
-            meta.publishing = false;
-            meta.retryable = false;
+            meta.clear_pending();
             meta.staging_path.clone()
         });
         let ok = g.registry.cancel(HOST_DOWNLOAD_TAB_ID, id);
@@ -99,64 +98,64 @@ fn persisted_row_for_id(g: &super::downloads::DownloadsInner, id: u64) -> Option
         .position(|(p, _)| p.id.max(0) as u64 == raw)
 }
 
-pub fn open_download(id: u64) -> Result<(), String> {
-    let (path, dangerous, missing) = {
-        let g = lock_downloads();
-        if let Some(idx) = persisted_row_for_id(&g, id) {
-            let (p, m) = &g.persisted[idx];
-            (std::path::PathBuf::from(&p.final_path), p.dangerous, *m)
-        } else {
-            let meta = g
-                .meta
-                .get(&id)
-                .ok_or_else(|| "Download not found.".to_owned())?;
-            let path = meta
-                .final_path
-                .clone()
-                .ok_or_else(|| "Download is not complete yet.".to_owned())?;
-            (path, meta.dangerous, meta.file_missing)
-        }
-    };
+fn resolve_completed_download(id: u64) -> Result<(PathBuf, bool, bool), String> {
+    let g = lock_downloads();
+    if let Some(idx) = persisted_row_for_id(&g, id) {
+        let (p, m) = &g.persisted[idx];
+        return Ok((PathBuf::from(&p.final_path), p.dangerous, *m));
+    }
+    let meta = g
+        .meta
+        .get(&id)
+        .ok_or_else(|| "Download not found.".to_owned())?;
+    let path = meta
+        .final_path
+        .clone()
+        .ok_or_else(|| "Download is not complete yet.".to_owned())?;
+    Ok((path, meta.dangerous, meta.file_missing))
+}
+
+fn run_download_file_op(
+    id: u64,
+    block_dangerous: bool,
+    op: fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let (path, dangerous, missing) = resolve_completed_download(id)?;
     if missing || !path.exists() {
+        mark_download_missing(id);
         return Err("Downloaded file was removed from disk.".to_owned());
     }
-    if dangerous {
+    if block_dangerous && dangerous {
         return Err(
             "Opening executable downloads directly is blocked for safety. Use Show in folder instead."
                 .to_owned(),
         );
     }
-    crate::file_actions::open_path_externally(&path)
+    let res = op(&path);
+    if res.is_err() && !path.exists() {
+        mark_download_missing(id);
+    }
+    res
+}
+
+pub fn open_download(id: u64) -> Result<(), String> {
+    run_download_file_op(id, true, crate::file_actions::open_path_externally)
 }
 
 pub fn show_download_in_folder(id: u64) -> Result<(), String> {
-    let path = {
-        let g = lock_downloads();
-        if let Some(idx) = persisted_row_for_id(&g, id) {
-            std::path::PathBuf::from(&g.persisted[idx].0.final_path)
-        } else {
-            g.meta
-                .get(&id)
-                .and_then(|m| m.final_path.clone())
-                .ok_or_else(|| "Download is not complete yet.".to_owned())?
-        }
-    };
-    if !path.exists() {
-        return Err("Downloaded file was removed from disk.".to_owned());
-    }
-    crate::file_actions::reveal_path_in_folder(&path)
+    run_download_file_op(id, false, crate::file_actions::reveal_path_in_folder)
 }
 
 pub fn remove_download(id: u64) -> bool {
     let (stale, store_rm) = {
         let mut g = lock_downloads();
         if let Some(idx) = persisted_row_for_id(&g, id) {
-            let removed = g.persisted.remove(idx).0.final_path;
+            let db_id = g.persisted.remove(idx).0.id;
             let store = g.history_store.clone();
             drop(g);
             if let Some(s) = store {
                 let _ = submit_download(move || {
-                    let _ = s.remove_download_by_path(&removed);
+                    let _ = s.remove_download_by_id(db_id);
                 });
             }
             bump_revision();
@@ -169,11 +168,10 @@ pub fn remove_download(id: u64) -> bool {
         let meta = g.meta.remove(&id);
         let store_rm = meta
             .as_ref()
-            .and_then(|m| m.final_path.as_ref())
-            .and_then(|p| {
-                let ps = p.to_string_lossy().into_owned();
-                g.persisted.retain(|(r, _)| r.final_path != ps);
-                store.map(|s| (s, ps))
+            .and_then(|m| m.persisted_db_id)
+            .and_then(|db_id| {
+                g.persisted.retain(|(r, _)| r.id != db_id);
+                store.map(|s| (s, db_id))
             });
         let stale = meta.map(|m| {
             g.guid_to_id.remove(&m.guid);
@@ -186,9 +184,9 @@ pub fn remove_download(id: u64) -> bool {
             let _ = std::fs::remove_file(p);
         });
     }
-    if let Some((s, path)) = store_rm {
+    if let Some((s, db_id)) = store_rm {
         let _ = submit_download(move || {
-            let _ = s.remove_download_by_path(&path);
+            let _ = s.remove_download_by_id(db_id);
         });
     }
     bump_revision();
@@ -248,10 +246,7 @@ pub fn discard_dangerous_download(id: u64) -> bool {
         };
         meta.cancel_flag.store(true, Ordering::Release);
         let path = meta.staging_path.clone();
-        meta.awaiting_dangerous = false;
-        meta.awaiting_save_as = false;
-        meta.publishing = false;
-        meta.retryable = false;
+        meta.clear_pending();
         let ok = g.registry.settle(id, "canceled");
         (ok, path)
     };
@@ -275,10 +270,6 @@ pub fn retry_download(id: u64) -> Result<(), String> {
         };
         if !meta.retryable {
             return Err("Download cannot be retried.".to_owned());
-        }
-        if !meta.staging_path.exists() {
-            meta.retryable = false;
-            return Err("Staged download file is no longer available.".to_owned());
         }
         let save_as = meta.retry_save_as_dest.clone();
         if let Some(entry) = g.registry.entries.get_mut(&id) {
@@ -305,6 +296,14 @@ pub fn retry_download(id: u64) -> Result<(), String> {
 pub(super) fn download_row_subtitle(row: &super::downloads::DownloadRowSnapshot) -> String {
     use super::downloads::DownloadRowState;
     match row.state {
+        DownloadRowState::InProgress if row.saving => match row.total_bytes {
+            Some(total) if total > 0 => format!(
+                "Saving · {} / {}",
+                format_bytes(row.received_bytes),
+                format_bytes(total)
+            ),
+            _ => "Saving…".to_owned(),
+        },
         DownloadRowState::InProgress => match row.total_bytes {
             Some(total) if total > 0 => format!(
                 "{} / {}",

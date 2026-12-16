@@ -2,7 +2,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -47,6 +47,7 @@ struct Shared {
     copy_expiry: Mutex<Option<(u64, AbortHandle)>>,
     imported_file: Mutex<Option<ImportedFile>>,
     running_import: Mutex<Option<Arc<ImportStatus>>>,
+    revision: AtomicU64,
 }
 
 struct ImportStatus {
@@ -78,6 +79,7 @@ impl ImportRun {
             store.merge(key, Source::Csv, &parsed.credentials, self)
         })?;
         *lock(&self.state.0.imported_file) = Some(imported);
+        self.state.0.revision.fetch_add(1, Ordering::Release);
         Ok((counts, parsed.skipped))
     }
 }
@@ -146,6 +148,7 @@ impl PasswordsState {
             copy_expiry: Mutex::new(None),
             imported_file: Mutex::new(None),
             running_import: Mutex::new(None),
+            revision: AtomicU64::new(0),
         }))
     }
 
@@ -156,6 +159,10 @@ impl PasswordsState {
 
     pub fn supported(&self) -> bool {
         self.0.protector.is_some()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.0.revision.load(Ordering::Acquire)
     }
 
     fn with_vault<T>(&self, action: impl FnOnce(&mut Vault) -> VaultResult<T>) -> VaultResult<T> {
@@ -353,22 +360,34 @@ impl PasswordsState {
                 _ => {}
             }
         }
-        self.with_vault(|vault| {
+        let out = self.with_vault(|vault| {
             let key = unlocked(&mut vault.key, &vault.key_file, &vault.store, false)?;
             vault.store.update(key, id, username, password)
-        })
+        });
+        if out.is_ok() {
+            self.0.revision.fetch_add(1, Ordering::Release);
+        }
+        out
     }
 
     pub fn delete(&self, id: &str) -> VaultResult<()> {
-        self.with_vault(|vault| vault.store.delete(id))
+        let out = self.with_vault(|vault| vault.store.delete(id));
+        if out.is_ok() {
+            self.0.revision.fetch_add(1, Ordering::Release);
+        }
+        out
     }
 
     pub fn delete_all(&self) -> VaultResult<()> {
-        self.with_vault(|vault| {
+        let out = self.with_vault(|vault| {
             vault.store.delete_all()?;
             vault.key = None;
             vault.key_file.remove()
-        })
+        });
+        if out.is_ok() {
+            self.0.revision.fetch_add(1, Ordering::Release);
+        }
+        out
     }
 }
 

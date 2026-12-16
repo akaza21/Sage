@@ -120,6 +120,11 @@ pub(super) fn render_browser_privacy_section(
         } else {
             palette.window
         };
+        let (btn_bg, btn_border, btn_fg) = if can_clear {
+            (palette.danger_surface, palette.danger, palette.danger)
+        } else {
+            (palette.card, palette.hairline, palette.text_disabled)
+        };
         let modal = v_flex()
             .debug_selector(|| "browser-clear-data-modal".into())
             .p(px(12.0))
@@ -222,35 +227,19 @@ pub(super) fn render_browser_privacy_section(
                             .px(px(12.0))
                             .py(px(5.0))
                             .rounded(px(6.0))
-                            .bg(if can_clear {
-                                palette.danger_surface
-                            } else {
-                                palette.card
-                            })
+                            .bg(btn_bg)
                             .border_1()
-                            .border_color(if can_clear {
-                                palette.danger
-                            } else {
-                                palette.hairline
-                            })
+                            .border_color(btn_border)
                             .text_size(px(12.0))
                             .font_medium()
-                            .text_color(if can_clear {
-                                palette.danger
-                            } else {
-                                palette.text_disabled
-                            })
+                            .text_color(btn_fg)
                             .when(can_clear, |el| {
                                 el.cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_clear_browsing_data(cx);
                                     }))
                             })
-                            .child(if bd.clear_busy {
-                                "Clearing…"
-                            } else {
-                                "Clear data"
-                            }),
+                            .child(if bd.clear_busy { "Clearing…" } else { "Clear data" }),
                     ),
             );
         card = card.child(divider(palette)).child(card_row().child(modal));

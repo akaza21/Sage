@@ -7,9 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use sage_browser::{
-    DownloadDeadline, DownloadPublishMode, NavigationProvenance, admit_download_folder_before,
-    default_downloads_dir, is_dangerous, is_unc_download_path, publish_staged, sanitize_file_name,
-    submit_download,
+    DownloadDeadline, DownloadPublishMode, admit_download_folder_before, default_downloads_dir,
+    is_dangerous, is_unc_download_path, publish_staged, sanitize_file_name, submit_download,
 };
 use serde_json::{Value, json};
 
@@ -17,23 +16,25 @@ use std::time::{Duration, Instant};
 
 use super::downloads::{
     DownloadMeta, DownloadsInner, HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, bump_revision, fail_download,
-    lock_downloads, note_download_began,
+    lock_downloads, note_download_began, update_copy_progress,
 };
 
 const MAX_RECENT_AUTO_EVENTS: usize = 32;
 
-fn check_auto_download_allowed(g: &mut DownloadsInner, origin: &str) -> bool {
+fn check_auto_download_allowed(g: &mut DownloadsInner, tab_key: &str, bucket: &str) -> bool {
     let now = Instant::now();
-    if g.last_user_gesture
-        .is_some_and(|t| now.duration_since(t) <= Duration::from_secs(3))
-    {
+    let has_gesture = !tab_key.is_empty()
+        && g.last_user_gestures
+            .iter()
+            .any(|(k, t)| k == tab_key && now.duration_since(*t) <= Duration::from_secs(3));
+    if has_gesture {
         return true;
     }
     g.recent_auto_starts
         .retain(|(_, t)| now.duration_since(*t) <= Duration::from_secs(2));
     if g.recent_auto_starts
         .iter()
-        .filter(|(o, _)| o == origin)
+        .filter(|(o, _)| o == bucket)
         .count()
         >= 2
     {
@@ -42,21 +43,8 @@ fn check_auto_download_allowed(g: &mut DownloadsInner, origin: &str) -> bool {
     if g.recent_auto_starts.len() >= MAX_RECENT_AUTO_EVENTS {
         g.recent_auto_starts.pop_front();
     }
-    g.recent_auto_starts.push_back((origin.to_owned(), now));
+    g.recent_auto_starts.push_back((bucket.to_owned(), now));
     true
-}
-
-fn normalize_download_source_url(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return trimmed;
-    }
-    if let Some(inner) = trimmed.strip_prefix("blob:")
-        && (inner.starts_with("http://") || inner.starts_with("https://"))
-    {
-        return inner;
-    }
-    ""
 }
 
 pub(super) fn admit_or_default_download_folder(
@@ -74,16 +62,19 @@ pub(super) fn admit_or_default_download_folder(
 
 /// Handles a browser-level CDP download event without blocking file I/O on the CDP reader thread.
 pub fn handle_cdp_download_event(msg: &Value) -> bool {
+    let p = &msg["params"];
+    let guid = p["guid"].as_str().unwrap_or("").trim();
     match msg["method"].as_str().unwrap_or("") {
         "Browser.downloadWillBegin" => {
-            let p = &msg["params"];
-            let guid = p["guid"].as_str().unwrap_or("").trim();
             if !guid.is_empty() {
-                let url = p["url"].as_str().unwrap_or("");
-                let frame_id = p["frameId"].as_str().unwrap_or("");
-                note_download_began(frame_id, url);
+                let (url, fid) = (
+                    p["url"].as_str().unwrap_or(""),
+                    p["frameId"].as_str().unwrap_or(""),
+                );
+                note_download_began(fid, url);
                 on_download_will_begin(
                     guid,
+                    fid,
                     url,
                     p["suggestedFilename"].as_str().unwrap_or("download"),
                 );
@@ -91,8 +82,6 @@ pub fn handle_cdp_download_event(msg: &Value) -> bool {
             true
         }
         "Browser.downloadProgress" => {
-            let p = &msg["params"];
-            let guid = p["guid"].as_str().unwrap_or("").trim();
             if !guid.is_empty() {
                 on_download_progress(
                     guid,
@@ -107,40 +96,36 @@ pub fn handle_cdp_download_event(msg: &Value) -> bool {
     }
 }
 
-fn on_download_will_begin(guid: &str, url: &str, suggested: &str) {
+fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str) {
     let sanitized = sanitize_file_name(suggested);
     let dangerous = is_dangerous(&sanitized);
-    let source_url = normalize_download_source_url(url);
+    let trimmed = url.trim().strip_prefix("blob:").unwrap_or(url.trim());
+    let source_url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed
+    } else {
+        ""
+    };
     let cancel_bus = {
         let mut g = lock_downloads();
-        if !g.registry.is_agent(HOST_DOWNLOAD_TAB_ID) {
-            g.registry
-                .set_provenance(HOST_DOWNLOAD_TAB_ID, NavigationProvenance::User);
-        }
-        let origin_key = super::clear_data::origin_of_url(source_url).unwrap_or_default();
-        if !check_auto_download_allowed(&mut g, &origin_key) {
-            g.push_toast_bounded(
-                "Blocked multiple automatic downloads from this site.".to_owned(),
-                true,
-            );
-            g.host_bus.as_ref().and_then(Weak::upgrade)
+        g.ensure_user_provenance();
+        let tab_key = frame_id.trim();
+        let bucket = super::clear_data::origin_of_url(source_url)
+            .map_or_else(|| format!("opaque:{tab_key}"), |o| format!("{tab_key}|{o}"));
+        let reject = if !check_auto_download_allowed(&mut g, tab_key, &bucket) {
+            Some("Blocked multiple automatic downloads from this site.".to_owned())
         } else {
-            let staging_dir = g
-                .staging_dir
-                .clone()
-                .unwrap_or_else(|| std::env::temp_dir().join("sage-downloads-staging"));
-            let staging_path = staging_dir.join(guid);
-            let host_gen = g.host_gen;
+            let staging_dir = g.staging_dir.clone().unwrap_or_else(|| {
+                std::env::temp_dir().join(format!("sage-downloads-staging-{}", std::process::id()))
+            });
+            let (staging_path, host_gen) = (staging_dir.join(guid), g.host_gen);
             match g
                 .registry
                 .begin(HOST_DOWNLOAD_TAB_ID, source_url, &sanitized)
             {
                 Ok(id) => {
-                    let _ = g.registry.record_destination(id, staging_path.clone());
+                    let dest_hint = staging_dir.join(&sanitized);
+                    let _ = g.registry.record_destination(id, dest_hint);
                     let _ = g.registry.destination_chosen(id);
-                    if let Some(entry) = g.registry.entries.get_mut(&id) {
-                        entry.file_name = sanitized;
-                    }
                     g.guid_to_id.insert(guid.to_owned(), id);
                     g.meta.insert(
                         id,
@@ -148,35 +133,25 @@ fn on_download_will_begin(guid: &str, url: &str, suggested: &str) {
                             host_gen,
                             guid: guid.to_owned(),
                             staging_path,
-                            final_path: None,
-                            retry_save_as_dest: None,
-                            cancel_flag: Arc::new(AtomicBool::new(false)),
                             dangerous,
-                            awaiting_dangerous: false,
-                            awaiting_save_as: false,
-                            save_prompted: false,
-                            publishing: false,
-                            retryable: false,
-                            file_missing: false,
-                            error: None,
+                            ..Default::default()
                         },
                     );
-                    let live_ids: HashSet<u64> = g.registry.entries.keys().copied().collect();
-                    g.meta.retain(|k, _| live_ids.contains(k));
-                    g.guid_to_id.retain(|_, v| live_ids.contains(v));
+                    let live: HashSet<u64> = g.registry.entries.keys().copied().collect();
+                    g.meta.retain(|k, _| live.contains(k));
+                    g.guid_to_id.retain(|_, v| live.contains(v));
                     None
                 }
-                Err(err) => {
-                    let toast = if err.to_string().contains("limit") {
-                        "Download limit reached (8 active max).".to_owned()
-                    } else {
-                        format!("Download blocked: {err}")
-                    };
-                    g.push_toast_bounded(toast, true);
-                    g.host_bus.as_ref().and_then(Weak::upgrade)
+                Err(err) if err.to_string().contains("limit") => {
+                    Some("Download limit reached (8 active max).".to_owned())
                 }
+                Err(err) => Some(format!("Download blocked: {err}")),
             }
-        }
+        };
+        reject.and_then(|msg| {
+            g.push_toast_bounded(msg, true);
+            g.host_bus.as_ref().and_then(Weak::upgrade)
+        })
     };
     if let Some(bus) = cancel_bus {
         let _ = bus.send_command_async(None, "Browser.cancelDownload", json!({ "guid": guid }));
@@ -199,23 +174,16 @@ fn on_download_progress(guid: &str, received: u64, total: Option<u64>, state: &s
                 if let Some(meta) = g.meta.get_mut(&id) {
                     meta.cancel_flag.store(true, Ordering::Release);
                     remove_path = Some(meta.staging_path.clone());
-                    meta.awaiting_dangerous = false;
-                    meta.awaiting_save_as = false;
-                    meta.publishing = false;
-                    meta.retryable = false;
+                    meta.clear_pending();
                 }
                 let _ = g.registry.settle(id, "canceled");
             }
             "completed" => {
                 let dangerous = g.meta.get(&id).is_some_and(|m| m.dangerous);
-                if dangerous {
+                if dangerous || g.ask_download {
                     if let Some(meta) = g.meta.get_mut(&id) {
-                        meta.awaiting_dangerous = true;
-                    }
-                    g.unseen_finished = true;
-                } else if g.ask_download {
-                    if let Some(meta) = g.meta.get_mut(&id) {
-                        meta.awaiting_save_as = true;
+                        meta.awaiting_dangerous = dangerous;
+                        meta.awaiting_save_as = !dangerous;
                     }
                     g.unseen_finished = true;
                 } else {
@@ -263,11 +231,7 @@ pub(super) fn prepare_default_publish_job(
         .unwrap_or_else(|| "download".to_owned());
     let folder = g.download_dir.clone();
     let meta = g.meta.get_mut(&id)?;
-    meta.awaiting_dangerous = false;
-    meta.publishing = true;
-    meta.retryable = false;
-    meta.error = None;
-    meta.cancel_flag.store(false, Ordering::Release);
+    meta.begin_publish();
     Some(PublishJob {
         id,
         staging_path: meta.staging_path.clone(),
@@ -278,70 +242,91 @@ pub(super) fn prepare_default_publish_job(
     })
 }
 
+enum PublishOutcome {
+    Ok(PathBuf),
+    Canceled,
+    MissingStaging,
+    Err(String),
+}
+
+fn run_publish_job(job: &PublishJob) -> PublishOutcome {
+    if job.cancel.load(Ordering::Acquire) {
+        return PublishOutcome::Canceled;
+    }
+    let deadline = DownloadDeadline::after(IO_DEADLINE);
+    let (folder, err_msg) = match (job.mode, job.folder.as_deref()) {
+        (DownloadPublishMode::ReplaceConfirmed, Some(dir)) => (
+            admit_download_folder_before(dir, deadline),
+            "Selected folder is not writable or not allowed.",
+        ),
+        _ => (
+            admit_or_default_download_folder(job.folder.as_deref(), deadline),
+            "Download folder is unavailable or not allowed.",
+        ),
+    };
+    let Some(folder) = folder else {
+        return PublishOutcome::Err(err_msg.to_owned());
+    };
+    if !job.staging_path.exists() {
+        return PublishOutcome::MissingStaging;
+    }
+    let id = job.id;
+    let mut on_progress = |copied: u64, total: u64| update_copy_progress(id, copied, total);
+    match publish_staged(
+        &job.staging_path,
+        &folder,
+        &job.file_name,
+        job.mode,
+        deadline,
+        &job.cancel,
+        &mut on_progress,
+    ) {
+        Ok(path) => PublishOutcome::Ok(path),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::Interrupted
+                && job.cancel.load(Ordering::Acquire) =>
+        {
+            PublishOutcome::Canceled
+        }
+        Err(e) => PublishOutcome::Err(format!("Could not save file: {e}")),
+    }
+}
+
 pub(super) fn schedule_publish(job: PublishJob) -> bool {
     let id = job.id;
-    let queued = submit_download(move || {
-        let deadline = DownloadDeadline::after(IO_DEADLINE);
-        let outcome = (|| -> Result<PathBuf, String> {
-            let folder = match (job.mode, job.folder.as_deref()) {
-                (DownloadPublishMode::ReplaceConfirmed, Some(dir)) => {
-                    admit_download_folder_before(dir, deadline).ok_or_else(|| {
-                        "Selected folder is not writable or not allowed.".to_owned()
-                    })?
-                }
-                _ => admit_or_default_download_folder(job.folder.as_deref(), deadline)
-                    .ok_or_else(|| "Download folder is unavailable or not allowed.".to_owned())?,
-            };
-            if !job.staging_path.exists() {
-                return Err("Staged download file is missing.".to_owned());
-            }
-            publish_staged(
-                &job.staging_path,
-                &folder,
-                &job.file_name,
-                job.mode,
-                deadline,
-                &job.cancel,
-            )
-            .map_err(|e| format!("Could not save file: {e}"))
-        })();
-        finish_publish_outcome(id, outcome);
-    });
+    let queued = submit_download(move || finish_publish_outcome(id, run_publish_job(&job)));
     if !queued {
-        finish_publish_outcome(id, Err("Download worker queue is full.".to_owned()));
+        let msg = "Download worker queue is full.".to_owned();
+        finish_publish_outcome(id, PublishOutcome::Err(msg));
     }
     queued
 }
 
-fn finish_publish_outcome(id: u64, outcome: Result<PathBuf, String>) {
+fn finish_publish_outcome(id: u64, outcome: PublishOutcome) {
+    let mut remove_staging: Option<PathBuf> = None;
     let persist_req = {
         let mut g = lock_downloads();
         match outcome {
-            Ok(final_path) => {
-                let mut file_name = String::new();
-                let mut source_origin = String::new();
-                let mut total_bytes = 0u64;
-                if let Some(final_name) = final_path.file_name().and_then(|n| n.to_str())
-                    && let Some(entry) = g.registry.entries.get_mut(&id)
-                {
-                    entry.file_name = final_name.to_owned();
-                }
-                if let Some(entry) = g.registry.entries.get(&id) {
-                    file_name = entry.file_name.clone();
-                    source_origin = entry.source.clone();
-                    total_bytes = entry.total_bytes.unwrap_or(entry.received_bytes);
-                }
-                let dangerous = g.meta.get(&id).is_some_and(|m| m.dangerous);
-                if let Some(meta) = g.meta.get_mut(&id) {
-                    meta.final_path = Some(final_path.clone());
-                    meta.retry_save_as_dest = None;
-                    meta.awaiting_dangerous = false;
-                    meta.awaiting_save_as = false;
-                    meta.publishing = false;
-                    meta.retryable = false;
-                    meta.file_missing = false;
-                    meta.error = None;
-                }
+            PublishOutcome::Ok(final_path) => {
+                let (file_name, source_origin, total_bytes) =
+                    if let Some(entry) = g.registry.entries.get_mut(&id) {
+                        if let Some(n) = final_path.file_name().and_then(|n| n.to_str()) {
+                            entry.file_name = n.to_owned();
+                        }
+                        (
+                            entry.file_name.clone(),
+                            entry.source.clone(),
+                            entry.total_bytes.unwrap_or(entry.received_bytes),
+                        )
+                    } else {
+                        Default::default()
+                    };
+                let dangerous = g.meta.get_mut(&id).is_some_and(|meta| {
+                    meta.clear_pending();
+                    (meta.final_path, meta.retry_save_as_dest) = (Some(final_path.clone()), None);
+                    (meta.file_missing, meta.error) = (false, None);
+                    meta.dangerous
+                });
                 g.registry.destinations.insert(id, final_path.clone());
                 let _ = g.registry.settle(id, "completed");
                 g.unseen_finished = true;
@@ -360,14 +345,39 @@ fn finish_publish_outcome(id: u64, outcome: Result<PathBuf, String>) {
                     )
                 })
             }
-            Err(err) => {
-                fail_download(&mut g, id, err);
+            PublishOutcome::Canceled => {
+                if let Some(meta) = g.meta.get_mut(&id) {
+                    meta.clear_pending();
+                    meta.error = None;
+                    remove_staging = Some(meta.staging_path.clone());
+                }
+                let _ = g.registry.settle(id, "canceled");
+                None
+            }
+            PublishOutcome::MissingStaging => {
+                fail_download(
+                    &mut g,
+                    id,
+                    "Staged download file is no longer available.",
+                    false,
+                );
+                None
+            }
+            PublishOutcome::Err(err) => {
+                fail_download(&mut g, id, err, true);
                 None
             }
         }
     };
-    if let Some((store, row)) = persist_req {
-        let _ = store.record_download(row);
+    if let Some(p) = remove_staging {
+        let _ = std::fs::remove_file(p);
+    }
+    if let Some((store, row)) = persist_req
+        && let Ok(db_id) = store.record_download(row)
+        && db_id > 0
+        && let Some(meta) = lock_downloads().meta.get_mut(&id)
+    {
+        meta.persisted_db_id = Some(db_id);
     }
     bump_revision();
 }
@@ -381,33 +391,30 @@ pub fn complete_save_as_download(id: u64, chosen_path: &Path) -> Result<(), Stri
         .parent()
         .ok_or_else(|| "Choose a local folder for the download.".to_owned())?
         .to_path_buf();
-    let raw_name = chosen_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("download");
-    let clean_name = sanitize_file_name(raw_name);
+    let file_name = sanitize_file_name(
+        chosen_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("download"),
+    );
     let (staging_path, cancel) = {
         let mut g = lock_downloads();
         let meta = g
             .meta
             .get_mut(&id)
             .ok_or_else(|| "Download entry not found.".to_owned())?;
-        meta.awaiting_save_as = false;
-        meta.publishing = true;
-        meta.retryable = false;
+        meta.begin_publish();
         meta.retry_save_as_dest = Some(chosen_path.to_path_buf());
-        meta.cancel_flag.store(false, Ordering::Release);
         (meta.staging_path.clone(), Arc::clone(&meta.cancel_flag))
     };
-    let queued = schedule_publish(PublishJob {
+    if !schedule_publish(PublishJob {
         id,
         staging_path,
         folder: Some(parent),
-        file_name: clean_name,
+        file_name,
         mode: DownloadPublishMode::ReplaceConfirmed,
         cancel,
-    });
-    if !queued {
+    }) {
         return Err("Download worker queue is full.".to_owned());
     }
     bump_revision();

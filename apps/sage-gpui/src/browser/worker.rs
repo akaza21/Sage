@@ -109,7 +109,6 @@ impl SessionWorker {
                 | C::SetScreencast(_)
                 | C::SetFrozen(_)
                 | C::SetMuted(_)
-                | C::SetCommentMode(_)
                 | C::CommentHover(_, _)
                 | C::SetConsoleSubscribed(_)
         ) {

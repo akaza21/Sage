@@ -296,8 +296,9 @@ impl BrowserPane {
             self.can_go_back = back;
             self.can_go_forward = fwd;
             if let EngineSurface::Live(ref mut live) = self.surface {
-                // T4/KK11: keep the previous title until a new non-empty title arrives.
-                if !title.trim().is_empty() || is_error {
+                // LL2/P2-2: clear previous title whenever navigating to a different URL so
+                // title-less pages (JSON, plain text, images) fall back to their host.
+                if !title.trim().is_empty() || is_error || url != live.url {
                     live.title = title;
                 }
                 live.url = url.clone();

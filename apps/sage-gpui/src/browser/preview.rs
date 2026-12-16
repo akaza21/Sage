@@ -123,7 +123,6 @@ fn render_live_frame(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.menu_open = false;
-                        super::downloads::note_user_browser_gesture();
                         this.last_click_pos = Some(ev.position);
                         window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
@@ -170,6 +169,7 @@ fn render_live_frame(
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseUpEvent, _, cx| {
+                        this.annotation.bar_drag_start = None;
                         let Some(mut drag) = this.comment_drag.take() else {
                             return;
                         };
@@ -191,11 +191,17 @@ fn render_live_frame(
                         }
                     }),
                 )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        this.annotation.bar_drag_start = None;
+                        this.comment_drag = None;
+                    }),
+                )
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.menu_open = false;
-                        super::downloads::note_user_browser_gesture();
                         window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
                             && let Some((x, y)) =
@@ -252,6 +258,12 @@ fn render_live_frame(
                     }
                 }))
                 .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+                    if !this.annotation.marks.is_empty() || this.annotation.hover_css_rect.is_some()
+                    {
+                        this.annotation.hover_css_rect = None;
+                        this.annotation.markers_hidden = true;
+                        cx.notify();
+                    }
                     let (dx, dy) = match ev.delta {
                         ScrollDelta::Lines(pt) => {
                             (f64::from(-pt.x * 60.0), f64::from(-pt.y * 60.0))

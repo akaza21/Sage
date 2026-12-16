@@ -157,14 +157,11 @@ pub fn clear_browsing_data(
                 let _ = bus.send_command(Some(sid), "Network.clearBrowserCache", json!({}));
             }
         });
-        if cleared_live {
-            report.cookies_cleared = want_cookies;
-            report.cache_cleared = want_cache;
-        } else {
+        if !cleared_live {
             clear_offline_profile_storage(browser_profile_dir, want_cookies, want_cache)?;
-            report.cookies_cleared = want_cookies;
-            report.cache_cleared = want_cache;
         }
+        report.cookies_cleared = want_cookies;
+        report.cache_cleared = want_cache;
     }
     Ok(report)
 }

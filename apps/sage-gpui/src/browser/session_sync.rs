@@ -120,6 +120,17 @@ impl BrowserPane {
     }
 
     pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
+        if let Some(prev) = &self.last_live_frame {
+            if !frame.url.is_empty() && prev.url != frame.url {
+                self.clear_annotations_for_navigation();
+            } else if (prev.viewport_width != frame.viewport_width
+                || prev.viewport_height != frame.viewport_height)
+                && !self.annotation.marks.is_empty()
+            {
+                self.annotation.hover_css_rect = None;
+                self.annotation.markers_hidden = true;
+            }
+        }
         // T4/KK11: preserve the previous title while navigating if the new document has not set one yet.
         if frame.title.trim().is_empty()
             && !frame.is_error_page

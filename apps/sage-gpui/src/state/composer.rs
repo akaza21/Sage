@@ -54,13 +54,10 @@ pub fn resolve_harness_access_mode(
             .map(|m| m.id)
     };
     let wanted = if plan_mode { Some(M::Plan) } else { requested };
-    if admitted.is_empty() {
-        return wanted.unwrap_or(M::ReadOnly);
-    }
     let Some(req) = wanted else {
         return fallback().unwrap_or(M::ReadOnly);
     };
-    if admitted.iter().any(|m| m.id == req) {
+    if admitted.is_empty() || admitted.iter().any(|m| m.id == req) {
         return req;
     }
     let candidates: &[M] = match req {
@@ -102,37 +99,27 @@ pub fn resolve_harness_switch_access_mode(
     target_admitted: &[AccessModeCapability],
     target_harness_name: &str,
 ) -> HarnessAccessSwitchOutcome {
-    if target_admitted.is_empty() || target_admitted.iter().any(|m| m.id == prev_mode) {
-        return HarnessAccessSwitchOutcome {
-            resolved_mode: prev_mode,
-            changed: false,
-            notice: None,
+    let resolved_mode =
+        if target_admitted.is_empty() || target_admitted.iter().any(|m| m.id == prev_mode) {
+            prev_mode
+        } else {
+            resolve_harness_access_mode(target_admitted, Some(prev_mode), false)
         };
-    }
-    let resolved_mode = resolve_harness_access_mode(target_admitted, Some(prev_mode), false);
-    if resolved_mode == prev_mode {
-        return HarnessAccessSwitchOutcome {
-            resolved_mode,
-            changed: false,
-            notice: None,
-        };
-    }
-    let next_label = target_admitted
-        .iter()
-        .find(|m| m.id == resolved_mode)
-        .map(|m| m.label.as_str())
-        .unwrap_or_else(|| access_mode_label(resolved_mode));
-    let prev_label = access_mode_label(prev_mode);
-    let harness = target_harness_name.trim();
-    let notice = if harness.is_empty() {
-        format!("Switched access to {next_label} ({prev_label} not supported)")
-    } else {
-        format!("Switched access to {next_label} ({prev_label} not supported by {harness})")
-    };
+    let changed = resolved_mode != prev_mode;
+    let notice = changed.then(|| {
+        let next_label = target_admitted
+            .iter()
+            .find(|m| m.id == resolved_mode)
+            .map_or_else(|| access_mode_label(resolved_mode), |m| m.label.as_str());
+        let prev_label = access_mode_label(prev_mode);
+        let harness = target_harness_name.trim();
+        let by = if harness.is_empty() { "" } else { " by " };
+        format!("Switched access to {next_label} ({prev_label} not supported{by}{harness})")
+    });
     HarnessAccessSwitchOutcome {
         resolved_mode,
-        changed: true,
-        notice: Some(notice),
+        changed,
+        notice,
     }
 }
 
@@ -172,8 +159,9 @@ impl WorkbenchState {
         let bid = self
             .all_chat_containers()
             .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == chat_id)
-            .and_then(|c| c.last_binding_id.as_deref())?;
+            .find(|c| c.id == chat_id)?
+            .last_binding_id
+            .as_deref()?;
         let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
         let model_id =
             sage_domain::harness::ModelOption::launched(self.cached_models_for_harness(&hid), None)
@@ -185,9 +173,9 @@ impl WorkbenchState {
                     .chat_draft_access(chat_id)
                     .ok()
                     .flatten()
-                    .map(|c| c.mode)
             })
-            .flatten();
+            .flatten()
+            .map(|c| c.mode);
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),
             model_id,
@@ -225,24 +213,35 @@ impl WorkbenchState {
     }
 
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
-        self.composer_attachments
-            .get(chat_key)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        slice_for(&self.composer_attachments, chat_key)
     }
 
     pub fn context_chips_for(&self, chat_key: &str) -> &[ComposerContextChip] {
-        self.composer_context_chips
-            .get(chat_key)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        slice_for(&self.composer_context_chips, chat_key)
     }
 
     pub fn queued_prompts_for(&self, chat_id: &str) -> &[QueuedPrompt] {
-        self.queued_prompts
-            .get(chat_id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        slice_for(&self.queued_prompts, chat_id)
+    }
+
+    fn pending_image_count(&self, chat_key: &str) -> usize {
+        let atts = self
+            .attachments_for(chat_key)
+            .iter()
+            .filter(|a| a.image_bytes.is_some())
+            .count();
+        let chips: usize = self
+            .context_chips_for(chat_key)
+            .iter()
+            .map(|c| c.images.len())
+            .sum();
+        atts.saturating_add(chips)
+    }
+
+    fn reject_draft_toast(&mut self, msg: &str, cx: &mut Context<Self>) -> bool {
+        self.push_toast(msg, true);
+        cx.notify();
+        false
     }
 
     pub fn push_attachment(
@@ -254,30 +253,24 @@ impl WorkbenchState {
         if !self.composer_attachments.contains_key(chat_key)
             && self.composer_attachments.len() >= MAX_DRAFT_CHATS
         {
-            self.push_toast("Too many chats have pending attachments.", true);
-            cx.notify();
-            return false;
+            return self.reject_draft_toast("Too many chats have pending attachments.", cx);
         }
-        let list = self
-            .composer_attachments
+        if att.image_bytes.is_some() && self.pending_image_count(chat_key) >= MAX_ATTACHMENTS {
+            return self.reject_draft_toast("Image limit reached (max 8 per message).", cx);
+        }
+        if self.attachments_for(chat_key).len() >= MAX_ATTACHMENTS {
+            return self.reject_draft_toast("Attachment limit reached (max 8 per message).", cx);
+        }
+        self.composer_attachments
             .entry(chat_key.to_owned())
-            .or_default();
-        if list.len() >= MAX_ATTACHMENTS {
-            self.push_toast("Attachment limit reached (max 8 per message).", true);
-            cx.notify();
-            return false;
-        }
-        list.push(att);
+            .or_default()
+            .push(att);
         cx.notify();
         true
     }
 
     pub fn remove_attachment(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {
-        if let Some(list) = self.composer_attachments.get_mut(chat_key) {
-            list.retain(|a| a.id != id);
-            if list.is_empty() {
-                self.composer_attachments.remove(chat_key);
-            }
+        if retain_nonempty(&mut self.composer_attachments, chat_key, |a| a.id != id) {
             cx.notify();
         }
     }
@@ -298,35 +291,35 @@ impl WorkbenchState {
         label: String,
         payload: String,
         details: Vec<String>,
-        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+        mut images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.composer_context_chips.contains_key(chat_key)
             && self.composer_context_chips.len() >= MAX_DRAFT_CHATS
         {
-            self.push_toast("Too many chats have pending context chips.", true);
-            cx.notify();
-            return false;
+            return self.reject_draft_toast("Too many chats have pending context chips.", cx);
         }
-        let list = self
+        images.truncate(MAX_ATTACHMENTS.saturating_sub(self.pending_image_count(chat_key)));
+        if self
             .composer_context_chips
-            .entry(chat_key.to_owned())
-            .or_default();
-        if list.len() >= MAX_CONTEXT_CHIPS {
-            self.push_toast("Context chip limit reached (max 8 per message).", true);
-            cx.notify();
-            return false;
+            .get(chat_key)
+            .is_some_and(|l| l.len() >= MAX_CONTEXT_CHIPS)
+        {
+            return self.reject_draft_toast("Context chip limit reached (max 8 per message).", cx);
         }
         let id = format!("chip-{}", self.next_chip_id);
         self.next_chip_id += 1;
-        list.push(ComposerContextChip {
-            id,
-            label,
-            payload,
-            details,
-            images,
-            expanded: false,
-        });
+        self.composer_context_chips
+            .entry(chat_key.to_owned())
+            .or_default()
+            .push(ComposerContextChip {
+                id,
+                label,
+                payload,
+                details,
+                images,
+                expanded: false,
+            });
         cx.notify();
         true
     }
@@ -348,11 +341,7 @@ impl WorkbenchState {
     }
 
     pub fn remove_context_chip(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {
-        if let Some(list) = self.composer_context_chips.get_mut(chat_key) {
-            list.retain(|c| c.id != id);
-            if list.is_empty() {
-                self.composer_context_chips.remove(chat_key);
-            }
+        if retain_nonempty(&mut self.composer_context_chips, chat_key, |c| c.id != id) {
             cx.notify();
         }
     }
@@ -390,18 +379,18 @@ impl WorkbenchState {
         if !self.queued_prompts.contains_key(chat_id)
             && self.queued_prompts.len() >= MAX_QUEUED_CHATS
         {
-            self.push_toast("Too many chats have queued messages.", true);
-            cx.notify();
-            return false;
+            return self.reject_draft_toast("Too many chats have queued messages.", cx);
+        }
+        if self
+            .queued_prompts
+            .get(chat_id)
+            .is_some_and(|e| e.len() >= MAX_QUEUED_PROMPTS)
+        {
+            return self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
         }
         let sel = self.selection_for_chat(chat_id);
         let access_mode = self.effective_access_mode_for(chat_id, plan_mode);
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
-        if entry.len() >= MAX_QUEUED_PROMPTS {
-            self.push_toast("Message queue is full (max 16 per chat).", true);
-            cx.notify();
-            return false;
-        }
         let id = self.next_queue_id;
         self.next_queue_id += 1;
         let is_first = entry.is_empty();
@@ -424,12 +413,27 @@ impl WorkbenchState {
     }
 
     pub fn remove_queued_prompt(&mut self, chat_id: &str, queue_id: u64, cx: &mut Context<Self>) {
-        if let Some(list) = self.queued_prompts.get_mut(chat_id) {
-            list.retain(|item| item.id != queue_id);
-            if list.is_empty() {
-                self.queued_prompts.remove(chat_id);
-            }
+        if retain_nonempty(&mut self.queued_prompts, chat_id, |i| i.id != queue_id) {
             cx.notify();
         }
     }
+}
+
+fn slice_for<'a, T>(map: &'a std::collections::HashMap<String, Vec<T>>, key: &str) -> &'a [T] {
+    map.get(key).map_or(&[], Vec::as_slice)
+}
+
+fn retain_nonempty<T>(
+    map: &mut std::collections::HashMap<String, Vec<T>>,
+    key: &str,
+    keep: impl FnMut(&T) -> bool,
+) -> bool {
+    let Some(list) = map.get_mut(key) else {
+        return false;
+    };
+    list.retain(keep);
+    if list.is_empty() {
+        map.remove(key);
+    }
+    true
 }

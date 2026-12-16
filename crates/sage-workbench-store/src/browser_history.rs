@@ -97,8 +97,8 @@ impl HistoryDb {
             .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 
-    pub fn remove_download_by_path(&self, final_path: &str) -> Result<usize, AppError> {
-        downloads::remove_download_by_path(&self.0, final_path)
+    pub fn remove_download_by_id(&self, id: i64) -> Result<usize, AppError> {
+        downloads::remove_download_by_id(&self.0, id)
             .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 

@@ -129,6 +129,13 @@ impl SettingsStore {
             sidebar_enrichment::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
             onboarding::migrate(&migration)?;
+            // P3-6: drop retired browser developer-mode and CDP audit tables.
+            migration
+                .execute_batch(
+                    "DROP TABLE IF EXISTS browser_developer_mode;
+                     DROP TABLE IF EXISTS browser_cdp_audit;",
+                )
+                .db()?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))

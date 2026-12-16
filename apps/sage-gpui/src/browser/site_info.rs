@@ -29,43 +29,22 @@ pub(super) fn render_site_info_popover(
     } else {
         url_security_kind(pane.current_url.as_deref())
     };
-    let (sec_icon, sec_color, sec_label) = match sec {
-        UrlSecurityKind::SecureHttps => (
-            Icon::new(AssetIcon::Lock)
-                .size(px(13.0))
-                .text_color(p.success),
-            p.success,
-            "Connection is secure (HTTPS)",
-        ),
-        UrlSecurityKind::Loopback => (
-            Icon::new(IconName::Globe)
-                .size(px(13.0))
-                .text_color(p.text_secondary),
-            p.text_secondary,
-            "Local development server",
-        ),
-        UrlSecurityKind::InsecureHttp => (
-            Icon::new(IconName::TriangleAlert)
-                .size(px(13.0))
-                .text_color(p.warning),
-            p.warning,
-            "Connection is not secure (HTTP)",
-        ),
-        UrlSecurityKind::Failed => (
-            Icon::new(IconName::CircleAlert)
-                .size(px(13.0))
-                .text_color(p.text_muted),
-            p.text_muted,
-            "Could not connect to this site",
-        ),
-        UrlSecurityKind::Empty => (
-            Icon::new(IconName::Globe)
-                .size(px(13.0))
-                .text_color(p.text_muted),
-            p.text_muted,
-            "New tab",
-        ),
+    let (sec_color, sec_label) = match sec {
+        UrlSecurityKind::SecureHttps => (p.success, "Connection is secure (HTTPS)"),
+        UrlSecurityKind::Loopback => (p.text_secondary, "Local development server"),
+        UrlSecurityKind::InsecureHttp => (p.warning, "Connection is not secure (HTTP)"),
+        UrlSecurityKind::Failed => (p.text_muted, "Could not connect to this site"),
+        UrlSecurityKind::Empty => (p.text_muted, "New tab"),
     };
+    let sec_icon: AnyElement = match sec {
+        UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock),
+        UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert),
+        UrlSecurityKind::Failed => Icon::new(IconName::CircleAlert),
+        UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe),
+    }
+    .size(px(13.0))
+    .text_color(sec_color)
+    .into_any_element();
     let origin_display = origin
         .clone()
         .unwrap_or_else(|| "No active site".to_owned());
@@ -223,38 +202,34 @@ pub(super) fn render_pane_popovers(
 
 impl BrowserPane {
     pub(super) fn dismiss_pane_popovers(&mut self, cx: &mut Context<Self>) -> bool {
+        let flags = [
+            (
+                "browser-site-info",
+                std::mem::take(&mut self.omnibox.site_info_open),
+            ),
+            ("browser-menu", std::mem::take(&mut self.menu_open)),
+            ("browser-pin-form", std::mem::take(&mut self.pin_form_open)),
+            (
+                "browser-downloads",
+                std::mem::take(&mut self.downloads_open),
+            ),
+            ("browser-autofill", std::mem::take(&mut self.autofill_open)),
+            ("browser-omnibox", std::mem::take(&mut self.omnibox.open)),
+            (
+                "browser-nav-history",
+                self.nav_history_menu.take().is_some(),
+            ),
+            (
+                "browser-page-context",
+                self.page_context_menu.take().is_some(),
+            ),
+        ];
         let mut closed = false;
-        if std::mem::take(&mut self.omnibox.site_info_open) {
-            crate::popover::PopoverDismissRegistry::unregister("browser-site-info", cx);
-            closed = true;
-        }
-        if std::mem::take(&mut self.menu_open) {
-            crate::popover::PopoverDismissRegistry::unregister("browser-menu", cx);
-            closed = true;
-        }
-        if std::mem::take(&mut self.pin_form_open) {
-            crate::popover::PopoverDismissRegistry::unregister("browser-pin-form", cx);
-            closed = true;
-        }
-        if std::mem::take(&mut self.downloads_open) {
-            crate::popover::PopoverDismissRegistry::unregister("browser-downloads", cx);
-            closed = true;
-        }
-        if std::mem::take(&mut self.autofill_open) {
-            crate::popover::PopoverDismissRegistry::unregister("browser-autofill", cx);
-            closed = true;
-        }
-        if std::mem::take(&mut self.omnibox.open) {
-            crate::popover::PopoverDismissRegistry::unregister("browser-omnibox", cx);
-            closed = true;
-        }
-        if self.nav_history_menu.take().is_some() {
-            crate::popover::PopoverDismissRegistry::unregister("browser-nav-history", cx);
-            closed = true;
-        }
-        if self.page_context_menu.take().is_some() {
-            crate::popover::PopoverDismissRegistry::unregister("browser-page-context", cx);
-            closed = true;
+        for (key, was) in flags {
+            if was {
+                crate::popover::PopoverDismissRegistry::unregister(key, cx);
+                closed = true;
+            }
         }
         if closed {
             cx.notify();

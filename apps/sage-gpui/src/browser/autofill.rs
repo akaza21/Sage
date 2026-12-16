@@ -16,55 +16,62 @@ use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
 
 impl BrowserPane {
+    fn current_autofill_origin(&self) -> Option<String> {
+        self.current_url
+            .as_deref()
+            .and_then(exact_autofill_origin)
+            .map(|(o, _)| o)
+    }
+
     pub(super) fn clear_autofill_state(&mut self) {
-        self.autofill_open = false;
-        self.autofill_loading = false;
+        (
+            self.autofill_open,
+            self.autofill_loading,
+            self.autofill_has_saved,
+        ) = (false, false, false);
         self.autofill_delay.reset();
         self.autofill_items.clear();
-        self.autofill_error = None;
-        self.autofill_url = None;
-        self.autofill_task = None;
-        self.autofill_has_saved = false;
-        self.autofill_probe_origin = None;
-        self.autofill_probe_task = None;
+        (self.autofill_error, self.autofill_url, self.autofill_task) = (None, None, None);
+        (self.autofill_probe_origin, self.autofill_probe_task) = (None, None);
     }
 
     /// Probes off-thread whether a saved login exists for the active origin so the key icon only
-    /// renders when relevant (`T1`/`T9`).
+    /// renders when relevant (`T1`/`T9`, `P2-4`).
     pub(super) fn probe_autofill_for_current_origin(&mut self, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() || !self.is_live() {
-            self.autofill_has_saved = false;
-            self.autofill_probe_origin = None;
-            self.autofill_probe_task = None;
-            return;
-        }
-        let Some(url) = self.current_url.clone() else {
-            self.autofill_has_saved = false;
-            self.autofill_probe_origin = None;
-            return;
-        };
-        let Some((origin, _)) = exact_autofill_origin(&url) else {
-            self.autofill_has_saved = false;
-            self.autofill_probe_origin = None;
+        let Some(origin) = (!self.mode.is_artifact_sandbox() && self.is_live())
+            .then(|| self.current_autofill_origin())
+            .flatten()
+        else {
+            (
+                self.autofill_has_saved,
+                self.autofill_probe_origin,
+                self.autofill_probe_task,
+            ) = (false, None, None);
             return;
         };
-        if self.autofill_probe_origin.as_deref() == Some(origin.as_str()) {
-            return;
-        }
-        self.autofill_probe_origin = Some(origin.clone());
-        self.autofill_has_saved = false;
         let runtime = self.state.read(cx).runtime.clone();
+        let probe_key = format!("{origin}\x1f{}", runtime.passwords().revision());
+        if self.autofill_probe_origin.as_deref() == Some(probe_key.as_str()) {
+            return;
+        }
+        self.autofill_probe_origin = Some(probe_key.clone());
+        self.autofill_has_saved = false;
+        let probe_origin = origin;
         self.autofill_probe_task = Some(cx.spawn(async move |this, cx| {
+            // P2-4: probe ONLY the local saved-logins vault; external vault CLIs run only on click.
             let has = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime
-                        .list_credentials_for_origin(&url)
-                        .is_ok_and(|items| !items.is_empty())
+                    runtime.passwords().supported()
+                        && matches!(
+                            runtime.passwords().overview(&probe_origin),
+                            Ok(sage_browser::PasswordsOverview::Ready(page))
+                                if page.entries.iter().any(|e| e.origin == probe_origin)
+                        )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.autofill_probe_origin.as_deref() == Some(origin.as_str()) {
+                if this.autofill_probe_origin.as_deref() == Some(probe_key.as_str()) {
                     this.autofill_has_saved = has;
                     cx.notify();
                 }
@@ -166,12 +173,7 @@ impl BrowserPane {
             };
             let (tx, rx) = oneshot::channel();
             let submitted = this.update(cx, |this, cx| {
-                let live_origin = this
-                    .current_url
-                    .as_deref()
-                    .and_then(exact_autofill_origin)
-                    .map(|(o, _)| o);
-                if live_origin.as_deref() != Some(expected_origin.as_str()) {
+                if this.current_autofill_origin().as_deref() != Some(expected_origin.as_str()) {
                     this.autofill_task = None;
                     this.toast("Page origin changed; autofill cancelled.", true, cx);
                     return false;
@@ -225,10 +227,7 @@ pub(super) fn render_autofill_popover(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let origin_label = pane
-        .current_url
-        .as_deref()
-        .and_then(exact_autofill_origin)
-        .map(|(o, _)| o)
+        .current_autofill_origin()
         .unwrap_or_else(|| "Unsupported origin".to_owned());
 
     let card = popover_surface(&p)

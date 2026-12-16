@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use serde_json::{Value, json};
 
 use super::cdp_pipe::CdpPipeBus;
+use super::cdp_wire::lock;
 use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
 use super::popup_target::{PopupTargetAction, classify_popup_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
@@ -49,21 +50,11 @@ impl SharedBrowserHost {
     }
 
     fn is_alive(&self) -> bool {
-        if self.bus.is_closed() {
-            return false;
-        }
-        let mut guard = self
-            .target
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.process.is_alive()
+        !self.bus.is_closed() && lock(&self.target).process.is_alive()
     }
 
     fn terminate_and_release_lock(&self) {
-        let mut guard = self
-            .target
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.target);
         guard.process.terminate();
         guard.release_profile_lock();
         super::downloads::cleanup_download_staging(
@@ -73,13 +64,7 @@ impl SharedBrowserHost {
     }
 
     fn memory_bytes(&self) -> u64 {
-        let pids = {
-            let guard = self
-                .target
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.process.member_pids()
-        };
+        let pids = lock(&self.target).process.member_pids();
         sage_resource_monitor::sum_rss_bytes_for_pids(&pids)
     }
 
@@ -100,30 +85,8 @@ impl SharedBrowserHost {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Chromium Target.createTarget missing targetId".to_owned())?
             .to_owned();
-        self.known_targets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(target_id.clone());
-        let attached = match self.bus.send_command(
-            None,
-            "Target.attachToTarget",
-            json!({ "targetId": target_id, "flatten": true }),
-        ) {
-            Ok(v) => v,
-            Err(e) => {
-                self.close_page_target(&target_id, None);
-                return Err(e.into_message());
-            }
-        };
-        let session_id = attached["sessionId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                self.close_page_target(&target_id, None);
-                "Chromium Target.attachToTarget missing sessionId".to_owned()
-            })?
-            .to_owned();
-        self.bus.register_session(session_id.clone());
+        lock(&self.known_targets).insert(target_id.clone());
+        let session_id = self.attach_existing_target_session(&target_id)?;
         Ok((target_id, session_id))
     }
 
@@ -132,31 +95,19 @@ impl SharedBrowserHost {
         opener_target_id: &str,
     ) -> mpsc::Receiver<(String, String)> {
         let (tx, rx) = mpsc::sync_channel(MAX_PENDING_POPUPS_PER_TAB);
-        self.popup_senders
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(opener_target_id.to_owned(), tx);
+        lock(&self.popup_senders).insert(opener_target_id.to_owned(), tx);
         rx
     }
 
     pub(super) fn register_target_destroyed_flag(&self, target_id: &str) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
-        self.destroyed_flags
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(target_id.to_owned(), Arc::clone(&flag));
+        lock(&self.destroyed_flags).insert(target_id.to_owned(), Arc::clone(&flag));
         flag
     }
 
     pub(super) fn unregister_popup_listener(&self, opener_target_id: &str) {
-        self.popup_senders
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(opener_target_id);
-        self.destroyed_flags
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(opener_target_id);
+        lock(&self.popup_senders).remove(opener_target_id);
+        lock(&self.destroyed_flags).remove(opener_target_id);
     }
 
     pub(super) fn attach_existing_target_session(&self, target_id: &str) -> Result<String, String> {
@@ -188,10 +139,7 @@ impl SharedBrowserHost {
             self.bus.unregister_session(sid);
         }
         self.unregister_popup_listener(target_id);
-        self.known_targets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(target_id);
+        lock(&self.known_targets).remove(target_id);
         if !target_id.is_empty() {
             let _ = self.bus.send_command_async(
                 None,
@@ -218,26 +166,14 @@ impl SharedBrowserHost {
                 if method == "Target.targetDestroyed"
                     && let Some(tid) = msg.pointer("/params/targetId").and_then(Value::as_str)
                 {
-                    known
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .remove(tid);
-                    senders
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .remove(tid);
-                    if let Some(flag) = destroyed
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .remove(tid)
-                    {
+                    lock(&known).remove(tid);
+                    lock(&senders).remove(tid);
+                    if let Some(flag) = lock(&destroyed).remove(tid) {
                         flag.store(true, Ordering::Release);
                     }
                     return;
                 }
-                let mut known_guard = known
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut known_guard = lock(&known);
                 let action =
                     classify_popup_target(&msg, &known_guard, creating.load(Ordering::Acquire) > 0);
                 let close_tid = match action {
@@ -246,9 +182,7 @@ impl SharedBrowserHost {
                         target_id,
                         url,
                     } => {
-                        let delivered = senders
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        let delivered = lock(&senders)
                             .get(&opener_id)
                             .is_some_and(|tx| tx.try_send((target_id.clone(), url)).is_ok());
                         if delivered {
@@ -332,13 +266,7 @@ pub fn shared_host_memory_bytes() -> u64 {
 /// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently
 /// running shared Chromium host (`BP-7`, `P3-9`). Returns `false` if no shared host is alive.
 pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool {
-    let host = {
-        let guard = shared_host_slot()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.upgrade()
-    };
-    let Some(host) = host else {
+    let Some(host) = lock(shared_host_slot()).upgrade() else {
         return false;
     };
     if !host.is_alive() {
@@ -358,9 +286,7 @@ pub(super) fn acquire_shared_host_tab(
     height: u32,
     persistent_profile_dir: Option<&Path>,
 ) -> Result<(Arc<SharedBrowserHost>, String, String, bool), String> {
-    let mut slot = shared_host_slot()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = lock(shared_host_slot());
     if let Some(host) = slot.upgrade() {
         if host.is_alive() {
             if let Ok((target_id, session_id)) = host.create_page_target() {

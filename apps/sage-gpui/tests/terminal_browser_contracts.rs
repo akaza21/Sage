@@ -683,3 +683,141 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     let _ = std::fs::remove_dir_all(&profile);
     let _ = std::fs::remove_dir_all(&repo);
 }
+
+#[gpui::test]
+fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, Modifiers, VisualTestContext};
+    use sage_browser::{BrowsingHistory, TabNavigation};
+    use sage_gpui::browser::BrowserPane;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::WorkbenchState;
+
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-w48-b1-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let mut bp_slot = None;
+    let win = cx.add_window(|window, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), tab_id, window, cx));
+        bp_slot = Some(bp.clone());
+        gpui_component::Root::new(bp, window, cx)
+    });
+    let bp = bp_slot.unwrap();
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let draw = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+
+    // LL8: unfocused HTTPS page hides padlock; focusing bar reveals site-info icon; HTTP always shows warning.
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url("https://example.com/deep/path".into(), w, cx);
+    });
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("browser-url-security").is_none(),
+        "LL8: unfocused HTTPS address bar must hide padlock at rest"
+    );
+    let pill = vcx
+        .debug_bounds("browser-url-host-pill")
+        .expect("host pill visible at rest");
+
+    // LL1: clicking unfocused address bar selects all synchronously; typing IMMEDIATELY (no extra draw)
+    // replaces the URL completely (never appended, never dropped).
+    vcx.simulate_click(pill.center(), Modifiers::none());
+    vcx.simulate_input("file:///C:/ll1-replaced");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    assert!(
+        state.read_with(&vcx, |s, _| {
+            s.toasts
+                .last()
+                .is_some_and(|t| t.message.contains("Local files"))
+        }),
+        "LL1: immediate typing after click must replace full URL (not append to https://example.com/...)"
+    );
+
+    // Blur back to unfocused host pill by pressing Escape (reverts refused draft) and clicking toolbar button.
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    let sec_pt = vcx
+        .debug_bounds("browser-url-security")
+        .expect("LL8: focused HTTPS address bar must show site-info padlock")
+        .center();
+    vcx.simulate_click(sec_pt, Modifiers::none());
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("browser-url-security").is_none(),
+        "LL8: unfocused HTTPS bar must hide padlock again after blur"
+    );
+
+    // LL1 + LL8: 1st click focuses & reveals security icon; 2nd click while already focused places caret
+    // (does not wipe the URL on subsequent typing).
+    let pill2 = vcx
+        .debug_bounds("browser-url-host-pill")
+        .expect("host pill restored");
+    vcx.simulate_click(pill2.center(), Modifiers::none());
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("browser-url-security").is_some(),
+        "LL8: focused HTTPS address bar must show site-info padlock"
+    );
+    let bar_b = vcx.debug_bounds("browser-url-bar").expect("url bar bounds");
+    vcx.simulate_click(bar_b.center(), Modifiers::none());
+    vcx.simulate_input("Q");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    let url_after_caret_edit = bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned));
+    assert!(
+        url_after_caret_edit
+            .as_deref()
+            .is_some_and(|u| u.contains("example.com") && u.contains('Q')),
+        "LL1: 2nd click on focused bar must place caret instead of replacing URL; got {url_after_caret_edit:?}"
+    );
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url("http://example.com/".into(), w, cx);
+    });
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("browser-url-security").is_some(),
+        "LL8: insecure HTTP must keep warning indicator visible at rest"
+    );
+
+    // LL2/P2-2: cross-document navigation clears previous title in TabNavigation & browsing history;
+    // true #fragment navigation keeps it.
+    let hist = BrowsingHistory::open(base.join("hist.db"));
+    let mut nav = TabNavigation::new(false);
+    assert!(nav.start(1, "https://a.example/page"));
+    assert!(nav.finish("tab-1", 1, Some("https://a.example/page"), &hist));
+    assert!(nav.set_document_title("tab-1", "https://a.example/page", "Titled Page", &hist));
+    assert!(nav.source_changed("tab-1", "https://a.example/page#part2", &hist));
+    assert_eq!(nav.title.as_deref(), Some("Titled Page"));
+    assert!(nav.source_changed("tab-1", "https://b.example/headers", &hist));
+    assert_eq!(
+        nav.title, None,
+        "LL2: cross-document click to title-less page must clear prior title"
+    );
+    let page = hist.page(String::new(), None, 10).expect("history page");
+    let b_row = page
+        .visits
+        .iter()
+        .find(|v| v.url == "https://b.example/headers")
+        .expect("b.example visit recorded");
+    assert_eq!(
+        b_row.title, None,
+        "LL2: history row for title-less destination must not inherit previous page title"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

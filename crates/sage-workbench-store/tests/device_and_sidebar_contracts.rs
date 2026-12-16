@@ -267,11 +267,27 @@ fn device_name_sanitization_and_store_persistence_contract() {
                search_engine TEXT NOT NULL DEFAULT 'google'
              ) STRICT;
              INSERT INTO browser_preferences (singleton, show_full_url, search_engine)
-             VALUES (1, 1, 'bing');",
+             VALUES (1, 1, 'bing');
+             CREATE TABLE browser_developer_mode (id INTEGER PRIMARY KEY) STRICT;
+             CREATE TABLE browser_cdp_audit (id INTEGER PRIMARY KEY) STRICT;",
         )
         .expect("seed legacy browser_preferences");
     }
     let prefs_store = SettingsStore::open(&legacy_prefs_path).expect("migrate browser_preferences");
+    {
+        let raw = rusqlite::Connection::open(&legacy_prefs_path).unwrap();
+        let leftover: i64 = raw
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('browser_developer_mode', 'browser_cdp_audit')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            leftover, 0,
+            "P3-6: legacy developer-mode & audit tables must be dropped"
+        );
+    }
     let loaded_prefs = prefs_store
         .browser_preferences()
         .expect("read migrated prefs");
@@ -348,7 +364,7 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
                updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
              ) STRICT;
              INSERT INTO browser_visits (url, title, visited_at)
-             VALUES ('https://example.org/old', 'Old Visit', 1000);
+             VALUES ('https://example.org/old', 'Old Visit', 1699999000000);
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -358,9 +374,11 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
     let mut db = HistoryDb::open(path_str).expect("v3 -> v4 migration succeeds");
     let mut writer = HistoryWriter::default();
 
-    // S2/KK16: adjacent identical URL within 60 s collapses to ONE row; >60 s adds a new row.
+    // P3-5: per-tab dedupe collapses same-tab adjacent repeats within 60 s, keeps >60 s,
+    // keeps distinct tabs, keeps A->B->A revisits, and preserves pre-migration visits.
     let base_ts = 1_700_000_000_000_i64;
     let url = "https://httpbin.org/anything?q=a%3B%20b";
+    let url_b = "https://httpbin.org/other";
     db.apply(
         &mut writer,
         &[
@@ -372,27 +390,80 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
                 same_document: false,
             },
             HistoryWrite::Visit {
-                tab: "t2".into(),
+                tab: "t1".into(),
                 url: url.into(),
                 title: Some("Updated".into()),
                 visited_at: base_ts + 5_000,
                 same_document: false,
             },
+            HistoryWrite::Visit {
+                tab: "t2".into(),
+                url: url.into(),
+                title: Some("Tab 2".into()),
+                visited_at: base_ts + 6_000,
+                same_document: false,
+            },
+            HistoryWrite::Visit {
+                tab: "t1".into(),
+                url: url_b.into(),
+                title: Some("B".into()),
+                visited_at: base_ts + 7_000,
+                same_document: false,
+            },
+            HistoryWrite::Visit {
+                tab: "t1".into(),
+                url: url.into(),
+                title: Some("Revisit".into()),
+                visited_at: base_ts + 8_000,
+                same_document: false,
+            },
+            HistoryWrite::Visit {
+                tab: "t1".into(),
+                url: url.into(),
+                title: Some("After 60s".into()),
+                visited_at: base_ts + 75_000,
+                same_document: false,
+            },
         ],
-        base_ts + 5_000,
+        base_ts + 75_000,
     )
     .unwrap();
     let page = db.page("", None, 20).unwrap();
+    assert!(
+        page.visits
+            .iter()
+            .any(|v| v.url == "https://example.org/old" && v.title.as_deref() == Some("Old Visit")),
+        "pre-migration v3 visit must survive v3 -> v4 migration"
+    );
     let matches: Vec<_> = page.visits.iter().filter(|v| v.url == url).collect();
     assert_eq!(
         matches.len(),
-        1,
-        "S2: duplicate adjacent visit within 60 s must collapse"
+        4,
+        "P3-5: t1 collapsed (1) + t2 separate (1) + t1 A->B->A revisit (1) + t1 >60s (1) = 4"
     );
-    assert_eq!(matches[0].title.as_deref(), Some("Updated"));
+    assert_eq!(matches[0].title.as_deref(), Some("After 60s"));
+    assert_eq!(matches[3].title.as_deref(), Some("Updated"));
 
-    // S3/KK14: persisted downloads survive reopen and stay capped at MAX_PERSISTED_DOWNLOADS (100).
-    for i in 0..(MAX_PERSISTED_DOWNLOADS + 12) {
+    // P3-8: invalid download rows return Err instead of silent Ok(0).
+    assert!(
+        db.record_download(
+            "",
+            "https://example.com",
+            "C:\\Downloads\\x.txt",
+            1,
+            false,
+            base_ts
+        )
+        .is_err()
+    );
+    assert!(
+        db.record_download("x.txt", "https://example.com", "", 1, false, base_ts)
+            .is_err()
+    );
+
+    // S3/KK14 + P3-7: persisted downloads survive reopen, cap at 100, and delete by row id
+    // (deleting one of two same-path rows keeps the sibling row intact).
+    for i in 0..(MAX_PERSISTED_DOWNLOADS + 10) {
         db.record_download(
             &format!("file-{i}.txt"),
             "https://example.com",
@@ -403,25 +474,43 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
         )
         .unwrap();
     }
+    let dup1 = db
+        .record_download(
+            "dup.pdf",
+            "https://example.com",
+            "C:\\Downloads\\dup.pdf",
+            512,
+            false,
+            base_ts + 200,
+        )
+        .unwrap();
+    let dup2 = db
+        .record_download(
+            "dup.pdf",
+            "https://example.com",
+            "C:\\Downloads\\dup.pdf",
+            512,
+            false,
+            base_ts + 201,
+        )
+        .unwrap();
     drop(db);
     let reopened = HistoryDb::open(path_str).expect("reopen v4 db");
     let rows = reopened.list_downloads().unwrap();
     assert_eq!(rows.len(), MAX_PERSISTED_DOWNLOADS);
+    assert_eq!(rows[0].id, dup2);
+    assert_eq!(rows[1].id, dup1);
+    assert_eq!(reopened.remove_download_by_id(dup2).unwrap(), 1);
+    let after_rm = reopened.list_downloads().unwrap();
+    assert_eq!(after_rm.len(), MAX_PERSISTED_DOWNLOADS - 1);
     assert_eq!(
-        rows[0].file_name,
-        format!("file-{}.txt", MAX_PERSISTED_DOWNLOADS + 11)
+        after_rm[0].id, dup1,
+        "P3-7: removing by id must leave sibling download with identical path intact"
     );
     assert_eq!(
-        reopened
-            .remove_download_by_path(&rows[0].final_path)
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        reopened.list_downloads().unwrap().len(),
+        reopened.clear_downloads().unwrap(),
         MAX_PERSISTED_DOWNLOADS - 1
     );
-    assert!(reopened.clear_downloads().unwrap() > 0);
     assert!(reopened.list_downloads().unwrap().is_empty());
 
     let _ = fs::remove_dir_all(dir);
