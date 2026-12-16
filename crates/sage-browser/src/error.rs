@@ -72,26 +72,6 @@ pub enum NavigationError {
     Unavailable(&'static str),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum PopupSettleError {
-    #[error("{0}")]
-    Prepare(String),
-    #[error("popup tab unavailable")]
-    TabUnavailable,
-    #[error("popup request expired")]
-    RequestExpired,
-    #[error("deferral already completed")]
-    DeferralCompleted,
-    #[error("popup attach did not run on the main thread")]
-    OffMainThread,
-    #[error("CoreWebView2 failed: {0}")]
-    CoreWebView(String),
-    #[error("SetNewWindow failed: {0}")]
-    SetNewWindow(String),
-    #[error("{0}")]
-    Platform(String),
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum SitePermissionStoreError {
     #[error(transparent)]
@@ -110,12 +90,4 @@ pub enum SitePermissionError {
     LimitReached(usize),
     #[error(transparent)]
     Store(#[from] SitePermissionStoreError),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum TeardownError {
-    #[error("Browser is still closing; restart Sage before browsing again")]
-    CapacityExceeded,
-    #[error("{0}")]
-    LockPoisoned(String),
 }

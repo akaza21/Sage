@@ -17,13 +17,10 @@ mod passwords;
 mod pause;
 mod permission;
 mod pinned_error;
-mod popup_settle;
 mod redact;
 mod site_permissions;
-mod teardown;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
-mod visibility;
 
 pub(crate) use bounds::{admit_capture_pixels, admit_screenshot};
 #[cfg(test)]
@@ -36,8 +33,7 @@ pub use contract::{
 pub(crate) use contract::{validate_request, validate_result};
 pub use error::{
     AttachmentError, BrowsingHistoryError, DeviceAdmitError, DownloadError, ElementError,
-    NavigationError, PageCaptureError, PopupSettleError, SitePermissionError,
-    SitePermissionStoreError, TeardownError,
+    NavigationError, PageCaptureError, SitePermissionError, SitePermissionStoreError,
 };
 pub use pinned_error::PinnedAppCallError;
 pub use redact::redact_console;
@@ -169,12 +165,9 @@ pub use permission::{
     BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionChoice,
     BrowserPermissionDecider, BrowserPermissionGate, BrowserPermissionPrompt, PendingBrowserResult,
 };
-pub use popup_settle::{NewWindowRequest, Settlement as PopupSettlement, settle as settle_popup};
 pub use site_permissions::{
     Decision as SitePermissionDecision, MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS,
     PermissionDecisionView, PermissionKind, PermissionPrompt, PermissionSnapshot,
     RequestOutcome as SitePermissionRequestOutcome, SitePermissionStore, SitePermissions,
     site_origin,
 };
-pub use teardown::{MAX_BROWSER_TABS, TeardownQuarantine, UNCERTAIN_CLOSE_PREFIX};
-pub use visibility::PageVisibility;

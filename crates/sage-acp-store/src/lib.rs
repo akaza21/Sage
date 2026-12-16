@@ -16,10 +16,9 @@ pub mod test_database;
 pub use chat_title::auto_title::auto_title_first_prompt_in;
 pub use chat_title::title_source::{apply_harness_title_in, clear_harness_title_in};
 pub use db::{
-    SnapshotPin, chat_is_temporary, load_ended_head, load_pending_thread_rewind,
-    load_project_pause, load_rewind_target, load_stored_session_config_choices,
-    load_unstarted_continuation, open_migrated_database, pin_snapshot,
-    remember_start_session_config_choice, store_session_config_choice,
+    chat_is_temporary, load_ended_head, load_pending_thread_rewind, load_project_pause,
+    load_rewind_target, load_stored_session_config_choices, load_unstarted_continuation,
+    open_migrated_database, remember_start_session_config_choice, store_session_config_choice,
 };
 #[cfg(all(any(test, feature = "test-support"), not(windows)))]
 pub use migration::complete_v4_upgrade_for_test;
@@ -141,7 +140,6 @@ pub use store::queries::{
     session_capabilities_json, session_is_live, tool_output_spill_digest, turn_client_intent_id,
     undoable_turn_capabilities,
 };
-pub use store::renderer_recreation::RendererRecreationNativeSnapshot;
 pub use store::repository_pause::{
     RepositoryLeaseOutcome, RepositoryPause, TURN_BLOCKED, acquire_repository_lease,
     clear_repository_lease, mark_repository_lease_kept, project_pause, registered_project_roots,

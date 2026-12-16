@@ -100,16 +100,6 @@ pub use service::registry::{
     TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_close_dispatch_for_test,
     take_test_factory_construction_for_test, take_test_turn_dispatch_for_test,
 };
-pub use service::renderer_recreation_orchestrator::{
-    RendererRecreationFrontendPacket, RendererRecreationPairError,
-    pair_renderer_recreation_after_observed_reload,
-};
-#[cfg(any(test, feature = "test-support"))]
-pub use service::renderer_recreation_orchestrator::{RendererReload, RendererReloadError};
-pub use service::renderer_recreation_packet::{
-    RendererRecreationFrontendPacket as AdmittedRendererRecreationFrontendPacket,
-    RendererRecreationPacketAdmitError, admit_renderer_recreation_frontend_packet,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal_args_for_test;
 pub use service::standard_auth::{
@@ -127,8 +117,8 @@ pub use service::{
     CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
     ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
     NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
-    PreparedCodexDiscovery, QueueError, RendererRecreationUsage, ServiceHostConfig,
-    SessionDispatchError, UndoneRelaunchError, explicit_close_deadline,
+    PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
+    UndoneRelaunchError, explicit_close_deadline,
 };
 #[cfg(all(windows, feature = "fixture"))]
 pub use service::{

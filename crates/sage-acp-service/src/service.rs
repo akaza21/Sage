@@ -77,9 +77,6 @@ mod project_switch;
 pub use child_transcript::{ChildTranscriptRead, ChildTranscriptReadError};
 pub use native_import::{ImportLister, ImportedHistory, ListedSessions};
 pub(crate) mod registry;
-pub(crate) mod renderer_recreation;
-pub(crate) mod renderer_recreation_orchestrator;
-pub(crate) mod renderer_recreation_packet;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub(crate) mod runtime_identity;
 mod runtime_slot;
@@ -124,7 +121,6 @@ pub use codex_launch_failure::CodexLaunchSetupError;
 use configuration::ServiceConfiguration;
 pub use configuration::ServiceHostConfig;
 use intent_snapshot::load_intent_snapshot;
-pub use renderer_recreation::RendererRecreationUsage;
 
 use page_bytes::PageBytes;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]

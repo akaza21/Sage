@@ -8,13 +8,11 @@ use sage_acp_protocol::{
 };
 use sage_core::error::{AppError, AppResult};
 use sage_db::{
-    database::{Database, DatabaseOptions, PinnedReader},
+    database::{Database, DatabaseOptions},
     error::SqliteResultExt,
 };
 
 use crate::{EndedHead, RepositoryPause, SessionMutation, StoreError, ThreadRewind};
-
-pub struct SnapshotPin(pub(crate) PinnedReader);
 
 fn with_write_tx<T>(
     database: &Database,
@@ -32,10 +30,6 @@ pub fn open_migrated_database(path: &Path, options: DatabaseOptions) -> AppResul
     crate::invalidate_active(&connection)
         .map_err(|_| AppError::InvalidRequest("workspace summary recovery failed".into()))?;
     Database::open(path, connection, anchor, options)
-}
-
-pub fn pin_snapshot(database: &Database) -> AppResult<Option<SnapshotPin>> {
-    Ok(database.pinned_reader()?.map(SnapshotPin))
 }
 
 pub fn chat_is_temporary(database: &Database, chat_id: &str) -> AppResult<bool> {
