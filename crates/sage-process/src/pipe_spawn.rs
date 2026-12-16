@@ -152,6 +152,7 @@ pub fn spawn_with_fd34_pipes(
     drop(child_read);
     drop(child_write);
     drop(nul);
+    drop(_spawn_guard);
     if created == 0 {
         return Err(LaunchError::Io);
     }

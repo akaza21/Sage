@@ -701,6 +701,45 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         1,
         "CC1: child forked from turn 1 must inherit turn 1 inclusively"
     );
+    // P2-1 & P2-3: durable lineage query, single-query ancestor resolution, and cold rebind.
+    let lineage = sage_acp_store::fork_lineage_for_child(&db, &project_id, &child1)
+        .unwrap()
+        .expect("P2-1: durable chat_lineage row must exist for forked child");
+    assert_eq!(lineage.parent_chat_id, chat_id);
+    assert_eq!(lineage.source_session_id, session_id);
+    assert_eq!(lineage.source_turn_id, turn_id);
+    assert_eq!(
+        sage_acp_store::resolve_fork_lineage_chat(&db, &project_id, &child1, &turn_id).unwrap(),
+        Some((chat_id.clone(), session_id.clone())),
+        "P2-3: resolve_fork_lineage_chat finds parent owner without loading chat pages"
+    );
+    let child_page =
+        sage_acp_store::load_chat_page(&db.connection(), project_id.clone(), child1.clone(), None)
+            .unwrap();
+    let child_sid = child_page.current_session_id.expect("child head session");
+    let rebound_sid = sage_acp_store::rebind_fork_external_session(
+        &db,
+        &project_id,
+        &child1,
+        &child_sid,
+        &ExternalId::new("e", "ext-fork-reborn").unwrap(),
+        515,
+    )
+    .expect("P2-1: rebind installs fresh immutable head session for unstarted cold fork");
+    assert_ne!(rebound_sid, child_sid);
+    let rebound_page =
+        sage_acp_store::load_chat_page(&db.connection(), project_id.clone(), child1.clone(), None)
+            .unwrap();
+    assert_eq!(rebound_page.current_session_id.as_ref(), Some(&rebound_sid));
+    let rebound_ext: String = db
+        .connection()
+        .query_row(
+            "SELECT external_session_id FROM agent_sessions WHERE id=?1",
+            [rebound_sid.as_str()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rebound_ext, "ext-fork-reborn");
 
     let turn2_id = SageTurnId::parse("turn-par01-2").unwrap();
     let mut conn = db.write_connection().unwrap();

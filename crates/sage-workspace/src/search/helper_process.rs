@@ -94,7 +94,7 @@ async fn run_with_spec(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let mut child = command.spawn()?;
+    let mut child = sage_process::spawn::spawn_tokio(&mut command)?;
     let mut stdin = child.stdin.take().ok_or_else(|| {
         AppError::InvalidRequest("workspace search helper stdin is unavailable".into())
     })?;

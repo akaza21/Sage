@@ -6702,6 +6702,7 @@ dependencies = [
  "regex",
  "sage-core",
  "sage-domain",
+ "sage-process",
  "sage-test-support",
  "serde",
  "serde_json",

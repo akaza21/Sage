@@ -3,7 +3,7 @@
 //! Chromium's anonymous fd 3 / fd 4 CDP pipes (`P2-7`).
 
 use std::io;
-use std::process::{Child, Command, Output};
+use std::process::{Child, Command};
 
 /// Spawns a `std::process::Command` serialized against `spawn_with_fd34_pipes` on Windows.
 pub fn spawn_std(cmd: &mut Command) -> io::Result<Child> {
@@ -12,14 +12,6 @@ pub fn spawn_std(cmd: &mut Command) -> io::Result<Child> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cmd.spawn()
-}
-
-/// Runs `cmd.output()` with child creation serialized against `spawn_with_fd34_pipes` on Windows.
-pub fn output_std(cmd: &mut Command) -> io::Result<Output> {
-    cmd.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let child = spawn_std(cmd)?;
-    child.wait_with_output()
 }
 
 /// Spawns a `tokio::process::Command` serialized against `spawn_with_fd34_pipes` on Windows.

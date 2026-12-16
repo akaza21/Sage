@@ -6,6 +6,7 @@ pub(crate) mod browser_operations;
 pub(crate) mod cancel;
 pub(crate) mod catalog_capabilities;
 pub(crate) mod chat_fork;
+pub(crate) mod chat_fork_lineage;
 pub(crate) mod child_transcript;
 pub(crate) mod commands;
 pub(crate) mod database_store;

@@ -96,7 +96,7 @@ impl Writer {
                     png,
                     updated_at,
                 } => {
-                    store::upsert_favicon(&transaction, origin, png, *updated_at)?;
+                    super::favicons::upsert_favicon(&transaction, origin, png, *updated_at)?;
                 }
             }
         }

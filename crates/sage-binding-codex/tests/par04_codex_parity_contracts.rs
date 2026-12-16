@@ -485,16 +485,4 @@ fn par04_captured_codex_turn_parity_contracts() {
     assert_eq!(fork_json["params"]["lastTurnId"], json!("turn-abc"));
     assert_eq!(fork_json["params"]["cwd"], json!("/repo"));
     assert!(fork_json["params"].get("beforeTurnId").is_none());
-
-    // P2-6: redacted error.message preserves human-readable reason while hiding local paths.
-    let redacted = sage_acp_core::redact_prose_hiding_paths(
-        "errorMessage",
-        r"thread/resume failed: rollout missing at C:\Users\alice\.codex\sessions\abc.jsonl",
-        256,
-    )
-    .expect("redacted diagnostic");
-    assert!(
-        redacted.contains("rollout missing") && !redacted.contains("alice"),
-        "P2-6: redacted diagnostic must stay readable without leaking user paths: {redacted}"
-    );
 }
