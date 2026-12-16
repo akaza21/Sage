@@ -19,7 +19,6 @@ use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::hover_popover::{ThreadHoverInfo, render_thread_hover_popover};
 use super::inbox_projection::resolve_chat_brand;
-use super::menus::ChatActionTarget;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
@@ -348,59 +347,4 @@ pub(super) fn render_inbox_empty_state(
             .child("Inbox is clear. Click New chat to start.")
             .into_any_element()
     }
-}
-
-pub(super) fn render_row_more_button(
-    scope: &'static str,
-    chat_id: &str,
-    menu_target: ChatActionTarget,
-    show_meta: bool,
-    is_active: bool,
-    palette: SagePalette,
-    cx: &mut Context<AgentSidebar>,
-) -> impl IntoElement {
-    let bounds_cell = crate::popover::BoundsCell::default();
-    let press_cid = chat_id.to_owned();
-    let dbg_btn_id = format!("act-{scope}-{chat_id}");
-    div()
-        .debug_selector(move || dbg_btn_id.clone())
-        .relative()
-        .flex_shrink_0()
-        .self_start()
-        .mt(if show_meta { px(1.0) } else { px(0.0) })
-        .rounded(px(6.0))
-        .bg(if is_active {
-            palette.row_selected
-        } else {
-            palette.row_hover
-        })
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.more_press_chat_id = Some(press_cid.clone());
-                this.hovered_chat_id = Some(press_cid.clone());
-            }),
-        )
-        .child(crate::popover::bounds_tracker(bounds_cell.clone()))
-        .child(
-            Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
-                .text_color(palette.text_muted)
-                .tooltip("More actions")
-                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.toggle_chat_actions_menu(
-                        menu_target.clone(),
-                        &bounds_cell,
-                        ev.position(),
-                        window,
-                        cx,
-                    );
-                })),
-        )
 }

@@ -24,15 +24,8 @@ use super::inbox_projection::{
 };
 use super::row_actions::render_inbox_empty_state;
 use super::rows::RowCtx;
-pub(super) use super::snapshot::ListViewParams;
+use super::snapshot::{ListViewParams, render_sidebar_bootstrap_state};
 use super::{AgentSidebar, MAX_RAIL_CHATS, PROJECT_PREVIEW_LIMIT};
-
-fn sidebar_skeleton(id: &'static str, palette: SagePalette) -> gpui::Div {
-    div()
-        .px(px(10.0))
-        .py(px(8.0))
-        .child(crate::loading::render_list_skeleton(id, 5, palette, true))
-}
 
 impl AgentSidebar {
     pub(super) fn render_chat_list(
@@ -98,8 +91,16 @@ impl AgentSidebar {
 
         if params.rail_tab == SidebarRailTab::Projects {
             if params.projects.is_empty() {
-                if !params.bootstrap_loaded {
-                    return list.child(sidebar_skeleton("sidebar-projects-skeleton", palette));
+                if let Some(el) = render_sidebar_bootstrap_state(
+                    "sidebar-projects-skeleton",
+                    params,
+                    !params.bootstrap_loaded,
+                    &mut self.bootstrap_delay_task,
+                    self.state.clone(),
+                    palette,
+                    cx,
+                ) {
+                    return list.child(el);
                 }
                 list = list.child(
                     div()
@@ -198,8 +199,16 @@ impl AgentSidebar {
             .stabilize_order(&mut entries, |(_, chat)| chat.id.as_str());
         entries.truncate(MAX_RAIL_CHATS);
         if entries.is_empty() && active_draft.is_none() {
-            if !params.bootstrap_loaded || !self.statuses_loaded {
-                return list.child(sidebar_skeleton("sidebar-inbox-skeleton", palette));
+            if let Some(el) = render_sidebar_bootstrap_state(
+                "sidebar-inbox-skeleton",
+                params,
+                !params.bootstrap_loaded || !self.statuses_loaded,
+                &mut self.bootstrap_delay_task,
+                self.state.clone(),
+                palette,
+                cx,
+            ) {
+                return list.child(el);
             }
             return list.child(render_inbox_empty_state(
                 self.state.clone(),

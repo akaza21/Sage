@@ -16,6 +16,7 @@ mod menus;
 mod project_menu;
 mod rail;
 mod row_actions;
+mod row_quick_actions;
 mod rows;
 mod snapshot;
 mod state_ops;
@@ -47,7 +48,6 @@ pub use self::inbox_projection::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
     is_empty_unsent_draft,
 };
-use self::list::ListViewParams;
 use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
 use self::rail::{RailProps, render_icon_rail};
 pub use self::row_actions::equalizer_bar_frames;
@@ -95,6 +95,7 @@ pub(super) struct AgentSidebar {
     pub(super) last_pinned_project_id: Option<String>,
     pub(super) status_refresh_gen: u64,
     pub(super) status_refresh_task: Option<Task<()>>,
+    pub(super) bootstrap_delay_task: Option<Task<()>>,
     pub(super) was_agent_mode: bool,
     pub(super) last_overlay: Option<ActiveOverlay>,
     pub(super) last_rail_tab: SidebarRailTab,
@@ -178,6 +179,7 @@ impl AgentSidebar {
             last_pinned_project_id: None,
             status_refresh_gen: 0,
             status_refresh_task: None,
+            bootstrap_delay_task: None,
             was_agent_mode,
             last_overlay,
             last_rail_tab,
@@ -305,27 +307,7 @@ impl Render for AgentSidebar {
                 if let Some((pid, br)) = &snap.active_project_branch {
                     merged_branches.insert(pid.clone(), br.clone());
                 }
-                let params = ListViewParams {
-                    rail_tab: snap.rail_tab,
-                    sort_by: snap.sort_by,
-                    projects: &snap.projects,
-                    bootstrap_loaded: snap.bootstrap_loaded,
-                    unscoped_chats: &snap.unscoped_chats,
-                    harnesses: &snap.harnesses,
-                    chat_brands: &snap.chat_brands,
-                    chat_diff_stats: &snap.chat_diff_stats,
-                    project_branches: &merged_branches,
-                    active_cid: snap.active_cid.as_deref(),
-                    split_ids,
-                    done_ids: &snap.done_ids,
-                    device_name: &snap.device_name,
-                    enrichment: snap.enrichment,
-                    inbox_prefs: snap.inbox_prefs,
-                    pull_requests: &snap.pull_requests,
-                    show_badges: snap.show_badges,
-                    show_timestamps: snap.show_timestamps,
-                    now_ms,
-                };
+                let params = snap.list_params(&merged_branches, split_ids, now_ms);
                 panel = panel.child(self.render_chat_list(&params, snap.palette, cx));
 
                 if snap.rail_tab == SidebarRailTab::Home {

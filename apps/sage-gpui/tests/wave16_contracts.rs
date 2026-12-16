@@ -295,11 +295,14 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         status: None,
         updated_at: Some(ts),
         finished_at: None,
-        last_binding_id: None,
+        last_binding_id: Some("claude-code".into()),
     };
     let chat_a = rail_chat("chat-a", "Run the shell command", 0, 1_700_000_000_000);
     let chat_b = rail_chat("chat-b", "Active chat", 1, 1_700_000_000_100);
     state.update(cx, |s, cx| {
+        if let Some(h) = s.harnesses.iter_mut().find(|h| h.id == "claude-code") {
+            h.brand = Some(sage_domain::harness::HarnessBrand::Claude);
+        }
         s.window_mode = WorkbenchWindowMode::Agent;
         s.sidebar_rail_tab = SidebarRailTab::Home;
         s.active_chat_id = Some("chat-b".into());
@@ -372,7 +375,17 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     let row_bounds = vcx
         .debug_bounds("row-urg-rev-chat-a")
         .expect("real sidebar chat row bounds");
+    let brand_idle = vcx
+        .debug_bounds("brand-urg-rev-chat-a")
+        .expect("HH1: harness brand icon must render at idle");
     move_to(&mut vcx, row_bounds.center());
+    let brand_hover = vcx
+        .debug_bounds("brand-urg-rev-chat-a")
+        .expect("HH1: harness brand icon must remain mounted on hover");
+    assert_eq!(
+        brand_idle, brand_hover,
+        "HH1: hovering row must never shift the harness icon ({brand_idle:?} vs {brand_hover:?})"
+    );
     let btn_center = vcx
         .debug_bounds("act-urg-rev-chat-a")
         .expect("More actions button must mount on hover")
@@ -422,5 +435,22 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     move_to(&mut vcx, btn_center);
     release_at(&mut vcx, btn_center);
     assert!(vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
+
+    // HH1: one-click Done tick button marks chat done via shared ChatOp::Done without opening it.
+    move_to(&mut vcx, row_bounds.center());
+    let done_center = vcx
+        .debug_bounds("done-urg-rev-chat-a")
+        .expect("HH1: Mark-as-done tick button must mount on hover")
+        .center();
+    click_at(&mut vcx, done_center);
+    assert!(
+        state.read_with(&vcx, |s, _| s.done_chat_ids.contains("chat-a")),
+        "HH1: clicking Done tick must mark chat-a as done"
+    );
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.active_chat_id.clone()),
+        Some("chat-b".to_owned()),
+        "HH1: clicking Done tick must stop propagation and not open chat-a"
+    );
     let _ = std::fs::remove_dir_all(profile);
 }

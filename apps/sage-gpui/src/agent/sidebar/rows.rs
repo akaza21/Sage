@@ -21,10 +21,10 @@ use crate::theme::{SagePalette, harness_brand_icon};
 
 use super::AgentSidebar;
 use super::actions::format_relative_age;
-use super::hover_popover::pr_state_style;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
-use super::row_actions::{
-    RowStatusMark, render_branch_pill, render_row_more_button, render_row_status_mark,
+use super::row_actions::{RowStatusMark, render_branch_pill, render_row_status_mark};
+use super::row_quick_actions::{
+    render_row_done_button, render_row_more_button, render_row_pr_pill,
 };
 
 pub(super) struct RowCtx<'a> {
@@ -100,7 +100,6 @@ impl AgentSidebar {
         let more_pressed = self.more_press_chat_id.as_deref() == Some(chat.id.as_str());
         let show_more = is_hovered || menu_open || more_pressed;
         let hover_cid = chat.id.clone();
-        let pr_hover_cid = chat.id.clone();
         let ctx_target = ChatActionTarget {
             project_id: row.project_id.to_owned(),
             chat_id: chat.id.clone(),
@@ -109,6 +108,7 @@ impl AgentSidebar {
             done: is_done,
         };
         let menu_target = ctx_target.clone();
+        let done_target = ctx_target.clone();
         let brand_tint = brand_color(row.harness_brand, &palette);
 
         let diff_stats = row
@@ -141,7 +141,6 @@ impl AgentSidebar {
 
         let meta_row = show_meta.then(|| {
             let dev_label = row.device_name.to_owned();
-            let pr_url = row.linked_pr.map(|p| p.url.clone());
             let pr_st = self.state.clone();
             let meta_fg = if is_active || is_hovered || paired {
                 palette.text_muted
@@ -150,6 +149,7 @@ impl AgentSidebar {
             };
             h_flex()
                 .w_full()
+                .h(px(22.0))
                 .gap(px(5.0))
                 .items_center()
                 .min_w_0()
@@ -199,61 +199,36 @@ impl AgentSidebar {
                 .child(div().flex_1().min_w_0())
                 .when(row.enrichment.show_pr, |m| {
                     m.when_some(row.linked_pr, |m, pr| {
-                        let (_, pr_col) = pr_state_style(pr.state, palette);
-                        let cid_hover = pr_hover_cid.clone();
-                        let open_url = pr_url.clone();
-                        m.child(
-                            h_flex()
-                                .id(SharedString::from(format!("pr-{}-{}", row.scope, chat.id)))
-                                .px(px(4.5))
-                                .py(px(0.5))
-                                .gap(px(3.0))
-                                .rounded(px(4.0))
-                                .bg(palette.fill_soft)
-                                .items_center()
-                                .flex_shrink_0()
-                                .cursor_pointer()
-                                .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
-                                    if *hov {
-                                        if this.hovered_pr_chat_id.as_deref()
-                                            != Some(cid_hover.as_str())
-                                        {
-                                            this.hovered_pr_chat_id = Some(cid_hover.clone());
-                                            cx.notify();
-                                        }
-                                    } else if this.hovered_pr_chat_id.as_deref()
-                                        == Some(cid_hover.as_str())
-                                    {
-                                        this.hovered_pr_chat_id = None;
-                                        cx.notify();
-                                    }
-                                }))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(url) = open_url.clone() {
-                                        pr_st.update(cx, |s, cx| {
-                                            s.open_or_focus_browser_url(url, cx)
-                                        });
-                                    }
-                                })
-                                .child(div().size(px(5.0)).rounded_full().bg(pr_col))
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(palette.text_secondary)
-                                        .child(format!("#{}", pr.number)),
-                                ),
-                        )
+                        m.child(render_row_pr_pill(
+                            row.scope,
+                            &chat.id,
+                            pr,
+                            pr_st.clone(),
+                            palette,
+                            cx,
+                        ))
                     })
+                })
+                .when(show_more, |m| {
+                    m.child(render_row_done_button(
+                        row.scope,
+                        &chat.id,
+                        done_target.clone(),
+                        self.state.clone(),
+                        palette,
+                        cx,
+                    ))
                 })
                 .when(
                     row.enrichment.show_harness && row.harness_brand.is_some(),
                     |m| {
-                        m.child(div().flex_shrink_0().child(harness_brand_icon(
-                            row.harness_brand,
-                            12.0,
-                            brand_tint,
-                        )))
+                        let brand_dbg = format!("brand-{}-{}", row.scope, chat.id);
+                        m.child(
+                            div()
+                                .debug_selector(move || brand_dbg.clone())
+                                .flex_shrink_0()
+                                .child(harness_brand_icon(row.harness_brand, 12.0, brand_tint)),
+                        )
                     },
                 )
         });
@@ -338,6 +313,7 @@ impl AgentSidebar {
                             .child(
                                 h_flex()
                                     .w_full()
+                                    .h(px(22.0))
                                     .gap(px(5.0))
                                     .items_center()
                                     .when(chat.pinned && !is_done, |d| {
@@ -372,6 +348,26 @@ impl AgentSidebar {
                                                 .text_color(palette.text_muted),
                                         )
                                     })
+                                    .when(show_more && !show_meta, |d| {
+                                        d.child(render_row_done_button(
+                                            row.scope,
+                                            &chat.id,
+                                            done_target.clone(),
+                                            self.state.clone(),
+                                            palette,
+                                            cx,
+                                        ))
+                                    })
+                                    .when(show_more, |d| {
+                                        d.child(render_row_more_button(
+                                            row.scope,
+                                            &chat.id,
+                                            menu_target.clone(),
+                                            is_active,
+                                            palette,
+                                            cx,
+                                        ))
+                                    })
                                     .when(!age.is_empty() && !show_more, |d| {
                                         d.child(
                                             div()
@@ -389,17 +385,6 @@ impl AgentSidebar {
                             .when_some(meta_row, |col, m| col.child(m)),
                     ),
             )
-            .when(show_more, |d| {
-                d.child(render_row_more_button(
-                    row.scope,
-                    &chat.id,
-                    menu_target.clone(),
-                    show_meta,
-                    is_active,
-                    palette,
-                    cx,
-                ))
-            })
             .into_any_element()
     }
 }
