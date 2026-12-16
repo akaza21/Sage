@@ -69,6 +69,43 @@ impl BackendRuntime {
         .map_err(|err| format!("Failed to save password provider preference: {err}"))
     }
 
+    fn local_credentials_for_exact_origin(
+        &self,
+        exact_origin: &str,
+    ) -> Result<Vec<OriginCredential>, String> {
+        if !self.passwords().supported() {
+            return Ok(Vec::new());
+        }
+        match self.passwords().overview(exact_origin) {
+            Ok(PasswordsOverview::Ready(page)) => Ok(page
+                .entries
+                .into_iter()
+                .filter(|e| e.origin == exact_origin)
+                .map(|e| OriginCredential {
+                    id: e.id,
+                    origin: e.origin,
+                    username: e.username,
+                    source: CredentialSource::LocalVault,
+                })
+                .collect()),
+            Ok(PasswordsOverview::Unsupported) => Ok(Vec::new()),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    /// Returns `true` when the browser autofill key icon should be offered for `exact_origin`
+    /// without invoking any external vault CLI (`P2-2`): either the local vault has a matching
+    /// entry or an external password provider is configured on `PATH`.
+    pub fn has_autofill_source_for_origin(&self, exact_origin: &str) -> bool {
+        self.vault_provider()
+            .binary_name()
+            .and_then(find_binary_on_path)
+            .is_some()
+            || self
+                .local_credentials_for_exact_origin(exact_origin)
+                .is_ok_and(|items| !items.is_empty())
+    }
+
     pub fn list_credentials_for_origin(
         &self,
         page_url: &str,
@@ -76,27 +113,11 @@ impl BackendRuntime {
         let Some((exact_origin, _)) = exact_autofill_origin(page_url) else {
             return Err("Autofill requires an https:// or localhost/127.0.0.1 page.".to_owned());
         };
-        let mut results = Vec::new();
-        let mut local_err = None;
-        if self.passwords().supported() {
-            match self.passwords().overview(&exact_origin) {
-                Ok(PasswordsOverview::Ready(page)) => {
-                    results.extend(
-                        page.entries
-                            .into_iter()
-                            .filter(|e| e.origin == exact_origin)
-                            .map(|e| OriginCredential {
-                                id: e.id,
-                                origin: e.origin,
-                                username: e.username,
-                                source: CredentialSource::LocalVault,
-                            }),
-                    );
-                }
-                Ok(PasswordsOverview::Unsupported) => {}
-                Err(err) => local_err = Some(err.to_string()),
-            }
-        }
+        let (mut results, local_err) = match self.local_credentials_for_exact_origin(&exact_origin)
+        {
+            Ok(items) => (items, None),
+            Err(err) => (Vec::new(), Some(err)),
+        };
         let provider = self.vault_provider();
         if let Some(binary) = provider.binary_name().and_then(find_binary_on_path) {
             match list_external_for_origin(provider, &binary, &exact_origin) {

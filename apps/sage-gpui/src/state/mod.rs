@@ -8,6 +8,7 @@ mod changes;
 mod chat_loads;
 pub mod clipboard;
 pub mod composer;
+mod composer_chips;
 mod dispatch;
 mod draft_ops;
 mod editor_tabs;

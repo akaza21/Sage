@@ -280,7 +280,6 @@ pub(super) fn execute_send_or_queue(
         for chip in &chips {
             images.extend(chip.images.iter().cloned());
         }
-        images.truncate(crate::state::MAX_ATTACHMENTS);
         let has_images = !images.is_empty();
         let mut composed = compose_prompt(raw, &attachments, &chips);
         if composed.trim().is_empty() && !has_images {

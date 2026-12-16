@@ -97,6 +97,15 @@ impl AgentRightPane {
             }
         }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
+        self.sync_browser_tab_bounds_and_evict_closed(&open_ids, cx);
+        if self.browser_hover.last_active_tab != active_visible_id {
+            if let Some(prev_id) = self.browser_hover.last_active_tab
+                && open_ids.contains(&prev_id)
+            {
+                self.capture_browser_tab_thumbnail_async(prev_id, cx);
+            }
+            self.browser_hover.last_active_tab = active_visible_id;
+        }
         self.browsers.retain(|id, _| {
             open_ids.contains(id)
                 && (Some(*id) == active_visible_id
@@ -175,6 +184,7 @@ impl AgentRightPane {
                     }
                 }
                 LifecycleAction::Freeze(id) => {
+                    self.capture_browser_tab_thumbnail_async(id, cx);
                     if let Some(browser) = self.browsers.get(&id) {
                         browser.update(cx, |b, cx| b.set_frozen(true, cx));
                     }
@@ -182,6 +192,7 @@ impl AgentRightPane {
                     changed = true;
                 }
                 LifecycleAction::Unload(id) => {
+                    self.capture_browser_tab_thumbnail_async(id, cx);
                     let mut patch = BrowserTabMetaPatch {
                         lifecycle_state: Some(BrowserTabState::Unloaded),
                         ..Default::default()
@@ -267,30 +278,31 @@ impl AgentRightPane {
 
     pub(super) fn on_browser_tab_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
         if !hovered {
-            if self.hovered_browser_tab == Some(id) {
-                self.hovered_browser_tab = None;
+            if self.browser_hover.hovered_tab == Some(id) {
+                self.browser_hover.hovered_tab = None;
                 cx.notify();
             }
-            self.browser_hover_task.take_if(|(tid, _)| *tid == id);
+            self.browser_hover.hover_task.take_if(|(tid, _)| *tid == id);
             if let Some(action) = self.browser_lifecycle.on_hover_leave(id) {
                 self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
             }
             return;
         }
-        if self.hovered_browser_tab != Some(id) {
-            self.hovered_browser_tab = Some(id);
+        if self.browser_hover.hovered_tab != Some(id) {
+            self.browser_hover.hovered_tab = Some(id);
+            self.capture_browser_tab_thumbnail_async(id, cx);
             cx.notify();
         }
         if self.browser_lifecycle.state(id) != BrowserTabState::Frozen {
             return;
         }
         let delay = self.browser_lifecycle.policy().hover_prethaw_delay;
-        self.browser_hover_task = Some((
+        self.browser_hover.hover_task = Some((
             id,
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |pane, cx| {
-                    pane.browser_hover_task = None;
+                    pane.browser_hover.hover_task = None;
                     if let Some(action) = pane.browser_lifecycle.on_hover_rest(id) {
                         pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
                     }
@@ -341,31 +353,5 @@ impl AgentRightPane {
         );
         self.schedule_lifecycle_timer(cx);
         cx.notify();
-    }
-
-    pub(super) fn browser_label_for_tab(
-        &self,
-        meta: &crate::state::BrowserTabMeta,
-        cx: &Context<Self>,
-    ) -> String {
-        let pane = self.browsers.get(&meta.id).map(|b| b.read(cx));
-        if let Some(t) = pane
-            .and_then(|b| b.tab_title())
-            .or_else(|| meta.title.clone())
-            .filter(|t| !t.trim().is_empty())
-        {
-            return t;
-        }
-        pane.and_then(|b| b.current_url().map(str::to_owned))
-            .or_else(|| meta.url.clone())
-            .and_then(|u| url::Url::parse(&u).ok())
-            .and_then(|p| {
-                let h = p.host_str()?;
-                Some(
-                    p.port()
-                        .map_or_else(|| h.to_owned(), |port| format!("{h}:{port}")),
-                )
-            })
-            .unwrap_or_else(|| "Browser".to_owned())
     }
 }

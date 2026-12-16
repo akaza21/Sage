@@ -171,15 +171,29 @@ pub enum RightPaneLens {
 }
 
 /// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ComposerContextChip {
     pub id: String,
     pub label: String,
     pub payload: String,
     pub details: Vec<String>,
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    pub thumbnails: Vec<std::sync::Arc<gpui::RenderImage>>,
     pub expanded: bool,
 }
+
+impl PartialEq for ComposerContextChip {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.label == other.label
+            && self.payload == other.payload
+            && self.details == other.details
+            && self.images == other.images
+            && self.expanded == other.expanded
+    }
+}
+
+impl Eq for ComposerContextChip {}
 
 /// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).
 #[derive(Debug, Clone)]

@@ -365,14 +365,9 @@ pub(super) fn render_chips_row(
                         .child(line.clone()),
                 );
             }
-            if !chip.images.is_empty() {
+            if !chip.thumbnails.is_empty() {
                 let mut thumbs = h_flex().flex_wrap().gap(px(4.0)).pt(px(2.0));
-                for (mt, bytes) in chip.images.iter().take(8) {
-                    let fmt = match mt {
-                        ImageMediaType::Png => ImageFormat::Png,
-                        ImageMediaType::Jpeg => ImageFormat::Jpeg,
-                        ImageMediaType::Webp => ImageFormat::Webp,
-                    };
+                for thumb in chip.thumbnails.iter().take(8) {
                     thumbs = thumbs.child(
                         div()
                             .size(px(24.0))
@@ -381,12 +376,9 @@ pub(super) fn render_chips_row(
                             .border_1()
                             .border_color(palette.hairline)
                             .child(
-                                img(ImageSource::Image(Arc::new(Image::from_bytes(
-                                    fmt,
-                                    bytes.clone(),
-                                ))))
-                                .size(px(24.0))
-                                .object_fit(ObjectFit::Cover),
+                                img(ImageSource::Render(Arc::clone(thumb)))
+                                    .size(px(24.0))
+                                    .object_fit(ObjectFit::Cover),
                             ),
                     );
                 }

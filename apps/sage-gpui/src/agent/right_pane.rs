@@ -15,6 +15,7 @@ mod artifact_store;
 pub(super) mod artifact_sync;
 mod artifact_toolbar;
 mod artifacts;
+mod browser_tab_hover;
 mod browser_tab_ui;
 mod browser_tabs;
 mod changes;
@@ -59,13 +60,10 @@ pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
-    pub(super) browser_thumbnails: HashMap<u64, (usize, std::sync::Arc<gpui::RenderImage>)>,
-    pub(super) browser_tab_bounds: HashMap<u64, crate::popover::BoundsCell>,
+    browser_hover: browser_tab_hover::BrowserHoverState,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
     pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
     pub(super) browser_mem_sample_task: Option<Task<()>>,
-    pub(super) browser_hover_task: Option<(u64, Task<()>)>,
-    pub(super) hovered_browser_tab: Option<u64>,
     pub(super) last_probed_new_tab: bool,
     pub(super) detected_dev_ports: Vec<u16>,
     pub(super) dev_probe_task: Option<Task<()>>,
@@ -119,7 +117,12 @@ impl AgentRightPane {
         let artifact_annotations = artifact_annotations::ArtifactAnnotationsState::new(window, cx);
         let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
 
-        let subscriptions = vec![
+        let mut subscriptions = vec![
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.dismiss_browser_tab_hover(cx);
+                }
+            }),
             cx.observe_in(&state, window, |this, state, window, cx| {
                 this.on_workbench_state_changed(&state, window, cx);
             }),
@@ -213,17 +216,17 @@ impl AgentRightPane {
                 s.right_pane_open && s.right_pane_lens == RightPaneLens::NewTab,
             )
         };
+        subscriptions.push(cx.on_release(|this, cx| {
+            this.browser_hover.drop_all_thumbnails(cx);
+        }));
         let mut pane = Self {
             state,
             terminal_dock,
             browsers: HashMap::new(),
-            browser_thumbnails: HashMap::new(),
-            browser_tab_bounds: HashMap::new(),
+            browser_hover: browser_tab_hover::BrowserHoverState::default(),
             browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
             browser_lifecycle_task: None,
             browser_mem_sample_task: None,
-            browser_hover_task: None,
-            hovered_browser_tab: None,
             last_probed_new_tab: start_on_new_tab,
             detected_dev_ports: Vec::new(),
             dev_probe_task: None,
@@ -294,7 +297,6 @@ impl AgentRightPane {
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_browser_tabs_lifecycle(window, cx);
-        self.sync_browser_tab_thumbnails(cx);
         if let Some((rid, rel)) = self
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())
@@ -371,7 +373,7 @@ impl Render for AgentRightPane {
         };
 
         let file_ctx_menu = file_tree_view::render_files_tree_context_menu(self, window, cx);
-        let tab_preview = browser_tab_ui::render_browser_tab_hover_preview(self, &palette, cx);
+        let tab_preview = browser_tab_hover::render_browser_tab_hover_preview(self, &palette, cx);
         let body_wrap = v_flex()
             .flex_1()
             .min_h_0()
@@ -385,6 +387,9 @@ impl Render for AgentRightPane {
             .size_full()
             .relative()
             .text_color(palette.text_primary)
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.dismiss_browser_tab_hover(cx);
+            }))
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .child(tab_strip)
             .child(body_wrap)

@@ -222,7 +222,8 @@ fn render_tab_pill(
 
     let dbg_pill = tag.clone();
     let dbg_close = format!("{tag}-x");
-    let tab_bounds = hover_browser_id.and_then(|id| pane.browser_tab_bounds.get(&id).cloned());
+    let tab_bounds =
+        hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
     h_flex()
         .id(SharedString::from(tag.clone()))
         .debug_selector(move || dbg_pill.clone())
@@ -251,7 +252,7 @@ fn render_tab_pill(
             });
             ent.update(cx, |pane, cx| {
                 pane.open_popover = None;
-                pane.hovered_browser_tab = None;
+                pane.browser_hover.hovered_tab = None;
                 if lens == RightPaneLens::Artifacts {
                     pane.focus_tracker.unread_artifacts = false;
                 }

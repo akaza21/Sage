@@ -50,7 +50,11 @@ impl BrowserPane {
             return;
         };
         let runtime = self.state.read(cx).runtime.clone();
-        let probe_key = format!("{origin}\x1f{}", runtime.passwords().revision());
+        let probe_key = format!(
+            "{origin}\x1f{}\x1f{}",
+            runtime.passwords().revision(),
+            runtime.vault_provider().id()
+        );
         if self.autofill_probe_origin.as_deref() == Some(probe_key.as_str()) {
             return;
         }
@@ -58,17 +62,10 @@ impl BrowserPane {
         self.autofill_has_saved = false;
         let probe_origin = origin;
         self.autofill_probe_task = Some(cx.spawn(async move |this, cx| {
-            // P2-4: probe ONLY the local saved-logins vault; external vault CLIs run only on click.
+            // P2-2: check local vault or configured external provider (never invokes external CLI).
             let has = cx
                 .background_executor()
-                .spawn(async move {
-                    runtime.passwords().supported()
-                        && matches!(
-                            runtime.passwords().overview(&probe_origin),
-                            Ok(sage_browser::PasswordsOverview::Ready(page))
-                                if page.entries.iter().any(|e| e.origin == probe_origin)
-                        )
-                })
+                .spawn(async move { runtime.has_autofill_source_for_origin(&probe_origin) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.autofill_probe_origin.as_deref() == Some(probe_key.as_str()) {

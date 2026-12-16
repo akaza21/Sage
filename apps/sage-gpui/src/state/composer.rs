@@ -5,8 +5,8 @@ use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 use super::{
-    ComposerAttachment, ComposerContextChip, MAX_CONTEXT_CHIPS, MAX_QUEUED_CHATS,
-    MAX_QUEUED_PROMPTS, QueuedPrompt, WorkbenchState,
+    ComposerAttachment, ComposerContextChip, MAX_QUEUED_CHATS, MAX_QUEUED_PROMPTS, QueuedPrompt,
+    WorkbenchState,
 };
 
 pub const MAX_ATTACHMENTS: usize = 8;
@@ -224,7 +224,7 @@ impl WorkbenchState {
         slice_for(&self.queued_prompts, chat_id)
     }
 
-    fn pending_image_count(&self, chat_key: &str) -> usize {
+    pub(super) fn pending_image_count(&self, chat_key: &str) -> usize {
         let atts = self
             .attachments_for(chat_key)
             .iter()
@@ -238,7 +238,7 @@ impl WorkbenchState {
         atts.saturating_add(chips)
     }
 
-    fn reject_draft_toast(&mut self, msg: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn reject_draft_toast(&mut self, msg: &str, cx: &mut Context<Self>) -> bool {
         self.push_toast(msg, true);
         cx.notify();
         false
@@ -271,85 +271,6 @@ impl WorkbenchState {
 
     pub fn remove_attachment(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {
         if retain_nonempty(&mut self.composer_attachments, chat_key, |a| a.id != id) {
-            cx.notify();
-        }
-    }
-
-    pub fn push_context_chip(
-        &mut self,
-        chat_key: &str,
-        label: String,
-        payload: String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.push_rich_context_chip(chat_key, label, payload, Vec::new(), Vec::new(), cx)
-    }
-
-    pub fn push_rich_context_chip(
-        &mut self,
-        chat_key: &str,
-        label: String,
-        payload: String,
-        details: Vec<String>,
-        mut images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.composer_context_chips.contains_key(chat_key)
-            && self.composer_context_chips.len() >= MAX_DRAFT_CHATS
-        {
-            return self.reject_draft_toast("Too many chats have pending context chips.", cx);
-        }
-        images.truncate(MAX_ATTACHMENTS.saturating_sub(self.pending_image_count(chat_key)));
-        if self
-            .composer_context_chips
-            .get(chat_key)
-            .is_some_and(|l| l.len() >= MAX_CONTEXT_CHIPS)
-        {
-            return self.reject_draft_toast("Context chip limit reached (max 8 per message).", cx);
-        }
-        let id = format!("chip-{}", self.next_chip_id);
-        self.next_chip_id += 1;
-        self.composer_context_chips
-            .entry(chat_key.to_owned())
-            .or_default()
-            .push(ComposerContextChip {
-                id,
-                label,
-                payload,
-                details,
-                images,
-                expanded: false,
-            });
-        cx.notify();
-        true
-    }
-
-    pub fn toggle_context_chip_expanded(
-        &mut self,
-        chat_key: &str,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(chip) = self
-            .composer_context_chips
-            .get_mut(chat_key)
-            .and_then(|list| list.iter_mut().find(|c| c.id == id))
-        {
-            chip.expanded = !chip.expanded;
-            cx.notify();
-        }
-    }
-
-    pub fn remove_context_chip(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {
-        if retain_nonempty(&mut self.composer_context_chips, chat_key, |c| c.id != id) {
-            cx.notify();
-        }
-    }
-
-    pub fn clear_composer_extras(&mut self, chat_key: &str, cx: &mut Context<Self>) {
-        let a = self.composer_attachments.remove(chat_key).is_some();
-        let c = self.composer_context_chips.remove(chat_key).is_some();
-        if a || c {
             cx.notify();
         }
     }
@@ -423,15 +344,15 @@ fn slice_for<'a, T>(map: &'a std::collections::HashMap<String, Vec<T>>, key: &st
     map.get(key).map_or(&[], Vec::as_slice)
 }
 
-fn retain_nonempty<T>(
+pub(super) fn retain_nonempty<T>(
     map: &mut std::collections::HashMap<String, Vec<T>>,
     key: &str,
-    keep: impl FnMut(&T) -> bool,
+    keep: impl FnMut(&mut T) -> bool,
 ) -> bool {
     let Some(list) = map.get_mut(key) else {
         return false;
     };
-    list.retain(keep);
+    list.retain_mut(keep);
     if list.is_empty() {
         map.remove(key);
     }
