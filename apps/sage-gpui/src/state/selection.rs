@@ -23,11 +23,11 @@ impl WorkbenchState {
         }
         if chat_key != DRAFT_CHAT_KEY {
             if let Some(loaded) = self.chat_pages.get(chat_key)
-                && let Some(seeded) = self.selection_from_loaded_chat(loaded)
+                && let Some(seeded) = self.selection_from_loaded_chat(loaded, false)
             {
                 return seeded;
             }
-            if let Some(seeded) = self.selection_from_rail_binding(chat_key) {
+            if let Some(seeded) = self.selection_from_rail_binding(chat_key, false) {
                 return seeded;
             }
         }
@@ -54,14 +54,18 @@ impl WorkbenchState {
         let seeded = self
             .chat_pages
             .get(chat_id)
-            .and_then(|loaded| self.selection_from_loaded_chat(loaded))
-            .or_else(|| self.selection_from_rail_binding(chat_id));
+            .and_then(|loaded| self.selection_from_loaded_chat(loaded, true))
+            .or_else(|| self.selection_from_rail_binding(chat_id, true));
         if let Some(seeded) = seeded {
             self.insert_chat_selection(chat_id.to_owned(), seeded);
         }
     }
 
-    fn selection_from_loaded_chat(&self, loaded: &LoadedChat) -> Option<ChatComposerSelection> {
+    fn selection_from_loaded_chat(
+        &self,
+        loaded: &LoadedChat,
+        read_persisted: bool,
+    ) -> Option<ChatComposerSelection> {
         let session = loaded
             .page
             .current_session_id
@@ -117,8 +121,14 @@ impl WorkbenchState {
             model_id = ModelOption::launched(self.cached_models_for_harness(hid), None)
                 .map(|m| m.id.clone());
         }
-        let access_mode =
-            self.persisted_access_mode_for(Some(session.id.as_str()), loaded.page.chat_id.as_str());
+        let access_mode = read_persisted
+            .then(|| {
+                self.persisted_access_mode_for(
+                    Some(session.id.as_str()),
+                    loaded.page.chat_id.as_str(),
+                )
+            })
+            .flatten();
         Some(ChatComposerSelection {
             harness_id,
             model_id,

@@ -312,7 +312,47 @@ impl WorkbenchState {
             id,
             message: message.into(),
             is_error,
+            in_progress: false,
         });
+    }
+
+    /// Pushes a persistent progress toast that stays visible until `finish_progress_toast` (`D4`).
+    pub fn push_progress_toast(
+        &mut self,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        if self.toasts.len() >= super::MAX_TOASTS {
+            self.toasts.remove(0);
+        }
+        self.toasts.push(super::ToastMessage {
+            id,
+            message: message.into(),
+            is_error: false,
+            in_progress: true,
+        });
+        cx.notify();
+        id
+    }
+
+    /// Completes an in-progress toast, converting it into a normal auto-dismissing toast (`D4`).
+    pub fn finish_progress_toast(
+        &mut self,
+        id: u64,
+        message: impl Into<String>,
+        is_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.message = message.into();
+            t.is_error = is_error;
+            t.in_progress = false;
+        } else {
+            self.push_toast(message, is_error);
+        }
+        cx.notify();
     }
 
     pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {

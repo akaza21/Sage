@@ -206,24 +206,24 @@ impl BackendRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    /// Persists the user's last selected chat in `project_layouts.active_tab_id` (`CC4`).
+    /// Persists the user's last selected chat in `project_layouts.active_tab_id` off the UI
+    /// thread via a targeted UPDATE (`CC4`/`P2-2`/`FF2`) without rewriting `chat_tabs`.
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
-        let mut layout = self.current_layout_for(project_id);
-        if layout.active_tab_id.as_deref() == Some(chat_id) {
-            return;
-        }
-        if !layout
-            .tabs
-            .iter()
-            .any(|t| t.kind == "chat" && t.id == chat_id)
+        if let Ok(mut guard) = self.inner.last_layout.lock()
+            && let Some(cached) = guard.as_mut()
+            && cached.project_id == project_id
         {
-            return;
+            if cached.active_tab_id.as_deref() == Some(chat_id) {
+                return;
+            }
+            cached.active_tab_id = Some(chat_id.to_owned());
         }
-        layout.active_tab_id = Some(chat_id.to_owned());
-        let _ = self.inner.database.persist_project_layout(&layout);
-        if let Ok(mut guard) = self.inner.last_layout.lock() {
-            *guard = Some(layout);
-        }
+        let db = self.inner.database.clone();
+        let pid = project_id.to_owned();
+        let cid = chat_id.to_owned();
+        self.inner.tokio.spawn_blocking(move || {
+            let _ = db.set_active_tab_id(&pid, &cid);
+        });
     }
 
     pub(super) fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {

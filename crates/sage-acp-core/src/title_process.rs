@@ -18,9 +18,10 @@ use tokio::{
 pub(crate) mod platform;
 use platform::{OwnedTree, Process, exit_code};
 
-pub const TITLE_DEADLINE: Duration = Duration::from_secs(15);
+pub const TITLE_DEADLINE: Duration = Duration::from_secs(25);
 pub const TITLE_EXIT_GRACE: Duration = Duration::from_millis(2_500);
 pub const MAX_TITLE_INPUT_BYTES: usize = 4096;
+const MAX_STDERR_DIAG_BYTES: usize = 1024;
 
 pub type TitleStdout = DuplexStream;
 pub type TitleReply = Pin<Box<dyn Future<Output = Option<String>> + Send + 'static>>;
@@ -73,7 +74,7 @@ impl TitleProcess {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         platform::isolate(&mut command);
         let _runtime = sage_core::rt::handle().enter();
         let child = tokio::process::Command::from(command)
@@ -96,6 +97,7 @@ impl TitleProcess {
             .stdout
             .take()
             .ok_or(AdapterRuntimeError::Operation)?;
+        let stderr = process.child.stderr.take();
         let payload = (exchange.encode)(input);
         let (cancel, cancelled) = oneshot::channel();
         let (send, result) = mpsc::sync_channel(1);
@@ -111,6 +113,7 @@ impl TitleProcess {
             // Keep ChildStdout open and draining until tree teardown so harnesses
             // emitting trailing output after the title reply never hit EPIPE.
             let drain = sage_core::rt::spawn(drain_stdout(stdout, writer));
+            let stderr_task = stderr.map(|err| sage_core::rt::spawn(drain_bounded_stderr(err)));
             let mut reader = Some(reader);
             let operation = async {
                 if Instant::now() >= deadline {
@@ -174,10 +177,28 @@ impl TitleProcess {
             );
             drain.abort();
             let _ = drain.await;
-            if clean {
-                drop(permit);
+            let stderr_note = if let Some(task) = stderr_task {
+                tokio::time::timeout(Duration::from_millis(150), task)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default()
             } else {
-                permit.forget();
+                String::new()
+            };
+            // FF2: always release the capacity permit after tree termination so one slow
+            // teardown can never permanently starve all subsequent title generations.
+            drop(permit);
+            let final_outcome = if clean { outcome } else { TitleOutcome::Failed };
+            if matches!(final_outcome, TitleOutcome::Failed) {
+                let diag = crate::redact_prose_hiding_paths("titleStderr", stderr_note.trim(), 256)
+                    .unwrap_or_default();
+                tracing::warn!(
+                    harness,
+                    clean,
+                    stderr = %diag,
+                    "Isolated title process failed"
+                );
             }
             tracing::info!(
                 harness,
@@ -185,7 +206,7 @@ impl TitleProcess {
                     .as_millis() as u64,
                 "Isolated title process stopped"
             );
-            let _ = send.send(if clean { outcome } else { TitleOutcome::Failed });
+            let _ = send.send(final_outcome);
         });
         Ok(Self {
             #[cfg(any(test, feature = "test-support"))]
@@ -234,4 +255,21 @@ async fn drain_stdout(mut stdout: ChildStdout, writer: DuplexStream) {
             }
         }
     }
+}
+
+async fn drain_bounded_stderr(mut stderr: tokio::process::ChildStderr) -> String {
+    let mut captured = Vec::new();
+    let mut buf = [0u8; 512];
+    loop {
+        match stderr.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let rem = MAX_STDERR_DIAG_BYTES.saturating_sub(captured.len());
+                if rem > 0 {
+                    captured.extend_from_slice(&buf[..n.min(rem)]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&captured).into_owned()
 }

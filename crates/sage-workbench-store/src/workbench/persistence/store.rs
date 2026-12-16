@@ -60,6 +60,10 @@ pub trait WorkbenchStore {
 
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()>;
 
+    /// Targeted single-row update of `project_layouts.active_tab_id` (`CC4`/`P2-2`/`FF2`)
+    /// without rewriting `workbench_tabs` or `chat_tabs`.
+    fn set_active_tab_id(&self, project_id: &str, tab_id: &str) -> AppResult<()>;
+
     fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()>;
 }
 
@@ -165,6 +169,34 @@ impl WorkbenchStore for Database {
             ));
         }
         persist_layout_in(&transaction, request)?;
+        transaction.commit().db()?;
+        Ok(())
+    }
+
+    fn set_active_tab_id(&self, project_id: &str, tab_id: &str) -> AppResult<()> {
+        let mut connection = self.write_connection()?;
+        let transaction = connection.transaction().db()?;
+        let exists: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
+                params![project_id, tab_id],
+                |row| row.get(0),
+            )
+            .db()?;
+        if !exists {
+            return Ok(());
+        }
+        let now = now_millis();
+        transaction
+            .execute(
+                "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(project_id) DO UPDATE SET
+                   active_tab_id = excluded.active_tab_id,
+                   updated_at = excluded.updated_at",
+                params![project_id, tab_id, now],
+            )
+            .db()?;
         transaction.commit().db()?;
         Ok(())
     }

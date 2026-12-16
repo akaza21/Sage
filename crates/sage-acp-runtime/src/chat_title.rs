@@ -1,8 +1,5 @@
 use sage_db::database::Database;
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 use sage_acp_core::TitleLane;
 use sage_acp_core::{AdapterEgress, HarnessAdapter};
@@ -163,7 +160,7 @@ impl TitleScheduler {
         preempt_on_foreground: bool,
         adapter: &mut dyn HarnessAdapter,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + sage_acp_core::TITLE_DEADLINE;
         if let Err(error) = adapter.start_title(&attempt.input) {
             tracing::info!(?error, "Auxiliary chat title unavailable");
             if !preempt_on_foreground
