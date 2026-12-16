@@ -165,6 +165,8 @@ pub struct WorkbenchState {
     pub composer_attachments: HashMap<String, Vec<ComposerAttachment>>,
     /// Draft text restored after an async prompt dispatch failure so user drafts are never lost.
     pub restored_drafts: HashMap<String, String>,
+    /// Last visible send failure per chat so failed sends never vanish silently (`FF1`).
+    pub last_send_errors: HashMap<String, String>,
     pub projection_revision: u64,
     pub artifacts_revision: u64,
     pub rail_revision: u64,
@@ -339,6 +341,7 @@ impl WorkbenchState {
             composer_context_chips: HashMap::new(),
             composer_attachments: HashMap::new(),
             restored_drafts: HashMap::new(),
+            last_send_errors: HashMap::new(),
             projection_revision: 0,
             artifacts_revision: 0,
             rail_revision: 0,

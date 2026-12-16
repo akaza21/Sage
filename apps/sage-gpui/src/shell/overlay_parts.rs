@@ -21,15 +21,15 @@ pub(super) fn sync_toast_timers<V: 'static>(
     state: &Entity<WorkbenchState>,
     cx: &mut Context<V>,
 ) {
-    let active: Vec<(u64, bool)> = state
+    let active: Vec<(u64, bool, bool)> = state
         .read(cx)
         .toasts
         .iter()
-        .map(|t| (t.id, t.is_error))
+        .map(|t| (t.id, t.is_error, t.in_progress))
         .collect();
-    toast_timers.retain(|id, _| active.iter().any(|(tid, _)| tid == id));
-    for (id, is_error) in active {
-        if toast_timers.contains_key(&id) {
+    toast_timers.retain(|id, _| active.iter().any(|(tid, _, in_prog)| tid == id && !in_prog));
+    for (id, is_error, in_progress) in active {
+        if in_progress || toast_timers.contains_key(&id) {
             continue;
         }
         let ttl = Duration::from_secs(if is_error { 10 } else { 4 });

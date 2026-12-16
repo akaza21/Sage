@@ -18,6 +18,7 @@ pub mod chips;
 pub mod editor;
 pub mod file_actions;
 pub mod file_icons;
+pub mod loading;
 pub mod mermaid;
 pub mod native_dialog;
 pub mod popover;

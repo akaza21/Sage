@@ -269,7 +269,12 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     };
     c.ring = palette.hairline_strong;
     c.caret = palette.text_primary;
-    c.selection = palette.accent_surface;
+    // EE3: neutral/standard OS-style blue-slate text selection (independent of Sage's accent colour).
+    c.selection = if palette.is_dark {
+        hsla(214.0 / 360.0, 0.72, 0.56, 0.34)
+    } else {
+        hsla(214.0 / 360.0, 0.85, 0.60, 0.28)
+    };
     c.accent = palette.row_hover;
     c.accent_foreground = palette.text_primary;
     c.primary = palette.accent;
