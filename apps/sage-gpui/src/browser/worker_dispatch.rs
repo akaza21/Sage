@@ -183,11 +183,6 @@ impl WorkerCtx {
                     }
                 }
             }
-            C::RefreshAnnotationRects(items) => match s.refresh_annotation_rects(&items) {
-                Ok(rects) => return self.ok(|b| b.annotation_rects = Some((seq, rects))),
-                Err(e) if e.is_transport() => e,
-                Err(_) => return true,
-            },
             C::SetConsoleSubscribed(enable) => {
                 return self.unit(seq, s.set_console_subscribed(enable));
             }

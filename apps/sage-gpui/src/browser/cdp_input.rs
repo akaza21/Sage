@@ -30,6 +30,8 @@ pub(super) struct LiveFrame {
     pub display_scale: f64,
     pub is_error_page: bool,
     pub same_document: bool,
+    pub scroll_offset: (f64, f64),
+    pub nav_gen: u64,
 }
 
 impl LiveFrame {
@@ -56,6 +58,8 @@ impl LiveFrame {
             display_scale: s.display_scale.clamp(1.0, 4.0),
             is_error_page: s.is_error_page,
             same_document: s.same_document,
+            scroll_offset: s.scroll_offset,
+            nav_gen: s.nav_gen,
         })
     }
 }
@@ -268,6 +272,35 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
+    pub(super) fn build_frame_snapshot(
+        &self,
+        image_bytes: Vec<u8>,
+        title: String,
+        url: String,
+        can_go_back: bool,
+        can_go_forward: bool,
+    ) -> FrameSnapshot {
+        // W49-P3-11: `same_document` only applies while the committed top-frame URL still matches
+        // the `Page.navigatedWithinDocument` event, so a real navigation frame never inherits `true`.
+        let same_document = self.audio.last_nav_same_document
+            && self.audio.last_top_url.as_deref() == Some(url.as_str());
+        FrameSnapshot {
+            image_bytes,
+            is_jpeg: true,
+            title,
+            url,
+            can_go_back,
+            can_go_forward,
+            viewport_width: self.viewport_width,
+            viewport_height: self.viewport_height,
+            display_scale: self.display_scale,
+            is_error_page: self.last_is_error_page,
+            same_document,
+            scroll_offset: self.audio.last_scroll,
+            nav_gen: self.audio.top_frame_nav_gen,
+        }
+    }
+
     pub(super) fn poll_screencast_frame(
         &mut self,
         wait: Duration,
@@ -286,6 +319,13 @@ impl ChromiumSession {
         if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
             self.ack_screencast_frame(sid)?;
         }
+        if let Some(meta) = msg.pointer("/params/metadata") {
+            let sx = meta["scrollOffsetX"].as_f64();
+            let sy = meta["scrollOffsetY"].as_f64();
+            if let (Some(x), Some(y)) = (sx, sy) {
+                self.audio.last_scroll = (x.max(0.0), y.max(0.0));
+            }
+        }
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {
             return Ok(None);
         };
@@ -295,19 +335,13 @@ impl ChromiumSession {
         if bytes.len() > MAX_SCREENSHOT_BYTES {
             return Ok(None);
         }
-        Ok(Some(FrameSnapshot {
-            image_bytes: bytes,
-            is_jpeg: true,
-            title: self.last_title.clone(),
-            url: self.last_url.clone(),
-            can_go_back: self.last_can_go_back,
-            can_go_forward: self.last_can_go_forward,
-            viewport_width: self.viewport_width,
-            viewport_height: self.viewport_height,
-            display_scale: self.display_scale,
-            is_error_page: self.last_is_error_page,
-            same_document: self.audio.last_nav_same_document,
-        }))
+        Ok(Some(self.build_frame_snapshot(
+            bytes,
+            self.last_title.clone(),
+            self.last_url.clone(),
+            self.last_can_go_back,
+            self.last_can_go_forward,
+        )))
     }
 
     pub(super) fn autofill_credentials(

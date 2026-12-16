@@ -38,6 +38,8 @@ pub(super) struct FrameSnapshot {
     pub display_scale: f64,
     pub is_error_page: bool,
     pub same_document: bool,
+    pub scroll_offset: (f64, f64),
+    pub nav_gen: u64,
 }
 
 pub(super) struct ChromiumSession {
@@ -274,19 +276,7 @@ impl ChromiumSession {
                 "Captured screenshot exceeds 16 MiB cap".into(),
             ));
         }
-        Ok(FrameSnapshot {
-            image_bytes,
-            is_jpeg: true,
-            title,
-            url,
-            can_go_back,
-            can_go_forward,
-            viewport_width: self.viewport_width,
-            viewport_height: self.viewport_height,
-            display_scale: self.display_scale,
-            is_error_page: self.last_is_error_page,
-            same_document: self.audio.last_nav_same_document,
-        })
+        Ok(self.build_frame_snapshot(image_bytes, title, url, can_go_back, can_go_forward))
     }
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {

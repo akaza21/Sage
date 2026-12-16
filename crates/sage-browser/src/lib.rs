@@ -22,7 +22,9 @@ mod redact;
 mod test_support;
 
 pub(crate) use bounds::admit_capture_pixels;
-pub use bounds::admit_screenshot;
+pub use bounds::{
+    MASK_FILL_BGRA, MaskRect, admit_screenshot, collect_snapshot_mask_rects, mask_bgra_boxes,
+};
 #[cfg(test)]
 pub(crate) use contract::dispatch_json;
 pub use contract::{

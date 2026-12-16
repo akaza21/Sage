@@ -137,9 +137,11 @@ pub(super) struct AudioGuard {
     muted: bool,
     pub(super) top_frame_id: Option<String>,
     pub(super) top_frame_is_error: bool,
-    last_top_url: Option<String>,
+    pub(super) last_top_url: Option<String>,
     pub(super) nav_meta_dirty: bool,
     pub(super) last_nav_same_document: bool,
+    pub(super) top_frame_nav_gen: u64,
+    pub(super) last_scroll: (f64, f64),
     pub(super) favicon_pending_url: Option<String>,
     pub(super) main_frame_loading: Option<bool>,
 }
@@ -159,6 +161,8 @@ impl AudioGuard {
             last_top_url: None,
             nav_meta_dirty: false,
             last_nav_same_document: false,
+            top_frame_nav_gen: 0,
+            last_scroll: (0.0, 0.0),
             favicon_pending_url: None,
             main_frame_loading: None,
         }
@@ -309,17 +313,11 @@ impl AudioGuard {
                 }
             }
             "Page.frameNavigated" => {
-                let is_top = msg
+                if msg
                     .pointer("/params/frame/parentId")
                     .and_then(Value::as_str)
-                    .is_none();
-                if !is_top {
-                    if let (Some(fid), Some(top)) = (
-                        msg.pointer("/params/frame/id").and_then(Value::as_str),
-                        self.top_frame_id.as_deref(),
-                    ) {
-                        super::downloads::register_child_frame(fid, top);
-                    }
+                    .is_some()
+                {
                     return;
                 }
                 if !sid.is_empty() {
@@ -344,6 +342,8 @@ impl AudioGuard {
                     if !frame_url.is_empty() && frame_url != "about:blank" {
                         self.last_top_url = Some(frame_url.to_owned());
                         self.last_nav_same_document = false;
+                        self.top_frame_nav_gen = self.top_frame_nav_gen.wrapping_add(1);
+                        self.last_scroll = (0.0, 0.0);
                         self.nav_meta_dirty = true;
                     }
                 }

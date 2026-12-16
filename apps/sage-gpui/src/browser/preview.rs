@@ -3,8 +3,8 @@
 use gpui::{
     AnyElement, Bounds, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, ScrollDelta, ScrollEvent, Styled, Window, canvas, div, img, prelude::FluentBuilder as _,
-    px,
+    Point, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled, Window, canvas, div,
+    img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
@@ -119,6 +119,11 @@ fn render_live_frame(
                 .overflow_hidden()
                 .when(commenting, |d| d.cursor_crosshair())
                 .when(!commenting, |d| d.cursor_pointer())
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if !*hovered && this.annotation.hover_css_rect.take().is_some() {
+                        cx.notify();
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -257,17 +262,11 @@ fn render_live_frame(
                         return;
                     }
                     if this.dispatch_key(ev, cx) {
-                        if matches!(
-                            ev.keystroke.key.as_str(),
-                            "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "space"
-                        ) {
-                            this.schedule_annotation_rect_refresh(cx);
-                        }
                         cx.stop_propagation();
                     }
                 }))
                 .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
-                    this.schedule_annotation_rect_refresh(cx);
+                    this.annotation.hover_css_rect = None;
                     let (dx, dy) = match ev.delta {
                         ScrollDelta::Lines(pt) => {
                             (f64::from(-pt.x * 60.0), f64::from(-pt.y * 60.0))
@@ -320,7 +319,12 @@ fn render_live_frame(
                     el.child(super::comment_ui::render_comment_drag_rect(drag))
                 })
                 .children(super::comment_ui::render_annotation_overlays(
-                    pane, draw_w, draw_h, vw, vh, p, cx,
+                    pane,
+                    (draw_w, draw_h),
+                    (vw, vh),
+                    frame.scroll_offset,
+                    p,
+                    cx,
                 ))
                 .when_some(pane.ime_marked_text.clone(), |el, marked| {
                     el.child(super::preview_fallback::render_ime_composition_pill(

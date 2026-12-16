@@ -272,7 +272,7 @@ impl ChromiumSession {
         let cid = self.ensure_isolated_world()?;
         let res = match eval_with(self, cid) {
             Ok(v) => v,
-            Err(e) if e.is_transport() => return Err(e),
+            Err(e) if e.is_transport() || matches!(e, CdpError::Timeout(_)) => return Err(e),
             Err(_) => {
                 self.find_world_id = None;
                 let fresh = self.ensure_isolated_world()?;

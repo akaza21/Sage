@@ -46,10 +46,6 @@ pub(super) struct WorkerLaunch {
     pub svg: SvgRenderer,
 }
 
-pub(super) type CssRect = (f64, f64, f64, f64);
-pub(super) type AnnotationRectQuery = (u8, Option<i64>, CssRect);
-pub(super) type AnnotationRectResult = (u8, Option<CssRect>);
-
 pub(super) enum WorkerCommand {
     Navigate(String),
     CaptureFrame,
@@ -90,7 +86,6 @@ pub(super) enum WorkerCommand {
         h: f64,
         tab_id: String,
     },
-    RefreshAnnotationRects(Vec<AnnotationRectQuery>),
     SetConsoleSubscribed(bool),
     SetScreencast(bool),
     SetFrozen(bool),
@@ -160,7 +155,6 @@ pub(super) struct WorkerBatch {
     pub find: Option<(u64, super::find_in_page::FindResult)>,
     pub comment_hover: Option<Option<(f64, f64, f64, f64)>>,
     pub comment_pick: Option<(u64, Result<super::comment::CommentPickResult, String>)>,
-    pub annotation_rects: Option<(u64, Vec<AnnotationRectResult>)>,
     pub nav_history: Option<super::context_menu::NavHistoryMenu>,
     pub page_context_hit: Option<((f32, f32), super::context_menu::PageContextHit)>,
     pub console_events: Vec<(String, String)>,

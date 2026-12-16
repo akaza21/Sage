@@ -1,8 +1,6 @@
 //! ChatGPT-parity browser annotation state, pick dispatch, and single-chip Send (`N1`–`N5`, `N8`, `N9`).
 
-use std::time::Duration;
-
-use gpui::{Context, Pixels, Point, Task, Window};
+use gpui::{Context, Pixels, Point, Window};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_browser::{
     BrowserElement, PickedElement, confirm_element, redacted_element, render_element_prompt,
@@ -24,20 +22,17 @@ pub(super) struct PendingAnnotation {
     pub picked: PickedElement,
     pub readable_label: String,
     pub screenshot_png: Option<Vec<u8>>,
-    pub css_rect: (f64, f64, f64, f64),
+    pub screenshot_withheld: bool,
     pub doc_rect: (f64, f64, f64, f64),
-    pub backend_node_id: Option<i64>,
-    pub in_viewport: bool,
 }
 
 #[derive(Default)]
 pub(super) struct AnnotationState {
     pub marks: Vec<PendingAnnotation>,
+    pub selected_ordinal: Option<u8>,
     pub hover_css_rect: Option<(f64, f64, f64, f64)>,
     pub area_capture_armed: bool,
     pub markers_hidden: bool,
-    pub capture_notice: Option<String>,
-    pub rect_refresh_task: Option<Task<()>>,
     pub bar_offset: (f32, f32),
     pub bar_drag_start: Option<(Point<Pixels>, (f32, f32))>,
 }
@@ -60,23 +55,34 @@ impl BrowserPane {
     }
 
     pub fn toggle_comment_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
-            return;
-        }
         if self.comment_mode {
             self.exit_comment_mode(cx);
         } else {
-            self.comment_mode = true;
-            self.comment_drag = None;
-            self.annotation.hover_css_rect = None;
-            self.annotation.area_capture_armed = false;
-            self.annotation.markers_hidden = false;
-            self.dismiss_pane_popovers(cx);
-            if self.is_live() {
-                window.focus(&self.preview_focus, cx);
-            }
-            cx.notify();
+            self.enter_comment_mode(false, window, cx);
         }
+    }
+
+    /// Single entry point for annotation mode (`NN5`) used by the toolbar pill, `⋯ -> Take a
+    /// screenshot`, and context-menu `Annotate` so pill highlight and state always match.
+    pub(super) fn enter_comment_mode(
+        &mut self,
+        area_armed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
+        self.comment_mode = true;
+        self.comment_drag = None;
+        self.annotation.hover_css_rect = None;
+        self.annotation.area_capture_armed = area_armed;
+        self.annotation.markers_hidden = false;
+        self.dismiss_pane_popovers(cx);
+        if self.is_live() {
+            window.focus(&self.preview_focus, cx);
+        }
+        cx.notify();
     }
 
     pub fn is_comment_mode_active(&self) -> bool {
@@ -99,59 +105,13 @@ impl BrowserPane {
         cx.notify();
     }
 
-    /// Clears stale annotation marks on main-frame navigation (`MM3`).
+    /// Clears stale annotation marks on main-frame navigation (`MM3`, `W49-P3-4`).
     pub(super) fn clear_annotations_for_navigation(&mut self) {
         self.annotation.marks.clear();
+        self.annotation.selected_ordinal = None;
         self.annotation.hover_css_rect = None;
-        self.annotation.capture_notice = None;
-        self.annotation.rect_refresh_task = None;
         self.annotation.bar_drag_start = None;
         self.comment_drag = None;
-    }
-
-    /// Re-reads live viewport rects for all marked elements after scrolling or resizing (`MM1`/`P2-3`)
-    /// without ever mutating the user's Hide-markers toggle.
-    pub(super) fn schedule_annotation_rect_refresh(&mut self, cx: &mut Context<Self>) {
-        self.annotation.hover_css_rect = None;
-        if self.annotation.marks.is_empty() || self.worker.is_none() {
-            return;
-        }
-        self.annotation.rect_refresh_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
-            let _ = this.update(cx, |this, _| {
-                this.annotation.rect_refresh_task = None;
-                let Some(worker) = &this.worker else { return };
-                if this.annotation.marks.is_empty() {
-                    return;
-                }
-                let items = this
-                    .annotation
-                    .marks
-                    .iter()
-                    .map(|m| (m.ordinal, m.backend_node_id, m.doc_rect))
-                    .collect();
-                worker.submit_command(this.nav_seq, WorkerCommand::RefreshAnnotationRects(items));
-            });
-        }));
-    }
-
-    pub(super) fn apply_annotation_rects(
-        &mut self,
-        rects: Vec<super::warm_start::AnnotationRectResult>,
-    ) {
-        for (ord, rect) in rects {
-            if let Some(mark) = self.annotation.marks.iter_mut().find(|m| m.ordinal == ord) {
-                match rect {
-                    Some(r) => {
-                        mark.css_rect = r;
-                        mark.in_viewport = true;
-                    }
-                    None => mark.in_viewport = false,
-                }
-            }
-        }
     }
 
     pub(super) fn discard_annotations(&mut self, cx: &mut Context<Self>) {
@@ -223,16 +183,18 @@ impl BrowserPane {
                     return;
                 }
                 let ordinal = (self.annotation.marks.len() + 1) as u8;
-                self.annotation.capture_notice = pick.capture_notice;
+                let screenshot_withheld = pick.capture_notice.is_some();
+                if let Some(notice) = pick.capture_notice {
+                    self.toast(notice, false, cx);
+                }
+                self.annotation.selected_ordinal = Some(ordinal);
                 self.annotation.marks.push(PendingAnnotation {
                     ordinal,
                     picked: pick.picked,
                     readable_label: pick.readable_label,
                     screenshot_png: pick.screenshot_png,
-                    css_rect: pick.css_rect,
+                    screenshot_withheld,
                     doc_rect: pick.doc_rect,
-                    backend_node_id: pick.backend_node_id,
-                    in_viewport: true,
                 });
             }
             Err(err) => self.toast(err, true, cx),
@@ -261,8 +223,13 @@ impl BrowserPane {
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_owned))
                 .unwrap_or(safe_url);
+            let suffix = if mark.screenshot_withheld {
+                " (screenshot withheld)"
+            } else {
+                ""
+            };
             details.push(format!(
-                "{}. {} ({host})",
+                "{}. {} ({host}){suffix}",
                 mark.ordinal, mark.readable_label
             ));
             if let Some(bytes) = &mark.screenshot_png {

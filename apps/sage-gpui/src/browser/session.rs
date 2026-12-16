@@ -278,7 +278,11 @@ impl BrowserPane {
             if self.nav_seq == seq {
                 self.apply_live_frame(frame, cx);
             } else if seq == 0 && matches!(self.surface, EngineSurface::Live(_)) {
-                let meta_changed = self.current_url.as_deref() != Some(frame.url.as_str());
+                let meta_changed = self.current_url.as_deref() != Some(frame.url.as_str())
+                    || self
+                        .last_live_frame
+                        .as_ref()
+                        .is_some_and(|p| p.nav_gen != frame.nav_gen);
                 if meta_changed {
                     self.apply_live_frame(frame, cx);
                 } else {
@@ -337,11 +341,6 @@ impl BrowserPane {
             && self.nav_seq == seq
         {
             self.on_comment_pick_ready(outcome, cx);
-        }
-        if let Some((seq, rects)) = batch.annotation_rects
-            && self.nav_seq == seq
-        {
-            self.apply_annotation_rects(rects);
         }
         if batch.downloads_rev.is_some() {
             cx.notify();

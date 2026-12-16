@@ -40,7 +40,7 @@ pub(super) fn render_ask_harness_pill(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(commenting, |d| d.bg(rgba(0x3b82f626)).border_color(blue))
+        .when(commenting, |d| d.bg(rgba(0x3b82f638)).border_color(blue))
         .when(!commenting, |d| {
             d.bg(p.composer)
                 .border_color(p.hairline_strong)
@@ -84,10 +84,9 @@ pub(super) fn render_comment_drag_rect(drag: CommentDrag) -> AnyElement {
 /// Renders hover outline (`N2`), numbered page markers (`N3`), and floating draggable toolbar (`N4`).
 pub(super) fn render_annotation_overlays(
     pane: &BrowserPane,
-    draw_w: f32,
-    draw_h: f32,
-    vw: u32,
-    vh: u32,
+    (draw_w, draw_h): (f32, f32),
+    (vw, vh): (u32, u32),
+    scroll: (f64, f64),
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> Vec<AnyElement> {
@@ -114,15 +113,26 @@ pub(super) fn render_annotation_overlays(
     }
 
     if !pane.annotation.markers_hidden {
-        for mark in pane.annotation.marks.iter().filter(|m| m.in_viewport) {
-            let (rx, ry, rw, rh) = mark.css_rect;
+        let (vp_w, vp_h) = (f64::from(vw.max(1)), f64::from(vh.max(1)));
+        for mark in &pane.annotation.marks {
+            let rx = mark.doc_rect.0 - scroll.0;
+            let ry = mark.doc_rect.1 - scroll.1;
+            let (rw, rh) = (mark.doc_rect.2, mark.doc_rect.3);
+            if rx + rw <= 0.0 || ry + rh <= 0.0 || rx >= vp_w || ry >= vp_h {
+                continue;
+            }
             let lx = (rx as f32 * sx).clamp(0.0, (draw_w - 4.0).max(0.0));
             let ly = (ry as f32 * sy).clamp(0.0, (draw_h - 4.0).max(0.0));
             let lw = (rw as f32 * sx).max(8.0);
             let lh = (rh as f32 * sy).max(8.0);
+            let bx = (lx - 9.0).clamp(2.0, (draw_w - 20.0).max(2.0)) - lx;
+            let by = (ly - 9.0).clamp(2.0, (draw_h - 20.0).max(2.0)) - ly;
             let ord = mark.ordinal;
+            let selected = pane.annotation.selected_ordinal == Some(ord);
             let marker_id = format!("browser-annotation-mark-{ord}");
+            let badge_id = format!("browser-annotation-badge-{ord}");
             let dbg_id = marker_id.clone();
+            let dbg_badge = badge_id.clone();
             out.push(
                 div()
                     .id(SharedString::from(marker_id))
@@ -133,15 +143,28 @@ pub(super) fn render_annotation_overlays(
                     .w(px(lw))
                     .h(px(lh))
                     .border_1()
-                    .border_color(rgb(OUTLINE_BLUE))
+                    .border_color(rgb(if selected { SEND_BLUE } else { OUTLINE_BLUE }))
                     .child(
                         div()
+                            .id(SharedString::from(badge_id))
+                            .debug_selector(move || dbg_badge.clone())
                             .absolute()
-                            .top(px(-9.0))
-                            .left(px(-9.0))
+                            .top(px(by))
+                            .left(px(bx))
                             .size(px(18.0))
                             .rounded_full()
                             .bg(rgb(SEND_BLUE))
+                            .when(selected, |d| d.border_1().border_color(gpui::white()))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.annotation.selected_ordinal = Some(ord);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .flex()
                             .items_center()
                             .justify_center()
@@ -212,11 +235,13 @@ fn render_floating_toolbar(
     let fg = rgb(0xf4f4f5);
     let muted = rgb(0xa1a1aa);
     let dim = rgb(0x52525b);
-    let notice = pane.annotation.capture_notice.clone();
 
-    let bar = h_flex()
+    h_flex()
         .id("browser-annotation-bar")
         .debug_selector(|| "browser-annotation-bar".into())
+        .absolute()
+        .left(px(left))
+        .top(px(top))
         .h(px(36.0))
         .px(px(8.0))
         .gap(px(5.0))
@@ -226,6 +251,11 @@ fn render_floating_toolbar(
         .border_1()
         .border_color(rgba(0xffffff22))
         .shadow_md()
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+            if *hovered && this.annotation.hover_css_rect.take().is_some() {
+                cx.notify();
+            }
+        }))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
             if let Some((start_pos, start_off)) = this.annotation.bar_drag_start {
@@ -376,33 +406,6 @@ fn render_floating_toolbar(
                     .into_any_element(),
             )
             .on_click(cx.listener(|this, _, _, cx| this.exit_comment_mode(cx))),
-        );
-    gpui_component::v_flex()
-        .absolute()
-        .left(px(left))
-        .top(px(if notice.is_some() {
-            (top - 26.0).max(8.0)
-        } else {
-            top
-        }))
-        .items_center()
-        .gap(px(4.0))
-        .when_some(notice, |col, msg| {
-            col.child(
-                div()
-                    .id("browser-annotation-notice")
-                    .debug_selector(|| "browser-annotation-notice".into())
-                    .px(px(10.0))
-                    .py(px(3.0))
-                    .rounded_full()
-                    .bg(rgb(0x1e1e20))
-                    .border_1()
-                    .border_color(rgba(0xffffff22))
-                    .text_size(px(11.0))
-                    .text_color(muted)
-                    .child(msg),
-            )
-        })
-        .child(bar)
+        )
         .into_any_element()
 }

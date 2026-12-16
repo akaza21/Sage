@@ -49,6 +49,7 @@ impl SessionSlot {
                         | "Target.detachedFromTarget"
                         | "Page.windowOpen"
                         | "Page.frameNavigated"
+                        | "Page.screencastFrame"
                 )
             }) {
                 queue.events.remove(pos);

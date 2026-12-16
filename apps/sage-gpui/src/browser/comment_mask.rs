@@ -1,14 +1,10 @@
-//! Pure CDP DOM sensitive-node collection (`DOM.getFlattenedDocument { pierce: true }`),
-//! quad geometry, and opaque Rust PNG masking (`P2-4`, `P2-5`).
-
-use std::collections::{HashMap, HashSet};
+//! Picked-element formatting, PNG IHDR inspection, and Rust screenshot masking (`Scope Cut 1`).
 
 use gpui::{Image, ImageFormat, SvgRenderer};
-use sage_browser::{ElementRect, ElementViewport, PageElement};
+use sage_browser::{ElementRect, ElementViewport, PageElement, admit_screenshot, mask_bgra_boxes};
 use serde_json::Value;
 
 pub(super) const CAPTURE_SAFE_NOTICE: &str = "Couldn't capture this area safely";
-const MAX_MASK_NODES: usize = 256;
 const MAX_MASKED_BGRA_BYTES: usize = 1_850_000;
 
 /// Converts a picked element into a concise, human-readable label (never a raw HTML tag like `pre`).
@@ -98,152 +94,48 @@ pub(super) fn parse_page_element(val: &Value) -> PageElement {
     }
 }
 
-pub(super) fn rect_visible_in_viewport(r: (f64, f64, f64, f64), vp_w: f64, vp_h: f64) -> bool {
-    r.2 >= 1.0 && r.3 >= 1.0 && r.0 + r.2 > 0.0 && r.1 + r.3 > 0.0 && r.0 < vp_w && r.1 < vp_h
-}
-
-pub(super) fn quad_to_rect(quad: &[Value]) -> Option<(f64, f64, f64, f64)> {
-    if quad.len() < 8 {
+fn png_ihdr_dimensions(png: &[u8]) -> Option<(u32, u32)> {
+    const SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    if png.len() < 24 || png[..8] != SIG || &png[12..16] != b"IHDR" {
         return None;
     }
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    );
-    for pair in quad[..8].chunks_exact(2) {
-        let (x, y) = (pair[0].as_f64()?, pair[1].as_f64()?);
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-    }
-    let (w, h) = (max_x - min_x, max_y - min_y);
-    (w >= 1.0 && h >= 1.0).then_some((min_x, min_y, w, h))
+    let w = u32::from_be_bytes(png[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(png[20..24].try_into().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
 }
 
-/// Collects `backendNodeId`s for every sensitive element (form inputs, contenteditable, credential
-/// autocomplete, iframes/objects/embeds) across open and closed shadow roots, plus every shadow
-/// host containing such a node (`P2-4`, `P2-5`).
-pub(super) fn find_sensitive_backend_ids(nodes: &[Value]) -> Vec<i64> {
-    let mut parent_of: HashMap<i64, i64> = HashMap::with_capacity(nodes.len());
-    let mut bnid_of: HashMap<i64, i64> = HashMap::with_capacity(nodes.len());
-    let mut shadow_host_of: HashMap<i64, i64> = HashMap::new();
-    for n in nodes {
-        if let (Some(nid), Some(pid)) = (n["nodeId"].as_i64(), n["parentId"].as_i64()) {
-            parent_of.insert(nid, pid);
-        }
-        if let (Some(nid), Some(bnid)) = (n["nodeId"].as_i64(), n["backendNodeId"].as_i64()) {
-            bnid_of.insert(nid, bnid);
-        }
-        if let (Some(host_bnid), Some(roots)) =
-            (n["backendNodeId"].as_i64(), n["shadowRoots"].as_array())
-        {
-            for root in roots {
-                if let Some(rnid) = root["nodeId"].as_i64() {
-                    shadow_host_of.insert(rnid, host_bnid);
-                }
-            }
-        }
-    }
-    for n in nodes {
-        if n["shadowRootType"].is_string()
-            && let (Some(rnid), Some(pid)) = (n["nodeId"].as_i64(), n["parentId"].as_i64())
-            && let Some(&host_bnid) = bnid_of.get(&pid)
-        {
-            shadow_host_of.insert(rnid, host_bnid);
-        }
-    }
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for n in nodes {
-        if out.len() >= MAX_MASK_NODES {
-            break;
-        }
-        if !is_sensitive_cdp_node(n) {
-            continue;
-        }
-        if let Some(bnid) = n["backendNodeId"].as_i64()
-            && seen.insert(bnid)
-        {
-            out.push(bnid);
-        }
-        let mut cur = n["parentId"].as_i64();
-        for _ in 0..128 {
-            let Some(id) = cur else { break };
-            if let Some(&host_bnid) = shadow_host_of.get(&id)
-                && seen.insert(host_bnid)
-                && out.len() < MAX_MASK_NODES
-            {
-                out.push(host_bnid);
-            }
-            cur = parent_of.get(&id).copied();
-        }
-    }
-    out
-}
-
-fn is_sensitive_cdp_node(n: &Value) -> bool {
-    let tag = n["localName"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| n["nodeName"].as_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let attrs = n["attributes"].as_array();
-    let attr = |name: &str| -> Option<String> {
-        attrs?
-            .chunks_exact(2)
-            .find(|p| p[0].as_str().is_some_and(|k| k.eq_ignore_ascii_case(name)))
-            .and_then(|p| p[1].as_str())
-            .map(str::to_ascii_lowercase)
-    };
-    if tag == "input" && attr("type").as_deref() == Some("hidden") {
-        return false;
-    }
-    matches!(
-        tag.as_str(),
-        "input" | "textarea" | "select" | "iframe" | "frame" | "object" | "embed"
-    ) || attr("contenteditable")
-        .is_some_and(|v| v.is_empty() || v == "true" || v == "plaintext-only")
-        || attr("autocomplete")
-            .is_some_and(|v| v.contains("password") || v.contains("cc-") || v.contains("one-time"))
-}
-
-/// Paints opaque solid dark boxes over `mask_rects` (clip-local CSS px) inside a PNG in Rust (`P2-4`).
-pub(super) fn mask_png_boxes_in_rust(
-    raw_png: &[u8],
+/// Applies opaque masking (when `mask_rects` is non-empty) and consistent size bounding across both
+/// masked and unmasked captures (`W49-P3-3`), validating actual PNG pixel dimensions.
+pub(super) fn finalize_capture_png(
+    raw_png: Vec<u8>,
     mask_rects: &[(f64, f64, f64, f64)],
     css_size: (f64, f64),
     svg: &SvgRenderer,
-) -> Result<(u32, u32, Vec<u8>), String> {
-    let img_data = Image::from_bytes(ImageFormat::Png, raw_png.to_vec())
+) -> Result<Vec<u8>, String> {
+    if mask_rects.is_empty()
+        && let Some((w, h)) = png_ihdr_dimensions(&raw_png)
+        && admit_screenshot(w, h, raw_png.len()).is_ok()
+    {
+        return Ok(raw_png);
+    }
+    let img_data = Image::from_bytes(ImageFormat::Png, raw_png)
         .to_image_data(svg.clone())
         .map_err(|e| e.to_string())?;
     let sz = img_data.size(0);
     let (w, h) = (u32::from(sz.width), u32::from(sz.height));
-    let sx = f64::from(w) / css_size.0.max(1.0);
-    let sy = f64::from(h) / css_size.1.max(1.0);
     let mut bgra = img_data
         .as_bytes(0)
         .ok_or_else(|| "Missing decoded PNG pixels".to_owned())?
         .to_vec();
-    for &(rx, ry, rw, rh) in mask_rects {
-        let x0 = ((rx * sx).floor().max(0.0) as u32).min(w);
-        let y0 = ((ry * sy).floor().max(0.0) as u32).min(h);
-        let x1 = (((rx + rw) * sx).ceil().max(0.0) as u32).min(w);
-        let y1 = (((ry + rh) * sy).ceil().max(0.0) as u32).min(h);
-        for y in y0..y1 {
-            let row = (y as usize) * (w as usize) * 4;
-            for x in x0..x1 {
-                bgra[row + (x as usize) * 4..row + (x as usize) * 4 + 4]
-                    .copy_from_slice(&[0x1b, 0x18, 0x18, 0xff]);
-            }
-        }
+    if !mask_rects.is_empty() {
+        mask_bgra_boxes(&mut bgra, w, h, mask_rects, css_size);
     }
-    let (ow, oh, encoded_bgra) = if bgra.len() > MAX_MASKED_BGRA_BYTES {
-        let scale = ((MAX_MASKED_BGRA_BYTES as f64) / (bgra.len() as f64)).sqrt();
+    let (ow, oh, encoded_bgra) = if bgra.len() > MAX_MASKED_BGRA_BYTES || w > 1920 || h > 1080 {
+        let byte_scale = ((MAX_MASKED_BGRA_BYTES as f64) / (bgra.len().max(1) as f64)).sqrt();
+        let dim_scale = (1920.0 / f64::from(w.max(1)))
+            .min(1080.0 / f64::from(h.max(1)))
+            .min(1.0);
+        let scale = byte_scale.min(dim_scale).min(1.0);
         let (tw, th) = (
             ((f64::from(w) * scale).floor() as u32).max(1),
             ((f64::from(h) * scale).floor() as u32).max(1),
@@ -253,10 +145,11 @@ pub(super) fn mask_png_boxes_in_rust(
         (w, h, bgra)
     };
     let png = crate::mermaid::encode_bgra_png(ow, oh, &encoded_bgra)?;
-    Ok((ow, oh, png))
+    admit_screenshot(ow, oh, png.len()).map_err(|e| format!("{e:?}"))?;
+    Ok(png)
 }
 
-/// Shared box-averaging BGRA downsampler used by masked PNG capture (`P2-4`) and tab thumbnails (`P2-1`).
+/// Shared box-averaging BGRA downsampler used by masked PNG capture and tab thumbnails.
 pub(crate) fn downsample_bgra(src: &[u8], sw: u32, sh: u32, tw: u32, th: u32) -> Vec<u8> {
     let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
     for y in 0..th {
@@ -273,19 +166,19 @@ pub(crate) fn downsample_bgra(src: &[u8], sw: u32, sh: u32, tw: u32, th: u32) ->
             for sy in sy0..sy1 {
                 let row = sy * (sw as usize) * 4;
                 for sx in sx0..sx1 {
-                    let i = row + sx * 4;
-                    b += u64::from(src[i]);
-                    g += u64::from(src[i + 1]);
-                    r += u64::from(src[i + 2]);
-                    a += u64::from(src[i + 3]);
+                    let off = row + sx * 4;
+                    b += u64::from(src[off]);
+                    g += u64::from(src[off + 1]);
+                    r += u64::from(src[off + 2]);
+                    a += u64::from(src[off + 3]);
                     n += 1;
                 }
             }
-            let dst = ((y as usize) * (tw as usize) + (x as usize)) * 4;
-            out[dst] = (b / n) as u8;
-            out[dst + 1] = (g / n) as u8;
-            out[dst + 2] = (r / n) as u8;
-            out[dst + 3] = (a / n) as u8;
+            let d = (y as usize * tw as usize + x as usize) * 4;
+            out[d] = (b / n) as u8;
+            out[d + 1] = (g / n) as u8;
+            out[d + 2] = (r / n) as u8;
+            out[d + 3] = (a / n) as u8;
         }
     }
     out

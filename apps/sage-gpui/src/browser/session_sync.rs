@@ -121,13 +121,11 @@ impl BrowserPane {
 
     pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
         if let Some(prev) = &self.last_live_frame {
-            if !frame.url.is_empty() && prev.url != frame.url {
+            let real_nav = !frame.same_document
+                && ((!frame.url.is_empty() && prev.url != frame.url)
+                    || prev.nav_gen != frame.nav_gen);
+            if real_nav {
                 self.exit_comment_mode(cx);
-            } else if (prev.viewport_width != frame.viewport_width
-                || prev.viewport_height != frame.viewport_height)
-                && !self.annotation.marks.is_empty()
-            {
-                self.schedule_annotation_rect_refresh(cx);
             }
         }
         // T4/KK11: preserve the previous title while navigating if the new document has not set one yet.

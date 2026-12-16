@@ -5,15 +5,17 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui::SvgRenderer;
 use sage_browser::{
-    ElementRect, ElementViewport, PageElement, PickedElement, admit_screenshot, pick_element,
+    ElementRect, ElementViewport, PageElement, PickedElement, collect_snapshot_mask_rects,
+    pick_element,
 };
 use serde_json::{Value, json};
 
 use super::chromium::{CdpError, ChromiumSession};
 use super::comment_mask::{
-    CAPTURE_SAFE_NOTICE, find_sensitive_backend_ids, mask_png_boxes_in_rust, parse_page_element,
-    quad_to_rect, readable_element_label, rect_visible_in_viewport,
+    CAPTURE_SAFE_NOTICE, finalize_capture_png, parse_page_element, readable_element_label,
 };
+
+const MAX_SNAPSHOT_MASK_RECTS: usize = 256;
 
 #[derive(Debug, Clone)]
 pub(super) struct CommentPickResult {
@@ -21,9 +23,7 @@ pub(super) struct CommentPickResult {
     pub readable_label: String,
     pub screenshot_png: Option<Vec<u8>>,
     pub capture_notice: Option<String>,
-    pub css_rect: (f64, f64, f64, f64),
     pub doc_rect: (f64, f64, f64, f64),
-    pub backend_node_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -133,31 +133,20 @@ impl ChromiumSession {
         let picked = pick_element(&page, role, &name, tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, role, &name, false);
-        let backend_node_id = self
-            .send_cdp(
-                "DOM.getNodeForLocation",
-                json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false }),
-            )
-            .ok()
-            .and_then(|v| v["backendNodeId"].as_i64());
-        let (sx, sy) = self
-            .layout_metrics()
-            .map(|(px, py, _, _)| (px, py))
-            .unwrap_or((page.viewport.x, page.viewport.y));
+        let (sx, sy) = (page.viewport.x, page.viewport.y);
+        self.audio.last_scroll = (sx, sy);
         let (screenshot_png, capture_notice) = self.capture_pick_png(page.rect, svg);
         Ok(CommentPickResult {
             picked,
             readable_label,
             screenshot_png,
             capture_notice,
-            css_rect: (page.rect.x, page.rect.y, page.rect.width, page.rect.height),
             doc_rect: (
                 page.rect.x + sx,
                 page.rect.y + sy,
                 page.rect.width,
                 page.rect.height,
             ),
-            backend_node_id,
         })
     }
 
@@ -184,7 +173,8 @@ impl ChromiumSession {
         let (sx, sy) = self
             .layout_metrics()
             .map(|(px, py, _, _)| (px, py))
-            .unwrap_or((0.0, 0.0));
+            .unwrap_or(self.audio.last_scroll);
+        self.audio.last_scroll = (sx, sy);
         let (vw, vh) = (
             f64::from(self.viewport_width.max(1)),
             f64::from(self.viewport_height.max(1)),
@@ -221,9 +211,7 @@ impl ChromiumSession {
             readable_label,
             screenshot_png,
             capture_notice,
-            css_rect: (rect.x, rect.y, rect.width, rect.height),
             doc_rect: (rect.x + sx, rect.y + sy, rect.width, rect.height),
-            backend_node_id: None,
         })
     }
 
@@ -234,45 +222,19 @@ impl ChromiumSession {
     ) -> (Option<Vec<u8>>, Option<String>) {
         match self.capture_masked_png(vp_rect, svg) {
             Ok(png) => (Some(png), None),
-            Err(notice) => (None, Some(notice.to_owned())),
+            Err(reason) => {
+                tracing::warn!(reason = %reason, "annotation screenshot capture withheld");
+                (None, Some(CAPTURE_SAFE_NOTICE.to_owned()))
+            }
         }
     }
 
     pub(super) fn eval_isolated_or_main(&mut self, expression: &str) -> Result<Value, CdpError> {
         match self.eval_in_isolated_world(expression, false) {
             Ok(val) => Ok(val),
-            Err(e) if e.is_transport() => Err(e),
+            Err(e) if e.is_transport() || matches!(e, CdpError::Timeout(_)) => Err(e),
             Err(_) => self.eval_value(expression),
         }
-    }
-
-    pub(super) fn refresh_annotation_rects(
-        &mut self,
-        items: &[super::warm_start::AnnotationRectQuery],
-    ) -> Result<Vec<super::warm_start::AnnotationRectResult>, CdpError> {
-        if self.sandbox.is_some() || items.is_empty() {
-            return Ok(Vec::new());
-        }
-        let (page_x, page_y, vp_w, vp_h) = self.layout_metrics()?;
-        let mut out = Vec::with_capacity(items.len());
-        for &(ord, bnid, doc_rect) in items {
-            let rect = match bnid {
-                Some(id) => self
-                    .box_model_viewport_rect(id)?
-                    .filter(|r| rect_visible_in_viewport(*r, vp_w, vp_h)),
-                None => {
-                    let r = (
-                        doc_rect.0 - page_x,
-                        doc_rect.1 - page_y,
-                        doc_rect.2,
-                        doc_rect.3,
-                    );
-                    rect_visible_in_viewport(r, vp_w, vp_h).then_some(r)
-                }
-            };
-            out.push((ord, rect));
-        }
-        Ok(out)
     }
 
     fn layout_metrics(&mut self) -> Result<(f64, f64, f64, f64), CdpError> {
@@ -294,94 +256,78 @@ impl ChromiumSession {
         ))
     }
 
-    fn box_model_viewport_rect(
-        &mut self,
-        backend_node_id: i64,
-    ) -> Result<Option<(f64, f64, f64, f64)>, CdpError> {
-        match self.send_cdp(
-            "DOM.getBoxModel",
-            json!({ "backendNodeId": backend_node_id }),
-        ) {
-            Ok(v) => Ok(v
-                .pointer("/model/border")
-                .and_then(Value::as_array)
-                .and_then(|q| quad_to_rect(q))),
-            Err(CdpError::Command(msg))
-                if msg.contains("box model")
-                    || msg.contains("not an Element")
-                    || msg.contains("No node") =>
-            {
-                Ok(None)
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    /// Captures `vp_rect` in document coordinates (`P2-5`), pierces open and closed shadow roots
-    /// via `DOM.getFlattenedDocument`, and paints opaque boxes over sensitive regions in Rust (`P2-4`).
+    /// Captures `vp_rect` via `Page.captureScreenshot { captureBeyondViewport: false }` + one
+    /// `DOMSnapshot.captureSnapshot` (without enabling DOM tracking), retrying once if scroll
+    /// offsets moved between the screenshot and snapshot (`Scope Cut 1`, `NN1`, `W49-P1-1`).
     fn capture_masked_png(
         &mut self,
         vp_rect: ElementRect,
         svg: &SvgRenderer,
-    ) -> Result<Vec<u8>, &'static str> {
-        let (page_x, page_y, _, _) = self.layout_metrics().map_err(|_| CAPTURE_SAFE_NOTICE)?;
-        let doc = self
-            .send_cdp(
-                "DOM.getFlattenedDocument",
-                json!({ "depth": -1, "pierce": true }),
+    ) -> Result<Vec<u8>, String> {
+        for attempt in 0..2 {
+            let (page_x, page_y, vp_w, vp_h) =
+                self.layout_metrics().map_err(|e| e.into_message())?;
+            let vx = vp_rect.x.clamp(0.0, (vp_w - 1.0).max(0.0));
+            let vy = vp_rect.y.clamp(0.0, (vp_h - 1.0).max(0.0));
+            let clip_w = vp_rect
+                .width
+                .min((vp_w - vx).max(1.0))
+                .round()
+                .clamp(1.0, 1920.0) as u32;
+            let clip_h = vp_rect
+                .height
+                .min((vp_h - vy).max(1.0))
+                .round()
+                .clamp(1.0, 1080.0) as u32;
+            let (clip_x, clip_y) = ((vx + page_x).max(0.0), (vy + page_y).max(0.0));
+            let shot = self
+                .send_cdp(
+                    "Page.captureScreenshot",
+                    json!({
+                        "format": "png",
+                        "captureBeyondViewport": false,
+                        "clip": {
+                            "x": clip_x,
+                            "y": clip_y,
+                            "width": f64::from(clip_w),
+                            "height": f64::from(clip_h),
+                            "scale": 1,
+                        },
+                    }),
+                )
+                .map_err(|e| e.into_message())?;
+            let snap = self
+                .send_cdp(
+                    "DOMSnapshot.captureSnapshot",
+                    json!({ "computedStyles": [], "includeDOMRects": true }),
+                )
+                .map_err(|e| e.into_message())?;
+            let ((snap_sx, snap_sy), mask_rects) = collect_snapshot_mask_rects(
+                &snap,
+                (clip_x, clip_y, f64::from(clip_w), f64::from(clip_h)),
+                MAX_SNAPSHOT_MASK_RECTS,
             )
-            .map_err(|_| CAPTURE_SAFE_NOTICE)?;
-        let nodes = doc["nodes"].as_array().ok_or(CAPTURE_SAFE_NOTICE)?;
-        let clip_x = (vp_rect.x + page_x).max(0.0);
-        let clip_y = (vp_rect.y + page_y).max(0.0);
-        let clip_w = vp_rect.width.round().clamp(1.0, 1920.0) as u32;
-        let clip_h = vp_rect.height.round().clamp(1.0, 1080.0) as u32;
-        let mut mask_rects = Vec::new();
-        for bnid in find_sensitive_backend_ids(nodes) {
-            let Some((bx, by, bw, bh)) = self
-                .box_model_viewport_rect(bnid)
-                .map_err(|_| CAPTURE_SAFE_NOTICE)?
-            else {
-                continue;
-            };
-            if bx < vp_rect.x + f64::from(clip_w)
-                && bx + bw > vp_rect.x
-                && by < vp_rect.y + f64::from(clip_h)
-                && by + bh > vp_rect.y
-            {
-                mask_rects.push((bx - vp_rect.x, by - vp_rect.y, bw, bh));
+            .map_err(str::to_owned)?;
+            if (snap_sx - page_x).abs() > 0.5 || (snap_sy - page_y).abs() > 0.5 {
+                if attempt == 0 {
+                    continue;
+                }
+                return Err("scroll offset changed during capture".to_owned());
             }
-        }
-        let shot = self
-            .send_cdp(
-                "Page.captureScreenshot",
-                json!({
-                    "format": "png",
-                    "clip": {
-                        "x": clip_x,
-                        "y": clip_y,
-                        "width": f64::from(clip_w),
-                        "height": f64::from(clip_h),
-                        "scale": 1,
-                    },
-                }),
-            )
-            .map_err(|_| CAPTURE_SAFE_NOTICE)?;
-        let raw_png = STANDARD
-            .decode(shot["data"].as_str().ok_or(CAPTURE_SAFE_NOTICE)?)
-            .map_err(|_| CAPTURE_SAFE_NOTICE)?;
-        let (out_w, out_h, final_png) = if mask_rects.is_empty() {
-            (clip_w, clip_h, raw_png)
-        } else {
-            mask_png_boxes_in_rust(
-                &raw_png,
+            let raw_png = STANDARD
+                .decode(
+                    shot["data"]
+                        .as_str()
+                        .ok_or_else(|| "screenshot missing data".to_owned())?,
+                )
+                .map_err(|e| e.to_string())?;
+            return finalize_capture_png(
+                raw_png,
                 &mask_rects,
                 (f64::from(clip_w), f64::from(clip_h)),
                 svg,
-            )
-            .map_err(|_| CAPTURE_SAFE_NOTICE)?
-        };
-        admit_screenshot(out_w, out_h, final_png.len()).map_err(|_| CAPTURE_SAFE_NOTICE)?;
-        Ok(final_png)
+            );
+        }
+        Err("capture retry exhausted".to_owned())
     }
 }

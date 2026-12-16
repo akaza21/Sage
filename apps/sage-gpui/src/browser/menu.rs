@@ -169,7 +169,7 @@ pub(super) fn render_browser_menu(
         .child(zoom_row)
         .child(separator(p))
         .child(
-            menu_row("browser-menu-device", "Device toolbar", true, &p).on_click(cx.listener(
+            menu_row("browser-menu-device", "Device toolbar", false, &p).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.device_toolbar_open = !this.device_toolbar_open;
                     this.menu_open = false;
@@ -181,11 +181,7 @@ pub(super) fn render_browser_menu(
             menu_row("browser-menu-screenshot", "Take a screenshot", false, &p).on_click(
                 cx.listener(|this, _, window, cx| {
                     this.menu_open = false;
-                    if !this.comment_mode {
-                        this.toggle_comment_mode(window, cx);
-                    }
-                    this.annotation.area_capture_armed = true;
-                    cx.notify();
+                    this.enter_comment_mode(true, window, cx);
                 }),
             ),
         )
