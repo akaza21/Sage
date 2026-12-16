@@ -36,11 +36,12 @@ impl SharedBrowserHost {
         guard.process.is_alive()
     }
 
-    fn release_profile_lock(&self) {
+    fn terminate_and_release_lock(&self) {
         let mut guard = self
             .target
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.process.terminate();
         guard.release_profile_lock();
     }
 
@@ -117,7 +118,9 @@ impl SharedBrowserHost {
     }
 
     fn install_browser_target_guard(&self) {
-        let bus = Arc::clone(&self.bus);
+        // P3-1: capture a `Weak<CdpPipeBus>` so the handler stored inside `self.bus` never forms
+        // a strong reference cycle that leaks the bus and pipe handle on every host shutdown.
+        let bus = Arc::downgrade(&self.bus);
         let known = Arc::clone(&self.known_targets);
         let creating = Arc::clone(&self.creating_count);
         self.bus
@@ -132,32 +135,18 @@ impl SharedBrowserHost {
                         .remove(tid);
                     return;
                 }
-                if method != "Target.targetCreated" {
-                    return;
-                }
-                let Some(info) = msg.pointer("/params/targetInfo") else {
-                    return;
-                };
-                if info["type"].as_str() != Some("page") {
-                    return;
-                }
-                let Some(tid) = info["targetId"].as_str().filter(|s| !s.is_empty()) else {
-                    return;
-                };
-                let is_known = known
+                let known_guard = known
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .contains(tid);
-                if is_known {
-                    return;
-                }
-                let has_opener = info["openerId"].as_str().is_some_and(|s| !s.is_empty());
-                let url = info["url"].as_str().unwrap_or("");
-                let is_orphan_noopener = !has_opener
-                    && creating.load(Ordering::Acquire) == 0
-                    && !url.is_empty()
-                    && url != "about:blank";
-                if has_opener || is_orphan_noopener {
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let tid = should_close_popup_target(
+                    &msg,
+                    &known_guard,
+                    creating.load(Ordering::Acquire) > 0,
+                );
+                drop(known_guard);
+                if let Some(tid) = tid
+                    && let Some(bus) = bus.upgrade()
+                {
                     let _ = bus.send_command_async(
                         None,
                         "Target.closeTarget",
@@ -192,6 +181,33 @@ impl SharedBrowserHost {
             }
         }
     }
+}
+
+/// Pure popup-target guard called by the shared host's browser-level `Target.setDiscoverTargets`
+/// listener (`Y9`/`P3-11`): closes unknown page targets opened by an opener or orphan `noopener`
+/// targets (including those that start at `about:blank` and navigate on `Target.targetInfoChanged`).
+pub fn should_close_popup_target(
+    msg: &Value,
+    known_targets: &HashSet<String>,
+    creating_tab: bool,
+) -> Option<String> {
+    let method = msg["method"].as_str().unwrap_or("");
+    if !matches!(method, "Target.targetCreated" | "Target.targetInfoChanged") {
+        return None;
+    }
+    let info = msg.pointer("/params/targetInfo")?;
+    if info["type"].as_str() != Some("page") {
+        return None;
+    }
+    let tid = info["targetId"].as_str().filter(|s| !s.is_empty())?;
+    if known_targets.contains(tid) {
+        return None;
+    }
+    let has_opener = info["openerId"].as_str().is_some_and(|s| !s.is_empty());
+    let url = info["url"].as_str().unwrap_or("");
+    let is_orphan_noopener =
+        !has_opener && !creating_tab && !url.is_empty() && url != "about:blank";
+    (has_opener || is_orphan_noopener).then(|| tid.to_owned())
 }
 
 static SHARED_HOST: OnceLock<Mutex<Weak<SharedBrowserHost>>> = OnceLock::new();
@@ -341,8 +357,9 @@ pub(super) fn acquire_browser_target(
                 ));
             }
         } else {
-            // P3-5: release dead host's profile lock so crash relaunch never hits false WouldBlock.
-            host.release_profile_lock();
+            // Y7 (P2-6): terminate the old Chromium tree BEFORE releasing the profile lock so a
+            // dead bus with a still-living browser never collides on `--user-data-dir`.
+            host.terminate_and_release_lock();
         }
     }
     let (profile, ephemeral_fallback) = match persistent_profile_dir {

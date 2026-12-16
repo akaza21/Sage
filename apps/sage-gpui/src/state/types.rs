@@ -133,13 +133,21 @@ pub struct BrowserTabMeta {
     pub project_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
-    pub history: Vec<String>,
-    pub history_cursor: Option<usize>,
     pub lifecycle_state: crate::browser::lifecycle::BrowserTabState,
     pub audible: bool,
     pub muted: bool,
     pub loading: bool,
     pub is_active: bool,
+}
+
+#[derive(Default)]
+pub struct BrowserTabMetaPatch {
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub audible: Option<bool>,
+    pub muted: Option<bool>,
+    pub loading: Option<bool>,
+    pub lifecycle_state: Option<crate::browser::BrowserTabState>,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
@@ -361,6 +369,44 @@ pub enum NavHistoryEntry {
     },
 }
 
+pub(crate) type DbArtifactsEntry = (
+    String,
+    String,
+    u64,
+    Vec<crate::agent::artifact_surface::ChatArtifact>,
+    Vec<sage_core::artifacts::ArtifactAnnotation>,
+);
+
+/// Single state-owned active-chat artifact store & loader (`R5`/`X5`/`X8`), shared by Overview
+/// and the right-pane Artifacts lens with zero duplicate loaders or caches.
+#[derive(Default)]
+pub(crate) struct OverviewArtifactsState {
+    pub db: Option<DbArtifactsEntry>,
+    pub older: Option<(
+        String,
+        String,
+        Vec<crate::agent::artifact_surface::ChatArtifact>,
+    )>,
+    pub older_head_cursor: Option<sage_acp_protocol::intent::PageCursor>,
+    pub next_older_cursor: Option<sage_acp_protocol::intent::PageCursor>,
+    pub older_loaded_chat: Option<(String, String)>,
+    pub older_requested_key: Option<(
+        String,
+        String,
+        Option<sage_acp_protocol::intent::PageCursor>,
+    )>,
+    pub loading_older: bool,
+    pub requested: Option<(String, String, u64)>,
+    pub task: Option<gpui::Task<()>>,
+    pub older_task: Option<gpui::Task<()>>,
+}
+
+impl OverviewArtifactsState {
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Coalesced background refresh tasks for sidebar snapshots, git status, and streaming pages.
 #[derive(Default)]
 pub(super) struct AsyncRefreshState {
@@ -374,7 +420,9 @@ pub(super) struct AsyncRefreshState {
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
     pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
+    pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
+    pub browser_tab_writer: Option<super::browser_tabs::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pruned_removed_project_tabs: bool,
 }

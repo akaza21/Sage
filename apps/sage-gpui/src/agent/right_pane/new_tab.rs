@@ -346,3 +346,25 @@ fn section_label(label: &'static str, p: &SagePalette) -> impl IntoElement {
         .text_color(p.text_secondary)
         .child(label)
 }
+
+impl AgentRightPane {
+    pub(super) fn probe_dev_servers_async(&mut self, cx: &mut Context<Self>) {
+        if self.dev_probe_task.is_some() {
+            return;
+        }
+        self.dev_probe_task = Some(cx.spawn(async move |this, cx| {
+            use crate::browser::{COMMON_DEV_PORTS, cached_local_dev_servers};
+            let ports = cx
+                .background_executor()
+                .spawn(async { cached_local_dev_servers(COMMON_DEV_PORTS, false) })
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.dev_probe_task = None;
+                if pane.detected_dev_ports != ports {
+                    pane.detected_dev_ports = ports;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+}

@@ -232,9 +232,32 @@ impl WorkbenchView {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let root_fh = focus_handle.clone();
+        let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
         state.update(cx, |s, cx| {
             s.root_focus_handle = Some(root_fh);
             s.refresh_active_repositories_if_needed(cx);
+        });
+        cx.spawn(async move |this, cx| {
+            let removed = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::browser::cleanup_legacy_sibling_browser_profile(&profile_dir_for_cleanup)
+                })
+                .await;
+            if removed {
+                let _ = this.update(cx, |view, cx| {
+                    view.state.update(cx, |s, cx| {
+                        s.push_toast(crate::browser::LEGACY_PROFILE_RESET_TOAST, false);
+                        cx.notify();
+                    });
+                });
+            }
+        })
+        .detach();
+        let quit_persist_sub = cx.on_app_quit(|this, cx| {
+            this.state
+                .update(cx, |s, _| s.flush_browser_tab_persistence());
+            async {}
         });
 
         Self {
@@ -260,7 +283,13 @@ impl WorkbenchView {
             last_window_placement: None,
             pending_window_placement: None,
             window_placement_save_task: None,
-            _subscriptions: vec![activation_sub, bounds_sub, appearance_sub, state_sub],
+            _subscriptions: vec![
+                activation_sub,
+                bounds_sub,
+                appearance_sub,
+                state_sub,
+                quit_persist_sub,
+            ],
         }
     }
 

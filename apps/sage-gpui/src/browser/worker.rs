@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gpui::SvgRenderer;
 
 use super::LiveFrame;
-use super::cdp_input::{ScrollPending, dispatch_key};
+use super::cdp_input::{ScrollPending, dispatch_key, insert_text};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::fetch;
 pub(super) use super::warm_start::{
@@ -220,6 +220,7 @@ impl WorkerCtx {
                 _ => return true,
             },
             C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec)),
+            C::InsertText(text) => return self.frame(seq, insert_text(s, &text)),
             C::Find(q) => match s.find_in_page(&q) {
                 Ok(n) => return self.ok(|b| b.find = Some((seq, n))),
                 Err(e) if e.is_transport() => e,

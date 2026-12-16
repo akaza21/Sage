@@ -9,6 +9,28 @@ use uuid::Uuid;
 
 pub const PROFILE_LOCK_FALLBACK_TOAST: &str =
     "Another Sage window is using the browser profile; this window's tabs won't stay signed in.";
+pub const LEGACY_PROFILE_RESET_TOAST: &str = "Browser sign-ins were reset for improved security.";
+
+/// Safely removes a pre-Wave-37 legacy `<parent>/browser-profile` directory on first launch when
+/// `profile_dir` is `<parent>/profile` (`Y10`). Refuses symlinks/junctions; returns `true` if a
+/// legacy directory was actually removed so the UI can notify the user once.
+pub fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
+    if profile_dir.file_name().and_then(|n| n.to_str()) != Some("profile") {
+        return false;
+    }
+    let Some(parent) = profile_dir.parent() else {
+        return false;
+    };
+    let legacy = parent.join("browser-profile");
+    let Ok(meta) = std::fs::symlink_metadata(&legacy) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    remove_profile_dir_retry(&legacy);
+    !legacy.exists()
+}
 
 const PROFILE_LOCK_FILENAME: &str = ".sage-browser-profile.lock";
 const MAX_STALE_SWEEP_ENTRIES: usize = 512;

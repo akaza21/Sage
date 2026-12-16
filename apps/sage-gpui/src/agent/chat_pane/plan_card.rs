@@ -10,7 +10,7 @@ use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::ToolCategory;
-use sage_acp_protocol::lifecycle::ToolState;
+use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 
 use super::approval::extract_plan_markdown_body;
 use super::format::is_mcp_tool_label;
@@ -123,7 +123,18 @@ pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection
             },
             ..
         } if !md.as_str().trim().is_empty()
-            && !md.as_str().trim().eq_ignore_ascii_case("permission cancelled")
+    )
+}
+
+/// Returns true for Claude internal scratch plan file edits (`"Drafted plan"` / `"Updated plan"` /
+/// `"Reviewed plan"`) that should be merged/suppressed when a turn already has a real plan card (`R6`).
+pub(super) fn is_redundant_plan_draft_item(item: &sage_acp_store::ItemProjection) -> bool {
+    matches!(
+        &item.content,
+        sage_acp_store::ItemContent::ToolCall {
+            presentation: sage_acp_store::ToolPresentation::Think { label },
+            ..
+        } if matches!(label.as_str(), "Drafted plan" | "Updated plan" | "Reviewed plan")
     )
 }
 
@@ -153,9 +164,7 @@ pub(super) fn render_switch_mode_row(
         detail,
         tool_state,
     } = props;
-    let plan_body = plan_markdown
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("permission cancelled"));
+    let plan_body = plan_markdown.map(str::trim).filter(|s| !s.is_empty());
     if let Some(md) = plan_body {
         let status = match tool_state {
             Some(ToolState::Completed) => "Started coding",
@@ -265,4 +274,46 @@ pub(super) fn render_switch_mode_row(
                 .child(text),
         )
         .into_any_element()
+}
+
+/// Renders the user's submitted plan-approval feedback note directly beneath a resolved plan card
+/// (`Z6`), preferring an in-memory submission note and falling back to a persisted `ResolvedDeclined`
+/// permission request reason so notes survive restarts.
+pub(super) fn render_plan_user_feedback_note(
+    turn: &sage_acp_store::TurnProjection,
+    live_note: Option<&str>,
+    palette: &SagePalette,
+) -> Option<AnyElement> {
+    let note = live_note
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            turn.items
+                .as_slice()
+                .iter()
+                .rev()
+                .find_map(|it| match &it.content {
+                    sage_acp_store::ItemContent::PermissionRequest {
+                        state:
+                            ServerRequestState::DeclinePending
+                            | ServerRequestState::DeclineCommitted
+                            | ServerRequestState::ResolvedDeclined,
+                        reason: Some(r),
+                        ..
+                    } if !r.as_str().trim().is_empty() => Some(r.as_str().trim()),
+                    _ => None,
+                })
+        })?;
+    let dbg = format!("plan-user-note-{}", turn.id.as_str());
+    Some(
+        div()
+            .debug_selector(move || dbg.clone())
+            .pl(px(10.0))
+            .border_l_2()
+            .border_color(palette.accent.opacity(0.6))
+            .text_size(px(12.5))
+            .text_color(palette.text_secondary)
+            .child(format!("You: {note}"))
+            .into_any_element(),
+    )
 }

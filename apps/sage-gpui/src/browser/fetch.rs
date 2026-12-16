@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use url::Url;
 
-pub const MAX_URL_BYTES: usize = 8192;
+pub const MAX_URL_BYTES: usize = 2048;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const DEV_PROBE_TIMEOUT: Duration = Duration::from_millis(35);

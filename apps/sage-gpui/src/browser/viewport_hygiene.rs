@@ -178,7 +178,11 @@ fn is_sensitive_param_key(key: &str) -> bool {
                 | "cookie"
                 | "oauth"
         )
-    })
+    }) || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("sessionid")
+        || lower.contains("apikey")
 }
 
 fn fragment_has_sensitive_param(fragment: &str) -> bool {
@@ -429,24 +433,4 @@ pub fn classify_window_open_event(msg: &Value) -> Option<String> {
     super::fetch::validate_and_normalize_url(raw)
         .ok()
         .map(|u| u.to_string())
-}
-
-/// Returns the Chromium target ID to immediately close when `Target.targetCreated` announces an
-/// orphan popup page target (`type == "page"` with a non-empty `openerId`).
-pub fn orphan_popup_target_to_close(msg: &Value) -> Option<String> {
-    if msg["method"].as_str() != Some("Target.targetCreated") {
-        return None;
-    }
-    let info = msg.pointer("/params/targetInfo")?;
-    if info.get("type").and_then(Value::as_str) != Some("page") {
-        return None;
-    }
-    let opener = info.get("openerId").and_then(Value::as_str)?;
-    if opener.is_empty() {
-        return None;
-    }
-    info.get("targetId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
 }

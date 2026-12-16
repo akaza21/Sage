@@ -101,30 +101,29 @@ impl BrowserPane {
             return;
         }
         let show_full = self.state.read(cx).browser_prefs.show_full_url;
-        let display = if self.url_focused {
-            normalized.clone()
-        } else {
-            format_display_url(&normalized, show_full)
-        };
+        let browser_had_focus = self.url_focused
+            || self.preview_focus.is_focused(window)
+            || self.pane_focus.contains_focused(window, cx);
+        self.url_focused = false;
+        let display = format_display_url(&normalized, show_full);
         self.set_url_input_value(display, window, cx);
         self.current_url = Some(normalized.clone());
-        if !self.url_focused {
+        if browser_had_focus {
+            self.pending_preview_focus = true;
             window.focus(&self.pane_focus, cx);
         }
         self.navigate_live_or_fallback(normalized, cx);
         self.sync_tab_meta(cx);
     }
+
     pub(super) fn sync_color_scheme(&mut self, cx: &mut Context<Self>) {
         let is_dark = self.state.read(cx).palette().is_dark;
         if is_dark == self.last_dark_mode {
             return;
         }
         self.last_dark_mode = is_dark;
-        if self.worker.is_some() {
-            let seq = self.bump_nav_seq();
-            if let Some(worker) = &self.worker {
-                worker.submit_command(seq, WorkerCommand::SetColorScheme(is_dark));
-            }
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetColorScheme(is_dark));
         }
     }
 
@@ -149,9 +148,8 @@ impl BrowserPane {
                 }
                 let vp = this.effective_viewport();
                 this.last_synced_desktop_vp = Some((vp.0, vp.1));
-                let seq = this.bump_nav_seq();
                 if let Some(worker) = &this.worker {
-                    worker.submit_command(seq, WorkerCommand::SetViewport(vp));
+                    worker.submit_command(this.nav_seq, WorkerCommand::SetViewport(vp));
                 }
                 cx.notify();
             });
@@ -187,13 +185,16 @@ impl BrowserPane {
         if !self.nav.loading && !matches!(self.surface, EngineSurface::Loading { .. }) {
             return;
         }
+        let prev_nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
         let seq = self.bump_nav_seq();
-        self.nav.loading = false;
+        self.settle_nav_aborted(prev_nav_id, true, cx);
         if let Some(worker) = &self.worker {
             worker.submit_command(seq, WorkerCommand::StopLoading);
             worker.submit_command(seq, WorkerCommand::CaptureFrame);
             if let Some(prev) = self.last_live_frame.clone() {
                 self.replace_surface(EngineSurface::Live(prev), cx);
+            } else {
+                self.replace_surface(EngineSurface::Idle, cx);
             }
         } else {
             self.replace_surface(EngineSurface::Idle, cx);
@@ -300,24 +301,27 @@ impl BrowserPane {
         let viewport = self.effective_viewport();
         self.last_synced_desktop_vp =
             (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
-        if self.worker.is_some() {
-            let seq = self.bump_nav_seq();
-            if let Some(worker) = &self.worker {
-                worker.submit_command(seq, WorkerCommand::SetViewport(viewport));
-            }
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(viewport));
         }
         cx.notify();
     }
 
     pub(super) fn dispatch_click(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
-        self.submit_nav_cmd(WorkerCommand::Click(x, y), cx);
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::Click(x, y));
+        }
+        cx.notify();
     }
 
     pub(super) fn dispatch_open_link_at(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        self.submit_nav_cmd(WorkerCommand::OpenLinkAt(x, y), cx);
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::OpenLinkAt(x, y));
+        }
+        cx.notify();
     }
 
     pub(super) fn dispatch_scroll(
@@ -333,6 +337,18 @@ impl BrowserPane {
         }
     }
 
+    pub(super) fn dispatch_text_input(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if text.is_empty() || !self.is_live() || self.menu_open || self.autofill_open {
+            return false;
+        }
+        tracing::debug!(len = text.len(), "browser preview dispatch_text_input");
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::InsertText(text.to_owned()));
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn dispatch_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         if !self.is_live()
             || self.menu_open
@@ -341,12 +357,24 @@ impl BrowserPane {
         {
             return false;
         }
+        let m = &ev.keystroke.modifiers;
+        let primary = if cfg!(target_os = "macos") {
+            m.platform && !m.control
+        } else {
+            m.control && !m.platform
+        };
+        if primary && !m.alt && !m.shift && ev.keystroke.key.eq_ignore_ascii_case("v") {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                return self.dispatch_text_input(&text, cx);
+            }
+            return true;
+        }
         let Some(spec) = key_input_from_gpui(ev) else {
             return false;
         };
-        let seq = self.bump_nav_seq();
+        tracing::debug!(key = %spec.key, mods = spec.modifiers, has_text = spec.text.is_some(), "browser preview dispatch_key");
         if let Some(worker) = &self.worker {
-            worker.submit_command(seq, WorkerCommand::Key(spec));
+            worker.submit_command(self.nav_seq, WorkerCommand::Key(spec));
         }
         cx.notify();
         true

@@ -89,11 +89,6 @@ pub fn decide_launch_window_action(is_iconic: bool, is_visible: bool) -> LaunchW
     }
 }
 
-/// Startup guard ensuring a fresh desktop launch is visible, active, and never minimized.
-pub fn ensure_window_visible_on_launch(window: &mut Window) {
-    ensure_window_visible_on_launch_with_state(window, false);
-}
-
 /// Startup guard ensuring a fresh desktop launch is visible, active, never minimized,
 /// and preserves maximized state when restored from saved placement.
 pub fn ensure_window_visible_on_launch_with_state(window: &mut Window, want_maximized: bool) {

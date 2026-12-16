@@ -224,7 +224,10 @@ pub(super) fn activate_terminal_link(
                                 root_id: root.id.clone(),
                                 relative_path: candidate,
                             };
-                            if s.runtime.resolve_resource_path(&proj.id, &res).is_ok() {
+                            if s.runtime
+                                .resolve_resource_path_checked(&proj.id, &res, false)
+                                .is_ok()
+                            {
                                 return Some(res);
                             }
                         }

@@ -12,6 +12,7 @@ use sage_ui_model::TurnViewModel;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
+use super::approval::is_plan_approval;
 use super::display_prefs::{
     is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
     render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
@@ -21,7 +22,9 @@ use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
-use super::plan_card::is_persistent_plan_card_item;
+use super::plan_card::{
+    is_persistent_plan_card_item, is_redundant_plan_draft_item, render_plan_user_feedback_note,
+};
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_working_turn_indicator;
 use super::turn_items::{
@@ -148,24 +151,39 @@ pub(super) fn render_turn(
         transcript_display: ctx.transcript_display,
         turn_items: turn.items.as_slice(),
     };
+    let has_plan_card = turn
+        .items
+        .as_slice()
+        .iter()
+        .any(is_persistent_plan_card_item);
+    let has_pending_plan_approval = turn.items.as_slice().iter().any(|item| {
+        matches!(
+            &item.content,
+            ItemContent::PermissionRequest {
+                state: sage_acp_protocol::lifecycle::ServerRequestState::Asked,
+                always_allow_scopes,
+                summary,
+                ..
+            } if is_plan_approval(always_allow_scopes.as_slice(), summary.as_str())
+        )
+    });
+    let suppress_working = |item: &ItemProjection| -> bool {
+        is_persistent_plan_card_item(item) || (has_plan_card && is_redundant_plan_draft_item(item))
+    };
     let visible_working_items: Vec<&ItemProjection> = vm
         .working_item_ids
         .iter()
         .filter(|wid| vm.final_answer_id.as_ref() != Some(*wid))
         .filter_map(|wid| by_id.get(wid.as_str()).map(|&(_, item)| item))
         .filter(|item| {
-            is_working_item_visible(item, ctx.transcript_display)
-                && !is_persistent_plan_card_item(item)
+            is_working_item_visible(item, ctx.transcript_display) && !suppress_working(item)
         })
         .collect();
     let visible_action_count = visible_working_items.len();
-    let has_non_text_work = visible_working_items
-        .iter()
-        .any(|item| !matches!(item.content, ItemContent::Text { .. }));
+    // R7 (O5): use ONE collapse rule for running and completed turns so starting/finishing never jumps.
     let collapse_turn = !ctx.read_only
         && should_collapse_turn_work(ctx.transcript_display)
-        && visible_action_count > 0
-        && (!vm.running || has_non_text_work || visible_action_count > 1);
+        && visible_action_count > 0;
     let turn_key = format!("{slot_tag}-turn-{}", turn.id.as_str());
     let turn_expanded = pane_ref.expanded_turns.contains(&turn_key)
         || pane_ref.find_temp_expanded_turn.as_deref() == Some(turn_key.as_str());
@@ -193,7 +211,7 @@ pub(super) fn render_turn(
             }
             if let Some(&(idx, item)) = by_id.get(wid.as_str())
                 && is_working_item_visible(item, ctx.transcript_display)
-                && !is_persistent_plan_card_item(item)
+                && !suppress_working(item)
             {
                 let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
                 working_nodes.push(render_working_item(
@@ -237,11 +255,12 @@ pub(super) fn render_turn(
                 inner = inner.child(node);
             }
             group = group.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
-        } else if vm.running
-            && !turn_expanded
+        } else if !turn_expanded
             && let Some(preview) =
                 latest_working_item_preview(&visible_working_items, ctx.transcript_display)
         {
+            // R7 (O5): keep the muted 1-line summary row on finish too so running -> completed
+            // updates only header text with zero row removal or layout jump.
             group = group.child(render_live_work_preview(turn.id.as_str(), preview, palette));
         }
         col = col.child(group);
@@ -250,14 +269,23 @@ pub(super) fn render_turn(
             col = col.child(node);
         }
     }
-    for wid in &vm.working_item_ids {
-        if let Some(&(idx, item)) = by_id.get(wid.as_str())
-            && is_persistent_plan_card_item(item)
-        {
-            let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-            col = col.child(render_working_item(
-                pane_ref, item, false, ctx, hl, palette, pane,
-            ));
+    // Z5: while the plan approval card is open (`Asked`), avoid duplicating the full plan above it;
+    // once decided, keep the persistent Markdown plan card visible (with any Z6 user feedback note).
+    if !has_pending_plan_approval {
+        for wid in &vm.working_item_ids {
+            if let Some(&(idx, item)) = by_id.get(wid.as_str())
+                && is_persistent_plan_card_item(item)
+            {
+                let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
+                col = col.child(render_working_item(
+                    pane_ref, item, false, ctx, hl, palette, pane,
+                ));
+                if let Some(note_el) =
+                    render_plan_user_feedback_note(turn, ctx.approval_note, palette)
+                {
+                    col = col.child(note_el);
+                }
+            }
         }
     }
 

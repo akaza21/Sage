@@ -15,7 +15,7 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{
-    PermissionTarget, build_approval_options_for_category, deny_and_send_alternative,
+    PermissionTarget, build_approval_options_for_request, deny_and_send_alternative,
     is_hidden_command_summary, is_plan_approval, resolve_permission,
 };
 use super::approval_ui::{
@@ -80,9 +80,8 @@ pub(super) fn render_docked_approval_card(
         );
     }
     let offered = offered_option_kinds.as_ref().map(|k| k.as_slice());
-    let specs =
-        build_approval_options_for_category(offered, always_allow_scopes.as_slice(), *category);
-    let is_plan = is_plan_approval(*category, summary.as_str());
+    let specs = build_approval_options_for_request(offered, always_allow_scopes.as_slice());
+    let is_plan = is_plan_approval(always_allow_scopes.as_slice(), summary.as_str());
     let is_hidden_cmd = is_hidden_command_summary(summary.as_str());
     let write_in_active = !alt_input.read(cx).value().trim().is_empty();
     let heading = if is_plan {
@@ -180,6 +179,14 @@ pub(super) fn render_docked_approval_card(
 
     v_flex()
         .id(SharedString::from(format!("approval-{slot_tag}-{item_id}")))
+        .debug_selector(move || {
+            if is_plan {
+                "perm-card-plan"
+            } else {
+                "perm-card-generic"
+            }
+            .into()
+        })
         .w_full()
         .max_w(px(768.0))
         .mx_auto()

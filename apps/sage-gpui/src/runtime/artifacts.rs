@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use sage_acp_service::AcpService;
 use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
-    CreateArtifactInput, UpdateArtifactInput,
+    ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
@@ -57,27 +56,6 @@ impl BackendRuntime {
             chat_id: record.summary.chat_id.clone(),
         });
         Ok(record)
-    }
-
-    pub fn update_chat_artifact(&self, input: &UpdateArtifactInput) -> AppResult<ArtifactRecord> {
-        let record = self.inner.database.artifacts().update_artifact(input)?;
-        self.emit(BackendEvent::ArtifactsChanged {
-            project_id: record.summary.project_id.clone(),
-            chat_id: record.summary.chat_id.clone(),
-        });
-        Ok(record)
-    }
-
-    pub fn list_artifact_annotations(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-    ) -> AppResult<Vec<ArtifactAnnotation>> {
-        self.inner
-            .database
-            .artifacts()
-            .list_annotations(project_id, chat_id, artifact_id)
     }
 
     pub fn add_artifact_annotation(

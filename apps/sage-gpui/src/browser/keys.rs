@@ -7,6 +7,7 @@
 use gpui::{KeyDownEvent, actions};
 
 pub const BROWSER_TAB_KEY_CONTEXT: &str = "BrowserTab";
+pub const BROWSER_PAGE_KEY_CONTEXT: &str = "BrowserPage";
 
 actions!(
     sage_browser_keys,

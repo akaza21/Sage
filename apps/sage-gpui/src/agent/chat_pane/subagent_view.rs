@@ -154,6 +154,7 @@ pub(super) fn render_subagent_transcript_view(
                                 read_only: true,
                                 auth_recovered: false,
                                 hide_user_bubble: false,
+                                approval_note: None,
                                 base_item_idx,
                                 active_find: None,
                                 find_query: None,

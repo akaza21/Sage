@@ -1,5 +1,5 @@
-//! Shared background DB-artifact & older-page artifact loaders (`X5`, `X8`) used by both
-//! `AgentRightPane` (`artifact_store.rs`) and `WorkbenchState` (`workbench_extras.rs`).
+//! Shared background DB-artifact & older-page artifact loaders (`R5`, `X5`, `X8`) invoked by
+//! `WorkbenchState` (`state/async_refresh.rs`).
 
 use std::collections::HashSet;
 
@@ -12,24 +12,32 @@ use crate::runtime::BackendRuntime;
 use super::artifact_catalog::{push_edited_file_artifacts, record_to_chat_artifact};
 use super::artifacts::{ChatArtifact, collect_artifacts_from_turns};
 
-/// Walks up to `max_pages` older transcript pages off-thread so the Artifacts catalog covers
-/// turns beyond page 1 (`V2`, `X5`).
-pub(super) fn scan_older_turn_pages(
+/// Walks up to `max_pages` older transcript pages off-thread, stopping early if `stop_cursor`
+/// is reached so gap scans after new turns never rescan 32 pages (`R5`/`P2-3`).
+pub(crate) fn scan_older_page_artifacts(
     runtime: &BackendRuntime,
-    pid: &str,
-    cid: &str,
+    chat: (&str, &str),
     mut cursor: Option<PageCursor>,
+    stop_cursor: Option<&PageCursor>,
+    repo_changes: &[FileChange],
     max_pages: usize,
-) -> (Vec<sage_acp_store::TurnProjection>, Option<PageCursor>) {
+    cap: usize,
+) -> (Vec<ChatArtifact>, Option<PageCursor>) {
+    let (project_id, chat_id) = chat;
     let mut turns = Vec::new();
     let mut pages = 0usize;
     while let Some(next) = cursor.take()
         && pages < max_pages
     {
+        if stop_cursor.is_some_and(|stop| stop.as_str() == next.as_str()) {
+            cursor = Some(next);
+            break;
+        }
         let Ok(page_cursor) = sage_acp_store::TurnPageCursor::new("cursor", next.as_str()) else {
             break;
         };
-        let Ok(page) = runtime.load_chat_page_with_cursor(pid, cid, Some(page_cursor)) else {
+        let Ok(page) = runtime.load_chat_page_with_cursor(project_id, chat_id, Some(page_cursor))
+        else {
             break;
         };
         if page.turns.as_slice().is_empty() {
@@ -39,7 +47,10 @@ pub(super) fn scan_older_turn_pages(
         cursor = page.next_cursor;
         pages += 1;
     }
-    (turns, cursor)
+    (
+        extract_older_turn_artifacts(&turns, repo_changes, cap),
+        cursor,
+    )
 }
 
 /// Loads all persisted `artifacts.db` records + annotations for `(project_id, chat_id)` off-thread.
@@ -83,19 +94,6 @@ pub fn extract_older_turn_artifacts(
     out
 }
 
-/// Scans up to `max_pages` older SQLite turn pages and returns only capped extracted artifacts.
-pub(super) fn scan_older_page_artifacts(
-    runtime: &BackendRuntime,
-    project_id: &str,
-    chat_id: &str,
-    cursor: Option<PageCursor>,
-    max_pages: usize,
-    cap: usize,
-) -> (Vec<ChatArtifact>, Option<PageCursor>) {
-    let (turns, next) = scan_older_turn_pages(runtime, project_id, chat_id, cursor, max_pages);
-    (extract_older_turn_artifacts(&turns, &[], cap), next)
-}
-
 impl super::AgentRightPane {
     pub(super) fn copy_artifact_content(&mut self, cx: &mut gpui::Context<Self>) {
         let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
@@ -129,7 +127,7 @@ impl super::AgentRightPane {
         if self.state.read(cx).pending_focus_artifact.is_none() {
             return;
         }
-        if artifacts.is_empty() && self.db_artifacts.load_task.is_some() {
+        if artifacts.is_empty() && self.state.read(cx).overview_artifacts.task.is_some() {
             return;
         }
         let Some(focus) = self

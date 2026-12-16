@@ -10,7 +10,7 @@ use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
 use crate::runtime::exact_autofill_origin;
 
 impl BrowserPane {
-    pub(super) fn is_live(&self) -> bool {
+    pub(crate) fn is_live(&self) -> bool {
         self.worker.is_some()
     }
 
@@ -33,14 +33,6 @@ impl BrowserPane {
 
     pub fn current_url(&self) -> Option<&str> {
         self.current_url.as_deref()
-    }
-
-    pub fn is_audible(&self) -> bool {
-        self.audible
-    }
-
-    pub fn is_muted(&self) -> bool {
-        self.muted
     }
 
     pub(crate) fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
@@ -243,13 +235,24 @@ impl BrowserPane {
                 return;
             }
             if self.nav_seq == seq {
+                if self.nav.loading || matches!(self.surface, EngineSurface::Loading { .. }) {
+                    let nav_id = self.nav.navigation_id.unwrap_or(seq);
+                    self.settle_nav_aborted(nav_id, false, cx);
+                    let next = self
+                        .last_live_frame
+                        .clone()
+                        .map_or(EngineSurface::Idle, EngineSurface::Live);
+                    self.replace_surface(next, cx);
+                    self.sync_tab_meta(cx);
+                }
                 self.toast(msg, true, cx);
             }
         }
         if let Some((seq, state, engine_note)) = batch.fallback
             && self.nav_seq == seq
         {
-            self.nav.loading = false;
+            let nav_id = self.nav.navigation_id.unwrap_or(seq);
+            self.settle_nav_aborted(nav_id, false, cx);
             self.replace_surface(EngineSurface::Fallback { state, engine_note }, cx);
             self.sync_tab_meta(cx);
         }
@@ -300,29 +303,53 @@ impl BrowserPane {
         }
     }
 
+    fn tab_key(&self) -> String {
+        self.browser_tab_id
+            .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"))
+    }
+
+    pub(super) fn settle_nav_aborted(&mut self, nav_id: u64, canceled: bool, cx: &Context<Self>) {
+        let history = self.state.read(cx).runtime.browsing_history();
+        let web_error = if canceled {
+            sage_browser::WEB_ERROR_OPERATION_CANCELED
+        } else {
+            sage_browser::WEB_ERROR_UNKNOWN
+        };
+        let _ = self.nav.settle(
+            &self.tab_key(),
+            nav_id,
+            sage_browser::NavigationCompletion {
+                success: false,
+                web_error,
+                source: None,
+            },
+            &history,
+        );
+        self.nav.loading = false;
+    }
+
+    fn reset_worker_runtime_state(&mut self, cx: &mut Context<Self>) {
+        (self.worker_task, self.standby) = (None, false);
+        (self.can_go_back, self.can_go_forward, self.audible) = (false, false, false);
+        (self.pending_preview_focus, self.nav.loading) = (false, false);
+        self.set_last_live_frame(None, cx);
+    }
+
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) -> bool {
         self.bump_nav_seq();
         self.find_seq = self.find_seq.wrapping_add(1);
-        self.worker_task = None;
-        self.resize_task = None;
-        self.find_task = None;
-        self.standby = false;
-        self.last_synced_desktop_vp = None;
-        self.can_go_back = false;
-        self.can_go_forward = false;
-        self.find_matches = None;
-        self.last_inspected = None;
-        self.annotate_active = false;
-        self.audible = false;
-        self.nav.loading = false;
-        self.set_last_live_frame(None, cx);
+        (
+            self.resize_task,
+            self.find_task,
+            self.last_synced_desktop_vp,
+        ) = (None, None, None);
+        (self.find_matches, self.last_inspected, self.annotate_active) = (None, None, false);
+        self.reset_worker_runtime_state(cx);
         self.replace_surface(EngineSurface::Idle, cx);
-        let had_worker = if let Some(worker) = self.worker.take() {
-            worker.shutdown();
+        let had_worker = self.worker.take().is_some_and(|w| {
+            w.shutdown();
             true
-        } else {
-            false
-        };
+        });
         self.sync_tab_meta(cx);
         self.notify_tab_unloaded(cx);
         had_worker
@@ -333,13 +360,7 @@ impl BrowserPane {
             return;
         }
         self.worker = None;
-        self.worker_task = None;
-        self.standby = false;
-        self.can_go_back = false;
-        self.can_go_forward = false;
-        self.audible = false;
-        self.nav.loading = false;
-        self.set_last_live_frame(None, cx);
+        self.reset_worker_runtime_state(cx);
         if matches!(
             self.surface,
             EngineSurface::Live(_) | EngineSurface::Loading { .. }
@@ -362,19 +383,15 @@ impl BrowserPane {
             if !self.mode.is_artifact_sandbox()
                 && let Some(clean_url) = super::omnibox_rules::sanitize_history_url(&frame.url)
             {
-                let tab_key = self
-                    .browser_tab_id
-                    .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"));
+                let tab_key = self.tab_key();
                 let history = self.state.read(cx).runtime.browsing_history();
                 if self.nav.loading {
-                    let nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
-                    self.nav
-                        .finish(&tab_key, nav_id, Some(&clean_url), &history);
+                    let id = self.nav.navigation_id.unwrap_or(self.nav_seq);
+                    self.nav.finish(&tab_key, id, Some(&clean_url), &history);
                 } else if self.nav.committed_url.is_none() {
-                    let nav_id = self.nav.navigation_id.map_or(1, |id| id.saturating_add(1));
-                    self.nav.start(nav_id, &clean_url);
-                    self.nav
-                        .finish(&tab_key, nav_id, Some(&clean_url), &history);
+                    let id = self.nav.navigation_id.map_or(1, |n| n.saturating_add(1));
+                    self.nav.start(id, &clean_url);
+                    self.nav.finish(&tab_key, id, Some(&clean_url), &history);
                 } else if self.nav.committed_url.as_deref() != Some(clean_url.as_str()) {
                     self.nav.source_changed(&tab_key, &clean_url, &history);
                 }
@@ -385,9 +402,8 @@ impl BrowserPane {
             }
         }
         // W8 (P2-6): Chromium's native navigation history is the sole live Back/Forward source.
-        self.can_go_back = frame.can_go_back;
-        self.can_go_forward = frame.can_go_forward;
-        self.nav.loading = false;
+        (self.can_go_back, self.can_go_forward, self.nav.loading) =
+            (frame.can_go_back, frame.can_go_forward, false);
         self.set_last_live_frame(Some(frame.clone()), cx);
         self.replace_surface(EngineSurface::Live(frame), cx);
         self.sync_tab_meta(cx);
@@ -400,25 +416,15 @@ impl BrowserPane {
         let Some(tab_id) = self.browser_tab_id else {
             return;
         };
-        let url = self.current_url.clone();
-        let title = self.tab_title().map(str::to_owned);
-        let audible = self.audible;
-        let muted = self.muted;
-        let loading = self.nav.loading;
-        self.state.update(cx, |s, cx| {
-            s.apply_browser_tab_patch(
-                tab_id,
-                crate::state::BrowserTabMetaPatch {
-                    url,
-                    title,
-                    history: None,
-                    audible: Some(audible),
-                    muted: Some(muted),
-                    loading: Some(loading),
-                    lifecycle_state: None,
-                },
-                cx,
-            );
-        });
+        let patch = crate::state::BrowserTabMetaPatch {
+            url: self.current_url.clone(),
+            title: self.tab_title().map(str::to_owned),
+            audible: Some(self.audible),
+            muted: Some(self.muted),
+            loading: Some(self.nav.loading),
+            lifecycle_state: None,
+        };
+        self.state
+            .update(cx, |s, cx| s.apply_browser_tab_patch(tab_id, patch, cx));
     }
 }

@@ -44,6 +44,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub read_only: bool,
     pub auth_recovered: bool,
     pub hide_user_bubble: bool,
+    pub approval_note: Option<&'a str>,
     pub base_item_idx: usize,
     pub active_find: Option<FindMatch>,
     pub find_query: Option<&'a str>,

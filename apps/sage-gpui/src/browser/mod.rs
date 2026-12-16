@@ -33,8 +33,8 @@ pub use fetch::{
     cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
 };
 pub use keys::{
-    BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab, BrowserFocusAddressBar, BrowserNewTab,
-    reserved_browser_chord,
+    BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
+    BrowserFocusAddressBar, BrowserNewTab, reserved_browser_chord,
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
@@ -47,13 +47,16 @@ pub use omnibox::{
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
     sanitize_history_url, search_url, url_security_kind,
 };
-pub use profile::{PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, prepare_browser_profile};
-pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes};
+pub use profile::{
+    LEGACY_PROFILE_RESET_TOAST, PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile,
+    cleanup_legacy_sibling_browser_profile, prepare_browser_profile,
+};
+pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes, should_close_popup_target};
 pub use viewport_hygiene::{
     ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, classify_window_open_event,
     compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
-    is_sandbox_request_allowed, orphan_popup_target_to_close, prefers_color_scheme_value,
-    sandbox_fetch_command, sanitize_url_for_persistence, sanitize_url_for_prompt,
+    is_sandbox_request_allowed, prefers_color_scheme_value, sandbox_fetch_command,
+    sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
 
 use std::cell::Cell;
@@ -73,24 +76,8 @@ use sage_workbench_store::PinnedAppRecord;
 use crate::runtime::OriginCredential;
 use crate::state::WorkbenchState;
 use cdp_input::LiveFrame;
-use fetch::PreviewState;
-use warm_start::DeviceViewport;
+use warm_start::{DeviceViewport, EngineSurface};
 use worker::SessionWorker;
-
-#[derive(Default)]
-enum EngineSurface {
-    #[default]
-    Idle,
-    Loading {
-        url: String,
-        message: String,
-    },
-    Live(LiveFrame),
-    Fallback {
-        state: PreviewState,
-        engine_note: Option<String>,
-    },
-}
 
 pub const BROWSER_URL_PLACEHOLDER: &str = "Search or enter URL";
 
@@ -146,6 +133,8 @@ pub struct BrowserPane {
     pub(super) autofill_task: Option<Task<()>>,
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
+    pub(super) pending_preview_focus: bool,
+    pub(super) ime_marked_text: Option<String>,
     pub(super) nav: sage_browser::TabNavigation,
     pub(super) visible: bool,
     pub(super) frozen: bool,
@@ -201,14 +190,14 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(BROWSER_URL_PLACEHOLDER));
-        let ntp_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(BROWSER_URL_PLACEHOLDER));
-        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in page..."));
-        let pin_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("App title"));
-        let pin_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com"));
+        let mk_input = |ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph))
+        };
+        let url_input = mk_input(BROWSER_URL_PLACEHOLDER, window, cx);
+        let ntp_input = mk_input(BROWSER_URL_PLACEHOLDER, window, cx);
+        let find_input = mk_input("Find in page...", window, cx);
+        let pin_title_input = mk_input("App title", window, cx);
+        let pin_url_input = mk_input("https://example.com", window, cx);
 
         let url_sub = cx.subscribe_in(
             &url_input,
@@ -243,8 +232,6 @@ impl BrowserPane {
         let release_sub = cx.on_release(|this, cx| this.cleanup_on_release(cx));
         let quit_sub = cx.on_app_quit(|this, cx| {
             this.state
-                .update(cx, |s, _| s.flush_browser_tab_persistence());
-            this.state
                 .read(cx)
                 .runtime
                 .passwords()
@@ -252,17 +239,15 @@ impl BrowserPane {
             this.clear_autofill_state();
             this.replace_surface(EngineSurface::Idle, cx);
             this.worker_task = None;
-            let worker = this.worker.take();
-            let executor = cx.background_executor().clone();
+            let (worker, exec) = (this.worker.take(), cx.background_executor().clone());
             async move {
-                if let Some(worker) = worker {
-                    executor
-                        .spawn(async move { worker.shutdown_and_wait(Duration::from_millis(800)) })
+                if let Some(w) = worker {
+                    let _ = exec
+                        .spawn(async move { w.shutdown_and_wait(Duration::from_millis(800)) })
                         .await;
                 }
             }
         });
-
         let (project_id, last_dark_mode, last_show_full_url) = {
             let s = state.read(cx);
             (
@@ -319,6 +304,8 @@ impl BrowserPane {
             autofill_task: None,
             pane_focus: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
+            pending_preview_focus: false,
+            ime_marked_text: None,
             nav: sage_browser::TabNavigation::new(false),
             visible: true,
             frozen: false,

@@ -6,9 +6,26 @@ use std::path::PathBuf;
 
 use gpui::SvgRenderer;
 
+use super::LiveFrame;
 use super::cdp_input::KeyInputSpec;
 use super::dom_scripts::AutofillOutcome;
+use super::fetch::PreviewState;
 use super::viewport_hygiene::ArtifactSandboxConfig;
+
+#[derive(Default)]
+pub(super) enum EngineSurface {
+    #[default]
+    Idle,
+    Loading {
+        url: String,
+        message: String,
+    },
+    Live(LiveFrame),
+    Fallback {
+        state: PreviewState,
+        engine_note: Option<String>,
+    },
+}
 
 pub(super) type ViewportSpec = (u32, u32, f64, bool);
 
@@ -36,6 +53,7 @@ pub(super) enum WorkerCommand {
     Click(f64, f64),
     OpenLinkAt(f64, f64),
     Key(KeyInputSpec),
+    InsertText(String),
     Find(String),
     Inspect {
         x: f64,

@@ -14,11 +14,11 @@ use sage_gpui::browser::{
     ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserPane,
     BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
     MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, UrlSecurityKind,
-    build_chromium_launch_args_for_mode, classify_window_open_event, format_display_url,
-    is_sandbox_request_allowed, load_recent_origins, looks_like_url, orphan_popup_target_to_close,
+    build_chromium_launch_args_for_mode, cached_local_dev_servers, classify_window_open_event,
+    format_display_url, is_sandbox_request_allowed, load_recent_origins, looks_like_url,
     prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
     resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
-    shared_host_is_alive, shared_host_memory_bytes, url_security_kind,
+    shared_host_is_alive, shared_host_memory_bytes, should_close_popup_target, url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -93,11 +93,17 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     }
     assert!(lc.frozen_count() <= policy.max_frozen_tabs);
     let evicted = lc.tick(now, policy.max_memory_bytes + 1);
-    assert!(
+    assert_eq!(
         evicted
             .iter()
-            .any(|a| matches!(a, LifecycleAction::Unload(_))),
-        "memory cap must evict frozen tab"
+            .filter(|a| matches!(a, LifecycleAction::Unload(_)))
+            .count(),
+        1,
+        "Y6: one over-cap RSS sample must evict exactly one frozen tab"
+    );
+    assert!(
+        lc.tick(now, 0).is_empty(),
+        "Y6: render-time tick(now, 0) must not cascade evictions from a stale RSS reading"
     );
     assert!(lc.transition_count() >= 10);
 
@@ -180,13 +186,32 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         .as_deref(),
         Some("https://ok.example/a")
     );
+    let known_targets: std::collections::HashSet<String> =
+        ["MAIN".to_owned()].into_iter().collect();
     assert_eq!(
-        orphan_popup_target_to_close(&json!({
-            "method": "Target.targetCreated",
-            "params": { "targetInfo": { "type": "page", "targetId": "POP1", "openerId": "MAIN" } }
-        }))
+        should_close_popup_target(
+            &json!({
+                "method": "Target.targetCreated",
+                "params": { "targetInfo": { "type": "page", "targetId": "POP1", "openerId": "MAIN" } }
+            }),
+            &known_targets,
+            false,
+        )
         .as_deref(),
         Some("POP1")
+    );
+    assert_eq!(
+        should_close_popup_target(
+            &json!({
+                "method": "Target.targetInfoChanged",
+                "params": { "targetInfo": { "type": "page", "targetId": "NOOP1", "url": "https://popup.example/" } }
+            }),
+            &known_targets,
+            false,
+        )
+        .as_deref(),
+        Some("NOOP1"),
+        "P3-11: Target.targetInfoChanged must close noopener popups that navigated after about:blank"
     );
     let sb_cfg = ArtifactSandboxConfig {
         allowed_url: "http://127.0.0.1:4321/preview".into(),
@@ -371,7 +396,67 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     });
     cx.run_until_parked();
 
-    // Simulate app restart: restored tabs load Unloaded (0 MB Chromium), L6 restores active tab!
+    // Y4 + Y8: opening tab A2 makes A2 the sole active tab; opening & closing A3 leaves A3 gone
+    // across restart after synchronous flush through the single serial writer.
+    let (tab_a2, tab_a3) = state.update(cx, |s, cx| {
+        s.active_project = Some(proj_a.clone());
+        let a2 = s
+            .open_new_browser_tab(Some("https://second.example/".into()), cx)
+            .unwrap();
+        let a3 = s
+            .open_new_browser_tab(Some("https://temp.example/".into()), cx)
+            .unwrap();
+        s.close_right_pane_tab(RightPaneLens::Browser(a3), cx);
+        s.open_right_pane_lens(RightPaneLens::Browser(a2), cx);
+        s.flush_browser_tab_persistence();
+        (a2, a3)
+    });
+    cx.run_until_parked();
+
+    // Y12 (R4): dev-server cache reuses recent probe without opening a second TCP connection.
+    {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        let ln = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = ln.local_addr().unwrap().port();
+        let _ = ln.set_nonblocking(true);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let (h, d) = (Arc::clone(&hits), Arc::clone(&done));
+        let t = std::thread::spawn(move || {
+            while !d.load(Ordering::Relaxed) {
+                match ln.accept() {
+                    Ok(_) => {
+                        h.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        assert_eq!(cached_local_dev_servers(&[p], true), vec![p]);
+        let wait_until = Instant::now() + Duration::from_millis(200);
+        while hits.load(Ordering::Relaxed) == 0 && Instant::now() < wait_until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let after_first = hits.load(Ordering::Relaxed);
+        assert!(after_first >= 1);
+        assert_eq!(cached_local_dev_servers(&[p], false), vec![p]);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            after_first,
+            "R4/Y12: cached dev-server probe must not re-connect within TTL"
+        );
+        done.store(true, Ordering::Relaxed);
+        let _ = t.join();
+    }
+
+    // Simulate app restart: restored tabs load Unloaded (0 MB Chromium), L6+Y4 restores A2!
     let saved_prefs = runtime
         .settings()
         .set_browser_preferences(BrowserPreferences {
@@ -399,7 +484,12 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         s.active_project = Some(proj_a.clone());
         s.right_pane_lens = RightPaneLens::NewTab;
         s.sync_right_pane_browser_tabs_for_active_project();
-        assert_eq!(s.browser_tabs.len(), 2);
+        assert_eq!(
+            s.browser_tabs.len(),
+            3,
+            "Y8: closed tab A3 must not resurrect on restart"
+        );
+        assert!(!s.browser_tabs.iter().any(|t| t.id == tab_a3));
         assert!(
             s.browser_tabs
                 .iter()
@@ -407,8 +497,8 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         );
         assert_eq!(
             s.right_pane_lens,
-            RightPaneLens::Browser(tab_a1),
-            "L6: restart must restore last-active browser tab instead of Home"
+            RightPaneLens::Browser(tab_a2),
+            "Y4/L6: restart must restore last-active tab A2 (not older tab A1)"
         );
     });
     assert!(!shared_host_is_alive(), "startup must keep 0 MB Chromium");
@@ -539,6 +629,10 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
     let port = listener.local_addr().unwrap().port();
     let _ = listener.set_nonblocking(true);
+    // Y12: separate off-origin listener on a distinct port so /exfil tests true cross-origin denial.
+    let exfil_listener = TcpListener::bind("127.0.0.1:0").expect("bind off-origin exfil listener");
+    let exfil_port = exfil_listener.local_addr().unwrap().port();
+    let _ = exfil_listener.set_nonblocking(true);
     let stop = Arc::new(AtomicBool::new(false));
     let exfil_hits = Arc::new(AtomicUsize::new(0));
     let page_hits = Arc::new(AtomicUsize::new(0));
@@ -552,6 +646,12 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     let server = std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while !stop_t.load(Ordering::Relaxed) {
+            if let Ok((mut s, _)) = exfil_listener.accept() {
+                exfil_t.fetch_add(1, Ordering::Relaxed);
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nexfil",
+                );
+            }
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
@@ -568,11 +668,11 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                     } else if path.starts_with("/sandbox") {
                         sb_t.fetch_add(1, Ordering::Relaxed);
                         format!(
-                            "<!doctype html><title>SB</title><input id='q' autofocus oninput=\"document.title='sb:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>try{{fetch('http://127.0.0.1:{port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
+                            "<!doctype html><title>SB</title><input id='q' autofocus oninput=\"document.title='sb:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>try{{fetch('http://127.0.0.1:{exfil_port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{exfil_port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{exfil_port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
                         )
                     } else {
                         page_t.fetch_add(1, Ordering::Relaxed);
-                        "<!doctype html><title>PipePage</title><input id='q' autofocus oninput=\"document.title='pg:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'>".to_owned()
+                        "<!doctype html><title>PipePage</title><input id='q' autofocus oninput=\"document.title='pg:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>if(Object.getOwnPropertySymbols(window).length>0)document.title='SYM_LEAK';</script>".to_owned()
                     };
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -642,25 +742,28 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         shared_host_memory_bytes() > 0,
         "W6: shared_host_memory_bytes must report real Chromium RSS > 0"
     );
-    // X1: clicking browser-live-frame and typing reaches the page <input> in real Chromium.
+    // Z1 + R4: clicking browser-live-frame and typing via BOTH simulate_keystrokes AND
+    // simulate_input (Windows WM_CHAR / EntityInputHandler path, including `[` `]`) reaches the page!
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let frame_b = vcx
         .debug_bounds("browser-live-frame")
-        .expect("X1: browser-live-frame bounds");
+        .expect("Z1: browser-live-frame bounds");
     vcx.simulate_click(frame_b.center(), Modifiers::none());
     vcx.simulate_keystrokes("h i");
+    vcx.simulate_input("[]");
     let type_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < type_deadline {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title() == Some("pg:hi")) {
+        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title() == Some("pg:hi[]")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(
         pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
-        Some("pg:hi".to_owned()),
-        "X1: keystrokes on focused browser-live-frame must reach the page input"
+        Some("pg:hi[]".to_owned()),
+        "Z1/R4: both keystrokes and EntityInputHandler text input (incl. []) must reach the page input"
     );
 
     // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.

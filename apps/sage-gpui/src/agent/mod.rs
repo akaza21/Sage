@@ -51,7 +51,9 @@ pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
     pub use super::right_pane::artifact_model::*;
     pub use super::right_pane::artifact_sync::extract_older_turn_artifacts;
-    pub(crate) use super::right_pane::artifact_sync::load_db_artifacts_and_annotations;
+    pub(crate) use super::right_pane::artifact_sync::{
+        load_db_artifacts_and_annotations, scan_older_page_artifacts,
+    };
 }
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::{

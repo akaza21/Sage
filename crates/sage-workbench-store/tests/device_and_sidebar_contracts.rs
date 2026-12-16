@@ -175,65 +175,85 @@ fn device_name_sanitization_and_store_persistence_contract() {
             .contains("chat-done-1")
     );
 
-    // BP-0: legacy settings.db without `browser_tabs` migrates cleanly and persists per-project
-    // browser tabs + bounded history across reopen.
-    let saved_tabs = vec![
-        PersistedBrowserTab {
-            id: 1,
-            project_id: Some("proj-a".into()),
-            url: Some("https://a.example/2".into()),
-            title: Some("Page A2".into()),
-            history: vec!["https://a.example/1".into(), "https://a.example/2".into()],
-            history_cursor: Some(1),
-            position: 0,
-            is_active: true,
-        },
-        PersistedBrowserTab {
-            id: 2,
-            project_id: Some("proj-b".into()),
-            url: Some("https://b.example/".into()),
-            title: Some("Page B".into()),
-            history: vec!["https://b.example/".into()],
-            history_cursor: Some(0),
-            position: 0,
-            is_active: false,
-        },
-    ];
-    reopened
-        .save_browser_tabs(&saved_tabs)
-        .expect("persist browser tabs");
-    let reopened2 = SettingsStore::open(&db_path).expect("idempotent reopen");
-    assert_eq!(
-        reopened2.load_browser_tabs().expect("reload browser tabs"),
-        saved_tabs
-    );
-    // W9/L6/P3-7: per-row upsert, active-tab marker, and pruning removed projects.
+    // Y4/Y12: old-schema `browser_tabs` without `is_active` runs ALTER TABLE cleanly on reopen,
+    // and `upsert_browser_tab` never clobbers the single-valued `is_active` marker.
+    let legacy_db_path = dir.join("legacy-browser-tabs.db");
+    {
+        let raw = rusqlite::Connection::open(&legacy_db_path).expect("open legacy sqlite");
+        raw.execute_batch(
+            "CREATE TABLE browser_tabs (
+               id INTEGER PRIMARY KEY CHECK (id >= 1),
+               project_id TEXT NOT NULL DEFAULT '',
+               url TEXT,
+               title TEXT,
+               history_json TEXT NOT NULL DEFAULT '[]',
+               history_cursor INTEGER,
+               position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0)
+             ) STRICT;
+             INSERT INTO browser_tabs (id, project_id, url, title, position)
+             VALUES (1, 'proj-a', 'https://a.example/1', 'Legacy A', 0);",
+        )
+        .expect("seed old-schema browser_tabs");
+    }
+    let migrated = SettingsStore::open(&legacy_db_path).expect("migrate legacy browser_tabs");
+    let loaded_legacy = migrated.load_browser_tabs().expect("load migrated tabs");
+    assert_eq!(loaded_legacy.len(), 1);
+    assert_eq!(loaded_legacy[0].id, 1);
+    assert!(!loaded_legacy[0].is_active);
     assert!(
-        reopened2
+        migrated
+            .upsert_browser_tab(&PersistedBrowserTab {
+                id: 2,
+                project_id: Some("proj-a".into()),
+                url: Some("https://a.example/2".into()),
+                title: Some("Tab B".into()),
+                position: 1,
+                is_active: false,
+            })
+            .expect("upsert tab 2")
+    );
+    migrated
+        .set_active_browser_tab(Some("proj-a"), Some(2))
+        .expect("activate tab 2");
+    // Upserting tab 2 with is_active: false must NOT clear its active marker (`Y4`).
+    assert!(
+        migrated
+            .upsert_browser_tab(&PersistedBrowserTab {
+                id: 2,
+                project_id: Some("proj-a".into()),
+                url: Some("https://a.example/2-updated".into()),
+                title: Some("Tab B Updated".into()),
+                position: 1,
+                is_active: false,
+            })
+            .expect("update tab 2")
+    );
+    assert!(
+        migrated
             .upsert_browser_tab(&PersistedBrowserTab {
                 id: 3,
                 project_id: Some("proj-gone".into()),
                 url: Some("https://gone.example/".into()),
                 title: Some("Gone".into()),
-                history: Vec::new(),
-                history_cursor: None,
                 position: 0,
                 is_active: false,
             })
-            .expect("upsert")
+            .expect("upsert gone tab")
     );
-    reopened2
-        .set_active_browser_tab(Some("proj-b"), Some(2))
-        .expect("set active");
     assert_eq!(
-        reopened2
-            .prune_browser_tabs_for_missing_projects(&["proj-a".into(), "proj-b".into()])
+        migrated
+            .prune_browser_tabs_for_missing_projects(&["proj-a".into()])
             .expect("prune"),
         1
     );
-    let after_prune = reopened2.load_browser_tabs().expect("reload after prune");
-    assert_eq!(after_prune.len(), 2);
-    assert!(after_prune.iter().any(|t| t.id == 2 && t.is_active));
+    let reopened2 = SettingsStore::open(&legacy_db_path).expect("reopen migrated db");
+    let after = reopened2.load_browser_tabs().expect("reload after prune");
+    assert_eq!(after.len(), 2);
+    assert!(
+        after.iter().any(|t| t.id == 2 && t.is_active)
+            && after.iter().all(|t| t.id == 2 || !t.is_active),
+        "Y4: exactly tab 2 must remain active after upsert and reopen: {after:?}"
+    );
 
     let _ = fs::remove_dir_all(dir);
 }

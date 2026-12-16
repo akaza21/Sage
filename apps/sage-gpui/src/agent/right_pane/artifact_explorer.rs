@@ -340,8 +340,12 @@ fn render_grouped_list(
             ),
         );
     }
-    if pane.db_artifacts.next_older_cursor.is_some() {
-        let label = if pane.db_artifacts.loading_older {
+    let (has_more_older, loading_older) = {
+        let oa = &pane.state.read(cx).overview_artifacts;
+        (oa.next_older_cursor.is_some(), oa.loading_older)
+    };
+    if has_more_older {
+        let label = if loading_older {
             "Loading older artifacts…"
         } else {
             "Load older artifacts"

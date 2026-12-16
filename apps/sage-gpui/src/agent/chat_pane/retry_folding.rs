@@ -200,6 +200,12 @@ pub(super) fn render_chronological_turn_rows(
     }
     let is_auth_recovered = |idx: usize| -> bool {
         let proj = chrono_turns[idx].1;
+        // P3-1: compute lazily ONLY for AuthRequired turns (O(1) fast path for all other turns).
+        if !proj.terminal_reason.as_ref().is_some_and(|r| {
+            r.kind == sage_acp_protocol::lifecycle::TurnTerminalReason::AuthRequired
+        }) {
+            return false;
+        }
         let hid = turn_harnesses[idx].map(|h| h.id.as_str());
         let failed_at = proj.terminal_at.unwrap_or(proj.updated_at);
         let later_ok_here =
@@ -226,6 +232,11 @@ pub(super) fn render_chronological_turn_rows(
             read_only: false,
             auth_recovered: is_auth_recovered(idx),
             hide_user_bubble,
+            approval_note: args
+                .state_snap
+                .approval_notes
+                .get(proj.id.as_str())
+                .map(String::as_str),
             base_item_idx: base_offsets[idx],
             active_find: args.props.active_find,
             find_query: args.props.find_query,

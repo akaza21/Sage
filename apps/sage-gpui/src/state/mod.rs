@@ -42,11 +42,10 @@ use sage_workbench_store::{
     EditorValue, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
-use self::async_refresh::OverviewArtifactsState;
+use self::types::OverviewArtifactsState;
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
-pub use browser_tabs::BrowserTabMetaPatch;
 pub use changes::{
     ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_in_turns,
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
@@ -195,6 +194,7 @@ pub struct WorkbenchState {
     pub toasts: Vec<ToastMessage>,
     async_refresh: AsyncRefreshState,
     pub(crate) harness_signed_in_at: HashMap<String, i64>,
+    pub(crate) approval_notes: HashMap<String, String>,
     pub(crate) composer_focus_seq: u64,
     pub(crate) focused_composer_handle: Option<(&'static str, gpui::FocusHandle)>,
     pub(crate) root_focus_handle: Option<gpui::FocusHandle>,
@@ -367,6 +367,7 @@ impl WorkbenchState {
             toasts: Vec::new(),
             async_refresh: AsyncRefreshState::default(),
             harness_signed_in_at: HashMap::new(),
+            approval_notes: HashMap::new(),
             composer_focus_seq: 0,
             focused_composer_handle: None,
             root_focus_handle: None,

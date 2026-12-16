@@ -1918,9 +1918,16 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     vcx.simulate_keystrokes("home");
     draw_settle(vcx);
     let y_after_home = turn_y(vcx, &anchor_tid);
+    let earliest_mounted_y = turn_ids
+        .iter()
+        .find_map(|tid| (tid != &anchor_tid).then(|| turn_y(vcx, tid)).flatten());
     assert!(
-        y_after_home.is_none_or(|y| y > y_before_pgup + 100.0),
-        "L4: Home must scroll toward top away from bottom anchor (after_home={y_after_home:?})"
+        y_after_home.is_none() || y_after_home.is_some_and(|y| y > y_before_pgup + 100.0),
+        "L4: Home must scroll away from bottom anchor (after_home={y_after_home:?})"
+    );
+    assert!(
+        earliest_mounted_y.is_some_and(|y| (-40.0..320.0).contains(&y)),
+        "R9/L4: Home must bring the earliest mounted turn into the top of the viewport (earliest_mounted_y={earliest_mounted_y:?})"
     );
     vcx.simulate_keystrokes("pagedown");
     draw_settle(vcx);
@@ -2052,8 +2059,26 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             ),
             mk_item(
                 "t-w38-2",
-                "i-plan-done",
+                "i-draft-plan-dup",
                 2,
+                ItemLifecycle::Completed,
+                Some(ToolState::Completed),
+                ItemContent::ToolCall {
+                    presentation: ToolPresentation::Create {
+                        label: SafeText::new("lbl", "Drafted plan").unwrap(),
+                        resources: BoundedVec::default(),
+                        additions: None,
+                        deletions: None,
+                        preview_hunk: None,
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            ),
+            mk_item(
+                "t-w38-2",
+                "i-plan-done",
+                3,
                 ItemLifecycle::Completed,
                 Some(ToolState::Completed),
                 ItemContent::ToolCall {
@@ -2070,7 +2095,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             mk_item(
                 "t-w38-2",
                 "i-a2",
-                3,
+                4,
                 ItemLifecycle::Completed,
                 None,
                 ItemContent::Text {
@@ -2160,7 +2185,92 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     answers: None,
                 },
             ),
+            mk_item(
+                "t-w38-3",
+                "i-plan-pending",
+                5,
+                ItemLifecycle::Completed,
+                Some(ToolState::Completed),
+                ItemContent::ToolCall {
+                    presentation: ToolPresentation::SwitchMode {
+                        label: SafeText::new("lbl", "Ready to code?").unwrap(),
+                        mode_id: None,
+                        mode_label: Some(SafeText::new("m", "Ready to code?").unwrap()),
+                        plan_markdown: Some(SafeText::new("p", "# Pending Plan\n- Step A").unwrap()),
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            ),
         ],
+    );
+    let plan_perm_item = mk_item(
+        "t-w38-3",
+        "i-perm-plan-pending",
+        6,
+        ItemLifecycle::Streaming,
+        None,
+        ItemContent::PermissionRequest {
+            request_id: SageServerRequestId::parse("req-plan1").unwrap(),
+            category: ToolCategory::SwitchMode,
+            label: SafeText::new("lbl", "Ready to code?").unwrap(),
+            summary: SafeText::new("sum", "# Pending Plan\n- Step A").unwrap(),
+            source: sage_acp_store::PermissionRequestSource::Harness,
+            reason: None,
+            state: ServerRequestState::Asked,
+            offered_option_kinds: Some(
+                BoundedVec::new(
+                    "opts",
+                    vec![
+                        PermissionOptionKind::AllowOnce,
+                        PermissionOptionKind::AllowAlways,
+                        PermissionOptionKind::RejectOnce,
+                    ],
+                )
+                .unwrap(),
+            ),
+            always_allow_scopes: BoundedVec::new(
+                "scopes",
+                vec![AlwaysAllowScope {
+                    id: SafeText::new("id", "exit-plan-auto").unwrap(),
+                    label: SafeText::new("lbl", "Start, auto-accept edits").unwrap(),
+                }],
+            )
+            .unwrap(),
+            accepts_deny_reason: true,
+            user_input: None,
+            answers: None,
+        },
+    );
+    let worktree_perm_item = mk_item(
+        "t-w38-3",
+        "i-perm-worktree",
+        7,
+        ItemLifecycle::Streaming,
+        None,
+        ItemContent::PermissionRequest {
+            request_id: SageServerRequestId::parse("req-wt1").unwrap(),
+            category: ToolCategory::SwitchMode,
+            label: SafeText::new("lbl", "Exit worktree").unwrap(),
+            summary: SafeText::new("sum", "Leave temporary worktree").unwrap(),
+            source: sage_acp_store::PermissionRequestSource::Harness,
+            reason: None,
+            state: ServerRequestState::Asked,
+            offered_option_kinds: Some(
+                BoundedVec::new(
+                    "opts",
+                    vec![
+                        PermissionOptionKind::AllowOnce,
+                        PermissionOptionKind::RejectOnce,
+                    ],
+                )
+                .unwrap(),
+            ),
+            always_allow_scopes: BoundedVec::<AlwaysAllowScope, 4>::default(),
+            accepts_deny_reason: false,
+            user_input: None,
+            answers: None,
+        },
     );
     let mut page = template;
     page.turns = BoundedVec::new("turns", vec![t3, t2, t1]).unwrap();
@@ -2220,10 +2330,150 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             && vcx.debug_bounds("perm-opt-deny-idle").is_some(),
         "L-S2: typing in approval write-in must deselect all radio options and select write-in"
     );
+    // R9/L-S2: Enter submits write-in through the real approval dispatch path (observed via toast).
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        state.read_with(vcx, |s, _| {
+            s.toasts
+                .iter()
+                .any(|t| t.message.starts_with("Permission failed:"))
+        }),
+        "R9/L-S2: pressing Enter in approval write-in must invoke real resolve_permission handler"
+    );
+    // Z5: while ExitPlanMode approval is pending, Review plan card shows and duplicate transcript plan hides.
+    state.update(vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid) {
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            let mut items = turns[0].items.as_slice().to_vec();
+            items.retain(|it| it.id.as_str() != "i-perm-hidden");
+            items.push(plan_perm_item);
+            turns[0].items = BoundedVec::new("items", items).unwrap();
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("perm-card-plan").is_some()
+            && vcx
+                .debug_bounds("transcript-plan-card-switch-primary-i-plan-pending")
+                .is_none(),
+        "Z5: transcript plan card must be suppressed while ExitPlanMode approval is still pending"
+    );
+    // R2 + Z6: once ExitPlanMode resolves with user feedback (`ResolvedDeclined` + `reason`) and a
+    // non-plan SwitchMode (ExitWorktree) is pending, ExitWorktree renders as generic approval and
+    // the resolved plan shows the user's feedback note beneath it.
+    state.update(vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid) {
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            let mut items = turns[0].items.as_slice().to_vec();
+            for it in &mut items {
+                if it.id.as_str() == "i-perm-plan-pending"
+                    && let ItemContent::PermissionRequest { state, reason, .. } = &mut it.content
+                {
+                    *state = ServerRequestState::ResolvedDeclined;
+                    *reason = Some(SafeText::new("reason", "use rg instead").unwrap());
+                }
+            }
+            items.push(worktree_perm_item);
+            turns[0].items = BoundedVec::new("items", items).unwrap();
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("perm-card-generic").is_some()
+            && vcx.debug_bounds("perm-card-plan").is_none(),
+        "R2: non-plan SwitchMode (ExitWorktree) must render as generic approval, never Review plan"
+    );
+    assert!(
+        vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-pending")
+            .is_some()
+            && vcx.debug_bounds("plan-user-note-t-w38-3").is_some(),
+        "Z6/R9: resolved plan card must render with the user's submitted feedback note below it"
+    );
+    // Z7: Codex foreground read-only Get-Content terminal is excluded from Overview Background Tasks,
+    // while a real background dev server still renders. Open Overview first so its edge-triggered
+    // refresh settles before injecting test terminal rows.
+    state.update(vcx, |s, cx| {
+        s.overlay = Some(sage_gpui::state::ActiveOverlay::Overview);
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    state.update(vcx, |s, cx| {
+        s.overview_terminals_chat_id = Some(cid.clone());
+        s.overview_terminals = vec![sage_acp_core::BackgroundTerminal {
+            handle: "bg-1".into(),
+            command: "Get-Content Cargo.toml".into(),
+            cwd: None,
+        }];
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("ov-bg-tasks-section").is_none(),
+        "Z7: read-only foreground Codex Get-Content command must NOT show in Overview Background Tasks"
+    );
+    state.update(vcx, |s, cx| {
+        s.overview_terminals = vec![sage_acp_core::BackgroundTerminal {
+            handle: "bg-2".into(),
+            command: "npm run dev".into(),
+            cwd: None,
+        }];
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("ov-bg-tasks-section").is_some(),
+        "Z7: real background dev server must still render in Overview Background Tasks"
+    );
+    state.update(vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-done")
             .is_some(),
         "L-S5: approved SwitchMode plan markdown card must remain visible in transcript"
+    );
+    // R7: transitioning t3 from Running -> Completed keeps the 1-line preview visible with zero jump.
+    state.update(vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid) {
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            turns[0].state = TurnState::Completed;
+            turns[0].terminal_at = Some(35_000);
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("turn-work-preview-t-w38-3").is_some(),
+        "R7/O5: completing a running turn must preserve the collapsed 1-line work preview"
+    );
+    // R9 (O3 negative case): unrecovered AuthRequired turn (no later completed turn) stays full banner.
+    state.update(vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid) {
+            let only_failed = loaded.page.turns.as_slice().last().cloned().unwrap();
+            loaded.page.turns = BoundedVec::new("turns", vec![only_failed]).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("err-auth-recovered-t-w38-1").is_none(),
+        "R9/O3: unrecovered AuthRequired turn must NOT collapse to recovered muted line"
     );
     let _ = std::fs::remove_dir_all(&base);
 }

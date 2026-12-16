@@ -39,31 +39,60 @@ impl Drop for PipedProcess {
 }
 
 #[cfg(unix)]
+fn create_cloexec_pipe() -> Result<[i32; 2], std::io::Error> {
+    let mut fds = [0i32; 2];
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `fds` is a valid 2-element array; `pipe2(O_CLOEXEC)` sets close-on-exec atomically.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        return Ok(fds);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        static PIPE_CLOEXEC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = PIPE_CLOEXEC_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // SAFETY: `fds` is a valid 2-element array for POSIX `pipe` followed immediately by `FD_CLOEXEC`.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        for fd in fds {
+            // SAFETY: `fd` is a valid open pipe descriptor created above.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+                let err = std::io::Error::last_os_error();
+                // SAFETY: close both newly created descriptors on failure.
+                unsafe {
+                    libc::close(fds[0]);
+                    libc::close(fds[1]);
+                }
+                return Err(err);
+            }
+        }
+        Ok(fds)
+    }
+}
+
+#[cfg(unix)]
 fn spawn_unix_fd34(program: &Path, args: &[String]) -> Result<(PipedProcess, File, File), String> {
     use std::os::unix::io::FromRawFd as _;
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
 
-    let (mut to_child_fds, mut from_child_fds) = ([0i32; 2], [0i32; 2]);
-    // SAFETY: valid 2-element arrays for POSIX `pipe`.
-    if unsafe { libc::pipe(to_child_fds.as_mut_ptr()) } != 0 {
-        return Err(format!(
-            "pipe(to_child) failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    // SAFETY: valid 2-element array for POSIX `pipe`.
-    if unsafe { libc::pipe(from_child_fds.as_mut_ptr()) } != 0 {
-        // SAFETY: close previously opened pipe fds on error.
-        unsafe {
-            libc::close(to_child_fds[0]);
-            libc::close(to_child_fds[1]);
+    let to_child_fds = create_cloexec_pipe().map_err(|e| format!("pipe(to_child) failed: {e}"))?;
+    let from_child_fds = match create_cloexec_pipe() {
+        Ok(fds) => fds,
+        Err(e) => {
+            // SAFETY: close previously opened pipe fds on error.
+            unsafe {
+                libc::close(to_child_fds[0]);
+                libc::close(to_child_fds[1]);
+            }
+            return Err(format!("pipe(from_child) failed: {e}"));
         }
-        return Err(format!(
-            "pipe(from_child) failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+    };
     let (child_read, parent_write) = (to_child_fds[0], to_child_fds[1]);
     let (parent_read, child_write) = (from_child_fds[0], from_child_fds[1]);
     let mut cmd = Command::new(program);
@@ -80,18 +109,22 @@ fn spawn_unix_fd34(program: &Path, args: &[String]) -> Result<(PipedProcess, Fil
             }
             libc::close(parent_write);
             libc::close(parent_read);
-            if child_read != 3 && libc::dup2(child_read, 3) < 0 {
+            // Move child descriptors above 4 first so dup2(_, 3) and dup2(_, 4) never clobber each other.
+            let tmp_read = libc::fcntl(child_read, libc::F_DUPFD_CLOEXEC, 5);
+            if tmp_read < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if child_write != 4 && libc::dup2(child_write, 4) < 0 {
+            let tmp_write = libc::fcntl(child_write, libc::F_DUPFD_CLOEXEC, 5);
+            if tmp_write < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if child_read != 3 && child_read != 4 {
-                libc::close(child_read);
+            libc::close(child_read);
+            libc::close(child_write);
+            if libc::dup2(tmp_read, 3) < 0 || libc::dup2(tmp_write, 4) < 0 {
+                return Err(std::io::Error::last_os_error());
             }
-            if child_write != 3 && child_write != 4 {
-                libc::close(child_write);
-            }
+            libc::close(tmp_read);
+            libc::close(tmp_write);
             let _ = libc::fcntl(3, libc::F_SETFD, 0);
             let _ = libc::fcntl(4, libc::F_SETFD, 0);
             Ok(())
@@ -117,9 +150,9 @@ fn spawn_unix_fd34(program: &Path, args: &[String]) -> Result<(PipedProcess, Fil
             ));
         }
     };
-    // SAFETY: parent uniquely owns both valid pipe fds.
+    // SAFETY: parent uniquely owns both valid pipe fds (both created with FD_CLOEXEC).
     let to_child = unsafe { File::from_raw_fd(parent_write) };
-    // SAFETY: parent uniquely owns both valid pipe fds.
+    // SAFETY: parent uniquely owns both valid pipe fds (both created with FD_CLOEXEC).
     let from_child = unsafe { File::from_raw_fd(parent_read) };
     Ok((PipedProcess { child }, to_child, from_child))
 }

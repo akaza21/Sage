@@ -203,6 +203,7 @@ pub(super) fn dispatch_key(
     spec: &KeyInputSpec,
 ) -> Result<FrameSnapshot, CdpError> {
     let (cdp_key, code, vk) = cdp_key_mapping(&spec.key, spec.text.as_deref());
+    tracing::debug!(key = %cdp_key, code = %code, vk, mods = spec.modifiers, has_text = spec.text.is_some(), "browser cdp Input.dispatchKeyEvent");
     session.send_cdp(
         "Input.dispatchKeyEvent",
         json!({
@@ -238,6 +239,16 @@ pub(super) fn dispatch_key(
             "modifiers": spec.modifiers,
         }),
     )?;
+    thread::sleep(Duration::from_millis(40));
+    session.capture_frame()
+}
+
+pub(super) fn insert_text(
+    session: &mut ChromiumSession,
+    text: &str,
+) -> Result<FrameSnapshot, CdpError> {
+    tracing::debug!(len = text.len(), "browser cdp Input.insertText");
+    session.send_cdp("Input.insertText", json!({ "text": text }))?;
     thread::sleep(Duration::from_millis(40));
     session.capture_frame()
 }

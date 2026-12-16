@@ -246,15 +246,6 @@ impl BackendRuntime {
         Ok((path, len))
     }
 
-    /// Resolves a verified local file path and its byte size within the project's workspace root.
-    pub fn resolve_resource_path(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-    ) -> AppResult<(std::path::PathBuf, u64)> {
-        self.resolve_resource_path_checked(project_id, resource, false)
-    }
-
     /// Reads an image file from a verified workspace root with a strict 16 MiB cap.
     pub fn read_image_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<Vec<u8>> {
         use std::io::Read as _;

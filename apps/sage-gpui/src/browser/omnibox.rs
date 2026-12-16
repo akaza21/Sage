@@ -64,6 +64,12 @@ impl BrowserPane {
             self.ntp.needs_autofocus = false;
             self.ntp_input.update(cx, |inp, cx| inp.focus(window, cx));
         }
+        if self.pending_preview_focus && matches!(self.surface, EngineSurface::Live(_)) {
+            self.pending_preview_focus = false;
+            if !self.url_focused {
+                window.focus(&self.preview_focus, cx);
+            }
+        }
         if self.pending_clear_pin_inputs {
             self.pending_clear_pin_inputs = false;
             self.pin_title_input

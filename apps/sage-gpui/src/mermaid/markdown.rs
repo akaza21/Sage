@@ -239,16 +239,19 @@ pub fn render_markdown_with_mermaid(
                 diag_idx += 1;
                 let card =
                     render_mermaid_card(format!("{id_prefix}-m{idx}"), &src, state.clone(), p);
-                if let Some(ref fctx) = find_ctx
-                    && let Some((want_id, ref cell)) = fctx.jump_anchor
-                    && want_id == format!("{}-mmd-{this_idx}", fctx.item_id)
-                {
-                    div()
+                if let Some(ref fctx) = find_ctx {
+                    let anchor_id = format!("{}-mmd-{this_idx}", fctx.item_id);
+                    let dbg = format!("diag-anchor-{anchor_id}");
+                    let mut wrap = div()
                         .relative()
                         .w_full()
-                        .child(crate::popover::bounds_tracker(cell.clone()))
-                        .child(card)
-                        .into_any_element()
+                        .debug_selector(move || dbg.clone());
+                    if let Some((want_id, ref cell)) = fctx.jump_anchor
+                        && want_id == anchor_id
+                    {
+                        wrap = wrap.child(crate::popover::bounds_tracker(cell.clone()));
+                    }
+                    wrap.child(card).into_any_element()
                 } else {
                     card
                 }
@@ -257,16 +260,19 @@ pub fn render_markdown_with_mermaid(
                 let this_idx = diag_idx;
                 diag_idx += 1;
                 let card = render_svg_card(format!("{id_prefix}-s{idx}"), &src, state.clone(), p);
-                if let Some(ref fctx) = find_ctx
-                    && let Some((want_id, ref cell)) = fctx.jump_anchor
-                    && want_id == format!("{}-svg-{this_idx}", fctx.item_id)
-                {
-                    div()
+                if let Some(ref fctx) = find_ctx {
+                    let anchor_id = format!("{}-svg-{this_idx}", fctx.item_id);
+                    let dbg = format!("diag-anchor-{anchor_id}");
+                    let mut wrap = div()
                         .relative()
                         .w_full()
-                        .child(crate::popover::bounds_tracker(cell.clone()))
-                        .child(card)
-                        .into_any_element()
+                        .debug_selector(move || dbg.clone());
+                    if let Some((want_id, ref cell)) = fctx.jump_anchor
+                        && want_id == anchor_id
+                    {
+                        wrap = wrap.child(crate::popover::bounds_tracker(cell.clone()));
+                    }
+                    wrap.child(card).into_any_element()
                 } else {
                     card
                 }

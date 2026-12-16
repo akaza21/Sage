@@ -60,7 +60,7 @@ pub(super) struct AgentRightPane {
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
     pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
-    pub(super) last_host_memory_bytes: u64,
+    pub(super) browser_mem_sample_task: Option<Task<()>>,
     pub(super) browser_hover_task: Option<(u64, Task<()>)>,
     pub(super) last_probed_new_tab: bool,
     pub(super) detected_dev_ports: Vec<u16>,
@@ -217,7 +217,7 @@ impl AgentRightPane {
             browsers: HashMap::new(),
             browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
             browser_lifecycle_task: None,
-            last_host_memory_bytes: 0,
+            browser_mem_sample_task: None,
             browser_hover_task: None,
             last_probed_new_tab: start_on_new_tab,
             detected_dev_ports: Vec::new(),
@@ -382,5 +382,23 @@ impl Render for AgentRightPane {
             .when_some(popover, |d, pop| d.child(pop))
             .when_some(floating_ask, |d, pill| d.child(pill))
             .when_some(file_ctx_menu, |d, menu| d.child(menu))
+    }
+}
+
+impl AgentRightPane {
+    pub(super) fn open_browser_url(
+        &mut self,
+        url: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .state
+            .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
+            .is_some()
+        {
+            self.sync_browser_tabs_lifecycle(window, cx);
+        }
+        cx.notify();
     }
 }

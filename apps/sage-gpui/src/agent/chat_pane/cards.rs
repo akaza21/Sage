@@ -246,7 +246,7 @@ pub(super) fn render_tool_item(
                 label: label.as_str(),
                 mode_label: opt_str(mode_label),
                 mode_id: opt_str(mode_id),
-                plan_markdown: opt_str(plan_markdown).or(output_summary),
+                plan_markdown: opt_str(plan_markdown),
                 detail: input_summary,
                 tool_state,
             },

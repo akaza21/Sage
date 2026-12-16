@@ -130,7 +130,6 @@ impl ChromiumSession {
                 self.send_cdp(method, params)?;
             }
         } else {
-            self.audio.install(&self.bus, &self.session_id, false)?;
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
                 json!({
@@ -235,13 +234,17 @@ impl ChromiumSession {
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
         self.drain_and_process_events();
         let (title, url, can_go_back, can_go_forward) = self.read_nav_state()?;
-        let shot = self.send_cdp("Page.captureScreenshot", json!({ "format": "png" }))?;
+        // Y7 (P2-6): JPEG keeps HiDPI captures well below the 16 MiB pipe frame cap.
+        let shot = self.send_cdp(
+            "Page.captureScreenshot",
+            json!({ "format": "jpeg", "quality": 85 }),
+        )?;
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
         let image_bytes = STANDARD
             .decode(b64)
-            .map_err(|e| CdpError::Command(format!("Failed to decode screenshot PNG: {e}")))?;
+            .map_err(|e| CdpError::Command(format!("Failed to decode screenshot JPEG: {e}")))?;
         if image_bytes.len() > MAX_SCREENSHOT_BYTES {
             return Err(CdpError::Command(
                 "Captured screenshot exceeds 16 MiB cap".into(),
@@ -249,7 +252,7 @@ impl ChromiumSession {
         }
         Ok(FrameSnapshot {
             image_bytes,
-            is_jpeg: false,
+            is_jpeg: true,
             title,
             url,
             can_go_back,

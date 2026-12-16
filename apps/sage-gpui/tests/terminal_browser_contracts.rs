@@ -536,11 +536,13 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
         other => panic!("B1: expected first Browser tab, got {other:?}"),
     };
     state.update(&mut vcx, |s, cx| {
-        s.update_browser_tab_meta(
+        s.apply_browser_tab_patch(
             tab1,
-            Some("https://first.example/".into()),
-            Some("First".into()),
-            None,
+            sage_gpui::state::BrowserTabMetaPatch {
+                url: Some("https://first.example/".into()),
+                title: Some("First".into()),
+                ..Default::default()
+            },
             cx,
         );
     });
@@ -562,11 +564,13 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     };
     assert_ne!(tab1, tab2, "B1: second Browser click must open a NEW tab");
     state.update(&mut vcx, |s, cx| {
-        s.update_browser_tab_meta(
+        s.apply_browser_tab_patch(
             tab2,
-            Some("https://second.example/".into()),
-            Some("Second".into()),
-            None,
+            sage_gpui::state::BrowserTabMetaPatch {
+                url: Some("https://second.example/".into()),
+                title: Some("Second".into()),
+                ..Default::default()
+            },
             cx,
         );
     });
