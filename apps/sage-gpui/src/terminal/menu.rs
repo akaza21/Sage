@@ -53,7 +53,7 @@ pub(super) fn render_other_projects_popover(
                 .unwrap_or_else(|| pid.clone())
         };
         let shell_label = if is_pending {
-            "Starting...".to_owned()
+            "Starting…".to_owned()
         } else {
             dock.sessions
                 .get(&tab_id)

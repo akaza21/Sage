@@ -91,7 +91,7 @@ pub(super) fn render_commit_and_transport(
         let ready = !git.busy && has_msg && can_commit_root(root);
         let rid_commit = rid.clone();
         let label = if git.busy {
-            "Working…"
+            "Committing…"
         } else if seq == Some(ExclusiveSequence::Merge) {
             "Commit Merge"
         } else {

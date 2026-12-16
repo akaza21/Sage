@@ -67,14 +67,14 @@ impl SettingsInputs {
     ) -> Self {
         let dev_val = device_name.to_owned();
         Self {
-            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search...")),
+            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search…")),
             device_name_input: cx.new(|cx| {
                 let mut st = InputState::new(window, cx).placeholder("Local device name");
                 st.set_value(dev_val, window, cx);
                 st
             }),
             password_search_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Filter by site or username...")),
+                .new(|cx| InputState::new(window, cx).placeholder("Filter by site or username…")),
             harness_bin_input: cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("Auto-detected (paste absolute path to .exe, .cmd, or .bat)")

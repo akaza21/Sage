@@ -9,8 +9,6 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::ToolPresentation;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 
@@ -75,78 +73,6 @@ pub(crate) fn open_in_editor_button(
                 (Some(r), OpenInEditorMode::File) => s.open_file_in_editor(r, cx),
                 (None, _) => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
             });
-        })
-}
-
-/// Renders a quiet flat tool call row with a 6px status dot and muted grey error styling.
-pub(crate) fn render_tool_row(
-    p: &ToolPresentation,
-    state: Option<ToolState>,
-    palette: &SagePalette,
-) -> impl IntoElement {
-    let (kind, label) = match p {
-        ToolPresentation::Read { label, .. } => ("Read", label.as_str()),
-        ToolPresentation::Edit { label, .. } => ("Edit", label.as_str()),
-        ToolPresentation::Create { label, .. } => ("Create", label.as_str()),
-        ToolPresentation::Delete { label, .. } => ("Delete", label.as_str()),
-        ToolPresentation::Move { label, .. } => ("Move", label.as_str()),
-        ToolPresentation::List { label, .. } => ("List", label.as_str()),
-        ToolPresentation::Search { label, .. } => ("Search", label.as_str()),
-        ToolPresentation::Execute { label, .. } => ("Run", label.as_str()),
-        ToolPresentation::Fetch { label, .. } => ("Fetch", label.as_str()),
-        ToolPresentation::WebSearch { label, .. } => ("Web", label.as_str()),
-        ToolPresentation::ImageView { label, .. } => ("Image", label.as_str()),
-        ToolPresentation::Think { label, .. } => ("Think", label.as_str()),
-        ToolPresentation::SwitchMode { label, .. } => ("Mode", label.as_str()),
-        ToolPresentation::Mcp { label, .. } => ("MCP", label.as_str()),
-        ToolPresentation::Subagent { label, .. } => ("Agent", label.as_str()),
-        ToolPresentation::Other { label, .. } => ("Tool", label.as_str()),
-    };
-    let (dot_color, badge) = match state {
-        Some(ToolState::Completed) => (palette.success, ""),
-        Some(ToolState::Failed) => (palette.text_muted, "failed"),
-        Some(ToolState::InProgress | ToolState::Pending) => (palette.accent, "running"),
-        Some(ToolState::WaitingForApproval) => (palette.warning, "approval"),
-        Some(ToolState::Declined | ToolState::Cancelled) => (palette.text_dim, "stopped"),
-        None => (palette.text_dim, ""),
-    };
-    let one_line = label.lines().next().unwrap_or(label).trim().to_owned();
-    h_flex()
-        .h(px(24.0))
-        .px(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .overflow_hidden()
-        .child(
-            div()
-                .size(px(6.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(dot_color),
-        )
-        .child(
-            div()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_muted)
-                .child(kind),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(palette.text_secondary)
-                .child(one_line),
-        )
-        .when(!badge.is_empty(), |d| {
-            d.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_muted)
-                    .child(badge),
-            )
         })
 }
 

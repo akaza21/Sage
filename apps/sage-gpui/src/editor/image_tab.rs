@@ -381,7 +381,7 @@ impl Render for ImageTabView {
                 wrap.child(preview.size_full()).into_any_element()
             }
         } else {
-            status_card(p, false, "Loading image…".into())
+            div().size_full().into_any_element()
         };
         let vp = div().flex_1().min_h_0().relative();
         let bg = self.checkerboard.then(|| render_checkerboard_backdrop(p));

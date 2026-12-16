@@ -41,7 +41,7 @@ pub(super) fn render_harness_row(
         Some(HarnessUnavailableReason::VersionTooOld)
     );
     let (badge, bg, fg) = if is_detecting {
-        ("Detecting…", palette.row_selected, palette.warning)
+        ("Checking…", palette.row_selected, palette.text_muted)
     } else if needs_sign_in {
         ("Needs sign-in", palette.row_selected, palette.warning)
     } else if is_ready {

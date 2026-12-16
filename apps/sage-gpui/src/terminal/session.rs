@@ -9,7 +9,6 @@ use alacritty_terminal::vte::ansi::Processor;
 use gpui::{ClipboardItem, Context, Task};
 use sage_workbench_store::EditorValue;
 
-use super::TerminalDock;
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
 use super::events::{
     Osc7Scanner, TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write,
@@ -20,6 +19,7 @@ use super::pty::{
     PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty, terminate_spawned_session,
 };
 use super::registry::{CompleteSpawnOutcome, TerminalCapacityError};
+use super::{TerminalDock, TerminalStatus};
 
 pub(super) struct TerminalTab {
     pub(super) default_label: String,
@@ -77,7 +77,9 @@ impl TerminalDock {
         cx: &mut Context<Self>,
     ) {
         let Ok(scope) = self.project_authority.current_scope() else {
-            self.status_note = Some("Invalid active project identifier.".into());
+            self.status = Some(TerminalStatus::Error(
+                "Invalid active project identifier.".into(),
+            ));
             cx.notify();
             return;
         };
@@ -94,7 +96,7 @@ impl TerminalDock {
                     self.other_projects_menu_open = true;
                 }
                 let msg = cap.message().to_owned();
-                self.status_note = Some(msg.clone());
+                self.status = Some(TerminalStatus::Error(msg.clone()));
                 self.state.update(cx, |state, cx| {
                     state.push_toast(msg, false);
                     cx.notify();
@@ -115,7 +117,7 @@ impl TerminalDock {
                 });
             (snap.runtime.clone(), shell)
         };
-        self.status_note = Some("Starting shell...".into());
+        self.status = Some(TerminalStatus::Starting);
         cx.notify();
 
         let spawn_epoch = self.focus_epoch;
@@ -146,7 +148,7 @@ impl TerminalDock {
                                 ..
                             } => {
                                 if project_id == this.active_project_key() {
-                                    this.status_note = None;
+                                    this.status = None;
                                 }
                                 let allow_focus = focus_after && this.focus_epoch == spawn_epoch;
                                 this.attach_session(
@@ -169,11 +171,14 @@ impl TerminalDock {
                     }
                     Some(Err(err)) => {
                         this.registry.fail_spawn(tab_id);
-                        this.status_note = Some(format!("Failed to start shell: {err}"));
+                        this.status = Some(TerminalStatus::Error(format!(
+                            "Failed to start terminal: {err}"
+                        )));
                     }
                     None => {
                         this.registry.fail_spawn(tab_id);
-                        this.status_note = Some("Terminal launch cancelled.".into());
+                        this.status =
+                            Some(TerminalStatus::Error("Terminal launch cancelled.".into()));
                     }
                 }
                 cx.notify();

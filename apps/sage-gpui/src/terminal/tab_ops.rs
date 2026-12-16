@@ -44,7 +44,7 @@ impl TerminalDock {
                     {
                         self.other_projects_menu_open = true;
                     }
-                    self.status_note = Some(cap.message().to_owned());
+                    self.status = Some(super::TerminalStatus::Error(cap.message().to_owned()));
                 }
             }
         }
@@ -110,7 +110,7 @@ impl TerminalDock {
         }
         self.context_menu_pos = None;
         self.pending_paste = None;
-        self.status_note = None;
+        self.status = None;
         if self.registry.project_count(&active_key) == 0 {
             self.state.update(cx, |s, cx| {
                 if s.window_mode == WorkbenchWindowMode::Agent {
@@ -139,7 +139,7 @@ impl TerminalDock {
             }
         }
         self.other_projects_menu_open = false;
-        self.status_note = None;
+        self.status = None;
         cx.notify();
     }
 

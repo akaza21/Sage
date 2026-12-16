@@ -100,34 +100,37 @@ pub(super) fn render_browser(
                 )),
         ));
 
+    let pinned_show_skeleton = view.pinned_apps_loading
+        && view.pinned_apps.is_empty()
+        && view.browser_data.pinned_loading_started.is_some_and(|t| {
+            crate::loading::DelayedStatus::phase(t.elapsed())
+                != crate::loading::DelayedPhase::Hidden
+        });
     let mut pinned_card = linear_card(palette)
-        .when(
-            view.pinned_apps_loading && view.pinned_apps.is_empty(),
-            |el| {
-                el.child(
-                    card_row().child(
-                        v_flex()
-                            .gap(px(8.0))
-                            .child(crate::loading::render_skeleton(
-                                "settings-pinned-sk-1",
-                                px(220.0),
-                                px(14.0),
-                                px(4.0),
-                                &palette,
-                                true,
-                            ))
-                            .child(crate::loading::render_skeleton(
-                                "settings-pinned-sk-2",
-                                px(170.0),
-                                px(12.0),
-                                px(4.0),
-                                &palette,
-                                true,
-                            )),
-                    ),
-                )
-            },
-        )
+        .when(pinned_show_skeleton, |el| {
+            el.child(
+                card_row().child(
+                    v_flex()
+                        .gap(px(8.0))
+                        .child(crate::loading::render_skeleton(
+                            "settings-pinned-sk-1",
+                            px(220.0),
+                            px(14.0),
+                            px(4.0),
+                            &palette,
+                            view.was_visible,
+                        ))
+                        .child(crate::loading::render_skeleton(
+                            "settings-pinned-sk-2",
+                            px(170.0),
+                            px(12.0),
+                            px(4.0),
+                            &palette,
+                            view.was_visible,
+                        )),
+                ),
+            )
+        })
         .when(
             !view.pinned_apps_loading && view.pinned_apps.is_empty(),
             |el| {

@@ -261,3 +261,30 @@ pub(super) fn render_chat_search_row(
             )
         })
 }
+
+pub(super) fn render_chat_search_loading(
+    id: &'static str,
+    padded: bool,
+    palette: SagePalette,
+) -> gpui::AnyElement {
+    let row = h_flex()
+        .gap(px(6.0))
+        .items_center()
+        .child(crate::loading::render_spinner(
+            id,
+            crate::loading::SpinnerSize::Xs,
+            palette.text_muted,
+            true,
+        ))
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child("Searching transcripts…"),
+        );
+    if padded {
+        row.px_3().py_3().into_any_element()
+    } else {
+        row.px_2p5().py_1().into_any_element()
+    }
+}

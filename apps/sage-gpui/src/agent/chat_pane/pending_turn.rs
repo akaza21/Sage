@@ -8,7 +8,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement as _, Styled, div, hsla,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -130,11 +130,12 @@ pub(super) fn render_pending_send_turn(
             .items_center()
             .text_size(px(13.0))
             .text_color(palette.text_muted)
-            .child(
-                Icon::new(IconName::LoaderCircle)
-                    .size(px(13.0))
-                    .text_color(palette.accent.opacity(pulse)),
-            )
+            .child(crate::loading::render_spinner(
+                "pending-turn-spin",
+                crate::loading::SpinnerSize::Sm,
+                palette.accent.opacity(pulse),
+                true,
+            ))
             .child(render_shimmer_text(
                 &thinking_text,
                 true,
@@ -364,6 +365,36 @@ pub(super) fn chat_has_live_work(chat: &crate::state::LoadedChat) -> bool {
         || chat.view.turns.iter().any(|t| {
             t.running || t.live_thought_id.is_some() || t.tool_rollups.iter().any(|r| r.live)
         })
+}
+
+pub(super) fn render_chat_loading_skeleton(
+    slot_tag: &str,
+    composer: &Entity<crate::agent::composer::ComposerView>,
+    palette: SagePalette,
+) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .size_full()
+        .child(
+            v_flex()
+                .debug_selector(|| "chat-loading-skeleton".to_owned())
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .max_w(px(744.0))
+                .mx_auto()
+                .px(px(24.0))
+                .py(px(28.0))
+                .child(crate::loading::render_list_skeleton(
+                    SharedString::from(format!("chat-loading-skeleton-{slot_tag}")),
+                    4,
+                    palette,
+                    true,
+                )),
+        )
+        .child(composer.clone())
+        .into_any_element()
 }
 
 pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> (bool, bool, bool) {

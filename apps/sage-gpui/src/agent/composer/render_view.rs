@@ -231,6 +231,11 @@ impl Render for ComposerView {
                 has_content: !composed.trim().is_empty() || has_images,
                 send_ok,
                 disabled_reason: vm.disabled_reason,
+                harness_status: (!matches!(
+                    vm.harness_status.as_str(),
+                    "Ready" | "Test simulator" | "Idle"
+                ))
+                .then_some(vm.harness_status),
                 harness_brand: h_brand,
                 harness_dot: h_dot,
                 model_name,

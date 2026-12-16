@@ -95,7 +95,7 @@ pub(super) fn render_custom_acp_section(
                                     ))
                                     .child(action_button(
                                         format!("custom-acp-del-{}", agent.id),
-                                        if busy { "Working…" } else { "Remove" },
+                                        if busy { "Removing…" } else { "Remove" },
                                         IconName::Delete,
                                         busy,
                                         palette,

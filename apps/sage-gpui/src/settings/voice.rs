@@ -73,8 +73,20 @@ pub(super) fn render_voice(
         .map(|s| format_mb(s.expected_bytes))
         .unwrap_or_else(|| "653 MB".to_owned());
 
+    let is_verifying = voice_ui
+        .progress
+        .as_ref()
+        .is_some_and(|p| p.stage == "verifying");
     let (badge_label, badge_bg, badge_fg) = if voice_ui.downloading {
-        ("Downloading…", palette.accent_surface, palette.accent_text)
+        (
+            if is_verifying {
+                "Verifying…"
+            } else {
+                "Downloading…"
+            },
+            palette.row_selected,
+            palette.text_secondary,
+        )
     } else if view.voice_loading {
         ("Checking…", palette.row_selected, palette.text_muted)
     } else if ready {
@@ -116,6 +128,18 @@ pub(super) fn render_voice(
 
     let progress_block = voice_ui.downloading.then(|| {
         let (ratio, label) = match &voice_ui.progress {
+            Some(p) if p.stage == "verifying" => {
+                let r = if p.total_bytes > 0 {
+                    (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.0, 1.0) as f32
+                } else {
+                    1.0
+                };
+                let msg = p
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "Verifying downloaded files…".to_owned());
+                (r, msg)
+            }
             Some(p) if p.total_bytes > 0 => {
                 let r = (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.0, 1.0) as f32;
                 let file = p.current_file.as_deref().unwrap_or("voice model");
@@ -148,7 +172,7 @@ pub(super) fn render_voice(
                     .truncate()
                     .child(label),
             )
-            .child(utilization_bar(ratio, palette.accent, palette))
+            .child(utilization_bar(ratio, palette.text_muted, palette))
     });
 
     let worker_card = linear_card(palette)

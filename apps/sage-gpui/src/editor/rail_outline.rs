@@ -73,8 +73,8 @@ impl OutlineState {
         }
         self.outline_key = next_key.clone();
         self.outline_task = None;
+        self.symbols.clear();
         let Some((pid, res)) = active_tab else {
-            self.symbols.clear();
             self.loading = false;
             return;
         };
@@ -115,9 +115,12 @@ impl OutlineState {
         let body: AnyElement = if self.loading && self.symbols.is_empty() {
             div()
                 .p_3()
-                .text_xs()
-                .text_color(palette.text_muted)
-                .child("Loading symbols…")
+                .child(crate::loading::render_list_skeleton(
+                    "outline-loading-skeleton",
+                    5,
+                    palette,
+                    true,
+                ))
                 .into_any_element()
         } else if self.symbols.is_empty() {
             div()

@@ -50,17 +50,23 @@ pub(super) fn render_load_earlier_turns_row(
     } else {
         "Load earlier turns".to_owned()
     };
-    let icon = if loading {
-        IconName::LoaderCircle
+    let leading: AnyElement = if loading {
+        crate::loading::render_spinner(
+            SharedString::from(format!("earlier-turns-spin-{slot_tag}")),
+            crate::loading::SpinnerSize::Xs,
+            palette.text_muted,
+            true,
+        )
     } else if load_error.is_some() {
-        IconName::CircleAlert
+        Icon::new(IconName::CircleAlert)
+            .size(px(12.5))
+            .text_color(palette.warning)
+            .into_any_element()
     } else {
-        IconName::ChevronUp
-    };
-    let icon_color = if load_error.is_some() {
-        palette.warning
-    } else {
-        palette.text_muted
+        Icon::new(IconName::ChevronUp)
+            .size(px(12.5))
+            .text_color(palette.text_muted)
+            .into_any_element()
     };
     div()
         .flex_shrink_0()
@@ -96,7 +102,7 @@ pub(super) fn render_load_earlier_turns_row(
                             }
                         })
                 })
-                .child(Icon::new(icon).size(px(12.5)).text_color(icon_color))
+                .child(leading)
                 .child(label),
         )
         .into_any_element()
@@ -159,6 +165,19 @@ pub(super) fn render_jump_to_latest_row(
         );
     }
     let jump_dbg = format!("jump-latest-{slot_tag}");
+    let leading: gpui::AnyElement = if loading_newer {
+        crate::loading::render_spinner(
+            SharedString::from(format!("loading-newer-spinner-{slot_tag}")),
+            crate::loading::SpinnerSize::Xs,
+            palette.text_muted,
+            true,
+        )
+    } else {
+        Icon::new(IconName::ChevronDown)
+            .size(px(12.5))
+            .text_color(palette.text_muted)
+            .into_any_element()
+    };
     row.child(
         h_flex()
             .id(SharedString::from(jump_dbg.clone()))
@@ -172,17 +191,19 @@ pub(super) fn render_jump_to_latest_row(
             .border_1()
             .border_color(palette.hairline_strong)
             .text_size(px(12.0))
-            .text_color(palette.text_secondary)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
+            .text_color(if loading_newer {
+                palette.text_muted
+            } else {
+                palette.text_secondary
             })
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(px(12.5))
-                    .text_color(palette.text_muted),
-            )
+            .when(!loading_newer, |el| {
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| {
+                        click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
+                    })
+            })
+            .child(leading)
             .child(label),
     )
     .into_any_element()

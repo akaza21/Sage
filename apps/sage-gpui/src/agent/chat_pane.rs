@@ -333,6 +333,9 @@ impl Render for ChatPane {
             self.crumb_overflow_open = false;
         }
         let palette = snap.palette;
+        let chat_page_loading = chat_id
+            .as_deref()
+            .is_some_and(|cid| !self.state.read(cx).chat_pages.contains_key(cid));
         let body: AnyElement = if let Some(sub) = snap.active_sub {
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
         } else if has_loaded_turns || has_pending_send {
@@ -345,6 +348,8 @@ impl Render for ChatPane {
                 shimmer_phase,
             };
             render_loaded_chat_body(self, &props, &palette, &pane, window, cx)
+        } else if chat_page_loading {
+            pending_turn::render_chat_loading_skeleton(slot_tag, &self.composer, palette)
         } else {
             render_draft_view(&snap.draft, &self.state, &self.composer, &palette, cx)
         };

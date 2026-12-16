@@ -31,6 +31,7 @@ impl WorkbenchState {
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
         self.projects = snap.projects;
+        self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
         self.harnesses = self.runtime.harness_definitions();
@@ -261,6 +262,9 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
+                if let Some(id) = self.harness_refresh_toast_id.take() {
+                    self.finish_progress_toast(id, "Harnesses updated.", false, cx);
+                }
                 if !self.apply_default_agent_to_active_untouched_draft() {
                     let preferred = self
                         .runtime
@@ -309,6 +313,9 @@ impl WorkbenchState {
             }
             BackendEvent::QuotaUpdated(summary) => {
                 self.provider_usage = Some(summary);
+                if let Some(id) = self.quota_refresh_toast_id.take() {
+                    self.finish_progress_toast(id, "Provider usage updated.", false, cx);
+                }
             }
             BackendEvent::VoiceProgress(progress) => {
                 self.voice_state.downloading = progress.stage != "ready";

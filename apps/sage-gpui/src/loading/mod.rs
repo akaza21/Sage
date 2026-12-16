@@ -10,10 +10,11 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, ElementId, Hsla, IntoElement as _, Pixels, Styled,
-    Transformation, div, percentage, px, svg,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, Hsla, IntoElement as _,
+    ParentElement as _, Pixels, SharedString, Styled, Task, Transformation, div, percentage, px,
+    svg,
 };
-use gpui_component::{IconName, IconNamed as _};
+use gpui_component::{IconName, IconNamed as _, v_flex};
 
 use crate::theme::SagePalette;
 
@@ -75,6 +76,38 @@ impl DelayedStatus {
     }
 }
 
+/// Schedules two one-shot repaints (`SHOW_DELAY = 300 ms` and `SLOW_THRESHOLD = 8 s`) while
+/// `is_still_loading` remains true so `DelayedStatus` transitions always repaint without ad-hoc
+/// per-caller timers (`EE7a`, `P3-4`). Drop the returned `Task` to cancel on load completion.
+pub fn schedule_delayed_repaint<T: 'static>(
+    cx: &mut Context<T>,
+    is_still_loading: impl Fn(&T) -> bool + 'static,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(SHOW_DELAY).await;
+        let still = this
+            .update(cx, |entity, cx| {
+                if is_still_loading(entity) {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if !still {
+            return;
+        }
+        let rem = SLOW_THRESHOLD.saturating_sub(SHOW_DELAY);
+        cx.background_executor().timer(rem).await;
+        let _ = this.update(cx, |entity, cx| {
+            if is_still_loading(entity) {
+                cx.notify();
+            }
+        });
+    })
+}
+
 /// Low-cost 4-step opacity curve from `1.0` down to `0.55` and back over one `2.4 s` cycle.
 pub fn stepped_skeleton_opacity(phase: f32) -> f32 {
     let p = phase.rem_euclid(1.0);
@@ -129,4 +162,28 @@ pub fn render_skeleton(
             move |el, delta| el.bg(base_color.opacity(stepped_skeleton_opacity(delta))),
         )
         .into_any_element()
+}
+
+/// Renders a vertical stack of stepped-pulse list skeleton rows (`loading-states-spec.md` rule 2).
+pub fn render_list_skeleton(
+    id_prefix: impl Into<SharedString>,
+    rows: usize,
+    palette: SagePalette,
+    visible: bool,
+) -> AnyElement {
+    const WIDTHS: [f32; 6] = [180.0, 220.0, 150.0, 200.0, 165.0, 210.0];
+    let prefix = id_prefix.into();
+    let count = rows.clamp(1, 6);
+    let mut col = v_flex().w_full().gap(px(8.0));
+    for idx in 0..count {
+        col = col.child(render_skeleton(
+            SharedString::from(format!("{prefix}-{idx}")),
+            px(WIDTHS[idx % WIDTHS.len()]),
+            px(12.0),
+            px(4.0),
+            &palette,
+            visible,
+        ));
+    }
+    col.into_any_element()
 }

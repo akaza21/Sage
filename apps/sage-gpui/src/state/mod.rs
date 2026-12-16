@@ -110,6 +110,7 @@ pub struct WorkbenchState {
     pub composer_drafts: HashMap<String, String>,
     pub composer_plan_modes: HashMap<String, bool>,
     pub projects: Vec<ProjectListItem>,
+    pub bootstrap_loaded: bool,
     pub unscoped_chats: Vec<ProjectListItem>,
     pub active_project: Option<ProjectSummary>,
     pub active_chat_id: Option<String>,
@@ -203,6 +204,11 @@ pub struct WorkbenchState {
     pub(crate) focused_composer_handle: Option<(&'static str, gpui::FocusHandle)>,
     /// Chats with an active fork/rewind operation in flight so double-clicks never duplicate (`P3-2`).
     pub(crate) fork_rewind_in_flight: HashSet<String>,
+    /// Permission request IDs currently being resolved so Approve/Decline cannot double-submit (`T16`).
+    pub(crate) permissions_in_flight: HashSet<String>,
+    /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
+    pub(crate) harness_refresh_toast_id: Option<u64>,
+    pub(crate) quota_refresh_toast_id: Option<u64>,
     pub(crate) root_focus_handle: Option<gpui::FocusHandle>,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
@@ -276,6 +282,7 @@ impl WorkbenchState {
             composer_drafts: HashMap::new(),
             composer_plan_modes: HashMap::new(),
             projects: Vec::new(),
+            bootstrap_loaded: false,
             unscoped_chats: Vec::new(),
             active_project: None,
             active_chat_id: None,
@@ -377,6 +384,9 @@ impl WorkbenchState {
             composer_focus_seq: 0,
             focused_composer_handle: None,
             fork_rewind_in_flight: HashSet::new(),
+            permissions_in_flight: HashSet::new(),
+            harness_refresh_toast_id: None,
+            quota_refresh_toast_id: None,
             root_focus_handle: None,
             next_chip_id: 1,
             next_attach_id: 1,

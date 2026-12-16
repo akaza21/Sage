@@ -309,6 +309,7 @@ impl Render for AgentSidebar {
                     rail_tab: snap.rail_tab,
                     sort_by: snap.sort_by,
                     projects: &snap.projects,
+                    bootstrap_loaded: snap.bootstrap_loaded,
                     unscoped_chats: &snap.unscoped_chats,
                     harnesses: &snap.harnesses,
                     chat_brands: &snap.chat_brands,

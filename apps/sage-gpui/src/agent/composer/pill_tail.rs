@@ -101,6 +101,7 @@ pub(super) fn render_composer_pill_tail(
             )
         })
         .when(!active_turn, |d| {
+            let send_reason = (!send_ok).then(|| disabled_reason.clone()).flatten();
             d.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-send-{slot_tag}")))
@@ -114,6 +115,9 @@ pub(super) fn render_composer_pill_tail(
                     .items_center()
                     .justify_center()
                     .when(send_ok, |b| b.cursor_pointer())
+                    .when_some(send_reason, |b, reason| {
+                        b.tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                    })
                     .on_click(move |_, win, cx| {
                         if send_ok {
                             send_c.update(cx, |c, cx| c.send_or_queue(win, cx));

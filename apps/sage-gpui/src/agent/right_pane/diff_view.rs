@@ -109,7 +109,22 @@ pub(super) fn render_diff_panel(
             )
         }
         Some(Err(err)) => notice_row(&format!("Unable to load diff: {err}"), p),
-        None => notice_row("Loading diff...", p),
+        None => h_flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .text_xs()
+            .text_color(p.text_muted)
+            .child(crate::loading::render_spinner(
+                "rp-diff-load-spin",
+                crate::loading::SpinnerSize::Xs,
+                p.text_muted,
+                true,
+            ))
+            .child("Loading diff…")
+            .into_any_element(),
     };
 
     v_flex()

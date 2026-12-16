@@ -303,7 +303,17 @@ pub(super) fn render_mention_popover(
 
     if loading && files.is_empty() {
         return box_el
-            .child(empty_hint("Loading workspace files…", palette))
+            .child(
+                div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .child(crate::loading::render_list_skeleton(
+                        "mention-files-skeleton",
+                        3,
+                        *palette,
+                        true,
+                    )),
+            )
             .into_any_element();
     }
 

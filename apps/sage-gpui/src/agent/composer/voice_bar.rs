@@ -116,11 +116,11 @@ pub(super) fn render_voice_transcript_area(
         let pulse_phase = ((props.metrics.elapsed_ms / 240) % 4) as f32;
         let dot_opacity = 0.45 + 0.55 * (1.0 - ((pulse_phase - 1.5).abs() / 1.5));
         let status_label = if props.metrics.stopping {
-            "Finishing..."
+            "Finishing…"
         } else if !props.metrics.model_loaded && props.metrics.elapsed_ms > 450 {
-            "Listening (warming voice model)..."
+            "Listening (warming voice model)…"
         } else {
-            "Listening..."
+            "Listening…"
         };
         h_flex()
             .gap(px(8.0))

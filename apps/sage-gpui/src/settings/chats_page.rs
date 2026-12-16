@@ -22,6 +22,7 @@ use super::ui::{
     card_row, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
     setting_row, switch_control,
 };
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 const MAX_DISPLAYED_MODELS: usize = 200;
@@ -289,11 +290,22 @@ fn render_new_chat_defaults_card(
                             models.len().min(MAX_DISPLAYED_MODELS)
                         )),
                 )
-                .child(if view.harness_models_loading {
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(format!("Querying models from {selected_name}…"))
+                .child(if view.harness_models_loading && models.is_empty() {
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(render_spinner(
+                            "chats-models-spinner",
+                            SpinnerSize::Xs,
+                            palette.text_muted,
+                            true,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(palette.text_muted)
+                                .child(format!("Loading models for {selected_name}…")),
+                        )
                         .into_any_element()
                 } else if models.is_empty() {
                     div()

@@ -74,6 +74,12 @@ pub(crate) fn is_terminal_visible_in_ui(state: &WorkbenchState) -> bool {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TerminalStatus {
+    Starting,
+    Error(String),
+}
+
 pub struct TerminalDock {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) focus_handle: FocusHandle,
@@ -81,7 +87,7 @@ pub struct TerminalDock {
     pub(super) registry: TerminalTabRegistry,
     sessions: HashMap<usize, TerminalTab>,
     pub(super) known_project_roots: HashMap<String, Vec<String>>,
-    pub(super) status_note: Option<String>,
+    pub(super) status: Option<TerminalStatus>,
     pub(super) viewport_cols: u16,
     pub(super) viewport_rows: u16,
     pub(super) viewport_geom: Rc<Cell<ViewportGeometry>>,
@@ -113,9 +119,8 @@ pub struct TerminalDock {
 impl TerminalDock {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let find_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Find in terminal..."));
-        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tab name..."));
+        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in terminal…"));
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tab name…"));
         let find_sub =
             cx.subscribe_in(
                 &find_input,
@@ -192,7 +197,7 @@ impl TerminalDock {
                 .is_some();
             if project_switched {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
-                this.status_note = None;
+                this.status = None;
                 this.other_projects_menu_open = false;
                 this.context_menu_pos = None;
                 this.pending_paste = None;
@@ -276,7 +281,7 @@ impl TerminalDock {
             registry: TerminalTabRegistry::new(),
             sessions: HashMap::new(),
             known_project_roots,
-            status_note: None,
+            status: None,
             viewport_cols: DEFAULT_COLS,
             viewport_rows: DEFAULT_ROWS,
             viewport_geom: Rc::new(Cell::new(ViewportGeometry::default())),

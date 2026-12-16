@@ -2,9 +2,10 @@
 //! paired with a visibility-gated 3-second auto-poll indicator.
 
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder, px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_resource_monitor::{
     ProcessCategory, ResourceAggregate, ResourceProcessSample, ResourceSnapshot,
@@ -16,6 +17,7 @@ use super::ui::{
     card_row, card_section, card_surface, divider, format_mb, icon_action_button, linear_card,
     metric_tile, page_header_with_actions, utilization_bar,
 };
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::SagePalette;
 
 const MAX_DISPLAY_PROCESSES: usize = 12;
@@ -81,17 +83,23 @@ pub(super) fn render_resources(
         "Resources",
         "Live process-tree memory, child harnesses, and workbench runtime counters.",
         palette,
-        h_flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(live_pill)
-            .child(icon_action_button(
+        h_flex().items_center().gap(px(8.0)).child(live_pill).child(
+            icon_action_button(
                 "refresh-resources",
                 IconName::RefreshCw,
                 view.resources_loading,
                 palette,
                 cx.listener(|this, _, _, cx| this.refresh_resources(cx)),
-            )),
+            )
+            .tooltip({
+                let msg = if view.resources_loading {
+                    "Measuring usage…"
+                } else {
+                    "Refresh resource usage"
+                };
+                move |window, cx| Tooltip::new(msg).build(window, cx)
+            }),
+        ),
     );
 
     let runtime_counts = h_flex()
@@ -132,10 +140,21 @@ pub(super) fn render_resources(
             .child(
                 linear_card(palette).child(
                     card_row().child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(palette.text_muted)
-                            .child("Collecting live process telemetry on background executor..."),
+                        h_flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(render_spinner(
+                                "resources-measuring-spinner",
+                                SpinnerSize::Sm,
+                                palette.text_muted,
+                                true,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(palette.text_muted)
+                                    .child("Measuring usage…"),
+                            ),
                     ),
                 ),
             )

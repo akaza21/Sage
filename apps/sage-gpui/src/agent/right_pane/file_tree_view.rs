@@ -125,7 +125,16 @@ impl RightPaneFileTree {
         } else if !query.is_empty() {
             self.render_filtered_results(pane, &query, p, cx)
         } else if self.loading && self.dir_cache.is_empty() {
-            tree_notice("Loading workspace files…", p)
+            div()
+                .px(px(12.0))
+                .py(px(10.0))
+                .child(crate::loading::render_list_skeleton(
+                    "rp-file-tree-skeleton",
+                    5,
+                    *p,
+                    true,
+                ))
+                .into_any_element()
         } else {
             let mut hit_cap = false;
             let mut rows = Vec::new();

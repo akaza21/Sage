@@ -26,7 +26,7 @@ impl HarnessSummaryCounts {
             parts.push(format!("{} ready locally", self.ready));
         }
         if self.detecting > 0 {
-            parts.push(format!("{} detecting", self.detecting));
+            parts.push(format!("{} checking", self.detecting));
         }
         if self.needs_attention > 0 {
             let verb = if self.needs_attention == 1 {

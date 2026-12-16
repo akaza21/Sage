@@ -117,14 +117,9 @@ pub(super) fn render_branch_popover(
             .overflow_y_scrollbar();
 
         if props.branch_loading && props.branch_list.is_none() {
-            list = list.child(
-                div()
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .text_size(px(11.5))
-                    .text_color(palette.text_muted)
-                    .child("Loading branches…"),
-            );
+            list = list.child(div().px(px(8.0)).py(px(6.0)).child(
+                crate::loading::render_list_skeleton("branch-menu-skeleton", 3, *palette, true),
+            ));
         } else {
             let needle = props.branch_filter.trim().to_lowercase();
             let branches: Vec<String> = props

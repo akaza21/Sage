@@ -27,6 +27,10 @@ pub(super) struct BrowserDataState {
     pub history_rows: Vec<Visit>,
     pub history_loaded: bool,
     pub history_loading: bool,
+    pub history_loading_started: Option<std::time::Instant>,
+    pub history_delay_task: Option<Task<()>>,
+    pub pinned_loading_started: Option<std::time::Instant>,
+    pub pinned_delay_task: Option<Task<()>>,
     pub history_task: Option<Task<()>>,
     pub clear_task: Option<Task<()>>,
 }
@@ -46,6 +50,10 @@ impl BrowserDataState {
             history_rows: Vec::new(),
             history_loaded: false,
             history_loading: false,
+            history_loading_started: None,
+            history_delay_task: None,
+            pinned_loading_started: None,
+            pinned_delay_task: None,
             history_task: None,
             clear_task: None,
         }

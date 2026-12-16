@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, HighlightStyle, Hsla, IntoElement as _, ParentElement as _, Styled as _,
     StyledText, div, hsla, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::h_flex;
 
 use crate::theme::SagePalette;
 
@@ -127,11 +127,12 @@ pub(super) fn render_working_turn_indicator(
         .items_center()
         .text_size(px(13.0))
         .text_color(palette.text_muted)
-        .child(
-            Icon::new(IconName::LoaderCircle)
-                .size(px(13.0))
-                .text_color(palette.accent.opacity(pulse)),
-        )
+        .child(crate::loading::render_spinner(
+            "working-turn-spin",
+            crate::loading::SpinnerSize::Sm,
+            palette.accent.opacity(pulse),
+            true,
+        ))
         .child(render_shimmer_text(
             working_text,
             true,

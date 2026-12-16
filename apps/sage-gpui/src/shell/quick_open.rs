@@ -1,7 +1,7 @@
 //! Background Quick Open workspace index with cancellation on reopen/close.
 
 use gpui::{Context, Entity, IntoElement, ParentElement as _, Styled as _, Task, div, px};
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
 
 use crate::file_icons::render_file_icon;
@@ -107,8 +107,23 @@ impl QuickOpenState {
             return empty_hint("Open a project folder first to search files.", palette)
                 .into_any_element();
         }
-        if self.loading {
-            return empty_hint("Indexing workspace files...", palette).into_any_element();
+        if self.loading && self.entries.is_empty() {
+            return h_flex()
+                .px_3()
+                .py_6()
+                .gap(px(8.0))
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child(crate::loading::render_spinner(
+                    "quick-open-index-spin",
+                    crate::loading::SpinnerSize::Xs,
+                    palette.text_muted,
+                    true,
+                ))
+                .child("Indexing workspace files…")
+                .into_any_element();
         }
         if filtered.is_empty() {
             return empty_hint("No matching files.", palette).into_any_element();

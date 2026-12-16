@@ -11,9 +11,7 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
-use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use crate::state::{SidebarRailTab, SidebarSortBy, sort_rail_chats};
 use crate::theme::SagePalette;
@@ -26,27 +24,14 @@ use super::inbox_projection::{
 };
 use super::row_actions::render_inbox_empty_state;
 use super::rows::RowCtx;
+pub(super) use super::snapshot::ListViewParams;
 use super::{AgentSidebar, MAX_RAIL_CHATS, PROJECT_PREVIEW_LIMIT};
 
-pub(super) struct ListViewParams<'a> {
-    pub(super) rail_tab: SidebarRailTab,
-    pub(super) sort_by: SidebarSortBy,
-    pub(super) projects: &'a [ProjectListItem],
-    pub(super) unscoped_chats: &'a [ProjectListItem],
-    pub(super) harnesses: &'a [HarnessDefinition],
-    pub(super) chat_brands: &'a HashMap<String, HarnessBrand>,
-    pub(super) chat_diff_stats: &'a HashMap<String, (u64, u64)>,
-    pub(super) project_branches: &'a HashMap<String, String>,
-    pub(super) active_cid: Option<&'a str>,
-    pub(super) split_ids: Option<(&'a str, &'a str)>,
-    pub(super) done_ids: &'a HashSet<String>,
-    pub(super) device_name: &'a str,
-    pub(super) enrichment: SidebarEnrichment,
-    pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
-    pub(super) pull_requests: &'a HashMap<String, Vec<ChatPullRequest>>,
-    pub(super) show_badges: bool,
-    pub(super) show_timestamps: bool,
-    pub(super) now_ms: i64,
+fn sidebar_skeleton(id: &'static str, palette: SagePalette) -> gpui::Div {
+    div()
+        .px(px(10.0))
+        .py(px(8.0))
+        .child(crate::loading::render_list_skeleton(id, 5, palette, true))
 }
 
 impl AgentSidebar {
@@ -113,6 +98,9 @@ impl AgentSidebar {
 
         if params.rail_tab == SidebarRailTab::Projects {
             if params.projects.is_empty() {
+                if !params.bootstrap_loaded {
+                    return list.child(sidebar_skeleton("sidebar-projects-skeleton", palette));
+                }
                 list = list.child(
                     div()
                         .px(px(10.0))
@@ -210,6 +198,9 @@ impl AgentSidebar {
             .stabilize_order(&mut entries, |(_, chat)| chat.id.as_str());
         entries.truncate(MAX_RAIL_CHATS);
         if entries.is_empty() && active_draft.is_none() {
+            if !params.bootstrap_loaded || !self.statuses_loaded {
+                return list.child(sidebar_skeleton("sidebar-inbox-skeleton", palette));
+            }
             return list.child(render_inbox_empty_state(
                 self.state.clone(),
                 filter != InboxFilter::All,

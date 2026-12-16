@@ -256,8 +256,8 @@ pub(super) fn execute_command(
         CommandId::RediscoverHarnesses => {
             state.update(cx, |s, cx| {
                 s.runtime.spawn_refresh_harnesses_and_caches();
-                s.push_toast("Refreshing harness discovery and caches…", false);
-                cx.notify();
+                let id = s.push_progress_toast("Refreshing harnesses…", cx);
+                s.harness_refresh_toast_id = Some(id);
             });
         }
     }

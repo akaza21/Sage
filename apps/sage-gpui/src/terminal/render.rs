@@ -17,7 +17,7 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use super::ansi::extract_grid_snapshot;
 use super::find::render_find_bar;
 use super::grid_paint::render_cell_grid_canvas;
-use super::header::render_header;
+use super::header::{render_header, render_terminal_status_body};
 use super::menu::{render_context_menu, render_other_projects_popover, render_paste_guard_bar};
 use super::session::TerminalTab;
 use super::{TerminalDock, ViewportGeometry};
@@ -161,7 +161,7 @@ fn render_viewport(
                     .child("Choose a project to open a terminal"),
             )
             .into_any_element()
-    } else if dock.registry.project_count(&active_key) == 0 && dock.status_note.is_none() {
+    } else if dock.registry.project_count(&active_key) == 0 && dock.status.is_none() {
         v_flex()
             .debug_selector(|| "term-empty-state".to_owned())
             .flex_1()
@@ -189,18 +189,13 @@ fn render_viewport(
             )
             .into_any_element()
     } else {
-        let note = dock
-            .status_note
-            .clone()
-            .unwrap_or_else(|| "Starting shell...".to_owned());
-        div()
-            .px(px(VIEWPORT_PAD_X))
-            .py(px(VIEWPORT_PAD_Y))
-            .font_family(MONO_FONT_FAMILY)
-            .text_size(px(font_size))
-            .text_color(palette.text_muted)
-            .child(note)
-            .into_any_element()
+        render_terminal_status_body(
+            dock.status.as_ref(),
+            VIEWPORT_PAD_X,
+            VIEWPORT_PAD_Y,
+            palette,
+            cx,
+        )
     };
 
     let ctx_menu = dock

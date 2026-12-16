@@ -2,9 +2,10 @@
 //! zero-exposure local encrypted password vault management in Linear card grammar.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, PathPromptOptions, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder, px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_browser::{CredentialSummary, PasswordsOverview};
 
@@ -14,6 +15,7 @@ use super::ui::{
     action_button, card_row, divider, icon_action_button, linear_card, page_header_with_actions,
     search_box, status_badge, subsection_header_with_right,
 };
+use crate::loading::render_list_skeleton;
 use crate::theme::SagePalette;
 
 impl SettingsView {
@@ -185,7 +187,15 @@ pub(super) fn render_passwords(
                 view.passwords_loading,
                 palette,
                 cx.listener(|this, _, _, cx| this.refresh_passwords_section(cx)),
-            ),
+            )
+            .tooltip({
+                let msg = if view.passwords_loading {
+                    "Refreshing saved passwords…"
+                } else {
+                    "Refresh saved passwords"
+                };
+                move |window, cx| Tooltip::new(msg).build(window, cx)
+            }),
         ))
         .child(render_provider_card(view, local_supported, palette, cx))
         .child(render_vault_card(view, local_supported, palette, &mono, cx))
@@ -224,7 +234,7 @@ fn render_vault_card(
                     .child(action_button(
                         "passwords-import-csv",
                         if view.passwords_importing {
-                            "Importing..."
+                            "Importing…"
                         } else {
                             "Import CSV"
                         },
@@ -272,6 +282,18 @@ fn render_vault_card(
                 ),
             )
         })
+        .when(
+            local_supported && entries.is_empty() && view.passwords_loading,
+            |el| {
+                el.child(divider(palette))
+                    .child(card_row().child(render_list_skeleton(
+                        "passwords-vault-skeleton",
+                        3,
+                        palette,
+                        true,
+                    )))
+            },
+        )
         .when(
             local_supported && entries.is_empty() && !view.passwords_loading,
             |el| {

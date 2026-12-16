@@ -230,9 +230,6 @@ fn disclosure_header(
                 cx.notify();
             });
         })
-        .when(live, |d| {
-            d.child(div().size(px(6.0)).rounded_full().bg(palette.accent))
-        })
         .when_some(icon, |d, ic| {
             d.child(Icon::new(ic).size(px(14.0)).text_color(if live {
                 palette.accent

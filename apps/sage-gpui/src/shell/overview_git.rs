@@ -160,6 +160,7 @@ pub(super) fn render_git_github_section(
     state: &Entity<WorkbenchState>,
     repositories: &ProjectRepositoryStatus,
     prs: &[ChatPullRequest],
+    loading_prs: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
     let branches: Vec<String> = repositories
@@ -187,12 +188,32 @@ pub(super) fn render_git_github_section(
             }),
     );
 
-    if branches.is_empty() && prs.is_empty() {
+    if branches.is_empty() && prs.is_empty() && !loading_prs {
         return sec.child(
             div()
                 .text_size(px(11.5))
                 .text_color(palette.text_dim)
                 .child("No repository attached to this chat."),
+        );
+    }
+
+    if loading_prs {
+        sec = sec.child(
+            h_flex()
+                .gap(px(6.0))
+                .items_center()
+                .child(crate::loading::render_spinner(
+                    "ov-pr-loading-spinner",
+                    crate::loading::SpinnerSize::Xs,
+                    palette.text_muted,
+                    true,
+                ))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(palette.text_muted)
+                        .child("Loading pull request details…"),
+                ),
         );
     }
 

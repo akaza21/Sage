@@ -46,28 +46,34 @@ pub(super) fn render_browser_history_section(
     );
 
     if bd.history_loading && bd.history_rows.is_empty() {
-        card = card.child(divider(palette)).child(
-            card_row().child(
-                v_flex()
-                    .gap(px(8.0))
-                    .child(crate::loading::render_skeleton(
-                        "settings-history-sk-1",
-                        px(240.0),
-                        px(14.0),
-                        px(4.0),
-                        &palette,
-                        true,
-                    ))
-                    .child(crate::loading::render_skeleton(
-                        "settings-history-sk-2",
-                        px(180.0),
-                        px(12.0),
-                        px(4.0),
-                        &palette,
-                        true,
-                    )),
-            ),
-        );
+        let show_skeleton = bd.history_loading_started.is_some_and(|t| {
+            crate::loading::DelayedStatus::phase(t.elapsed())
+                != crate::loading::DelayedPhase::Hidden
+        });
+        if show_skeleton {
+            card = card.child(divider(palette)).child(
+                card_row().child(
+                    v_flex()
+                        .gap(px(8.0))
+                        .child(crate::loading::render_skeleton(
+                            "settings-history-sk-1",
+                            px(240.0),
+                            px(14.0),
+                            px(4.0),
+                            &palette,
+                            view.was_visible,
+                        ))
+                        .child(crate::loading::render_skeleton(
+                            "settings-history-sk-2",
+                            px(180.0),
+                            px(12.0),
+                            px(4.0),
+                            &palette,
+                            view.was_visible,
+                        )),
+                ),
+            );
+        }
     } else if bd.history_rows.is_empty() {
         card = card.child(divider(palette)).child(
             card_row().child(
@@ -186,6 +192,11 @@ impl SettingsView {
         let history = self.state.read(cx).runtime.browsing_history();
         let svg = cx.svg_renderer();
         self.browser_data.history_loading = true;
+        self.browser_data.history_loading_started = Some(std::time::Instant::now());
+        self.browser_data.history_delay_task =
+            Some(crate::loading::schedule_delayed_repaint(cx, |view| {
+                view.browser_data.history_loading
+            }));
         cx.notify();
         self.browser_data.history_task = Some(cx.spawn(async move |this, cx| {
             let res = cx
@@ -199,7 +210,10 @@ impl SettingsView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.history_loading = false;
+                this.browser_data.history_loading_started = None;
+                this.browser_data.history_delay_task = None;
                 this.browser_data.history_loaded = true;
                 this.browser_data.history_task = None;
                 match res {
@@ -252,6 +266,9 @@ impl SettingsView {
         };
         let rt = self.state.read(cx).runtime.clone();
         self.browser_data.clear_busy = true;
+        let toast_id = self.state.update(cx, |s, cx| {
+            s.push_progress_toast("Clearing browsing data…", cx)
+        });
         cx.notify();
         self.browser_data.clear_task = Some(cx.spawn(async move |this, cx| {
             let res = cx
@@ -263,6 +280,7 @@ impl SettingsView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.clear_busy = false;
                 this.browser_data.clear_task = None;
                 match res {
@@ -283,13 +301,22 @@ impl SettingsView {
                         } else {
                             format!("Cleared {}.", parts.join(", "))
                         };
-                        this.push_pw_toast(msg, false, cx);
+                        this.state.update(cx, |s, cx| {
+                            s.finish_progress_toast(toast_id, msg, false, cx)
+                        });
                         if req.clear_history {
                             this.refresh_browser_history(cx);
                         }
                     }
                     Err(err) => {
-                        this.push_pw_toast(format!("Failed to clear data: {err}"), true, cx);
+                        this.state.update(cx, |s, cx| {
+                            s.finish_progress_toast(
+                                toast_id,
+                                format!("Failed to clear data: {err}"),
+                                true,
+                                cx,
+                            );
+                        });
                     }
                 }
                 cx.notify();

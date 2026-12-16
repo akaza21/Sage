@@ -53,7 +53,7 @@ pub(super) fn render_harness_row(
     let summary = card_status_summary(harness, card_state);
 
     let version_text = if harness.version_checking {
-        Some("checking…".to_owned())
+        None
     } else {
         harness.version.as_ref().map(|v| format!("v{v}"))
     };
@@ -74,7 +74,10 @@ pub(super) fn render_harness_row(
 
     let (status_badge_spec, show_status_pill) = match card_state {
         HarnessCardState::Ready => ((palette.diff_add_bg, palette.success, "Ready"), false),
-        HarnessCardState::Detecting => ((palette.row_selected, palette.warning, "Detecting"), true),
+        HarnessCardState::Detecting => (
+            (palette.row_selected, palette.text_muted, "Checking…"),
+            true,
+        ),
         HarnessCardState::NeedsSignIn => (
             (palette.row_selected, palette.warning, "Sign-in needed"),
             true,

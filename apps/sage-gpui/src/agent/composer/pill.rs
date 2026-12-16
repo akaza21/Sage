@@ -45,6 +45,7 @@ pub(super) struct PillProps<'a> {
     pub has_content: bool,
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
+    pub harness_status: Option<String>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
     pub model_name: String,
@@ -286,6 +287,34 @@ pub(super) fn render_composer_pill(
                                     .text_color(palette.text_muted),
                             ),
                     )
+                    .when_some(props.harness_status.clone(), |row, status| {
+                        let checking = status == "Checking";
+                        row.child(
+                            h_flex()
+                                .id(SharedString::from(format!("comp-hstatus-{slot_tag}")))
+                                .h(px(22.0))
+                                .px(px(7.0))
+                                .gap(px(5.0))
+                                .items_center()
+                                .rounded_full()
+                                .bg(palette.row_selected)
+                                .text_size(px(11.0))
+                                .text_color(palette.text_muted)
+                                .when(checking, |pill| {
+                                    pill.child(crate::loading::render_spinner(
+                                        SharedString::from(format!("comp-hstatus-spin-{slot_tag}")),
+                                        crate::loading::SpinnerSize::Xs,
+                                        palette.text_muted,
+                                        true,
+                                    ))
+                                })
+                                .child(if checking {
+                                    "Checking…".to_owned()
+                                } else {
+                                    status
+                                }),
+                        )
+                    })
                     .child({
                         let ctx_tip: SharedString = match props.context_pct {
                             Some(pct) => format!("Context window usage ({pct}% used)").into(),

@@ -18,7 +18,9 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::chat_search::{ChatSearchState, run_chat_search_job};
-use super::chat_search_text::{chat_search_empty_label, render_chat_search_row};
+use super::chat_search_text::{
+    chat_search_empty_label, render_chat_search_loading, render_chat_search_row,
+};
 use super::commands::{CommandId, execute_command, filter_commands};
 use super::lightbox::render_image_lightbox;
 use super::onboarding::OnboardingView;
@@ -47,7 +49,7 @@ impl OverlayHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search..."));
+        let query_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search…"));
         let settings_view = cx.new(|cx| SettingsView::new(state.clone(), window, cx));
         let onboarding_view = cx.new(|cx| OnboardingView::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
@@ -333,7 +335,9 @@ impl OverlayHost {
         let matches = self.chat_search.results();
         let pending = self.chat_search.is_pending();
         let query = self.chat_search.query();
-        let body = if let Some(label) = chat_search_empty_label(!matches.is_empty(), pending) {
+        let body = if matches.is_empty() && pending {
+            render_chat_search_loading("chat-search-spinner", true, palette)
+        } else if let Some(label) = chat_search_empty_label(!matches.is_empty(), false) {
             empty_hint(label, palette).into_any_element()
         } else {
             v_flex()
@@ -353,14 +357,11 @@ impl OverlayHost {
                     )
                 }))
                 .when(pending, |col| {
-                    col.child(
-                        div()
-                            .px_2p5()
-                            .py_1()
-                            .text_xs()
-                            .text_color(palette.text_muted)
-                            .child("Searching transcripts…"),
-                    )
+                    col.child(render_chat_search_loading(
+                        "chat-search-tail-spinner",
+                        false,
+                        palette,
+                    ))
                 })
                 .into_any_element()
         };

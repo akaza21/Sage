@@ -261,8 +261,8 @@ impl OnboardingView {
                         .runtime
                         .spawn_refresh_harnesses_and_caches();
                     this.state.update(cx, |s, cx| {
-                        s.push_toast("Refreshing harness discovery…", false);
-                        cx.notify();
+                        let id = s.push_progress_toast("Checking harnesses…", cx);
+                        s.harness_refresh_toast_id = Some(id);
                     });
                 }),
             ))

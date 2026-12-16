@@ -345,22 +345,40 @@ fn render_grouped_list(
         (oa.next_older_cursor.is_some(), oa.loading_older)
     };
     if has_more_older {
-        let label = if loading_older {
-            "Loading older artifacts…"
-        } else {
-            "Load older artifacts"
-        };
         body = body.child(
-            h_flex().w_full().justify_center().pt(px(4.0)).child(
-                Button::new("rp-art-load-older")
-                    .debug_selector(|| "rp-art-load-older".into())
-                    .xsmall()
-                    .ghost()
-                    .label(label)
-                    .on_click(cx.listener(|t, _, _, cx| {
-                        t.load_more_older_artifacts_async(cx);
-                    })),
-            ),
+            h_flex()
+                .w_full()
+                .justify_center()
+                .pt(px(4.0))
+                .child(if loading_older {
+                    h_flex()
+                        .debug_selector(|| "rp-art-load-older".into())
+                        .h(px(24.0))
+                        .px(px(10.0))
+                        .gap(px(6.0))
+                        .items_center()
+                        .rounded(px(6.0))
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted)
+                        .child(crate::loading::render_spinner(
+                            "rp-art-load-older-spinner",
+                            crate::loading::SpinnerSize::Xs,
+                            p.text_muted,
+                            true,
+                        ))
+                        .child("Loading older artifacts…")
+                        .into_any_element()
+                } else {
+                    Button::new("rp-art-load-older")
+                        .debug_selector(|| "rp-art-load-older".into())
+                        .xsmall()
+                        .ghost()
+                        .label("Load older artifacts")
+                        .on_click(cx.listener(|t, _, _, cx| {
+                            t.load_more_older_artifacts_async(cx);
+                        }))
+                        .into_any_element()
+                }),
         );
     }
     body.into_any_element()

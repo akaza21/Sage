@@ -24,6 +24,7 @@ impl BrowserPane {
         self.autofill_error = None;
         self.autofill_url = None;
         self.autofill_task = None;
+        self.autofill_delay_task = None;
     }
 
     pub(super) fn toggle_autofill_popover(
@@ -59,6 +60,9 @@ impl BrowserPane {
         self.autofill_error = None;
         self.autofill_items.clear();
         self.autofill_url = Some(url.clone());
+        self.autofill_delay_task = Some(crate::loading::schedule_delayed_repaint(cx, |pane| {
+            pane.autofill_loading
+        }));
         cx.notify();
 
         self.autofill_task = Some(cx.spawn(async move |this, cx| {
@@ -69,6 +73,7 @@ impl BrowserPane {
             let _ = this.update(cx, |this, cx| {
                 this.autofill_loading = false;
                 this.autofill_task = None;
+                this.autofill_delay_task = None;
                 match res {
                     Ok(items) => {
                         this.autofill_items = items;

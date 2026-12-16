@@ -109,7 +109,15 @@ impl ExplorerState {
         let body = if let Some(err) = &self.explorer_error {
             notice_text(err.clone(), palette.danger)
         } else if self.loading && total_rows == 0 {
-            notice_text("Loading workspace files…".into(), palette.text_muted)
+            div()
+                .p_3()
+                .child(crate::loading::render_list_skeleton(
+                    "editor-explorer-skeleton",
+                    5,
+                    palette,
+                    true,
+                ))
+                .into_any_element()
         } else if !has_user_project {
             render_no_folder_empty_state(rail.state.clone(), palette)
         } else if total_rows == 0 {

@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Bounds, Entity, ImageSource, ObjectFit, Pixels, SharedString, Size,
     ViewElement, Window, div, img, prelude::*, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 
 pub use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
 use super::canvas_header::{
@@ -229,7 +229,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
     );
     let id = &opts.id;
     match rendered {
-        DiagramEntryState::Pending => div()
+        DiagramEntryState::Pending => h_flex()
             .debug_selector({
                 let s = format!("{id}-diag-pending");
                 move || s.clone()
@@ -238,12 +238,18 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
             .h(px(
                 (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_SVG_DIMENSION)
             ))
-            .flex()
             .justify_center()
             .items_center()
+            .gap(px(6.0))
             .text_xs()
             .text_color(p.text_muted)
-            .child("Rendering diagram...")
+            .child(crate::loading::render_spinner(
+                SharedString::from(format!("{id}-diag-spin")),
+                crate::loading::SpinnerSize::Xs,
+                p.text_muted,
+                true,
+            ))
+            .child("Rendering diagram…")
             .into_any_element(),
         DiagramEntryState::Ready(Ok(entry)) if opts.frameless => {
             let (disp_w, disp_h) = compute_inline_display_size(entry.width, entry.height);

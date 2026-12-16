@@ -80,11 +80,15 @@ pub(super) fn build_provider_quota_view(
         })
     });
 
+    let detecting = def.is_some_and(|h| h.install_state == "detecting" || h.version_checking);
+    let unavailable = def.is_some_and(|h| h.install_state == "unavailable");
     let Some(quota) = quota else {
         let hint = if !installed {
             "Not installed · install or locate binary in Settings".to_owned()
-        } else if !available {
-            "Checking CLI availability…".to_owned()
+        } else if detecting {
+            format!("Checking {display_name}…")
+        } else if unavailable {
+            "Needs setup · check configuration in Settings".to_owned()
         } else {
             sign_in_hint
         };

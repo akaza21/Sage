@@ -101,6 +101,11 @@ pub(super) fn render_diff_toolbar(
                         .xsmall()
                         .ghost()
                         .disabled(view.busy)
+                        .tooltip(if view.busy {
+                            "Updating git status…"
+                        } else {
+                            "Stage file"
+                        })
                         .icon(IconName::Plus)
                         .label("Stage")
                         .on_click(cx.listener(|this, _, _, cx| this.mutate_git(true, cx))),
@@ -110,6 +115,11 @@ pub(super) fn render_diff_toolbar(
                         .xsmall()
                         .ghost()
                         .disabled(view.busy)
+                        .tooltip(if view.busy {
+                            "Updating git status…"
+                        } else {
+                            "Unstage file"
+                        })
                         .icon(IconName::Minus)
                         .label("Unstage")
                         .on_click(cx.listener(|this, _, _, cx| this.mutate_git(false, cx))),

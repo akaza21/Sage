@@ -138,8 +138,20 @@ pub(crate) fn render_voice_launch_card(
     let size_mb = probe
         .map(|p| format!("{:.0} MB", p.expected_bytes as f64 / (1024.0 * 1024.0)))
         .unwrap_or_else(|| "653 MB".to_owned());
+    let is_verifying = voice_ui
+        .progress
+        .as_ref()
+        .is_some_and(|p| p.stage == "verifying");
     let (badge_text, badge_bg, badge_fg) = if voice_ui.downloading {
-        ("Downloading…", palette.accent_surface, palette.accent_text)
+        (
+            if is_verifying {
+                "Verifying…"
+            } else {
+                "Downloading…"
+            },
+            palette.row_selected,
+            palette.text_secondary,
+        )
     } else if ready {
         ("Ready", palette.diff_add_bg, palette.success)
     } else if probe.is_some() && !supported {
@@ -238,7 +250,7 @@ pub(crate) fn render_voice_launch_card(
                                     div()
                                         .h_full()
                                         .rounded_full()
-                                        .bg(palette.accent)
+                                        .bg(palette.text_muted)
                                         .w(relative(r)),
                                 ),
                         )

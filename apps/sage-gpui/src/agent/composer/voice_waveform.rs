@@ -13,14 +13,9 @@ const SILENCE_FLOOR: f32 = 0.04;
 const MAX_VISIBLE_BARS: usize = 96;
 const MAX_ACTIVE_TAIL_WORDS: usize = 2;
 
-/// High-contrast sky-blue highlight for ONLY the 1–2 actively streaming words
-/// (`#60A5FA` on dark surfaces: ~7.6:1 contrast; `#2563EB` on light surfaces: ~5.2:1 contrast).
+/// High-contrast accent highlight for ONLY the 1–2 actively streaming words, derived from palette.
 pub fn voice_active_word_color(palette: &SagePalette) -> Hsla {
-    if palette.is_dark {
-        rgb(0x60A5FA).into()
-    } else {
-        rgb(0x2563EB).into()
-    }
+    palette.accent_text
 }
 
 /// Splits the live dictation transcript into `(confirmed_white_text, active_blue_tail)`.

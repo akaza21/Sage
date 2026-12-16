@@ -9,6 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
 use crate::editor::rail_git_tree::{format_right_pane_changes_count, is_root_truncated};
+use crate::loading::render_list_skeleton;
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
@@ -92,18 +93,26 @@ pub(super) fn render_changes_view(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let toolbar = render_changes_toolbar(pane, changes, expanded, p, cx);
-    let body = if changes.is_empty() {
+    let body = if changes.is_empty() && pane.is_git_refreshing() {
+        div()
+            .debug_selector(|| "rp-changes-loading-skeleton".to_owned())
+            .flex_1()
+            .min_h_0()
+            .p(px(12.0))
+            .child(render_list_skeleton(
+                "changes-loading-skeleton",
+                4,
+                *p,
+                true,
+            ))
+            .into_any_element()
+    } else if changes.is_empty() {
         let ent = cx.entity();
-        let refresh_label = if pane.is_git_refreshing() {
-            "Refreshing…"
-        } else {
-            "Refresh"
-        };
         empty_state(IconName::Replace, pane.scope.empty_message(), p)
             .child(
                 Button::new("rp-empty-refresh")
                     .icon(IconName::RefreshCw)
-                    .label(refresh_label)
+                    .label("Refresh")
                     .xsmall()
                     .ghost()
                     .on_click(move |_, _, cx| ent.update(cx, |t, cx| t.refresh_changes(cx))),

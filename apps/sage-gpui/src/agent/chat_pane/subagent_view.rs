@@ -8,7 +8,7 @@ use gpui::{
     ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, point, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 
 use super::ChatPane;
 use super::earlier_turns::compute_scroll_offset_after_top_change;
@@ -61,11 +61,12 @@ pub(super) fn render_subagent_transcript_view(
                 .items_center()
                 .text_size(px(13.0))
                 .text_color(palette.text_muted)
-                .child(
-                    Icon::new(IconName::LoaderCircle)
-                        .size(px(14.0))
-                        .text_color(palette.accent),
-                )
+                .child(crate::loading::render_spinner(
+                    SharedString::from(format!("subagent-load-spin-{slot_tag}")),
+                    crate::loading::SpinnerSize::Sm,
+                    palette.text_muted,
+                    true,
+                ))
                 .child("Loading subagent transcript…"),
         );
     } else if let Some(err) = view.error.as_deref() {

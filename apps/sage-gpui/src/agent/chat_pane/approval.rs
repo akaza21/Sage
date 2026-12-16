@@ -236,7 +236,11 @@ pub(super) fn resolve_permission(
         request_id: target.request_id.clone(),
         decision,
     };
+    let req_key = target.request_id.as_str().to_owned();
     state.update(cx, |s, cx| {
+        if !s.permissions_in_flight.insert(req_key.clone()) {
+            return false;
+        }
         let ok = match s.runtime.resolve_permission(intent) {
             Ok(()) => {
                 s.reload_chat_page(target.project_id.as_str(), target.chat_id.as_str());
@@ -247,6 +251,7 @@ pub(super) fn resolve_permission(
                 false
             }
         };
+        s.permissions_in_flight.remove(&req_key);
         cx.notify();
         ok
     })

@@ -29,8 +29,9 @@ pub(super) fn render_model_empty_state(
     let install_state = selected_harness
         .map(|h| h.install_state.as_str())
         .unwrap_or("notInstalled");
-    let empty_msg = if models_loading || install_state == "detecting" {
-        format!("Detecting {harness_full}…")
+    let is_checking = models_loading || install_state == "detecting";
+    let empty_msg = if is_checking {
+        format!("Checking {harness_full}…")
     } else if install_state == "notInstalled" {
         format!("{harness_full} CLI is not installed on this machine.")
     } else {
@@ -45,15 +46,36 @@ pub(super) fn render_model_empty_state(
             .unwrap_or_else(|| "Harness uses its default model.".to_owned())
     };
 
-    let mut box_el = v_flex().child(
+    let mut box_el = v_flex().child(if is_checking {
+        h_flex()
+            .px(px(8.0))
+            .py(px(6.0))
+            .gap(px(6.0))
+            .items_center()
+            .child(crate::loading::render_spinner(
+                SharedString::from(format!("model-check-spinner-{slot_tag}")),
+                crate::loading::SpinnerSize::Xs,
+                palette.text_muted,
+                true,
+            ))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .whitespace_normal()
+                    .text_color(palette.text_muted)
+                    .child(empty_msg),
+            )
+            .into_any_element()
+    } else {
         div()
             .px(px(8.0))
             .py(px(6.0))
             .text_size(px(12.0))
             .whitespace_normal()
             .text_color(palette.text_muted)
-            .child(empty_msg),
-    );
+            .child(empty_msg)
+            .into_any_element()
+    });
     if install_state == "notInstalled" {
         let install_cmd = selected_harness.and_then(|h| h.install_command.clone());
         let (loc_c, loc_hid, loc_name) = (
@@ -277,8 +299,8 @@ pub(super) fn render_manage_bar(
                         if !ref_hid.is_empty() {
                             s.request_harness_models_async(ref_hid, cx);
                         }
-                        s.push_toast("Refreshing harnesses and caches…", false);
-                        cx.notify();
+                        let id = s.push_progress_toast("Refreshing harnesses…", cx);
+                        s.harness_refresh_toast_id = Some(id);
                     });
                 })
                 .child(

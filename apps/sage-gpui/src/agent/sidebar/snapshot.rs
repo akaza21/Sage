@@ -11,6 +11,28 @@ use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 use crate::state::{SidebarRailTab, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
 
+pub(super) struct ListViewParams<'a> {
+    pub(super) rail_tab: SidebarRailTab,
+    pub(super) sort_by: SidebarSortBy,
+    pub(super) projects: &'a [ProjectListItem],
+    pub(super) bootstrap_loaded: bool,
+    pub(super) unscoped_chats: &'a [ProjectListItem],
+    pub(super) harnesses: &'a [HarnessDefinition],
+    pub(super) chat_brands: &'a HashMap<String, HarnessBrand>,
+    pub(super) chat_diff_stats: &'a HashMap<String, (u64, u64)>,
+    pub(super) project_branches: &'a HashMap<String, String>,
+    pub(super) active_cid: Option<&'a str>,
+    pub(super) split_ids: Option<(&'a str, &'a str)>,
+    pub(super) done_ids: &'a HashSet<String>,
+    pub(super) device_name: &'a str,
+    pub(super) enrichment: SidebarEnrichment,
+    pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
+    pub(super) pull_requests: &'a HashMap<String, Vec<ChatPullRequest>>,
+    pub(super) show_badges: bool,
+    pub(super) show_timestamps: bool,
+    pub(super) now_ms: i64,
+}
+
 pub(super) struct SidebarSnapshot {
     pub(super) palette: SagePalette,
     pub(super) collapsed: bool,
@@ -24,6 +46,7 @@ pub(super) struct SidebarSnapshot {
     pub(super) device_name: String,
     pub(super) done_tray_height: f32,
     pub(super) projects: Vec<ProjectListItem>,
+    pub(super) bootstrap_loaded: bool,
     pub(super) unscoped_chats: Vec<ProjectListItem>,
     pub(super) harnesses: Vec<HarnessDefinition>,
     pub(super) chat_brands: HashMap<String, HarnessBrand>,
@@ -87,6 +110,7 @@ impl SidebarSnapshot {
             device_name: state.local_device_name().to_owned(),
             done_tray_height: state.done_tray_height,
             projects: state.projects.clone(),
+            bootstrap_loaded: state.bootstrap_loaded,
             unscoped_chats: state.unscoped_chats.clone(),
             harnesses: state.harnesses.clone(),
             chat_brands,

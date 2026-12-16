@@ -186,7 +186,7 @@ impl SearchState {
         let mono = cx.theme().mono_font_family.clone();
         let file_count = self.groups.len();
         let status_label = if self.loading {
-            "Searching workspace…".to_owned()
+            "Searching…".to_owned()
         } else if let Some(err) = &self.error {
             err.clone()
         } else if self.ran {
@@ -362,6 +362,7 @@ impl SearchState {
                     .flex_1()
                     .min_h_0()
                     .pb_2()
+                    .when(self.loading, |this| this.opacity(0.45))
                     .children(rows)
                     .when(self.truncated, |this| {
                         this.child(

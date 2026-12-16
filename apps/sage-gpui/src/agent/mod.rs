@@ -62,7 +62,7 @@ pub use self::sidebar::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,
     is_chat_unread, is_empty_unsent_draft,
 };
-pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card, render_tool_row};
+pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 

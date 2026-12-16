@@ -1,13 +1,13 @@
 //! Unified collapsible tool-turn dispatcher, grouped family runs, and live shimmering Shell rows.
 
-use gpui::{AnyElement, Entity, IntoElement};
+use gpui::{AnyElement, Entity};
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::{ItemProjection, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
 use super::display_prefs::{ToolRowEnv, is_tool_live};
-use super::format::{format_work_duration, is_mcp_tool_label, turn_work_bounds};
+use super::format::{format_work_duration, turn_work_bounds};
 use super::plan_card::{SwitchModeRowProps, render_switch_mode_row};
 use super::shell_card::{ShellRowProps, render_shell_row};
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
@@ -17,7 +17,6 @@ use super::tool_rows::{
     effective_search_query, effective_shell_command_and_input, render_edit_row,
     render_image_view_row, render_read_row, render_search_row,
 };
-use crate::agent::render_tool_row;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -319,23 +318,12 @@ pub(super) fn render_tool_item(
                 palette,
             )
         }
-        ToolPresentation::Other { label, raw_kind } => {
-            if raw_kind.is_none()
-                && !is_mcp_tool_label(label.as_str())
-                && input_summary.is_none_or(|s| s.trim().is_empty())
-                && output_summary.is_none_or(|s| s.trim().is_empty())
-                && !is_tool_live(tool_state)
-            {
-                render_tool_row(presentation, tool_state, palette).into_any_element()
-            } else {
-                render_other_row(
-                    label.as_str(),
-                    opt_str(raw_kind),
-                    input_summary,
-                    output_summary,
-                    &env,
-                )
-            }
-        }
+        ToolPresentation::Other { label, raw_kind } => render_other_row(
+            label.as_str(),
+            opt_str(raw_kind),
+            input_summary,
+            output_summary,
+            &env,
+        ),
     }
 }

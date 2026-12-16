@@ -202,15 +202,6 @@ pub(super) fn render_web_row(
                     shimmer_glow(palette),
                 )),
         )
-        .when(live, |r| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(palette.accent)
-                    .child("running"),
-            )
-        })
         .when(failed, |r| {
             r.child(
                 div()

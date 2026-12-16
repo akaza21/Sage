@@ -3,7 +3,7 @@
 
 use gpui::{
     App, ClickEvent, Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 
@@ -98,7 +98,7 @@ pub(super) fn action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let fg = if disabled {
         palette.text_disabled
     } else {
@@ -170,7 +170,7 @@ pub(super) fn icon_action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let fg = if disabled {
         palette.text_disabled
     } else {

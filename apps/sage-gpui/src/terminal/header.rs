@@ -27,7 +27,7 @@ impl TerminalDock {
             .into_iter()
             .map(|(tab_id, is_pending)| {
                 let (label, ended) = if is_pending {
-                    ("Starting...".to_owned(), false)
+                    ("Starting…".to_owned(), false)
                 } else {
                     self.sessions
                         .get(&tab_id)
@@ -170,7 +170,7 @@ fn render_tab_strip(
         .children(visible_tabs.into_iter().map(|(tab_id, is_pending)| {
             let active = active_tab_id == Some(tab_id);
             let (label, tab_tip) = if is_pending {
-                ("Starting...".to_owned(), None)
+                ("Starting…".to_owned(), None)
             } else {
                 dock.sessions
                     .get(&tab_id)
@@ -329,4 +329,62 @@ fn render_tab_strip(
                     .child(label),
             )
         })
+}
+
+pub(super) fn render_terminal_status_body(
+    status: Option<&super::TerminalStatus>,
+    pad_x: f32,
+    pad_y: f32,
+    palette: SagePalette,
+    cx: &mut Context<TerminalDock>,
+) -> gpui::AnyElement {
+    if let Some(super::TerminalStatus::Error(err)) = status {
+        h_flex()
+            .debug_selector(|| "term-error-state".to_owned())
+            .px(px(pad_x))
+            .py(px(pad_y))
+            .gap(px(8.0))
+            .items_center()
+            .child(
+                Icon::new(IconName::CircleAlert)
+                    .size(px(14.0))
+                    .text_color(palette.warning),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(palette.text_primary)
+                    .child(err.clone()),
+            )
+            .child(
+                Button::new("term-retry-start")
+                    .ghost()
+                    .xsmall()
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_or_spawn_tab(true, cx);
+                    })),
+            )
+            .into_any_element()
+    } else {
+        h_flex()
+            .debug_selector(|| "term-starting-state".to_owned())
+            .px(px(pad_x))
+            .py(px(pad_y))
+            .gap(px(7.0))
+            .items_center()
+            .child(crate::loading::render_spinner(
+                "term-starting-spinner",
+                crate::loading::SpinnerSize::Sm,
+                palette.text_muted,
+                true,
+            ))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(palette.text_muted)
+                    .child("Starting terminal…"),
+            )
+            .into_any_element()
+    }
 }

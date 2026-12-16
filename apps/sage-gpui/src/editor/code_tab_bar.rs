@@ -140,12 +140,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette) -> AnyE
         div()
             .flex_1()
             .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .text_color(palette.text_muted)
-            .child("Opening document…")
+            .bg(palette.card)
             .into_any_element()
     } else {
         div()

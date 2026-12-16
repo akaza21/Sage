@@ -77,6 +77,7 @@ pub(super) fn render_tool_group(
     let group_live = ctx.live || group.items.iter().any(|it| is_tool_live(it.tool_state));
     let default_open = default_tool_group_expanded(ctx.transcript_display, group_live);
     let open = resolve_disclosure(&pane_ref.tool_group_overrides, &group_key, default_open);
+    let header_live = group_live && !open;
     let label = group_summary_label(group, group_live);
     let hover = palette.row_hover;
     let (toggle_pane, toggle_key) = (pane.clone(), group_key.clone());
@@ -85,12 +86,12 @@ pub(super) fn render_tool_group(
     } else {
         palette.accent
     };
-    let label_base = if group_live {
+    let label_base = if header_live {
         palette.text_muted
     } else {
         palette.text_secondary
     };
-    let icon_color = if group_live {
+    let icon_color = if header_live {
         palette.accent
     } else {
         palette.text_muted
@@ -128,7 +129,7 @@ pub(super) fn render_tool_group(
                     .text_color(label_base)
                     .child(render_shimmer_text(
                         &label,
-                        group_live,
+                        header_live,
                         ctx.shimmer_phase,
                         label_base,
                         glow,

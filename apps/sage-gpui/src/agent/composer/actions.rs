@@ -89,6 +89,9 @@ impl ComposerView {
                 let hid = harness_id.clone();
                 let hname = harness_name.clone();
                 let st_done = st.clone();
+                let toast_id = st.update(cx, |s, cx| {
+                    s.push_progress_toast(format!("Verifying {hname} binary…"), cx)
+                });
                 cx.spawn(async move |cx| {
                     let res = cx
                         .background_executor()
@@ -105,18 +108,20 @@ impl ComposerView {
                             Ok(_) => {
                                 s.reload_bootstrap();
                                 s.request_harness_models_async(harness_id.clone(), cx);
-                                s.push_toast(
-                                    format!("Saved {hname} binary path; refreshing harnesses…"),
+                                s.finish_progress_toast(
+                                    toast_id,
+                                    format!("Saved {hname} binary path; harnesses refreshed."),
                                     false,
+                                    cx,
                                 );
-                                cx.notify();
                             }
                             Err(err) => {
-                                s.push_toast(
+                                s.finish_progress_toast(
+                                    toast_id,
                                     format!("Could not verify {hname} binary: {err}"),
                                     true,
+                                    cx,
                                 );
-                                cx.notify();
                             }
                         });
                     });
