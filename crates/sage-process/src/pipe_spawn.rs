@@ -103,9 +103,7 @@ pub fn spawn_with_fd34_pipes(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (child_read, parent_write) = create_anon_pipe()?;
     let (parent_read, child_write) = create_anon_pipe()?;
-    set_inheritable(child_read.raw())?;
-    set_inheritable(child_write.raw())?;
-    let nul = open_inheritable_nul()?;
+    let nul = open_nul()?;
 
     let mut inherit_list: [HANDLE; 3] = [nul.raw(), child_read.raw(), child_write.raw()];
     let mut attr_list = AttrList::for_handles(&mut inherit_list)?;
@@ -127,6 +125,13 @@ pub fn spawn_with_fd34_pipes(
     // SAFETY: `PROCESS_INFORMATION` is a plain Win32 C output struct.
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     let flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | crate::console::CREATION_FLAGS;
+    // P2-5: Win32 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` requires `HANDLE_FLAG_INHERIT` on the
+    // listed handles, and MSVCRT's `lpReserved2` fd 3/4 block is copied inside `CreateProcessW`.
+    // Keep the inheritable window strictly to the single `CreateProcessW` call and close all
+    // three child handles immediately afterward before Job setup or ResumeThread.
+    set_inheritable(nul.raw())?;
+    set_inheritable(child_read.raw())?;
+    set_inheritable(child_write.raw())?;
     // SAFETY: `cmd_line` is a mutable NUL-terminated UTF-16 buffer; `si`, `attr_list`, and
     // `crt_block` stay alive and valid for the duration of `CreateProcessW`.
     let created = unsafe {
@@ -143,9 +148,6 @@ pub fn spawn_with_fd34_pipes(
             &raw mut pi,
         )
     };
-    // Y2 (P2-1): close parent's inheritable child handles immediately after `CreateProcessW`
-    // returns (whether it succeeded or failed), before Job setup or ResumeThread, so no
-    // concurrent spawn on another thread can inherit them.
     drop(attr_list);
     drop(child_read);
     drop(child_write);
@@ -277,7 +279,7 @@ fn set_inheritable(handle: HANDLE) -> Result<(), LaunchError> {
     Ok(())
 }
 
-fn open_inheritable_nul() -> Result<NativeHandle, LaunchError> {
+fn open_nul() -> Result<NativeHandle, LaunchError> {
     let nul: Vec<u16> = "NUL\0".encode_utf16().collect();
     // SAFETY: `nul` is a NUL-terminated UTF-16 string valid for `CreateFileW`.
     let raw = unsafe {
@@ -292,9 +294,7 @@ fn open_inheritable_nul() -> Result<NativeHandle, LaunchError> {
         )
     };
     // SAFETY: `raw` is a newly created kernel handle (or INVALID_HANDLE_VALUE, rejected by `new`).
-    let handle = unsafe { NativeHandle::new(raw) }?;
-    set_inheritable(handle.raw())?;
-    Ok(handle)
+    unsafe { NativeHandle::new(raw) }
 }
 
 struct AttrList {

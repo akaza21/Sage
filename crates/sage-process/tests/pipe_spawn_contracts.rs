@@ -90,26 +90,53 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
 }
 
 #[test]
-fn later_child_spawn_does_not_inherit_fd34_pipe_handles() {
+fn concurrent_child_spawns_do_not_inherit_fd34_pipe_handles() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::{Duration, Instant};
+
     let cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
-    let args = vec!["/c".to_owned(), "exit 0".to_owned()];
-    let (mut proc, to_child, mut from_child) =
-        spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
-    // Spawn a second independent child while the first piped child is active/exiting;
-    // when the first child exits, parent `from_child` must hit EOF immediately (proving the
-    // second child did not inherit `child_write` / fd 4 and keep the pipe open).
-    let mut later = std::process::Command::new(&cmd)
-        .args(["/c", "ping -n 3 127.0.0.1 >nul"])
-        .spawn()
-        .expect("spawn later child");
-    drop(to_child);
-    let mut sink = Vec::new();
-    let read_res = std::io::Read::read_to_end(&mut from_child, &mut sink);
-    assert!(
-        read_res.is_ok(),
-        "BB15: from_child must hit EOF once piped child exits, not hang on leaked handle in later child"
-    );
-    let _ = later.kill();
-    let _ = later.wait();
-    proc.terminate();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let cmd_bg = cmd.clone();
+    // P2-5: spawn independent non-piped children concurrently across multiple piped spawns so any
+    // leaked inheritable fd 4 handle held by a concurrent child blocks `read_to_end` on `from_child`.
+    let spawner = std::thread::spawn(move || {
+        let mut children = Vec::new();
+        while !stop_bg.load(Ordering::Relaxed) {
+            if let Ok(ch) = std::process::Command::new(&cmd_bg)
+                .args(["/c", "timeout /t 4 /nobreak >nul"])
+                .spawn()
+            {
+                children.push(ch);
+                if children.len() >= 6 {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        children
+    });
+    for _ in 0..4 {
+        let args = vec!["/c".to_owned(), "exit 0".to_owned()];
+        let (mut proc, to_child, mut from_child) =
+            spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
+        drop(to_child);
+        let started = Instant::now();
+        let mut sink = Vec::new();
+        std::io::Read::read_to_end(&mut from_child, &mut sink).expect("read EOF");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "P2-5: concurrent non-piped child must not hold fd 4 open ({:?})",
+            started.elapsed()
+        );
+        proc.terminate();
+    }
+    stop.store(true, Ordering::Relaxed);
+    for mut ch in spawner.join().expect("spawner thread") {
+        let _ = ch.kill();
+        let _ = ch.wait();
+    }
 }

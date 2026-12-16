@@ -195,7 +195,8 @@ fn classify_password_cli(token: &str) -> PasswordCliContext {
         "zip" | "unzip" | "7z" | "rar" => PasswordCliContext::ArchiveLowerAndUpperP,
         "mysql" | "mariadb" | "mysqldump" | "psql" | "redis-cli" | "sqlcmd" | "mongo"
         | "mongosh" | "sshpass" | "htpasswd" | "openssl" | "smbclient" | "ftp" | "lftp"
-        | "kinit" | "--user" | "--username" => PasswordCliContext::ShortLowerP,
+        | "kinit" | "docker" | "podman" | "buildah" | "nerdctl" | "helm" | "--user"
+        | "--username" => PasswordCliContext::ShortLowerP,
         _ => PasswordCliContext::None,
     }
 }

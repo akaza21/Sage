@@ -267,8 +267,7 @@ impl AdmittedClaudeSdkBinding {
         env
     }
 
-    /// Full environment passed to the spawned Claude Code child process (`BB2`).
-    pub fn session_launch_environment(&self) -> Vec<(OsString, OsString)> {
+    fn session_launch_environment(&self) -> Vec<(OsString, OsString)> {
         let mut env = self.effective_launch_environment();
         env.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
         env

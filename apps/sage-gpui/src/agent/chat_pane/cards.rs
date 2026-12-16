@@ -241,17 +241,69 @@ pub(super) fn render_tool_item(
             mode_label,
             plan_markdown,
         } => {
-            let plan_decision = props
+            // P3-5: pair each SwitchMode plan card with its own nearest plan-approval request
+            // (after this item before the next SwitchMode), never blindly grabbing the last one.
+            let self_pos = props
                 .turn_items
                 .iter()
-                .rev()
+                .position(|it| it.id.as_str() == item_id);
+            let search_slice = match self_pos {
+                Some(idx) => {
+                    let tail = &props.turn_items[idx + 1..];
+                    let end = tail
+                        .iter()
+                        .position(|it| {
+                            matches!(
+                                &it.content,
+                                sage_acp_store::ItemContent::ToolCall {
+                                    presentation: ToolPresentation::SwitchMode { .. },
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap_or(tail.len());
+                    &tail[..end]
+                }
+                None => props.turn_items,
+            };
+            let plan_decision = search_slice
+                .iter()
                 .find_map(|it| match &it.content {
                     sage_acp_store::ItemContent::PermissionRequest {
-                        is_plan_approval: true,
+                        is_plan_approval,
+                        summary,
                         state,
                         ..
-                    } => Some(*state),
+                    } if super::approval::is_plan_approval_card(
+                        *is_plan_approval,
+                        summary.as_str(),
+                    ) =>
+                    {
+                        Some(*state)
+                    }
                     _ => None,
+                })
+                .or_else(|| {
+                    props
+                        .turn_items
+                        .iter()
+                        .take(self_pos.unwrap_or(0))
+                        .rev()
+                        .find_map(|it| match &it.content {
+                            sage_acp_store::ItemContent::PermissionRequest {
+                                is_plan_approval,
+                                summary,
+                                state,
+                                ..
+                            } if super::approval::is_plan_approval_card(
+                                *is_plan_approval,
+                                summary.as_str(),
+                            ) =>
+                            {
+                                Some(*state)
+                            }
+                            _ => None,
+                        })
                 });
             render_switch_mode_row(
                 SwitchModeRowProps {

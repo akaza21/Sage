@@ -45,12 +45,7 @@ fn listed<M: ResourceMapper + ?Sized>(
         .get("processId")?
         .as_str()
         .filter(|handle| valid_handle(handle))?;
-    let explicit_bg = terminal
-        .get("background")
-        .or_else(|| terminal.get("backgrounded"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !explicit_bg && adapter.is_active_foreground_process(handle) {
+    if adapter.is_active_foreground_process(handle) {
         return None;
     }
     let mut command = sanitized_command_line(terminal.get("command")?.as_str()?).ok()?;

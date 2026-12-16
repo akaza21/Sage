@@ -8,7 +8,7 @@ pub(super) use sage_acp_core::{TitleOutcome, TitleProcess as TitleRequest};
 
 static CAPACITY: Semaphore = Semaphore::const_new(1);
 
-pub const TITLE_ARGS: &[&str] = &[
+pub(crate) const TITLE_ARGS: &[&str] = &[
     "--mode",
     "rpc",
     "--no-session",

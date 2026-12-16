@@ -60,6 +60,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             epoch: runtime_epoch,
             session_id,
             held: sage_acp_core::HeldOutput::default(),
+            logged_init_tools: false,
         }))
     }
 }

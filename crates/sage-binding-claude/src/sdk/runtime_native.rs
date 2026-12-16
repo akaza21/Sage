@@ -9,6 +9,27 @@ use sage_acp_protocol::{
 };
 
 impl ClaudeSdkRuntime {
+    pub(super) fn log_init_tool_roster(&mut self, sdk: &Value) {
+        if self.logged_init_tools
+            || sdk.get("type").and_then(Value::as_str) != Some("system")
+            || sdk.get("subtype").and_then(Value::as_str) != Some("init")
+        {
+            return;
+        }
+        self.logged_init_tools = true;
+        let builtin_tool_count = sdk
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|name| !name.starts_with("mcp__"))
+                    .count()
+            })
+            .unwrap_or(0);
+        tracing::info!(builtin_tool_count, "Claude SDK system/init tool roster");
+    }
+
     pub(super) fn prepare_goal(
         &mut self,
         action: &sage_acp_core::GoalAction,

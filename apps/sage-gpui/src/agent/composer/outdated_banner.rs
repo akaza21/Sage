@@ -160,10 +160,8 @@ pub(super) fn render_outdated_harness_banner(
                     .xsmall()
                     .compact()
                     .on_click(move |_, _, cx| {
-                        recheck_st.update(cx, |s, cx| {
+                        recheck_st.update(cx, |s, _| {
                             s.runtime.spawn_refresh_harnesses_and_caches();
-                            s.push_toast("Re-checking installed harnesses…", false);
-                            cx.notify();
                         });
                     }),
                 )

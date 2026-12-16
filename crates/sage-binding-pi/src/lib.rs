@@ -35,7 +35,6 @@ pub(crate) use protocol::{
 pub(crate) use runtime::PiLaunch;
 pub use runtime::PiRuntime;
 pub use title_reply::read_title as parse_title_reply_stream;
-pub use title_request::TITLE_ARGS;
 pub(crate) use translator::PiTranslator;
 
 #[cfg(test)]

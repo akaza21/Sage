@@ -78,12 +78,30 @@ impl BackendRuntime {
     }
 
     /// Invalidates all negative/cached model & usage probes, re-runs full discovery,
-    /// then pre-warms models and quotas sequentially (eliminating the Refresh race).
+    /// then pre-warms models and quotas sequentially. Coalesces concurrent clicks (`P3-4`).
     pub fn spawn_refresh_harnesses_and_caches(&self) {
+        use std::sync::atomic::Ordering;
+        if self
+            .inner
+            .harness_refresh_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        struct ResetGuard(std::sync::Arc<super::RuntimeInner>);
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                self.0
+                    .harness_refresh_in_flight
+                    .store(false, Ordering::Release);
+            }
+        }
         let rt = self.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("sage-harness-refresh".into())
             .spawn(move || {
+                let _guard = ResetGuard(std::sync::Arc::clone(&rt.inner));
                 rt.inner.harness_version_cache.clear();
                 rt.inner.harnesses.invalidate_probe_caches();
                 rt.rediscover_harnesses_blocking();
@@ -91,8 +109,12 @@ impl BackendRuntime {
                     message: "Harnesses refreshed.".into(),
                     is_error: false,
                 });
-            })
-            .ok();
+            });
+        if spawned.is_err() {
+            self.inner
+                .harness_refresh_in_flight
+                .store(false, Ordering::Release);
+        }
     }
 
     /// Pre-warms model listings and probed commands for available harnesses in parallel off the

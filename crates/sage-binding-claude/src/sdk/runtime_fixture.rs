@@ -63,6 +63,7 @@ pub(in crate::sdk) fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         binding: Arc::new(AdmittedClaudeSdkBinding::for_test()),
         root: None,
         mcp: Default::default(),
+        logged_init_tools: false,
         artifact_stream: Default::default(),
         cwd: None,
         titles: Default::default(),

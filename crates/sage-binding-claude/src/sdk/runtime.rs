@@ -55,6 +55,7 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     epoch: RuntimeEpoch,
     session_id: SageAgentSessionId,
     held: sage_acp_core::HeldOutput,
+    logged_init_tools: bool,
 }
 
 impl ClaudeSdkRuntime {

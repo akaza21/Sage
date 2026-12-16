@@ -34,18 +34,12 @@ pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenErr
         {
             return Err(ShellTokenError::UnsupportedHeredoc);
         }
-        let is_win_drive_sep = ch == '\\'
-            && quote.is_none()
-            && start.is_some_and(|begin| {
-                let bytes = &input.as_bytes()[begin..];
-                bytes.len() >= 3
-                    && bytes[0].is_ascii_alphabetic()
-                    && bytes[1] == b':'
-                    && matches!(bytes[2], b'\\' | b'/')
-            })
-            && !input[index + 1..].starts_with(['"', '\'', '`']);
         let escapes = if ch == '\\' {
-            !is_win_drive_sep
+            let next_after = input[index + ch.len_utf8()..].chars().next();
+            let is_win_path_sep = quote.is_none()
+                && !matches!(next_after, Some('"' | '\'' | '`' | '\n' | '\r'))
+                && is_windows_path_backslash(input, index, start, next_after);
+            !is_win_path_sep
                 && quote != Some('\'')
                 && (quote != Some('"')
                     || input[index + 1..].starts_with(['"', '\\', '$', '\x60', '\n', '\r']))
@@ -92,4 +86,39 @@ pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenErr
         });
     }
     Ok(tokens)
+}
+
+fn is_windows_path_backslash(
+    input: &str,
+    index: usize,
+    start: Option<usize>,
+    next_after: Option<char>,
+) -> bool {
+    let Some(begin) = start else {
+        return input[index..].starts_with("\\\\");
+    };
+    let bytes = input.as_bytes();
+    if is_windows_path_token(&bytes[begin..]) {
+        return true;
+    }
+    let prefix = &bytes[begin..index];
+    let path_prefix = !prefix.is_empty()
+        && prefix
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'\\' | b':'));
+    path_prefix
+        && (next_after.is_none()
+            || (next_after.is_some_and(char::is_whitespace) && prefix.contains(&b'\\'))
+            || next_after
+                .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '*')))
+}
+
+fn is_windows_path_token(bytes: &[u8]) -> bool {
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || bytes.starts_with(b"\\\\")
+        || bytes.starts_with(b".\\")
+        || bytes.starts_with(b"..\\")
 }

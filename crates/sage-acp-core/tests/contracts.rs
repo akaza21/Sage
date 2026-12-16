@@ -442,23 +442,31 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         ("mysql -u x -p hunter2 db", "hunter2"),
         ("MYSQL.Exe -p hunter2 db", "hunter2"),
         ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
+        ("docker login -u me -p hunter2 ghcr.io", "hunter2"),
+        ("podman login -p hunter2 registry.example", "hunter2"),
     ] {
         let shown = sanitize_permission_command_with_roots(perm_cmd, &[root])
             .expect("BB25: command must remain displayable with secret redacted");
         assert!(
             !shown.as_str().contains(leaked) && shown.as_str().contains("[redacted]"),
-            "R1 must-redact permission leaked {leaked} in {perm_cmd}: {}",
+            "R1/P2-1 must-redact permission leaked {leaked} in {perm_cmd}: {}",
             shown.as_str()
         );
     }
-    // BB11: trailing backslash on Windows drive path stays safely displayable; real dangling escape fails closed.
-    let dir_out = sanitize_permission_command_with_roots(r"dir D:\Sage\src\", &[root])
-        .expect("BB11: trailing backslash on Windows directory path must stay displayable");
     assert!(
-        dir_out.as_str().contains("dir"),
-        "BB11 output: {}",
-        dir_out.as_str()
+        !reply_text("docker login -u me -p hunter2 ghcr.io").contains("hunter2"),
+        "P2-1: docker login -p password must redact in prose too"
     );
+    // BB11 + P3-12: Windows relative/drive/trailing-backslash paths stay displayable; real dangling escape fails closed.
+    for win_cmd in [r"dir D:\Sage\src\", r"dir .\src\", r"dir src\"] {
+        let out = sanitize_permission_command_with_roots(win_cmd, &[root])
+            .unwrap_or_else(|e| panic!("P3-12: {win_cmd} must stay displayable: {e:?}"));
+        assert!(
+            out.as_str().contains("dir"),
+            "P3-12 output: {}",
+            out.as_str()
+        );
+    }
     assert_eq!(
         sanitize_permission_command_with_roots(r"echo hello \", &[root]),
         Err(CommandSummaryError::Hidden)

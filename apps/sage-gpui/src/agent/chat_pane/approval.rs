@@ -37,10 +37,14 @@ pub(super) fn is_hidden_command_summary(summary: &str) -> bool {
         || trimmed == "command cannot be displayed safely"
 }
 
-/// Returns true ONLY when a permission item carries the typed `is_plan_approval` marker
-/// and a non-empty plan summary (`BB13`).
+/// Returns true when a permission item carries the typed `is_plan_approval` marker
+/// (or a legacy pre-Wave-40 `"Ready to code?\n"` plan prompt without the new field — `P3-6`).
 pub(super) fn is_plan_approval_card(is_plan_approval: bool, summary: &str) -> bool {
-    is_plan_approval && !summary.trim().is_empty()
+    let trimmed = summary.trim();
+    !trimmed.is_empty()
+        && (is_plan_approval
+            || trimmed.starts_with("Ready to code?\n")
+            || trimmed.starts_with("Ready to code?\r\n"))
 }
 
 /// Strips a redundant `"Ready to code?\n\n"` header prefix from `ExitPlanMode` summaries.
