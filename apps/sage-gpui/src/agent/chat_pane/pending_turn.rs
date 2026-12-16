@@ -131,7 +131,7 @@ pub(super) fn render_pending_send_turn(
             .text_size(px(13.0))
             .text_color(palette.text_muted)
             .child(crate::loading::render_spinner(
-                "pending-turn-spin",
+                gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),
                 crate::loading::SpinnerSize::Sm,
                 palette.accent,
                 true,

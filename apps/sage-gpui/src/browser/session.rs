@@ -257,6 +257,11 @@ impl BrowserPane {
                 self.toast(safe_msg, true, cx);
             }
         }
+        if let Some(seq) = batch.download_nav
+            && self.nav_seq == seq
+        {
+            self.apply_download_nav_cancelled(seq, cx);
+        }
         if let Some((seq, err)) = batch.nav_error
             && self.nav_seq == seq
         {
@@ -290,7 +295,7 @@ impl BrowserPane {
             }
             if !url.is_empty() && !is_error {
                 self.current_url = Some(url.clone());
-                if !self.url_focused {
+                if !self.url_focused && !self.url_dirty {
                     let show_full = self.state.read(cx).browser_prefs.show_full_url;
                     self.pending_url_sync =
                         Some(super::omnibox::format_display_url(&url, show_full));
@@ -315,13 +320,20 @@ impl BrowserPane {
             && self.find_open
         {
             self.find_matches = Some(res);
+            self.find_in_flight = false;
+            let pending = std::mem::take(&mut self.find_pending_step);
+            if pending != 0 {
+                self.step_find_in_page(pending, cx);
+            }
         }
-        if let Some((seq, chat_key, outcome)) = batch.inspect
+        if let Some((seq, outcome)) = batch.comment_pick
             && self.nav_seq == seq
         {
-            match outcome {
-                Ok(el) => self.push_inspected_context(chat_key, el, cx),
-                Err(err) => self.toast(err, true, cx),
+            self.on_comment_pick_ready(outcome, cx);
+        }
+        if !batch.console_events.is_empty() {
+            for (level, text) in batch.console_events {
+                self.console.push_event(&level, &text);
             }
         }
         if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
@@ -372,8 +384,10 @@ impl BrowserPane {
         self.find_task = None;
         self.last_synced_desktop_vp = None;
         self.find_matches = None;
-        self.last_inspected = None;
-        self.annotate_active = false;
+        self.comment_mode = false;
+        self.comment_drag = None;
+        self.comment_target = None;
+        self.pending_comment_focus = false;
         self.reset_worker_runtime_state(cx);
         self.replace_surface(EngineSurface::Idle, cx);
         let had = self.worker.take().inspect(|w| w.shutdown()).is_some();

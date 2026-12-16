@@ -19,11 +19,10 @@ use crate::theme::SagePalette;
 use super::header::section_label;
 use super::inbox_projection::{
     InboxFilter, InboxGroupBy, InboxSortBy, InboxStatusBucket, classify_chat_bucket,
-    group_entries_by_project, is_empty_unsent_draft, matches_inbox_filter, resolve_chat_branch,
-    resolve_chat_brand, sort_inbox_entries, sorted_chats,
+    group_entries_by_project, is_empty_unsent_draft, matches_inbox_filter, sort_inbox_entries,
+    sorted_chats,
 };
 use super::row_actions::render_inbox_empty_state;
-use super::rows::RowCtx;
 use super::snapshot::{ListViewParams, render_sidebar_bootstrap_state};
 use super::{AgentSidebar, MAX_RAIL_CHATS, PROJECT_PREVIEW_LIMIT};
 
@@ -71,17 +70,24 @@ impl AgentSidebar {
             .py(px(2.0))
             .pr(px(12.0))
             .overflow_y_scrollbar()
-            .id("sb-main-scroll");
+            .id("sb-main-scroll")
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if this.clear_hover_state() {
+                    cx.notify();
+                }
+            }));
 
         if params.rail_tab == SidebarRailTab::Recent {
-            for (project, chat) in sorted_chats(
+            let recent: Vec<_> = sorted_chats(
                 params.projects,
                 params.unscoped_chats,
                 SidebarSortBy::LastUpdated,
             )
             .into_iter()
             .filter(|(_, c)| !params.done_ids.contains(&c.id))
-            {
+            .collect();
+            self.sync_visible_order(recent.iter().map(|(_, c)| c.id.clone()).collect());
+            for (project, chat) in recent {
                 list = list.child(self.render_list_row(
                     ("rec", false, false),
                     (project, chat),
@@ -203,6 +209,12 @@ impl AgentSidebar {
         self.inbox_buckets
             .stabilize_order(&mut entries, |(_, chat)| chat.id.as_str());
         entries.truncate(MAX_RAIL_CHATS);
+        let mut vis_order: Vec<String> = active_draft
+            .into_iter()
+            .map(|(_, c)| c.id.clone())
+            .collect();
+        vis_order.extend(entries.iter().map(|(_, c)| c.id.clone()));
+        self.sync_visible_order(vis_order);
         if entries.is_empty() && active_draft.is_none() {
             if let Some(el) = render_sidebar_bootstrap_state(
                 "sidebar-inbox-skeleton",
@@ -365,51 +377,5 @@ impl AgentSidebar {
         }
 
         list
-    }
-
-    fn render_list_row(
-        &self,
-        (scope, hide_project_label, indent): (&'static str, bool, bool),
-        (project, chat): (&ProjectListItem, &AgentRailChat),
-        params: &ListViewParams<'_>,
-        palette: SagePalette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let linked_pr = params.pull_requests.get(&chat.id).and_then(|v| v.first());
-        let row_ctx = RowCtx {
-            scope,
-            project_id: &project.id,
-            project_name: (!hide_project_label && !project.name.trim().is_empty())
-                .then_some(project.name.as_str()),
-            branch_name: resolve_chat_branch(&project.id, params.project_branches, linked_pr),
-            device_name: params.device_name,
-            harness_brand: resolve_chat_brand(chat, params.chat_brands, params.harnesses),
-            linked_pr,
-            diff_stats: params.chat_diff_stats.get(&chat.id).copied(),
-            enrichment: params.enrichment,
-            show_branches: params.inbox_prefs.3,
-            indent,
-            active_cid: params.active_cid,
-            split_ids: params.split_ids,
-            show_badges: params.show_badges,
-            show_timestamps: params.show_timestamps,
-            now_ms: params.now_ms,
-        };
-        let row_el = self.render_chat_row(chat, false, &row_ctx, palette, window, cx);
-        if self.inbox_buckets.is_attention_fading(&chat.id) {
-            use gpui::{Animation, AnimationExt as _, ease_out_quint};
-            div()
-                .child(row_el)
-                .with_animation(
-                    SharedString::from(format!("inb-attn-fade-{}", chat.id)),
-                    Animation::new(std::time::Duration::from_millis(220))
-                        .with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(0.2 + 0.8 * delta),
-                )
-                .into_any_element()
-        } else {
-            row_el
-        }
     }
 }

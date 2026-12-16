@@ -15,7 +15,9 @@ actions!(
         BrowserNewTab,
         BrowserCloseTab,
         BrowserFocusAddressBar,
-        BrowserFindInPage
+        BrowserFindInPage,
+        BrowserToggleCommentMode,
+        BrowserToggleConsole
     ]
 );
 
@@ -25,6 +27,8 @@ pub enum BrowserChord {
     CloseTab,
     FocusAddressBar,
     FindInPage,
+    ToggleCommentMode,
+    ToggleConsole,
 }
 
 /// Returns `Some(chord)` when `ev` is a reserved Sage browser shortcut that must NOT be
@@ -54,6 +58,14 @@ pub fn reserved_browser_chord(ev: &KeyDownEvent) -> Option<BrowserChord> {
             return Some(BrowserChord::CloseTab);
         }
     }
+    if primary && !m.alt && m.shift {
+        if matches!(ks.key.as_str(), "." | ">") {
+            return Some(BrowserChord::ToggleCommentMode);
+        }
+        if ks.key.eq_ignore_ascii_case("j") {
+            return Some(BrowserChord::ToggleConsole);
+        }
+    }
     if !cfg!(target_os = "macos")
         && m.alt
         && !m.control
@@ -63,8 +75,13 @@ pub fn reserved_browser_chord(ev: &KeyDownEvent) -> Option<BrowserChord> {
     {
         return Some(BrowserChord::FocusAddressBar);
     }
-    if !m.control && !m.platform && !m.alt && !m.shift && ks.key.eq_ignore_ascii_case("f6") {
-        return Some(BrowserChord::FocusAddressBar);
+    if !m.control && !m.platform && !m.alt && !m.shift {
+        if ks.key.eq_ignore_ascii_case("f6") {
+            return Some(BrowserChord::FocusAddressBar);
+        }
+        if ks.key.eq_ignore_ascii_case("f12") {
+            return Some(BrowserChord::ToggleConsole);
+        }
     }
     None
 }

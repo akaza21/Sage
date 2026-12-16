@@ -2,8 +2,9 @@
 
 use gpui::{
     AnyElement, Bounds, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, ScrollDelta,
-    ScrollEvent, Styled, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, ScrollDelta, ScrollEvent, Styled, Window, canvas, div, img, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -41,7 +42,7 @@ pub(super) fn render_preview_surface(
             .rounded(px(10.0))
             .bg(p.subcard)
             .border_1()
-            .border_color(if pane.annotate_active {
+            .border_color(if pane.comment_mode {
                 p.accent
             } else {
                 p.hairline
@@ -68,7 +69,7 @@ pub(super) fn render_preview_surface(
         .min_h_0()
         .w_full()
         .bg(p.window)
-        .when(pane.annotate_active, |el| {
+        .when(pane.comment_mode, |el| {
             el.border_t_1().border_color(p.accent)
         })
         .child(
@@ -105,10 +106,9 @@ fn render_live_frame(
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
     let draw_w = (frame.pixel_width as f32 / frame.display_scale as f32).max(1.0);
     let draw_h = (frame.pixel_height as f32 / frame.display_scale as f32).max(1.0);
-    let annotate = pane.annotate_active;
-    let status_note = pane.last_inspected.clone().or_else(|| {
-        annotate
-            .then(|| "Annotate active — click any element to send DOM context to chat".to_owned())
+    let commenting = pane.comment_mode;
+    let status_note = commenting.then(|| {
+        "Comment mode — click an element or drag an area to attach context (Esc to exit)".to_owned()
     });
 
     v_flex()
@@ -138,13 +138,70 @@ fn render_live_frame(
                             && let Some((x, y)) =
                                 map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
                         {
-                            if this.annotate_active {
-                                this.dispatch_inspect(x, y, cx);
+                            if this.comment_mode {
+                                let lx = f32::from(ev.position.x - bounds.origin.x);
+                                let ly = f32::from(ev.position.y - bounds.origin.y);
+                                this.comment_target = None;
+                                this.comment_drag = Some(super::comment::CommentDrag {
+                                    start_css: (x, y),
+                                    cur_css: (x, y),
+                                    start_local: (lx, ly),
+                                    cur_local: (lx, ly),
+                                });
+                                cx.notify();
                             } else if ev.modifiers.control || ev.modifiers.platform {
                                 this.dispatch_open_link_at(x, y, cx);
                             } else {
                                 this.dispatch_click(x, y, cx);
                             }
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                    if !this.comment_mode {
+                        return;
+                    }
+                    if let Some(bounds) = this.frame_bounds.get()
+                        && let Some((x, y)) =
+                            map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
+                    {
+                        if let Some(drag) = &mut this.comment_drag {
+                            let lx = f32::from(ev.position.x - bounds.origin.x);
+                            let ly = f32::from(ev.position.y - bounds.origin.y);
+                            drag.cur_css = (x, y);
+                            drag.cur_local = (lx, ly);
+                            cx.notify();
+                        } else {
+                            this.dispatch_comment_hover(x, y);
+                        }
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseUpEvent, _, cx| {
+                        let Some(mut drag) = this.comment_drag.take() else {
+                            return;
+                        };
+                        if let Some(bounds) = this.frame_bounds.get()
+                            && let Some((x, y)) =
+                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
+                        {
+                            drag.cur_css = (x, y);
+                            drag.cur_local = (
+                                f32::from(ev.position.x - bounds.origin.x),
+                                f32::from(ev.position.y - bounds.origin.y),
+                            );
+                        }
+                        let (_, _, w, h) = drag.css_rect();
+                        if w >= 8.0 && h >= 8.0 {
+                            this.dispatch_comment_pick_area(drag, cx);
+                        } else {
+                            this.dispatch_comment_pick_element(
+                                drag.cur_css.0,
+                                drag.cur_css.1,
+                                drag.cur_local,
+                                cx,
+                            );
                         }
                     }),
                 )
@@ -240,6 +297,10 @@ fn render_live_frame(
                         .h(px(draw_h))
                         .flex_shrink_0(),
                 )
+                .when_some(pane.comment_drag, |el, drag| {
+                    el.child(super::comment::render_comment_drag_rect(drag, p))
+                })
+                .children(super::comment::render_comment_card(pane, p, cx))
                 .when_some(pane.ime_marked_text.clone(), |el, marked| {
                     el.child(super::preview_fallback::render_ime_composition_pill(
                         marked,
@@ -256,7 +317,7 @@ fn render_live_frame(
                     .py(px(5.0))
                     .gap(px(6.0))
                     .items_center()
-                    .bg(if annotate { p.accent_surface } else { p.card })
+                    .bg(if commenting { p.accent_surface } else { p.card })
                     .border_t_1()
                     .border_color(p.hairline)
                     .child(
@@ -267,7 +328,7 @@ fn render_live_frame(
                     .child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(if annotate {
+                            .text_color(if commenting {
                                 p.accent_text
                             } else {
                                 p.text_secondary

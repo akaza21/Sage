@@ -78,7 +78,7 @@ pub(super) fn render_browser_audio_btn(
 }
 
 impl AgentRightPane {
-    pub(super) fn ensure_browser_tab(
+    pub(super) fn mount_browser_tab(
         &mut self,
         id: u64,
         autoload_saved_url: bool,
@@ -180,7 +180,7 @@ impl AgentRightPane {
         }
         for (id, url) in pending_navs {
             if open_ids.contains(&id) {
-                let b = self.ensure_browser_tab(id, false, window, cx);
+                let b = self.mount_browser_tab(id, false, window, cx);
                 b.update(cx, |pane, cx| pane.load_url(url, window, cx));
             }
         }
@@ -235,7 +235,7 @@ impl AgentRightPane {
                         self.set_tab_state(id, BrowserTabState::Awake, cx);
                         changed = true;
                     } else if let Some(win) = window.as_deref_mut() {
-                        let _ = self.ensure_browser_tab(id, true, win, cx);
+                        let _ = self.mount_browser_tab(id, true, win, cx);
                         changed = true;
                     }
                 }

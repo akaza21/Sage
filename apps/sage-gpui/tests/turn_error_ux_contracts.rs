@@ -420,12 +420,6 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
     };
 
     let state = cx.new(|_| WorkbenchState::new(rt));
-    state.update(cx, |s, cx| {
-        s.active_project = Some(proj.clone());
-        s.active_chat_id = Some(chat_id.clone());
-        s.chat_pages.insert(chat_id.clone(), build_loaded(44_900));
-        cx.notify();
-    });
     let st_win = state.clone();
     let (_wb, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
@@ -435,6 +429,14 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
             vcx.run_until_parked();
         }
     };
+    draw_twice(vcx);
+    state.update(vcx, |s, cx| {
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.chat_pages.insert(chat_id.clone(), build_loaded(44_900));
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
     draw_twice(vcx);
 
     let closed_sel = "turn-work-hdr:closed:Worked for 42s · 1 action";
@@ -492,57 +494,73 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
         "P3-11/FF2: set_active_tab_id must preserve chat_tabs rows so title generation succeeds"
     );
 
-    // EE7b / P2-4: unloaded chat drives real DelayedLoadTracker time transitions (no injected
-    // timestamp): hidden < 300 ms -> skeleton >= 300 ms -> Slow Retry >= 8 s -> distinct error card.
-    state.update(vcx, |s, cx| {
-        s.active_chat_id = Some("unloaded-chat-ee7b".into());
-        s.chat_pages.remove("unloaded-chat-ee7b");
-        s.chat_load_errors.remove("unloaded-chat-ee7b");
-        cx.notify();
-    });
+    // EE7b / P2-4: drive REAL select_chat through an artificially delayed store load (no manual
+    // active_chat_id / chat_pages.remove): <300ms hidden -> >=300ms skeleton -> >=8s Slow + Retry
+    // -> release delay loads page; reload_chat_page on a loaded chat keeps transcript mounted;
+    // failed load renders distinct error card with Retry.
+    let chat_delayed = rt_check.create_chat(&proj.id).expect("delayed chat");
+    rt_check.set_chat_page_load_delay(Some(std::time::Duration::from_secs(10)));
+    state.update(vcx, |s, cx| s.select_chat(chat_delayed.clone(), cx));
     draw_twice(vcx);
     assert!(
         vcx.debug_bounds("chat-loading-skeleton").is_none(),
-        "P2-4 / Done #1: unloaded chat under 300 ms must NOT flash skeleton"
+        "P2-4 / Done #1: delayed select_chat under 300 ms must NOT flash skeleton"
     );
     vcx.executor()
         .advance_clock(std::time::Duration::from_millis(310));
     vcx.run_until_parked();
     draw_twice(vcx);
     assert!(
-        vcx.debug_bounds("chat-loading-skeleton").is_some(),
-        "P2-4: unloaded chat >= 300 ms must transition to skeleton via real DelayedLoadTracker"
+        vcx.debug_bounds("chat-loading-skeleton").is_some()
+            && vcx.debug_bounds("chat-loading-skeleton-slow").is_none()
+            && vcx.debug_bounds("chat-loading-skeleton-retry").is_none(),
+        "P2-4: delayed select_chat >= 300 ms must show skeleton without Slow/Retry yet"
     );
     vcx.executor()
         .advance_clock(std::time::Duration::from_secs(8));
     vcx.run_until_parked();
     draw_twice(vcx);
     assert!(
-        vcx.debug_bounds("chat-loading-skeleton").is_some(),
-        "P2-4: unloaded chat >= 8 s remains in Slow phase with Retry"
+        vcx.debug_bounds("chat-loading-skeleton-slow").is_some()
+            && vcx.debug_bounds("chat-loading-skeleton-retry").is_some(),
+        "P2-4: delayed select_chat >= 8 s must show Slow text and Retry button"
     );
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    vcx.run_until_parked();
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-loading-skeleton").is_none()
+            && state.read_with(vcx, |s, _| s.chat_pages.contains_key(&chat_delayed)),
+        "P2-4: once delayed load finishes, skeleton clears and real page renders"
+    );
+    // P2-4 / Done #2: refreshing an already-loaded chat while delayed keeps transcript mounted.
+    state.update(vcx, |s, cx| s.reload_chat_page(&proj.id, &chat_delayed, cx));
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    vcx.run_until_parked();
+    draw_twice(vcx);
+    assert!(
+        vcx.debug_bounds("chat-loading-skeleton").is_none()
+            && vcx.debug_bounds("chat-load-error").is_none()
+            && state.read_with(vcx, |s, _| s.chat_pages.contains_key(&chat_delayed)),
+        "P2-4 / Done #2: refreshing a loaded chat keeps transcript mounted without blanking"
+    );
+    rt_check.set_chat_page_load_delay(None);
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    vcx.run_until_parked();
     state.update(vcx, |s, cx| {
-        s.reload_chat_page(&proj.id, "unloaded-chat-ee7b");
+        s.active_chat_id = Some("unloaded-chat-ee7b".into());
+        s.reload_chat_page(&proj.id, "unloaded-chat-ee7b", cx);
         cx.notify();
     });
+    vcx.run_until_parked();
     draw_twice(vcx);
     assert!(
         vcx.debug_bounds("chat-load-error").is_some()
             && vcx.debug_bounds("chat-loading-skeleton").is_none(),
         "P2-4 / Done #3: failed chat load must render error card with Retry, never stuck skeleton"
-    );
-    // P2-8 Done #2: refreshing an already-loaded chat keeps existing transcript content mounted.
-    state.update(vcx, |s, cx| {
-        s.active_chat_id = Some(chat_id.clone());
-        s.reload_chat_page(&proj.id, &chat_id);
-        cx.notify();
-    });
-    draw_twice(vcx);
-    assert!(
-        vcx.debug_bounds("chat-loading-skeleton").is_none()
-            && vcx.debug_bounds("chat-load-error").is_none()
-            && state.read_with(vcx, |s, _| s.chat_pages.contains_key(&chat_id)),
-        "P2-8 Done #2: refreshing a loaded chat keeps transcript mounted without blanking"
     );
 
     // EE7b rules 2, 3, 8, 13: DelayedStatus thresholds, palette-derived voice highlight, progress toast lifecycle.

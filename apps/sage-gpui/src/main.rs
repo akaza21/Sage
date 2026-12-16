@@ -2,9 +2,7 @@
 
 mod logging;
 
-use std::borrow::Cow;
-
-use gpui::{App, AssetSource, SharedString, WindowDecorations, WindowOptions, prelude::*};
+use gpui::{App, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
 use sage_gpui::runtime::{
     BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
@@ -18,84 +16,9 @@ use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_wi
 use sage_gpui::shell::window_placement::load_startup_window_options;
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
-use sage_gpui::theme::{
-    apply_sage_theme_preset, list_embedded_harness_svgs, load_embedded_harness_svg,
-    register_bundled_fonts,
-};
+use sage_gpui::theme::{apply_sage_theme_preset, register_bundled_fonts};
+use sage_gpui::theme_icons::SageAssets;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-
-gpui_kit_assets::icon_assets!(
-    SageExtraIcons,
-    [
-        Archive,
-        Bot,
-        Brain,
-        CircleAlert,
-        Columns2,
-        CornerDownLeft,
-        Cpu,
-        Eye,
-        FileDiff,
-        FileText,
-        Folder,
-        FolderOpen,
-        FolderPlus,
-        GitBranch,
-        GitPullRequest,
-        Globe,
-        Hand,
-        House,
-        Images,
-        Laptop,
-        Layers,
-        LayoutGrid,
-        Lightbulb,
-        ListChecks,
-        ListTree,
-        Lock,
-        MessageSquare,
-        Mic,
-        Pencil,
-        Pin,
-        PinOff,
-        Plug,
-        RefreshCw,
-        RotateCw,
-        Search,
-        Settings,
-        Shield,
-        ShieldAlert,
-        ShieldCheck,
-        Slash,
-        Sparkles,
-        SquarePen,
-        Terminal,
-        Wrench
-    ]
-);
-
-struct SageAssets;
-
-impl AssetSource for SageAssets {
-    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = load_embedded_harness_svg(path) {
-            return Ok(Some(bytes));
-        }
-        if let Some(bytes) = SageExtraIcons.load(path)? {
-            return Ok(Some(bytes));
-        }
-        gpui_kit_assets::Assets.load(path)
-    }
-
-    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        let mut paths = gpui_kit_assets::Assets.list(path)?;
-        paths.extend(SageExtraIcons.list(path)?);
-        paths.extend(list_embedded_harness_svgs(path));
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
-    }
-}
 
 fn main() {
     #[cfg(windows)]

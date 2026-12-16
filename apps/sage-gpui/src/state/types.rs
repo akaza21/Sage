@@ -426,6 +426,8 @@ pub(super) struct AsyncRefreshState {
     pub git_refresh_gen: u64,
     pub git_refresh_task: Option<gpui::Task<()>>,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub chat_page_load_gen: std::collections::HashMap<String, u64>,
+    pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
     pub dirty_browser_tab_ids: std::collections::HashSet<u64>,

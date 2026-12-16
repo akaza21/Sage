@@ -145,11 +145,9 @@ impl SettingsView {
         self.pinned_project_id = project_id.clone();
         self.confirm_delete_pinned = None;
         self.pinned_apps_loading = true;
-        self.browser_data.pinned_loading_started = Some(std::time::Instant::now());
-        self.browser_data.pinned_delay_task =
-            Some(crate::loading::schedule_delayed_repaint(cx, |view| {
-                view.pinned_apps_loading
-            }));
+        self.browser_data
+            .pinned_delay
+            .start(cx, |view| &mut view.browser_data.pinned_delay);
         cx.notify();
 
         self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
@@ -161,8 +159,7 @@ impl SettingsView {
                 this.pinned_apps = apps;
                 this.pinned_apps_loaded = true;
                 this.pinned_apps_loading = false;
-                this.browser_data.pinned_loading_started = None;
-                this.browser_data.pinned_delay_task = None;
+                this.browser_data.pinned_delay.reset();
                 this.pinned_apps_task = None;
                 cx.notify();
             });

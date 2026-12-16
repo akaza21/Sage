@@ -1506,10 +1506,11 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     use gpui::{AppContext as _, VisualTestContext};
     use gpui_component::Root;
     use sage_gpui::browser::{
-        BrowserPane, DownloadRowState, browser_downloads_snapshot, cancel_download,
-        clear_finished_downloads, complete_save_as_download, discard_dangerous_download,
-        handle_cdp_download_event, keep_dangerous_download, open_download,
-        sync_download_preferences, take_download_toasts,
+        BrowserPane, DownloadRowState, OmniboxDecision, browser_downloads_snapshot,
+        cancel_download, clear_finished_downloads, complete_save_as_download,
+        configure_download_host_for_session, discard_dangerous_download, handle_cdp_download_event,
+        has_active_downloads, keep_dangerous_download, open_download, resolve_omnibox_input,
+        sync_download_preferences, take_download_toasts, teardown_download_host_for_session,
     };
 
     cx.update(gpui_component::init);
@@ -1520,27 +1521,206 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     let _ = take_download_toasts();
 
     let base = std::env::temp_dir().join(format!("sage-bp8-dl-{}", uuid::Uuid::new_v4()));
-    let staging = std::env::temp_dir().join("sage-downloads-staging");
+    let staging = base.join("staging-gen1");
     let dest_dir = base.join("Downloads");
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::create_dir_all(&dest_dir).unwrap();
-    sync_download_preferences(&BrowserPreferences {
-        download_dir: Some(dest_dir.display().to_string()),
-        ask_download: false,
-        ..BrowserPreferences::default()
-    });
+    // P3-7: pin staging dir explicitly so test never depends on run order of shared-host tests.
+    let gen1 = configure_download_host_for_session(staging.clone());
+    let wait_row = |name: &str, want: DownloadRowState| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some(row) = browser_downloads_snapshot()
+                .into_iter()
+                .find(|r| r.file_name == name && r.state == want)
+            {
+                return row;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {name} -> {want:?}; rows={:?}",
+                browser_downloads_snapshot()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
 
-    // 1. Safe download with traversal name lands sanitized in dest_dir; second download gets unique suffix.
-    for (guid, body) in [("g-safe-1", "hello-1"), ("g-safe-2", "hello-2")] {
+    // P1-1 & KK2: rendering a non-sandbox BrowserPane 20 times with no downloads creates 0 probe
+    // files in dest_dir and reserves no downloads button (browser-downloads-trigger == None).
+    let profile = base.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let prefs = rt
+        .settings()
+        .set_browser_preferences(BrowserPreferences {
+            download_dir: Some(dest_dir.display().to_string()),
+            ask_download: false,
+            ..BrowserPreferences::default()
+        })
+        .expect("persist test download_dir");
+    sync_download_preferences(&prefs);
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let mut bp_slot: Option<gpui::Entity<BrowserPane>> = None;
+    let win = cx.add_window(|window, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 1, window, cx));
+        bp_slot = Some(bp.clone());
+        Root::new(bp, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    for _ in 0..20 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let dir_entries: Vec<_> = std::fs::read_dir(&dest_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .collect();
+    assert!(
+        dir_entries.is_empty(),
+        "P1-1: idle renders must NEVER create write-probe files in Downloads ({dir_entries:?})"
+    );
+    assert!(
+        vcx.debug_bounds("browser-downloads-trigger").is_none(),
+        "KK2: toolbar downloads trigger must mount None (0 px) when idle"
+    );
+    // KK2 & KK3: Download and RotateCcw SVG assets must be embedded and non-empty.
+    for icon in [
+        gpui_kit_assets::IconName::Download,
+        gpui_kit_assets::IconName::RotateCcw,
+    ] {
+        let bytes = gpui::AssetSource::load(
+            &sage_gpui::theme_icons::SageAssets,
+            gpui_component::IconNamed::path(icon).as_ref(),
+        )
+        .expect("asset load")
+        .expect("asset present");
+        assert!(
+            !bytes.is_empty(),
+            "KK2/KK3: icon {icon:?} must be non-empty"
+        );
+    }
+    // KK7: encoded https URLs with consecutive percent-escapes navigate; env-var paths refused.
+    for (raw, expect_nav) in [
+        (
+            "https://httpbin.org/response-headers?Content-Disposition=attachment%3B%20filename%3Dsage-test.txt",
+            true,
+        ),
+        ("https://example.com/a%2F%2Fb?q=%E2%9C%93", true),
+        ("%APPDATA%\\Sage\\x", false),
+        ("%USERPROFILE%\\Downloads", false),
+    ] {
+        let dec = resolve_omnibox_input(raw, None, sage_workbench_store::SearchEngine::Google);
+        assert_eq!(
+            matches!(dec, OmniboxDecision::Navigate(_)),
+            expect_nav,
+            "KK7: input {raw:?} got {dec:?}"
+        );
+    }
+
+    // P3-14: Find-in-page badge text table contract.
+    for (active, total, capped, error, want) in [
+        (1, 3, false, false, "1 of 3"),
+        (1, 1000, true, false, "1 of 1000+"),
+        (0, 0, false, false, "No results"),
+        (0, 0, false, true, "Search unavailable"),
+    ] {
+        assert_eq!(
+            sage_gpui::browser::format_find_badge(active, total, capped, error),
+            want,
+            "P3-14: find badge contract failed for ({active},{total},{capped},{error})"
+        );
+    }
+    // KK10: typing in address bar on a loaded page then blurring preserves the in-progress text
+    // (does not revert to "example.com"), so refocus + Enter submits the typed text; Escape reverts
+    // back to the committed URL so Enter does not submit the discarded draft.
+    let bp_ent = bp_slot.expect("BrowserPane mounted");
+    bp_ent.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url("https://example.com/".into(), window, cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let url_bar = vcx
+        .debug_bounds("browser-url-bar")
+        .expect("browser-url-bar bounds")
+        .center();
+    vcx.simulate_click(url_bar, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_input("file:///C:/draft");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let sec_btn = vcx
+        .debug_bounds("browser-url-security")
+        .expect("browser-url-security bounds")
+        .center();
+    vcx.simulate_click(sec_btn, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    bp_ent.update_in(&mut vcx, |bp, window, cx| bp.focus_address_bar(window, cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let toasts_1: Vec<_> = state.read_with(&vcx, |s, _| {
+        s.toasts.iter().map(|t| t.message.clone()).collect()
+    });
+    assert!(
+        toasts_1.last().is_some_and(|m| m.contains("Local files")),
+        "KK10: blurring address bar must keep typed text so refocus + Enter submits it; toasts={toasts_1:?}"
+    );
+    bp_ent.update_in(&mut vcx, |bp, window, cx| bp.focus_address_bar(window, cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_input("file:///C:/revert");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(
+        bp_ent.read_with(&vcx, |bp, _| bp.current_url().map(str::to_owned)),
+        Some("https://example.com/".to_owned()),
+        "KK10: Escape must revert draft to committed URL so Enter reloads https://example.com/"
+    );
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.toasts.len()),
+        toasts_1.len(),
+        "KK10: Enter after Escape must not re-submit file:///C:/revert"
+    );
+
+    // 1. Safe download with traversal name lands sanitized in dest_dir; pre-created file is never
+    // overwritten (P2-1 move_without_replacing via crate worker).
+    std::fs::write(dest_dir.join("preexisting.txt"), "keep-me").unwrap();
+    for (guid, fname, body) in [
+        ("g-safe-1", "../../evil name.txt", "hello-1"),
+        ("g-safe-2", "../../evil name.txt", "hello-2"),
+        ("g-noclobber", "preexisting.txt", "new-body"),
+    ] {
         assert!(handle_cdp_download_event(&serde_json::json!({
             "method": "Browser.downloadWillBegin",
-            "params": { "guid": guid, "url": "http://127.0.0.1/dl", "suggestedFilename": "../../evil name.txt" }
+            "params": { "guid": guid, "url": "http://127.0.0.1/dl", "suggestedFilename": fname }
         })));
         std::fs::write(staging.join(guid), body).unwrap();
         assert!(handle_cdp_download_event(&serde_json::json!({
             "method": "Browser.downloadProgress",
             "params": { "guid": guid, "receivedBytes": body.len(), "totalBytes": body.len(), "state": "completed" }
         })));
+    }
+    let _ = wait_row("evil name.txt", DownloadRowState::Completed);
+    let _ = wait_row("preexisting (1).txt", DownloadRowState::Completed);
+    let wait_dup = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !dest_dir.join("evil name (1).txt").is_file() {
+        assert!(
+            std::time::Instant::now() < wait_dup,
+            "second file publish timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(
         std::fs::read_to_string(dest_dir.join("evil name.txt")).unwrap(),
@@ -1551,6 +1731,16 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         std::fs::read_to_string(dest_dir.join("evil name (1).txt")).unwrap(),
         "hello-2",
         "BP-8: duplicate filename must get unique suffix instead of overwriting"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest_dir.join("preexisting.txt")).unwrap(),
+        "keep-me",
+        "P2-1: existing destination file must NEVER be overwritten"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest_dir.join("preexisting (1).txt")).unwrap(),
+        "new-body",
+        "P2-1: non-clobbering move lands beside pre-existing file"
     );
     assert!(!staging.join("g-safe-1").exists());
 
@@ -1575,10 +1765,14 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     );
     assert!(open_download(exe_row.id).is_err());
     assert!(discard_dangerous_download(exe_row.id));
-    assert!(
-        !staging.join("g-exe-1").exists(),
-        "BP-8: Discard must delete staged dangerous file"
-    );
+    let wait_unlink = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while staging.join("g-exe-1").exists() {
+        assert!(
+            std::time::Instant::now() < wait_unlink,
+            "BP-8: Discard must delete staged dangerous file"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 
     // Second .exe with Keep moves into dest_dir, but open_download still blocks executables.
     handle_cdp_download_event(&serde_json::json!({
@@ -1595,7 +1789,19 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         .find(|r| r.file_name == "tool.exe")
         .unwrap()
         .id;
-    let kept = keep_dangerous_download(keep_id).expect("Keep moves dangerous file");
+    keep_dangerous_download(keep_id).expect("Keep schedules dangerous file move");
+    let wait_keep = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let kept = loop {
+        if let Some(path) = browser_downloads_snapshot()
+            .into_iter()
+            .find(|r| r.id == keep_id && r.state == DownloadRowState::Completed)
+            .and_then(|r| r.final_path)
+        {
+            break path;
+        }
+        assert!(std::time::Instant::now() < wait_keep, "Keep move timed out");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     assert!(kept.is_file());
     assert!(
         open_download(keep_id).is_err(),
@@ -1620,10 +1826,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         "method": "Browser.downloadProgress",
         "params": { "guid": "g-unc", "receivedBytes": 1, "totalBytes": 1, "state": "completed" }
     }));
-    let unc_row = browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| r.file_name == "unc.txt")
-        .unwrap();
+    let unc_row = wait_row("unc.txt", DownloadRowState::Error);
     assert_eq!(
         unc_row.state,
         DownloadRowState::Error,
@@ -1631,17 +1834,6 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     );
 
     // 4. Toolbar button mounts when entries exist, and clicking opens Downloads popover.
-    let profile = base.join("profile");
-    std::fs::create_dir_all(&profile).unwrap();
-    let rt = BackendRuntime::open_in(profile).unwrap();
-    let state = cx.new(|_| WorkbenchState::new(rt));
-    let mut bp_slot: Option<gpui::Entity<BrowserPane>> = None;
-    let win = cx.add_window(|window, cx| {
-        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 1, window, cx));
-        bp_slot = Some(bp.clone());
-        Root::new(bp, window, cx)
-    });
-    let mut vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let trigger = vcx
         .debug_bounds("browser-downloads-trigger")
@@ -1653,7 +1845,75 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         "BP-8: clicking downloads button must open Downloads popover"
     );
 
-    // 5. More than 8 concurrent active downloads rejects the 9th with a toast.
+    // 5. P2-2: host teardown settles active + held rows for old generation while surviving new
+    // generation's staging files and active rows.
+    for row in browser_downloads_snapshot() {
+        let _ = cancel_download(row.id);
+    }
+    let _ = clear_finished_downloads();
+    sync_download_preferences(&BrowserPreferences {
+        download_dir: Some(dest_dir.display().to_string()),
+        ask_download: false,
+        ..BrowserPreferences::default()
+    });
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g1-active", "url": "http://127.0.0.1/a", "suggestedFilename": "g1-active.bin" }
+    }));
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g1-held", "url": "http://127.0.0.1/b.exe", "suggestedFilename": "g1-held.exe" }
+    }));
+    std::fs::write(staging.join("g1-held"), b"MZ").unwrap();
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadProgress",
+        "params": { "guid": "g1-held", "receivedBytes": 2, "totalBytes": 2, "state": "completed" }
+    }));
+    let gen2 = configure_download_host_for_session(staging.clone());
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g2-active", "url": "http://127.0.0.1/c", "suggestedFilename": "g2-active.bin" }
+    }));
+    std::fs::write(staging.join("g2-active"), b"gen2").unwrap();
+    teardown_download_host_for_session(gen1, &staging);
+    let snap_after = browser_downloads_snapshot();
+    assert_eq!(
+        snap_after
+            .iter()
+            .find(|r| r.file_name == "g1-active.bin")
+            .map(|r| r.state),
+        Some(DownloadRowState::Interrupted),
+        "P2-2: active row from dropped host gen1 must settle Interrupted"
+    );
+    assert_eq!(
+        snap_after
+            .iter()
+            .find(|r| r.file_name == "g1-held.exe")
+            .map(|r| r.state),
+        Some(DownloadRowState::Interrupted),
+        "P2-2: held dangerous row from dropped host gen1 must settle Interrupted"
+    );
+    assert_eq!(
+        snap_after
+            .iter()
+            .find(|r| r.file_name == "g2-active.bin")
+            .map(|r| r.state),
+        Some(DownloadRowState::InProgress),
+        "P2-2: active row from newer host gen2 must survive late drop of gen1"
+    );
+    assert!(
+        staging.join("g2-active").is_file(),
+        "P2-2: newer host gen2 staged file must survive late drop of gen1"
+    );
+    teardown_download_host_for_session(gen2, &staging);
+    assert!(
+        !has_active_downloads(),
+        "P2-2: after gen2 teardown active count returns to 0"
+    );
+    let _ = clear_finished_downloads();
+    let _gen3 = configure_download_host_for_session(staging.clone());
+
+    // 6. More than 8 concurrent active downloads rejects the 9th with a toast.
     let _ = take_download_toasts();
     sync_download_preferences(&BrowserPreferences {
         download_dir: Some(dest_dir.display().to_string()),
@@ -1727,6 +1987,10 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                     "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"evil.exe\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nMZ90"
                 } else if req.starts_with("GET /dl ") {
                     "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"../../evil name.txt\"\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello-world"
+                } else if req.starts_with("GET /prev ") {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 55\r\nConnection: close\r\n\r\n<html><head><title>Prev Page</title></head><body>P</body></html>"
+                } else if req.starts_with("GET /page-a ") {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 52\r\nConnection: close\r\n\r\n<html><head><title>Page A</title></head><body>A</body></html>"
                 } else {
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 78\r\nConnection: close\r\n\r\n<html><body><a id=a href=/dl>dl</a><a id=b href=/dl.exe>exe</a></body></html>"
                 };
@@ -1756,6 +2020,28 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     });
     let mut vcx = VisualTestContext::from_window(win.into(), cx);
     let bp = bp_slot.unwrap();
+    // KK8 + KK9: navigate /prev -> /page-a -> /dl; download keeps /page-a committed (no ERR_ABORTED)
+    // and Back lands on /prev with matching URL and title.
+    let wait_title = |vcx: &mut VisualTestContext, bp: &gpui::Entity<BrowserPane>, want: &str| {
+        let dl = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < dl {
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            if bp.read_with(vcx, |b, _| b.tab_title()).as_deref() == Some(want) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(60));
+        }
+        panic!("timed out waiting for tab_title == {want:?}");
+    };
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/prev"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Prev Page");
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/page-a"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Page A");
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/dl"), window, cx);
     });
@@ -1773,6 +2059,13 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         "hello-world",
         "BP-8 E2E: real Chromium /dl must land sanitized as evil name.txt"
     );
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
+        Some("Page A"),
+        "KK8: download navigation must keep committed page title instead of ERR_ABORTED"
+    );
+    vcx.simulate_keystrokes("alt-left");
+    wait_title(&mut vcx, &bp, "Prev Page");
 
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/dl.exe"), window, cx);
@@ -1800,4 +2093,216 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     let _ = srv.join();
     let _ = clear_finished_downloads();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, VisualTestContext};
+    use gpui_component::Root;
+    use sage_browser::{ElementRect, ElementViewport, PageElement, admit_screenshot};
+    use sage_core::limits::BROWSER_LIMITS;
+    use sage_gpui::browser::{
+        BrowserChord, BrowserPane, ConsoleDrawerState, ConsoleFilter, build_comment_chip_payload,
+        reserved_browser_chord,
+    };
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::WorkbenchState;
+    use sage_workbench_store::SearchEngine;
+
+    cx.update(gpui_component::init);
+    cx.update(sage_gpui::shell::register_keybindings);
+
+    // 1. BP-9: Comment payload strips sensitive/control text & name, redacts JWT/sk- tokens on
+    // normal elements, sanitizes URLs, and enforces screenshot byte/pixel limits.
+    let page = PageElement {
+        selector: "input#pw.auth".to_owned(),
+        positional: "input".to_owned(),
+        text: "my-typed-password-123".to_owned(),
+        sensitive: true,
+        controls: true,
+        title: "Login".to_owned(),
+        rect: ElementRect {
+            x: 12.0,
+            y: 24.0,
+            width: 240.0,
+            height: 36.0,
+        },
+        viewport: ElementViewport {
+            x: 0.0,
+            y: 0.0,
+            width: 1024.0,
+            height: 768.0,
+            client_width: 1024.0,
+            client_height: 768.0,
+            scale: 1.0,
+        },
+    };
+    let (label, payload) = build_comment_chip_payload(
+        &page,
+        "textbox",
+        "super-secret-password-value",
+        "browser-1",
+        "https://app.example.com/login?token=abc123#frag",
+        1,
+        "make wider",
+    )
+    .expect("comment chip payload");
+    assert!(label.contains("input#pw.auth") && label.contains("app.example.com"));
+    assert!(payload.contains("make wider") && payload.contains("input#pw.auth"));
+    assert!(
+        !payload.contains("super-secret-password-value")
+            && !payload.contains("my-typed-password-123")
+            && !payload.contains("abc123"),
+        "BP-9: password/control/query secret must never reach chip payload: {payload}"
+    );
+    let mut non_sensitive = page.clone();
+    non_sensitive.selector = "div.banner".to_owned();
+    non_sensitive.sensitive = false;
+    non_sensitive.controls = false;
+    non_sensitive.text =
+        "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+            .to_owned();
+    let (_, jwt_payload) = build_comment_chip_payload(
+        &non_sensitive,
+        "region",
+        "banner",
+        "browser-1",
+        "https://app.example.com/home",
+        2,
+        "tighten spacing",
+    )
+    .expect("non-sensitive comment chip");
+    assert!(!jwt_payload.contains("eyJhbGciOiJIUzI1NiJ9"));
+    assert!(admit_screenshot(240, 36, 1024).is_ok());
+    assert!(admit_screenshot(240, 36, BROWSER_LIMITS.screenshot_bytes + 1).is_err());
+
+    // 2. BP-9: ConsoleDrawerState sleeps when closed, redacts secrets, caps at diagnostic_entries,
+    // filters Errors/Warnings, clears, and suspends again on close.
+    let mut console = ConsoleDrawerState::default();
+    assert!(console.is_suspended());
+    console.push_event("log", "ignored-while-closed");
+    assert!(console.entries().is_empty());
+    console.set_open(true);
+    assert!(!console.is_suspended());
+    console.push_event("error", "Authorization: Bearer sk-live-secret-9999999999");
+    console.push_event("warning", "deprecated api");
+    for i in 0..(BROWSER_LIMITS.diagnostic_entries + 25) {
+        console.push_event("log", &format!("line-{i}"));
+    }
+    let all = console.entries();
+    assert_eq!(all.len(), BROWSER_LIMITS.diagnostic_entries);
+    console.push_event("error", "Authorization: Bearer abcdef1234567890");
+    console.filter = ConsoleFilter::Errors;
+    let errs = console.entries();
+    assert_eq!(errs.len(), 1);
+    assert!(
+        !errs[0].text.contains("abcdef1234567890"),
+        "BP-9: console must redact tokens: {:?}",
+        errs[0]
+    );
+    console.clear();
+    assert!(console.entries().is_empty());
+    console.set_open(false);
+    assert!(console.is_suspended());
+
+    // 3. BP-9 UI + chords: toolbar toggle & F12 / Ctrl+Shift+. work on mounted BrowserPane.
+    let chord_ev = |key: &str, shift: bool| gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                control: !cfg!(target_os = "macos"),
+                platform: cfg!(target_os = "macos"),
+                shift,
+                ..Default::default()
+            },
+            key: key.to_owned(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    };
+    assert_eq!(
+        reserved_browser_chord(&chord_ev(".", true)),
+        Some(BrowserChord::ToggleCommentMode)
+    );
+    assert_eq!(
+        reserved_browser_chord(&chord_ev("j", true)),
+        Some(BrowserChord::ToggleConsole)
+    );
+
+    let dir = std::env::temp_dir().join(format!("sage-bp9-10-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    assert!(
+        !rt.settings().browser_developer_mode().unwrap(),
+        "KK6: new profiles must default browser_developer_mode to false"
+    );
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let mut bp_slot: Option<gpui::Entity<BrowserPane>> = None;
+    let bp_win = cx.add_window(|window, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 1, window, cx));
+        bp_slot = Some(bp.clone());
+        Root::new(bp, window, cx)
+    });
+    let mut bp_vcx = VisualTestContext::from_window(bp_win.into(), cx);
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let bp = bp_slot.unwrap();
+    let comment_btn = bp_vcx
+        .debug_bounds("browser-comment-toggle")
+        .expect("BP-9: toolbar comment button")
+        .center();
+    bp_vcx.simulate_click(comment_btn, gpui::Modifiers::none());
+    bp_vcx.run_until_parked();
+    assert!(bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
+    bp_vcx.simulate_keystrokes("f12");
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        bp.read_with(&bp_vcx, |b, _| b.is_console_open())
+            && bp_vcx.debug_bounds("browser-console-drawer").is_some(),
+        "BP-9: F12 must open browser-console-drawer"
+    );
+    bp_vcx.simulate_keystrokes("f12");
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(bp_vcx.debug_bounds("browser-console-drawer").is_none());
+
+    // 4. BP-10: Settings > Browser hides dead Developer Mode toggle and every visible control works.
+    state.update(&mut bp_vcx, |s, cx| {
+        s.open_browser_settings(sage_gpui::state::BrowserSettingsTarget::General, cx);
+    });
+    let s_win = cx.add_window(|window, cx| {
+        let sv = cx.new(|cx| sage_gpui::settings::SettingsView::new(state.clone(), window, cx));
+        Root::new(sv, window, cx)
+    });
+    let mut s_vcx = VisualTestContext::from_window(s_win.into(), cx);
+    s_vcx.run_until_parked();
+    s_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        s_vcx.debug_bounds("browser-dev-mode").is_none(),
+        "BP-10/d9: dead Developer Mode (CDP Access) switch must be hidden"
+    );
+    for sel in [
+        "browser-show-full-url",
+        "browser-engine-duckduckgo",
+        "browser-ask-download",
+        "browser-open-clear-data",
+    ] {
+        let pt = s_vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("BP-10: missing Settings > Browser control {sel}"))
+            .center();
+        s_vcx.simulate_click(pt, gpui::Modifiers::none());
+        s_vcx.run_until_parked();
+        s_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let prefs = rt.settings().browser_preferences().unwrap();
+    assert!(prefs.show_full_url);
+    assert_eq!(prefs.search_engine, SearchEngine::DuckDuckGo);
+    assert!(prefs.ask_download);
+    assert!(
+        s_vcx.debug_bounds("browser-clear-range-all-time").is_some(),
+        "BP-10: Clear browsing data panel must open on click"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

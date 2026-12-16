@@ -22,7 +22,7 @@ pub(super) fn render_toolbar(
     let autofill_on = pane.can_autofill();
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
-    let annotate = pane.annotate_active;
+    let commenting = pane.comment_mode;
     let security = if matches!(pane.surface, super::EngineSurface::Error(_))
         || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
     {
@@ -63,9 +63,9 @@ pub(super) fn render_toolbar(
     // rather than keeping the stale committed host until the new document finishes committing.
     let typed_url = loading
         .then(|| pane.url_input.read(cx).value().to_string())
-        .filter(|v| !v.trim().is_empty());
+        .filter(|v| !v.trim().is_empty() && super::omnibox::looks_like_url(v));
     let active_display_url = typed_url.as_deref().or(pane.current_url.as_deref());
-    let centered_host = (!pane.url_focused && !show_full_url)
+    let centered_host = (!pane.url_focused && !pane.url_dirty && !show_full_url)
         .then(|| active_display_url.map(|u| super::omnibox::format_display_url(u, false)))
         .flatten();
     let bar = h_flex()
@@ -90,7 +90,8 @@ pub(super) fn render_toolbar(
         .child(reload_or_stop)
         .child(
             div()
-                .id("browser-annotate-toggle")
+                .id("browser-comment-toggle")
+                .debug_selector(|| "browser-comment-toggle".into())
                 .size(px(28.0))
                 .flex_shrink_0()
                 .rounded(px(7.0))
@@ -99,21 +100,24 @@ pub(super) fn render_toolbar(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .when(annotate, |d| d.bg(p.accent_surface).border_color(p.accent))
-                .when(!annotate, |d| {
+                .when(commenting, |d| {
+                    d.bg(p.accent_surface).border_color(p.accent)
+                })
+                .when(!commenting, |d| {
                     d.border_color(gpui::transparent_black())
                         .hover(|h| h.bg(p.row_hover))
                 })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.annotate_active = !this.annotate_active;
-                    this.menu_open = false;
-                    this.autofill_open = false;
-                    cx.notify();
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_comment_mode(window, cx);
                 }))
                 .child(
                     Icon::new(IconName::Inspector)
                         .size(px(14.0))
-                        .text_color(if annotate { p.accent } else { p.text_secondary }),
+                        .text_color(if commenting {
+                            p.accent
+                        } else {
+                            p.text_secondary
+                        }),
                 ),
         )
         .child(
@@ -121,7 +125,7 @@ pub(super) fn render_toolbar(
                 .id("browser-url-bar")
                 .debug_selector(|| "browser-url-bar".into())
                 .flex_1()
-                .min_w(px(110.0))
+                .min_w(px(64.0))
                 .h(px(28.0))
                 .px(px(8.0))
                 .gap(px(4.0))
@@ -142,8 +146,14 @@ pub(super) fn render_toolbar(
                         this.on_url_bar_mouse_up(ev.position, window, cx);
                     }
                 }))
-                .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                    this.on_url_bar_key_down(ev, cx);
+                .capture_action(cx.listener(
+                    |this, _: &gpui_component::input::Escape, window, cx| {
+                        this.revert_url_bar_edit(window, cx);
+                        cx.stop_propagation();
+                    },
+                ))
+                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                    this.on_url_bar_key_down(ev, window, cx);
                 }))
                 .child(
                     div()

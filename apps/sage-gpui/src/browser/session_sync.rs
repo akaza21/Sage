@@ -92,10 +92,37 @@ impl BrowserPane {
         self.nav.loading = false;
     }
 
+    /// Handles a navigation that Chromium turned into a download (`KK8`, `KK9`): cancels the
+    /// pending history entry, keeps the committed page and title, and restores the address bar.
+    pub(super) fn apply_download_nav_cancelled(&mut self, seq: u64, cx: &mut Context<Self>) {
+        let nav_id = self.nav.navigation_id.unwrap_or(seq);
+        self.pending_preview_focus = false;
+        self.url_dirty = false;
+        self.settle_nav_aborted(nav_id, true, cx);
+        if let Some(prev) = self.last_live_frame.clone() {
+            let show_full = self.state.read(cx).browser_prefs.show_full_url;
+            self.current_url = Some(prev.url.clone());
+            self.can_go_back = prev.can_go_back;
+            self.can_go_forward = prev.can_go_forward;
+            if !self.url_focused {
+                self.pending_url_sync =
+                    Some(super::omnibox::format_display_url(&prev.url, show_full));
+            }
+            self.replace_surface(EngineSurface::Live(prev), cx);
+        } else {
+            self.current_url = None;
+            if !self.url_focused {
+                self.pending_url_sync = Some(String::new());
+            }
+            self.replace_surface(EngineSurface::Idle, cx);
+        }
+        self.sync_tab_meta(cx);
+    }
+
     pub(super) fn apply_live_frame(&mut self, frame: LiveFrame, cx: &mut Context<Self>) {
         if !frame.url.is_empty() && frame.url != "about:blank" {
             self.current_url = Some(frame.url.clone());
-            if !self.url_focused {
+            if !self.url_focused && !self.url_dirty {
                 let show_full = self.state.read(cx).browser_prefs.show_full_url;
                 self.pending_url_sync =
                     Some(super::omnibox::format_display_url(&frame.url, show_full));

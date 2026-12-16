@@ -19,12 +19,11 @@ impl BrowserPane {
     pub(super) fn clear_autofill_state(&mut self) {
         self.autofill_open = false;
         self.autofill_loading = false;
-        self.autofill_started_at = None;
+        self.autofill_delay.reset();
         self.autofill_items.clear();
         self.autofill_error = None;
         self.autofill_url = None;
         self.autofill_task = None;
-        self.autofill_delay_task = None;
     }
 
     pub(super) fn toggle_autofill_popover(
@@ -56,13 +55,11 @@ impl BrowserPane {
         let runtime = self.state.read(cx).runtime.clone();
         self.autofill_open = true;
         self.autofill_loading = true;
-        self.autofill_started_at = Some(std::time::Instant::now());
         self.autofill_error = None;
         self.autofill_items.clear();
         self.autofill_url = Some(url.clone());
-        self.autofill_delay_task = Some(crate::loading::schedule_delayed_repaint(cx, |pane| {
-            pane.autofill_loading
-        }));
+        self.autofill_delay
+            .start(cx, |pane| &mut pane.autofill_delay);
         cx.notify();
 
         self.autofill_task = Some(cx.spawn(async move |this, cx| {
@@ -73,7 +70,7 @@ impl BrowserPane {
             let _ = this.update(cx, |this, cx| {
                 this.autofill_loading = false;
                 this.autofill_task = None;
-                this.autofill_delay_task = None;
+                this.autofill_delay.reset();
                 match res {
                     Ok(items) => {
                         this.autofill_items = items;
@@ -235,14 +232,9 @@ pub(super) fn render_autofill_popover(
         )
         .child(div().h(px(1.0)).w_full().bg(p.hairline))
         .when(pane.autofill_loading, |el| {
-            let elapsed = pane
-                .autofill_started_at
-                .map_or_else(std::time::Duration::default, |t| t.elapsed());
-            let label = crate::loading::DelayedStatus::label(
-                elapsed,
-                "Checking saved accounts…",
-                "Still checking saved accounts…",
-            );
+            let label = pane
+                .autofill_delay
+                .label("Checking saved accounts…", "Still checking saved accounts…");
             el.when_some(label, |el, txt| {
                 el.child(
                     h_flex()

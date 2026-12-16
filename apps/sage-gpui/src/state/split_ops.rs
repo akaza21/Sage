@@ -40,7 +40,7 @@ impl WorkbenchState {
         true
     }
 
-    pub(super) fn apply_chat_focus(&mut self, chat_id: String) {
+    pub(super) fn apply_chat_focus(&mut self, chat_id: String, cx: &mut Context<Self>) {
         if let (Some(project), Some(split)) = (&self.active_project, &self.split_chats) {
             let next = reduce_agent_chat_split(
                 &project.id,
@@ -61,7 +61,7 @@ impl WorkbenchState {
             self.runtime.persist_active_chat_id(&pid, &chat_id);
         }
         self.active_chat_id = Some(chat_id);
-        self.reload_visible_chats();
+        self.reload_visible_chats(cx);
         self.sync_active_selection_fields();
     }
 
@@ -120,7 +120,7 @@ impl WorkbenchState {
                 self.push_toast(format!("Failed to persist split: {err}"), true);
             }
             self.set_right_pane(self.right_pane_open, false, cx);
-            self.reload_visible_chats();
+            self.reload_visible_chats(cx);
             cx.notify();
         }
     }
@@ -167,7 +167,7 @@ impl WorkbenchState {
                 self.reset_per_chat_transients(&survivor);
                 self.active_chat_id = Some(survivor);
             }
-            self.reload_visible_chats();
+            self.reload_visible_chats(cx);
             self.sync_active_selection_fields();
             cx.notify();
         }

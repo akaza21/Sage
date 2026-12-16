@@ -185,10 +185,11 @@ pub(super) fn format_suggestion_url(raw: &str) -> String {
 
 fn is_refused_local_or_unsafe(trimmed: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
+    let is_http = lower.starts_with("http://") || lower.starts_with("https://");
     if trimmed.starts_with('/')
         || trimmed.starts_with('~')
         || trimmed.contains('\\')
-        || has_windows_env_var_segment(trimmed)
+        || (!is_http && has_windows_env_var_segment(trimmed))
         || has_url_userinfo_prefix(trimmed)
     {
         return true;
@@ -233,7 +234,10 @@ fn has_windows_env_var_segment(trimmed: &str) -> bool {
             let start = idx + 1;
             if let Some(rel_end) = bytes[start..].iter().position(|&b| b == b'%') {
                 let inner = &bytes[start..start + rel_end];
+                let is_hex_escape = inner.len() == 2 && inner.iter().all(u8::is_ascii_hexdigit);
                 if !inner.is_empty()
+                    && !is_hex_escape
+                    && (inner[0].is_ascii_alphabetic() || inner[0] == b'_')
                     && inner
                         .iter()
                         .all(|b| b.is_ascii_alphanumeric() || *b == b'_')

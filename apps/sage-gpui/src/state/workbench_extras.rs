@@ -18,37 +18,6 @@ impl WorkbenchState {
         SagePalette::for_theme_and_preset(self.theme, self.dark_preset)
     }
 
-    /// Loads `chat_id` off the UI thread so Retry and slow loads never block frames (`P2-4`).
-    pub fn reload_chat_page_async(
-        &mut self,
-        project_id: String,
-        chat_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.chat_load_errors.remove(&chat_id);
-        let rt = self.runtime.clone();
-        let (pid, cid) = (project_id.clone(), chat_id.clone());
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { rt.load_chat_page(&pid, &cid) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                match res {
-                    Ok(page) => {
-                        s.chat_load_errors.remove(&chat_id);
-                        s.apply_loaded_chat_page(&chat_id, page);
-                    }
-                    Err(err) => {
-                        s.chat_load_errors.insert(chat_id, err.to_string());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// Switches theme and/or dark preset, persists to `SettingsStore`, and syncs GPUI theme.
     pub fn set_theme_and_preset(
         &mut self,
@@ -381,36 +350,5 @@ impl WorkbenchState {
             return Vec::new();
         };
         super::chat_edited_files(pid, loaded, last_turn_only, &self.flattened_repo_changes())
-    }
-
-    pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
-        let mut ids = Vec::with_capacity(2);
-        if let Some(split) = &self.split_chats {
-            ids.push(split.primary_chat_id.clone());
-            ids.push(split.secondary_chat_id.clone());
-        } else if let Some(active) = &self.active_chat_id {
-            ids.push(active.clone());
-        }
-        ids
-    }
-
-    pub fn reload_visible_chats(&mut self) {
-        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
-            self.chat_pages.clear();
-            self.runtime.set_shown_chats(std::iter::empty());
-            return;
-        };
-        let visible = self.visible_chat_ids();
-        self.runtime.set_shown_chats(visible.clone());
-        self.chat_pages.retain(|id, _| visible.contains(id));
-        self.async_refresh
-            .last_chat_page_refresh
-            .retain(|id, _| visible.contains(id));
-        self.async_refresh
-            .pending_chat_page_reloads
-            .retain(|id, _| visible.contains(id));
-        for chat_id in visible {
-            self.reload_chat_page(&project_id, &chat_id);
-        }
     }
 }

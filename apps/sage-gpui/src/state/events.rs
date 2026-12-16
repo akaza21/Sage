@@ -164,7 +164,7 @@ impl WorkbenchState {
             self.active_chat_id = None;
             self.split_chats = None;
         }
-        self.reload_visible_chats();
+        self.queue_visible_chat_loads();
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
@@ -172,6 +172,7 @@ impl WorkbenchState {
     }
 
     pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
+        self.flush_pending_chat_loads(cx);
         if events.is_empty() {
             return;
         }

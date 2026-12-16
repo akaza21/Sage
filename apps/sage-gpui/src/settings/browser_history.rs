@@ -46,10 +46,7 @@ pub(super) fn render_browser_history_section(
     );
 
     if bd.history_loading && bd.history_rows.is_empty() {
-        let show_skeleton = bd.history_loading_started.is_some_and(|t| {
-            crate::loading::DelayedStatus::phase(t.elapsed())
-                != crate::loading::DelayedPhase::Hidden
-        });
+        let show_skeleton = bd.history_delay.phase() != crate::loading::DelayedPhase::Hidden;
         if show_skeleton {
             card = card.child(divider(palette)).child(
                 card_row().child(
@@ -192,11 +189,9 @@ impl SettingsView {
         let history = self.state.read(cx).runtime.browsing_history();
         let svg = cx.svg_renderer();
         self.browser_data.history_loading = true;
-        self.browser_data.history_loading_started = Some(std::time::Instant::now());
-        self.browser_data.history_delay_task =
-            Some(crate::loading::schedule_delayed_repaint(cx, |view| {
-                view.browser_data.history_loading
-            }));
+        self.browser_data
+            .history_delay
+            .start(cx, |view| &mut view.browser_data.history_delay);
         cx.notify();
         self.browser_data.history_task = Some(cx.spawn(async move |this, cx| {
             let res = cx
@@ -212,8 +207,7 @@ impl SettingsView {
             let _ = this.update(cx, |this, cx| {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.history_loading = false;
-                this.browser_data.history_loading_started = None;
-                this.browser_data.history_delay_task = None;
+                this.browser_data.history_delay.reset();
                 this.browser_data.history_loaded = true;
                 this.browser_data.history_task = None;
                 match res {

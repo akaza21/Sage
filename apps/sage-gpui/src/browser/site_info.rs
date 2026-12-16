@@ -252,6 +252,16 @@ impl BrowserPane {
             cx.stop_propagation();
             return;
         }
+        if self.comment_target.is_some() {
+            self.cancel_comment_card(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.comment_mode {
+            self.exit_comment_mode(cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.find_open {
             self.close_find_bar(window, cx);
             cx.stop_propagation();

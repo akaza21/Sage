@@ -2,17 +2,17 @@
 //!
 //! Entities live in a bounded per-window global registry (no `window.use_keyed_state` owner
 //! observation) and render via `AnyView::cached`, so ticks never bust cached sibling views and
-//! unrelated parent re-renders never rebuild unchanged animation views. (GPUI's `mark_view_dirty`
-//! still walks the ancestor path when the animation view itself ticks, so timers stay throttled to
-//! 50 ms / 600 ms and auto-stop after one missed frame when hidden, minimized, unmounted, or 0×0.)
+//! unrelated parent re-renders never rebuild unchanged animation views. Timers stay throttled to
+//! 50 ms / 600 ms, allow up to 3 missed frames before pausing, auto-stop when hidden or 0×0, and
+//! restart on window activation without waiting for a parent re-render (`P2-5`).
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, Global, Hsla,
-    IntoElement, ParentElement as _, Pixels, Render, RenderOnce, StyleRefinement, Styled, Task,
-    Transformation, Window, WindowId, div, percentage, px, svg,
+    IntoElement, ParentElement as _, Pixels, Render, RenderOnce, StyleRefinement, Styled,
+    Subscription, Task, Transformation, Window, WindowId, div, percentage, px, svg,
 };
 use gpui_component::{IconName, IconNamed as _, v_flex};
 
@@ -23,6 +23,7 @@ use super::{
 use crate::theme::SagePalette;
 
 const MAX_ANIM_VIEWS: usize = 64;
+const MAX_MISSED_TICKS: u8 = 3;
 const LIST_SKELETON_WIDTHS: [f32; 6] = [180.0, 220.0, 150.0, 200.0, 165.0, 210.0];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -62,19 +63,32 @@ impl Global for GlobalLoadingAnims {}
 
 struct LoadingAnimView {
     spec: AnimSpec,
+    wants_active: bool,
     visible: bool,
-    rendered_since_tick: bool,
+    missed_ticks: u8,
     delay_pending: bool,
     step: u32,
     timer: Option<Task<()>>,
+    _activation_sub: Subscription,
 }
 
 impl LoadingAnimView {
-    fn new(spec: AnimSpec, visible: bool, cx: &mut Context<Self>) -> Self {
+    fn new(spec: AnimSpec, visible: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let activation_sub = cx.observe_window_activation(window, |view, window, cx| {
+            let vp = window.viewport_size();
+            let can_run = window.is_window_active() && vp.width > px(0.0) && vp.height > px(0.0);
+            if can_run && view.wants_active && view.timer.is_none() {
+                view.visible = true;
+                view.missed_ticks = 0;
+                view.ensure_timer(cx);
+                cx.notify();
+            }
+        });
         let mut view = Self {
             spec,
+            wants_active: visible,
             visible: false,
-            rendered_since_tick: true,
+            missed_ticks: 0,
             delay_pending: matches!(
                 spec,
                 AnimSpec::ListSkeleton {
@@ -84,6 +98,7 @@ impl LoadingAnimView {
             ),
             step: 0,
             timer: None,
+            _activation_sub: activation_sub,
         };
         view.sync(spec, visible, cx);
         view
@@ -93,7 +108,8 @@ impl LoadingAnimView {
         let interval_changed = self.spec.tick_interval() != spec.tick_interval();
         let was_stopped = self.timer.is_none();
         self.spec = spec;
-        self.rendered_since_tick = true;
+        self.wants_active = visible;
+        self.missed_ticks = 0;
         if !visible {
             self.visible = false;
             self.timer = None;
@@ -119,52 +135,53 @@ impl LoadingAnimView {
         if interval_changed {
             self.timer = None;
         }
-        if self.timer.is_none() {
-            let interval = self.spec.tick_interval();
-            let initial_delay = if self.delay_pending {
-                Some(super::SHOW_DELAY)
-            } else {
-                None
-            };
-            self.timer = Some(cx.spawn(async move |this, cx| {
-                if let Some(delay) = initial_delay {
-                    cx.background_executor().timer(delay).await;
-                    let keep = this
-                        .update(cx, |view, cx| {
-                            if !view.visible || !view.rendered_since_tick {
-                                view.timer = None;
-                                return false;
-                            }
-                            view.delay_pending = false;
-                            view.rendered_since_tick = false;
-                            cx.notify();
-                            true
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        return;
-                    }
-                }
-                loop {
-                    cx.background_executor().timer(interval).await;
-                    let keep = this
-                        .update(cx, |view, cx| {
-                            if !view.visible || !view.rendered_since_tick {
-                                view.timer = None;
-                                return false;
-                            }
-                            view.rendered_since_tick = false;
-                            view.step = view.step.wrapping_add(1);
-                            cx.notify();
-                            true
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            }));
+        self.ensure_timer(cx);
+    }
+
+    fn ensure_timer(&mut self, cx: &mut Context<Self>) {
+        if self.timer.is_some() {
+            return;
         }
+        let interval = self.spec.tick_interval();
+        let initial_delay = self.delay_pending.then_some(super::SHOW_DELAY);
+        self.timer = Some(cx.spawn(async move |this, cx| {
+            if let Some(delay) = initial_delay {
+                cx.background_executor().timer(delay).await;
+                let keep = this
+                    .update(cx, |view, cx| {
+                        if !view.visible {
+                            view.timer = None;
+                            return false;
+                        }
+                        view.delay_pending = false;
+                        view.missed_ticks = 1;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    return;
+                }
+            }
+            loop {
+                cx.background_executor().timer(interval).await;
+                let keep = this
+                    .update(cx, |view, cx| {
+                        if !view.visible || view.missed_ticks >= MAX_MISSED_TICKS {
+                            view.timer = None;
+                            return false;
+                        }
+                        view.missed_ticks = view.missed_ticks.saturating_add(1);
+                        view.step = view.step.wrapping_add(1);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
     }
 }
 
@@ -175,7 +192,7 @@ impl Render for LoadingAnimView {
             self.visible = false;
             self.timer = None;
         } else {
-            self.rendered_since_tick = true;
+            self.missed_ticks = 0;
         }
         match self.spec {
             AnimSpec::Spinner { size, color } => {
@@ -252,7 +269,7 @@ impl RenderOnce for LoadingAnimHost {
                 v
             }
             None => {
-                let v = cx.new(|cx| LoadingAnimView::new(self.spec, active, cx));
+                let v = cx.new(|cx| LoadingAnimView::new(self.spec, active, window, cx));
                 if !cx.has_global::<GlobalLoadingAnims>() {
                     cx.set_global(GlobalLoadingAnims::default());
                 }
@@ -278,7 +295,26 @@ impl RenderOnce for LoadingAnimHost {
                 v
             }
         };
-        AnyView::from(view).cached(StyleRefinement::default())
+        let mut style = StyleRefinement::default();
+        match self.spec {
+            AnimSpec::Spinner { size, .. } => {
+                let d = px(size.px_value());
+                style.size.width = Some(d.into());
+                style.size.height = Some(d.into());
+                style.flex_shrink = Some(0.0);
+            }
+            AnimSpec::Skeleton { width, height, .. } => {
+                style.size.width = Some(width.into());
+                style.size.height = Some(height.into());
+                style.flex_shrink = Some(0.0);
+            }
+            AnimSpec::ListSkeleton { rows, .. } => {
+                let h = (rows as f32) * 12.0 + (rows.saturating_sub(1) as f32) * 8.0;
+                style.size.width = Some(gpui::relative(1.0).into());
+                style.size.height = Some(px(h).into());
+            }
+        }
+        AnyView::from(view).cached(style)
     }
 }
 

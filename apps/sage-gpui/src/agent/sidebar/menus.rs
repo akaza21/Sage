@@ -365,3 +365,54 @@ pub(super) fn run_chat_op(
         sidebar.update(cx, |sb, cx| sb.close_popover(cx));
     }
 }
+
+impl AgentSidebar {
+    pub(super) fn render_open_sidebar_popover(
+        &self,
+        snap: &super::state_ops::SidebarSnapshot,
+        this_entity: &Entity<AgentSidebar>,
+        narrow: bool,
+        window: &Window,
+        now_ms: i64,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let popover = self.open_popover.as_ref()?;
+        let proj_pairs: Vec<_> = snap
+            .projects
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let proj_chat_counts: std::collections::HashMap<_, _> = snap
+            .projects
+            .iter()
+            .map(|p| (p.id.clone(), p.rail_chats.len()))
+            .collect();
+        let container_origin = self.sidebar_origin.get().map_or((0.0, 40.0), |b| {
+            (f32::from(b.origin.x), f32::from(b.origin.y))
+        });
+        let ctx = PopoverRenderCtx {
+            narrow,
+            viewport_w: f32::from(window.viewport_size().width),
+            viewport_h: f32::from(window.viewport_size().height),
+            container_origin,
+            enrichment: snap.enrichment,
+            inbox_prefs: snap.inbox_prefs,
+            show_timestamps: snap.show_timestamps,
+            show_badges: snap.show_badges,
+            harnesses: &snap.harnesses,
+            provider_usage: snap.provider_usage.as_ref(),
+            proj_chat_counts: &proj_chat_counts,
+            split_pair: snap.split_pair.as_ref(),
+            now_ms,
+        };
+        Some(render_popover(
+            popover,
+            &self.state,
+            this_entity,
+            &ctx,
+            &proj_pairs,
+            snap.palette,
+            cx,
+        ))
+    }
+}

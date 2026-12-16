@@ -2633,24 +2633,6 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         !missing_harness.can_fork && missing_harness.fork_disabled_reason.is_some(),
         "P2-3: Fork must be disabled with a reason when the harness is uninstalled"
     );
-    // P2-1: lazy re-fork triggers ONLY on session resume/load failures, never on SignIn/Capacity/Timeout.
-    assert!(
-        sage_acp_service::CodexSessionError::LaunchSetup(
-            sage_acp_service::CodexLaunchSetupError::RunnerStartSessionResume
-        )
-        .is_session_resume_failure()
-            && sage_acp_service::CodexSessionError::LaunchSetup(
-                sage_acp_service::CodexLaunchSetupError::RunnerStartSessionLoad
-            )
-            .is_session_resume_failure()
-            && !sage_acp_service::CodexSessionError::SignInRequired.is_session_resume_failure()
-            && !sage_acp_service::CodexSessionError::Capacity.is_session_resume_failure()
-            && !sage_acp_service::CodexSessionError::LaunchSetup(
-                sage_acp_service::CodexLaunchSetupError::RunnerStartTimeout
-            )
-            .is_session_resume_failure(),
-        "P2-1: only session resume/load failures may trigger lazy unstarted-fork rebind"
-    );
     assert!(
         !resolve_turn_message_actions(TurnActionInput {
             turn_is_latest: false,
@@ -2993,5 +2975,299 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             && vcx.debug_bounds("rewind-u-primary-turn-h1-1").is_none(),
         "H1: unsupported Fork/Rewind actions must be hidden completely"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
+    use std::time::{Duration, Instant};
+
+    use sage_acp_protocol::access_mode::SessionAccessMode;
+    use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
+
+    let base = std::env::temp_dir().join(format!("sage-p2-6-fork-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    let repo = base.join("repo");
+    let bin_dir = base.join("bin");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let pkg_dir = bin_dir.join("node_modules/@openai/codex");
+    std::fs::create_dir_all(pkg_dir.join("bin")).unwrap();
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        br#"{"name":"@openai/codex","version":"0.120.0","bin":{"codex":"bin/codex.js"}}"#,
+    )
+    .unwrap();
+    let log_file = base.join("rpc.jsonl");
+    let mode_file = base.join("mode.txt");
+    let seq_file = base.join("seq.txt");
+    std::fs::write(&mode_file, "ok").unwrap();
+    std::fs::write(&seq_file, "0").unwrap();
+    let script = pkg_dir.join("bin/codex.js");
+    let ver = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    let root_js = serde_json::to_string(base.to_str().unwrap()).unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            r#"const fs = require('node:fs');
+const readline = require('node:readline');
+const path = require('node:path');
+if (process.argv.includes('--version')) {{
+  process.stdout.write('codex-cli {ver}\n');
+  process.exit(0);
+}}
+const root = {root_js};
+const logPath = path.join(root, 'rpc.jsonl');
+const modePath = path.join(root, 'mode.txt');
+const seqPath = path.join(root, 'seq.txt');
+const nextSeq = () => {{
+  const n = Number(fs.readFileSync(seqPath, 'utf8').trim() || '0') + 1;
+  fs.writeFileSync(seqPath, String(n));
+  return n;
+}};
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+const rl = readline.createInterface({{ input: process.stdin, crlfDelay: Infinity }});
+rl.on('line', (line) => {{
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  fs.appendFileSync(logPath, JSON.stringify({{ method: msg.method, params: msg.params }}) + '\n');
+  if (msg.id === undefined) return;
+  const mode = fs.readFileSync(modePath, 'utf8').trim();
+  if (msg.method === 'initialize') {{
+    send({{ id: msg.id, result: {{ userAgent: 'sage/{ver}', codexHome: process.env.CODEX_HOME || root, platformFamily: process.platform === 'win32' ? 'windows' : 'unix', platformOs: process.platform === 'win32' ? 'windows' : process.platform }} }});
+  }} else if (msg.method === 'account/read') {{
+    send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
+  }} else if (msg.method === 'model/list') {{
+    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, supportedReasoningEfforts: [] }}], nextCursor: null }} }});
+  }} else if (msg.method === 'thread/goal/get') {{
+    send({{ id: msg.id, result: {{ goal: null }} }});
+  }} else if (msg.method === 'thread/start') {{
+    send({{ id: msg.id, result: {{ thread: {{ id: 'thr-parent' }}, model: 'gpt-5.4' }} }});
+  }} else if (msg.method === 'thread/fork') {{
+    const n = nextSeq();
+    send({{ id: msg.id, result: {{ thread: {{ id: `thr-fork-${{n}}`, forkedFromId: msg.params?.threadId ?? 'thr-parent' }}, model: 'gpt-5.4' }} }});
+  }} else if (msg.method === 'thread/resume') {{
+    const tid = msg.params?.threadId ?? '';
+    if (mode === 'not_found' && tid === 'thr-fork-2') {{
+      send({{ id: msg.id, error: {{ code: -32600, message: 'no rollout found for thread' }} }});
+    }} else if (mode === 'signed_out' && tid.startsWith('thr-fork-')) {{
+      send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
+    }} else {{
+      send({{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4' }} }});
+    }}
+  }} else if (msg.method === 'turn/start') {{
+    const n = nextSeq();
+    const tid = msg.params?.threadId ?? 'thr-parent';
+    const turnId = `turn-${{n}}`;
+    send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
+    send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
+    send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
+    send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+  }} else {{
+    send({{ id: msg.id, result: {{}} }});
+  }}
+}});
+"#
+        ),
+    )
+    .unwrap();
+    #[cfg(windows)]
+    let codex_bin = {
+        let p = bin_dir.join("codex.cmd");
+        std::fs::write(
+            &p,
+            "@echo off\r\nnode \"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+        )
+        .unwrap();
+        p
+    };
+    #[cfg(not(windows))]
+    let codex_bin = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = bin_dir.join("codex");
+        std::fs::write(
+            &p,
+            "#!/bin/sh\nexec node \"$(dirname \"$0\")/node_modules/@openai/codex/bin/codex.js\" \"$@\"\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&p, perms).unwrap();
+        p
+    };
+
+    let codex_home = base.join("codex-home");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let open_rt = || {
+        let mut last_err = None;
+        let mut opened = None;
+        for _ in 0..20 {
+            match BackendRuntime::open_in(profile.clone()) {
+                Ok(rt) => {
+                    opened = Some(rt);
+                    break;
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+        let rt = opened.unwrap_or_else(|| panic!("open runtime: {:?}", last_err));
+        let mut rx = rt.subscribe();
+        let wait_init = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < wait_init {
+            if matches!(
+                rx.try_recv(),
+                Ok(BackendEvent::HarnessRefreshFinished { .. })
+            ) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        rt.settings()
+            .set_harness_override(
+                "codex",
+                Some(codex_bin.to_str().unwrap()),
+                Some(codex_home.to_str().unwrap()),
+            )
+            .expect("override codex binary");
+        rt.rediscover_harnesses_blocking();
+        rt
+    };
+    let wait_turn_complete = |rt: &BackendRuntime, pid: &str, cid: &str, want_turns: usize| {
+        let mut rx = rt.subscribe();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            while let Ok(ev) = rx.try_recv() {
+                if let BackendEvent::SendFailed { chat_id, error, .. } = ev
+                    && chat_id == cid
+                {
+                    panic!(
+                        "SendFailed on {cid}: {error}; rpc={}",
+                        std::fs::read_to_string(&log_file).unwrap_or_default()
+                    );
+                }
+            }
+            if let Ok(page) = rt.load_chat_page(pid, cid) {
+                let done = page
+                    .turns
+                    .as_slice()
+                    .iter()
+                    .filter(|t| t.state == sage_acp_protocol::lifecycle::TurnState::Completed)
+                    .count();
+                if done >= want_turns {
+                    return page;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        panic!(
+            "timed out waiting for {want_turns} completed turns on {cid}; rpc={}",
+            std::fs::read_to_string(&log_file).unwrap_or_default()
+        );
+    };
+    let count_rpc = |method: &str| -> usize {
+        std::fs::read_to_string(&log_file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|v| v.get("method").and_then(|m| m.as_str()) == Some(method))
+            .count()
+    };
+
+    // Phase 1: send turn on parent, fork child1 and child2, then drop runtime (full restart).
+    let (proj_id, child1_id, child2_id) = {
+        let rt = open_rt();
+        let proj = rt.create_project(&repo).unwrap().project.unwrap();
+        let parent_id = rt.create_chat(&proj.id).unwrap();
+        rt.send_prompt_async(SendPromptRequest {
+            project_id: proj.id.clone(),
+            chat_id: parent_id.clone(),
+            binding_id: "codex-app-server".into(),
+            model_id: Some("gpt-5.4".into()),
+            effort: None,
+            access_mode: SessionAccessMode::WorkspaceWrite,
+            prompt_text: "hello parent".into(),
+            images: Vec::new(),
+        });
+        let parent_page = wait_turn_complete(&rt, &proj.id, &parent_id, 1);
+        let turn1 = parent_page.turns.as_slice()[0].id.as_str().to_owned();
+        let c1 = rt
+            .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
+            .expect("fork child1");
+        let c2 = rt
+            .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
+            .expect("fork child2");
+        (proj.id, c1, c2)
+    };
+
+    // Phase 2: restart runtime with -32600 no-rollout on child1 -> re-forks ONCE and succeeds.
+    std::fs::write(&mode_file, "not_found").unwrap();
+    let forks_before_not_found = count_rpc("thread/fork");
+    {
+        let rt = open_rt();
+        rt.send_prompt_async(SendPromptRequest {
+            project_id: proj_id.clone(),
+            chat_id: child1_id.clone(),
+            binding_id: "codex-app-server".into(),
+            model_id: Some("gpt-5.4".into()),
+            effort: None,
+            access_mode: SessionAccessMode::WorkspaceWrite,
+            prompt_text: "after restart".into(),
+            images: Vec::new(),
+        });
+        let c1_page = wait_turn_complete(&rt, &proj_id, &child1_id, 2);
+        assert_eq!(
+            count_rpc("thread/fork") - forks_before_not_found,
+            1,
+            "P2-6: not-found resume error must trigger exactly ONE lazy re-fork"
+        );
+        assert_eq!(
+            c1_page.sessions.as_slice().len(),
+            2,
+            "P3-1: in-place v41 rebind adds 0 extra session rows on child1 (parent + 1 child)"
+        );
+    }
+
+    // Phase 3: restart runtime with -32000 sign-in required on child2 -> surfaces sign-in error, ZERO re-fork.
+    std::fs::write(&mode_file, "signed_out").unwrap();
+    let forks_before_auth = count_rpc("thread/fork");
+    {
+        let rt = open_rt();
+        let mut rx = rt.subscribe();
+        rt.send_prompt_async(SendPromptRequest {
+            project_id: proj_id.clone(),
+            chat_id: child2_id.clone(),
+            binding_id: "codex-app-server".into(),
+            model_id: Some("gpt-5.4".into()),
+            effort: None,
+            access_mode: SessionAccessMode::WorkspaceWrite,
+            prompt_text: "while signed out".into(),
+            images: Vec::new(),
+        });
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut got_err = None;
+        while Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(BackendEvent::SendFailed { chat_id, error, .. }) if chat_id == child2_id => {
+                    got_err = Some(error);
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(30)),
+            }
+        }
+        let msg = got_err.expect("P2-6: signed-out resume error must emit SendError");
+        assert!(
+            msg.to_ascii_lowercase().contains("sign-in"),
+            "P2-6: signed-out resume error must surface sign-in message, got: {msg}"
+        );
+        assert_eq!(
+            count_rpc("thread/fork"),
+            forks_before_auth,
+            "P2-6: signed-out resume error must NEVER trigger lazy re-fork"
+        );
+    }
     let _ = std::fs::remove_dir_all(&base);
 }

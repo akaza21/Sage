@@ -11,6 +11,25 @@ use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 use crate::state::{SidebarRailTab, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
 
+pub(super) struct RowCtx<'a> {
+    pub(super) scope: &'static str,
+    pub(super) project_id: &'a str,
+    pub(super) project_name: Option<&'a str>,
+    pub(super) branch_name: Option<&'a str>,
+    pub(super) device_name: &'a str,
+    pub(super) harness_brand: Option<HarnessBrand>,
+    pub(super) linked_pr: Option<&'a ChatPullRequest>,
+    pub(super) diff_stats: Option<(u64, u64)>,
+    pub(super) enrichment: SidebarEnrichment,
+    pub(super) show_branches: bool,
+    pub(super) indent: bool,
+    pub(super) active_cid: Option<&'a str>,
+    pub(super) split_ids: Option<(&'a str, &'a str)>,
+    pub(super) show_badges: bool,
+    pub(super) show_timestamps: bool,
+    pub(super) now_ms: i64,
+}
+
 pub(super) struct ListViewParams<'a> {
     pub(super) rail_tab: SidebarRailTab,
     pub(super) sort_by: SidebarSortBy,
@@ -224,4 +243,104 @@ pub(super) fn render_sidebar_bootstrap_state(
                 retry(),
             )),
     )
+}
+
+impl super::AgentSidebar {
+    /// Maintains bounded per-chat focus handles and painted-bounds trackers (`P2-3`, `KK1`).
+    pub(super) fn sync_row_handles(
+        &mut self,
+        snap: &SidebarSnapshot,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut live_ids: HashSet<&str> = HashSet::new();
+        for c in snap
+            .projects
+            .iter()
+            .chain(snap.unscoped_chats.iter())
+            .flat_map(|p| p.rail_chats.iter())
+        {
+            live_ids.insert(c.id.as_str());
+            self.row_focus_handles
+                .entry(c.id.clone())
+                .or_insert_with(|| {
+                    (
+                        cx.focus_handle().tab_stop(true),
+                        cx.focus_handle().tab_stop(true),
+                        cx.focus_handle().tab_stop(true),
+                    )
+                });
+            self.row_bounds.entry(c.id.clone()).or_default();
+        }
+        self.row_focus_handles
+            .retain(|cid, _| live_ids.contains(cid.as_str()));
+        self.row_bounds
+            .retain(|cid, _| live_ids.contains(cid.as_str()));
+    }
+
+    /// Clears stale row hover cards and cached bounds whenever the visible row order changes
+    /// (list reorder, Done/Reopen, filter/sort change, bucket collapse) even under a still cursor (`KK1`).
+    pub(super) fn sync_visible_order(&mut self, next_order: Vec<String>) {
+        if self.last_visible_order != next_order {
+            self.last_visible_order = next_order;
+            self.clear_hover_state();
+            for cell in self.row_bounds.values() {
+                cell.set(None);
+            }
+        }
+    }
+
+    pub(super) fn render_list_row(
+        &self,
+        (scope, hide_project_label, indent): (&'static str, bool, bool),
+        (project, chat): (&ProjectListItem, &sage_domain::project::AgentRailChat),
+        params: &ListViewParams<'_>,
+        palette: SagePalette,
+        window: &gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::AnyElement {
+        use gpui::{IntoElement as _, ParentElement as _, SharedString, div};
+        let linked_pr = params.pull_requests.get(&chat.id).and_then(|v| v.first());
+        let row_ctx = super::rows::RowCtx {
+            scope,
+            project_id: &project.id,
+            project_name: (!hide_project_label && !project.name.trim().is_empty())
+                .then_some(project.name.as_str()),
+            branch_name: super::inbox_projection::resolve_chat_branch(
+                &project.id,
+                params.project_branches,
+                linked_pr,
+            ),
+            device_name: params.device_name,
+            harness_brand: super::inbox_projection::resolve_chat_brand(
+                chat,
+                params.chat_brands,
+                params.harnesses,
+            ),
+            linked_pr,
+            diff_stats: params.chat_diff_stats.get(&chat.id).copied(),
+            enrichment: params.enrichment,
+            show_branches: params.inbox_prefs.3,
+            indent,
+            active_cid: params.active_cid,
+            split_ids: params.split_ids,
+            show_badges: params.show_badges,
+            show_timestamps: params.show_timestamps,
+            now_ms: params.now_ms,
+        };
+        let row_el = self.render_chat_row(chat, false, &row_ctx, palette, window, cx);
+        if self.inbox_buckets.is_attention_fading(&chat.id) {
+            use gpui::{Animation, AnimationExt as _, Styled as _, ease_out_quint};
+            div()
+                .child(row_el)
+                .with_animation(
+                    SharedString::from(format!("inb-attn-fade-{}", chat.id)),
+                    Animation::new(std::time::Duration::from_millis(220))
+                        .with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(0.2 + 0.8 * delta),
+                )
+                .into_any_element()
+        } else {
+            row_el
+        }
+    }
 }

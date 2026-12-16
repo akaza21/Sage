@@ -60,7 +60,9 @@ pub fn settings_modal_dimensions(viewport_width: f32, viewport_height: f32) -> (
 pub use self::onboarding_flow::OnboardingStep;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
-pub use self::shortcuts::{EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS};
+pub use self::shortcuts::{
+    BROWSER_SHORTCUTS, EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS,
+};
 
 use gpui::{
     Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window,
@@ -140,7 +142,6 @@ pub struct SettingsView {
     pub(super) resources_loading: bool,
     pub(super) resource_poll_gen: u64,
     pub(super) browser_prefs: BrowserPreferences,
-    pub(super) browser_dev_mode: bool,
     browser_data: browser_data::BrowserDataState,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) pinned_project_id: Option<String>,
@@ -268,7 +269,6 @@ impl SettingsView {
             resources_loading: false,
             resource_poll_gen: 0,
             browser_prefs: snap.browser_prefs,
-            browser_dev_mode: snap.browser_dev_mode,
             browser_data,
             pinned_apps: Vec::new(),
             pinned_project_id: None,

@@ -9,7 +9,7 @@ use gpui_component::v_flex;
 
 use super::ChatPane;
 use crate::loading::{
-    DelayedPhase, RetryCallback, render_delayed_loading_box, render_load_error_box,
+    DelayedPhase, RetryCallback, render_delayed_loading_box_with_key, render_load_error_box,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -36,6 +36,10 @@ fn maybe_render_chat_load_state(
     palette: SagePalette,
     cx: &mut Context<ChatPane>,
 ) -> Option<AnyElement> {
+    if pane.state.read(cx).has_pending_visible_chat_loads() {
+        pane.state
+            .update(cx, |s, cx| s.flush_pending_chat_loads(cx));
+    }
     let (load_err, has_page) = {
         let s = pane.state.read(cx);
         (
@@ -56,7 +60,7 @@ fn maybe_render_chat_load_state(
             Box::new(move |cx: &mut App| {
                 let (p, c) = (pid.clone(), cid.clone());
                 st.update(cx, |s, cx| {
-                    s.reload_chat_page_async(p, c, cx);
+                    s.reload_chat_page(&p, &c, cx);
                     cx.notify();
                 });
             }) as RetryCallback
@@ -76,11 +80,19 @@ fn maybe_render_chat_load_state(
         ));
     }
     if loading {
+        let anim_key = format!("chat-loading-skeleton-{}", pane.slot.tag());
         return Some(wrap_with_composer(
             &pane.composer,
             "chat-loading-skeleton",
             phase != DelayedPhase::Hidden,
-            render_delayed_loading_box("chat-loading-skeleton", 4, phase, palette, make_retry()),
+            render_delayed_loading_box_with_key(
+                "chat-loading-skeleton",
+                anim_key,
+                4,
+                phase,
+                palette,
+                make_retry(),
+            ),
         ));
     }
     None

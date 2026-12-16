@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, relative,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, relative, svg,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -13,40 +13,25 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::downloads::{
-    DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot, has_active_downloads,
-    has_download_entries,
+    DownloadRowSnapshot, DownloadRowState, active_download_progress_pct,
+    browser_downloads_snapshot, has_unseen_downloads, mark_downloads_seen,
 };
-use super::downloads_ops::{
-    cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
-    open_download, remove_download, show_download_in_folder,
+use super::downloads_actions::{
+    cancel_download, clear_finished_downloads, format_bytes, open_download, remove_download,
+    show_download_in_folder,
 };
-
-fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.1} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.1} MB", b / MB)
-    } else if b >= KB {
-        format!("{:.0} KB", b / KB)
-    } else {
-        format!("{bytes} B")
-    }
-}
+use super::downloads_ops::{discard_dangerous_download, keep_dangerous_download};
 
 pub(super) fn render_downloads_toolbar_button(
     pane: &BrowserPane,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> Option<AnyElement> {
-    let has_entries = has_download_entries();
-    if !has_entries && !pane.downloads_open {
+    let progress_pct = active_download_progress_pct();
+    let unseen = has_unseen_downloads();
+    if progress_pct.is_none() && !unseen && !pane.downloads_open {
         return None;
     }
-    let active = has_active_downloads();
     Some(
         div()
             .id("browser-downloads-trigger")
@@ -55,42 +40,60 @@ pub(super) fn render_downloads_toolbar_button(
             .size(px(28.0))
             .flex_shrink_0()
             .rounded(px(7.0))
-            .border_1()
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when(pane.downloads_open, |d| {
-                d.bg(p.accent_surface).border_color(p.accent)
-            })
-            .when(!pane.downloads_open, |d| {
-                d.border_color(gpui::transparent_black())
-                    .hover(|h| h.bg(p.row_hover))
-            })
+            .when(pane.downloads_open, |d| d.bg(p.row_hover))
+            .hover(move |h| h.bg(p.row_hover))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.downloads_open = !this.downloads_open;
+                if this.downloads_open {
+                    mark_downloads_seen();
+                }
                 this.menu_open = false;
                 this.autofill_open = false;
                 this.omnibox.site_info_open = false;
                 cx.notify();
             }))
-            .child(if active {
-                crate::loading::render_spinner(
-                    "browser-downloads-spinner",
-                    crate::loading::SpinnerSize::Sm,
-                    p.accent,
-                    !pane.standby,
+            .when_some(progress_pct, |d, pct| {
+                let fill_path: SharedString = format!("ring/fill-{pct}.svg").into();
+                d.child(
+                    svg()
+                        .path("ring/track.svg")
+                        .size(px(22.0))
+                        .text_color(p.hairline_strong)
+                        .absolute(),
                 )
-            } else {
-                Icon::new(AssetIcon::Download)
-                    .size(px(14.0))
-                    .text_color(if pane.downloads_open {
-                        p.accent
-                    } else {
-                        p.text_secondary
-                    })
-                    .into_any_element()
+                .child(
+                    svg()
+                        .path(fill_path)
+                        .size(px(22.0))
+                        .text_color(p.accent)
+                        .absolute(),
+                )
             })
+            .child(Icon::new(AssetIcon::Download).size(px(14.0)).text_color(
+                if pane.downloads_open || progress_pct.is_some() {
+                    p.text_primary
+                } else {
+                    p.text_secondary
+                },
+            ))
+            .when(
+                unseen && progress_pct.is_none() && !pane.downloads_open,
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(4.0))
+                            .right(px(4.0))
+                            .size(px(5.0))
+                            .rounded_full()
+                            .bg(p.accent),
+                    )
+                },
+            )
             .into_any_element(),
     )
 }

@@ -143,9 +143,20 @@ pub struct BackendRuntime {
     pub(super) inner: Arc<RuntimeInner>,
 }
 
+pub(super) struct BackgroundTokioRuntime(Option<tokio::runtime::Runtime>);
+
+impl Drop for BackgroundTokioRuntime {
+    fn drop(&mut self) {
+        if let Some(rt) = self.0.take() {
+            rt.shutdown_background();
+        }
+    }
+}
+
 pub(super) struct RuntimeInner {
     pub profile_dir: PathBuf,
-    pub tokio: tokio::runtime::Runtime,
+    pub tokio: tokio::runtime::Handle,
+    _tokio_rt: BackgroundTokioRuntime,
     pub database: Database,
     pub settings: SettingsStore,
     pub acp: AcpService,
@@ -163,6 +174,7 @@ pub(super) struct RuntimeInner {
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
+    pub(crate) chat_page_load_delay_ms: std::sync::atomic::AtomicU64,
     pub events: broadcast::Sender<BackendEvent>,
 }
 
@@ -240,9 +252,11 @@ impl BackendRuntime {
             profile_dir.join("antigravity-models-cache.json"),
         );
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
+        let tokio_handle = tokio.handle().clone();
         let inner = Arc::new(RuntimeInner {
             profile_dir,
-            tokio,
+            tokio: tokio_handle,
+            _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
             database,
             settings,
             acp,
@@ -260,6 +274,7 @@ impl BackendRuntime {
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
+            chat_page_load_delay_ms: std::sync::atomic::AtomicU64::new(0),
             events,
         });
         let weak = Arc::downgrade(&inner);
@@ -335,7 +350,7 @@ impl BackendRuntime {
     }
 
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
-        self.inner.tokio.handle().clone()
+        self.inner.tokio.clone()
     }
 
     pub fn synced_acp_project_id(&self) -> Option<String> {

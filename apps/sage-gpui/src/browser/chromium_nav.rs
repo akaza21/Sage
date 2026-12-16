@@ -9,6 +9,11 @@ use super::cdp_pipe::CdpError;
 use super::chromium::{ChromiumSession, FrameSnapshot};
 use super::fetch::validate_and_normalize_url;
 
+pub(super) enum NavOutcome {
+    Committed(FrameSnapshot),
+    DownloadStarted,
+}
+
 impl ChromiumSession {
     fn send_nav_cdp(&self, method: &str, params: Value) -> Result<Value, CdpError> {
         self.bus
@@ -27,7 +32,7 @@ impl ChromiumSession {
             })
     }
 
-    pub(super) fn navigate(&mut self, url: &str) -> Result<FrameSnapshot, CdpError> {
+    pub(super) fn navigate(&mut self, url: &str) -> Result<NavOutcome, CdpError> {
         let normalized = validate_and_normalize_url(url).map_err(CdpError::Command)?;
         if self
             .sandbox
@@ -38,17 +43,27 @@ impl ChromiumSession {
                 "Navigation blocked in sandboxed preview.".into(),
             ));
         }
+        let prev_dl = super::downloads::download_begin_count();
         let nav = self.send_nav_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;
         if let Some(err) = nav
             .get("errorText")
             .and_then(Value::as_str)
             .filter(|e| !e.is_empty())
         {
+            if err == "net::ERR_ABORTED" {
+                for _ in 0..8 {
+                    self.drain_and_process_events();
+                    if super::downloads::download_begin_count() > prev_dl {
+                        return Ok(NavOutcome::DownloadStarted);
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
             return Err(CdpError::Command(format!("Navigation failed: {err}")));
         }
         self.wait_for_ready();
         self.drain_and_process_events();
-        self.capture_frame()
+        self.capture_frame().map(NavOutcome::Committed)
     }
 
     pub(super) fn go_back(&mut self) -> Result<FrameSnapshot, CdpError> {
@@ -133,25 +148,35 @@ impl ChromiumSession {
         // P2-6: read error-page state from cached `Page.frameNavigated` events (zero extra RPC).
         let is_error_page = self.audio.top_frame_is_error;
         let title = if is_error_page {
-            // P3-6: Chromium's net-error `document.title` is normally the bare host; read its
-            // visible heading (`h1`) so the tab shows "This site can't be reached" (GG5).
-            self.send_cdp(
-                "Runtime.evaluate",
-                json!({
-                    "expression": "(document.querySelector('h1')?.innerText || '').trim()",
-                    "returnByValue": true,
-                }),
-            )
-            .ok()
-            .and_then(|v| {
-                v.pointer("/result/value")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
-            .unwrap_or(title)
+            // P3-6 & P3-12: read Chromium's net-error `h1` once per error URL and cache it so
+            // subsequent `read_nav_state` polls add zero `Runtime.evaluate` RPCs.
+            if let Some((cached_url, cached_h1)) = &self.last_error_h1
+                && cached_url == &url
+            {
+                cached_h1.clone()
+            } else {
+                let h1 = self
+                    .send_cdp(
+                        "Runtime.evaluate",
+                        json!({
+                            "expression": "(document.querySelector('h1')?.innerText || '').trim()",
+                            "returnByValue": true,
+                        }),
+                    )
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/result/value")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or(title);
+                self.last_error_h1 = Some((url.clone(), h1.clone()));
+                h1
+            }
         } else {
+            self.last_error_h1 = None;
             title
         };
         self.last_title.clone_from(&title);

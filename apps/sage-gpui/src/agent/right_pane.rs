@@ -301,7 +301,7 @@ impl Render for AgentRightPane {
         if let RightPaneLens::Browser(id) = lens
             && !self.browsers.contains_key(&id)
         {
-            let _ = self.ensure_browser_tab(id, true, window, cx);
+            let _ = self.mount_browser_tab(id, true, window, cx);
         }
         let changes = if lens == RightPaneLens::Changes {
             changes::apply_pending_diff_focus(self, cx);

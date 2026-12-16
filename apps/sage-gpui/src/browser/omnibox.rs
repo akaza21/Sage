@@ -11,13 +11,13 @@ use gpui_component::input::InputEvent;
 use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
+use super::BrowserPane;
 use super::omnibox_rules::format_suggestion_url;
 pub use super::omnibox_rules::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
     sanitize_history_url, search_url, url_security_kind,
 };
-use super::{BrowserPane, EngineSurface};
 
 /// Disposable omnibox suggestions state owned by `BrowserPane` (`BP-2`).
 #[derive(Default)]
@@ -40,47 +40,9 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         self.programmatic_url_value = Some(value.clone());
+        self.url_dirty = false;
         self.url_input
             .update(cx, |input, cx| input.set_value(value, window, cx));
-    }
-
-    pub(super) fn sync_render_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_live()
-            || self
-                .autofill_url
-                .as_deref()
-                .is_some_and(|url| self.current_url.as_deref() != Some(url))
-        {
-            self.clear_autofill_state();
-        }
-        if let Some(url) = self.pending_url_sync.take() {
-            self.set_url_input_value(url, window, cx);
-        }
-        let cur_show_full = self.state.read(cx).browser_prefs.show_full_url;
-        if cur_show_full != self.last_show_full_url {
-            self.last_show_full_url = cur_show_full;
-            self.sync_unfocused_url_display(window, cx);
-        }
-        if self.ntp.needs_autofocus
-            && self.current_url.is_none()
-            && matches!(self.surface, EngineSurface::Idle)
-        {
-            self.ntp.needs_autofocus = false;
-            self.ntp_input.update(cx, |inp, cx| inp.focus(window, cx));
-        }
-        if self.pending_preview_focus && matches!(self.surface, EngineSurface::Live(_)) {
-            self.pending_preview_focus = false;
-            if !self.url_focused && self.pane_focus.contains_focused(window, cx) {
-                window.focus(&self.preview_focus, cx);
-            }
-        }
-        if self.pending_clear_pin_inputs {
-            self.pending_clear_pin_inputs = false;
-            self.pin_title_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            self.pin_url_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
     }
 
     pub(super) fn on_url_input_event(
@@ -94,7 +56,8 @@ impl BrowserPane {
                 self.warm_start(cx);
                 if !self.url_focused {
                     self.url_focused = true;
-                    if let Some(full) = self.current_url.clone()
+                    if !self.url_dirty
+                        && let Some(full) = self.current_url.clone()
                         && self.url_input.read(cx).value().as_str() != full.as_str()
                     {
                         // L1-again: programmatic full-URL expansion on focus must NOT emit a
@@ -103,10 +66,14 @@ impl BrowserPane {
                     }
                     let input = self.url_input.clone();
                     let pending_click = self.pending_url_select_all;
+                    let keep_edit = self.url_dirty;
                     window.defer(cx, move |_, cx| {
                         input.update(cx, |inp, cx| {
                             let n = inp.text().len();
-                            if n > 0 && (pending_click || inp.selected_range().is_empty()) {
+                            if !keep_edit
+                                && n > 0
+                                && (pending_click || inp.selected_range().is_empty())
+                            {
                                 inp.set_selected_range(0..n, cx);
                             }
                         });
@@ -118,7 +85,11 @@ impl BrowserPane {
                 self.pending_url_select_all = false;
                 self.url_mouse_down_pos = None;
                 self.close_omnibox_suggestions(cx);
-                self.sync_unfocused_url_display(window, cx);
+                // KK10: keep in-progress typed text across window blur/refocus; revert only on
+                // Escape, navigation commit, or tab switch.
+                if !self.url_dirty && window.is_window_active() {
+                    self.sync_unfocused_url_display(window, cx);
+                }
             }
             InputEvent::Change => {
                 let q = self.url_input.read(cx).value().to_string();
@@ -129,20 +100,13 @@ impl BrowserPane {
                 self.programmatic_url_value = None;
                 self.pending_url_select_all = false;
                 self.url_mouse_down_pos = None;
+                self.url_dirty = true;
                 if self.url_focused {
                     self.refresh_omnibox_suggestions(q, cx);
                 }
             }
             InputEvent::PressEnter { .. } => {
-                self.pending_url_select_all = false;
-                let selected_url = self
-                    .omnibox
-                    .selected
-                    .and_then(|idx| self.omnibox.suggestions.get(idx))
-                    .map(|s| s.url.clone());
-                let raw = self.url_input.read(cx).value().to_string();
-                self.close_omnibox_suggestions(cx);
-                self.submit_omnibox_input(raw, selected_url, window, cx);
+                self.submit_url_bar_enter(window, cx);
             }
         }
     }
@@ -189,7 +153,37 @@ impl BrowserPane {
         }
     }
 
-    pub(super) fn on_url_bar_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn submit_url_bar_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_url_select_all = false;
+        self.url_dirty = false;
+        let selected_url = self
+            .omnibox
+            .selected
+            .and_then(|idx| self.omnibox.suggestions.get(idx))
+            .map(|s| s.url.clone());
+        let raw = self.url_input.read(cx).value().to_string();
+        self.close_omnibox_suggestions(cx);
+        self.submit_omnibox_input(raw, selected_url, window, cx);
+    }
+
+    pub(super) fn revert_url_bar_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_omnibox_suggestions(cx);
+        self.url_dirty = false;
+        let target = self.current_url.clone().unwrap_or_default();
+        self.set_url_input_value(target, window, cx);
+    }
+
+    pub(super) fn on_url_bar_key_down(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.keystroke.key.as_str() == "escape" {
+            self.revert_url_bar_edit(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if (!self.omnibox.open && !self.omnibox.ntp_open) || self.omnibox.suggestions.is_empty() {
             return;
         }
@@ -210,10 +204,6 @@ impl BrowserPane {
                 });
                 cx.stop_propagation();
                 cx.notify();
-            }
-            "escape" => {
-                self.close_omnibox_suggestions(cx);
-                cx.stop_propagation();
             }
             _ => {}
         }

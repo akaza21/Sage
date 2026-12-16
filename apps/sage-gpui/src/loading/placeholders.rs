@@ -37,12 +37,24 @@ pub fn render_delayed_loading_box(
     palette: SagePalette,
     on_retry: Option<RetryCallback>,
 ) -> AnyElement {
+    render_delayed_loading_box_with_key(id, id, rows, phase, palette, on_retry)
+}
+
+/// Variant taking a caller-unique animation key (`P2-5`) while preserving the stable `id` prefix.
+pub fn render_delayed_loading_box_with_key(
+    id: &'static str,
+    anim_key: impl Into<SharedString>,
+    rows: usize,
+    phase: DelayedPhase,
+    palette: SagePalette,
+    on_retry: Option<RetryCallback>,
+) -> AnyElement {
     let mut col = v_flex().w_full().gap(px(10.0));
     if phase == DelayedPhase::Hidden {
         return col.into_any_element();
     }
     col = col.child(render_list_skeleton_view(
-        ElementId::from(id),
+        ElementId::from(anim_key.into()),
         rows,
         &palette,
         true,
@@ -50,6 +62,7 @@ pub fn render_delayed_loading_box(
     ));
     if phase == DelayedPhase::Slow {
         let mut row = h_flex()
+            .debug_selector(move || format!("{id}-slow"))
             .gap(px(8.0))
             .items_center()
             .text_xs()
@@ -59,6 +72,7 @@ pub fn render_delayed_loading_box(
             row = row.child(
                 div()
                     .id(SharedString::from(format!("{id}-retry")))
+                    .debug_selector(move || format!("{id}-retry"))
                     .px(px(8.0))
                     .py(px(2.0))
                     .rounded(px(5.0))

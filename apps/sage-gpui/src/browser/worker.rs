@@ -109,6 +109,9 @@ impl SessionWorker {
                 | C::SetScreencast(_)
                 | C::SetFrozen(_)
                 | C::SetMuted(_)
+                | C::SetCommentMode(_)
+                | C::CommentHover(_, _)
+                | C::SetConsoleSubscribed(_)
         ) {
             let tag = std::mem::discriminant(&cmd);
             s.pending_cmds
@@ -335,6 +338,16 @@ fn run_worker(
         // P2-6: update nav metadata from events without screenshots, and run favicon capture
         // on a detached background thread so worker input commands never block.
         if !is_sandbox && !frozen {
+            let console_evs = session.take_console_events();
+            if !console_evs.is_empty() {
+                ctx.out.push(|b| {
+                    for ev in console_evs {
+                        if b.console_events.len() < 64 {
+                            b.console_events.push(ev);
+                        }
+                    }
+                });
+            }
             if let Some(meta) = session.take_nav_meta_update() {
                 ctx.out.push(|b| b.nav_meta = Some(meta));
             }

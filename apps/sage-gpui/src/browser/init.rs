@@ -7,11 +7,18 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::native_dialog::acquire_native_dialog_guard;
+use crate::native_dialog::{SaveFileFilter, extract_win32_hwnd, prompt_save_path_with_filter};
 use crate::state::WorkbenchState;
 
-use super::downloads::{downloads_revision, has_active_downloads, take_download_toasts};
-use super::downloads_ops::{cancel_download, claim_next_save_as_prompt, complete_save_as_download};
+use super::downloads::{
+    downloads_revision, has_active_downloads, has_pending_download_side_effects,
+    take_download_toasts,
+};
+use super::downloads_actions::cancel_download;
+use super::downloads_ops::{
+    claim_next_save_as_prompt, complete_save_as_download, finish_save_as_dialog,
+    resolve_save_as_initial_dir,
+};
 use super::viewport_hygiene::{ArtifactSandboxConfig, BrowserPaneMode};
 use super::warm_start::{DeviceViewport, EngineSurface};
 use super::{BROWSER_URL_PLACEHOLDER, BrowserPane, ntp, omnibox};
@@ -60,6 +67,7 @@ impl BrowserPane {
         let url_input = mk_input(BROWSER_URL_PLACEHOLDER, window, cx);
         let ntp_input = mk_input(BROWSER_URL_PLACEHOLDER, window, cx);
         let find_input = mk_input("Find in page…", window, cx);
+        let comment_input = mk_input("Add comment for agent…", window, cx);
         let pin_title_input = mk_input("App title", window, cx);
         let pin_url_input = mk_input("https://example.com", window, cx);
 
@@ -82,6 +90,15 @@ impl BrowserPane {
                     this.step_find_in_page(if *secondary || *shift { -1 } else { 1 }, cx);
                 }
                 _ => {}
+            },
+        );
+        let comment_sub = cx.subscribe_in(
+            &comment_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_comment_card(window, cx);
+                }
             },
         );
         let pin_url_sub = cx.subscribe_in(
@@ -132,12 +149,19 @@ impl BrowserPane {
             url_input,
             ntp_input,
             find_input,
+            comment_input,
             pin_title_input,
             pin_url_input,
             viewport: DeviceViewport::Desktop,
             rotated: false,
             zoom_pct: 100,
-            annotate_active: false,
+            comment_mode: false,
+            comment_drag: None,
+            comment_target: None,
+            comment_ordinal: 1,
+            pending_comment_focus: false,
+            last_comment_hover: None,
+            console: super::console_drawer::ConsoleDrawerState::default(),
             menu_open: false,
             downloads_open: false,
             last_downloads_rev: 0,
@@ -154,7 +178,6 @@ impl BrowserPane {
             current_url: None,
             surface: EngineSurface::Idle,
             last_live_frame: None,
-            last_inspected: None,
             worker: None,
             worker_seq: 0,
             frame_bounds: Rc::new(Cell::new(None)),
@@ -168,6 +191,8 @@ impl BrowserPane {
             pending_clear_pin_inputs: false,
             nav_seq: 0,
             find_seq: 0,
+            find_in_flight: false,
+            find_pending_step: 0,
             worker_task: None,
             resize_task: None,
             find_task: None,
@@ -175,12 +200,11 @@ impl BrowserPane {
             standby: false,
             autofill_open: false,
             autofill_loading: false,
-            autofill_started_at: None,
+            autofill_delay: crate::loading::DelayedLoadTracker::default(),
             autofill_items: Vec::new(),
             autofill_error: None,
             autofill_url: None,
             autofill_task: None,
-            autofill_delay_task: None,
             pane_focus: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             pending_preview_focus: false,
@@ -192,6 +216,7 @@ impl BrowserPane {
             audible: false,
             muted: false,
             url_focused: false,
+            url_dirty: false,
             pending_url_select_all: false,
             url_mouse_down_pos: None,
             programmatic_url_value: None,
@@ -204,6 +229,7 @@ impl BrowserPane {
                 url_sub,
                 ntp_sub,
                 find_sub,
+                comment_sub,
                 pin_url_sub,
                 state_sub,
                 release_sub,
@@ -219,12 +245,16 @@ impl BrowserPane {
 
     pub(super) fn poll_downloads_side_effects(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.last_downloads_rev = downloads_revision();
+        // P3-5: only run the 250 ms watch loop while a download is active, the popover is open,
+        // or a side effect is pending (zero background polling on idle browsing tabs).
         let should_watch = !self.standby
-            && (self.worker.is_some() || self.downloads_open || has_active_downloads());
+            && (self.downloads_open
+                || has_active_downloads()
+                || has_pending_download_side_effects());
         if should_watch && self.downloads_watch_task.is_none() {
             self.downloads_watch_task = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -234,9 +264,9 @@ impl BrowserPane {
                     let keep = this
                         .update(cx, |pane, cx| {
                             let active = !pane.standby
-                                && (pane.worker.is_some()
-                                    || pane.downloads_open
-                                    || has_active_downloads());
+                                && (pane.downloads_open
+                                    || has_active_downloads()
+                                    || has_pending_download_side_effects());
                             if !active {
                                 pane.downloads_watch_task = None;
                                 return false;
@@ -257,6 +287,9 @@ impl BrowserPane {
         } else if !should_watch {
             self.downloads_watch_task = None;
         }
+        if !has_pending_download_side_effects() {
+            return;
+        }
         let toasts = take_download_toasts();
         if !toasts.is_empty() {
             self.state.update(cx, |s, cx| {
@@ -266,15 +299,25 @@ impl BrowserPane {
                 cx.notify();
             });
         }
-        if let Some((id, file_name, folder)) = claim_next_save_as_prompt() {
+        // P1-1 & P3-6: zero filesystem I/O on render; resolve folder off-thread and reuse
+        // `native_dialog::prompt_save_path_with_filter` with real owner HWND + full dialog guard.
+        if let Some((id, file_name, configured_dir)) = claim_next_save_as_prompt() {
             let state = self.state.clone();
-            let rx = cx.prompt_for_new_path(&folder, Some(&file_name));
+            let owner_hwnd = extract_win32_hwnd(window);
             cx.spawn(async move |this, cx| {
-                let _guard = acquire_native_dialog_guard();
-                let picked = match rx.await {
-                    Ok(Ok(path)) => path,
-                    _ => None,
+                let initial_dir = cx
+                    .background_executor()
+                    .spawn(async move { resolve_save_as_initial_dir(configured_dir.as_deref()) })
+                    .await;
+                let filter = SaveFileFilter {
+                    description: "All files (*.*)",
+                    pattern: "*.*",
+                    default_ext: "",
                 };
+                let picked =
+                    prompt_save_path_with_filter(owner_hwnd, initial_dir, file_name, filter, cx)
+                        .await;
+                finish_save_as_dialog();
                 match picked {
                     Some(path) => {
                         if let Err(err) = complete_save_as_download(id, &path) {
@@ -291,6 +334,50 @@ impl BrowserPane {
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
+        }
+    }
+
+    pub(super) fn sync_render_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_live()
+            || self
+                .autofill_url
+                .as_deref()
+                .is_some_and(|url| self.current_url.as_deref() != Some(url))
+        {
+            self.clear_autofill_state();
+        }
+        if let Some(url) = self.pending_url_sync.take() {
+            self.set_url_input_value(url, window, cx);
+        }
+        let cur_show_full = self.state.read(cx).browser_prefs.show_full_url;
+        if cur_show_full != self.last_show_full_url {
+            self.last_show_full_url = cur_show_full;
+            self.sync_unfocused_url_display(window, cx);
+        }
+        if self.ntp.needs_autofocus
+            && self.current_url.is_none()
+            && matches!(self.surface, super::EngineSurface::Idle)
+        {
+            self.ntp.needs_autofocus = false;
+            self.ntp_input.update(cx, |inp, cx| inp.focus(window, cx));
+        }
+        if self.pending_preview_focus && matches!(self.surface, super::EngineSurface::Live(_)) {
+            self.pending_preview_focus = false;
+            if !self.url_focused && self.pane_focus.contains_focused(window, cx) {
+                window.focus(&self.preview_focus, cx);
+            }
+        }
+        if self.pending_comment_focus && self.comment_target.is_some() {
+            self.pending_comment_focus = false;
+            self.comment_input
+                .update(cx, |inp, cx| inp.focus(window, cx));
+        }
+        if self.pending_clear_pin_inputs {
+            self.pending_clear_pin_inputs = false;
+            self.pin_title_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.pin_url_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
         }
     }
 }

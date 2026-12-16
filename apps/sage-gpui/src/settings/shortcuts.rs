@@ -80,6 +80,26 @@ pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+V", "Paste clipboard into terminal"),
 ];
 
+#[cfg(target_os = "macos")]
+pub const BROWSER_SHORTCUTS: &[(&str, &str)] = &[
+    ("Cmd+T", "New browser tab"),
+    ("Cmd+W", "Close browser tab"),
+    ("Cmd+L / F6", "Focus address bar"),
+    ("Cmd+F", "Find in page"),
+    ("Cmd+Shift+.", "Comment on page element or area"),
+    ("Cmd+Shift+J / F12", "Toggle page console"),
+];
+
+#[cfg(not(target_os = "macos"))]
+pub const BROWSER_SHORTCUTS: &[(&str, &str)] = &[
+    ("Ctrl+T", "New browser tab"),
+    ("Ctrl+W / Ctrl+F4", "Close browser tab"),
+    ("Ctrl+L / Alt+D / F6", "Focus address bar"),
+    ("Ctrl+F", "Find in page"),
+    ("Ctrl+Shift+.", "Comment on page element or area"),
+    ("Ctrl+Shift+J / F12", "Toggle page console"),
+];
+
 pub(super) fn render_shortcuts(
     _view: &SettingsView,
     palette: SagePalette,
@@ -105,6 +125,13 @@ pub(super) fn render_shortcuts(
             "Editor",
             "Active when focused inside an open file or diff tab.",
             EDITOR_SHORTCUTS,
+            palette,
+            &mono,
+        ))
+        .child(render_shortcut_table(
+            "Browser",
+            "Active when focused inside an in-app browser tab.",
+            BROWSER_SHORTCUTS,
             palette,
             &mono,
         ))

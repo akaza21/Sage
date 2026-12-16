@@ -120,6 +120,7 @@ impl BackendRuntime {
                     "Project folder is unavailable. Reopen the project and try again.".into(),
                 )
             })?;
+        let mut admitted = Some(admitted);
 
         let mut page = self
             .inner
@@ -150,6 +151,11 @@ impl BackendRuntime {
                 existing_model_id,
             } => (session_id, runtime_epoch, false, Some(existing_model_id)),
             SessionReusePlan::StartNew | SessionReusePlan::SwitchHead => {
+                let Some(admitted) = admitted.take() else {
+                    return Err(AppError::InvalidRequest(
+                        "Binding admission unavailable.".into(),
+                    ));
+                };
                 let replace_head = matches!(plan, SessionReusePlan::SwitchHead);
                 let requested_model = req
                     .model_id
@@ -284,6 +290,7 @@ impl BackendRuntime {
             let activated = match self
                 .activate_cold_session(ColdActivateRequest {
                     binding: &binding,
+                    admitted,
                     project_id: &proj_id,
                     chat_id: &chat_typed,
                     projection_revision: page.projection_revision,

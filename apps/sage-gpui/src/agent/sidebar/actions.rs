@@ -15,7 +15,18 @@ impl AgentSidebar {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<Self>,
     ) {
-        let (in_agent, rev, pinned_rev, git_rev, show_branches, proj_id, overlay, rail_tab, cid) = {
+        let (
+            in_agent,
+            rev,
+            pinned_rev,
+            git_rev,
+            show_branches,
+            proj_id,
+            overlay,
+            rail_tab,
+            cid,
+            done_ids,
+        ) = {
             let s = state.read(cx);
             (
                 s.window_mode == WorkbenchWindowMode::Agent,
@@ -27,14 +38,21 @@ impl AgentSidebar {
                 s.overlay,
                 s.sidebar_rail_tab,
                 s.active_chat_id.clone(),
+                s.done_chat_ids.clone(),
             )
         };
         let tab_changed = rail_tab != self.last_rail_tab;
-        let transient_reset =
-            overlay != self.last_overlay || tab_changed || cid != self.last_active_cid;
+        let done_changed = done_ids != self.last_done_ids;
+        let rev_changed = rev != self.last_rail_revision;
+        let transient_reset = overlay != self.last_overlay
+            || tab_changed
+            || cid != self.last_active_cid
+            || done_changed
+            || rev_changed;
         self.last_overlay = overlay;
         self.last_rail_tab = rail_tab;
         self.last_active_cid = cid;
+        self.last_done_ids = done_ids;
         if !in_agent {
             if self.was_agent_mode {
                 self.clear_transient(cx);

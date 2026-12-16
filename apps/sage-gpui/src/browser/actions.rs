@@ -41,10 +41,11 @@ impl BrowserPane {
         }
         self.pending_url_select_all = false;
         self.url_focused = true;
+        let keep_edit = self.url_dirty;
         self.url_input.update(cx, |inp, cx| {
             inp.focus(window, cx);
             let len = inp.text().len();
-            if len > 0 {
+            if !keep_edit && len > 0 {
                 inp.set_selected_range(0..len, cx);
             }
         });

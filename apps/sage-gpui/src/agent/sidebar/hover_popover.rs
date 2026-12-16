@@ -2,14 +2,19 @@
 //! to the right of the sidebar when hovering a thread row or PR badge.
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement as _, Styled as _, deferred, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
+use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{ChatPullRequest, PullRequestState};
 
+use super::AgentSidebar;
+use super::actions::format_relative_age;
+use super::inbox_projection::resolve_chat_brand;
+use super::state_ops::SidebarSnapshot;
 use crate::agent::brand_color;
 use crate::theme::{SagePalette, harness_brand_icon};
 
@@ -24,6 +29,32 @@ pub(super) struct ThreadHoverInfo<'a> {
     pub pr: Option<&'a ChatPullRequest>,
     pub pr_focused: bool,
     pub left_anchor_px: f32,
+    pub top_anchor_px: f32,
+}
+
+/// Anchors a thread/PR hover card beside its hovered row (`KK1`), flipping above the row's
+/// bottom edge and clamping inside the sidebar viewport so it never sticks to the top or clips.
+pub(super) fn compute_hover_card_top(
+    row_bounds: gpui::Bounds<gpui::Pixels>,
+    container_origin_y: f32,
+    viewport_h: f32,
+    estimated_card_h: f32,
+) -> Option<f32> {
+    let row_top = f32::from(row_bounds.origin.y) - container_origin_y;
+    let row_h = f32::from(row_bounds.size.height);
+    let row_bottom = row_top + row_h;
+    let container_h = (viewport_h - container_origin_y).max(estimated_card_h + 16.0);
+    if row_h <= 0.0 || row_bottom < 0.0 || row_top > container_h {
+        return None;
+    }
+    let margin = 8.0_f32;
+    let max_top = (container_h - estimated_card_h - margin).max(margin);
+    let preferred = if row_top + estimated_card_h + margin <= container_h {
+        row_top
+    } else {
+        row_bottom - estimated_card_h
+    };
+    Some(preferred.clamp(margin, max_top))
 }
 
 pub(super) fn pr_state_style(
@@ -194,8 +225,9 @@ pub(super) fn render_thread_hover_popover(
 
     deferred(
         div()
+            .debug_selector(|| "sidebar-hover-card".into())
             .absolute()
-            .top(px(84.0))
+            .top(px(info.top_anchor_px))
             .left(px(info.left_anchor_px))
             .child(card),
     )
@@ -292,4 +324,73 @@ fn render_pr_card(pr: &ChatPullRequest, palette: SagePalette) -> gpui::Div {
                     .child(format!("by @{author}")),
             )
         })
+}
+
+impl AgentSidebar {
+    pub(super) fn render_thread_hover_overlay(
+        &self,
+        snap: &SidebarSnapshot,
+        viewport_h: f32,
+        now_ms: i64,
+    ) -> Option<AnyElement> {
+        let hid = self.hovered_chat_id.as_deref()?;
+        let row_bounds = self.row_bounds.get(hid).and_then(|c| c.get())?;
+        let (proj, chat) = snap
+            .projects
+            .iter()
+            .chain(snap.unscoped_chats.iter())
+            .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
+            .find(|(_, c)| c.id == hid)?;
+        let vm = self.rail_statuses.get(&chat.id).copied();
+        let status_label = if snap.done_ids.contains(&chat.id) {
+            "Done"
+        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Failed) {
+            "Failed"
+        } else if vm.and_then(|v| v.attention).is_some() {
+            "Needs input"
+        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Interrupted) {
+            "Interrupted"
+        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
+            "Working"
+        } else {
+            "Ready to review"
+        };
+        let h_brand = resolve_chat_brand(chat, &snap.chat_brands, &snap.harnesses);
+        let h_name = h_brand
+            .and_then(|b| snap.harnesses.iter().find(|h| h.brand == Some(b)))
+            .map(|h| h.name.as_str());
+        let age = format_relative_age(chat.updated_at, now_ms);
+        let pr = snap.pull_requests.get(&chat.id).and_then(|v| v.first());
+        let pr_focused = self.hovered_pr_chat_id.as_deref() == Some(chat.id.as_str());
+        let container_origin_y = self
+            .sidebar_origin
+            .get()
+            .map_or(40.0, |b| f32::from(b.origin.y));
+        let est_card_h = if pr_focused && pr.is_some() {
+            164.0
+        } else if pr.is_some() {
+            136.0
+        } else {
+            84.0
+        };
+        let top_anchor_px =
+            compute_hover_card_top(row_bounds, container_origin_y, viewport_h, est_card_h)?;
+        let display_title = crate::shell::display_chat_title(&chat.title);
+        Some(render_thread_hover_popover(
+            &ThreadHoverInfo {
+                title: &display_title,
+                status_label,
+                project_name: (!proj.name.trim().is_empty()).then_some(proj.name.as_str()),
+                device_name: &snap.device_name,
+                harness_name: h_name,
+                harness_brand: h_brand,
+                age: &age,
+                pr,
+                pr_focused,
+                left_anchor_px: 48.0 + snap.sidebar_width + 10.0,
+                top_anchor_px,
+            },
+            snap.palette,
+        ))
+    }
 }

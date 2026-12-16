@@ -11,12 +11,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::cdp_wire::wipe_string;
-use super::chromium::{
-    CdpError, ChromiumSession, FrameSnapshot, InspectedElement, MAX_SCREENSHOT_BYTES,
-};
+use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, MAX_SCREENSHOT_BYTES};
 use super::dom_scripts::{
-    AutofillOutcome, build_autofill_script, build_inspect_script, encode_json_string_prealloc,
-    parse_autofill_outcome, parse_inspected_element,
+    AutofillOutcome, build_autofill_script, encode_json_string_prealloc, parse_autofill_outcome,
 };
 
 #[derive(Clone)]
@@ -295,17 +292,6 @@ impl ChromiumSession {
         }
         thread::sleep(Duration::from_millis(120));
         self.capture_frame()
-    }
-
-    pub(super) fn inspect_at(&mut self, x: f64, y: f64) -> Result<InspectedElement, CdpError> {
-        if self.sandbox.is_some() {
-            return Err(CdpError::Command(
-                "Element inspection is disabled in sandboxed preview.".into(),
-            ));
-        }
-        let expr = build_inspect_script(x, y).map_err(CdpError::Command)?;
-        let val = self.eval_value(&expr)?;
-        parse_inspected_element(&val).map_err(CdpError::Command)
     }
 
     pub(super) fn poll_screencast_frame(

@@ -191,7 +191,6 @@ pub(super) struct InitialSettingsSnapshot {
     pub artifact_prefs: ArtifactPreferences,
     pub transcript_display: TranscriptDisplayPrefs,
     pub browser_prefs: BrowserPreferences,
-    pub browser_dev_mode: bool,
     pub device_name: String,
     pub section: SettingsSection,
     pub section_rev: u64,
@@ -218,7 +217,6 @@ impl InitialSettingsSnapshot {
             artifact_prefs: st.artifact_preferences().unwrap_or_default(),
             transcript_display: state.transcript_display,
             browser_prefs: st.browser_preferences().unwrap_or_default(),
-            browser_dev_mode: st.browser_developer_mode().unwrap_or(false),
             device_name: state.local_device_name().to_owned(),
             section: state
                 .requested_settings_section

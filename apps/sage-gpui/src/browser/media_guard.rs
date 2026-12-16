@@ -382,6 +382,16 @@ impl AudioGuard {
     }
 
     pub(super) fn drain_events(&mut self, bus: &CdpPipeBus, session_id: &str, is_sandbox: bool) {
+        self.drain_events_with(bus, session_id, is_sandbox, |_| {});
+    }
+
+    pub(super) fn drain_events_with(
+        &mut self,
+        bus: &CdpPipeBus,
+        session_id: &str,
+        is_sandbox: bool,
+        mut on_event: impl FnMut(&Value),
+    ) {
         let mut sessions = Vec::with_capacity(1 + self.child_sessions.len());
         sessions.push(session_id.to_owned());
         sessions.extend(self.child_sessions.iter().cloned());
@@ -397,6 +407,7 @@ impl AudioGuard {
                     );
                     continue;
                 }
+                on_event(&msg);
                 self.handle_event(bus, is_sandbox, &msg);
             }
         }

@@ -200,7 +200,10 @@ pub(super) fn fork_turn_button(
         .xsmall()
         .compact()
         .tooltip(tip);
-    if in_flight || disabled_reason.is_some() {
+    if in_flight {
+        return btn.loading(true).disabled(true);
+    }
+    if disabled_reason.is_some() {
         return btn.disabled(true);
     }
     btn.on_click(move |_, _, cx| {
@@ -259,6 +262,7 @@ pub(super) fn rewind_turn_control(
             .ghost()
             .xsmall()
             .compact()
+            .loading(in_flight)
             .disabled(true)
             .tooltip(tip)
             .into_any_element();

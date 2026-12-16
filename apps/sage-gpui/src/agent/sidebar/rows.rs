@@ -9,10 +9,8 @@ use gpui::{
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
 use sage_ui_model::RailSessionStatus;
-use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use crate::agent::brand_color;
 use crate::popover::PopoverAnchor;
@@ -26,27 +24,9 @@ use super::row_actions::{
     RowStatusMark, render_branch_pill, render_row_pr_pill, render_row_status_mark,
 };
 use super::row_quick_actions::{
-    QuickActionStyle, render_row_done_button, render_row_line1_right_slot,
+    QuickActionStyle, render_row_done_slot, render_row_line1_right_slot,
 };
-
-pub(super) struct RowCtx<'a> {
-    pub(super) scope: &'static str,
-    pub(super) project_id: &'a str,
-    pub(super) project_name: Option<&'a str>,
-    pub(super) branch_name: Option<&'a str>,
-    pub(super) device_name: &'a str,
-    pub(super) harness_brand: Option<HarnessBrand>,
-    pub(super) linked_pr: Option<&'a ChatPullRequest>,
-    pub(super) diff_stats: Option<(u64, u64)>,
-    pub(super) enrichment: SidebarEnrichment,
-    pub(super) show_branches: bool,
-    pub(super) indent: bool,
-    pub(super) active_cid: Option<&'a str>,
-    pub(super) split_ids: Option<(&'a str, &'a str)>,
-    pub(super) show_badges: bool,
-    pub(super) show_timestamps: bool,
-    pub(super) now_ms: i64,
-}
+pub(super) use super::snapshot::RowCtx;
 
 impl AgentSidebar {
     pub(super) fn render_chat_row(
@@ -161,70 +141,92 @@ impl AgentSidebar {
             } else {
                 palette.text_dim
             };
-            // P2-7: natural Wave 43 line height (no fixed 22 px); Done/Reopen sits in an
-            // absolute right overlay so the PR pill, left metadata, and harness icon never shift.
+            // P2-3: left metadata + PR pill live in a clipped flex-1 group; Done/Reopen mounts
+            // in-flow in the empty right space beside the harness icon so nothing overlaps or shifts.
             h_flex()
-                .relative()
                 .w_full()
+                .h(px(16.0))
                 .gap(px(5.0))
                 .items_center()
                 .min_w_0()
                 .overflow_hidden()
                 .text_size(px(11.0))
                 .text_color(meta_fg)
-                .when(row.enrichment.show_project, |m| {
-                    m.when_some(row.project_name, |m, pname| {
-                        m.child(div().truncate().max_w(px(90.0)).child(pname.to_owned()))
-                    })
-                })
-                .when(row.enrichment.show_device && !dev_label.is_empty(), |m| {
-                    m.when(
-                        row.enrichment.show_project && row.project_name.is_some(),
-                        |m| m.child("·"),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(3.0))
-                            .items_center()
-                            .min_w_0()
-                            .child(
-                                Icon::new(AssetIcon::Laptop)
-                                    .size(px(10.5))
-                                    .text_color(meta_fg),
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .gap(px(5.0))
+                        .items_center()
+                        .when(row.enrichment.show_project, |m| {
+                            m.when_some(row.project_name, |m, pname| {
+                                m.child(div().truncate().max_w(px(90.0)).child(pname.to_owned()))
+                            })
+                        })
+                        .when(row.enrichment.show_device && !dev_label.is_empty(), |m| {
+                            m.when(
+                                row.enrichment.show_project && row.project_name.is_some(),
+                                |m| m.child("·"),
                             )
-                            .child(div().truncate().max_w(px(68.0)).child(dev_label)),
-                    )
-                })
-                .when_some(branch_name, |m, br| {
-                    m.child(render_branch_pill(br, meta_fg, palette))
-                })
-                .when_some(diff_stats, |m, (add, del)| {
-                    m.child(
-                        h_flex()
-                            .gap(px(3.0))
-                            .items_center()
-                            .text_size(px(10.0))
-                            .child(div().text_color(palette.diff_add).child(format!("+{add}")))
                             .child(
-                                div()
-                                    .text_color(palette.diff_delete)
-                                    .child(format!("−{del}")),
-                            ),
-                    )
-                })
-                .child(div().flex_1().min_w_0())
-                .when(row.enrichment.show_pr, |m| {
-                    m.when_some(row.linked_pr, |m, pr| {
-                        m.child(render_row_pr_pill(
-                            row.scope,
-                            &chat.id,
-                            pr,
-                            pr_st.clone(),
-                            palette,
-                            cx,
-                        ))
-                    })
-                })
+                                h_flex()
+                                    .gap(px(3.0))
+                                    .items_center()
+                                    .min_w_0()
+                                    .child(
+                                        Icon::new(AssetIcon::Laptop)
+                                            .size(px(10.5))
+                                            .text_color(meta_fg),
+                                    )
+                                    .child(div().truncate().max_w(px(68.0)).child(dev_label)),
+                            )
+                        })
+                        .when_some(branch_name, |m, br| {
+                            m.child(render_branch_pill(br, meta_fg, palette))
+                        })
+                        .when_some(diff_stats, |m, (add, del)| {
+                            m.child(
+                                h_flex()
+                                    .gap(px(3.0))
+                                    .items_center()
+                                    .text_size(px(10.0))
+                                    .child(
+                                        div().text_color(palette.diff_add).child(format!("+{add}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(palette.diff_delete)
+                                            .child(format!("−{del}")),
+                                    ),
+                            )
+                        })
+                        .when(row.enrichment.show_pr, |m| {
+                            m.when_some(row.linked_pr, |m, pr| {
+                                m.child(render_row_pr_pill(
+                                    row.scope,
+                                    &chat.id,
+                                    pr,
+                                    pr_st.clone(),
+                                    palette,
+                                    cx,
+                                ))
+                            })
+                        }),
+                )
+                .child(render_row_done_slot(
+                    show_more,
+                    QuickActionStyle {
+                        scope: row.scope,
+                        chat_id: &chat.id,
+                        is_active,
+                        palette,
+                    },
+                    done_target.clone(),
+                    done_fh.clone(),
+                    window,
+                    cx,
+                ))
                 .when(has_harness_icon, |m| {
                     let brand_dbg = format!("brand-{}-{}", row.scope, chat.id);
                     m.child(
@@ -232,28 +234,6 @@ impl AgentSidebar {
                             .debug_selector(move || brand_dbg.clone())
                             .flex_shrink_0()
                             .child(harness_brand_icon(row.harness_brand, 12.0, brand_tint)),
-                    )
-                })
-                .when(show_more, |m| {
-                    m.child(
-                        h_flex()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right(if has_harness_icon { px(16.0) } else { px(0.0) })
-                            .items_center()
-                            .child(render_row_done_button(
-                                QuickActionStyle {
-                                    scope: row.scope,
-                                    chat_id: &chat.id,
-                                    is_active,
-                                    palette,
-                                },
-                                done_target.clone(),
-                                done_fh.clone(),
-                                window,
-                                cx,
-                            )),
                     )
                 })
         });
@@ -277,18 +257,22 @@ impl AgentSidebar {
         let dbg_row_id = format!("row-{}-{}", row.scope, chat.id);
         let dbg_title_id = format!("title-{}-{}", row.scope, chat.id);
         let row_focus_ring = row_fh.as_ref().is_some_and(|f| f.is_focused(window));
+        let row_bounds_cell = self.row_bounds.get(&chat.id).cloned();
         h_flex()
             .id(SharedString::from(dbg_row_id.clone()))
             .debug_selector(move || dbg_row_id.clone())
             .relative()
-            .min_h(if show_meta { px(40.0) } else { px(30.0) })
+            .min_h(if show_meta { px(42.0) } else { px(32.0) })
             .pl(pad_l)
             .pr(px(4.0))
-            .py(if show_meta { px(4.0) } else { px(2.0) })
-            .gap(px(6.0))
+            .py(if show_meta { px(5.0) } else { px(2.0) })
+            .gap(px(8.0))
             .rounded(px(8.0))
             .items_center()
-            .when_some(row_fh, |d, fh| d.track_focus(&fh))
+            .when_some(row_bounds_cell, |d, cell| {
+                d.child(crate::popover::bounds_tracker(cell))
+            })
+            .when_some(row_fh, |d, fh| d.track_focus(&fh).tab_index(0))
             .when(row_focus_ring, |d| {
                 d.border_1().border_color(palette.accent)
             })
@@ -332,14 +316,22 @@ impl AgentSidebar {
             )
             .child(
                 h_flex()
+                    .w(px(16.0))
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .cursor_default()
+                    .child(status_mark),
+            )
+            .child(
+                v_flex()
                     .id(SharedString::from(format!(
                         "open-{}-{}",
                         row.scope, chat.id
                     )))
                     .flex_1()
                     .min_w_0()
-                    .gap(px(8.0))
-                    .items_center()
+                    .gap(px(1.5))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -354,63 +346,45 @@ impl AgentSidebar {
                     }))
                     .child(
                         h_flex()
-                            .w(px(16.0))
-                            .flex_shrink_0()
+                            .w_full()
+                            .gap(px(5.0))
                             .items_center()
-                            .justify_center()
-                            .child(status_mark),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(1.5))
+                            .when(chat.pinned && !is_done, |d| {
+                                d.child(
+                                    Icon::new(AssetIcon::Pin)
+                                        .size(px(10.5))
+                                        .text_color(palette.text_dim),
+                                )
+                            })
                             .child(
-                                // P2-7: fixed 28 px right reserve + absolute right slot so title
-                                // width & ellipsis never change on hover for any row type.
-                                h_flex()
-                                    .relative()
-                                    .w_full()
-                                    .pr(px(28.0))
-                                    .gap(px(5.0))
-                                    .items_center()
-                                    .when(chat.pinned && !is_done, |d| {
-                                        d.child(
-                                            Icon::new(AssetIcon::Pin)
-                                                .size(px(10.5))
-                                                .text_color(palette.text_dim),
-                                        )
+                                div()
+                                    .debug_selector(move || dbg_title_id.clone())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.8))
+                                    .font_weight(if unread || is_active {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
                                     })
-                                    .child(
-                                        div()
-                                            .debug_selector(move || dbg_title_id.clone())
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(12.8))
-                                            .font_weight(if unread || is_active {
-                                                FontWeight::MEDIUM
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .text_color(if strong {
-                                                palette.text_primary
-                                            } else {
-                                                palette.text_secondary
-                                            })
-                                            .child(title),
-                                    )
-                                    .when(paired, |d| {
-                                        d.child(
-                                            Icon::new(AssetIcon::Columns2)
-                                                .size(px(11.5))
-                                                .text_color(palette.text_muted),
-                                        )
+                                    .text_color(if strong {
+                                        palette.text_primary
+                                    } else {
+                                        palette.text_secondary
                                     })
-                                    .when_some(line1_right, |d, slot| d.child(slot)),
+                                    .child(title),
                             )
-                            .when_some(meta_row, |col, m| col.child(m)),
-                    ),
+                            .when(paired, |d| {
+                                d.child(
+                                    Icon::new(AssetIcon::Columns2)
+                                        .size(px(11.5))
+                                        .text_color(palette.text_muted),
+                                )
+                            })
+                            .child(line1_right),
+                    )
+                    .when_some(meta_row, |col, m| col.child(m)),
             )
             .into_any_element()
     }

@@ -171,13 +171,15 @@ pub(super) fn render_composer_footer(
                     )
                 })
         })
-        .child(
+        .child({
+            let proj_tip: SharedString = props.project_name.to_owned().into();
+            let compact = props.narrow || props.split_active;
             h_flex()
                 .id(SharedString::from(format!("comp-foot-proj-{slot_tag}")))
                 .debug_selector(move || format!("comp-foot-proj-{slot_tag}"))
                 .h(px(25.0))
                 .min_w_0()
-                .flex_shrink(1.0)
+                .flex_shrink(if compact { 0.0 } else { 1.0 })
                 .px(px(layout.pill_px))
                 .gap(px(layout.pill_gap))
                 .items_center()
@@ -187,6 +189,7 @@ pub(super) fn render_composer_footer(
                 .border_color(border_for(ComposerPopover::Project))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .tooltip(move |w, cx| Tooltip::new(proj_tip.clone()).build(w, cx))
                 .on_click(move |_, win, cx| {
                     proj_c.update(cx, |c, cx| {
                         c.toggle_popover(ComposerPopover::Project, win, cx);
@@ -202,20 +205,22 @@ pub(super) fn render_composer_footer(
                             palette.text_dim
                         }),
                 )
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(layout.project_max_w))
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(if props.has_project {
-                            palette.text_body
-                        } else {
-                            palette.text_muted
-                        })
-                        .child(props.project_name.to_owned()),
-                ),
-        )
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .max_w(px(layout.project_max_w))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(if props.has_project {
+                                palette.text_body
+                            } else {
+                                palette.text_muted
+                            })
+                            .child(props.project_name.to_owned()),
+                    )
+                })
+        })
         .when(props.has_project, |row| {
             row.when_some(props.branch_name, |row, branch| {
                 let br_tip: SharedString = branch.to_owned().into();

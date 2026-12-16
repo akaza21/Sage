@@ -2,8 +2,8 @@
 //! and pinned web apps list with inline Edit controls in Linear card grammar.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
+    div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
@@ -43,18 +43,22 @@ pub(super) fn render_browser(
     };
     let show_full_url = view.browser_prefs.show_full_url;
     let search_engine = view.browser_prefs.search_engine;
-    let dev_mode = view.browser_dev_mode;
 
     let mut engine_chips = h_flex().items_center().gap(px(4.0));
     for eng in SearchEngine::ALL {
-        engine_chips = engine_chips.child(crate::popover::filter_chip(
-            SharedString::from(format!("browser-engine-{}", eng.as_str())),
-            eng.label(),
-            search_engine == eng,
-            true,
-            &palette,
-            cx.listener(move |this, _, _, cx| this.set_search_engine(eng, cx)),
-        ));
+        let eid = eng.as_str();
+        engine_chips = engine_chips.child(
+            div()
+                .debug_selector(move || format!("browser-engine-{eid}"))
+                .child(crate::popover::filter_chip(
+                    SharedString::from(format!("browser-engine-{eid}")),
+                    eng.label(),
+                    search_engine == eng,
+                    true,
+                    &palette,
+                    cx.listener(move |this, _, _, cx| this.set_search_engine(eng, cx)),
+                )),
+        );
     }
 
     let prefs_card = linear_card(palette)
@@ -62,14 +66,16 @@ pub(super) fn render_browser(
             "Show Full URL",
             "Display scheme and full path instead of shortened hostname in Browser.",
             palette,
-            switch_control(
-                "browser-show-full-url",
-                show_full_url,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_show_full_url(!show_full_url, cx);
-                }),
-            ),
+            div()
+                .debug_selector(|| "browser-show-full-url".into())
+                .child(switch_control(
+                    "browser-show-full-url",
+                    show_full_url,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_show_full_url(!show_full_url, cx);
+                    }),
+                )),
         ))
         .child(divider(palette))
         .child(setting_row(
@@ -77,36 +83,11 @@ pub(super) fn render_browser(
             "Engine used when typing search terms into the browser address bar.",
             palette,
             engine_chips,
-        ))
-        .child(divider(palette))
-        .child(setting_row(
-            "Developer Mode (CDP Access)",
-            "Allow bounded Chrome DevTools Protocol inspection during Preview sessions. Scripts run in page context and can read non-HttpOnly cookies.",
-            palette,
-            h_flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(status_badge(
-                    "Elevated risk",
-                    palette.danger_surface,
-                    palette.danger,
-                ))
-                .child(switch_control(
-                    "browser-dev-mode",
-                    dev_mode,
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.set_browser_developer_mode(!dev_mode, cx);
-                    }),
-                )),
         ));
 
     let pinned_show_skeleton = view.pinned_apps_loading
         && view.pinned_apps.is_empty()
-        && view.browser_data.pinned_loading_started.is_some_and(|t| {
-            crate::loading::DelayedStatus::phase(t.elapsed())
-                != crate::loading::DelayedPhase::Hidden
-        });
+        && view.browser_data.pinned_delay.phase() != crate::loading::DelayedPhase::Hidden;
     let mut pinned_card = linear_card(palette)
         .when(pinned_show_skeleton, |el| {
             el.child(
@@ -142,7 +123,7 @@ pub(super) fn render_browser(
                             .text_color(palette.text_muted)
                             .child(
                                 "No pinned web apps saved for this project yet. Pin a URL from \
-                                 the Preview pane in Agent mode.",
+                                 the Browser menu in Agent mode.",
                             ),
                     ),
                 )
@@ -173,8 +154,8 @@ pub(super) fn render_browser(
     v_flex()
         .gap(px(24.0))
         .child(page_header_with_actions(
-            "Browser & Preview",
-            "Address display, pinned web app permissions, CDP access, and lazy Preview runtime.",
+            "Browser",
+            "Address display, search engine, downloads, browsing data, and pinned web apps.",
             palette,
             icon_action_button(
                 "refresh-pinned-apps",
@@ -187,8 +168,8 @@ pub(super) fn render_browser(
             ),
         ))
         .child(card_section(
-            "Preview Preferences",
-            Some("Control URL bar display and opt-in DevTools inspection."),
+            "Address Bar & Search",
+            Some("Control URL display and default search engine in browser tabs."),
             prefs_card,
             palette,
         ))

@@ -22,6 +22,7 @@ pub(super) enum ColdActivateError {
 
 pub(super) struct ColdActivateRequest<'a> {
     pub binding: &'a BindingId,
+    pub admitted: Option<sage_acp_service::AdmittedBindingRecord<'a>>,
     pub project_id: &'a SageProjectId,
     pub chat_id: &'a SageChatId,
     pub projection_revision: ProjectionRevision,
@@ -272,14 +273,17 @@ impl super::BackendRuntime {
 
     /// Single shared cold-session activation path used by prompt send, cold fork parent wake,
     /// and lazy unstarted-fork rebind (`P2-1`, `P2-3`, `P3-2`).
-    pub(super) async fn activate_cold_session(
-        &self,
-        req: ColdActivateRequest<'_>,
+    pub(super) async fn activate_cold_session<'a>(
+        &'a self,
+        req: ColdActivateRequest<'a>,
     ) -> Result<RuntimeOwner, ColdActivateError> {
-        let admitted = self
-            .resolve_binding_or_heal(req.binding)
-            .await
-            .map_err(ColdActivateError::Setup)?;
+        let admitted = match req.admitted {
+            Some(record) => record,
+            None => self
+                .resolve_binding_or_heal(req.binding)
+                .await
+                .map_err(ColdActivateError::Setup)?,
+        };
         let generation =
             ProjectGeneration::new(1).map_err(|e| ColdActivateError::Setup(invalid_request(e)))?;
         let roots = DirectProjectRoots {
@@ -288,7 +292,12 @@ impl super::BackendRuntime {
         };
         let project_root = admitted
             .project_root(&self.inner.database, &roots)
-            .map_err(|e| ColdActivateError::Setup(invalid_request(e)))?;
+            .map_err(|e| {
+                tracing::warn!(raw_error = ?e, "project root admission failed");
+                ColdActivateError::Setup(AppError::InvalidRequest(
+                    "Project folder is unavailable. Reopen the project and try again.".into(),
+                ))
+            })?;
         let cmd = ActivateSessionCommand {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
@@ -309,6 +318,23 @@ impl super::BackendRuntime {
             )
             .await
             .map_err(ColdActivateError::Session)
+    }
+
+    pub fn set_chat_page_load_delay(&self, delay: Option<std::time::Duration>) {
+        let ms = delay
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        self.inner
+            .chat_page_load_delay_ms
+            .store(ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn chat_page_load_delay(&self) -> Option<std::time::Duration> {
+        let ms = self
+            .inner
+            .chat_page_load_delay_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (ms > 0).then(|| std::time::Duration::from_millis(ms))
     }
 }
 

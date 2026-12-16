@@ -1,7 +1,7 @@
 //! Inline hover & keyboard quick-action buttons (`⋯` More menu and one-click Done/Reopen tick)
-//! for sidebar chat rows (`HH1`, `P2-7`, `JJ3`, `JJ4`, `JJ5`). Placed inside absolute right-edge
-//! slots so hovering or focusing never changes title width, shifts the PR pill, moves the harness
-//! icon, or increases row height.
+//! for sidebar chat rows (`HH1`, `P2-3`, `KK3`, `JJ3`, `JJ4`, `JJ5`). Placed in fixed-width
+//! in-flow right slots so hovering or focusing never shifts title width, PR pill, harness icon,
+//! or row height and never overlaps interactive controls.
 
 use std::time::{Duration, Instant};
 
@@ -103,7 +103,7 @@ fn quick_action_shell(
         })
         .text_color(palette.text_muted)
         .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
-        .when_some(focus, |d, fh| d.track_focus(&fh))
+        .when_some(focus, |d, fh| d.track_focus(&fh).tab_index(0))
         .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
         .on_mouse_down(
             MouseButton::Left,
@@ -179,7 +179,7 @@ pub(super) fn render_row_done_button(
     let sidebar_key = cx.entity();
     quick_action_shell(
         format!("done-{}-{}", style.scope, style.chat_id),
-        18.0,
+        16.0,
         if is_done { "Reopen" } else { "Mark as done" },
         done_focus,
         style,
@@ -199,8 +199,31 @@ pub(super) fn render_row_done_button(
     .child(icon)
 }
 
-/// Renders the absolute right-edge slot on Line 1 (relative age at idle, or `[done?, ⋯]` on hover/focus)
-/// so the title column keeps a fixed width and never shifts (`P2-7`).
+/// Fixed 16×16 in-flow slot for the meta-row Done/Reopen button so neither the PR pill nor the
+/// harness icon ever shifts or overlaps on hover (`P2-3`, `HH1`).
+pub(super) fn render_row_done_slot(
+    show_more: bool,
+    style: QuickActionStyle<'_>,
+    target: ChatActionTarget,
+    done_focus: Option<FocusHandle>,
+    window: &Window,
+    cx: &mut Context<AgentSidebar>,
+) -> impl IntoElement {
+    h_flex()
+        .w(px(16.0))
+        .h(px(16.0))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .when(show_more, |slot| {
+            slot.child(render_row_done_button(
+                style, target, done_focus, window, cx,
+            ))
+        })
+}
+
+/// Renders the fixed-width in-flow right slot on Line 1 (relative age at idle, or `[done?, ⋯]`
+/// on hover/focus) so the title and paired icon keep fixed widths and never overlap (`P2-3`).
 #[expect(clippy::too_many_arguments, reason = "line-1 slot chrome inputs")]
 pub(super) fn render_row_line1_right_slot(
     scope: &'static str,
@@ -216,7 +239,14 @@ pub(super) fn render_row_line1_right_slot(
     palette: SagePalette,
     window: &Window,
     cx: &mut Context<AgentSidebar>,
-) -> Option<AnyElement> {
+) -> AnyElement {
+    let slot_w = if show_meta { px(28.0) } else { px(40.0) };
+    let mut slot = h_flex()
+        .w(slot_w)
+        .flex_shrink_0()
+        .justify_end()
+        .items_center()
+        .gap(px(2.0));
     if show_more {
         let style = QuickActionStyle {
             scope,
@@ -224,13 +254,6 @@ pub(super) fn render_row_line1_right_slot(
             is_active,
             palette,
         };
-        let mut slot = h_flex()
-            .absolute()
-            .right_0()
-            .top_0()
-            .bottom_0()
-            .gap(px(2.0))
-            .items_center();
         if !show_meta {
             slot = slot.child(render_row_done_button(
                 style,
@@ -240,26 +263,21 @@ pub(super) fn render_row_line1_right_slot(
                 cx,
             ));
         }
-        return Some(
-            slot.child(render_row_more_button(style, target, more_fh, window, cx))
-                .into_any_element(),
+        return slot
+            .child(render_row_more_button(style, target, more_fh, window, cx))
+            .into_any_element();
+    }
+    if !age.is_empty() {
+        slot = slot.child(
+            div()
+                .text_size(px(10.5))
+                .text_color(if is_active || paired {
+                    palette.text_muted
+                } else {
+                    palette.text_dim
+                })
+                .child(age),
         );
     }
-    (!age.is_empty()).then(|| {
-        div()
-            .absolute()
-            .right_0()
-            .top_0()
-            .bottom_0()
-            .flex()
-            .items_center()
-            .text_size(px(10.5))
-            .text_color(if is_active || paired {
-                palette.text_muted
-            } else {
-                palette.text_dim
-            })
-            .child(age)
-            .into_any_element()
-    })
+    slot.into_any_element()
 }

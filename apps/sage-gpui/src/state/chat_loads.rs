@@ -1,0 +1,213 @@
+//! Single asynchronous chat-page loader and visible-chat coalescing (`P2-4`).
+
+use std::time::Instant;
+
+use gpui::Context;
+use sage_acp_protocol::lifecycle::TurnState;
+
+use super::{CHAT_PAGE_REFRESH_MIN_INTERVAL, WorkbenchState};
+
+impl WorkbenchState {
+    pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
+        let mut ids = Vec::with_capacity(2);
+        if let Some(split) = &self.split_chats {
+            ids.push(split.primary_chat_id.clone());
+            ids.push(split.secondary_chat_id.clone());
+        } else if let Some(active) = &self.active_chat_id {
+            ids.push(active.clone());
+        }
+        ids
+    }
+
+    pub(super) fn queue_visible_chat_loads(&mut self) {
+        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
+            self.chat_pages.clear();
+            self.async_refresh.pending_visible_chat_loads.clear();
+            self.runtime.set_shown_chats(std::iter::empty());
+            return;
+        };
+        let visible = self.visible_chat_ids();
+        self.runtime.set_shown_chats(visible.clone());
+        self.chat_pages.retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .last_chat_page_refresh
+            .retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .chat_page_load_gen
+            .retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .pending_chat_page_reloads
+            .retain(|id, _| visible.contains(id));
+        self.async_refresh.pending_visible_chat_loads = visible
+            .into_iter()
+            .map(|cid| (project_id.clone(), cid))
+            .collect();
+    }
+
+    pub fn reload_visible_chats(&mut self, cx: &mut Context<Self>) {
+        self.queue_visible_chat_loads();
+        self.flush_pending_chat_loads(cx);
+    }
+
+    pub fn flush_pending_chat_loads(&mut self, cx: &mut Context<Self>) {
+        let queued = std::mem::take(&mut self.async_refresh.pending_visible_chat_loads);
+        for (pid, cid) in queued {
+            if !self.chat_pages.contains_key(&cid) {
+                self.reload_chat_page(&pid, &cid, cx);
+            }
+        }
+    }
+
+    pub(crate) fn has_pending_visible_chat_loads(&self) -> bool {
+        !self.async_refresh.pending_visible_chat_loads.is_empty()
+    }
+
+    /// Single asynchronous chat-page loader (`P2-4`). Keeps any already-loaded page mounted while
+    /// refreshing and ignores stale completions after a newer load or chat switch.
+    pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str, cx: &mut Context<Self>) {
+        self.reload_chat_page_inner(project_id, chat_id, false, cx);
+    }
+
+    fn reload_chat_page_inner(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        from_projection: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let was_running = from_projection
+            && self
+                .chat_pages
+                .get(chat_id)
+                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
+        let load_gen = {
+            let slot = self
+                .async_refresh
+                .chat_page_load_gen
+                .entry(chat_id.to_owned())
+                .or_default();
+            *slot = slot.wrapping_add(1);
+            *slot
+        };
+        self.chat_load_errors.remove(chat_id);
+        let rt = self.runtime.clone();
+        let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
+        let delay = rt.chat_page_load_delay();
+        cx.spawn(async move |this, cx| {
+            if let Some(wait) = delay {
+                cx.background_executor().timer(wait).await;
+            }
+            let (bg_pid, bg_cid) = (pid.clone(), cid.clone());
+            let res = cx
+                .background_executor()
+                .spawn(async move { rt.load_chat_page(&bg_pid, &bg_cid) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen) {
+                    return;
+                }
+                if !s.visible_chat_ids().iter().any(|id| id == &cid) {
+                    return;
+                }
+                match res {
+                    Ok(page) => {
+                        s.chat_load_errors.remove(&cid);
+                        s.apply_loaded_chat_page(&cid, page);
+                        s.async_refresh
+                            .last_chat_page_refresh
+                            .insert(cid.clone(), Instant::now());
+                        if from_projection {
+                            let now_running = s
+                                .chat_pages
+                                .get(&cid)
+                                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
+                            s.reconcile_pending_send_for_chat(&cid);
+                            if was_running && !now_running {
+                                s.mark_chat_read(&pid, &cid);
+                                if !s.is_active_project_private() {
+                                    s.refresh_active_repositories_async(pid.clone(), cx);
+                                }
+                                let ended_ok = s.chat_pages.get(&cid).is_some_and(|l| {
+                                    l.page
+                                        .turns
+                                        .as_slice()
+                                        .first()
+                                        .is_none_or(|t| t.state == TurnState::Completed)
+                                });
+                                if ended_ok {
+                                    s.drain_queued_prompt_if_idle(&cid, cx);
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        s.chat_load_errors.insert(cid, err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn reload_visible_chat_from_projection(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.reload_chat_page_inner(project_id, chat_id, true, cx);
+    }
+
+    pub(super) fn schedule_visible_chat_reload(
+        &mut self,
+        project_id: String,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let elapsed = self
+            .async_refresh
+            .last_chat_page_refresh
+            .get(&chat_id)
+            .map(Instant::elapsed)
+            .unwrap_or(CHAT_PAGE_REFRESH_MIN_INTERVAL);
+        let immediate = elapsed >= CHAT_PAGE_REFRESH_MIN_INTERVAL
+            || self.pending_send_turns.contains_key(&chat_id);
+        if immediate {
+            self.async_refresh
+                .pending_chat_page_reloads
+                .remove(&chat_id);
+            self.reload_visible_chat_from_projection(&project_id, &chat_id, cx);
+            return;
+        }
+        self.async_refresh
+            .pending_chat_page_reloads
+            .insert(chat_id, project_id);
+        if self.async_refresh.chat_page_reload_task.is_none() {
+            let wait = CHAT_PAGE_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
+            self.async_refresh.chat_page_reload_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |s, cx| {
+                    s.async_refresh.chat_page_reload_task = None;
+                    let pending: Vec<(String, String)> =
+                        s.async_refresh.pending_chat_page_reloads.drain().collect();
+                    let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
+                    let visible = s.visible_chat_ids();
+                    let mut reloaded = false;
+                    for (cid, pid) in pending {
+                        if active_pid.as_deref() == Some(pid.as_str())
+                            && visible.iter().any(|v| v == &cid)
+                        {
+                            s.reload_visible_chat_from_projection(&pid, &cid, cx);
+                            reloaded = true;
+                        }
+                    }
+                    if reloaded {
+                        s.projection_revision = s.projection_revision.wrapping_add(1);
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+    }
+}

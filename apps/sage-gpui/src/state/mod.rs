@@ -5,6 +5,7 @@ mod async_refresh;
 mod browser_tab_writer;
 mod browser_tabs;
 mod changes;
+mod chat_loads;
 pub mod clipboard;
 pub mod composer;
 mod dispatch;

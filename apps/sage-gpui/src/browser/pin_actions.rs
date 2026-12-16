@@ -1,44 +1,23 @@
-//! DOM Annotate inspection, debounced Find-in-page, clipboard helpers,
-//! and pinned web app persistence for `BrowserPane`.
+//! Debounced Find-in-page, clipboard helpers, and pinned web app persistence for `BrowserPane`.
 
 use std::time::Duration;
 
 use gpui::{ClipboardItem, Context, Window};
-use url::Url;
-
-use crate::state::DRAFT_CHAT_KEY;
 
 use super::BrowserPane;
-use super::chromium::InspectedElement;
 use super::fetch;
-use super::viewport_hygiene::sanitize_url_for_prompt;
 use super::worker::WorkerCommand;
 
 const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
 impl BrowserPane {
-    pub(super) fn dispatch_inspect(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
-            return;
-        }
-        let Some(worker) = &self.worker else {
-            return;
-        };
-        let chat_key = self
-            .state
-            .read(cx)
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        let seq = self.nav_seq;
-        worker.submit_command(seq, WorkerCommand::Inspect { x, y, chat_key });
-    }
-
     pub(super) fn run_find_in_page(&mut self, cx: &mut Context<Self>) {
         let query = self.find_input.read(cx).value().to_string();
         if query.trim().is_empty() {
             self.find_matches = None;
             self.find_task = None;
+            self.find_in_flight = false;
+            self.find_pending_step = 0;
             if let Some(worker) = &self.worker {
                 self.find_seq = self.find_seq.wrapping_add(1);
                 worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
@@ -53,6 +32,7 @@ impl BrowserPane {
             return;
         }
         self.find_seq = self.find_seq.wrapping_add(1);
+        self.find_pending_step = 0;
         let seq = self.find_seq;
         self.find_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(FIND_DEBOUNCE).await;
@@ -61,6 +41,7 @@ impl BrowserPane {
                     return;
                 }
                 if let Some(worker) = &this.worker {
+                    this.find_in_flight = true;
                     worker.submit_command(seq, WorkerCommand::Find { query, step: 0 });
                 } else {
                     this.find_matches = Some(super::find_in_page::FindResult::default());
@@ -76,9 +57,15 @@ impl BrowserPane {
             return;
         }
         self.find_task = None;
+        if self.find_in_flight {
+            // KK4: coalesce rapid Enter/Shift+Enter presses while a Find step is in flight.
+            self.find_pending_step = self.find_pending_step.saturating_add(delta);
+            return;
+        }
         self.find_seq = self.find_seq.wrapping_add(1);
         let seq = self.find_seq;
         if let Some(worker) = &self.worker {
+            self.find_in_flight = true;
             worker.submit_command(seq, WorkerCommand::Find { query, step: delta });
         } else {
             self.find_matches = Some(super::find_in_page::FindResult::default());
@@ -93,6 +80,8 @@ impl BrowserPane {
         self.find_open = false;
         self.find_matches = None;
         self.find_task = None;
+        self.find_in_flight = false;
+        self.find_pending_step = 0;
         if let Some(worker) = &self.worker {
             self.find_seq = self.find_seq.wrapping_add(1);
             worker.submit_command(self.find_seq, WorkerCommand::ClearFind);
@@ -233,43 +222,5 @@ impl BrowserPane {
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn push_inspected_context(
-        &mut self,
-        chat_key: String,
-        el: InspectedElement,
-        cx: &mut Context<Self>,
-    ) {
-        let safe_url = sanitize_url_for_prompt(&el.url);
-        let host = Url::parse(&safe_url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .unwrap_or_else(|| safe_url.clone());
-        let label = format!("DOM {} @ {host}", el.selector);
-        let mut payload = format!(
-            "[Untrusted page element]\n[Context: DOM {} @ {}]\nTag: <{}>\n\
-             Rect: ({:.0}, {:.0}, {:.0}x{:.0})",
-            el.selector, safe_url, el.tag, el.rect[0], el.rect[1], el.rect[2], el.rect[3]
-        );
-        if !el.id.is_empty() {
-            payload.push_str(&format!("\nID: #{}", el.id));
-        }
-        if !el.classes.is_empty() {
-            payload.push_str(&format!("\nClasses: {}", el.classes.join(", ")));
-        }
-        if !el.accessible_label.is_empty() {
-            payload.push_str(&format!("\nLabel: {}", el.accessible_label));
-        }
-        if !el.text_snippet.is_empty() {
-            payload.push_str(&format!("\nText: {}", el.text_snippet));
-        }
-        self.last_inspected = Some(format!("Added {label}"));
-        self.state.update(cx, |s, cx| {
-            if s.push_context_chip(&chat_key, label, payload, cx) {
-                s.push_toast(format!("DOM context added: {}", el.selector), false);
-            }
-            cx.notify();
-        });
     }
 }

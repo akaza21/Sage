@@ -299,6 +299,13 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     };
     let chat_a = rail_chat("chat-a", "Run the shell command", 0, 1_700_000_000_000);
     let chat_b = rail_chat("chat-b", "Active chat", 1, 1_700_000_000_100);
+    let chat_c = rail_chat("chat-c", "Third chat for spacing", 2, 1_700_000_000_200);
+    let chat_d = rail_chat(
+        "chat-d",
+        "Bottom chat for hover anchor",
+        3,
+        1_700_000_000_300,
+    );
     state.update(cx, |s, cx| {
         if let Some(h) = s.harnesses.iter_mut().find(|h| h.id == "claude-code") {
             h.brand = Some(sage_domain::harness::HarnessBrand::Claude);
@@ -339,7 +346,7 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
             parent_path: None,
             root_count: 1,
             last_opened_at: 1,
-            rail_chats: vec![chat_a, chat_b],
+            rail_chats: vec![chat_a, chat_b, chat_c, chat_d],
             rail_chats_truncated: false,
             rail_archived: Vec::new(),
         }];
@@ -391,8 +398,8 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         .debug_bounds("row-urg-rev-chat-a")
         .expect("real sidebar chat row bounds");
     assert!(
-        row_bounds.size.height <= px(48.0),
-        "P2-7: Wave 43 compact row height must be preserved (got {:?})",
+        row_bounds.size.height >= px(42.0) && row_bounds.size.height <= px(52.0),
+        "P2-3/KK5: Wave 43 min_h(42)+py(5) row height must be preserved (got {:?})",
         row_bounds.size.height
     );
     let title_idle = vcx
@@ -414,6 +421,9 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     let brand_hover = vcx
         .debug_bounds("brand-urg-rev-chat-a")
         .expect("HH1: harness brand icon must remain mounted on hover");
+    let done_hover = vcx
+        .debug_bounds("done-urg-rev-chat-a")
+        .expect("P2-3: done tick bounds on hover");
     assert_eq!(
         title_idle.size.width, title_hover.size.width,
         "P2-7: hovering row must never change title width ({title_idle:?} vs {title_hover:?})"
@@ -422,10 +432,55 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         pr_idle.origin.x, pr_hover.origin.x,
         "P2-7: hovering row must never shift the PR pill ({pr_idle:?} vs {pr_hover:?})"
     );
+    assert!(
+        pr_hover.right() <= done_hover.left(),
+        "P2-3: done tick must NEVER overlap the PR pill ({pr_hover:?} vs {done_hover:?})"
+    );
     assert_eq!(
         brand_idle, brand_hover,
         "HH1: hovering row must never shift the harness icon ({brand_idle:?} vs {brand_hover:?})"
     );
+    // KK1: hover card anchors beside the hovered row (bottom row card is visibly below top row card).
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    let card_a = vcx
+        .debug_bounds("sidebar-hover-card")
+        .expect("KK1: hover card must mount for chat-a (bottom row)");
+    let row_d = vcx
+        .debug_bounds("row-urg-rev-chat-d")
+        .expect("KK1: chat-d (top row) bounds");
+    move_to(&mut vcx, row_d.center());
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    let card_d = vcx
+        .debug_bounds("sidebar-hover-card")
+        .expect("KK1: hover card must mount for chat-d (top row)");
+    assert!(
+        card_a.origin.y > card_d.origin.y + px(80.0),
+        "KK1: hover card must anchor beside hovered row, not pinned at top ({card_a:?} vs {card_d:?})"
+    );
+    // KK1: reordering list under a still pointer clears the hover card immediately.
+    state.update(&mut vcx, |s, cx| {
+        s.projects[0].rail_chats.reverse();
+        s.rail_revision = s.rail_revision.wrapping_add(1);
+        cx.notify();
+    });
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("sidebar-hover-card").is_none(),
+        "KK1: list reorder under still pointer must immediately clear stale hover card"
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.projects[0].rail_chats.reverse();
+        s.rail_revision = s.rail_revision.wrapping_add(1);
+        cx.notify();
+    });
+    draw(&mut vcx);
+    move_to(&mut vcx, row_bounds.center());
     let btn_center = vcx
         .debug_bounds("act-urg-rev-chat-a")
         .expect("More actions button must mount on hover")
@@ -529,6 +584,60 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     assert!(
         !state.read_with(&vcx, |s, _| s.done_chat_ids.contains("chat-a")),
         "JJ3: clicking Reopen must remove chat-a from Done"
+    );
+    // P2-3: compact-row (!show_meta, Projects rail) title + done + `⋯` never overlap, and
+    // keyboard Tab -> row -> Tab -> tick -> Enter marks chat done.
+    state.update(&mut vcx, |s, cx| {
+        s.sidebar_rail_tab = SidebarRailTab::Projects;
+        cx.notify();
+    });
+    draw(&mut vcx);
+    if let Some(compact_row) = vcx.debug_bounds("row-proj-chat-a") {
+        assert!(
+            compact_row.size.height >= px(32.0) && compact_row.size.height <= px(36.0),
+            "P2-3/KK5: compact row must keep Wave 43 min_h(32)+py(2) height (got {:?})",
+            compact_row.size.height
+        );
+        move_to(&mut vcx, compact_row.center());
+        let ct = vcx
+            .debug_bounds("title-proj-chat-a")
+            .expect("compact title");
+        let cd = vcx.debug_bounds("done-proj-chat-a").expect("compact done");
+        let cm = vcx.debug_bounds("act-proj-chat-a").expect("compact more");
+        assert!(
+            ct.right() <= cd.left() && cd.right() <= cm.left(),
+            "P2-3: compact row title/done/more must never overlap ({ct:?} {cd:?} {cm:?})"
+        );
+    }
+    state.update(&mut vcx, |s, cx| {
+        s.sidebar_rail_tab = SidebarRailTab::Home;
+        cx.notify();
+    });
+    draw(&mut vcx);
+    // Focus sidebar container (like a click in the sidebar header) then move pointer away so only
+    // keyboard Tab focus activates the row and its Done tick.
+    click_at(&mut vcx, point(px(120.0), px(20.0)));
+    move_to(&mut vcx, outside);
+    std::thread::sleep(std::time::Duration::from_millis(550));
+    let mut reached_done = false;
+    for _ in 0..40 {
+        vcx.simulate_keystrokes("tab");
+        draw(&mut vcx);
+        if vcx.debug_bounds("done-urg-rev-chat-a").is_some() {
+            // Two-line row DOM order: row -> `⋯` (line 1) -> Done tick (line 2).
+            vcx.simulate_keystrokes("tab");
+            draw(&mut vcx);
+            vcx.simulate_keystrokes("tab");
+            draw(&mut vcx);
+            vcx.simulate_keystrokes("enter");
+            draw(&mut vcx);
+            reached_done = state.read_with(&vcx, |s, _| s.done_chat_ids.contains("chat-a"));
+            break;
+        }
+    }
+    assert!(
+        reached_done,
+        "P2-3: keyboard Tab to row -> Tab to tick -> Enter must mark chat-a done"
     );
     let _ = std::fs::remove_dir_all(profile);
 }

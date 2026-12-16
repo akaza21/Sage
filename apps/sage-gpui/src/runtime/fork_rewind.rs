@@ -52,6 +52,7 @@ impl BackendRuntime {
             .unwrap_or(SessionAccessMode::WorkspaceWrite);
         self.activate_cold_session(ColdActivateRequest {
             binding: &binding,
+            admitted: None,
             project_id,
             chat_id,
             projection_revision: page.projection_revision,
@@ -155,6 +156,7 @@ impl BackendRuntime {
             .ok_or_else(|| AppError::InvalidRequest(REOPEN_ERR.into()))?;
         self.activate_cold_session(ColdActivateRequest {
             binding,
+            admitted: None,
             project_id: proj_id,
             chat_id: chat_typed,
             projection_revision: refreshed.projection_revision,

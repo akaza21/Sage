@@ -4,7 +4,7 @@ use gpui::{App, KeyBinding, actions};
 
 use crate::browser::keys::{
     BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar,
-    BrowserNewTab,
+    BrowserNewTab, BrowserToggleCommentMode, BrowserToggleConsole,
 };
 
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
@@ -115,6 +115,17 @@ pub fn register_keybindings(cx: &mut App) {
             Some(BROWSER_TAB_KEY_CONTEXT),
         ),
         KeyBinding::new("f6", BrowserFocusAddressBar, Some(BROWSER_TAB_KEY_CONTEXT)),
+        KeyBinding::new(
+            platform_chord("cmd-shift-.", "ctrl-shift-."),
+            BrowserToggleCommentMode,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            platform_chord("cmd-shift-j", "ctrl-shift-j"),
+            BrowserToggleConsole,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
+        KeyBinding::new("f12", BrowserToggleConsole, Some(BROWSER_TAB_KEY_CONTEXT)),
         KeyBinding::new(platform_chord("cmd-q", "ctrl-q"), QuitApp, ctx),
     ]);
     #[cfg(not(target_os = "macos"))]

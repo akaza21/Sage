@@ -39,18 +39,6 @@ pub(super) struct FrameSnapshot {
     pub is_error_page: bool,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct InspectedElement {
-    pub selector: String,
-    pub tag: String,
-    pub id: String,
-    pub classes: Vec<String>,
-    pub accessible_label: String,
-    pub text_snippet: String,
-    pub rect: [f64; 4],
-    pub url: String,
-}
-
 pub(super) struct ChromiumSession {
     _target: BrowserTargetHandle,
     pub(super) bus: Arc<CdpPipeBus>,
@@ -71,6 +59,7 @@ pub(super) struct ChromiumSession {
     pub(super) last_can_go_back: bool,
     pub(super) last_can_go_forward: bool,
     pub(super) last_is_error_page: bool,
+    pub(super) last_error_h1: Option<(String, String)>,
     pub(super) sandbox: Option<ArtifactSandboxConfig>,
     pub(super) ephemeral_profile_fallback: bool,
     pub(super) last_favicon_origin: Option<String>,
@@ -81,6 +70,8 @@ pub(super) struct ChromiumSession {
     target_destroyed: Option<Arc<AtomicBool>>,
     pub(super) find_frame_id: Option<String>,
     pub(super) find_world_id: Option<i64>,
+    pub(super) console_subscribed: bool,
+    pub(super) pending_console: Vec<(String, String)>,
 }
 
 impl Drop for ChromiumSession {
@@ -130,6 +121,7 @@ impl ChromiumSession {
             last_can_go_back: false,
             last_can_go_forward: false,
             last_is_error_page: false,
+            last_error_h1: None,
             sandbox,
             ephemeral_profile_fallback,
             last_favicon_origin: None,
@@ -140,6 +132,8 @@ impl ChromiumSession {
             target_destroyed,
             find_frame_id: None,
             find_world_id: None,
+            console_subscribed: false,
+            pending_console: Vec::new(),
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -352,14 +346,24 @@ impl ChromiumSession {
     }
 
     pub(super) fn handle_session_event(&mut self, msg: &Value) -> Result<(), CdpError> {
+        self.record_console_event_if_subscribed(msg);
         self.audio
             .handle_event(&self.bus, self.sandbox.is_some(), msg);
         Ok(())
     }
 
     pub(super) fn drain_and_process_events(&mut self) {
+        let sub = self.console_subscribed && self.sandbox.is_none();
+        let pending = &mut self.pending_console;
         self.audio
-            .drain_events(&self.bus, &self.session_id, self.sandbox.is_some());
+            .drain_events_with(&self.bus, &self.session_id, self.sandbox.is_some(), |msg| {
+                if sub && let Some(ev) = super::console_drawer::extract_cdp_console_event(msg) {
+                    if pending.len() >= 64 {
+                        pending.remove(0);
+                    }
+                    pending.push(ev);
+                }
+            });
     }
 
     pub(super) fn take_nav_meta_update(&mut self) -> Option<(String, String, bool, bool, bool)> {

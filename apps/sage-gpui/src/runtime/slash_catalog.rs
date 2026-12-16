@@ -248,30 +248,31 @@ impl BackendRuntime {
         binding_id: String,
         project_id: String,
     ) {
-        let rt = self.clone();
+        let weak = std::sync::Arc::downgrade(&self.inner);
+        let Some(hid) = self
+            .harness_definitions()
+            .into_iter()
+            .find(|h| h.binding_id.as_deref() == Some(binding_id.as_str()) || h.id == binding_id)
+            .map(|h| h.id)
+        else {
+            return;
+        };
         self.inner.tokio.spawn(async move {
-            let Some(hid) = rt
-                .harness_definitions()
-                .into_iter()
-                .find(|h| {
-                    h.binding_id.as_deref() == Some(binding_id.as_str()) || h.id == binding_id
-                })
-                .map(|h| h.id)
-            else {
-                return;
-            };
             for delay_ms in [150u64, 400, 1000] {
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                if let Some(st) = rt.inner.acp.available_commands(&owner) {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                if let Some(st) = inner.acp.available_commands(&owner) {
                     let list = st.snapshot();
                     if !list.commands.is_empty() {
                         let _ = sage_harness_catalog::record_draft_commands(
-                            &rt.inner.settings,
+                            &inner.settings,
                             &hid,
                             Some(&project_id),
                             &list.commands,
                         );
-                        rt.emit(super::BackendEvent::CommandsChanged);
+                        let _ = inner.events.send(super::BackendEvent::CommandsChanged);
                         return;
                     }
                 }

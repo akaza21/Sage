@@ -109,11 +109,19 @@ pub(super) fn render_done_footer(
             &props.rows[..count.min(DONE_PREVIEW_LIMIT)]
         };
 
+        let scroll_sb = sidebar.clone();
         let mut list = v_flex()
             .id("sidebar-done-list")
             .gap(px(2.0))
             .pt(px(2.0))
-            .pr(px(12.0));
+            .pr(px(12.0))
+            .on_scroll(move |_, _, cx| {
+                scroll_sb.update(cx, |this, cx| {
+                    if this.clear_hover_state() {
+                        cx.notify();
+                    }
+                });
+            });
 
         if visible_rows.is_empty() {
             list = list.child(

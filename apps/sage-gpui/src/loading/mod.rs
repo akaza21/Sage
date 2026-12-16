@@ -6,8 +6,8 @@ mod placeholders;
 use anim::render_list_skeleton_view;
 pub use anim::{render_skeleton, render_spinner};
 pub use placeholders::{
-    RetryCallback, render_delayed_loading_box, render_list_skeleton, render_load_error_box,
-    render_sending_pill,
+    RetryCallback, render_delayed_loading_box, render_delayed_loading_box_with_key,
+    render_list_skeleton, render_load_error_box, render_sending_pill,
 };
 
 use std::time::Duration;
@@ -94,6 +94,25 @@ impl DelayedLoadTracker {
         self.task = None;
     }
 
+    pub const fn phase(&self) -> DelayedPhase {
+        self.phase
+    }
+
+    pub const fn label<'a>(&self, active: &'a str, slow: &'a str) -> Option<&'a str> {
+        match self.phase {
+            DelayedPhase::Hidden => None,
+            DelayedPhase::Active => Some(active),
+            DelayedPhase::Slow => Some(slow),
+        }
+    }
+
+    /// Starts a fresh `Hidden -> Active (300 ms) -> Slow (8 s)` cycle for an explicit async load
+    /// initiated outside `render`, reusing the single shared `DelayedLoadTracker` (`P3-8`).
+    pub fn start<T: 'static>(&mut self, cx: &mut Context<T>, slot: fn(&mut T) -> &mut Self) {
+        self.reset();
+        let _ = self.sync(true, Some("load"), cx, slot);
+    }
+
     /// Synchronizes tracker state against `loading` and `key` (restarting on a new key) and
     /// returns the current [`DelayedPhase`].
     pub fn sync<T: 'static>(
@@ -142,38 +161,6 @@ impl DelayedLoadTracker {
         }
         self.phase
     }
-}
-
-/// Schedules two one-shot repaints (`SHOW_DELAY = 300 ms` and `SLOW_THRESHOLD = 8 s`) while
-/// `is_still_loading` remains true. Drop the returned `Task` to cancel on load completion.
-pub fn schedule_delayed_repaint<T: 'static>(
-    cx: &mut Context<T>,
-    is_still_loading: impl Fn(&T) -> bool + 'static,
-) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(SHOW_DELAY).await;
-        let still = this
-            .update(cx, |entity, cx| {
-                if is_still_loading(entity) {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-            .unwrap_or(false);
-        if !still {
-            return;
-        }
-        cx.background_executor()
-            .timer(SLOW_THRESHOLD.saturating_sub(SHOW_DELAY))
-            .await;
-        let _ = this.update(cx, |entity, cx| {
-            if is_still_loading(entity) {
-                cx.notify();
-            }
-        });
-    })
 }
 
 /// Low-cost 4-step opacity curve from `1.0` down to `0.55` and back over one `2.4 s` cycle.

@@ -9,8 +9,12 @@ mod chromium;
 mod chromium_launch;
 mod chromium_nav;
 mod clear_data;
+mod comment;
+mod comment_cdp;
+mod console_drawer;
 mod dom_scripts;
 mod downloads;
+mod downloads_actions;
 mod downloads_ops;
 mod downloads_ui;
 mod favicons;
@@ -48,14 +52,20 @@ pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
 };
+pub use comment::build_comment_chip_payload;
+pub use console_drawer::{ConsoleDrawerState, ConsoleFilter};
 pub use downloads::{
-    DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot, has_active_downloads,
-    has_download_entries, sync_download_preferences, take_download_toasts,
+    DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot,
+    configure_download_host_for_session, has_active_downloads, has_download_entries,
+    sync_download_preferences, take_download_toasts, teardown_download_host_for_session,
+};
+pub use downloads_actions::{
+    cancel_download, clear_finished_downloads, open_download, remove_download,
+    show_download_in_folder,
 };
 pub use downloads_ops::{
-    cancel_download, clear_finished_downloads, complete_save_as_download,
-    discard_dangerous_download, handle_cdp_download_event, keep_dangerous_download, open_download,
-    remove_download, show_download_in_folder,
+    complete_save_as_download, discard_dangerous_download, handle_cdp_download_event,
+    keep_dangerous_download,
 };
 pub use favicons::{cache_favicon_png, decode_admitted_favicon_data_url, render_site_favicon};
 pub(crate) use favicons::{flush_dropped_favicons, hydrate_favicons_from_history};
@@ -63,9 +73,11 @@ pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
     cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
 };
+pub use find_in_page::format_find_badge;
 pub use keys::{
     BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
-    BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, reserved_browser_chord,
+    BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, BrowserToggleCommentMode,
+    BrowserToggleConsole, reserved_browser_chord,
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
@@ -122,12 +134,19 @@ pub struct BrowserPane {
     pub(super) url_input: Entity<InputState>,
     pub(super) ntp_input: Entity<InputState>,
     pub(super) find_input: Entity<InputState>,
+    pub(super) comment_input: Entity<InputState>,
     pub(super) pin_title_input: Entity<InputState>,
     pub(super) pin_url_input: Entity<InputState>,
     viewport: DeviceViewport,
     pub(super) rotated: bool,
     pub(super) zoom_pct: u32,
-    pub(super) annotate_active: bool,
+    pub(super) comment_mode: bool,
+    comment_drag: Option<comment::CommentDrag>,
+    comment_target: Option<comment::CommentPickResult>,
+    pub(super) comment_ordinal: u8,
+    pub(super) pending_comment_focus: bool,
+    pub(super) last_comment_hover: Option<(std::time::Instant, f64, f64)>,
+    pub(super) console: console_drawer::ConsoleDrawerState,
     pub(super) menu_open: bool,
     pub(super) downloads_open: bool,
     pub(super) last_downloads_rev: u64,
@@ -144,7 +163,6 @@ pub struct BrowserPane {
     pub(super) current_url: Option<String>,
     surface: EngineSurface,
     last_live_frame: Option<LiveFrame>,
-    pub(super) last_inspected: Option<String>,
     worker: Option<SessionWorker>,
     pub(super) worker_seq: u64,
     pub(super) frame_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -158,6 +176,8 @@ pub struct BrowserPane {
     pub(super) pending_clear_pin_inputs: bool,
     pub(super) nav_seq: u64,
     pub(super) find_seq: u64,
+    pub(super) find_in_flight: bool,
+    pub(super) find_pending_step: i32,
     pub(super) worker_task: Option<Task<()>>,
     pub(super) resize_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
@@ -165,12 +185,11 @@ pub struct BrowserPane {
     pub(super) standby: bool,
     pub(super) autofill_open: bool,
     pub(super) autofill_loading: bool,
-    pub(super) autofill_started_at: Option<std::time::Instant>,
+    pub(super) autofill_delay: crate::loading::DelayedLoadTracker,
     pub(super) autofill_items: Vec<OriginCredential>,
     pub(super) autofill_error: Option<String>,
     pub(super) autofill_url: Option<String>,
     pub(super) autofill_task: Option<Task<()>>,
-    pub(super) autofill_delay_task: Option<Task<()>>,
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
@@ -182,6 +201,7 @@ pub struct BrowserPane {
     pub(super) audible: bool,
     pub(super) muted: bool,
     pub(super) url_focused: bool,
+    pub(super) url_dirty: bool,
     pub(super) pending_url_select_all: bool,
     pub(super) url_mouse_down_pos: Option<gpui::Point<Pixels>>,
     pub(super) programmatic_url_value: Option<String>,
@@ -237,6 +257,14 @@ impl Render for BrowserPane {
                             this.open_find_bar(window, cx);
                         }),
                     )
+                    .on_action(cx.listener(
+                        |this, _: &keys::BrowserToggleCommentMode, window, cx| {
+                            this.toggle_comment_mode(window, cx);
+                        },
+                    ))
+                    .on_action(cx.listener(|this, _: &keys::BrowserToggleConsole, _, cx| {
+                        this.toggle_console_drawer(cx);
+                    }))
                     .on_action(
                         cx.listener(|this, _: &crate::shell::DismissOverlay, _, cx| {
                             if !this.dismiss_pane_popovers(cx) {
@@ -253,9 +281,19 @@ impl Render for BrowserPane {
                     })
                     .child(pinned::render_pinned_strip(self, palette, cx))
             })
-            .child(preview::render_preview_surface(self, palette, cx))
-            .when(!sandbox && self.find_open, |el| {
-                el.child(find_in_page::render_find_bar(self, palette, cx))
+            .child(
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(preview::render_preview_surface(self, palette, cx))
+                    .when(!sandbox && self.find_open, |el| {
+                        el.child(find_in_page::render_find_bar(self, palette, cx))
+                    }),
+            )
+            .when(!sandbox && self.console.open, |el| {
+                el.child(console_drawer::render_console_drawer(self, palette, cx))
             })
             .when(!sandbox, |el| {
                 el.children(site_info::render_pane_popovers(self, palette, cx))

@@ -260,19 +260,19 @@ pub(super) fn render_preview_runtime_card(
                 .gap(px(8.0))
                 .child(meta_kv(
                     "Lifecycle",
-                    "Lazy zero-idle preview — inactive surfaces unmount when closed",
+                    "Lazy zero-idle — inactive tabs freeze and unload automatically",
                     palette,
                     mono,
                 ))
                 .child(meta_kv(
-                    "Preview Engine",
-                    "Lazy OS Headless Chromium CDP + HTTP fallback",
+                    "Browser Engine",
+                    "Local Chromium / Edge (launched on demand)",
                     palette,
                     mono,
                 ))
                 .child(meta_kv(
                     "Autofill",
-                    "Zero-exposure exact-origin CDP autofill (Local Vault / op / bw / rbw)",
+                    "Zero-exposure exact-origin autofill (Local Vault / op / bw / rbw)",
                     palette,
                     mono,
                 )),
@@ -293,7 +293,7 @@ pub(super) fn render_preview_runtime_card(
                             .text_color(palette.text_muted)
                             .child(
                                 "Sage keeps zero embedded browser processes running at startup or \
-                                 while Preview is closed.",
+                                 while no browser tabs are open.",
                             ),
                     )
                     .child(chevron_button(
@@ -313,8 +313,8 @@ pub(super) fn render_preview_runtime_card(
         .min_w_0()
         .gap(px(10.0))
         .child(subsection_header_with_right(
-            "Preview Runtime",
-            Some("On-demand headless Chromium lifecycle and autofill isolation.".into()),
+            "Browser Runtime",
+            Some("On-demand local browser lifecycle and autofill isolation.".into()),
             status_badge(
                 "Lazy · on demand",
                 palette.row_selected,
@@ -372,22 +372,5 @@ impl SettingsView {
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn set_browser_developer_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_browser_developer_mode(enabled) {
-            Ok(saved) => {
-                self.browser_dev_mode = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                self.push_pw_toast(
-                    format!("Failed to save developer mode setting: {err}"),
-                    true,
-                    cx,
-                );
-            }
-        }
     }
 }

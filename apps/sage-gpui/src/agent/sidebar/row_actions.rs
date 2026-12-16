@@ -12,13 +12,10 @@ use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
-use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use super::AgentSidebar;
-use super::actions::format_relative_age;
-use super::hover_popover::{ThreadHoverInfo, pr_state_style, render_thread_hover_popover};
-use super::inbox_projection::resolve_chat_brand;
+use super::hover_popover::pr_state_style;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
@@ -296,57 +293,6 @@ impl AgentSidebar {
         )
         .with_priority(3)
         .into_any_element()
-    }
-
-    pub(super) fn render_thread_hover_overlay(
-        &self,
-        snap: &SidebarSnapshot,
-        now_ms: i64,
-    ) -> Option<AnyElement> {
-        let hid = self.hovered_chat_id.as_deref()?;
-        let (proj, chat) = snap
-            .projects
-            .iter()
-            .chain(snap.unscoped_chats.iter())
-            .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
-            .find(|(_, c)| c.id == hid)?;
-        let vm = self.rail_statuses.get(&chat.id).copied();
-        let status_label = if snap.done_ids.contains(&chat.id) {
-            "Done"
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Failed) {
-            "Failed"
-        } else if vm.and_then(|v| v.attention).is_some() {
-            "Needs input"
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Interrupted) {
-            "Interrupted"
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
-            "Working"
-        } else {
-            "Ready to review"
-        };
-        let h_brand = resolve_chat_brand(chat, &snap.chat_brands, &snap.harnesses);
-        let h_name = h_brand
-            .and_then(|b| snap.harnesses.iter().find(|h| h.brand == Some(b)))
-            .map(|h| h.name.as_str());
-        let age = format_relative_age(chat.updated_at, now_ms);
-        let pr = snap.pull_requests.get(&chat.id).and_then(|v| v.first());
-        let pr_focused = self.hovered_pr_chat_id.as_deref() == Some(chat.id.as_str());
-        let display_title = crate::shell::display_chat_title(&chat.title);
-        Some(render_thread_hover_popover(
-            &ThreadHoverInfo {
-                title: &display_title,
-                status_label,
-                project_name: (!proj.name.trim().is_empty()).then_some(proj.name.as_str()),
-                device_name: &snap.device_name,
-                harness_name: h_name,
-                harness_brand: h_brand,
-                age: &age,
-                pr,
-                pr_focused,
-                left_anchor_px: 48.0 + snap.sidebar_width + 10.0,
-            },
-            snap.palette,
-        ))
     }
 }
 

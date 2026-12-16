@@ -385,6 +385,7 @@ fn s65_plan_projection_updates_never_auto_open_overview(cx: &mut TestAppContext)
             cx,
         );
     });
+    cx.run_until_parked();
     state.read_with(cx, |s, _| {
         assert_eq!(
             s.overlay, None,

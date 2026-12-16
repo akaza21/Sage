@@ -59,7 +59,12 @@ impl WorkerCtx {
         let is_nav = matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload);
         let err = match cmd {
             C::Navigate(url) => match s.navigate(&url) {
-                Ok(snap) => return self.frame(seq, Ok(snap), true),
+                Ok(super::chromium_nav::NavOutcome::Committed(snap)) => {
+                    return self.frame(seq, Ok(snap), true);
+                }
+                Ok(super::chromium_nav::NavOutcome::DownloadStarted) => {
+                    return self.ok(|b| b.download_nav = Some(seq));
+                }
                 Err(e) if e.is_transport() || self.is_sandbox => e,
                 Err(e) => {
                     let nav_err = BrowserNavError::classify(&url, &e.into_message());
@@ -127,13 +132,33 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => e,
                 _ => return true,
             },
-            C::Inspect { x, y, chat_key } => match s.inspect_at(x, y) {
-                Ok(el) => return self.ok(|b| b.inspect = Some((seq, chat_key, Ok(el)))),
+            C::SetCommentMode(active) => return self.unit(seq, s.set_comment_mode(active)),
+            C::CommentHover(x, y) => return self.unit(seq, s.hover_comment_node(x, y)),
+            C::CommentPickElement {
+                x,
+                y,
+                anchor_local,
+                tab_id,
+            } => match s.pick_comment_element(x, y, anchor_local, &tab_id) {
+                Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
                 Err(e) if e.is_transport() => e,
-                Err(e) => {
-                    return self.ok(|b| b.inspect = Some((seq, chat_key, Err(e.into_message()))));
-                }
+                Err(e) => return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message())))),
             },
+            C::CommentPickArea {
+                x,
+                y,
+                w,
+                h,
+                anchor_local,
+                tab_id,
+            } => match s.pick_comment_area(x, y, w, h, anchor_local, &tab_id) {
+                Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
+                Err(e) if e.is_transport() => e,
+                Err(e) => return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message())))),
+            },
+            C::SetConsoleSubscribed(enable) => {
+                return self.unit(seq, s.set_console_subscribed(enable));
+            }
             C::SetScreencast(enable) => {
                 *screencast_enabled = enable;
                 let res = if enable {

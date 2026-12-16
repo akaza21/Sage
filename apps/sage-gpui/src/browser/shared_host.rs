@@ -25,6 +25,7 @@ type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 pub(super) struct SharedBrowserHost {
     bus: Arc<CdpPipeBus>,
     ephemeral_fallback: bool,
+    download_host_gen: u64,
     download_staging_dir: PathBuf,
     known_targets: Arc<Mutex<HashSet<String>>>,
     popup_senders: PopupSenderMap,
@@ -35,7 +36,10 @@ pub(super) struct SharedBrowserHost {
 
 impl Drop for SharedBrowserHost {
     fn drop(&mut self) {
-        super::downloads::cleanup_download_staging(&self.download_staging_dir);
+        super::downloads::cleanup_download_staging(
+            self.download_host_gen,
+            &self.download_staging_dir,
+        );
     }
 }
 
@@ -62,7 +66,10 @@ impl SharedBrowserHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.process.terminate();
         guard.release_profile_lock();
-        super::downloads::cleanup_download_staging(&self.download_staging_dir);
+        super::downloads::cleanup_download_staging(
+            self.download_host_gen,
+            &self.download_staging_dir,
+        );
     }
 
     fn memory_bytes(&self) -> u64 {
@@ -370,7 +377,7 @@ pub(super) fn acquire_shared_host_tab(
     let download_staging_dir = profile.dir.join("downloads-staging");
     let target = spawn_headless_target(binary, width, height, None, Some(profile))?;
     let bus = Arc::clone(&target.bus);
-    super::downloads::configure_download_staging(
+    let download_host_gen = super::downloads::configure_download_staging(
         download_staging_dir.clone(),
         Some(Arc::downgrade(&bus)),
     );
@@ -386,6 +393,7 @@ pub(super) fn acquire_shared_host_tab(
     let host = Arc::new(SharedBrowserHost {
         bus,
         ephemeral_fallback,
+        download_host_gen,
         download_staging_dir,
         known_targets: Arc::new(Mutex::new(HashSet::new())),
         popup_senders: Arc::new(Mutex::new(HashMap::new())),

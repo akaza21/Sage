@@ -177,7 +177,7 @@ impl WorkbenchState {
                     .is_some_and(|p| p.id == project_id);
                 if same_project {
                     self.reset_per_chat_transients(&chat_id);
-                    self.apply_chat_focus(chat_id.clone());
+                    self.apply_chat_focus(chat_id.clone(), cx);
                     self.mark_chat_read(&project_id, &chat_id);
                 } else if self.ensure_project_active_selecting(
                     &project_id,

@@ -271,7 +271,7 @@ pub(super) fn resolve_permission_inner(
                 s.permissions_in_flight.remove(&req_key);
                 match res {
                     Ok(()) => {
-                        s.reload_chat_page(&project_id, &chat_id);
+                        s.reload_chat_page(&project_id, &chat_id, cx);
                         if let Some((win, inputs)) = clear_on_ok {
                             let _ = win.update(cx, |_, window, cx| {
                                 for inp in inputs {

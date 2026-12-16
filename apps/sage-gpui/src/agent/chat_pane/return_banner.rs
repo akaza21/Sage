@@ -55,6 +55,11 @@ pub(super) fn sync_render_lifecycle(
     window: &mut gpui::Window,
     cx: &mut Context<ChatPane>,
 ) {
+    if pane_ref.state.read(cx).has_pending_visible_chat_loads() {
+        pane_ref
+            .state
+            .update(cx, |s, cx| s.flush_pending_chat_loads(cx));
+    }
     if pane_ref.last_chat_id.as_deref() != sync.chat_id {
         pane_ref.last_chat_id = sync.chat_id.map(str::to_owned);
         pane_ref.clear_transient_state(cx);

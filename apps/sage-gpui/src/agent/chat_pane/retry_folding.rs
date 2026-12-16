@@ -277,11 +277,17 @@ pub(super) fn render_chronological_turn_rows(
                 .chat_id
                 .is_some_and(|cid| args.state_snap.fork_rewind_in_flight.contains(cid));
             let parent_chat_exists = args.chat.page.forked_from.as_ref().is_none_or(|pid| {
-                args.state_snap
+                let in_rail = args
+                    .state_snap
                     .projects
                     .iter()
                     .chain(&args.state_snap.unscoped_chats)
-                    .any(|p| p.rail_chats.iter().any(|c| c.id == pid.as_str()))
+                    .any(|p| {
+                        p.rail_chats.iter().any(|c| c.id == pid.as_str())
+                            || p.rail_archived.iter().any(|c| c.id == pid.as_str())
+                    });
+                in_rail
+                    || sage_acp_store::chat_exists(args.state_snap.runtime.database(), pid.as_str())
             });
             let harness_available = h.is_some_and(|def| {
                 def.install_state == sage_domain::harness::HarnessInstallState::Available.as_str()

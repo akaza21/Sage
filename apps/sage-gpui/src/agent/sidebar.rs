@@ -48,7 +48,7 @@ pub use self::inbox_projection::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
     is_empty_unsent_draft,
 };
-use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
+use self::menus::SidebarPopover;
 use self::rail::{RailProps, render_icon_rail};
 pub use self::row_actions::equalizer_bar_frames;
 use self::state_ops::SidebarSnapshot;
@@ -70,6 +70,9 @@ pub(super) struct AgentSidebar {
     pub(super) more_press_chat_id: Option<String>,
     pub(super) more_press_project_id: Option<String>,
     pub(super) row_focus_handles: HashMap<String, (FocusHandle, FocusHandle, FocusHandle)>,
+    pub(super) row_bounds: HashMap<String, crate::popover::BoundsCell>,
+    pub(super) last_visible_order: Vec<String>,
+    pub(super) last_done_ids: HashSet<String>,
     pub(super) last_done_toggle_at: Option<std::time::Instant>,
     sidebar_origin: crate::popover::BoundsCell,
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
@@ -123,6 +126,7 @@ impl AgentSidebar {
         let last_overlay = s.overlay;
         let last_rail_tab = s.sidebar_rail_tab;
         let last_active_cid = s.active_chat_id.clone();
+        let last_done_ids = s.done_chat_ids.clone();
 
         let _subscriptions = vec![
             cx.observe(&state, |this, state, cx| this.sync_from_state(&state, cx)),
@@ -156,6 +160,9 @@ impl AgentSidebar {
             more_press_chat_id: None,
             more_press_project_id: None,
             row_focus_handles: HashMap::new(),
+            row_bounds: HashMap::new(),
+            last_visible_order: Vec::new(),
+            last_done_ids,
             last_done_toggle_at: None,
             sidebar_origin: crate::popover::BoundsCell::default(),
             hovered_usage_brand: None,
@@ -226,7 +233,16 @@ impl Render for AgentSidebar {
             .size_full()
             .relative()
             .bg(snap.palette.window)
+            .tab_group()
             .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if !this.focus_handle.contains_focused(window, cx) {
+                        window.focus(&this.focus_handle, cx);
+                    }
+                }),
+            )
             .child(crate::popover::bounds_tracker(self.sidebar_origin.clone()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered
@@ -282,27 +298,7 @@ impl Render for AgentSidebar {
             ));
 
         if !snap.collapsed {
-            let mut live_ids: HashSet<&str> = HashSet::new();
-            for c in snap
-                .projects
-                .iter()
-                .chain(snap.unscoped_chats.iter())
-                .flat_map(|p| p.rail_chats.iter())
-            {
-                live_ids.insert(c.id.as_str());
-                self.row_focus_handles
-                    .entry(c.id.clone())
-                    .or_insert_with(|| {
-                        (
-                            cx.focus_handle().tab_stop(true),
-                            cx.focus_handle().tab_stop(true),
-                            cx.focus_handle().tab_stop(true),
-                        )
-                    });
-            }
-            self.row_focus_handles
-                .retain(|cid, _| live_ids.contains(cid.as_str()));
-
+            self.sync_row_handles(&snap, cx);
             let split_ids = snap
                 .split_pair
                 .as_ref()
@@ -363,44 +359,10 @@ impl Render for AgentSidebar {
         }
 
         // Click-anchored popover (ChatActions, ProjectActions, or clicked ProviderUsage).
-        if let Some(popover) = &self.open_popover {
-            let proj_pairs: Vec<(String, String)> = snap
-                .projects
-                .iter()
-                .map(|p| (p.id.clone(), p.name.clone()))
-                .collect();
-            let proj_chat_counts: HashMap<String, usize> = snap
-                .projects
-                .iter()
-                .map(|p| (p.id.clone(), p.rail_chats.len()))
-                .collect();
-            let container_origin = self.sidebar_origin.get().map_or((0.0, 40.0), |b| {
-                (f32::from(b.origin.x), f32::from(b.origin.y))
-            });
-            let ctx = PopoverRenderCtx {
-                narrow,
-                viewport_w: f32::from(window.viewport_size().width),
-                viewport_h: f32::from(window.viewport_size().height),
-                container_origin,
-                enrichment: snap.enrichment,
-                inbox_prefs: snap.inbox_prefs,
-                show_timestamps: snap.show_timestamps,
-                show_badges: snap.show_badges,
-                harnesses: &snap.harnesses,
-                provider_usage: snap.provider_usage.as_ref(),
-                proj_chat_counts: &proj_chat_counts,
-                split_pair: snap.split_pair.as_ref(),
-                now_ms,
-            };
-            root = root.child(render_popover(
-                popover,
-                &self.state,
-                &this_entity,
-                &ctx,
-                &proj_pairs,
-                snap.palette,
-                cx,
-            ));
+        if let Some(el) =
+            self.render_open_sidebar_popover(&snap, &this_entity, narrow, window, now_ms, cx)
+        {
+            root = root.child(el);
         } else if !snap.has_overlay
             && let Some(brand) = effective_hover_brand
         {
@@ -416,7 +378,11 @@ impl Render for AgentSidebar {
             && !narrow
             && snap.rail_tab != SidebarRailTab::Archived
             && snap.enrichment.show_hover_overview
-            && let Some(el) = self.render_thread_hover_overlay(&snap, now_ms)
+            && let Some(el) = self.render_thread_hover_overlay(
+                &snap,
+                f32::from(window.viewport_size().height),
+                now_ms,
+            )
         {
             root = root.child(el);
         }

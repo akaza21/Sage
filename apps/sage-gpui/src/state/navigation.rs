@@ -73,19 +73,6 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 }
 
 impl WorkbenchState {
-    pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str) {
-        match self.runtime.load_chat_page(project_id, chat_id) {
-            Ok(page) => {
-                self.chat_load_errors.remove(chat_id);
-                self.apply_loaded_chat_page(chat_id, page);
-            }
-            Err(err) => {
-                self.chat_load_errors
-                    .insert(chat_id.to_owned(), err.to_string());
-            }
-        }
-    }
-
     pub(super) fn apply_loaded_chat_page(
         &mut self,
         chat_id: &str,
@@ -134,7 +121,7 @@ impl WorkbenchState {
     ) {
         self.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
-            self.apply_chat_focus(chat_id.clone());
+            self.apply_chat_focus(chat_id.clone(), cx);
         }
         self.pending_scroll_to_turn = Some(super::PendingChatJump {
             chat_id,
@@ -148,7 +135,7 @@ impl WorkbenchState {
         self.ensure_nav_history_seeded();
         self.reset_per_chat_transients(&chat_id);
         let changed = self.active_chat_id.as_deref() != Some(chat_id.as_str());
-        self.apply_chat_focus(chat_id.clone());
+        self.apply_chat_focus(chat_id.clone(), cx);
         if changed {
             self.record_current_nav_entry();
         }
@@ -205,6 +192,7 @@ impl WorkbenchState {
         match self.runtime.switch_project(project_id) {
             Ok(snap) => {
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
+                self.flush_pending_chat_loads(cx);
                 if !self.is_active_project_private() {
                     self.refresh_active_repositories_async(project_id.to_owned(), cx);
                 }

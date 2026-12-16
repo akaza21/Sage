@@ -6,10 +6,85 @@ use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, Hsla, Image, ImageFormat, ImageSource, IntoElement as _, ObjectFit, SharedString,
-    Styled as _, StyledImage as _, Svg, img, px, svg,
+    AnyElement, AssetSource, Hsla, Image, ImageFormat, ImageSource, IntoElement as _, ObjectFit,
+    SharedString, Styled as _, StyledImage as _, Svg, img, px, svg,
 };
 use sage_domain::harness::HarnessBrand;
+
+gpui_kit_assets::icon_assets!(
+    SageExtraIcons,
+    [
+        Archive,
+        Bot,
+        Brain,
+        CircleAlert,
+        Columns2,
+        CornerDownLeft,
+        Cpu,
+        Download,
+        Eye,
+        FileDiff,
+        FileText,
+        Folder,
+        FolderOpen,
+        FolderPlus,
+        GitBranch,
+        GitPullRequest,
+        Globe,
+        Hand,
+        House,
+        Images,
+        Laptop,
+        Layers,
+        LayoutGrid,
+        Lightbulb,
+        ListChecks,
+        ListTree,
+        Lock,
+        MessageSquare,
+        Mic,
+        Pencil,
+        Pin,
+        PinOff,
+        Plug,
+        RefreshCw,
+        RotateCcw,
+        RotateCw,
+        Search,
+        Settings,
+        Shield,
+        ShieldAlert,
+        ShieldCheck,
+        Slash,
+        Sparkles,
+        SquarePen,
+        Terminal,
+        Wrench
+    ]
+);
+
+pub struct SageAssets;
+
+impl AssetSource for SageAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = load_embedded_harness_svg(path) {
+            return Ok(Some(bytes));
+        }
+        if let Some(bytes) = SageExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui_kit_assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        let mut paths = gpui_kit_assets::Assets.list(path)?;
+        paths.extend(SageExtraIcons.list(path)?);
+        paths.extend(list_embedded_harness_svgs(path));
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
 
 const ANTIGRAVITY_OFFICIAL_PNG: &[u8] =
     include_bytes!("../assets/harnesses/antigravity-official.png");

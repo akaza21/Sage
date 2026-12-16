@@ -112,6 +112,7 @@ pub(super) fn render_shimmer_text(
 
 /// Renders the live `"Working for Xs"` spinner row at the bottom of an active turn.
 pub(super) fn render_working_turn_indicator(
+    slot_tag: &str,
     working_text: &str,
     shimmer_phase: f32,
     palette: &SagePalette,
@@ -127,7 +128,7 @@ pub(super) fn render_working_turn_indicator(
         .text_size(px(13.0))
         .text_color(palette.text_muted)
         .child(crate::loading::render_spinner(
-            "working-turn-spin",
+            gpui::SharedString::from(format!("working-turn-spin-{slot_tag}")),
             crate::loading::SpinnerSize::Sm,
             palette.accent,
             true,

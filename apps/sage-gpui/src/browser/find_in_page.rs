@@ -28,17 +28,21 @@ pub(super) struct FindResult {
     pub error: bool,
 }
 
+pub fn format_find_badge(active: usize, total: usize, capped: bool, error: bool) -> String {
+    if error {
+        "Search unavailable".to_owned()
+    } else if total == 0 {
+        "No results".to_owned()
+    } else if capped {
+        format!("{active} of {total}+")
+    } else {
+        format!("{active} of {total}")
+    }
+}
+
 impl FindResult {
     pub(super) fn badge_text(self) -> String {
-        if self.error {
-            "Search unavailable".to_owned()
-        } else if self.total == 0 {
-            "No results".to_owned()
-        } else if self.capped {
-            format!("{} of {}+", self.active, self.total)
-        } else {
-            format!("{} of {}", self.active, self.total)
-        }
+        format_find_badge(self.active, self.total, self.capped, self.error)
     }
 }
 
@@ -46,6 +50,8 @@ const FIND_HIGHLIGHT_CSS: &str = "::highlight(sage-find){background-color:#f8e16
 ::highlight(sage-find-active){background-color:#ff9632;color:#111;}";
 
 const CLEAR_FIND_JS: &str = "new Promise((resolve) => { \
+  let done = false; \
+  const go = () => { if (!done) { done = true; resolve(true); } }; \
   try { \
     if (typeof CSS !== 'undefined' && CSS.highlights) { \
       CSS.highlights.delete('sage-find'); \
@@ -53,11 +59,10 @@ const CLEAR_FIND_JS: &str = "new Promise((resolve) => { \
     } \
     delete globalThis.__sageFind; \
   } catch (_) {} \
+  setTimeout(go, 120); \
   if (typeof requestAnimationFrame === 'function') { \
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); \
-  } else { \
-    resolve(true); \
-  } \
+    requestAnimationFrame(() => requestAnimationFrame(go)); \
+  } else { go(); } \
 })";
 
 fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, String> {
@@ -72,9 +77,12 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
     Ok(Some(format!(
         "new Promise((resolve) => {{ \
           const finish = (out) => {{ \
+            let done = false; \
+            const go = () => {{ if (!done) {{ done = true; resolve(out); }} }}; \
+            setTimeout(go, 120); \
             if (typeof requestAnimationFrame === 'function') {{ \
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve(out))); \
-            }} else {{ resolve(out); }} \
+              requestAnimationFrame(() => requestAnimationFrame(go)); \
+            }} else {{ go(); }} \
           }}; \
           const rawQ = ({encoded}); \
           const q = rawQ.toLowerCase(); \
@@ -104,11 +112,11 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
             let capped = false; \
             if (document.body) {{ \
               const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','TEXTAREA','INPUT']); \
+              const blocks = new Set(['P','DIV','LI','TR','TD','TH','H1','H2','H3','H4','H5','H6','PRE','BLOCKQUOTE','SECTION','ARTICLE','HEADER','FOOTER','MAIN','ASIDE','NAV','DT','DD','FIGCAPTION','BR','HR']); \
               const blockOf = (el) => {{ \
                 let cur = el; \
                 while (cur && cur !== document.body) {{ \
-                  const d = getComputedStyle(cur).display; \
-                  if (d && !d.startsWith('inline')) return cur; \
+                  if (blocks.has(cur.tagName)) return cur; \
                   cur = cur.parentElement; \
                 }} \
                 return document.body; \
@@ -124,7 +132,9 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
                 if (!parent || skip.has(parent.tagName)) continue; \
                 const cs = getComputedStyle(parent); \
                 if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' \
-                  || cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') continue; \
+                  || cs.fontSize === '0px' || cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') continue; \
+                const pr = parent.getBoundingClientRect(); \
+                if (pr.width <= 1 && pr.height <= 1 && cs.overflow === 'hidden') continue; \
                 const txt = node.nodeValue || ''; \
                 if (!txt) continue; \
                 if (scanned + txt.length > maxChars) {{ capped = true; break; }} \
@@ -157,7 +167,7 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
                     r.setStart(a[0], a[1]); \
                     r.setEnd(b[0], Math.min(b[1] + 1, (b[0].nodeValue || '').length)); \
                     const rect = r.getBoundingClientRect(); \
-                    if (rect.width >= 1 && rect.height >= 1) ranges.push(r); \
+                    if (r.getClientRects().length > 0 && rect.width >= 1 && rect.height >= 1) ranges.push(r); \
                   }} catch (_) {{}} \
                 }} \
                 pos += q.length; \
@@ -313,7 +323,7 @@ pub(super) fn render_find_bar(
     // so opening/closing Find never resizes the viewport or causes a 34 px page jump.
     h_flex()
         .absolute()
-        .top(px(50.0))
+        .top(px(8.0))
         .right(px(12.0))
         .w(px(336.0))
         .max_w(relative(0.92))

@@ -409,6 +409,7 @@ pub(super) fn render_turn(
         let working_text = format_work_duration(turn_start, turn_end)
             .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));
         col = col.child(render_working_turn_indicator(
+            pane_ref.slot.tag(),
             &working_text,
             ctx.shimmer_phase,
             palette,

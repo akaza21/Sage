@@ -4,7 +4,6 @@
 //! Zero Chromium process starts until the user types or submits a query/URL.
 
 use std::collections::HashSet;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -17,8 +16,7 @@ use sage_browser::BrowsingHistory;
 use url::Url;
 
 use crate::loading::{
-    DelayedPhase, DelayedStatus, SpinnerSize, render_skeleton, render_spinner,
-    schedule_delayed_repaint,
+    DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner,
 };
 use crate::theme::SagePalette;
 
@@ -79,10 +77,9 @@ pub fn load_recent_origins(history: &BrowsingHistory) -> Vec<RecentOriginEntry> 
 pub(super) struct NtpState {
     pub(super) dev_ports: Vec<u16>,
     pub(super) dev_probe_loaded: bool,
-    pub(super) dev_probe_started: Instant,
+    pub(super) dev_probe_delay: DelayedLoadTracker,
     pub(super) recent_origins: Vec<RecentOriginEntry>,
     pub(super) refresh_task: Option<Task<()>>,
-    pub(super) delay_task: Option<Task<()>>,
     pub(super) needs_autofocus: bool,
 }
 
@@ -92,10 +89,9 @@ impl NtpState {
         Self {
             dev_probe_loaded: sandbox || !cached.is_empty(),
             dev_ports: cached,
-            dev_probe_started: Instant::now(),
+            dev_probe_delay: DelayedLoadTracker::default(),
             recent_origins: Vec::new(),
             refresh_task: None,
-            delay_task: None,
             needs_autofocus: !sandbox,
         }
     }
@@ -108,14 +104,13 @@ impl BrowserPane {
         }
         let history = self.state.read(cx).runtime.browsing_history();
         let svg = cx.svg_renderer();
-        self.ntp.dev_probe_started = Instant::now();
         if force && self.ntp.dev_ports.is_empty() {
             self.ntp.dev_probe_loaded = false;
         }
         if !self.ntp.dev_probe_loaded {
-            self.ntp.delay_task = Some(schedule_delayed_repaint(cx, |pane| {
-                !pane.ntp.dev_probe_loaded
-            }));
+            self.ntp
+                .dev_probe_delay
+                .start(cx, |pane| &mut pane.ntp.dev_probe_delay);
         }
         self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
             let (ports, recent) = cx
@@ -134,7 +129,7 @@ impl BrowserPane {
                 super::favicons::flush_dropped_favicons(cx);
                 pane.ntp.dev_ports = ports;
                 pane.ntp.dev_probe_loaded = true;
-                pane.ntp.delay_task = None;
+                pane.ntp.dev_probe_delay.reset();
                 pane.ntp.recent_origins = recent;
                 cx.notify();
             });
@@ -155,8 +150,8 @@ pub(super) fn render_ntp(
         .relative()
         .w_full()
         .max_w(px(460.0))
-        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-            this.on_url_bar_key_down(ev, cx);
+        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+            this.on_url_bar_key_down(ev, window, cx);
         }))
         .child(
             h_flex()
@@ -216,7 +211,7 @@ pub(super) fn render_ntp(
         .child(if !pane.ntp.dev_probe_loaded && dev_ports.is_empty() {
             // EE7a (false empty state #3): wait 300 ms before showing skeletons; never show
             // "No local dev servers detected…" before the first probe finishes.
-            match DelayedStatus::phase(pane.ntp.dev_probe_started.elapsed()) {
+            match pane.ntp.dev_probe_delay.phase() {
                 DelayedPhase::Hidden => div()
                     .id("browser-ntp-dev-pending")
                     .debug_selector(|| "browser-ntp-dev-pending".into())
