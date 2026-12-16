@@ -433,4 +433,38 @@ fn par04_captured_codex_turn_parity_contracts() {
         )),
         "L-S3: workspace file path in Codex Get-Content must stay readable, not [path]: {ws_batch:?}"
     );
+
+    // BB7: Codex background terminal listing excludes active foreground `commandExecution`
+    // processIds while keeping true background processes (`tail -f`, backgrounded `npm run dev`).
+    let fg_started = json!({"method":"item/started","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":"fg_read","processId":"pid-fg","command":"Get-Content Cargo.toml","cwd":r"D:\repo","status":"inProgress"}}});
+    let _ = neg
+        .ingest(&serde_json::to_vec(&fg_started).unwrap(), &RepoMapper)
+        .unwrap();
+    let _req = neg
+        .background_terminals(901, &sage_acp_core::TerminalAction::List)
+        .expect("terminals list request");
+    let list_reply = json!({
+        "id": 901,
+        "result": {
+            "data": [
+                {"processId": "pid-fg", "command": "Get-Content Cargo.toml"},
+                {"processId": "pid-tail", "command": "tail -f server.log"},
+                {"processId": "pid-dev", "command": "npm run dev"}
+            ]
+        }
+    });
+    let IngressDisposition::Terminals(Some(sage_acp_core::NativeRpcReply::BackgroundTerminals(
+        terms,
+    ))) = neg
+        .ingest(&serde_json::to_vec(&list_reply).unwrap(), &RepoMapper)
+        .unwrap()
+    else {
+        panic!("expected background terminals reply");
+    };
+    let handles: Vec<&str> = terms.iter().map(|t| t.handle.as_str()).collect();
+    assert_eq!(
+        handles,
+        vec!["pid-tail", "pid-dev"],
+        "BB7: active foreground processId must be excluded while read-only tail -f and npm run dev stay"
+    );
 }

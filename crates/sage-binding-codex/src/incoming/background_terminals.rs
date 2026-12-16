@@ -13,6 +13,7 @@ pub(super) fn reply<M: ResourceMapper + ?Sized>(
     kind: RequestKind,
     result: &Value,
     mapper: &M,
+    adapter: &super::CodexAdapter,
 ) -> Option<NativeRpcReply> {
     let result = result.as_object()?;
     match kind {
@@ -21,7 +22,7 @@ pub(super) fn reply<M: ResourceMapper + ?Sized>(
                 .get("data")?
                 .as_array()?
                 .iter()
-                .filter_map(|terminal| listed(terminal, mapper))
+                .filter_map(|terminal| listed(terminal, mapper, adapter))
                 .take(MAX_BACKGROUND_TERMINALS)
                 .collect(),
         )),
@@ -34,12 +35,24 @@ pub(super) fn reply<M: ResourceMapper + ?Sized>(
     }
 }
 
-fn listed<M: ResourceMapper + ?Sized>(terminal: &Value, mapper: &M) -> Option<BackgroundTerminal> {
+fn listed<M: ResourceMapper + ?Sized>(
+    terminal: &Value,
+    mapper: &M,
+    adapter: &super::CodexAdapter,
+) -> Option<BackgroundTerminal> {
     let terminal = terminal.as_object()?;
     let handle = terminal
         .get("processId")?
         .as_str()
         .filter(|handle| valid_handle(handle))?;
+    let explicit_bg = terminal
+        .get("background")
+        .or_else(|| terminal.get("backgrounded"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !explicit_bg && adapter.is_active_foreground_process(handle) {
+        return None;
+    }
     let mut command = sanitized_command_line(terminal.get("command")?.as_str()?).ok()?;
     if command.len() > TERMINAL_COMMAND_BYTES {
         let mut end = TERMINAL_COMMAND_BYTES;

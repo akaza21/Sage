@@ -59,18 +59,38 @@ pub(super) fn redact_prose_settling(
     })
 }
 
-/// Shortens real current-user home paths to `~` when the path has no traversal or sensitive
-/// segments (`.ssh`, `.aws`, `.gnupg`, `.env`, credentials), with zero harness-name hardcoding (`P3-6`).
+/// Shortens real current-user home paths to `~` per matched path token when THAT path has no
+/// traversal or sensitive segments (`.ssh`, `.aws`, `.gnupg`, `.env`, credentials), so unrelated
+/// ellipses/ranges (`0..10`) or prose words (`"credentials"`) never break home shortening (`BB12`).
 fn shorten_safe_home_paths(input: &str) -> Cow<'_, str> {
     let Some(home) = super::home::HomePrefix::current() else {
         return Cow::Borrowed(input);
     };
-    let Cow::Owned(shortened) = home.shorten(input) else {
-        return Cow::Borrowed(input);
-    };
-    // Only keep `~` shortening on segments that do not reference sensitive home dotfiles/keys.
-    let lower = shortened.to_ascii_lowercase();
-    let sensitive = [
+    let mut out = String::with_capacity(input.len());
+    let mut changed = false;
+    let mut pos = 0;
+    while pos < input.len() {
+        let (body, ws) = super::next_token(&input[pos..], false);
+        pos += body.len() + ws.len();
+        match home.shorten(body) {
+            Cow::Owned(shortened) if !is_sensitive_home_path(&shortened) => {
+                changed = true;
+                out.push_str(&shortened);
+            }
+            _ => out.push_str(body),
+        }
+        out.push_str(ws);
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(input)
+    }
+}
+
+fn is_sensitive_home_path(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    [
         "/.ssh",
         r"\.ssh",
         "/.aws",
@@ -84,12 +104,9 @@ fn shorten_safe_home_paths(input: &str) -> Cow<'_, str> {
         "credentials",
         "secrets",
         "..",
-    ];
-    if sensitive.iter().any(|s| lower.contains(s)) {
-        Cow::Borrowed(input)
-    } else {
-        Cow::Owned(shortened)
-    }
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
 }
 
 fn redact_secrets(

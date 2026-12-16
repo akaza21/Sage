@@ -88,3 +88,28 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
     proc.terminate();
     let _ = std::fs::remove_dir_all(&profile);
 }
+
+#[test]
+fn later_child_spawn_does_not_inherit_fd34_pipe_handles() {
+    let cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
+    let args = vec!["/c".to_owned(), "exit 0".to_owned()];
+    let (mut proc, to_child, mut from_child) =
+        spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
+    // Spawn a second independent child while the first piped child is active/exiting;
+    // when the first child exits, parent `from_child` must hit EOF immediately (proving the
+    // second child did not inherit `child_write` / fd 4 and keep the pipe open).
+    let mut later = std::process::Command::new(&cmd)
+        .args(["/c", "ping -n 3 127.0.0.1 >nul"])
+        .spawn()
+        .expect("spawn later child");
+    drop(to_child);
+    let mut sink = Vec::new();
+    let read_res = std::io::Read::read_to_end(&mut from_child, &mut sink);
+    assert!(
+        read_res.is_ok(),
+        "BB15: from_child must hit EOF once piped child exits, not hang on leaked handle in later child"
+    );
+    let _ = later.kill();
+    let _ = later.wait();
+    proc.terminate();
+}

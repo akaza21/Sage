@@ -158,12 +158,41 @@ fn trim_ascii_whitespace(bytes: &[u8]) -> &[u8] {
     &bytes[start..end]
 }
 
+fn looks_like_refusal_or_answer(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    [
+        "i cannot",
+        "i can't",
+        "i am unable",
+        "i'm unable",
+        "i am sorry",
+        "i'm sorry",
+        "sorry,",
+        "sorry ",
+        "as an ai",
+        "sure,",
+        "sure!",
+        "certainly",
+        "of course",
+        "here is",
+        "here's",
+        "let me ",
+        "to do that",
+        "you can ",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
 fn parse_title_candidate(raw: &str) -> Option<String> {
+    if looks_like_refusal_or_answer(raw) {
+        return None;
+    }
     if let Some(t) = sage_acp_core::generated_title(raw) {
         return Some(t);
     }
     let cleaned = normalize_title_wrapper(raw);
-    if cleaned.is_empty() {
+    if cleaned.is_empty() || looks_like_refusal_or_answer(&cleaned) {
         return None;
     }
     if let Some(t) = sage_acp_core::generated_title(&cleaned) {

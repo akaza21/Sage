@@ -61,6 +61,7 @@ struct CommandSnapshot {
     exit_code: Option<i32>,
     activity: CommandActivity,
     explore: Option<CommandExplore>,
+    process_id: Option<String>,
 }
 
 impl CommandSnapshot {
@@ -76,6 +77,7 @@ impl CommandSnapshot {
             .saturating_add(self.display_command.as_ref().map_or(0, String::len))
             .saturating_add(location_bytes(self.location.as_ref()))
             .saturating_add(location_bytes(self.cwd.as_ref()))
+            .saturating_add(self.process_id.as_ref().map_or(0, String::len))
     }
 
     fn locations(&self) -> Result<CommandLocations, IngressError> {
@@ -170,6 +172,11 @@ impl CommandItemSnapshots {
         }
         if item.contains_key("exitCode") {
             next.exit_code = command_exit_code(item);
+        }
+        if let Some(pid) = item.get("processId").and_then(Value::as_str)
+            && !pid.is_empty()
+        {
+            next.process_id = Some(pid.to_owned());
         }
         let output = next.output()?;
         let locations = next.locations()?;
@@ -318,6 +325,14 @@ impl CodexAdapter {
 
     pub(crate) fn clear_command_items(&mut self) {
         self.command_item_snapshots.clear();
+    }
+
+    /// True when `process_id` belongs to a still-running foreground `commandExecution` item (`BB7`).
+    pub(crate) fn is_active_foreground_process(&self, process_id: &str) -> bool {
+        self.command_item_snapshots
+            .values
+            .values()
+            .any(|snap| snap.process_id.as_deref() == Some(process_id))
     }
 }
 

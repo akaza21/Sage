@@ -34,8 +34,19 @@ pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenErr
         {
             return Err(ShellTokenError::UnsupportedHeredoc);
         }
+        let is_win_drive_sep = ch == '\\'
+            && quote.is_none()
+            && start.is_some_and(|begin| {
+                let bytes = &input.as_bytes()[begin..];
+                bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'\\' | b'/')
+            })
+            && !input[index + 1..].starts_with(['"', '\'', '`']);
         let escapes = if ch == '\\' {
-            quote != Some('\'')
+            !is_win_drive_sep
+                && quote != Some('\'')
                 && (quote != Some('"')
                     || input[index + 1..].starts_with(['"', '\\', '$', '\x60', '\n', '\r']))
         } else {

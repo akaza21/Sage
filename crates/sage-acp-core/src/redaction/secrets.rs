@@ -7,6 +7,14 @@ use sage_acp_protocol::contract::ContractError;
 
 pub(crate) const REDACTED: &str = "[redacted]";
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum PasswordCliContext {
+    #[default]
+    None,
+    ShortLowerP,
+    ArchiveLowerAndUpperP,
+}
+
 #[derive(Default)]
 pub(crate) struct SecretContext {
     next_value: bool,
@@ -14,7 +22,7 @@ pub(crate) struct SecretContext {
     authorization_line: bool,
     key_waiting: bool,
     colon_key_waiting: bool,
-    password_cli_context: bool,
+    password_cli_context: PasswordCliContext,
 }
 
 impl SecretContext {
@@ -97,11 +105,18 @@ impl SecretContext {
                 matches!(character, '\'' | '"' | '`' | '{' | '}' | ',' | ';')
             });
             if matches!(body, ";" | "&&" | "||" | "|") {
-                self.password_cli_context = false;
-            } else if !literal_value && is_password_cli_or_user_flag(token) {
-                self.password_cli_context = true;
+                self.password_cli_context = PasswordCliContext::None;
+            } else if !literal_value {
+                let cli_ctx = classify_password_cli(token);
+                if cli_ctx != PasswordCliContext::None {
+                    self.password_cli_context = cli_ctx;
+                }
             }
-            let short_p_password = self.password_cli_context && token == "-p";
+            let short_p_password = match self.password_cli_context {
+                PasswordCliContext::None => false,
+                PasswordCliContext::ShortLowerP => token == "-p",
+                PasswordCliContext::ArchiveLowerAndUpperP => matches!(token, "-p" | "-P"),
+            };
             let separated_assignment = token
                 .split_once('=')
                 .or_else(|| token.split_once(':'))
@@ -136,7 +151,7 @@ impl SecretContext {
         }
         if whitespace.contains(['\n', '\r']) {
             self.authorization_line = false;
-            self.password_cli_context = false;
+            self.password_cli_context = PasswordCliContext::None;
             if was_authorization_line || header {
                 self.next_value = false;
                 self.bare_basic_prose = false;
@@ -172,37 +187,25 @@ pub(crate) fn append(
     Ok(())
 }
 
-pub(crate) fn is_password_cli_or_user_flag(token: &str) -> bool {
+fn classify_password_cli(token: &str) -> PasswordCliContext {
     let base = token.rsplit(['/', '\\']).next().unwrap_or(token);
-    let base = base
-        .strip_suffix(".exe")
-        .or_else(|| base.strip_suffix(".EXE"))
-        .unwrap_or(base);
-    matches!(
-        base.to_ascii_lowercase().as_str(),
-        "mysql"
-            | "mariadb"
-            | "mysqldump"
-            | "psql"
-            | "redis-cli"
-            | "sqlcmd"
-            | "mongo"
-            | "mongosh"
-            | "sshpass"
-            | "htpasswd"
-            | "openssl"
-            | "smbclient"
-            | "ftp"
-            | "lftp"
-            | "zip"
-            | "unzip"
-            | "7z"
-            | "rar"
-            | "kinit"
-            | "-u"
-            | "--user"
-            | "--username"
-    )
+    let lower = base.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    match stem {
+        "zip" | "unzip" | "7z" | "rar" => PasswordCliContext::ArchiveLowerAndUpperP,
+        "mysql" | "mariadb" | "mysqldump" | "psql" | "redis-cli" | "sqlcmd" | "mongo"
+        | "mongosh" | "sshpass" | "htpasswd" | "openssl" | "smbclient" | "ftp" | "lftp"
+        | "kinit" | "--user" | "--username" => PasswordCliContext::ShortLowerP,
+        _ => PasswordCliContext::None,
+    }
+}
+
+pub(crate) fn is_password_cli_or_user_flag(token: &str) -> bool {
+    classify_password_cli(token) != PasswordCliContext::None
+}
+
+pub(crate) fn is_archive_upper_p_cli(token: &str) -> bool {
+    classify_password_cli(token) == PasswordCliContext::ArchiveLowerAndUpperP
 }
 
 fn is_ordinary_prose_word(body: &str) -> bool {

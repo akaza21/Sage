@@ -113,52 +113,9 @@ pub(super) fn collect_bg_tasks(
             });
         }
     }
-    // Z7: exclude foreground commands currently executing as normal ToolCall items on the active
-    // turn (e.g. Codex `Get-Content` / shell reads) so Overview lists only true background tasks.
-    let active_turn_cmds: Vec<&str> =
-        chat.page
-            .turns
-            .as_slice()
-            .first()
-            .filter(|t| !t.state.is_terminal())
-            .map(|t| {
-                t.items
-                    .as_slice()
-                    .iter()
-                    .filter_map(|item| match &item.content {
-                        sage_acp_store::ItemContent::ToolCall {
-                            presentation,
-                            input_summary,
-                            ..
-                        } => {
-                            input_summary.as_ref().map(|s| s.as_str()).or_else(
-                                || match presentation {
-                                    sage_acp_store::ToolPresentation::Execute { label, .. }
-                                    | sage_acp_store::ToolPresentation::Read { label, .. }
-                                    | sage_acp_store::ToolPresentation::Search { label, .. }
-                                    | sage_acp_store::ToolPresentation::List { label, .. } => {
-                                        Some(label.as_str())
-                                    }
-                                    _ => None,
-                                },
-                            )
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
     for term in terminals {
         if bg_tasks.len() >= 6 {
             break;
-        }
-        let cmd_trim = term.command.trim();
-        let is_active_foreground = active_turn_cmds.iter().any(|fg| {
-            let fg_t = fg.trim();
-            !fg_t.is_empty() && (cmd_trim.contains(fg_t) || fg_t.contains(cmd_trim))
-        }) || !sage_acp_core::shell_command_may_mutate(cmd_trim);
-        if is_active_foreground {
-            continue;
         }
         let stop_action =
             live_owner

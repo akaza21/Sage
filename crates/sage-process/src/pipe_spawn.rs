@@ -62,13 +62,23 @@ impl PipedProcess {
     }
 
     pub fn terminate(&mut self) {
-        if let Some(job) = self.job.take() {
+        let job = self.job.take();
+        if let Some(ref job) = job {
             let _ = job.terminate();
         }
         // SAFETY: `self.process` is an owned process handle; terminating and waiting is valid.
         unsafe {
             let _ = TerminateProcess(self.process.raw(), 1);
             let _ = WaitForSingleObject(self.process.raw(), 1000);
+        }
+        // BB18 (Y7): wait up to 1 s for all Job child processes to exit before releasing locks.
+        if let Some(job) = job {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            while !query_job_member_pids(job.raw()).is_empty()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
         }
     }
 }
@@ -79,6 +89,8 @@ impl Drop for PipedProcess {
     }
 }
 
+static PIPE_SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Spawns `program` with `args` and anonymous pipes attached to CRT fd 3 (read) and fd 4 (write),
 /// assigned to a `JobBoundary` before main-thread resume.
 pub fn spawn_with_fd34_pipes(
@@ -86,6 +98,9 @@ pub fn spawn_with_fd34_pipes(
     args: &[String],
     job_process_limit: u32,
 ) -> Result<(PipedProcess, File, File), LaunchError> {
+    let _spawn_guard = PIPE_SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (child_read, parent_write) = create_anon_pipe()?;
     let (parent_read, child_write) = create_anon_pipe()?;
     set_inheritable(child_read.raw())?;

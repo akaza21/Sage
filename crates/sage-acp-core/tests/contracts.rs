@@ -354,19 +354,69 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
             .as_ref(),
         "Get-Content -LiteralPath crates/a.rs"
     );
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        let plan_path = format!(
-            "File created successfully at: {}\\.claude\\plans\\kind-rolling-sutton.md",
-            Path::new(&home).display()
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .expect("BB25: USERPROFILE or HOME must be set for home-path shortening contract");
+    let plan_path = format!(
+        "File created successfully at: {}\\.claude\\plans\\kind-rolling-sutton.md",
+        Path::new(&home).display()
+    );
+    let plan_out = sanitized_content_output(&plan_path).unwrap();
+    assert!(
+        plan_out.contains("~/.claude/plans/kind-rolling-sutton.md")
+            || plan_out.contains(r"~\.claude\plans\kind-rolling-sutton.md"),
+        "P3-6: real home path must shorten cleanly without redacting: {plan_out}"
+    );
+    // BB12: prose containing `0..10` or `"credentials"` still shortens safe home paths per-token,
+    // while sensitive home paths (`~/.ssh/id_rsa`) remain redacted.
+    let bb12_prose = format!(
+        "Check range 0..10 and credentials docs at {}\\.claude\\plans\\p.md but never {}\\.ssh\\id_rsa",
+        Path::new(&home).display(),
+        Path::new(&home).display(),
+    );
+    let bb12_out = sanitized_content_output(&bb12_prose).unwrap();
+    assert!(
+        (bb12_out.contains("~/.claude/plans/p.md") || bb12_out.contains(r"~\.claude\plans\p.md"))
+            && !bb12_out.contains("id_rsa"),
+        "BB12: per-path home shortening must keep safe home path and redact .ssh/id_rsa: {bb12_out}"
+    );
+    // BB10: `-P` is scoped to archive CLIs; `-u` alone does not trigger password context;
+    // mixed-case `.Exe` still triggers password-CLI redaction.
+    for (prose_cmd, perm_cmd) in [
+        ("docker run -P nginx", "docker run -P nginx"),
+        (r"grep -P '\d+' file.txt", r"grep -P '\d+' file.txt"),
+        (
+            "scp -P 2222 file.txt host:/tmp",
+            "scp -P 2222 file.txt host:out.txt",
+        ),
+    ] {
+        assert_eq!(
+            reply_text(prose_cmd),
+            prose_cmd,
+            "BB10 must not over-redact prose: {prose_cmd}"
         );
-        let plan_out = sanitized_content_output(&plan_path).unwrap();
+        let perm = sanitize_permission_command_with_roots(perm_cmd, &[root])
+            .expect("BB10 safe command must stay displayable");
         assert!(
-            plan_out.contains("~/.claude/plans/kind-rolling-sutton.md")
-                || plan_out.contains(r"~\.claude\plans\kind-rolling-sutton.md"),
-            "P3-6: real home path must shorten cleanly without redacting: {plan_out}"
+            !perm.as_str().contains("[redacted]"),
+            "BB10 must not over-redact permission command {perm_cmd}: {}",
+            perm.as_str()
         );
     }
-    // R1 (P1-1): `-P` and full-path `-p` password CLIs must stay redacted in prose & permissions.
+    let py_cmd = "python -u app.py -p 8080";
+    assert!(
+        reply_text(py_cmd).contains("-p 8080"),
+        "BB10: `-u` alone must not put later `-p 8080` in password context: {}",
+        reply_text(py_cmd)
+    );
+    let py_perm = sanitize_permission_command_with_roots(py_cmd, &[root])
+        .expect("BB10 python -u command displayable");
+    assert!(
+        py_perm.as_str().contains("-p 8080"),
+        "BB10: `-u` alone must not redact `-p 8080` in permission command: {}",
+        py_perm.as_str()
+    );
+    // R1 / BB10: scoped `-P` and full-path / mixed-case `.Exe` `-p` password CLIs must redact.
     for (secret_in, leaked) in [
         (
             "Authorization: Bearer sk-live-secret999",
@@ -374,6 +424,7 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         ),
         ("mysql -pMySecret123", "MySecret123"),
         ("mysql -u x -p MySecret456", "MySecret456"),
+        ("MYSQL.Exe -p MixedCaseSecret789 db", "MixedCaseSecret789"),
         ("zip -P hunter2 out.zip", "hunter2"),
         ("unzip -P hunter2 a.zip", "hunter2"),
         ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
@@ -389,19 +440,27 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
     for (perm_cmd, leaked) in [
         ("zip -P hunter2 out.zip", "hunter2"),
         ("mysql -u x -p hunter2 db", "hunter2"),
+        ("MYSQL.Exe -p hunter2 db", "hunter2"),
         ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
     ] {
-        let shown = sanitize_permission_command_with_roots(perm_cmd, &[root]);
+        let shown = sanitize_permission_command_with_roots(perm_cmd, &[root])
+            .expect("BB25: command must remain displayable with secret redacted");
         assert!(
-            shown
-                .as_ref()
-                .map_or(true, |s| !s.as_str().contains(leaked)),
-            "R1 must-redact permission leaked {leaked} in {perm_cmd}: {shown:?}"
+            !shown.as_str().contains(leaked) && shown.as_str().contains("[redacted]"),
+            "R1 must-redact permission leaked {leaked} in {perm_cmd}: {}",
+            shown.as_str()
         );
     }
-    // R3 (P2-1): unparseable trailing backslash must fail closed to `Hidden`, never Mode::Prose.
+    // BB11: trailing backslash on Windows drive path stays safely displayable; real dangling escape fails closed.
+    let dir_out = sanitize_permission_command_with_roots(r"dir D:\Sage\src\", &[root])
+        .expect("BB11: trailing backslash on Windows directory path must stay displayable");
+    assert!(
+        dir_out.as_str().contains("dir"),
+        "BB11 output: {}",
+        dir_out.as_str()
+    );
     assert_eq!(
-        sanitize_permission_command_with_roots(r"mysql -p hunter2 C:\tmp\", &[root]),
+        sanitize_permission_command_with_roots(r"echo hello \", &[root]),
         Err(CommandSummaryError::Hidden)
     );
 }

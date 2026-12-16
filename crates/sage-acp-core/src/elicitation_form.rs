@@ -133,6 +133,7 @@ pub fn question_payload(
         ),
         reason,
         user_input: Some(Box::new(request)),
+        is_plan_approval: false,
     };
     serde_json::to_vec(&payload)
         .is_ok_and(|json| json.len() <= LIMITS.wire.permission_payload_bytes as usize)

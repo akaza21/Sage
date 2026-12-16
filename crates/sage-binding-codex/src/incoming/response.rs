@@ -87,7 +87,9 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             object
                 .get("result")
                 .filter(|_| !object.contains_key("error"))
-                .and_then(|result| super::background_terminals::reply(kind, result, mapper)),
+                .and_then(|result| {
+                    super::background_terminals::reply(kind, result, mapper, adapter)
+                }),
         ));
     }
     if let Some(error) = object.get("error") {
