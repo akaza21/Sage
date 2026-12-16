@@ -292,3 +292,43 @@ fn download_names_drop_bidi_override_and_format_characters() {
             .is_err()
     );
 }
+
+#[test]
+fn staging_copy_from_reports_chunk_progress_and_cancels_mid_copy() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let base = std::env::temp_dir().join(format!("sage-copy-{}", uuid::Uuid::new_v4()));
+    let dst = base.join("dst");
+    std::fs::create_dir_all(&dst).unwrap();
+    let src = base.join("big.bin");
+    std::fs::write(&src, vec![0xA5u8; 256 * 1024]).unwrap();
+
+    let staged = super::staging::Staging::create(&dst).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut calls = Vec::new();
+    let n = staged
+        .copy_from(&src, &cancel, &mut |copied, total| {
+            calls.push((copied, total))
+        })
+        .expect("copy_from succeeds");
+    assert_eq!(n, 256 * 1024);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.last(), Some(&(256 * 1024, 256 * 1024)));
+    staged.cleanup();
+
+    let staged2 = super::staging::Staging::create(&dst).unwrap();
+    let cancel2 = AtomicBool::new(false);
+    let mut seen = 0usize;
+    let err = staged2
+        .copy_from(&src, &cancel2, &mut |_, _| {
+            seen += 1;
+            if seen == 2 {
+                cancel2.store(true, Ordering::Release);
+            }
+        })
+        .expect_err("mid-copy cancel returns Interrupted");
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(seen, 2);
+    staged2.cleanup();
+    assert!(src.exists(), "source remains intact after mid-copy cancel");
+    let _ = std::fs::remove_dir_all(&base);
+}

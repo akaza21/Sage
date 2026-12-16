@@ -122,13 +122,12 @@ impl BrowserPane {
     pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
         if let Some(prev) = &self.last_live_frame {
             if !frame.url.is_empty() && prev.url != frame.url {
-                self.clear_annotations_for_navigation();
+                self.exit_comment_mode(cx);
             } else if (prev.viewport_width != frame.viewport_width
                 || prev.viewport_height != frame.viewport_height)
                 && !self.annotation.marks.is_empty()
             {
-                self.annotation.hover_css_rect = None;
-                self.annotation.markers_hidden = true;
+                self.schedule_annotation_rect_refresh(cx);
             }
         }
         // T4/KK11: preserve the previous title while navigating if the new document has not set one yet.
@@ -161,7 +160,12 @@ impl BrowserPane {
                     self.nav.start(id, &clean_url);
                     self.nav.finish(&tab_key, id, Some(&clean_url), &history);
                 } else if self.nav.committed_url.as_deref() != Some(clean_url.as_str()) {
-                    self.nav.source_changed(&tab_key, &clean_url, &history);
+                    self.nav.source_changed_with_kind(
+                        &tab_key,
+                        &clean_url,
+                        frame.same_document,
+                        &history,
+                    );
                 }
                 if !frame.title.trim().is_empty() {
                     self.nav
@@ -188,19 +192,6 @@ impl BrowserPane {
                 .last_live_frame
                 .as_ref()
                 .map(|f| std::sync::Arc::clone(&f.image)),
-        }
-    }
-
-    pub(super) fn apply_captured_favicon(&self, origin: &str, png: &[u8], cx: &mut Context<Self>) {
-        let svg = cx.svg_renderer();
-        if super::favicons::cache_favicon_png(origin, png, &svg) {
-            super::favicons::flush_dropped_favicons(cx);
-            let _ = self
-                .state
-                .read(cx)
-                .runtime
-                .browsing_history()
-                .record_favicon(origin, png);
         }
     }
 

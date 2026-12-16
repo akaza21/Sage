@@ -9,11 +9,11 @@ use sage_browser::{DownloadDeadline, default_downloads_dir, submit_download};
 use serde_json::json;
 
 use super::downloads::{
-    HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, bump_revision, lock_downloads, mark_download_missing,
+    HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, admit_or_default_download_folder, bump_revision,
+    lock_downloads,
 };
 use super::downloads_ops::{
-    PublishJob, admit_or_default_download_folder, complete_save_as_download,
-    prepare_default_publish_job, schedule_publish,
+    PublishJob, complete_save_as_download, prepare_default_publish_job, schedule_publish,
 };
 
 /// Claims the next download awaiting Save As with ZERO filesystem I/O (`P1-1`, `P3-6`).
@@ -50,20 +50,20 @@ pub(super) fn resolve_save_as_initial_dir(configured: Option<&Path>) -> PathBuf 
         .unwrap_or_else(std::env::temp_dir)
 }
 
-pub(super) fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.1} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.1} MB", b / MB)
-    } else if b >= KB {
-        format!("{:.0} KB", b / KB)
-    } else {
-        format!("{bytes} B")
+fn mark_download_missing(id: u64) {
+    let mut g = lock_downloads();
+    if let Some(raw) = id.checked_sub(1u64 << 62) {
+        if let Some(row) = g
+            .persisted
+            .iter_mut()
+            .find(|(p, _)| p.id.max(0) as u64 == raw)
+        {
+            row.1 = true;
+        }
+    } else if let Some(m) = g.meta.get_mut(&id) {
+        m.file_missing = true;
     }
+    bump_revision();
 }
 
 pub fn cancel_download(id: u64) -> bool {
@@ -291,54 +291,4 @@ pub fn retry_download(id: u64) -> Result<(), String> {
         }
         Plan::SaveAs(dest) => complete_save_as_download(id, &dest),
     }
-}
-
-pub(super) fn download_row_subtitle(row: &super::downloads::DownloadRowSnapshot) -> String {
-    use super::downloads::DownloadRowState;
-    match row.state {
-        DownloadRowState::InProgress if row.saving => match row.total_bytes {
-            Some(total) if total > 0 => format!(
-                "Saving · {} / {}",
-                format_bytes(row.received_bytes),
-                format_bytes(total)
-            ),
-            _ => "Saving…".to_owned(),
-        },
-        DownloadRowState::InProgress => match row.total_bytes {
-            Some(total) if total > 0 => format!(
-                "{} / {}",
-                format_bytes(row.received_bytes),
-                format_bytes(total)
-            ),
-            _ => format!("Downloading · {}", format_bytes(row.received_bytes)),
-        },
-        DownloadRowState::AwaitingDangerousDecision => {
-            "This file type can harm your computer".to_owned()
-        }
-        DownloadRowState::AwaitingSaveLocation => "Choose where to save…".to_owned(),
-        DownloadRowState::Completed if row.file_missing => "Removed".to_owned(),
-        DownloadRowState::Completed => format!("Completed · {}", format_bytes(row.received_bytes)),
-        DownloadRowState::Canceled => "Canceled".to_owned(),
-        DownloadRowState::Interrupted => "Interrupted".to_owned(),
-        DownloadRowState::Error => row.error.clone().unwrap_or_else(|| "Failed".to_owned()),
-    }
-}
-
-pub(super) fn download_progress_pct(row: &super::downloads::DownloadRowSnapshot) -> Option<f32> {
-    match (row.state, row.total_bytes) {
-        (super::downloads::DownloadRowState::InProgress, Some(total)) if total > 0 => {
-            Some((row.received_bytes as f32 / total as f32).clamp(0.0, 1.0))
-        }
-        _ => None,
-    }
-}
-
-pub(super) fn can_open_download_row(row: &super::downloads::DownloadRowSnapshot) -> bool {
-    row.state == super::downloads::DownloadRowState::Completed
-        && !row.file_missing
-        && !row.dangerous
-        && row
-            .final_path
-            .as_deref()
-            .is_some_and(crate::file_actions::is_safe_external_open_path)
 }

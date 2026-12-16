@@ -1,5 +1,8 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
+mod identity;
+pub(super) use identity::build_client_identity;
+
 #[cfg(unix)]
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -170,6 +173,7 @@ pub(super) struct LaunchedTarget {
     pub profile_dir: PathBuf,
     pub ephemeral_profile: bool,
     pub profile_lock: Option<std::fs::File>,
+    pub version_info: serde_json::Value,
 }
 
 impl LaunchedTarget {
@@ -284,62 +288,11 @@ fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
     Some(format!("{host}:{port}"))
 }
 
-/// Strips `"Headless"` from a real Chromium User-Agent string (`HeadlessChrome/` -> `Chrome/`).
-pub(super) fn normalize_browser_user_agent(raw: &str) -> String {
-    raw.replace("HeadlessChrome/", "Chrome/")
-}
-
-fn detect_binary_chrome_major(binary: Option<&Path>) -> String {
-    binary
-        .and_then(Path::parent)
-        .and_then(|d| std::fs::read_dir(d).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let s = e.file_name().to_str()?.to_owned();
-            let mut it = s.split('.');
-            let maj = it.next()?.parse::<u32>().ok()?;
-            (it.clone().count() == 3 && it.all(|p| p.parse::<u32>().is_ok())).then_some(maj)
-        })
-        .max()
-        .map_or_else(|| "136".to_owned(), |n| n.to_string())
-}
-
-fn default_chrome_user_agent(major: &str) -> String {
-    let os = if cfg!(target_os = "macos") {
-        "Macintosh; Intel Mac OS X 10_15_7"
-    } else if cfg!(target_os = "windows") {
-        "Windows NT 10.0; Win64; x64"
-    } else {
-        "X11; Linux x86_64"
-    };
-    format!(
-        "Mozilla/5.0 ({os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
-    )
-}
-
 pub fn build_chromium_launch_args_for_mode(
     profile_dir: &Path,
     width: u32,
     height: u32,
     artifact_sandbox_allowed_url: Option<&str>,
-) -> Vec<String> {
-    build_launch_args_inner(
-        profile_dir,
-        width,
-        height,
-        artifact_sandbox_allowed_url,
-        None,
-    )
-}
-
-fn build_launch_args_inner(
-    profile_dir: &Path,
-    width: u32,
-    height: u32,
-    artifact_sandbox_allowed_url: Option<&str>,
-    binary: Option<&Path>,
 ) -> Vec<String> {
     let sb = artifact_sandbox_allowed_url.is_some();
     let disabled_features = if sb {
@@ -389,9 +342,6 @@ fn build_launch_args_inner(
             .map(str::to_owned),
         );
         args.push(bypass);
-    } else {
-        let ua = default_chrome_user_agent(&detect_binary_chrome_major(binary));
-        args.push(format!("--user-agent={ua}"));
     }
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.push(format!("--window-size={width},{height}"));
@@ -413,12 +363,11 @@ pub(super) fn spawn_headless_target(
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
     };
-    let args = build_launch_args_inner(
+    let args = build_chromium_launch_args_for_mode(
         &profile_dir,
         width,
         height,
         artifact_sandbox_allowed_url,
-        Some(binary),
     );
     let job_cap = if artifact_sandbox_allowed_url.is_some() {
         32
@@ -436,14 +385,16 @@ pub(super) fn spawn_headless_target(
         }
     })?;
     let bus = CdpPipeBus::start(to_child, from_child);
-    let target = LaunchedTarget {
+    let mut target = LaunchedTarget {
         process,
         bus: Arc::clone(&bus),
         profile_dir,
         ephemeral_profile,
         profile_lock,
+        version_info: serde_json::Value::Null,
     };
-    bus.send_command_timeout(None, "Browser.getVersion", json!({}), LAUNCH_TIMEOUT)
+    target.version_info = bus
+        .send_command_timeout(None, "Browser.getVersion", json!({}), LAUNCH_TIMEOUT)
         .map_err(|e| {
             format!(
                 "Chromium DevTools pipe failed to initialize: {}",

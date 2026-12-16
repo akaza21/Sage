@@ -28,6 +28,7 @@ use super::cdp_wire::{
 #[derive(Debug, Clone)]
 pub(super) enum CdpError {
     Transport(String),
+    Timeout(String),
     Command(String),
 }
 
@@ -38,7 +39,7 @@ impl CdpError {
 
     pub(super) fn into_message(self) -> String {
         match self {
-            Self::Transport(msg) | Self::Command(msg) => msg,
+            Self::Transport(msg) | Self::Timeout(msg) | Self::Command(msg) => msg,
         }
     }
 }
@@ -210,7 +211,7 @@ impl CdpPipeBus {
             Ok(Err(err)) => Err(err),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 lock(&self.pending).remove(&id);
-                Err(CdpError::Transport(format!("CDP {method}: pipe timeout")))
+                Err(CdpError::Timeout(format!("CDP {method}: timed out")))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err(CdpError::Transport(PIPE_CLOSED_ERR.into()))
@@ -283,6 +284,11 @@ impl CdpPipeBus {
         if let Some(sid) = msg.get("sessionId").and_then(Value::as_str) {
             // P1-1 / P3-2: release `self.sessions` BEFORE running the interceptor or writing to
             // the pipe so concurrent callers never stall or deadlock on the session map.
+            if msg["method"].as_str() == Some("Target.attachedToTarget")
+                && let Some(handler) = lock(&self.browser_handler).as_mut()
+            {
+                handler(msg.clone());
+            }
             let slot = lock(&self.sessions).get(sid).cloned();
             if let Some(slot) = slot {
                 let interceptor = lock(&slot.queue).interceptor.clone();

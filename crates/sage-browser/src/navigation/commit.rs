@@ -64,6 +64,23 @@ impl TabNavigation {
         url: &str,
         browsing_history: &BrowsingHistory,
     ) -> bool {
+        let prev_doc = self
+            .committed_url
+            .as_deref()
+            .and_then(|u| u.split('#').next());
+        let same_document = prev_doc == url.split('#').next();
+        self.source_changed_with_kind(label, url, same_document, browsing_history)
+    }
+
+    /// Updates committed URL and history distinguishing real cross-document navigations from
+    /// same-document SPA `history.pushState` / `#fragment` updates (`P3-3`).
+    pub fn source_changed_with_kind(
+        &mut self,
+        label: &str,
+        url: &str,
+        same_document: bool,
+        browsing_history: &BrowsingHistory,
+    ) -> bool {
         if admit_url(url).is_err() {
             return false;
         }
@@ -84,14 +101,7 @@ impl TabNavigation {
             self.last_error = Some("Back or Forward could not reach the saved page");
             self.loading = false;
         } else if self.fallback_url.is_none() {
-            // LL2/P2-2: cross-document clicks must clear the previous document's title and record
-            // a fresh visit (never `same_document`, which merges onto the previous page's row and
-            // inherits its title); true `#fragment` jumps keep the current document's title.
-            let prev_doc = self
-                .committed_url
-                .as_deref()
-                .and_then(|u| u.split('#').next());
-            let cross_doc = prev_doc != url.split('#').next();
+            let cross_doc = !same_document;
             if cross_doc {
                 self.title = None;
             }

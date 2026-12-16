@@ -193,6 +193,9 @@ pub(super) fn render_pane_popovers(
         out.push(super::context_menu::render_nav_history_popover(menu, p, cx));
     }
     if let Some(menu) = &pane.page_context_menu {
+        out.push(super::context_menu::render_page_context_container_tracker(
+            menu, cx,
+        ));
         out.push(super::context_menu::render_page_context_menu(
             pane, menu, p, cx,
         ));

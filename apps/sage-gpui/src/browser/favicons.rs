@@ -230,3 +230,23 @@ pub fn render_site_favicon(url: Option<&str>, size_px: f32, fallback_color: Hsla
         .text_color(fallback_color)
         .into_any_element()
 }
+
+impl super::BrowserPane {
+    pub(super) fn apply_captured_favicon(
+        &self,
+        origin: &str,
+        png: &[u8],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let svg = cx.svg_renderer();
+        if cache_favicon_png(origin, png, &svg) {
+            flush_dropped_favicons(cx);
+            let _ = self
+                .state
+                .read(cx)
+                .runtime
+                .browsing_history()
+                .record_favicon(origin, png);
+        }
+    }
+}

@@ -338,6 +338,11 @@ impl BrowserPane {
         {
             self.on_comment_pick_ready(outcome, cx);
         }
+        if let Some((seq, rects)) = batch.annotation_rects
+            && self.nav_seq == seq
+        {
+            self.apply_annotation_rects(rects);
+        }
         if batch.downloads_rev.is_some() {
             cx.notify();
         }
@@ -351,11 +356,11 @@ impl BrowserPane {
         }
         if let Some((local_pos, hit)) = batch.page_context_hit {
             self.page_context_seq = self.page_context_seq.wrapping_add(1);
-            self.page_context_menu = Some(super::context_menu::PageContextMenuState {
+            self.page_context_menu = Some(super::context_menu::PageContextMenuState::new(
                 local_pos,
                 hit,
-                seq: self.page_context_seq,
-            });
+                self.page_context_seq,
+            ));
         }
         if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
             self.apply_popup_and_new_tabs(batch.adopted_popups, batch.new_tab_urls, cx);
@@ -389,10 +394,7 @@ impl BrowserPane {
         self.find_task = None;
         self.last_synced_desktop_vp = None;
         self.find_matches = None;
-        self.comment_mode = false;
-        self.comment_drag = None;
-        self.annotation.hover_css_rect = None;
-        self.annotation.area_capture_armed = false;
+        self.exit_comment_mode(cx);
         self.reset_worker_runtime_state(cx);
         self.replace_surface(EngineSurface::Idle, cx);
         let had = self.worker.take().inspect(|w| w.shutdown()).is_some();

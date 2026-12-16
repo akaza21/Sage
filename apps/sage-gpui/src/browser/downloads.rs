@@ -1,5 +1,10 @@
 //! Browser-level download manager state, host generation ownership, and snapshots (`BP-8`, `P1-1`, `P2-1`, `P2-2`).
 
+mod helpers;
+pub(super) use helpers::{
+    admit_or_default_download_folder, register_child_frame, update_copy_progress,
+};
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -61,6 +66,7 @@ pub(super) struct DownloadMeta {
     pub retryable: bool,
     pub file_missing: bool,
     pub error: Option<String>,
+    pub last_progress_at: Option<Instant>,
 }
 
 fn is_active_entry(state: &str) -> bool {
@@ -106,10 +112,11 @@ pub(super) struct DownloadsInner {
     pub pending_toasts: VecDeque<(String, bool)>,
     pub recent_begins: VecDeque<(u64, String, String)>,
     pub last_user_gestures: VecDeque<(String, Instant)>,
+    pub frame_to_top: VecDeque<(String, String)>,
     pub recent_auto_starts: VecDeque<(String, Instant)>,
 }
 
-fn push_bounded<T>(q: &mut VecDeque<T>, max: usize, item: T) {
+pub(super) fn push_bounded<T>(q: &mut VecDeque<T>, max: usize, item: T) {
     if q.len() >= max {
         q.pop_front();
     }
@@ -129,6 +136,14 @@ impl DownloadsInner {
         push_bounded(&mut self.pending_toasts, MAX_PENDING_TOASTS, (msg, is_err));
     }
 
+    pub(super) fn resolve_gesture_tab_key<'a>(&'a self, frame_id: &'a str) -> &'a str {
+        self.frame_to_top
+            .iter()
+            .rev()
+            .find_map(|(child, top)| (child == frame_id).then_some(top.as_str()))
+            .unwrap_or(frame_id)
+    }
+
     pub(super) fn protected_staging_paths(&self) -> HashSet<PathBuf> {
         self.meta
             .iter()
@@ -142,6 +157,17 @@ impl DownloadsInner {
                     .then(|| m.staging_path.clone())
             })
             .collect()
+    }
+    pub(super) fn register_child_frame_inner(&mut self, frame_id: &str, top_frame_id: &str) {
+        if frame_id.is_empty() || top_frame_id.is_empty() || frame_id == top_frame_id {
+            return;
+        }
+        self.frame_to_top.retain(|(c, _)| c != frame_id);
+        push_bounded(
+            &mut self.frame_to_top,
+            64,
+            (frame_id.to_owned(), top_frame_id.to_owned()),
+        );
     }
 }
 
@@ -202,32 +228,6 @@ pub(super) fn note_user_browser_gesture(tab_key: &str) {
     g.last_user_gestures
         .retain(|(k, t)| k != tab_key && now.duration_since(*t) <= Duration::from_secs(3));
     push_bounded(&mut g.last_user_gestures, 32, (tab_key.to_owned(), now));
-}
-
-pub(super) fn update_copy_progress(id: u64, copied: u64, total: u64) {
-    if let Some(entry) = lock_downloads().registry.entries.get_mut(&id) {
-        entry.received_bytes = copied;
-        if total > 0 {
-            entry.total_bytes = Some(total);
-        }
-    }
-    bump_revision();
-}
-
-pub(super) fn mark_download_missing(id: u64) {
-    let mut g = lock_downloads();
-    if let Some(raw) = id.checked_sub(1u64 << 62) {
-        if let Some(row) = g
-            .persisted
-            .iter_mut()
-            .find(|(p, _)| p.id.max(0) as u64 == raw)
-        {
-            row.1 = true;
-        }
-    } else if let Some(m) = g.meta.get_mut(&id) {
-        m.file_missing = true;
-    }
-    bump_revision();
 }
 
 pub(super) fn downloads_revision() -> u64 {

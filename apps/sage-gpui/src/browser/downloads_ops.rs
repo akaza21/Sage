@@ -7,16 +7,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use sage_browser::{
-    DownloadDeadline, DownloadPublishMode, admit_download_folder_before, default_downloads_dir,
-    is_dangerous, is_unc_download_path, publish_staged, sanitize_file_name, submit_download,
+    DownloadDeadline, DownloadPublishMode, admit_download_folder_before, is_dangerous,
+    is_unc_download_path, publish_staged, sanitize_file_name, submit_download,
 };
 use serde_json::{Value, json};
 
 use std::time::{Duration, Instant};
 
 use super::downloads::{
-    DownloadMeta, DownloadsInner, HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, bump_revision, fail_download,
-    lock_downloads, note_download_began, update_copy_progress,
+    DownloadMeta, DownloadsInner, HOST_DOWNLOAD_TAB_ID, IO_DEADLINE,
+    admit_or_default_download_folder, bump_revision, fail_download, lock_downloads,
+    note_download_began, update_copy_progress,
 };
 
 const MAX_RECENT_AUTO_EVENTS: usize = 32;
@@ -45,19 +46,6 @@ fn check_auto_download_allowed(g: &mut DownloadsInner, tab_key: &str, bucket: &s
     }
     g.recent_auto_starts.push_back((bucket.to_owned(), now));
     true
-}
-
-pub(super) fn admit_or_default_download_folder(
-    configured: Option<&Path>,
-    deadline: DownloadDeadline,
-) -> Option<PathBuf> {
-    configured
-        .and_then(|d| admit_download_folder_before(d, deadline))
-        .or_else(|| {
-            let def = default_downloads_dir()?;
-            let _ = std::fs::create_dir_all(&def);
-            admit_download_folder_before(&def, deadline)
-        })
 }
 
 /// Handles a browser-level CDP download event without blocking file I/O on the CDP reader thread.
@@ -108,10 +96,10 @@ fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str
     let cancel_bus = {
         let mut g = lock_downloads();
         g.ensure_user_provenance();
-        let tab_key = frame_id.trim();
+        let tab_key = g.resolve_gesture_tab_key(frame_id.trim()).to_owned();
         let bucket = super::clear_data::origin_of_url(source_url)
             .map_or_else(|| format!("opaque:{tab_key}"), |o| format!("{tab_key}|{o}"));
-        let reject = if !check_auto_download_allowed(&mut g, tab_key, &bucket) {
+        let reject = if !check_auto_download_allowed(&mut g, &tab_key, &bucket) {
             Some("Blocked multiple automatic downloads from this site.".to_owned())
         } else {
             let staging_dir = g.staging_dir.clone().unwrap_or_else(|| {
@@ -323,8 +311,10 @@ fn finish_publish_outcome(id: u64, outcome: PublishOutcome) {
                     };
                 let dangerous = g.meta.get_mut(&id).is_some_and(|meta| {
                     meta.clear_pending();
-                    (meta.final_path, meta.retry_save_as_dest) = (Some(final_path.clone()), None);
-                    (meta.file_missing, meta.error) = (false, None);
+                    meta.final_path = Some(final_path.clone());
+                    meta.retry_save_as_dest = None;
+                    meta.file_missing = false;
+                    meta.error = None;
                     meta.dangerous
                 });
                 g.registry.destinations.insert(id, final_path.clone());
@@ -375,9 +365,14 @@ fn finish_publish_outcome(id: u64, outcome: PublishOutcome) {
     if let Some((store, row)) = persist_req
         && let Ok(db_id) = store.record_download(row)
         && db_id > 0
-        && let Some(meta) = lock_downloads().meta.get_mut(&id)
     {
-        meta.persisted_db_id = Some(db_id);
+        let attached = lock_downloads().meta.get_mut(&id).is_some_and(|meta| {
+            meta.persisted_db_id = Some(db_id);
+            true
+        });
+        if !attached {
+            let _ = store.remove_download_by_id(db_id);
+        }
     }
     bump_revision();
 }

@@ -11,6 +11,7 @@ mod chromium_nav;
 mod clear_data;
 mod comment;
 mod comment_cdp;
+mod comment_mask;
 mod comment_ui;
 mod console_drawer;
 mod context_menu;
@@ -53,6 +54,7 @@ pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
 };
+pub(crate) use comment_mask::downsample_bgra;
 pub use console_drawer::{ConsoleDrawerState, ConsoleFilter};
 pub use downloads::{
     DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot, has_active_downloads,

@@ -28,6 +28,7 @@ pub(super) struct SharedBrowserHost {
     ephemeral_fallback: bool,
     download_host_gen: u64,
     download_staging_dir: PathBuf,
+    client_identity: Option<Value>,
     known_targets: Arc<Mutex<HashSet<String>>>,
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
@@ -131,6 +132,13 @@ impl SharedBrowserHost {
             })?
             .to_owned();
         self.bus.register_session(session_id.clone());
+        if let Some(identity) = &self.client_identity {
+            let _ = self.bus.send_command_async(
+                Some(&session_id),
+                "Emulation.setUserAgentOverride",
+                identity.clone(),
+            );
+        }
         Ok(session_id)
     }
 
@@ -153,6 +161,7 @@ impl SharedBrowserHost {
         // P3-1: capture a `Weak<CdpPipeBus>` so the handler stored inside `self.bus` never forms
         // a strong reference cycle that leaks the bus and pipe handle on every host shutdown.
         let bus = Arc::downgrade(&self.bus);
+        let identity = self.client_identity.clone();
         let known = Arc::clone(&self.known_targets);
         let senders = Arc::clone(&self.popup_senders);
         let destroyed = Arc::clone(&self.destroyed_flags);
@@ -163,6 +172,36 @@ impl SharedBrowserHost {
                     return;
                 }
                 let method = msg["method"].as_str().unwrap_or("");
+                if method == "Target.attachedToTarget" {
+                    if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_str)
+                        && let Some(bus) = bus.upgrade()
+                    {
+                        if let Some(id) = identity.as_ref() {
+                            let _ = bus.send_command_async(
+                                Some(sid),
+                                "Network.setUserAgentOverride",
+                                id.clone(),
+                            );
+                            let _ = bus.send_command_async(
+                                Some(sid),
+                                "Emulation.setUserAgentOverride",
+                                id.clone(),
+                            );
+                        }
+                        if msg
+                            .pointer("/params/waitingForDebugger")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            let _ = bus.send_command_async(
+                                Some(sid),
+                                "Runtime.runIfWaitingForDebugger",
+                                json!({}),
+                            );
+                        }
+                    }
+                    return;
+                }
                 if method == "Target.targetDestroyed"
                     && let Some(tid) = msg.pointer("/params/targetId").and_then(Value::as_str)
                 {
@@ -211,6 +250,23 @@ impl SharedBrowserHost {
             "Target.setDiscoverTargets",
             json!({ "discover": true }),
         );
+        if self.client_identity.is_some() {
+            let _ = self.bus.send_command(
+                None,
+                "Target.setAutoAttach",
+                json!({
+                    "autoAttach": true,
+                    "waitForDebuggerOnStart": true,
+                    "flatten": true,
+                    "filter": [
+                        { "type": "worker", "exclude": false },
+                        { "type": "shared_worker", "exclude": false },
+                        { "type": "service_worker", "exclude": false },
+                        { "type": "iframe", "exclude": false }
+                    ]
+                }),
+            );
+        }
     }
 
     fn close_initial_blank_targets(&self, keep_target_id: &str) {
@@ -316,11 +372,13 @@ pub(super) fn acquire_shared_host_tab(
             "eventsEnabled": true,
         }),
     );
+    let client_identity = super::chromium_launch::build_client_identity(&target.version_info);
     let host = Arc::new(SharedBrowserHost {
         bus,
         ephemeral_fallback,
         download_host_gen,
         download_staging_dir,
+        client_identity,
         known_targets: Arc::new(Mutex::new(HashSet::new())),
         popup_senders: Arc::new(Mutex::new(HashMap::new())),
         destroyed_flags: Arc::new(Mutex::new(HashMap::new())),

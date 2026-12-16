@@ -139,6 +139,7 @@ pub(super) struct AudioGuard {
     pub(super) top_frame_is_error: bool,
     last_top_url: Option<String>,
     pub(super) nav_meta_dirty: bool,
+    pub(super) last_nav_same_document: bool,
     pub(super) favicon_pending_url: Option<String>,
     pub(super) main_frame_loading: Option<bool>,
 }
@@ -157,6 +158,7 @@ impl AudioGuard {
             top_frame_is_error: false,
             last_top_url: None,
             nav_meta_dirty: false,
+            last_nav_same_document: false,
             favicon_pending_url: None,
             main_frame_loading: None,
         }
@@ -298,12 +300,29 @@ impl AudioGuard {
         }
         let sid = msg["sessionId"].as_str().unwrap_or("");
         match msg["method"].as_str().unwrap_or("") {
+            "Page.frameAttached" => {
+                if let (Some(fid), Some(top)) = (
+                    msg.pointer("/params/frameId").and_then(Value::as_str),
+                    self.top_frame_id.as_deref(),
+                ) {
+                    super::downloads::register_child_frame(fid, top);
+                }
+            }
             "Page.frameNavigated" => {
                 let is_top = msg
                     .pointer("/params/frame/parentId")
                     .and_then(Value::as_str)
                     .is_none();
-                if is_top && !sid.is_empty() {
+                if !is_top {
+                    if let (Some(fid), Some(top)) = (
+                        msg.pointer("/params/frame/id").and_then(Value::as_str),
+                        self.top_frame_id.as_deref(),
+                    ) {
+                        super::downloads::register_child_frame(fid, top);
+                    }
+                    return;
+                }
+                if !sid.is_empty() {
                     self.remote_controls.remove(sid);
                     if let Some(fid) = msg
                         .pointer("/params/frame/id")
@@ -324,6 +343,7 @@ impl AudioGuard {
                         unreachable || frame_url.starts_with("chrome-error://");
                     if !frame_url.is_empty() && frame_url != "about:blank" {
                         self.last_top_url = Some(frame_url.to_owned());
+                        self.last_nav_same_document = false;
                         self.nav_meta_dirty = true;
                     }
                 }
@@ -357,6 +377,7 @@ impl AudioGuard {
                     .filter(|u| !u.is_empty())
                 {
                     self.last_top_url = Some(url.to_owned());
+                    self.last_nav_same_document = true;
                     self.nav_meta_dirty = true;
                     if !self.top_frame_is_error {
                         self.favicon_pending_url = Some(url.to_owned());

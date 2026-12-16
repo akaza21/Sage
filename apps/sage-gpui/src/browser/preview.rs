@@ -122,28 +122,29 @@ fn render_live_frame(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.menu_open = false;
                         this.last_click_pos = Some(ev.position);
-                        window.focus(&this.preview_focus, cx);
-                        if let Some(bounds) = this.frame_bounds.get()
-                            && let Some((x, y)) =
-                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
-                        {
-                            if this.comment_mode {
-                                let lx = f32::from(ev.position.x - bounds.origin.x);
-                                let ly = f32::from(ev.position.y - bounds.origin.y);
-                                this.comment_drag = Some(super::comment::CommentDrag {
-                                    start_css: (x, y),
-                                    cur_css: (x, y),
-                                    start_local: (lx, ly),
-                                    cur_local: (lx, ly),
-                                });
-                                cx.notify();
-                            } else if ev.modifiers.control || ev.modifiers.platform {
-                                this.dispatch_open_link_at(x, y, cx);
-                            } else {
-                                this.dispatch_click(x, y, cx);
-                            }
+                        let Some((x, y, lx, ly)) = prepare_mouse_hit(
+                            this,
+                            ev.position,
+                            (draw_w, draw_h),
+                            (vw, vh),
+                            window,
+                            cx,
+                        ) else {
+                            return;
+                        };
+                        if this.comment_mode {
+                            this.comment_drag = Some(super::comment::CommentDrag {
+                                start_css: (x, y),
+                                cur_css: (x, y),
+                                start_local: (lx, ly),
+                                cur_local: (lx, ly),
+                            });
+                            cx.notify();
+                        } else if ev.modifiers.control || ev.modifiers.platform {
+                            this.dispatch_open_link_at(x, y, cx);
+                        } else {
+                            this.dispatch_click(x, y, cx);
                         }
                     }),
                 )
@@ -201,14 +202,14 @@ fn render_live_frame(
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.menu_open = false;
-                        window.focus(&this.preview_focus, cx);
-                        if let Some(bounds) = this.frame_bounds.get()
-                            && let Some((x, y)) =
-                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
-                        {
-                            let lx = f32::from(ev.position.x - bounds.origin.x);
-                            let ly = f32::from(ev.position.y - bounds.origin.y);
+                        if let Some((x, y, lx, ly)) = prepare_mouse_hit(
+                            this,
+                            ev.position,
+                            (draw_w, draw_h),
+                            (vw, vh),
+                            window,
+                            cx,
+                        ) {
                             cx.stop_propagation();
                             this.request_page_context_menu(x, y, (lx, ly), cx);
                         }
@@ -217,12 +218,14 @@ fn render_live_frame(
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.menu_open = false;
-                        window.focus(&this.preview_focus, cx);
-                        if let Some(bounds) = this.frame_bounds.get()
-                            && let Some((x, y)) =
-                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
-                        {
+                        if let Some((x, y, _, _)) = prepare_mouse_hit(
+                            this,
+                            ev.position,
+                            (draw_w, draw_h),
+                            (vw, vh),
+                            window,
+                            cx,
+                        ) {
                             this.dispatch_open_link_at(x, y, cx);
                         }
                     }),
@@ -254,16 +257,17 @@ fn render_live_frame(
                         return;
                     }
                     if this.dispatch_key(ev, cx) {
+                        if matches!(
+                            ev.keystroke.key.as_str(),
+                            "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "space"
+                        ) {
+                            this.schedule_annotation_rect_refresh(cx);
+                        }
                         cx.stop_propagation();
                     }
                 }))
                 .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
-                    if !this.annotation.marks.is_empty() || this.annotation.hover_css_rect.is_some()
-                    {
-                        this.annotation.hover_css_rect = None;
-                        this.annotation.markers_hidden = true;
-                        cx.notify();
-                    }
+                    this.schedule_annotation_rect_refresh(cx);
                     let (dx, dy) = match ev.delta {
                         ScrollDelta::Lines(pt) => {
                             (f64::from(-pt.x * 60.0), f64::from(-pt.y * 60.0))
@@ -354,6 +358,26 @@ fn notify_bounds_change(
             ent.update(cx, |pane, cx| pane.on_measured_bounds_changed(scale, cx));
         });
     }
+}
+
+fn prepare_mouse_hit(
+    this: &mut BrowserPane,
+    pos: Point<Pixels>,
+    draw: (f32, f32),
+    vp: (u32, u32),
+    window: &mut Window,
+    cx: &mut Context<BrowserPane>,
+) -> Option<(f64, f64, f32, f32)> {
+    this.menu_open = false;
+    window.focus(&this.preview_focus, cx);
+    let bounds = this.frame_bounds.get()?;
+    let (x, y) = map_point_to_viewport(pos, bounds, draw.0, draw.1, vp.0, vp.1)?;
+    Some((
+        x,
+        y,
+        f32::from(pos.x - bounds.origin.x),
+        f32::from(pos.y - bounds.origin.y),
+    ))
 }
 
 fn map_point_to_viewport(

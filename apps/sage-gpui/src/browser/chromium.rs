@@ -37,6 +37,7 @@ pub(super) struct FrameSnapshot {
     pub viewport_height: u32,
     pub display_scale: f64,
     pub is_error_page: bool,
+    pub same_document: bool,
 }
 
 pub(super) struct ChromiumSession {
@@ -72,7 +73,6 @@ pub(super) struct ChromiumSession {
     pub(super) find_world_id: Option<i64>,
     pub(super) console_subscribed: bool,
     pub(super) pending_console: Vec<(String, String)>,
-    pub(super) ua_override_params: Option<Value>,
 }
 
 impl Drop for ChromiumSession {
@@ -135,7 +135,6 @@ impl ChromiumSession {
             find_world_id: None,
             console_subscribed: false,
             pending_console: Vec::new(),
-            ua_override_params: None,
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -209,10 +208,17 @@ impl ChromiumSession {
                 self.send_cdp(method, params)?;
             }
         } else {
-            self.apply_normal_chrome_user_agent();
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
-                json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }),
+                json!({
+                    "autoAttach": true,
+                    "waitForDebuggerOnStart": true,
+                    "flatten": true,
+                    "filter": [
+                        { "type": "iframe", "exclude": false },
+                        { "type": "worker", "exclude": false }
+                    ],
+                }),
             );
             self.audio
                 .install_initial_probe(&self.bus, &self.session_id);
@@ -279,6 +285,7 @@ impl ChromiumSession {
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
             is_error_page: self.last_is_error_page,
+            same_document: self.audio.last_nav_same_document,
         })
     }
 
@@ -334,7 +341,6 @@ impl ChromiumSession {
     }
 
     pub(super) fn handle_session_event(&mut self, msg: &Value) -> Result<(), CdpError> {
-        apply_ua_to_child_session(&self.bus, self.ua_override_params.as_ref(), msg);
         self.record_console_event_if_subscribed(msg);
         self.audio
             .handle_event(&self.bus, self.sandbox.is_some(), msg);
@@ -342,15 +348,13 @@ impl ChromiumSession {
     }
 
     pub(super) fn drain_and_process_events(&mut self) {
-        let (sub, pending, bus, ua) = (
+        let (sub, pending, bus) = (
             self.console_subscribed && self.sandbox.is_none(),
             &mut self.pending_console,
             &self.bus,
-            self.ua_override_params.as_ref(),
         );
         self.audio
             .drain_events_with(bus, &self.session_id, self.sandbox.is_some(), |msg| {
-                apply_ua_to_child_session(bus, ua, msg);
                 if sub {
                     super::console_drawer::push_pending_cdp_console(pending, msg);
                 }
@@ -426,14 +430,5 @@ impl ChromiumSession {
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
         self.bus
             .send_command(Some(&self.session_id), method, params)
-    }
-}
-
-fn apply_ua_to_child_session(bus: &CdpPipeBus, ua_params: Option<&Value>, msg: &Value) {
-    if let Some(params) = ua_params
-        && msg["method"].as_str() == Some("Target.attachedToTarget")
-        && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_str)
-    {
-        let _ = bus.send_command_async(Some(sid), "Emulation.setUserAgentOverride", params.clone());
     }
 }

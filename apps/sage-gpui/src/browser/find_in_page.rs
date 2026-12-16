@@ -220,7 +220,7 @@ fn parse_find_result(val: &Value) -> FindResult {
 }
 
 impl ChromiumSession {
-    fn ensure_find_world(&mut self) -> Result<i64, CdpError> {
+    pub(super) fn ensure_isolated_world(&mut self) -> Result<i64, CdpError> {
         let frame_id = match self.audio.top_frame_id.clone() {
             Some(id) => id,
             None => {
@@ -239,18 +239,47 @@ impl ChromiumSession {
         {
             return Ok(ctx_id);
         }
-        // II3: isolated world creates its own `CSSStyleSheet` via `document.adoptedStyleSheets`,
-        // avoiding slow `DOM.enable` + `CSS.enable` + `CSS.createStyleSheet` RPCs on first search.
         let world = self.send_cdp(
             "Page.createIsolatedWorld",
-            json!({ "frameId": frame_id, "worldName": "sage-find" }),
+            json!({ "frameId": frame_id, "worldName": "sage-isolated" }),
         )?;
         let ctx_id = world["executionContextId"]
             .as_i64()
-            .ok_or_else(|| CdpError::Command("Failed to create isolated find world.".into()))?;
+            .ok_or_else(|| CdpError::Command("Failed to create isolated world.".into()))?;
         self.find_frame_id = Some(frame_id);
         self.find_world_id = Some(ctx_id);
         Ok(ctx_id)
+    }
+
+    /// Evaluates JS in the cached per-frame isolated world (`P3-4`), retrying once if the
+    /// execution context was invalidated by a reload.
+    pub(super) fn eval_in_isolated_world(
+        &mut self,
+        expression: &str,
+        await_promise: bool,
+    ) -> Result<Value, CdpError> {
+        let eval_with = |this: &mut Self, cid: i64| {
+            this.send_cdp(
+                "Runtime.evaluate",
+                json!({
+                    "contextId": cid,
+                    "expression": expression,
+                    "awaitPromise": await_promise,
+                    "returnByValue": true,
+                }),
+            )
+        };
+        let cid = self.ensure_isolated_world()?;
+        let res = match eval_with(self, cid) {
+            Ok(v) => v,
+            Err(e) if e.is_transport() => return Err(e),
+            Err(_) => {
+                self.find_world_id = None;
+                let fresh = self.ensure_isolated_world()?;
+                eval_with(self, fresh)?
+            }
+        };
+        Ok(res["result"]["value"].clone())
     }
 
     pub(super) fn find_in_page(
@@ -262,32 +291,8 @@ impl ChromiumSession {
             let snap = self.clear_find_in_page()?;
             return Ok((FindResult::default(), snap));
         };
-        let ctx_id = self.ensure_find_world()?;
-        let res = match self.send_cdp(
-            "Runtime.evaluate",
-            json!({
-                "contextId": ctx_id,
-                "expression": expr,
-                "awaitPromise": true,
-                "returnByValue": true,
-            }),
-        ) {
-            Ok(v) => v,
-            Err(_) => {
-                self.find_world_id = None;
-                let fresh = self.ensure_find_world()?;
-                self.send_cdp(
-                    "Runtime.evaluate",
-                    json!({
-                        "contextId": fresh,
-                        "expression": expr,
-                        "awaitPromise": true,
-                        "returnByValue": true,
-                    }),
-                )?
-            }
-        };
-        let result = parse_find_result(&res["result"]["value"]);
+        let val = self.eval_in_isolated_world(&expr, true)?;
+        let result = parse_find_result(&val);
         self.drain_stale_screencast_frames();
         let snap = self.capture_frame()?;
         Ok((result, snap))

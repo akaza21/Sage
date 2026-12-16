@@ -171,7 +171,8 @@ impl BrowserPane {
         self.pinned_apps.iter().any(|app| app.url == url)
     }
 
-    /// Single shared Pin / Unpin toggle (`P3-13`, `T6`) used for both live and sleeping tabs.
+    /// Single shared Pin / Unpin toggle (`P3-13`, `P3-7`, `T6`) used for both live and sleeping tabs.
+    /// Serialized per normalized URL so rapid double-clicks cannot interleave add/remove races.
     pub(crate) fn toggle_pin_url_for_state(
         state: Entity<WorkbenchState>,
         browser: Option<gpui::WeakEntity<BrowserPane>>,
@@ -179,6 +180,16 @@ impl BrowserPane {
         url: String,
         cx: &mut App,
     ) {
+        static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+            std::sync::OnceLock::new();
+        struct PinFlightGuard(String);
+        impl Drop for PinFlightGuard {
+            fn drop(&mut self) {
+                if let Some(m) = IN_FLIGHT.get() {
+                    super::cdp_wire::lock(m).remove(&self.0);
+                }
+            }
+        }
         let normalized = match fetch::validate_and_normalize_url(&url) {
             Ok(u) => u.to_string(),
             Err(err) => {
@@ -189,17 +200,30 @@ impl BrowserPane {
                 return;
             }
         };
+        let guard = {
+            let set = IN_FLIGHT.get_or_init(Default::default);
+            let mut g = super::cdp_wire::lock(set);
+            if !g.insert(normalized.clone()) {
+                return;
+            }
+            PinFlightGuard(normalized.clone())
+        };
         let label = title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| super::omnibox::format_display_url(&normalized, false));
+        let pane_project = browser
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .map(|b| b.read(cx).pinned_project_id.clone());
         let (runtime, project_id) = {
             let s = state.read(cx);
             (
                 s.runtime.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
+                pane_project.unwrap_or_else(|| s.active_project.as_ref().map(|p| p.id.clone())),
             )
         };
         cx.spawn(async move |cx| {
+            let _guard = guard;
             let outcome = cx
                 .background_executor()
                 .spawn(async move {

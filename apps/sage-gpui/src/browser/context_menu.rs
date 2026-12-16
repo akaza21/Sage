@@ -1,6 +1,8 @@
-//! Browser right-click Back/Forward history menu (`T3`, ref `21-back-history.png`) and
-//! page right-click context menu (`R7`/`R8`, ref `19-page-context-menu.png`,
+//! Page right-click context menu (`R7`/`R8`, `P3-17`, ref `19-page-context-menu.png`,
 //! `20-selection-context-menu.png`, with the sole ~100 ms fade-in per `M3`).
+
+mod nav_history;
+pub(super) use nav_history::{NavHistoryEntry, NavHistoryMenu, render_nav_history_popover};
 
 use std::time::Duration;
 
@@ -12,8 +14,8 @@ use gpui::{
 use gpui_component::h_flex;
 
 use crate::popover::{
-    PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_menu_row_shell, popover_surface,
-    render_anchored_popover,
+    BoundsCell, PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_menu_row_shell,
+    popover_surface,
 };
 use crate::state::DRAFT_CHAT_KEY;
 use crate::theme::SagePalette;
@@ -21,19 +23,6 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::viewport_hygiene::sanitize_url_for_prompt;
 use super::worker::WorkerCommand;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct NavHistoryEntry {
-    pub id: i64,
-    pub title: String,
-    pub url: String,
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct NavHistoryMenu {
-    pub forward: bool,
-    pub entries: Vec<NavHistoryEntry>,
-}
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct PageContextHit {
@@ -46,32 +35,23 @@ pub(super) struct PageContextMenuState {
     pub local_pos: (f32, f32),
     pub hit: PageContextHit,
     pub seq: u64,
+    pub menu_bounds: BoundsCell,
+    pub container_bounds: BoundsCell,
+}
+
+impl PageContextMenuState {
+    pub(super) fn new(local_pos: (f32, f32), hit: PageContextHit, seq: u64) -> Self {
+        Self {
+            local_pos,
+            hit,
+            seq,
+            menu_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            container_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+        }
+    }
 }
 
 impl BrowserPane {
-    pub(super) fn open_nav_history_menu(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if !self.mode.is_artifact_sandbox() && self.worker.is_some() {
-            self.dismiss_pane_popovers(cx);
-            if let Some(w) = &self.worker {
-                w.submit_command(self.nav_seq, WorkerCommand::ListNavHistory { forward });
-            }
-        }
-    }
-
-    pub(super) fn navigate_to_history_entry(&mut self, entry_id: i64, cx: &mut Context<Self>) {
-        self.nav_history_menu = None;
-        crate::popover::PopoverDismissRegistry::unregister("browser-nav-history", cx);
-        if self.worker.is_some() {
-            let seq = self.bump_nav_seq();
-            self.nav.loading = true;
-            if let Some(worker) = &self.worker {
-                worker.submit_command(seq, WorkerCommand::GoToHistoryEntry(entry_id));
-            }
-            self.sync_tab_meta(cx);
-        }
-        cx.notify();
-    }
-
     pub(super) fn request_page_context_menu(
         &mut self,
         x: f64,
@@ -91,11 +71,11 @@ impl BrowserPane {
         } else {
             self.page_context_seq = self.page_context_seq.wrapping_add(1);
             let seq = self.page_context_seq;
-            self.page_context_menu = Some(PageContextMenuState {
+            self.page_context_menu = Some(PageContextMenuState::new(
                 local_pos,
-                hit: PageContextHit::default(),
+                PageContextHit::default(),
                 seq,
-            });
+            ));
             cx.notify();
         }
     }
@@ -139,91 +119,6 @@ impl BrowserPane {
     }
 }
 
-fn dismiss_menu_popover(
-    key: &'static str,
-    anchor: gpui::Div,
-    body: AnyElement,
-    clear: fn(&mut BrowserPane) -> bool,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    let ent = cx.entity();
-    render_anchored_popover(
-        key,
-        anchor,
-        body,
-        move |cx| {
-            ent.update(cx, |this, cx| {
-                let was = clear(this);
-                was.then(|| cx.notify());
-                was
-            })
-        },
-        cx,
-    )
-}
-
-/// Renders the Back/Forward right-click history dropdown (`T3`, ref `21-back-history.png`).
-pub(super) fn render_nav_history_popover(
-    menu: &NavHistoryMenu,
-    p: SagePalette,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    let rows: Vec<_> = menu
-        .entries
-        .iter()
-        .filter(|e| {
-            let u = e.url.trim();
-            !u.is_empty() && !u.eq_ignore_ascii_case("about:blank")
-        })
-        .take(12)
-        .enumerate()
-        .map(|(idx, item)| {
-            let id = item.id;
-            let label = if item.title.trim().is_empty() {
-                super::omnibox::format_display_url(&item.url, false)
-            } else {
-                item.title.clone()
-            };
-            popover_menu_row_shell(SharedString::from(format!("browser-nav-hist-{idx}")), &p)
-                .child(super::favicons::render_site_favicon(
-                    Some(&item.url),
-                    14.0,
-                    p.text_muted,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(p.text_primary)
-                        .child(label),
-                )
-                .on_click(cx.listener(move |t, _, _, cx| t.navigate_to_history_entry(id, cx)))
-        })
-        .collect();
-    if rows.is_empty() {
-        return div().into_any_element();
-    }
-    let card = popover_surface(&p)
-        .debug_selector(|| "browser-nav-history-popover".into())
-        .w(px(260.0))
-        .max_h(px(280.0))
-        .p(px(4.0))
-        .gap(px(2.0))
-        .children(rows);
-    dismiss_menu_popover(
-        "browser-nav-history",
-        div()
-            .absolute()
-            .top(px(44.0))
-            .left(px(if menu.forward { 36.0 } else { 8.0 })),
-        card.into_any_element(),
-        |this| this.nav_history_menu.take().is_some(),
-        cx,
-    )
-}
-
 fn ctx_row(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -246,6 +141,27 @@ fn ctx_row(
         .child(div().text_size(px(12.5)).text_color(fg).child(label.into()))
 }
 
+fn measured_bounds_tracker(slot: BoundsCell, ent: gpui::Entity<BrowserPane>) -> AnyElement {
+    gpui::canvas(
+        move |bounds, _, cx| {
+            if slot.replace(Some(bounds)) != Some(bounds) {
+                cx.defer(move |cx| ent.update(cx, |_, cx| cx.notify()));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+pub(super) fn render_page_context_container_tracker(
+    state: &PageContextMenuState,
+    cx: &Context<BrowserPane>,
+) -> AnyElement {
+    measured_bounds_tracker(state.container_bounds.clone(), cx.entity())
+}
+
 /// Renders the ChatGPT-parity page right-click menu (`R7`/`R8`) with ~100 ms fade-in (`M3`).
 pub(super) fn render_page_context_menu(
     pane: &BrowserPane,
@@ -258,11 +174,15 @@ pub(super) fn render_page_context_menu(
     let ask_label = pane.ask_harness_label(cx);
     let ask_hit = hit.clone();
     let sep = || div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(p.hairline);
-    let (mut rows, mut seps) = (3usize, 2usize);
     let mut card = popover_surface(&p)
         .debug_selector(|| "browser-page-context-menu".into())
+        .relative()
         .w(px(214.0))
         .p(px(4.0))
+        .child(measured_bounds_tracker(
+            state.menu_bounds.clone(),
+            cx.entity(),
+        ))
         .child(
             ctx_row("browser-ctx-ask", ask_label, true, &p).on_click(cx.listener(
                 move |t, _, _, cx| {
@@ -285,7 +205,6 @@ pub(super) fn render_page_context_menu(
     if hit.link_url.is_some() || has_sel {
         if let Some(href) = hit.link_url {
             let (h1, h2) = (href.clone(), href.clone());
-            (rows, seps) = (rows + 3, seps + 1);
             card = card
                 .child(
                     ctx_row("browser-ctx-open-tab", "Open in new tab", true, &p).on_click(
@@ -316,7 +235,6 @@ pub(super) fn render_page_context_menu(
                 );
         }
         if has_sel {
-            rows += 1;
             let sel = hit.selected_text;
             card = card.child(
                 ctx_row("browser-ctx-copy-text", "Copy", true, &p)
@@ -333,7 +251,6 @@ pub(super) fn render_page_context_menu(
             );
         }
     } else {
-        rows += 3;
         card = card
             .child(
                 ctx_row("browser-ctx-back", "Back", pane.can_go_back, &p).when(
@@ -374,9 +291,16 @@ pub(super) fn render_page_context_menu(
             }
         })),
     );
-    let est_h = (rows as f32) * 28.0 + (seps as f32) * 9.0 + 10.0;
-    let header_h = if pane.device_toolbar_open { 78.0 } else { 44.0 };
+    let menu_h = state
+        .menu_bounds
+        .get()
+        .map(|b| f32::from(b.size.height))
+        .filter(|h| *h > 16.0)
+        .unwrap_or(240.0);
     let (sb, fb) = (pane.surface_bounds.get(), pane.frame_bounds.get());
+    let header_h = sb
+        .zip(state.container_bounds.get())
+        .map_or(0.0, |(s, c)| f32::from(s.origin.y - c.origin.y).max(0.0));
     let (pane_w, pane_h) = sb.or(fb).map_or((640.0, 440.0), |b| {
         (f32::from(b.size.width), f32::from(b.size.height))
     });
@@ -392,7 +316,7 @@ pub(super) fn render_page_context_menu(
             header_h + off_y + state.local_pos.1,
         ),
         width: 214.0,
-        height: est_h,
+        height: menu_h,
         viewport_w: pane_w,
         viewport_h: header_h + pane_h,
         container_origin: (0.0, 0.0),
@@ -411,7 +335,7 @@ pub(super) fn render_page_context_menu(
         .absolute()
         .top(px(pos.top.max(header_h)))
         .left(px(pos.left));
-    dismiss_menu_popover(
+    nav_history::dismiss_menu_popover(
         "browser-page-context",
         anchor,
         animated.into_any_element(),

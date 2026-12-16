@@ -15,13 +15,8 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
 
-fn outline_blue() -> gpui::Hsla {
-    rgb(0x3b82f6).into()
-}
-
-fn send_blue() -> gpui::Hsla {
-    rgb(0x2563eb).into()
-}
+const OUTLINE_BLUE: u32 = 0x3b82f6;
+const SEND_BLUE: u32 = 0x2563eb;
 
 pub(super) fn render_ask_harness_pill(
     pane: &BrowserPane,
@@ -32,7 +27,7 @@ pub(super) fn render_ask_harness_pill(
     let ask_label = pane.ask_harness_label(cx);
     let ask_tip: SharedString = ask_label.clone().into();
     let compact = pane.measured_container_px().is_some_and(|(w, _)| w < 520.0);
-    let blue = outline_blue();
+    let blue: gpui::Hsla = rgb(OUTLINE_BLUE).into();
     h_flex()
         .id("browser-comment-toggle")
         .debug_selector(|| "browser-comment-toggle".into())
@@ -82,7 +77,7 @@ pub(super) fn render_comment_drag_rect(drag: CommentDrag) -> AnyElement {
         .h(px(h.max(1.0)))
         .bg(rgba(0x3b82f624))
         .border_1()
-        .border_color(outline_blue())
+        .border_color(rgb(OUTLINE_BLUE))
         .into_any_element()
 }
 
@@ -113,13 +108,13 @@ pub(super) fn render_annotation_overlays(
                 .w(px((rw as f32 * sx).max(2.0)))
                 .h(px((rh as f32 * sy).max(2.0)))
                 .border_1()
-                .border_color(outline_blue())
+                .border_color(rgb(OUTLINE_BLUE))
                 .into_any_element(),
         );
     }
 
     if !pane.annotation.markers_hidden {
-        for mark in &pane.annotation.marks {
+        for mark in pane.annotation.marks.iter().filter(|m| m.in_viewport) {
             let (rx, ry, rw, rh) = mark.css_rect;
             let lx = (rx as f32 * sx).clamp(0.0, (draw_w - 4.0).max(0.0));
             let ly = (ry as f32 * sy).clamp(0.0, (draw_h - 4.0).max(0.0));
@@ -138,7 +133,7 @@ pub(super) fn render_annotation_overlays(
                     .w(px(lw))
                     .h(px(lh))
                     .border_1()
-                    .border_color(outline_blue())
+                    .border_color(rgb(OUTLINE_BLUE))
                     .child(
                         div()
                             .absolute()
@@ -146,7 +141,7 @@ pub(super) fn render_annotation_overlays(
                             .left(px(-9.0))
                             .size(px(18.0))
                             .rounded_full()
-                            .bg(send_blue())
+                            .bg(rgb(SEND_BLUE))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -160,7 +155,7 @@ pub(super) fn render_annotation_overlays(
         }
     }
 
-    if pane.comment_mode || !pane.annotation.marks.is_empty() {
+    if pane.comment_mode {
         out.push(render_floating_toolbar(pane, draw_w, draw_h, p, cx));
     }
     out
@@ -217,13 +212,11 @@ fn render_floating_toolbar(
     let fg = rgb(0xf4f4f5);
     let muted = rgb(0xa1a1aa);
     let dim = rgb(0x52525b);
+    let notice = pane.annotation.capture_notice.clone();
 
-    h_flex()
+    let bar = h_flex()
         .id("browser-annotation-bar")
         .debug_selector(|| "browser-annotation-bar".into())
-        .absolute()
-        .left(px(left))
-        .top(px(top))
         .h(px(36.0))
         .px(px(8.0))
         .gap(px(5.0))
@@ -244,15 +237,11 @@ fn render_floating_toolbar(
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _, _, _| {
-                this.annotation.bar_drag_start = None;
-            }),
+            cx.listener(|this, _, _, _| this.annotation.bar_drag_start = None),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|this, _, _, _| {
-                this.annotation.bar_drag_start = None;
-            }),
+            cx.listener(|this, _, _, _| this.annotation.bar_drag_start = None),
         )
         .child(
             div()
@@ -290,9 +279,9 @@ fn render_floating_toolbar(
                 Icon::new(AssetIcon::Images)
                     .size(px(13.5))
                     .text_color(if pane.annotation.area_capture_armed {
-                        outline_blue()
+                        rgb(OUTLINE_BLUE)
                     } else {
-                        fg.into()
+                        fg
                     })
                     .into_any_element(),
             )
@@ -315,7 +304,7 @@ fn render_floating_toolbar(
                 if pane.annotation.markers_hidden {
                     Icon::new(IconName::EyeOff)
                         .size(px(13.5))
-                        .text_color(outline_blue())
+                        .text_color(rgb(OUTLINE_BLUE))
                         .into_any_element()
                 } else {
                     Icon::new(AssetIcon::Eye)
@@ -357,9 +346,9 @@ fn render_floating_toolbar(
                 .text_size(px(12.0))
                 .font_medium()
                 .bg(if count > 0 {
-                    send_blue()
+                    rgb(SEND_BLUE)
                 } else {
-                    rgba(0x2563eb55).into()
+                    rgba(0x2563eb55)
                 })
                 .text_color(if count > 0 {
                     gpui::white()
@@ -387,6 +376,33 @@ fn render_floating_toolbar(
                     .into_any_element(),
             )
             .on_click(cx.listener(|this, _, _, cx| this.exit_comment_mode(cx))),
-        )
+        );
+    gpui_component::v_flex()
+        .absolute()
+        .left(px(left))
+        .top(px(if notice.is_some() {
+            (top - 26.0).max(8.0)
+        } else {
+            top
+        }))
+        .items_center()
+        .gap(px(4.0))
+        .when_some(notice, |col, msg| {
+            col.child(
+                div()
+                    .id("browser-annotation-notice")
+                    .debug_selector(|| "browser-annotation-notice".into())
+                    .px(px(10.0))
+                    .py(px(3.0))
+                    .rounded_full()
+                    .bg(rgb(0x1e1e20))
+                    .border_1()
+                    .border_color(rgba(0xffffff22))
+                    .text_size(px(11.0))
+                    .text_color(muted)
+                    .child(msg),
+            )
+        })
+        .child(bar)
         .into_any_element()
 }

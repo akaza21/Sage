@@ -14,6 +14,11 @@ pub(super) enum NavOutcome {
     DownloadStarted,
 }
 
+fn is_real_nav_url(url: &str) -> bool {
+    let u = url.trim();
+    !u.is_empty() && !u.eq_ignore_ascii_case("about:blank")
+}
+
 impl ChromiumSession {
     fn send_nav_cdp(&self, method: &str, params: Value) -> Result<Value, CdpError> {
         self.bus
@@ -23,12 +28,11 @@ impl ChromiumSession {
                 params,
                 Duration::from_secs(30),
             )
-            .map_err(|err| {
-                if err.is_transport() && !self.bus.is_closed() {
+            .map_err(|err| match err {
+                CdpError::Timeout(_) => {
                     CdpError::Command("Navigation failed: net::ERR_TIMED_OUT".into())
-                } else {
-                    err
                 }
+                other => other,
             })
     }
 
@@ -97,11 +101,7 @@ impl ChromiumSession {
         let mut target = idx + delta;
         let step = if delta < 0 { -1 } else { 1 };
         while target >= 0 && (target as usize) < entries.len() {
-            let u = entries[target as usize]["url"]
-                .as_str()
-                .unwrap_or("")
-                .trim();
-            if !u.is_empty() && !u.eq_ignore_ascii_case("about:blank") {
+            if is_real_nav_url(entries[target as usize]["url"].as_str().unwrap_or("")) {
                 break;
             }
             target += step;
@@ -155,7 +155,7 @@ impl ChromiumSession {
             .filter_map(|e| {
                 let id = e["id"].as_i64()?;
                 let url = e["url"].as_str().unwrap_or("").trim().to_owned();
-                if url.is_empty() || url.eq_ignore_ascii_case("about:blank") {
+                if !is_real_nav_url(&url) {
                     return None;
                 }
                 let title = e["title"].as_str().unwrap_or("").to_owned();
@@ -203,51 +203,6 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
-    pub(super) fn apply_normal_chrome_user_agent(&mut self) {
-        if let Ok(ver) = self.bus.send_command(None, "Browser.getVersion", json!({}))
-            && let Some(raw_ua) = ver["userAgent"].as_str().filter(|s| !s.is_empty())
-        {
-            let ua = super::chromium_launch::normalize_browser_user_agent(raw_ua);
-            let full = ua
-                .split("Chrome/")
-                .nth(1)
-                .and_then(|r| r.split_whitespace().next())
-                .filter(|v| !v.is_empty())
-                .unwrap_or("136.0.0.0");
-            let major = full
-                .split('.')
-                .next()
-                .filter(|m| !m.is_empty())
-                .unwrap_or("136");
-            #[cfg(target_os = "windows")]
-            let (platform, pver, arch) = ("Windows", "15.0.0", "x86");
-            #[cfg(target_os = "macos")]
-            let (platform, pver, arch) = ("macOS", "14.0.0", "arm");
-            #[cfg(all(unix, not(target_os = "macos")))]
-            let (platform, pver, arch) = ("Linux", "6.0.0", "x86");
-            let params = json!({
-                "userAgent": ua,
-                "userAgentMetadata": {
-                    "brands": [
-                        { "brand": "Google Chrome", "version": major },
-                        { "brand": "Chromium", "version": major },
-                        { "brand": "Not=A?Brand", "version": "24" }
-                    ],
-                    "fullVersionList": [
-                        { "brand": "Google Chrome", "version": full },
-                        { "brand": "Chromium", "version": full },
-                        { "brand": "Not=A?Brand", "version": "24.0.0.0" }
-                    ],
-                    "fullVersion": full,
-                    "platform": platform, "platformVersion": pver,
-                    "architecture": arch, "model": "", "mobile": false, "bitness": "64", "wow64": false
-                }
-            });
-            self.ua_override_params = Some(params.clone());
-            let _ = self.send_cdp("Emulation.setUserAgentOverride", params);
-        }
-    }
-
     pub(super) fn stop_loading(&mut self) -> Result<(), CdpError> {
         let _ = self.send_cdp("Page.stopLoading", json!({}))?;
         Ok(())
@@ -279,14 +234,19 @@ impl ChromiumSession {
             Err(_) => return Ok((String::new(), String::new(), false, false)),
         };
         let idx = hist["currentIndex"].as_u64().unwrap_or(0) as usize;
-        let entries = hist["entries"].as_array();
-        let cur = entries.and_then(|e| e.get(idx));
+        let entries = hist["entries"].as_array().map_or(&[][..], Vec::as_slice);
+        let cur = entries.get(idx);
         let field = |k| cur.and_then(|v| v[k].as_str()).unwrap_or("").to_owned();
+        let has_real = |slice: &[Value]| {
+            slice
+                .iter()
+                .any(|e| is_real_nav_url(e["url"].as_str().unwrap_or("")))
+        };
         let (title, url, back, fwd) = (
             field("title"),
             field("url"),
-            idx > 0,
-            idx + 1 < entries.map_or(0, Vec::len),
+            has_real(&entries[..idx.min(entries.len())]),
+            idx < entries.len() && has_real(&entries[idx + 1..]),
         );
         // P2-6: read error-page state from cached `Page.frameNavigated` events (zero extra RPC).
         let is_error_page = self.audio.top_frame_is_error;

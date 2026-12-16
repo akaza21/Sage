@@ -110,6 +110,7 @@ impl SessionWorker {
                 | C::SetFrozen(_)
                 | C::SetMuted(_)
                 | C::CommentHover(_, _)
+                | C::RefreshAnnotationRects(_)
                 | C::SetConsoleSubscribed(_)
         ) {
             let tag = std::mem::discriminant(&cmd);

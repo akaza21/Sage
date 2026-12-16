@@ -179,7 +179,6 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
         orphans.is_empty(),
         "P2-1: zero .sage-download-* orphans: {orphans:?}"
     );
-    let _ = progress_calls;
 
     // P2-1 / P3-2 / P3-3: canceled publish preserves staged source, returns Interrupted, leaves 0 orphans.
     let staged_fail = src_dir.join("retryable.bin");
@@ -243,6 +242,17 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
         reg.begin("t1", "file:///C:/Windows/win.ini", "x.txt")
             .is_err()
     );
+
+    // P3-3: SPA same-document pushState preserves title; cross-document navigation clears it.
+    let hist = sage_browser::BrowsingHistory::open(base.join("hist.db"));
+    let mut nav = sage_browser::TabNavigation::new(false);
+    nav.start(1, "https://spa.example/org/repo");
+    assert!(nav.finish("t1", 1, Some("https://spa.example/org/repo"), &hist));
+    assert!(nav.set_document_title("t1", "https://spa.example/org/repo", "Repo", &hist));
+    assert!(nav.source_changed_with_kind("t1", "https://spa.example/org/repo/issues", true, &hist));
+    assert_eq!(nav.title.as_deref(), Some("Repo"));
+    assert!(nav.source_changed_with_kind("t1", "https://spa.example/other", false, &hist));
+    assert_eq!(nav.title, None);
 
     let _ = std::fs::remove_dir_all(&base);
 }

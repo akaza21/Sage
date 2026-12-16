@@ -29,6 +29,7 @@ pub(super) struct LiveFrame {
     pub pixel_height: u32,
     pub display_scale: f64,
     pub is_error_page: bool,
+    pub same_document: bool,
 }
 
 impl LiveFrame {
@@ -54,6 +55,7 @@ impl LiveFrame {
             pixel_height: u32::from(sz.height).max(1),
             display_scale: s.display_scale.clamp(1.0, 4.0),
             is_error_page: s.is_error_page,
+            same_document: s.same_document,
         })
     }
 }
@@ -304,6 +306,7 @@ impl ChromiumSession {
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
             is_error_page: self.last_is_error_page,
+            same_document: self.audio.last_nav_same_document,
         }))
     }
 

@@ -1,6 +1,8 @@
 //! ChatGPT-parity browser annotation state, pick dispatch, and single-chip Send (`N1`–`N5`, `N8`, `N9`).
 
-use gpui::{Context, Pixels, Point, Window};
+use std::time::Duration;
+
+use gpui::{Context, Pixels, Point, Task, Window};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_browser::{
     BrowserElement, PickedElement, confirm_element, redacted_element, render_element_prompt,
@@ -23,6 +25,9 @@ pub(super) struct PendingAnnotation {
     pub readable_label: String,
     pub screenshot_png: Option<Vec<u8>>,
     pub css_rect: (f64, f64, f64, f64),
+    pub doc_rect: (f64, f64, f64, f64),
+    pub backend_node_id: Option<i64>,
+    pub in_viewport: bool,
 }
 
 #[derive(Default)]
@@ -31,6 +36,8 @@ pub(super) struct AnnotationState {
     pub hover_css_rect: Option<(f64, f64, f64, f64)>,
     pub area_capture_armed: bool,
     pub markers_hidden: bool,
+    pub capture_notice: Option<String>,
+    pub rect_refresh_task: Option<Task<()>>,
     pub bar_offset: (f32, f32),
     pub bar_drag_start: Option<(Point<Pixels>, (f32, f32))>,
 }
@@ -92,12 +99,59 @@ impl BrowserPane {
         cx.notify();
     }
 
-    /// Clears stale annotation marks on main-frame navigation (`P2-6`).
+    /// Clears stale annotation marks on main-frame navigation (`MM3`).
     pub(super) fn clear_annotations_for_navigation(&mut self) {
         self.annotation.marks.clear();
         self.annotation.hover_css_rect = None;
+        self.annotation.capture_notice = None;
+        self.annotation.rect_refresh_task = None;
         self.annotation.bar_drag_start = None;
         self.comment_drag = None;
+    }
+
+    /// Re-reads live viewport rects for all marked elements after scrolling or resizing (`MM1`/`P2-3`)
+    /// without ever mutating the user's Hide-markers toggle.
+    pub(super) fn schedule_annotation_rect_refresh(&mut self, cx: &mut Context<Self>) {
+        self.annotation.hover_css_rect = None;
+        if self.annotation.marks.is_empty() || self.worker.is_none() {
+            return;
+        }
+        self.annotation.rect_refresh_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                this.annotation.rect_refresh_task = None;
+                let Some(worker) = &this.worker else { return };
+                if this.annotation.marks.is_empty() {
+                    return;
+                }
+                let items = this
+                    .annotation
+                    .marks
+                    .iter()
+                    .map(|m| (m.ordinal, m.backend_node_id, m.doc_rect))
+                    .collect();
+                worker.submit_command(this.nav_seq, WorkerCommand::RefreshAnnotationRects(items));
+            });
+        }));
+    }
+
+    pub(super) fn apply_annotation_rects(
+        &mut self,
+        rects: Vec<super::warm_start::AnnotationRectResult>,
+    ) {
+        for (ord, rect) in rects {
+            if let Some(mark) = self.annotation.marks.iter_mut().find(|m| m.ordinal == ord) {
+                match rect {
+                    Some(r) => {
+                        mark.css_rect = r;
+                        mark.in_viewport = true;
+                    }
+                    None => mark.in_viewport = false,
+                }
+            }
+        }
     }
 
     pub(super) fn discard_annotations(&mut self, cx: &mut Context<Self>) {
@@ -169,12 +223,16 @@ impl BrowserPane {
                     return;
                 }
                 let ordinal = (self.annotation.marks.len() + 1) as u8;
+                self.annotation.capture_notice = pick.capture_notice;
                 self.annotation.marks.push(PendingAnnotation {
                     ordinal,
                     picked: pick.picked,
                     readable_label: pick.readable_label,
                     screenshot_png: pick.screenshot_png,
                     css_rect: pick.css_rect,
+                    doc_rect: pick.doc_rect,
+                    backend_node_id: pick.backend_node_id,
+                    in_viewport: true,
                 });
             }
             Err(err) => self.toast(err, true, cx),

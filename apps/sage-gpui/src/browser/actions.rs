@@ -211,6 +211,7 @@ impl BrowserPane {
     }
 
     pub(super) fn navigate_live_or_fallback(&mut self, url: String, cx: &mut Context<Self>) {
+        self.exit_comment_mode(cx);
         let seq = self.bump_nav_seq();
         if !self.mode.is_artifact_sandbox()
             && let Some(clean) = super::omnibox_rules::sanitize_history_url(&url)
@@ -237,7 +238,8 @@ impl BrowserPane {
         cx.notify();
     }
 
-    fn submit_nav_cmd(&mut self, cmd: WorkerCommand, cx: &mut Context<Self>) {
+    pub(super) fn submit_nav_cmd(&mut self, cmd: WorkerCommand, cx: &mut Context<Self>) {
+        self.exit_comment_mode(cx);
         if self.worker.is_some() {
             let seq = self.bump_nav_seq();
             if let Some(worker) = &self.worker {

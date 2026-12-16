@@ -97,15 +97,11 @@ impl WorkerCtx {
             }
             C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
             C::Click(x, y) => {
-                if let Some(fid) = s.audio.top_frame_id.as_deref() {
-                    super::downloads::note_user_browser_gesture(fid);
-                }
+                note_gesture(s);
                 return self.frame(seq, s.click_at(x, y), false);
             }
             C::OpenLinkAt(x, y) => {
-                if let Some(fid) = s.audio.top_frame_id.as_deref() {
-                    super::downloads::note_user_browser_gesture(fid);
-                }
+                note_gesture(s);
                 match s.link_url_at(x, y) {
                     Ok(Some(url)) => {
                         return self.ok(|b| {
@@ -119,15 +115,11 @@ impl WorkerCtx {
                 }
             }
             C::Key(spec) => {
-                if let Some(fid) = s.audio.top_frame_id.as_deref() {
-                    super::downloads::note_user_browser_gesture(fid);
-                }
+                note_gesture(s);
                 return self.frame(seq, dispatch_key(s, &spec), false);
             }
             C::InsertText(text) => {
-                if let Some(fid) = s.audio.top_frame_id.as_deref() {
-                    super::downloads::note_user_browser_gesture(fid);
-                }
+                note_gesture(s);
                 return self.frame(seq, insert_text(s, &text), false);
             }
             C::Find { query, step } => match s.find_in_page(&query, step) {
@@ -173,19 +165,28 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => e,
                 Err(_) => return true,
             },
-            C::CommentPickElement { x, y, tab_id } => match s.pick_comment_element(x, y, &tab_id) {
-                Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
-                Err(e) if e.is_transport() => e,
-                Err(e) => {
-                    return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message()))));
+            C::CommentPickElement { x, y, tab_id } => {
+                match s.pick_comment_element(x, y, &tab_id, &self.svg) {
+                    Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
+                    Err(e) if e.is_transport() => e,
+                    Err(e) => {
+                        return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message()))));
+                    }
                 }
-            },
-            C::CommentPickArea { x, y, w, h, tab_id } => match s
-                .pick_comment_area(x, y, w, h, &tab_id)
-            {
-                Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
+            }
+            C::CommentPickArea { x, y, w, h, tab_id } => {
+                match s.pick_comment_area(x, y, w, h, &tab_id, &self.svg) {
+                    Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
+                    Err(e) if e.is_transport() => e,
+                    Err(e) => {
+                        return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message()))));
+                    }
+                }
+            }
+            C::RefreshAnnotationRects(items) => match s.refresh_annotation_rects(&items) {
+                Ok(rects) => return self.ok(|b| b.annotation_rects = Some((seq, rects))),
                 Err(e) if e.is_transport() => e,
-                Err(e) => return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message())))),
+                Err(_) => return true,
             },
             C::SetConsoleSubscribed(enable) => {
                 return self.unit(seq, s.set_console_subscribed(enable));
@@ -230,5 +231,11 @@ impl WorkerCtx {
             },
         };
         self.err(seq, err, is_nav)
+    }
+}
+
+fn note_gesture(s: &ChromiumSession) {
+    if let Some(fid) = s.audio.top_frame_id.as_deref() {
+        super::downloads::note_user_browser_gesture(fid);
     }
 }
