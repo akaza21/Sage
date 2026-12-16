@@ -47,7 +47,7 @@ fn create_cloexec_pipe() -> Result<[i32; 2], std::io::Error> {
         if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        return Ok(fds);
+        Ok(fds)
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -14,6 +14,22 @@ use super::{BrowserPane, DeviceViewport, EngineSurface};
 const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
 impl BrowserPane {
+    pub fn open_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
+        self.find_open = true;
+        self.menu_open = false;
+        self.find_input.update(cx, |inp, cx| {
+            inp.focus(window, cx);
+            let len = inp.text().len();
+            if len > 0 {
+                inp.set_selected_range(0..len, cx);
+            }
+        });
+        cx.notify();
+    }
+
     pub fn focus_address_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
@@ -81,6 +97,7 @@ impl BrowserPane {
         let normalized = match fetch::validate_and_normalize_url(&raw) {
             Ok(url) => url.to_string(),
             Err(message) => {
+                self.pending_preview_focus = false;
                 self.replace_surface(
                     EngineSurface::Fallback {
                         state: PreviewState::Error {

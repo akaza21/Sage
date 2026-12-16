@@ -127,7 +127,7 @@ pub enum PendingArtifactFocus {
 
 /// Durable metadata for one project-scoped right-pane browser tab (`BP-0`), retained across
 /// freeze, unload, project switches, and app restarts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BrowserTabMeta {
     pub id: u64,
     pub project_id: Option<String>,
@@ -422,7 +422,7 @@ pub(super) struct AsyncRefreshState {
     pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
     pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
-    pub browser_tab_writer: Option<super::browser_tabs::BrowserTabWriter>,
+    pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pruned_removed_project_tabs: bool,
 }

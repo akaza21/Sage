@@ -1,10 +1,11 @@
-//! Per-frame audio detection & CDP-held mute guard (`W4`/`W5`/`Y3`/`P3-5`) plus per-session CDP
-//! event handling (`Page.windowOpen`, OOPIF `Target.attachedToTarget` / `detachedFromTarget`).
+//! Per-context audio detection & CDP-held mute guard (`W4`/`W5`/`Y3`/`BB4`/`BB16`) plus
+//! per-session CDP event handling (`Page.windowOpen`, OOPIF `Target.attachedToTarget`).
 //!
-//! Unmuted tabs keep page prototypes completely untouched (`P3-5`). When muted, a closure-private
-//! lock runs with ZERO symbols or properties placed on `window` (`Y3`), returning a CDP-only
-//! `Runtime.RemoteObjectId` so page scripts cannot discover or toggle the mute state via
-//! `Object.getOwnPropertySymbols(window)`.
+//! Unmuted tabs keep page prototypes untouched (`P3-5`). When muted, each default execution
+//! context (main frame + same-process iframes + OOPIF child sessions) receives ONE idempotent
+//! closure-private lock with ZERO properties/symbols on `window`, held only as a CDP
+//! `Runtime.RemoteObjectId` keyed by `(session_id, context_id)`. Pre-existing WebAudio
+//! `AudioContext` instances are queried via `Runtime.queryObjects` without prototype patching.
 
 use std::collections::HashMap;
 
@@ -14,26 +15,23 @@ use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::viewport_hygiene::classify_window_open_event;
 
 const MAX_CHILD_IFRAME_SESSIONS: usize = 32;
+const MAX_CONTEXTS_PER_SESSION: usize = 32;
 
-const READONLY_AUDIBLE_CHECK_JS: &str = "(() => { \
-  const visit = (root) => { \
-    if (!root) return false; \
-    for (const el of root.querySelectorAll('audio,video')) { \
-      if (!el.paused && !el.ended && !el.muted && el.volume > 0) return true; \
-    } \
-    for (const el of root.querySelectorAll('*')) { \
-      if (el.shadowRoot && visit(el.shadowRoot)) return true; \
-    } \
-    for (const fr of root.querySelectorAll('iframe,frame')) { \
-      try { if (fr.contentDocument && visit(fr.contentDocument)) return true; } catch (_) {} \
-    } \
-    return false; \
-  }; \
-  return visit(document); \
+const READONLY_MEDIA_CHECK_JS: &str = "(() => { \
+  for (const el of document.querySelectorAll('audio,video')) { \
+    if (!el.paused && !el.ended && !el.muted && el.volume > 0) return true; \
+  } \
+  return false; \
 })()";
 
+const AUDIO_PROTO_JS: &str = "typeof AudioContext === 'function' ? AudioContext.prototype : \
+  (typeof webkitAudioContext === 'function' ? webkitAudioContext.prototype : null)";
+const WEBAUDIO_RUNNING_FN: &str =
+    "function() { return this.some(c => c && c.state === 'running'); }";
+const WEBAUDIO_SUSPEND_FN: &str = "function() { for (const c of this) { try { if (c && c.state === 'running') c.suspend(); } catch (_) {} } return true; }";
+const WEBAUDIO_RESUME_FN: &str = "function() { for (const c of this) { try { if (c && c.state === 'suspended') c.resume(); } catch (_) {} } return true; }";
+
 /// Closure-private mute lock script with ZERO properties/symbols on `window`.
-/// Evaluates to a private `(flag) => bool` controller returned only to CDP as a `RemoteObjectId`.
 const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
   let muted = true; \
   const contexts = new Set(); \
@@ -42,12 +40,12 @@ const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
   const origGet = md && md.get ? md.get : null; \
   const origSet = md && md.set ? md.set : null; \
   const origPlay = mp && typeof mp.play === 'function' ? mp.play : null; \
-  if (mp && origGet && origSet) { \
+  if (mp && origGet && origSet && md.configurable !== false) { \
     try { Object.defineProperty(mp, 'muted', { configurable: false, enumerable: true, \
       get() { return muted ? true : !!origGet.call(this); }, \
       set(v) { origSet.call(this, muted ? true : !!v); } }); } catch (_) {} \
   } \
-  if (mp && origPlay) { \
+  if (mp && origPlay && Object.getOwnPropertyDescriptor(mp, 'play')?.configurable !== false) { \
     try { Object.defineProperty(mp, 'play', { configurable: false, writable: false, \
       value: function() { if (muted && origSet) origSet.call(this, true); return origPlay.apply(this, arguments); } }); } catch (_) {} \
   } \
@@ -56,26 +54,22 @@ const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
     if (typeof Orig !== 'function') continue; \
     const origResume = Orig.prototype && Orig.prototype.resume; \
     const origSuspend = Orig.prototype && Orig.prototype.suspend; \
-    if (Orig.prototype && typeof origResume === 'function') { \
+    if (Orig.prototype && typeof origResume === 'function' \
+        && Object.getOwnPropertyDescriptor(Orig.prototype, 'resume')?.configurable !== false) { \
       try { Object.defineProperty(Orig.prototype, 'resume', { configurable: false, writable: false, \
         value: function() { if (muted) return Promise.resolve(); return origResume.apply(this, arguments); } }); } catch (_) {} \
     } \
-    const Wrapped = new Proxy(Orig, { construct(t, a, nt) { \
-      const c = Reflect.construct(t, a, nt); contexts.add(c); \
-      if (muted && typeof origSuspend === 'function') { try { origSuspend.call(c); } catch (_) {} } \
-      return c; } }); \
-    try { Object.defineProperty(window, name, { value: Wrapped, writable: false, configurable: false }); } catch (_) {} \
+    if (Object.getOwnPropertyDescriptor(window, name)?.configurable !== false) { \
+      const Wrapped = new Proxy(Orig, { construct(t, a, nt) { \
+        const c = Reflect.construct(t, a, nt); contexts.add(c); \
+        if (muted && typeof origSuspend === 'function') { try { origSuspend.call(c); } catch (_) {} } \
+        return c; } }); \
+      try { Object.defineProperty(window, name, { value: Wrapped, writable: false, configurable: false }); } catch (_) {} \
+    } \
   } \
-  const applyRoot = (root, flag) => { \
-    if (!root) return; \
-    for (const el of root.querySelectorAll('audio,video')) { \
+  const applyMedia = (flag) => { \
+    for (const el of document.querySelectorAll('audio,video')) { \
       try { if (origSet) origSet.call(el, flag); else el.muted = flag; } catch (_) {} \
-    } \
-    for (const el of root.querySelectorAll('*')) { \
-      if (el.shadowRoot) applyRoot(el.shadowRoot, flag); \
-    } \
-    for (const fr of root.querySelectorAll('iframe,frame')) { \
-      try { if (fr.contentDocument) applyRoot(fr.contentDocument, flag); } catch (_) {} \
     } \
   }; \
   document.addEventListener('play', (e) => { \
@@ -83,10 +77,10 @@ const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
       try { origSet.call(e.target, true); } catch (_) {} \
     } \
   }, true); \
-  applyRoot(document, true); \
+  applyMedia(true); \
   return (flag) => { \
     muted = !!flag; \
-    applyRoot(document, muted); \
+    applyMedia(muted); \
     for (const c of contexts) { \
       try { if (c.state === 'closed') contexts.delete(c); else if (muted) c.suspend(); else c.resume(); } catch (_) {} \
     } \
@@ -95,8 +89,8 @@ const MUTE_LOCK_SCRIPT_JS: &str = "(() => { \
 })()";
 
 pub(super) struct AudioGuard {
-    script_ids: HashMap<String, String>,
-    remote_controls: HashMap<String, String>,
+    active_contexts: HashMap<String, Vec<i64>>,
+    remote_controls: HashMap<(String, i64), String>,
     child_sessions: Vec<String>,
     pending_new_tab_urls: Vec<String>,
     muted: bool,
@@ -105,7 +99,7 @@ pub(super) struct AudioGuard {
 impl AudioGuard {
     pub(super) fn new() -> Self {
         Self {
-            script_ids: HashMap::new(),
+            active_contexts: HashMap::new(),
             remote_controls: HashMap::new(),
             child_sessions: Vec::new(),
             pending_new_tab_urls: Vec::new(),
@@ -115,83 +109,135 @@ impl AudioGuard {
 
     pub(super) fn cleanup(&mut self, bus: &CdpPipeBus) {
         self.remote_controls.clear();
-        self.script_ids.clear();
+        self.active_contexts.clear();
         for child_sid in self.child_sessions.drain(..) {
             bus.unregister_session(&child_sid);
         }
     }
 
-    fn eval_value(bus: &CdpPipeBus, sid: &str, expression: &str) -> Result<Value, CdpError> {
+    fn contexts_for(&self, sid: &str) -> Vec<i64> {
+        self.active_contexts
+            .get(sid)
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .unwrap_or_else(|| vec![0])
+    }
+
+    fn eval_in_ctx(
+        bus: &CdpPipeBus,
+        sid: &str,
+        ctx_id: Option<i64>,
+        expr: &str,
+        by_val: bool,
+    ) -> Result<Value, CdpError> {
+        let mut p = json!({ "expression": expr, "returnByValue": by_val });
+        if let Some(id) = ctx_id {
+            p["contextId"] = json!(id);
+        }
+        bus.send_command(Some(sid), "Runtime.evaluate", p)
+    }
+
+    fn call_controller(
+        bus: &CdpPipeBus,
+        sid: &str,
+        obj_id: &str,
+        flag: bool,
+    ) -> Result<Value, CdpError> {
+        bus.send_command(
+            Some(sid),
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": obj_id,
+                "functionDeclaration": "function(flag) { return this(flag); }",
+                "arguments": [{ "value": flag }],
+                "returnByValue": true,
+            }),
+        )
+    }
+
+    fn query_webaudio(bus: &CdpPipeBus, sid: &str, ctx_id: Option<i64>, fn_decl: &str) -> bool {
+        let Ok(proto) = Self::eval_in_ctx(bus, sid, ctx_id, AUDIO_PROTO_JS, false) else {
+            return false;
+        };
+        let Some(pid) = proto.pointer("/result/objectId").and_then(Value::as_str) else {
+            return false;
+        };
+        let queried = bus.send_command(
+            Some(sid),
+            "Runtime.queryObjects",
+            json!({ "prototypeObjectId": pid }),
+        );
+        let _ = bus.send_command_async(
+            Some(sid),
+            "Runtime.releaseObject",
+            json!({ "objectId": pid }),
+        );
+        let Some(aid) = queried.ok().and_then(|v| {
+            v.pointer("/objects/objectId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }) else {
+            return false;
+        };
         let res = bus.send_command(
             Some(sid),
-            "Runtime.evaluate",
-            json!({ "expression": expression, "returnByValue": true }),
-        )?;
-        Ok(res["result"]["value"].clone())
+            "Runtime.callFunctionOn",
+            json!({ "objectId": aid, "functionDeclaration": fn_decl, "returnByValue": true }),
+        );
+        let _ = bus.send_command_async(
+            Some(sid),
+            "Runtime.releaseObject",
+            json!({ "objectId": aid }),
+        );
+        res.ok()
+            .and_then(|v| v.pointer("/result/value").and_then(Value::as_bool))
+            .unwrap_or(false)
+    }
+
+    fn apply_mute_in_context(&mut self, bus: &CdpPipeBus, sid: &str, ctx_id: i64) {
+        let key = (sid.to_owned(), ctx_id);
+        let ctx_opt = (ctx_id > 0).then_some(ctx_id);
+        let reused = self.remote_controls.get(&key).cloned().is_some_and(|oid| {
+            let ok = Self::call_controller(bus, sid, &oid, true).is_ok();
+            if !ok {
+                self.remote_controls.remove(&key);
+            }
+            ok
+        });
+        if !reused
+            && let Ok(res) = Self::eval_in_ctx(bus, sid, ctx_opt, MUTE_LOCK_SCRIPT_JS, false)
+            && let Some(oid) = res.pointer("/result/objectId").and_then(Value::as_str)
+        {
+            self.remote_controls.insert(key, oid.to_owned());
+        }
+        Self::query_webaudio(bus, sid, ctx_opt, WEBAUDIO_SUSPEND_FN);
     }
 
     fn apply_mute_on_session(&mut self, bus: &CdpPipeBus, sid: &str) {
-        if !self.script_ids.contains_key(sid)
-            && let Ok(res) = bus.send_command(
-                Some(sid),
-                "Page.addScriptToEvaluateOnNewDocument",
-                json!({ "source": MUTE_LOCK_SCRIPT_JS }),
-            )
-            && let Some(id) = res["identifier"].as_str()
-        {
-            self.script_ids.insert(sid.to_owned(), id.to_owned());
-        }
-        if let Some(obj_id) = self.remote_controls.get(sid).cloned() {
-            let called = bus.send_command(
-                Some(sid),
-                "Runtime.callFunctionOn",
-                json!({
-                    "objectId": obj_id,
-                    "functionDeclaration": "function(flag) { return this(flag); }",
-                    "arguments": [{ "value": true }],
-                    "returnByValue": true,
-                }),
-            );
-            if called.is_ok() {
-                return;
-            }
-            self.remote_controls.remove(sid);
-        }
-        if let Ok(res) = bus.send_command(
-            Some(sid),
-            "Runtime.evaluate",
-            json!({ "expression": MUTE_LOCK_SCRIPT_JS, "returnByValue": false }),
-        ) && let Some(obj_id) = res["result"]["objectId"].as_str()
-        {
-            self.remote_controls
-                .insert(sid.to_owned(), obj_id.to_owned());
+        for ctx_id in self.contexts_for(sid) {
+            self.apply_mute_in_context(bus, sid, ctx_id);
         }
     }
 
     fn release_mute_on_session(&mut self, bus: &CdpPipeBus, sid: &str) {
-        if let Some(id) = self.script_ids.remove(sid) {
-            let _ = bus.send_command_async(
-                Some(sid),
-                "Page.removeScriptToEvaluateOnNewDocument",
-                json!({ "identifier": id }),
-            );
+        let keys: Vec<_> = self
+            .remote_controls
+            .keys()
+            .filter(|(s, _)| s == sid)
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(oid) = self.remote_controls.remove(&key) {
+                let _ = Self::call_controller(bus, sid, &oid, false);
+                let _ = bus.send_command_async(
+                    Some(sid),
+                    "Runtime.releaseObject",
+                    json!({ "objectId": oid }),
+                );
+            }
         }
-        if let Some(obj_id) = self.remote_controls.remove(sid) {
-            let _ = bus.send_command(
-                Some(sid),
-                "Runtime.callFunctionOn",
-                json!({
-                    "objectId": obj_id,
-                    "functionDeclaration": "function(flag) { return this(flag); }",
-                    "arguments": [{ "value": false }],
-                    "returnByValue": true,
-                }),
-            );
-            let _ = bus.send_command_async(
-                Some(sid),
-                "Runtime.releaseObject",
-                json!({ "objectId": obj_id }),
-            );
+        for ctx_id in self.contexts_for(sid) {
+            Self::query_webaudio(bus, sid, (ctx_id > 0).then_some(ctx_id), WEBAUDIO_RESUME_FN);
         }
     }
 
@@ -199,6 +245,7 @@ impl AudioGuard {
         if is_sandbox {
             return;
         }
+        let sid = msg["sessionId"].as_str().unwrap_or("");
         match msg["method"].as_str().unwrap_or("") {
             "Page.windowOpen" => {
                 if self.pending_new_tab_urls.len() < 4
@@ -207,12 +254,50 @@ impl AudioGuard {
                     self.pending_new_tab_urls.push(url);
                 }
             }
+            "Runtime.executionContextCreated" => {
+                let is_default = msg
+                    .pointer("/params/context/auxData/isDefault")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if is_default
+                    && !sid.is_empty()
+                    && let Some(ctx_id) = msg.pointer("/params/context/id").and_then(Value::as_i64)
+                {
+                    let list = self.active_contexts.entry(sid.to_owned()).or_default();
+                    if !list.contains(&ctx_id) {
+                        if list.len() >= MAX_CONTEXTS_PER_SESSION {
+                            let old = list.remove(0);
+                            self.remote_controls.remove(&(sid.to_owned(), old));
+                        }
+                        list.push(ctx_id);
+                    }
+                    if self.muted {
+                        self.apply_mute_in_context(bus, sid, ctx_id);
+                    }
+                }
+            }
+            "Runtime.executionContextDestroyed" => {
+                if !sid.is_empty()
+                    && let Some(ctx_id) = msg
+                        .pointer("/params/executionContextId")
+                        .and_then(Value::as_i64)
+                {
+                    if let Some(list) = self.active_contexts.get_mut(sid) {
+                        list.retain(|&id| id != ctx_id);
+                    }
+                    self.remote_controls.remove(&(sid.to_owned(), ctx_id));
+                }
+            }
+            "Runtime.executionContextsCleared" if !sid.is_empty() => {
+                self.active_contexts.remove(sid);
+                self.remote_controls.retain(|(s, _), _| s != sid);
+            }
             "Target.attachedToTarget" => {
-                let target_type = msg
+                let is_iframe = msg
                     .pointer("/params/targetInfo/type")
                     .and_then(Value::as_str)
-                    .unwrap_or("");
-                if target_type == "iframe"
+                    == Some("iframe");
+                if is_iframe
                     && let Some(child_sid) = msg
                         .pointer("/params/sessionId")
                         .and_then(Value::as_str)
@@ -223,6 +308,7 @@ impl AudioGuard {
                     let child_sid = child_sid.to_owned();
                     bus.register_session(child_sid.clone());
                     let _ = bus.send_command_async(Some(&child_sid), "Page.enable", json!({}));
+                    let _ = bus.send_command_async(Some(&child_sid), "Runtime.enable", json!({}));
                     if self.muted {
                         self.apply_mute_on_session(bus, &child_sid);
                     }
@@ -232,8 +318,8 @@ impl AudioGuard {
             "Target.detachedFromTarget" => {
                 if let Some(child_sid) = msg.pointer("/params/sessionId").and_then(Value::as_str) {
                     self.child_sessions.retain(|s| s != child_sid);
-                    self.script_ids.remove(child_sid);
-                    self.remote_controls.remove(child_sid);
+                    self.active_contexts.remove(child_sid);
+                    self.remote_controls.retain(|(s, _), _| s != child_sid);
                     bus.unregister_session(child_sid);
                 }
             }
@@ -242,18 +328,23 @@ impl AudioGuard {
     }
 
     pub(super) fn drain_events(&mut self, bus: &CdpPipeBus, session_id: &str, is_sandbox: bool) {
-        for msg in bus.drain_session_events(session_id) {
-            if msg["method"].as_str() == Some("Page.screencastFrame")
-                && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
-            {
-                let _ = bus.send_command_async(
-                    Some(session_id),
-                    "Page.screencastFrameAck",
-                    json!({ "sessionId": sid }),
-                );
-                continue;
+        let mut sessions = Vec::with_capacity(1 + self.child_sessions.len());
+        sessions.push(session_id.to_owned());
+        sessions.extend(self.child_sessions.iter().cloned());
+        for sid in sessions {
+            for msg in bus.drain_session_events(&sid) {
+                if msg["method"].as_str() == Some("Page.screencastFrame")
+                    && let Some(sc_id) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
+                {
+                    let _ = bus.send_command_async(
+                        Some(&sid),
+                        "Page.screencastFrameAck",
+                        json!({ "sessionId": sc_id }),
+                    );
+                    continue;
+                }
+                self.handle_event(bus, is_sandbox, &msg);
             }
-            self.handle_event(bus, is_sandbox, &msg);
         }
     }
 
@@ -273,19 +364,32 @@ impl AudioGuard {
             return Ok(());
         }
         self.drain_events(bus, session_id, false);
-        let children = self.child_sessions.clone();
-        if muted {
-            self.apply_mute_on_session(bus, session_id);
-            for child_sid in &children {
-                self.apply_mute_on_session(bus, child_sid);
-            }
-        } else {
-            self.release_mute_on_session(bus, session_id);
-            for child_sid in &children {
-                self.release_mute_on_session(bus, child_sid);
+        let mut all = vec![session_id.to_owned()];
+        all.extend(self.child_sessions.iter().cloned());
+        for sid in all {
+            if muted {
+                self.apply_mute_on_session(bus, &sid);
+            } else {
+                self.release_mute_on_session(bus, &sid);
             }
         }
         Ok(())
+    }
+
+    fn is_session_audible(&self, bus: &CdpPipeBus, sid: &str) -> Result<bool, CdpError> {
+        for ctx_id in self.contexts_for(sid) {
+            let ctx_opt = (ctx_id > 0).then_some(ctx_id);
+            let val = Self::eval_in_ctx(bus, sid, ctx_opt, READONLY_MEDIA_CHECK_JS, true)?;
+            if val
+                .pointer("/result/value")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || Self::query_webaudio(bus, sid, ctx_opt, WEBAUDIO_RUNNING_FN)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn poll_audible(
@@ -298,21 +402,13 @@ impl AudioGuard {
         if is_sandbox || self.muted {
             return Ok(false);
         }
-        if Self::eval_value(bus, session_id, READONLY_AUDIBLE_CHECK_JS)?
-            .as_bool()
-            .unwrap_or(false)
-        {
+        if self.is_session_audible(bus, session_id)? {
             return Ok(true);
         }
-        for child_sid in self.child_sessions.clone() {
-            if Self::eval_value(bus, &child_sid, READONLY_AUDIBLE_CHECK_JS)
-                .ok()
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(self
+            .child_sessions
+            .clone()
+            .iter()
+            .any(|s| self.is_session_audible(bus, s).unwrap_or(false)))
     }
 }

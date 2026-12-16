@@ -130,6 +130,7 @@ impl ChromiumSession {
                 self.send_cdp(method, params)?;
             }
         } else {
+            let _ = self.send_cdp("Runtime.enable", json!({}));
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
                 json!({

@@ -63,7 +63,9 @@ pub(crate) use self::overview::render_overview_popover;
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
-pub use crate::browser::keys::{BrowserCloseTab, BrowserFocusAddressBar, BrowserNewTab};
+pub use crate::browser::keys::{
+    BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
+};
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 

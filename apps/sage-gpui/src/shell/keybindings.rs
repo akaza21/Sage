@@ -3,7 +3,8 @@
 use gpui::{App, KeyBinding, actions};
 
 use crate::browser::keys::{
-    BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFocusAddressBar, BrowserNewTab,
+    BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar,
+    BrowserNewTab,
 };
 
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
@@ -106,6 +107,11 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new(
             platform_chord("cmd-l", "ctrl-l"),
             BrowserFocusAddressBar,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            platform_chord("cmd-f", "ctrl-f"),
+            BrowserFindInPage,
             Some(BROWSER_TAB_KEY_CONTEXT),
         ),
         KeyBinding::new("f6", BrowserFocusAddressBar, Some(BROWSER_TAB_KEY_CONTEXT)),

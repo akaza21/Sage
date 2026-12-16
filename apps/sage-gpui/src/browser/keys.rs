@@ -11,7 +11,12 @@ pub const BROWSER_PAGE_KEY_CONTEXT: &str = "BrowserPage";
 
 actions!(
     sage_browser_keys,
-    [BrowserNewTab, BrowserCloseTab, BrowserFocusAddressBar]
+    [
+        BrowserNewTab,
+        BrowserCloseTab,
+        BrowserFocusAddressBar,
+        BrowserFindInPage
+    ]
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +24,7 @@ pub enum BrowserChord {
     NewTab,
     CloseTab,
     FocusAddressBar,
+    FindInPage,
 }
 
 /// Returns `Some(chord)` when `ev` is a reserved Sage browser shortcut that must NOT be
@@ -40,6 +46,9 @@ pub fn reserved_browser_chord(ev: &KeyDownEvent) -> Option<BrowserChord> {
         }
         if ks.key.eq_ignore_ascii_case("l") {
             return Some(BrowserChord::FocusAddressBar);
+        }
+        if ks.key.eq_ignore_ascii_case("f") {
+            return Some(BrowserChord::FindInPage);
         }
         if !cfg!(target_os = "macos") && ks.key.eq_ignore_ascii_case("f4") {
             return Some(BrowserChord::CloseTab);

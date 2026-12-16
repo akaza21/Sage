@@ -58,6 +58,7 @@ pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
+    pub(super) browser_crash_backoff: HashMap<u64, std::time::Instant>,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
     pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
     pub(super) browser_mem_sample_task: Option<Task<()>>,
@@ -215,6 +216,7 @@ impl AgentRightPane {
             state,
             terminal_dock,
             browsers: HashMap::new(),
+            browser_crash_backoff: HashMap::new(),
             browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
             browser_lifecycle_task: None,
             browser_mem_sample_task: None,
@@ -300,7 +302,9 @@ impl Render for AgentRightPane {
             let s = self.state.read(cx);
             (s.right_pane_lens, s.right_pane_expanded, s.palette())
         };
-        if let RightPaneLens::Browser(id) = lens {
+        if let RightPaneLens::Browser(id) = lens
+            && !self.browsers.contains_key(&id)
+        {
             let _ = self.ensure_browser_tab(id, true, window, cx);
         }
         let changes = if lens == RightPaneLens::Changes {

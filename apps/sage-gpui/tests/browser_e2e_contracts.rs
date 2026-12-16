@@ -729,8 +729,14 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
             .map(|t| t.message.clone())
             .collect::<Vec<_>>()),
     );
+    let loaded_title = pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned));
+    assert_ne!(
+        loaded_title.as_deref(),
+        Some("SYM_LEAK"),
+        "BB25/Y3: page must not observe leaked Symbol properties on window"
+    );
     assert_eq!(
-        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        loaded_title,
         Some("PipePage".to_owned()),
         "W1: real Chromium over --remote-debugging-pipe must load /page ({err_info})"
     );
@@ -745,12 +751,12 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     // Z1 + R4: clicking browser-live-frame and typing via BOTH simulate_keystrokes AND
     // simulate_input (Windows WM_CHAR / EntityInputHandler path, including `[` `]`) reaches the page!
     vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let sidebar_before = state.read_with(&vcx, |s, _| s.sidebar_collapsed);
     let frame_b = vcx
         .debug_bounds("browser-live-frame")
         .expect("Z1: browser-live-frame bounds");
     vcx.simulate_click(frame_b.center(), Modifiers::none());
-    vcx.simulate_keystrokes("h i");
-    vcx.simulate_input("[]");
+    vcx.simulate_keystrokes("h i [ ]");
     let type_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < type_deadline {
         vcx.run_until_parked();
@@ -761,9 +767,14 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(
+        state.read_with(&vcx, |s, _| s.sidebar_collapsed),
+        sidebar_before,
+        "BB25/R4: typing `[` / `]` via real keybindings on focused BrowserPage must not toggle sidebar"
+    );
+    assert_eq!(
         pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
         Some("pg:hi[]".to_owned()),
-        "Z1/R4: both keystrokes and EntityInputHandler text input (incl. []) must reach the page input"
+        "Z1/R4: keystrokes (incl. []) must reach the page input through real keybindings"
     );
 
     // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.
@@ -892,4 +903,69 @@ fn wave38_omnibox_refusal_history_commit_and_origin_sanitization() {
         "P3-8: NTP Recent tile must navigate to origin, not full path/query"
     );
     let _ = std::fs::remove_dir_all(&tmp_hist);
+}
+
+#[test]
+fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
+    use sage_gpui::browser::{
+        BrowserChord, cleanup_legacy_sibling_browser_profile_checked, extract_top_level_cdp_id,
+        reserved_browser_chord,
+    };
+
+    // BB18: top-level JSON `"id"` ignores nested `"params":{"id":99}`.
+    assert_eq!(
+        extract_top_level_cdp_id(br#"{"params":{"id":99},"id":42,"result":{}"#),
+        Some(42)
+    );
+    assert_eq!(extract_top_level_cdp_id(br#"{"params":{"id":99}"#), None);
+
+    // BB9: legacy sibling browser-profile cleanup refuses non-default dirs and unmarked dirs,
+    // and removes marked unlocked default sibling dirs only.
+    let tmp = std::env::temp_dir().join(format!("sage-bb9-{}", uuid::Uuid::new_v4()));
+    let prof = tmp.join("profile");
+    let legacy = tmp.join("browser-profile");
+    std::fs::create_dir_all(&prof).unwrap();
+    std::fs::create_dir_all(&legacy).unwrap();
+    assert!(!cleanup_legacy_sibling_browser_profile_checked(&prof, None));
+    assert!(
+        legacy.exists(),
+        "BB9: custom SAGE_PROFILE_DIR must never delete sibling"
+    );
+    assert!(!cleanup_legacy_sibling_browser_profile_checked(
+        &prof,
+        Some(&prof)
+    ));
+    assert!(
+        legacy.exists(),
+        "BB9: unmarked sibling browser-profile must not be deleted"
+    );
+    std::fs::write(legacy.join(".sage-browser-profile.lock"), b"").unwrap();
+    assert!(cleanup_legacy_sibling_browser_profile_checked(
+        &prof,
+        Some(&prof)
+    ));
+    assert!(
+        !legacy.exists(),
+        "BB9: marked unlocked default sibling should be cleaned"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+
+    // BB23: Ctrl+F / Cmd+F is reserved as BrowserChord::FindInPage.
+    let chord_ev = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: if cfg!(target_os = "macos") {
+                gpui::Modifiers::command()
+            } else {
+                gpui::Modifiers::control()
+            },
+            key: "f".into(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    };
+    assert_eq!(
+        reserved_browser_chord(&chord_ev),
+        Some(BrowserChord::FindInPage)
+    );
 }

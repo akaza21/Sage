@@ -11,11 +11,64 @@ pub const PROFILE_LOCK_FALLBACK_TOAST: &str =
     "Another Sage window is using the browser profile; this window's tabs won't stay signed in.";
 pub const LEGACY_PROFILE_RESET_TOAST: &str = "Browser sign-ins were reset for improved security.";
 
-/// Safely removes a pre-Wave-37 legacy `<parent>/browser-profile` directory on first launch when
-/// `profile_dir` is `<parent>/profile` (`Y10`). Refuses symlinks/junctions; returns `true` if a
-/// legacy directory was actually removed so the UI can notify the user once.
+fn default_os_sage_profile_dir() -> Option<PathBuf> {
+    if std::env::var_os("SAGE_PROFILE_DIR").is_some() {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Sage").join("profile"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Sage")
+                .join("profile")
+        })
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
+            .map(|base| base.join("sage").join("profile"))
+    }
+}
+
+fn has_sage_legacy_profile_marker(legacy: &Path) -> bool {
+    if legacy.join(PROFILE_LOCK_FILENAME).is_file() {
+        return true;
+    }
+    let prefs = legacy.join("Default").join("Preferences");
+    std::fs::read_to_string(prefs).ok().is_some_and(|raw| {
+        raw.contains("\"password_manager_enabled\"")
+            || raw.contains("\"credentials_enable_service\"")
+    })
+}
+
+/// Safely removes a pre-Wave-37 legacy `<parent>/browser-profile` directory ONLY for the default
+/// OS app-data profile (`BB9`), verifying a Sage marker, refusing symlinks/junctions, and taking
+/// the profile lock first so an older running build cannot lose its live profile.
 pub fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
-    if profile_dir.file_name().and_then(|n| n.to_str()) != Some("profile") {
+    let expected = default_os_sage_profile_dir();
+    cleanup_legacy_sibling_browser_profile_checked(profile_dir, expected.as_deref())
+}
+
+pub fn cleanup_legacy_sibling_browser_profile_checked(
+    profile_dir: &Path,
+    expected_default_profile: Option<&Path>,
+) -> bool {
+    let Some(expected) = expected_default_profile else {
+        return false;
+    };
+    if profile_dir != expected
+        || profile_dir.file_name().and_then(|n| n.to_str()) != Some("profile")
+    {
         return false;
     }
     let Some(parent) = profile_dir.parent() else {
@@ -25,9 +78,23 @@ pub fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(&legacy) else {
         return false;
     };
-    if meta.file_type().is_symlink() || !meta.is_dir() {
+    if meta.file_type().is_symlink() || !meta.is_dir() || !has_sage_legacy_profile_marker(&legacy) {
         return false;
     }
+    let lock_path = legacy.join(PROFILE_LOCK_FILENAME);
+    let Ok(lock_file) = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+    else {
+        return false;
+    };
+    if lock_file.try_lock().is_err() {
+        return false;
+    }
+    drop(lock_file);
     remove_profile_dir_retry(&legacy);
     !legacy.exists()
 }

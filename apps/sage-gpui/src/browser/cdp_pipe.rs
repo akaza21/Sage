@@ -13,12 +13,14 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, compiler_fence};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+use super::cdp_wire::{extract_top_level_cdp_id, wipe_bytes, wipe_string};
 
 #[derive(Debug, Clone)]
 pub(super) enum CdpError {
@@ -41,6 +43,7 @@ impl CdpError {
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const MAX_SESSION_EVENTS: usize = 128;
+const PIPE_CLOSED_ERR: &str = "CDP pipe closed by browser";
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
 type BrowserEventHandler = Box<dyn FnMut(Value) + Send>;
@@ -94,7 +97,7 @@ impl SessionSlot {
                 return Ok(Some(ev));
             }
             if q.closed {
-                return Err("CDP pipe closed by browser".to_owned());
+                return Err(PIPE_CLOSED_ERR.into());
             }
             let Some(rem) = (!timeout.is_zero())
                 .then(|| deadline.checked_duration_since(Instant::now()))
@@ -135,7 +138,7 @@ impl CdpPipeBus {
         });
         let reader_bus = Arc::clone(&bus);
         let _ = thread::Builder::new()
-            .name("sage-cdp-pipe-rx".to_owned())
+            .name("sage-cdp-pipe-rx".into())
             .spawn(move || run_reader(reader_bus, from_child));
         bus
     }
@@ -143,21 +146,15 @@ impl CdpPipeBus {
     pub(super) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
-
     pub(super) fn next_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
-
     pub(super) fn set_browser_event_handler(&self, handler: BrowserEventHandler) {
         *lock(&self.browser_handler) = Some(handler);
     }
-
     pub(super) fn register_session(&self, session_id: String) {
-        lock(&self.sessions)
-            .entry(session_id)
-            .or_insert_with(|| Arc::new(SessionSlot::default()));
+        lock(&self.sessions).entry(session_id).or_default();
     }
-
     pub(super) fn set_session_interceptor(
         &self,
         session_id: &str,
@@ -165,41 +162,33 @@ impl CdpPipeBus {
     ) {
         let slot = lock(&self.sessions)
             .entry(session_id.to_owned())
-            .or_insert_with(|| Arc::new(SessionSlot::default()))
+            .or_default()
             .clone();
         lock(&slot.queue).interceptor = Some(interceptor);
     }
-
     pub(super) fn unregister_session(&self, session_id: &str) {
         if let Some(slot) = lock(&self.sessions).remove(session_id) {
             lock(&slot.queue).closed = true;
             slot.cv.notify_all();
         }
     }
-
     pub(super) fn try_recv_session_event(
         &self,
         session_id: &str,
         timeout: Duration,
     ) -> Result<Option<Value>, String> {
-        let slot = lock(&self.sessions).get(session_id).cloned();
-        let Some(slot) = slot else {
-            return if self.is_closed() {
-                Err("CDP pipe closed by browser".to_owned())
-            } else {
-                Ok(None)
-            };
-        };
-        slot.try_recv(timeout)
+        match lock(&self.sessions).get(session_id).cloned() {
+            Some(slot) => slot.try_recv(timeout),
+            None if self.is_closed() => Err("CDP pipe closed by browser".to_owned()),
+            None => Ok(None),
+        }
     }
-
     pub(super) fn drain_session_events(&self, session_id: &str) -> Vec<Value> {
         lock(&self.sessions)
             .get(session_id)
             .cloned()
             .map_or_else(Vec::new, |s| lock(&s.queue).events.drain(..).collect())
     }
-
     pub(super) fn send_command_async(
         &self,
         session_id: Option<&str>,
@@ -209,7 +198,6 @@ impl CdpPipeBus {
         let (_, payload) = self.encode_command(session_id, method, params);
         self.write_frame(payload.as_bytes())
     }
-
     pub(super) fn send_command(
         &self,
         session_id: Option<&str>,
@@ -264,7 +252,7 @@ impl CdpPipeBus {
         unbuffered: bool,
     ) -> Result<Value, CdpError> {
         if self.is_closed() {
-            return Err(CdpError::Transport("CDP pipe closed by browser".to_owned()));
+            return Err(CdpError::Transport(PIPE_CLOSED_ERR.into()));
         }
         let (tx, rx) = mpsc::sync_channel(1);
         lock(&self.pending).insert(id, tx);
@@ -283,12 +271,10 @@ impl CdpPipeBus {
             Ok(Err(err)) => Err(err),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 lock(&self.pending).remove(&id);
-                Err(CdpError::Transport(format!(
-                    "CDP {method}: timed out waiting for pipe response"
-                )))
+                Err(CdpError::Transport(format!("CDP {method}: pipe timeout")))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(CdpError::Transport("CDP pipe closed by browser".to_owned()))
+                Err(CdpError::Transport(PIPE_CLOSED_ERR.into()))
             }
         }
     }
@@ -297,20 +283,19 @@ impl CdpPipeBus {
         check_frame_len(payload)?;
         let mut w = lock(&self.writer);
         w.write_all(payload)
-            .and_then(|()| w.write_all(&[0u8]))
+            .and_then(|()| w.write_all(&[0]))
             .and_then(|()| w.flush())
             .map_err(|e| CdpError::Transport(format!("CDP pipe write failed: {e}")))
     }
 
     fn write_sensitive_frame(&self, payload: &[u8]) -> Result<(), CdpError> {
         check_frame_len(payload)?;
-        // P3-10: bypass `BufWriter` so secret autofill bytes are never retained in heap memory.
         let mut w = lock(&self.writer);
         w.flush()
             .map_err(|e| CdpError::Transport(format!("CDP pipe flush failed: {e}")))?;
         let mut frame = Vec::with_capacity(payload.len() + 1);
         frame.extend_from_slice(payload);
-        frame.push(0u8);
+        frame.push(0);
         let res = w
             .get_mut()
             .write_all(&frame)
@@ -320,22 +305,11 @@ impl CdpPipeBus {
     }
 
     fn fail_oversized_prefix(&self, prefix: &[u8]) {
-        if let Some(id) = std::str::from_utf8(prefix)
-            .ok()
-            .and_then(|s| s.split_once("\"id\""))
-            .and_then(|(_, rest)| rest.trim_start().strip_prefix(':'))
-            .and_then(|rest| {
-                let digits: String = rest
-                    .trim_start()
-                    .chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect();
-                digits.parse::<u64>().ok()
-            })
+        if let Some(id) = extract_top_level_cdp_id(prefix)
             && let Some(tx) = lock(&self.pending).remove(&id)
         {
             let _ = tx.send(Err(CdpError::Command(
-                "Inbound CDP reply exceeded 16 MiB cap".to_owned(),
+                "Inbound CDP reply exceeded 16 MiB cap".into(),
             )));
         }
     }
@@ -343,12 +317,9 @@ impl CdpPipeBus {
     fn mark_all_closed(&self) {
         self.closed.store(true, Ordering::Release);
         for (_, tx) in std::mem::take(&mut *lock(&self.pending)) {
-            let _ = tx.send(Err(CdpError::Transport(
-                "CDP pipe closed by browser".to_owned(),
-            )));
+            let _ = tx.send(Err(CdpError::Transport(PIPE_CLOSED_ERR.into())));
         }
-        let sessions: Vec<Arc<SessionSlot>> = lock(&self.sessions).values().cloned().collect();
-        for slot in sessions {
+        for slot in lock(&self.sessions).values().cloned().collect::<Vec<_>>() {
             lock(&slot.queue).closed = true;
             slot.cv.notify_all();
         }
@@ -357,26 +328,24 @@ impl CdpPipeBus {
     fn dispatch(&self, msg: Value) {
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
             if let Some(tx) = lock(&self.pending).remove(&id) {
-                if let Some(err) = msg.get("error") {
-                    let text = err["message"].as_str().unwrap_or("CDP error").to_owned();
-                    let _ = tx.send(Err(CdpError::Command(text)));
-                } else {
-                    let _ = tx.send(Ok(msg["result"].clone()));
-                }
+                let res = match msg.get("error") {
+                    Some(e) => Err(CdpError::Command(
+                        e["message"].as_str().unwrap_or("CDP error").into(),
+                    )),
+                    None => Ok(msg["result"].clone()),
+                };
+                let _ = tx.send(res);
             }
             return;
         }
         if let Some(sid) = msg.get("sessionId").and_then(Value::as_str) {
-            // P3-2: clone the slot and drop `self.sessions` mutex BEFORE calling `send_command_async`
-            // so a blocking pipe write on the reader thread never holds the sessions lock.
-            let slot = lock(&self.sessions).get(sid).cloned();
-            if let Some(slot) = slot {
+            if let Some(slot) = lock(&self.sessions).get(sid).cloned() {
                 let interceptor = lock(&slot.queue).interceptor.clone();
                 if let Some((method, params)) = interceptor.and_then(|f| f(&msg)) {
                     let _ = self.send_command_async(Some(sid), method, params);
-                    return;
+                } else {
+                    slot.push(msg);
                 }
-                slot.push(msg);
             }
             return;
         }
@@ -389,31 +358,32 @@ impl CdpPipeBus {
 fn check_frame_len(payload: &[u8]) -> Result<(), CdpError> {
     (payload.len() <= MAX_FRAME_BYTES)
         .then_some(())
-        .ok_or_else(|| CdpError::Command("Outgoing CDP message exceeds 16 MiB cap".to_owned()))
+        .ok_or_else(|| CdpError::Command("Outgoing CDP message exceeds 16 MiB cap".into()))
 }
 
 fn run_reader(bus: Arc<CdpPipeBus>, from_child: File) {
     let mut reader = BufReader::new(from_child);
     let mut buf = Vec::with_capacity(4096);
-    while {
+    loop {
         buf.clear();
-        matches!(
-            reader
-                .by_ref()
-                .take((MAX_FRAME_BYTES + 1) as u64)
-                .read_until(0u8, &mut buf),
-            Ok(n) if n > 0
-        )
-    } {
+        let Ok(n) = reader
+            .by_ref()
+            .take((MAX_FRAME_BYTES + 1) as u64)
+            .read_until(0, &mut buf)
+        else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
         if buf.len() > MAX_FRAME_BYTES {
-            // Y7 (P2-6): drain through the next NUL and fail only this command `id`.
             bus.fail_oversized_prefix(&buf[..buf.len().min(512)]);
-            if buf.last() != Some(&0u8) && !drain_to_nul(&mut reader) {
+            if buf.last() != Some(&0) && !drain_to_nul(&mut reader) {
                 break;
             }
             continue;
         }
-        if buf.last() == Some(&0u8) {
+        if buf.last() == Some(&0) {
             buf.pop();
         }
         if !buf.is_empty()
@@ -427,30 +397,17 @@ fn run_reader(bus: Arc<CdpPipeBus>, from_child: File) {
 
 fn drain_to_nul(reader: &mut BufReader<File>) -> bool {
     loop {
-        match reader.fill_buf() {
-            Ok([]) | Err(_) => return false,
-            Ok(avail) => {
-                if let Some(pos) = avail.iter().position(|&b| b == 0u8) {
-                    reader.consume(pos + 1);
-                    return true;
-                }
-                let n = avail.len();
-                reader.consume(n);
-            }
+        let Ok(avail) = reader.fill_buf() else {
+            return false;
+        };
+        if avail.is_empty() {
+            return false;
         }
+        if let Some(pos) = avail.iter().position(|&b| b == 0) {
+            reader.consume(pos + 1);
+            return true;
+        }
+        let n = avail.len();
+        reader.consume(n);
     }
-}
-
-pub(super) fn wipe_bytes(bytes: &mut [u8]) {
-    for b in bytes {
-        // SAFETY: Each reference points to valid initialized memory inside `bytes`.
-        unsafe { std::ptr::write_volatile(b, 0) };
-    }
-    compiler_fence(Ordering::SeqCst);
-}
-
-pub(super) fn wipe_string(s: &mut String) {
-    // SAFETY: Writing zero bytes preserves UTF-8 validity (ASCII NUL) before clearing.
-    unsafe { wipe_bytes(s.as_bytes_mut()) };
-    s.clear();
 }

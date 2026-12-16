@@ -4,6 +4,7 @@ mod actions;
 mod autofill;
 mod cdp_input;
 mod cdp_pipe;
+mod cdp_wire;
 mod chromium;
 mod chromium_launch;
 mod dom_scripts;
@@ -27,6 +28,7 @@ pub mod viewport_hygiene;
 mod warm_start;
 mod worker;
 
+pub use cdp_wire::extract_top_level_cdp_id;
 pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
 pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
@@ -34,7 +36,7 @@ pub use fetch::{
 };
 pub use keys::{
     BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
-    BrowserFocusAddressBar, BrowserNewTab, reserved_browser_chord,
+    BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, reserved_browser_chord,
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
@@ -49,7 +51,8 @@ pub use omnibox::{
 };
 pub use profile::{
     LEGACY_PROFILE_RESET_TOAST, PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile,
-    cleanup_legacy_sibling_browser_profile, prepare_browser_profile,
+    cleanup_legacy_sibling_browser_profile, cleanup_legacy_sibling_browser_profile_checked,
+    prepare_browser_profile,
 };
 pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes, should_close_popup_target};
 pub use viewport_hygiene::{
@@ -135,6 +138,7 @@ pub struct BrowserPane {
     pub(super) preview_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) ime_marked_text: Option<String>,
+    pub(super) last_click_pos: Option<gpui::Point<Pixels>>,
     pub(super) nav: sage_browser::TabNavigation,
     pub(super) visible: bool,
     pub(super) frozen: bool,
@@ -306,6 +310,7 @@ impl BrowserPane {
             preview_focus: cx.focus_handle(),
             pending_preview_focus: false,
             ime_marked_text: None,
+            last_click_pos: None,
             nav: sage_browser::TabNavigation::new(false),
             visible: true,
             frozen: false,
@@ -371,6 +376,11 @@ impl Render for BrowserPane {
                     .on_action(
                         cx.listener(|this, _: &keys::BrowserFocusAddressBar, window, cx| {
                             this.focus_address_bar(window, cx);
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &keys::BrowserFindInPage, window, cx| {
+                            this.open_find_bar(window, cx);
                         }),
                     )
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {

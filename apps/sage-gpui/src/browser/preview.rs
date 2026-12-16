@@ -118,6 +118,7 @@ fn render_live_frame(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.menu_open = false;
+                        this.last_click_pos = Some(ev.position);
                         window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
                             && let Some((x, y)) = map_point_to_viewport(ev.position, bounds, vw, vh)
@@ -168,11 +169,6 @@ fn render_live_frame(
                         && !mods.alt
                         && !mods.platform
                     {
-                        tracing::debug!(
-                            key = %ev.keystroke.key,
-                            prefer_char = ev.prefer_character_input,
-                            "browser preview deferring keydown to EntityInputHandler"
-                        );
                         return;
                     }
                     if this.dispatch_key(ev, cx) {
@@ -215,7 +211,25 @@ fn render_live_frame(
                     img(ImageSource::Render(frame.image.clone()))
                         .size_full()
                         .object_fit(ObjectFit::Contain),
-                ),
+                )
+                .when_some(pane.ime_marked_text.clone(), |el, marked| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "browser-ime-composition".into())
+                            .absolute()
+                            .bottom(px(8.0))
+                            .left(px(8.0))
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(6.0))
+                            .bg(p.popover)
+                            .border_1()
+                            .border_color(p.accent)
+                            .text_xs()
+                            .text_color(p.text_primary)
+                            .child(marked),
+                    )
+                }),
         )
         .when_some(status_note, |el, note| {
             el.child(
@@ -322,9 +336,9 @@ impl EntityInputHandler for BrowserPane {
 
     fn selected_text_range(
         &mut self,
-        _ignore_disabled_input: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         self.is_live().then_some(UTF16Selection {
             range: 0..0,
@@ -332,17 +346,13 @@ impl EntityInputHandler for BrowserPane {
         })
     }
 
-    fn marked_text_range(
-        &self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<Range<usize>> {
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.ime_marked_text
             .as_deref()
             .map(|t| 0..t.encode_utf16().count())
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.ime_marked_text.take().is_some() {
             cx.notify();
         }
@@ -388,10 +398,11 @@ impl EntityInputHandler for BrowserPane {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        Some(Bounds::new(
-            element_bounds.origin,
-            Size::new(px(1.0), px(16.0)),
-        ))
+        let origin = self
+            .last_click_pos
+            .filter(|pt| element_bounds.contains(pt))
+            .unwrap_or(element_bounds.origin);
+        Some(Bounds::new(origin, Size::new(px(1.0), px(18.0))))
     }
 
     fn character_index_for_point(

@@ -13,9 +13,14 @@ impl BrowserPane {
     pub(crate) fn is_live(&self) -> bool {
         self.worker.is_some()
     }
-
+    pub(crate) fn is_idle(&self) -> bool {
+        self.worker.is_none() && matches!(self.surface, EngineSurface::Idle)
+    }
     pub fn is_artifact_sandbox(&self) -> bool {
         self.mode.is_artifact_sandbox()
+    }
+    pub fn current_url(&self) -> Option<&str> {
+        self.current_url.as_deref()
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -29,10 +34,6 @@ impl BrowserPane {
             worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
         }
         cx.notify();
-    }
-
-    pub fn current_url(&self) -> Option<&str> {
-        self.current_url.as_deref()
     }
 
     pub(crate) fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
@@ -87,33 +88,31 @@ impl BrowserPane {
 
     pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
         let msg = message.into();
-        self.state.update(cx, |state, cx| {
-            state.push_toast(msg, is_error);
+        self.state.update(cx, |s, cx| {
+            s.push_toast(msg, is_error);
             cx.notify();
         });
     }
 
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
-        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next) {
-            let kept = self
+        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
+            && !self
                 .last_live_frame
                 .as_ref()
-                .is_some_and(|f| std::sync::Arc::ptr_eq(&f.image, &old.image));
-            if !kept {
-                crate::editor::image_tab::drop_render_image(old.image, cx);
-            }
+                .is_some_and(|f| std::sync::Arc::ptr_eq(&f.image, &old.image))
+        {
+            crate::editor::image_tab::drop_render_image(old.image, cx);
         }
     }
 
     fn set_last_live_frame(&mut self, next: Option<LiveFrame>, cx: &mut Context<Self>) {
-        if let Some(old) = std::mem::replace(&mut self.last_live_frame, next) {
-            let in_surface = matches!(
+        if let Some(old) = std::mem::replace(&mut self.last_live_frame, next)
+            && !matches!(
                 &self.surface,
                 EngineSurface::Live(cur) if std::sync::Arc::ptr_eq(&cur.image, &old.image)
-            );
-            if !in_surface {
-                crate::editor::image_tab::drop_render_image(old.image, cx);
-            }
+            )
+        {
+            crate::editor::image_tab::drop_render_image(old.image, cx);
         }
     }
 
@@ -174,10 +173,9 @@ impl BrowserPane {
         self.last_dark_mode = self.state.read(cx).palette().is_dark;
         self.last_synced_desktop_vp =
             (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
-        let svg_renderer = cx.svg_renderer();
         let persistent_profile_dir = (!self.mode.is_artifact_sandbox())
             .then(|| self.state.read(cx).runtime.browser_profile_dir());
-        let (worker, rx) = match SessionWorker::spawn(WorkerLaunch {
+        let launch = WorkerLaunch {
             id: worker_id,
             seq,
             mode,
@@ -186,8 +184,9 @@ impl BrowserPane {
             visible: self.visible && !is_standby,
             sandbox: self.mode.sandbox_config().cloned(),
             persistent_profile_dir,
-            svg: svg_renderer,
-        }) {
+            svg: cx.svg_renderer(),
+        };
+        let (worker, rx) = match SessionWorker::spawn(launch) {
             Ok(pair) => pair,
             Err(err) => {
                 self.standby = false;
@@ -227,7 +226,7 @@ impl BrowserPane {
                 self.sync_tab_meta(cx);
             }
         }
-        if let Some((seq, msg, transport_dead)) = batch.error {
+        if let Some((seq, msg, transport_dead, is_navigation)) = batch.error {
             if transport_dead {
                 self.teardown_session(cx);
                 self.toast(msg, true, cx);
@@ -235,8 +234,11 @@ impl BrowserPane {
                 return;
             }
             if self.nav_seq == seq {
-                if self.nav.loading || matches!(self.surface, EngineSurface::Loading { .. }) {
+                if is_navigation
+                    && (self.nav.loading || matches!(self.surface, EngineSurface::Loading { .. }))
+                {
                     let nav_id = self.nav.navigation_id.unwrap_or(seq);
+                    self.pending_preview_focus = false;
                     self.settle_nav_aborted(nav_id, false, cx);
                     let next = self
                         .last_live_frame
@@ -252,6 +254,7 @@ impl BrowserPane {
             && self.nav_seq == seq
         {
             let nav_id = self.nav.navigation_id.unwrap_or(seq);
+            self.pending_preview_focus = false;
             self.settle_nav_aborted(nav_id, false, cx);
             self.replace_surface(EngineSurface::Fallback { state, engine_note }, cx);
             self.sync_tab_meta(cx);
@@ -315,44 +318,41 @@ impl BrowserPane {
         } else {
             sage_browser::WEB_ERROR_UNKNOWN
         };
-        let _ = self.nav.settle(
-            &self.tab_key(),
-            nav_id,
-            sage_browser::NavigationCompletion {
-                success: false,
-                web_error,
-                source: None,
-            },
-            &history,
-        );
+        let comp = sage_browser::NavigationCompletion {
+            success: false,
+            web_error,
+            source: None,
+        };
+        let _ = self.nav.settle(&self.tab_key(), nav_id, comp, &history);
         self.nav.loading = false;
     }
 
     fn reset_worker_runtime_state(&mut self, cx: &mut Context<Self>) {
-        (self.worker_task, self.standby) = (None, false);
-        (self.can_go_back, self.can_go_forward, self.audible) = (false, false, false);
-        (self.pending_preview_focus, self.nav.loading) = (false, false);
+        self.worker_task = None;
+        self.standby = false;
+        self.can_go_back = false;
+        self.can_go_forward = false;
+        self.audible = false;
+        self.pending_preview_focus = false;
+        self.nav.loading = false;
         self.set_last_live_frame(None, cx);
     }
 
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) -> bool {
         self.bump_nav_seq();
         self.find_seq = self.find_seq.wrapping_add(1);
-        (
-            self.resize_task,
-            self.find_task,
-            self.last_synced_desktop_vp,
-        ) = (None, None, None);
-        (self.find_matches, self.last_inspected, self.annotate_active) = (None, None, false);
+        self.resize_task = None;
+        self.find_task = None;
+        self.last_synced_desktop_vp = None;
+        self.find_matches = None;
+        self.last_inspected = None;
+        self.annotate_active = false;
         self.reset_worker_runtime_state(cx);
         self.replace_surface(EngineSurface::Idle, cx);
-        let had_worker = self.worker.take().is_some_and(|w| {
-            w.shutdown();
-            true
-        });
+        let had = self.worker.take().inspect(|w| w.shutdown()).is_some();
         self.sync_tab_meta(cx);
         self.notify_tab_unloaded(cx);
-        had_worker
+        had
     }
 
     fn handle_worker_closed(&mut self, worker_id: u64, cx: &mut Context<Self>) {

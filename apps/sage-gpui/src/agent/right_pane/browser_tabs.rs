@@ -3,7 +3,7 @@
 //! hover pre-thaw (frozen only), per-tab mute, and cached loopback dev-server discovery.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
@@ -77,6 +77,8 @@ pub(super) fn render_browser_audio_btn(
         .into_any_element()
 }
 
+const CRASH_RELAUNCH_BACKOFF: Duration = Duration::from_secs(5);
+
 impl AgentRightPane {
     pub(super) fn ensure_browser_tab(
         &mut self,
@@ -85,6 +87,7 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<BrowserPane> {
+        let now = Instant::now();
         let existing = self.browsers.get(&id).cloned();
         let meta = self.state.read(cx).browser_tab_meta(id).cloned();
         let saved_url = autoload_saved_url
@@ -102,8 +105,17 @@ impl AgentRightPane {
                 b
             }
         };
-        let needs_wake = !browser.read(cx).is_live()
-            && self.browser_lifecycle.state(id) == BrowserTabState::Unloaded;
+        let lc_state = self.browser_lifecycle.state(id);
+        let in_backoff = self
+            .browser_crash_backoff
+            .get(&id)
+            .is_some_and(|t| now.saturating_duration_since(*t) < CRASH_RELAUNCH_BACKOFF);
+        let needs_wake = browser.read(cx).is_idle()
+            && matches!(
+                lc_state,
+                BrowserTabState::Unloaded | BrowserTabState::Waking
+            )
+            && !in_backoff;
         browser.update(cx, |b, cx| {
             b.set_frozen(false, cx);
             b.set_visible(true, cx);
@@ -111,8 +123,13 @@ impl AgentRightPane {
                 b.load_url(url, window, cx);
             }
         });
-        self.browser_lifecycle.mark_awake(id, Instant::now());
-        self.set_tab_state(id, BrowserTabState::Awake, cx);
+        if needs_wake {
+            self.browser_crash_backoff.remove(&id);
+        }
+        if !in_backoff && lc_state != BrowserTabState::Awake {
+            self.browser_lifecycle.mark_awake(id, now);
+            self.set_tab_state(id, BrowserTabState::Awake, cx);
+        }
         browser
     }
 
@@ -145,11 +162,15 @@ impl AgentRightPane {
         // drop hidden unloaded panes so re-selecting them wakes cleanly from meta.url.
         for dead_id in pending_unloads {
             self.browser_lifecycle.mark_unloaded(dead_id);
-            if Some(dead_id) != active_visible_id {
+            if Some(dead_id) == active_visible_id {
+                self.browser_crash_backoff.insert(dead_id, now);
+            } else {
                 self.browsers.remove(&dead_id);
             }
         }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
+        self.browser_crash_backoff
+            .retain(|id, _| open_ids.contains(id));
         self.browsers.retain(|id, _| {
             open_ids.contains(id)
                 && (Some(*id) == active_visible_id
@@ -235,23 +256,18 @@ impl AgentRightPane {
                     changed = true;
                 }
                 LifecycleAction::Unload(id) => {
-                    let patch = if let Some(browser) = self.browsers.remove(&id) {
+                    let mut patch = BrowserTabMetaPatch {
+                        lifecycle_state: Some(BrowserTabState::Unloaded),
+                        ..Default::default()
+                    };
+                    if let Some(browser) = self.browsers.remove(&id) {
                         let b = browser.read(cx);
                         changed = true;
-                        BrowserTabMetaPatch {
-                            url: b.current_url().map(str::to_owned),
-                            title: b.tab_title().map(str::to_owned),
-                            audible: Some(false),
-                            loading: Some(false),
-                            lifecycle_state: Some(BrowserTabState::Unloaded),
-                            ..Default::default()
-                        }
-                    } else {
-                        BrowserTabMetaPatch {
-                            lifecycle_state: Some(BrowserTabState::Unloaded),
-                            ..Default::default()
-                        }
-                    };
+                        patch.url = b.current_url().map(str::to_owned);
+                        patch.title = b.tab_title().map(str::to_owned);
+                        patch.audible = Some(false);
+                        patch.loading = Some(false);
+                    }
                     self.state
                         .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
                 }
@@ -325,13 +341,7 @@ impl AgentRightPane {
 
     pub(super) fn on_browser_tab_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
         if !hovered {
-            if self
-                .browser_hover_task
-                .as_ref()
-                .is_some_and(|(tid, _)| *tid == id)
-            {
-                self.browser_hover_task = None;
-            }
+            self.browser_hover_task.take_if(|(tid, _)| *tid == id);
             if let Some(action) = self.browser_lifecycle.on_hover_leave(id) {
                 self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
             }
@@ -398,12 +408,11 @@ impl AgentRightPane {
         pane.and_then(|b| b.current_url().map(str::to_owned))
             .or_else(|| meta.url.clone())
             .and_then(|u| url::Url::parse(&u).ok())
-            .and_then(|parsed| {
-                let host = parsed.host_str()?;
+            .and_then(|p| {
+                let h = p.host_str()?;
                 Some(
-                    parsed
-                        .port()
-                        .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")),
+                    p.port()
+                        .map_or_else(|| h.to_owned(), |port| format!("{h}:{port}")),
                 )
             })
             .unwrap_or_else(|| "Browser".to_owned())

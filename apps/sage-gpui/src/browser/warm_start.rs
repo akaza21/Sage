@@ -129,7 +129,7 @@ pub(super) struct WorkerBatch {
     pub new_tab_urls: Vec<String>,
     pub audible: Option<bool>,
     pub ephemeral_profile_warning: bool,
-    pub error: Option<(u64, String, bool)>,
+    pub error: Option<(u64, String, bool, bool)>,
     pub warm_ready: bool,
     pub closed: bool,
     dirty: bool,

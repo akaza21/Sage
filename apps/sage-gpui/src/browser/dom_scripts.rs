@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::cdp_pipe::wipe_string;
+use super::cdp_wire::wipe_string;
 use super::chromium::InspectedElement;
 
 const MAX_TAG_CHARS: usize = 64;

@@ -10,7 +10,7 @@ use gpui::{Image, ImageFormat, KeyDownEvent, RenderImage, SvgRenderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::cdp_pipe::wipe_string;
+use super::cdp_wire::wipe_string;
 use super::chromium::{
     CdpError, ChromiumSession, FrameSnapshot, InspectedElement, MAX_SCREENSHOT_BYTES,
 };

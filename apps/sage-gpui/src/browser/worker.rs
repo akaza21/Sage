@@ -160,24 +160,24 @@ impl WorkerCtx {
         true
     }
 
-    fn err(&self, seq: u64, err: CdpError) -> bool {
+    fn err(&self, seq: u64, err: CdpError, is_navigation: bool) -> bool {
         let dead = err.is_transport();
         self.out
-            .push(|b| b.error = Some((seq, err.into_message(), dead)));
+            .push(|b| b.error = Some((seq, err.into_message(), dead, is_navigation)));
         !dead
     }
 
-    fn frame(&self, seq: u64, res: Result<FrameSnapshot, CdpError>) -> bool {
+    fn frame(&self, seq: u64, res: Result<FrameSnapshot, CdpError>, is_navigation: bool) -> bool {
         match res.map(|snap| LiveFrame::decode(snap, &self.svg)) {
             Ok(Ok(frame)) => self.ok(|b| b.frame = Some((seq, frame))),
-            Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false))),
-            Err(err) => self.err(seq, err),
+            Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
+            Err(err) => self.err(seq, err, is_navigation),
         }
     }
 
     fn unit(&self, seq: u64, res: Result<(), CdpError>) -> bool {
         match res {
-            Err(e) if e.is_transport() => self.err(seq, e),
+            Err(e) if e.is_transport() => self.err(seq, e, false),
             _ => true,
         }
     }
@@ -191,23 +191,26 @@ impl WorkerCtx {
         frozen: &mut bool,
     ) -> bool {
         use WorkerCommand as C;
+        let is_nav = matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload);
         let err = match cmd {
             C::Navigate(url) => match s.navigate(&url) {
-                Ok(snap) => return self.frame(seq, Ok(snap)),
+                Ok(snap) => return self.frame(seq, Ok(snap), true),
                 Err(e) if e.is_transport() || self.is_sandbox => e,
                 Err(e) => {
                     let st = fetch::fetch_preview(&url);
                     return self.ok(|b| b.fallback = Some((seq, st, Some(e.into_message()))));
                 }
             },
-            C::CaptureFrame => return self.frame(seq, s.capture_frame()),
-            C::GoBack => return self.frame(seq, s.go_back()),
-            C::GoForward => return self.frame(seq, s.go_forward()),
-            C::Reload => return self.frame(seq, s.reload()),
+            C::CaptureFrame => return self.frame(seq, s.capture_frame(), false),
+            C::GoBack => return self.frame(seq, s.go_back(), true),
+            C::GoForward => return self.frame(seq, s.go_forward(), true),
+            C::Reload => return self.frame(seq, s.reload(), true),
             C::StopLoading => return self.unit(seq, s.stop_loading()),
-            C::SetViewport((w, h, sc, m)) => return self.frame(seq, s.set_viewport(w, h, sc, m)),
-            C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark)),
-            C::Click(x, y) => return self.frame(seq, s.click_at(x, y)),
+            C::SetViewport((w, h, sc, m)) => {
+                return self.frame(seq, s.set_viewport(w, h, sc, m), false);
+            }
+            C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
+            C::Click(x, y) => return self.frame(seq, s.click_at(x, y), false),
             C::OpenLinkAt(x, y) => match s.link_url_at(x, y) {
                 Ok(Some(url)) => {
                     return self.ok(|b| {
@@ -219,8 +222,8 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => e,
                 _ => return true,
             },
-            C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec)),
-            C::InsertText(text) => return self.frame(seq, insert_text(s, &text)),
+            C::Key(spec) => return self.frame(seq, dispatch_key(s, &spec), false),
+            C::InsertText(text) => return self.frame(seq, insert_text(s, &text), false),
             C::Find(q) => match s.find_in_page(&q) {
                 Ok(n) => return self.ok(|b| b.find = Some((seq, n))),
                 Err(e) if e.is_transport() => e,
@@ -263,7 +266,7 @@ impl WorkerCtx {
             } => match s.autofill_credentials(&expected_origin, &username, &password) {
                 Ok((outcome, snap)) => {
                     let _ = reply.send(Ok(outcome));
-                    return snap.is_none_or(|frame| self.frame(seq, Ok(frame)));
+                    return snap.is_none_or(|frame| self.frame(seq, Ok(frame), false));
                 }
                 Err(e) => {
                     let dead = e.is_transport();
@@ -272,7 +275,7 @@ impl WorkerCtx {
                 }
             },
         };
-        self.err(seq, err)
+        self.err(seq, err, is_nav)
     }
 }
 
@@ -302,7 +305,7 @@ fn report_launch_err(seq: u64, mode: StartMode, err: String, slot: &Mutex<Slot>,
         let st = fetch::fetch_preview(&u);
         ctx.out.push(|b| b.fallback = Some((sq, st, Some(err))));
     } else {
-        ctx.out.push(|b| b.error = Some((sq, err, true)));
+        ctx.out.push(|b| b.error = Some((sq, err, true, true)));
     }
 }
 
@@ -380,11 +383,11 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
         let ok = if let Some((sq, cmd)) = next {
             ctx.run(&mut session, sq, cmd, &mut screencast_enabled, &mut frozen)
         } else if let Some((sq, x, y, dx, dy)) = scroll {
-            ctx.frame(sq, session.scroll_at(x, y, dx, dy))
+            ctx.frame(sq, session.scroll_at(x, y, dx, dy), false)
         } else if screencast_enabled {
             match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
-                Ok(Some(snap)) => ctx.frame(0, Ok(snap)),
-                Err(err) if err.is_transport() => ctx.err(0, err),
+                Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
+                Err(err) if err.is_transport() => ctx.err(0, err, false),
                 _ => true,
             }
         } else {
