@@ -5,6 +5,7 @@ use gpui::{
     ParentElement, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
     px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -19,10 +20,9 @@ pub(super) fn render_toolbar(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let loading = pane.nav.loading;
-    let autofill_on = pane.can_autofill();
+    let autofill_on = pane.can_autofill() && (pane.autofill_has_saved || pane.autofill_open);
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
-    let commenting = pane.comment_mode;
     let security = if matches!(pane.surface, super::EngineSurface::Error(_))
         || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
     {
@@ -49,13 +49,19 @@ pub(super) fn render_toolbar(
             .into_any_element(),
     };
     let reload_or_stop = if loading {
-        nav_icon_btn("browser-stop", IconName::Close, true, p)
+        nav_icon_btn("browser-stop", IconName::Close, "Stop loading", true, p)
             .debug_selector(|| "browser-stop".into())
             .on_click(cx.listener(|this, _, _, cx| this.stop_loading(cx)))
     } else {
-        nav_icon_btn("browser-reload", IconName::RefreshCw, true, p)
-            .debug_selector(|| "browser-reload".into())
-            .on_click(cx.listener(|this, _, window, cx| this.reload_page(window, cx)))
+        nav_icon_btn(
+            "browser-reload",
+            IconName::RefreshCw,
+            "Reload page",
+            true,
+            p,
+        )
+        .debug_selector(|| "browser-reload".into())
+        .on_click(cx.listener(|this, _, window, cx| this.reload_page(window, cx)))
     };
 
     let show_full_url = pane.state.read(cx).browser_prefs.show_full_url;
@@ -68,6 +74,7 @@ pub(super) fn render_toolbar(
     let centered_host = (!pane.url_focused && !pane.url_dirty && !show_full_url)
         .then(|| active_display_url.map(|u| super::omnibox::format_display_url(u, false)))
         .flatten();
+    let ask_pill = super::comment_ui::render_ask_harness_pill(pane, p, cx);
     let bar = h_flex()
         .h(px(42.0))
         .w_full()
@@ -78,48 +85,37 @@ pub(super) fn render_toolbar(
         .border_b_1()
         .border_color(p.hairline)
         .child(
-            nav_icon_btn("browser-back", IconName::ArrowLeft, back_on, p).when(back_on, |d| {
-                d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
-            }),
+            nav_icon_btn("browser-back", IconName::ArrowLeft, "Back", back_on, p).when(
+                back_on,
+                |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_nav_history_menu(false, cx);
+                            }),
+                        )
+                },
+            ),
         )
         .child(
-            nav_icon_btn("browser-fwd", IconName::ArrowRight, fwd_on, p).when(fwd_on, |d| {
-                d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-            }),
+            nav_icon_btn("browser-fwd", IconName::ArrowRight, "Forward", fwd_on, p).when(
+                fwd_on,
+                |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_nav_history_menu(true, cx);
+                            }),
+                        )
+                },
+            ),
         )
         .child(reload_or_stop)
-        .child(
-            div()
-                .id("browser-comment-toggle")
-                .debug_selector(|| "browser-comment-toggle".into())
-                .size(px(28.0))
-                .flex_shrink_0()
-                .rounded(px(7.0))
-                .border_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(commenting, |d| {
-                    d.bg(p.accent_surface).border_color(p.accent)
-                })
-                .when(!commenting, |d| {
-                    d.border_color(gpui::transparent_black())
-                        .hover(|h| h.bg(p.row_hover))
-                })
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.toggle_comment_mode(window, cx);
-                }))
-                .child(
-                    Icon::new(IconName::Inspector)
-                        .size(px(14.0))
-                        .text_color(if commenting {
-                            p.accent
-                        } else {
-                            p.text_secondary
-                        }),
-                ),
-        )
+        .child(ask_pill)
         .child(
             h_flex()
                 .id("browser-url-bar")
@@ -146,12 +142,6 @@ pub(super) fn render_toolbar(
                         this.on_url_bar_mouse_up(ev.position, window, cx);
                     }
                 }))
-                .capture_action(cx.listener(
-                    |this, _: &gpui_component::input::Escape, window, cx| {
-                        this.revert_url_bar_edit(window, cx);
-                        cx.stop_propagation();
-                    },
-                ))
                 .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                     this.on_url_bar_key_down(ev, window, cx);
                 }))
@@ -167,6 +157,7 @@ pub(super) fn render_toolbar(
                         .rounded(px(4.0))
                         .cursor_pointer()
                         .hover(|h| h.bg(p.row_hover))
+                        .tooltip(|win, cx| Tooltip::new("Site information").build(win, cx))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| {
                             window.focus(&this.pane_focus, cx);
@@ -189,15 +180,20 @@ pub(super) fn render_toolbar(
                 .child(if let Some(host) = centered_host {
                     h_flex()
                         .id("browser-url-host-pill")
+                        .debug_selector(|| "browser-url-host-pill".into())
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .items_center()
                         .justify_center()
                         .cursor_text()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.focus_address_bar(window, cx);
-                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.focus_address_bar(window, cx);
+                            }),
+                        )
                         .child(
                             div()
                                 .truncate()
@@ -219,57 +215,61 @@ pub(super) fn render_toolbar(
                         .into_any_element()
                 }),
         )
-        .child(
-            div()
-                .id("browser-autofill-trigger")
-                .size(px(28.0))
-                .flex_shrink_0()
-                .rounded(px(7.0))
-                .border_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(pane.autofill_open && autofill_on, |d| {
-                    d.bg(p.accent_surface).border_color(p.accent)
-                })
-                .when(!(pane.autofill_open && autofill_on), |d| {
-                    d.border_color(gpui::transparent_black())
-                })
-                .when(autofill_on, |d| {
-                    d.cursor_pointer()
-                        .hover(|h| h.bg(p.row_hover))
-                        .on_click(cx.listener(|this, _, win, cx| {
-                            this.toggle_autofill_popover(win, cx);
-                        }))
-                })
-                .child(
-                    Icon::new(IconName::EyeOff)
-                        .size(px(14.0))
-                        .text_color(if !autofill_on {
-                            p.text_disabled
-                        } else if pane.autofill_open {
+        .when(autofill_on, |bar| {
+            bar.child(
+                div()
+                    .id("browser-autofill-trigger")
+                    .debug_selector(|| "browser-autofill-trigger".into())
+                    .size(px(28.0))
+                    .flex_shrink_0()
+                    .rounded(px(7.0))
+                    .border_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .tooltip(|win, cx| Tooltip::new("Autofill saved password").build(win, cx))
+                    .when(pane.autofill_open, |d| {
+                        d.bg(p.accent_surface).border_color(p.accent)
+                    })
+                    .when(!pane.autofill_open, |d| {
+                        d.border_color(gpui::transparent_black())
+                            .hover(|h| h.bg(p.row_hover))
+                    })
+                    .on_click(cx.listener(|this, _, win, cx| {
+                        this.toggle_autofill_popover(win, cx);
+                    }))
+                    .child(Icon::new(AssetIcon::Lock).size(px(13.0)).text_color(
+                        if pane.autofill_open {
                             p.accent
                         } else {
                             p.text_secondary
-                        }),
-                ),
-        )
+                        },
+                    )),
+            )
+        })
         .children(super::downloads_ui::render_downloads_toolbar_button(
             pane, p, cx,
         ))
         .child(
-            nav_icon_btn("browser-menu-trigger", IconName::EllipsisVertical, true, p)
-                .when(pane.menu_open, |d| d.bg(p.row_selected))
-                .on_click(cx.listener(|this, _, win, cx| {
-                    this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                        "browser-menu",
-                        this.menu_open,
-                        win,
-                        cx,
-                    );
-                    this.autofill_open = false;
-                    cx.notify();
-                })),
+            nav_icon_btn(
+                "browser-menu-trigger",
+                IconName::EllipsisVertical,
+                "More options",
+                true,
+                p,
+            )
+            .when(pane.menu_open, |d| d.bg(p.row_selected))
+            .on_click(cx.listener(|this, _, win, cx| {
+                this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                    "browser-menu",
+                    this.menu_open,
+                    win,
+                    cx,
+                );
+                this.autofill_open = false;
+                cx.notify();
+            })),
         );
     bar.into_any_element()
 }
@@ -365,6 +365,7 @@ pub(super) fn render_device_bar(
 pub(super) fn nav_icon_btn(
     id: &'static str,
     icon: IconName,
+    tip: &'static str,
     enabled: bool,
     p: SagePalette,
 ) -> Stateful<Div> {
@@ -375,12 +376,14 @@ pub(super) fn nav_icon_btn(
     };
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .size(px(28.0))
         .flex_shrink_0()
         .rounded(px(7.0))
         .flex()
         .items_center()
         .justify_center()
+        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
         .child(Icon::new(icon).size(px(14.0)).text_color(fg))
 }

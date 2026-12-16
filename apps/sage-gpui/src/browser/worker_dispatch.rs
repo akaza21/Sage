@@ -74,6 +74,22 @@ impl WorkerCtx {
             C::CaptureFrame => return self.frame(seq, s.capture_frame(), false),
             C::GoBack => return self.frame(seq, s.go_back(), true),
             C::GoForward => return self.frame(seq, s.go_forward(), true),
+            C::ListNavHistory { forward } => match s.list_nav_history(forward) {
+                Ok(entries) if !entries.is_empty() => {
+                    return self.ok(|b| {
+                        b.nav_history =
+                            Some(super::context_menu::NavHistoryMenu { forward, entries });
+                    });
+                }
+                Err(e) if e.is_transport() => e,
+                _ => return true,
+            },
+            C::GoToHistoryEntry(id) => return self.frame(seq, s.go_to_history_entry(id), true),
+            C::PageContextHitTest { x, y, local_pos } => match s.page_context_hit_test(x, y) {
+                Ok(hit) => return self.ok(|b| b.page_context_hit = Some((local_pos, hit))),
+                Err(e) if e.is_transport() => e,
+                _ => return true,
+            },
             C::Reload => return self.frame(seq, s.reload(), true),
             C::StopLoading => return self.unit(seq, s.stop_loading()),
             C::SetViewport(vp) => {
@@ -133,25 +149,21 @@ impl WorkerCtx {
                 _ => return true,
             },
             C::SetCommentMode(active) => return self.unit(seq, s.set_comment_mode(active)),
-            C::CommentHover(x, y) => return self.unit(seq, s.hover_comment_node(x, y)),
-            C::CommentPickElement {
-                x,
-                y,
-                anchor_local,
-                tab_id,
-            } => match s.pick_comment_element(x, y, anchor_local, &tab_id) {
+            C::CommentHover(x, y) => match s.hover_comment_node(x, y) {
+                Ok(rect) => return self.ok(|b| b.comment_hover = Some(rect)),
+                Err(e) if e.is_transport() => e,
+                Err(_) => return true,
+            },
+            C::CommentPickElement { x, y, tab_id } => match s.pick_comment_element(x, y, &tab_id) {
                 Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
                 Err(e) if e.is_transport() => e,
-                Err(e) => return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message())))),
+                Err(e) => {
+                    return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message()))));
+                }
             },
-            C::CommentPickArea {
-                x,
-                y,
-                w,
-                h,
-                anchor_local,
-                tab_id,
-            } => match s.pick_comment_area(x, y, w, h, anchor_local, &tab_id) {
+            C::CommentPickArea { x, y, w, h, tab_id } => match s
+                .pick_comment_area(x, y, w, h, &tab_id)
+            {
                 Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
                 Err(e) if e.is_transport() => e,
                 Err(e) => return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message())))),

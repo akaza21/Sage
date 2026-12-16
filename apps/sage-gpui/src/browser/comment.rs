@@ -1,69 +1,57 @@
-//! Comment-on-page mode (`BP-9`): click element or drag area -> anchored comment card ->
-//! redacted, JSON-quoted `ComposerContextChip` (+ optional clipped PNG) routed through
-//! `sage_browser::{pick_element, confirm_element, redacted_element, render_element_prompt, admit_screenshot}`.
+//! ChatGPT-parity browser annotation state, pick dispatch, and single-chip Send (`N1`–`N5`, `N8`, `N9`).
 
-use std::sync::Arc;
-
-use gpui::{
-    AnyElement, Context, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
-use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex};
+use gpui::{Context, Pixels, Point, Window};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_browser::{
-    PageElement, PickedElement, confirm_element, pick_element, redacted_element,
-    render_element_prompt,
+    BrowserElement, PickedElement, confirm_element, redacted_element, render_element_prompt,
 };
 use url::Url;
 
-use crate::popover::popover_surface;
-use crate::state::{ComposerAttachment, DRAFT_CHAT_KEY};
-use crate::theme::SagePalette;
+use crate::state::DRAFT_CHAT_KEY;
 
 use super::BrowserPane;
 pub(super) use super::comment_cdp::{CommentDrag, CommentPickResult};
 use super::viewport_hygiene::sanitize_url_for_prompt;
 use super::worker::WorkerCommand;
 
-/// Validates, redacts, and formats a picked page element or area with a user comment into a
-/// `(chip_label, chip_payload)` pair using `sage_browser`'s canonical element prompt renderer.
-pub fn build_comment_chip_payload(
-    page: &PageElement,
-    role: &str,
-    name: &str,
-    tab_id: &str,
-    url: &str,
-    ordinal: u8,
-    comment: &str,
-) -> Result<(String, String), String> {
-    let mut sanitized = page.clone();
-    if sanitized.sensitive || sanitized.controls {
-        sanitized.text.clear();
-    }
-    let picked = pick_element(&sanitized, role, name, tab_id, url).map_err(|e| e.to_string())?;
-    build_confirmed_comment_chip(&picked, ordinal, comment)
+pub(super) const MAX_PENDING_ANNOTATIONS: usize = 8;
+
+#[derive(Debug, Clone)]
+pub(super) struct PendingAnnotation {
+    pub ordinal: u8,
+    pub picked: PickedElement,
+    pub readable_label: String,
+    pub screenshot_png: Option<Vec<u8>>,
+    pub css_rect: (f64, f64, f64, f64),
 }
 
-pub(super) fn build_confirmed_comment_chip(
-    picked: &PickedElement,
-    ordinal: u8,
-    comment: &str,
-) -> Result<(String, String), String> {
-    let el = confirm_element(picked, ordinal, comment.trim()).map_err(|e| e.to_string())?;
-    redacted_element(&el).map_err(|e| e.to_string())?;
-    let safe_url = sanitize_url_for_prompt(&el.url);
-    let host = Url::parse(&safe_url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .unwrap_or(safe_url);
-    let label = format!("Element {ordinal}: {} @ {host}", el.selector);
-    let mut payload = String::new();
-    render_element_prompt(&mut payload, &[&el]);
-    Ok((label, payload.trim_start().to_owned()))
+#[derive(Default)]
+pub(super) struct AnnotationState {
+    pub marks: Vec<PendingAnnotation>,
+    pub hover_css_rect: Option<(f64, f64, f64, f64)>,
+    pub area_capture_armed: bool,
+    pub markers_hidden: bool,
+    pub bar_offset: (f32, f32),
+    pub bar_drag_start: Option<(Point<Pixels>, (f32, f32))>,
 }
 
 impl BrowserPane {
+    /// Returns `"Ask <harness>"` for the active chat's harness (fallback `"Ask Sage"`), with zero
+    /// harness-name branching (`N1`).
+    pub(super) fn ask_harness_label(&self, cx: &Context<Self>) -> String {
+        let s = self.state.read(cx);
+        let key = s.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        let name = s
+            .harness_for_chat(key)
+            .or_else(|| s.selected_harness())
+            .map(|h| h.name.trim())
+            .filter(|n| !n.is_empty());
+        match name {
+            Some(n) => format!("Ask {n}"),
+            None => "Ask Sage".to_owned(),
+        }
+    }
+
     pub fn toggle_comment_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
@@ -73,10 +61,9 @@ impl BrowserPane {
         } else {
             self.comment_mode = true;
             self.comment_drag = None;
-            self.comment_target = None;
-            self.menu_open = false;
-            self.autofill_open = false;
-            self.downloads_open = false;
+            self.annotation.hover_css_rect = None;
+            self.annotation.area_capture_armed = false;
+            self.dismiss_pane_popovers(cx);
             if let Some(worker) = &self.worker {
                 worker.submit_command(self.nav_seq, WorkerCommand::SetCommentMode(true));
             }
@@ -91,26 +78,43 @@ impl BrowserPane {
         self.comment_mode
     }
 
+    /// Exits annotation mode while preserving accumulated marks until Send or Discard (`N9`).
     pub(super) fn exit_comment_mode(&mut self, cx: &mut Context<Self>) {
-        if !self.comment_mode && self.comment_target.is_none() && self.comment_drag.is_none() {
+        if !self.comment_mode
+            && self.comment_drag.is_none()
+            && self.annotation.hover_css_rect.is_none()
+        {
             return;
         }
         self.comment_mode = false;
         self.comment_drag = None;
-        self.comment_target = None;
+        self.annotation.hover_css_rect = None;
+        self.annotation.area_capture_armed = false;
+        self.annotation.bar_drag_start = None;
         if let Some(worker) = &self.worker {
             worker.submit_command(self.nav_seq, WorkerCommand::SetCommentMode(false));
         }
         cx.notify();
     }
 
+    pub(super) fn discard_annotations(&mut self, cx: &mut Context<Self>) {
+        self.annotation.marks.clear();
+        self.annotation.hover_css_rect = None;
+        self.annotation.area_capture_armed = false;
+        self.comment_drag = None;
+        cx.notify();
+    }
+
     pub(super) fn dispatch_comment_hover(&mut self, x: f64, y: f64) {
-        if !self.comment_mode || self.comment_target.is_some() || self.mode.is_artifact_sandbox() {
+        if !self.comment_mode
+            || self.annotation.area_capture_armed
+            || self.mode.is_artifact_sandbox()
+        {
             return;
         }
         let now = std::time::Instant::now();
         if self.last_comment_hover.is_some_and(|(t, lx, ly)| {
-            now.duration_since(t).as_millis() < 50 && (lx - x).hypot(ly - y) < 4.0
+            now.duration_since(t).as_millis() < 40 && (lx - x).hypot(ly - y) < 3.0
         }) {
             return;
         }
@@ -120,13 +124,7 @@ impl BrowserPane {
         }
     }
 
-    pub(super) fn dispatch_comment_pick_element(
-        &mut self,
-        x: f64,
-        y: f64,
-        anchor_local: (f32, f32),
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn dispatch_comment_pick_element(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
         }
@@ -136,12 +134,7 @@ impl BrowserPane {
         let tab_id = self.tab_key();
         worker.submit_command(
             self.nav_seq,
-            WorkerCommand::CommentPickElement {
-                x,
-                y,
-                anchor_local,
-                tab_id,
-            },
+            WorkerCommand::CommentPickElement { x, y, tab_id },
         );
         cx.notify();
     }
@@ -154,18 +147,11 @@ impl BrowserPane {
             return;
         };
         let (x, y, w, h) = drag.css_rect();
-        let (lx, ly, lw, lh) = drag.local_rect();
         let tab_id = self.tab_key();
+        self.annotation.area_capture_armed = false;
         worker.submit_command(
             self.nav_seq,
-            WorkerCommand::CommentPickArea {
-                x,
-                y,
-                w,
-                h,
-                anchor_local: (lx + lw, ly + lh),
-                tab_id,
-            },
+            WorkerCommand::CommentPickArea { x, y, w, h, tab_id },
         );
         cx.notify();
     }
@@ -177,72 +163,84 @@ impl BrowserPane {
     ) {
         match outcome {
             Ok(pick) => {
-                self.comment_target = Some(pick);
-                self.pending_comment_focus = true;
+                if self.annotation.marks.len() >= MAX_PENDING_ANNOTATIONS {
+                    self.toast("Annotation limit reached (max 8 per batch).", true, cx);
+                    return;
+                }
+                let ordinal = (self.annotation.marks.len() + 1) as u8;
+                self.annotation.marks.push(PendingAnnotation {
+                    ordinal,
+                    picked: pick.picked,
+                    readable_label: pick.readable_label,
+                    screenshot_png: pick.screenshot_png,
+                    css_rect: pick.css_rect,
+                });
             }
             Err(err) => self.toast(err, true, cx),
         }
         cx.notify();
     }
 
-    pub(super) fn cancel_comment_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.comment_target = None;
-        self.pending_comment_focus = false;
-        self.comment_input
-            .update(cx, |inp, cx| inp.set_value("", window, cx));
-        if self.is_live() {
-            window.focus(&self.preview_focus, cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn submit_comment_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.comment_target.take() else {
+    /// Bundles all pending annotations into ONE expandable `"N annotation(s)"` composer chip (`N5`).
+    pub(super) fn send_pending_annotations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.annotation.marks.is_empty() {
             return;
-        };
-        let comment = self.comment_input.read(cx).value().to_string();
-        self.comment_input
-            .update(cx, |inp, cx| inp.set_value("", window, cx));
-        let ordinal = self.comment_ordinal.clamp(1, 8);
-        let (label, payload) = match build_confirmed_comment_chip(&target.picked, ordinal, &comment)
-        {
-            Ok(pair) => pair,
-            Err(err) => {
-                self.toast(format!("Could not attach page comment: {err}"), true, cx);
-                return;
+        }
+        let marks = std::mem::take(&mut self.annotation.marks);
+        let mut confirmed: Vec<BrowserElement> = Vec::with_capacity(marks.len());
+        let mut details: Vec<String> = Vec::with_capacity(marks.len());
+        let mut images: Vec<(ImageMediaType, Vec<u8>)> = Vec::new();
+        for mark in &marks {
+            let Ok(el) = confirm_element(&mark.picked, mark.ordinal, "") else {
+                continue;
+            };
+            if redacted_element(&el).is_err() {
+                continue;
             }
+            let safe_url = sanitize_url_for_prompt(&el.url);
+            let host = Url::parse(&safe_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or(safe_url);
+            details.push(format!(
+                "{}. {} ({host})",
+                mark.ordinal, mark.readable_label
+            ));
+            if let Some(bytes) = &mark.screenshot_png {
+                images.push((ImageMediaType::Png, bytes.clone()));
+            }
+            confirmed.push(el);
+        }
+        if confirmed.is_empty() {
+            self.toast("Could not attach annotations.", true, cx);
+            return;
+        }
+        let refs: Vec<&BrowserElement> = confirmed.iter().collect();
+        let mut payload = String::new();
+        render_element_prompt(&mut payload, &refs);
+        let count = confirmed.len();
+        let label = if count == 1 {
+            "1 annotation".to_owned()
+        } else {
+            format!("{count} annotations")
         };
-        self.comment_ordinal = if ordinal >= 8 { 1 } else { ordinal + 1 };
         let chat_key = self
             .state
             .read(cx)
             .active_chat_id
             .clone()
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        let png = target.screenshot_png;
-        let sel = target.picked.selector.clone();
         self.state.update(cx, |s, cx| {
-            let added = s.push_context_chip(&chat_key, label, payload, cx);
+            let added = s.push_rich_context_chip(
+                &chat_key,
+                label.clone(),
+                payload.trim_start().to_owned(),
+                details,
+                images,
+                cx,
+            );
             if added {
-                if let Some(bytes) = png {
-                    let preview = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
-                    let byte_len = bytes.len();
-                    let _ = s.push_attachment(
-                        &chat_key,
-                        ComposerAttachment {
-                            id: format!("browser-clip-{}", uuid::Uuid::new_v4().simple()),
-                            label: format!("Element {ordinal} clip.png"),
-                            kind: "image".to_owned(),
-                            content: String::new(),
-                            byte_len,
-                            image_media_type: Some(ImageMediaType::Png),
-                            image_bytes: Some(bytes),
-                            image_preview: Some(preview),
-                        },
-                        cx,
-                    );
-                }
-                s.push_toast(format!("Comment attached to chat: {sel}"), false);
+                s.push_toast(format!("Attached {label} to chat."), false);
             }
             cx.notify();
         });
@@ -251,139 +249,4 @@ impl BrowserPane {
             window.focus(&self.preview_focus, cx);
         }
     }
-}
-
-pub(super) fn render_comment_drag_rect(drag: CommentDrag, p: SagePalette) -> AnyElement {
-    let (x, y, w, h) = drag.local_rect();
-    div()
-        .absolute()
-        .left(px(x))
-        .top(px(y))
-        .w(px(w.max(1.0)))
-        .h(px(h.max(1.0)))
-        .rounded(px(4.0))
-        .bg(p.accent_surface.opacity(0.35))
-        .border_1()
-        .border_color(p.accent)
-        .into_any_element()
-}
-
-pub(super) fn render_comment_card(
-    pane: &BrowserPane,
-    p: SagePalette,
-    cx: &mut Context<BrowserPane>,
-) -> Option<AnyElement> {
-    let target = pane.comment_target.as_ref()?;
-    let (ax, ay) = target.anchor_local;
-    let (max_w, max_h) = pane.frame_bounds.get().map_or((640.0, 400.0), |b| {
-        (f32::from(b.size.width), f32::from(b.size.height))
-    });
-    let card_w = 296.0_f32;
-    let card_h = 112.0_f32;
-    let left = ax.clamp(8.0, (max_w - card_w - 8.0).max(8.0));
-    let top = (ay + 8.0).clamp(8.0, (max_h - card_h - 8.0).max(8.0));
-    let header = if target.is_area {
-        format!(
-            "Area {}×{}",
-            target.picked.bounds.width, target.picked.bounds.height
-        )
-    } else {
-        target.picked.selector.clone()
-    };
-
-    Some(
-        div()
-            .id("browser-comment-card")
-            .debug_selector(|| "browser-comment-card".into())
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(card_w))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                popover_surface(&p)
-                    .w_full()
-                    .p(px(10.0))
-                    .gap(px(8.0))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        Icon::new(IconName::Inspector)
-                                            .size(px(12.0))
-                                            .text_color(p.accent),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(11.5))
-                                            .font_medium()
-                                            .text_color(p.text_primary)
-                                            .child(header),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("browser-comment-cancel")
-                                    .px(px(4.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .cursor_pointer()
-                                    .hover(|h| h.bg(p.row_hover))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.cancel_comment_card(window, cx);
-                                    }))
-                                    .child(
-                                        Icon::new(IconName::Close)
-                                            .size(px(12.0))
-                                            .text_color(p.text_muted),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .rounded(px(6.0))
-                            .bg(p.composer)
-                            .border_1()
-                            .border_color(p.hairline_strong)
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .child(
-                                Input::new(&pane.comment_input)
-                                    .small()
-                                    .appearance(false)
-                                    .bordered(false),
-                            ),
-                    )
-                    .child(
-                        h_flex().justify_end().gap(px(6.0)).child(
-                            div()
-                                .id("browser-comment-submit")
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .bg(p.accent)
-                                .text_size(px(11.5))
-                                .font_medium()
-                                .text_color(p.text_inverse)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.submit_comment_card(window, cx);
-                                }))
-                                .child("Attach to chat"),
-                        ),
-                    ),
-            )
-            .into_any_element(),
-    )
 }

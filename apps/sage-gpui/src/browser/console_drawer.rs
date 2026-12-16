@@ -62,6 +62,7 @@ pub struct ConsoleDrawerState {
     pub open: bool,
     pub filter: ConsoleFilter,
     rings: DiagnosticRings,
+    cached_entries: Vec<ConsoleEntry>,
 }
 
 impl Default for ConsoleDrawerState {
@@ -72,6 +73,7 @@ impl Default for ConsoleDrawerState {
             open: false,
             filter: ConsoleFilter::All,
             rings,
+            cached_entries: Vec::new(),
         }
     }
 }
@@ -84,32 +86,56 @@ impl ConsoleDrawerState {
         self.open = open;
         if open {
             self.rings = self.rings.resumed();
+            self.rebuild_cache();
         } else {
             self.rings.suspend();
+            self.cached_entries.clear();
+        }
+    }
+
+    pub fn set_filter(&mut self, filter: ConsoleFilter) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.rebuild_cache();
         }
     }
 
     pub fn push_event(&mut self, level: &str, text: &str) {
         self.rings.push_console(level, text);
+        self.rebuild_cache();
+    }
+
+    pub fn push_cdp_event(&mut self, msg: &Value) -> bool {
+        let Some((level, text)) = extract_cdp_console_event(msg) else {
+            return false;
+        };
+        self.push_event(&level, &text);
+        true
     }
 
     pub fn clear(&mut self) {
         self.rings.clear_console();
+        self.cached_entries.clear();
     }
 
     pub fn is_suspended(&self) -> bool {
         self.rings.is_suspended()
     }
 
-    pub fn entries(&self) -> Vec<ConsoleEntry> {
-        self.rings
+    pub fn entries(&self) -> &[ConsoleEntry] {
+        &self.cached_entries
+    }
+
+    fn rebuild_cache(&mut self) {
+        self.cached_entries = self
+            .rings
             .console(None, BROWSER_LIMITS.diagnostic_entries)
             .map(|(_, rows)| {
                 rows.into_iter()
                     .filter(|e| self.filter.matches(&e.level))
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
     }
 }
 
@@ -148,7 +174,7 @@ pub(super) fn render_console_drawer(
             true,
             &p,
             cx.listener(move |this, _, _, cx| {
-                this.console.filter = f;
+                this.console.set_filter(f);
                 cx.notify();
             }),
         ));
@@ -194,7 +220,7 @@ pub(super) fn render_console_drawer(
                             .font_family(mono.clone())
                             .text_size(px(10.5))
                             .text_color(badge_fg)
-                            .child(entry.level),
+                            .child(entry.level.clone()),
                     )
                     .child(
                         div()
@@ -203,7 +229,7 @@ pub(super) fn render_console_drawer(
                             .font_family(mono.clone())
                             .text_size(px(11.5))
                             .text_color(p.text_primary)
-                            .child(entry.text),
+                            .child(entry.text.clone()),
                     ),
             );
         }
@@ -286,6 +312,20 @@ pub(super) fn render_console_drawer(
         .into_any_element()
 }
 
+const MAX_CONSOLE_EVENT_BYTES: usize = 2048;
+
+fn push_bounded_utf8(out: &mut String, piece: &str) {
+    let rem = MAX_CONSOLE_EVENT_BYTES.saturating_sub(out.len());
+    if rem == 0 {
+        return;
+    }
+    let mut end = piece.len().min(rem);
+    while end > 0 && !piece.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&piece[..end]);
+}
+
 pub(super) fn extract_cdp_console_event(msg: &Value) -> Option<(String, String)> {
     match msg["method"].as_str()? {
         "Runtime.consoleAPICalled" => {
@@ -297,28 +337,27 @@ pub(super) fn extract_cdp_console_event(msg: &Value) -> Option<(String, String)>
             let args = msg.pointer("/params/args").and_then(Value::as_array)?;
             let mut text = String::new();
             for arg in args.iter().take(16) {
-                let piece = arg
-                    .get("value")
-                    .map(|v| match v {
-                        Value::String(s) => s.clone(),
-                        Value::Null => "null".to_owned(),
-                        other => other.to_string(),
-                    })
-                    .or_else(|| {
-                        arg.get("description")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    })
-                    .or_else(|| arg.get("type").and_then(Value::as_str).map(str::to_owned));
-                if let Some(p) = piece {
-                    if !text.is_empty() {
+                if text.len() >= MAX_CONSOLE_EVENT_BYTES {
+                    break;
+                }
+                let owned: Option<String>;
+                let slice: Option<&str> = match arg.get("value") {
+                    Some(Value::String(s)) => Some(s.as_str()),
+                    Some(Value::Null) => Some("null"),
+                    Some(other) => {
+                        owned = Some(other.to_string());
+                        owned.as_deref()
+                    }
+                    None => arg
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .or_else(|| arg.get("type").and_then(Value::as_str)),
+                };
+                if let Some(piece) = slice {
+                    if !text.is_empty() && text.len() < MAX_CONSOLE_EVENT_BYTES {
                         text.push(' ');
                     }
-                    text.push_str(&p);
-                    if text.len() >= 2048 {
-                        text.truncate(2048);
-                        break;
-                    }
+                    push_bounded_utf8(&mut text, piece);
                 }
             }
             (!text.is_empty()).then_some((level, text))
@@ -326,10 +365,21 @@ pub(super) fn extract_cdp_console_event(msg: &Value) -> Option<(String, String)>
         "Log.entryAdded" => {
             let entry = msg.pointer("/params/entry")?;
             let level = entry["level"].as_str().unwrap_or("info").to_owned();
-            let text = entry["text"].as_str().unwrap_or("").trim().to_owned();
+            let raw = entry["text"].as_str().unwrap_or("").trim();
+            let mut text = String::new();
+            push_bounded_utf8(&mut text, raw);
             (!text.is_empty()).then_some((level, text))
         }
         _ => None,
+    }
+}
+
+pub(super) fn push_pending_cdp_console(pending: &mut Vec<(String, String)>, msg: &Value) {
+    if let Some(ev) = extract_cdp_console_event(msg) {
+        if pending.len() >= MAX_PENDING_CONSOLE_BATCH {
+            pending.remove(0);
+        }
+        pending.push(ev);
     }
 }
 
@@ -351,14 +401,8 @@ impl ChromiumSession {
     }
 
     pub(super) fn record_console_event_if_subscribed(&mut self, msg: &Value) {
-        if !self.console_subscribed || self.sandbox.is_some() {
-            return;
-        }
-        if let Some(ev) = extract_cdp_console_event(msg) {
-            if self.pending_console.len() >= MAX_PENDING_CONSOLE_BATCH {
-                self.pending_console.remove(0);
-            }
-            self.pending_console.push(ev);
+        if self.console_subscribed && self.sandbox.is_none() {
+            push_pending_cdp_console(&mut self.pending_console, msg);
         }
     }
 

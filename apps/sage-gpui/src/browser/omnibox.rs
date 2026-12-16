@@ -180,8 +180,10 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         if ev.keystroke.key.as_str() == "escape" {
-            self.revert_url_bar_edit(window, cx);
-            cx.stop_propagation();
+            if self.url_dirty || self.omnibox.open || self.omnibox.ntp_open {
+                self.revert_url_bar_edit(window, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         if (!self.omnibox.open && !self.omnibox.ntp_open) || self.omnibox.suggestions.is_empty() {

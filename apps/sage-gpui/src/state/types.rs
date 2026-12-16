@@ -170,12 +170,15 @@ pub enum RightPaneLens {
     NewTab,
 }
 
-/// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, DOM inspect).
+/// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposerContextChip {
     pub id: String,
     pub label: String,
     pub payload: String,
+    pub details: Vec<String>,
+    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    pub expanded: bool,
 }
 
 /// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).

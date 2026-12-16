@@ -119,7 +119,16 @@ impl BrowserPane {
         self.sync_tab_meta(cx);
     }
 
-    pub(super) fn apply_live_frame(&mut self, frame: LiveFrame, cx: &mut Context<Self>) {
+    pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
+        // T4/KK11: preserve the previous title while navigating if the new document has not set one yet.
+        if frame.title.trim().is_empty()
+            && !frame.is_error_page
+            && let Some(prev) = &self.last_live_frame
+            && !prev.title.trim().is_empty()
+            && prev.url == frame.url
+        {
+            frame.title = prev.title.clone();
+        }
         if !frame.url.is_empty() && frame.url != "about:blank" {
             self.current_url = Some(frame.url.clone());
             if !self.url_focused && !self.url_dirty {
@@ -154,9 +163,58 @@ impl BrowserPane {
             (frame.can_go_back, frame.can_go_forward, false);
         self.set_last_live_frame(Some(frame.clone()), cx);
         self.replace_surface(EngineSurface::Live(frame), cx);
+        self.probe_autofill_for_current_origin(cx);
         self.sync_tab_meta(cx);
         if self.find_open {
             self.run_find_in_page(cx);
+        }
+    }
+
+    pub(crate) fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        match &self.surface {
+            EngineSurface::Live(f) => Some(std::sync::Arc::clone(&f.image)),
+            _ => self
+                .last_live_frame
+                .as_ref()
+                .map(|f| std::sync::Arc::clone(&f.image)),
+        }
+    }
+
+    pub(super) fn apply_captured_favicon(&self, origin: &str, png: &[u8], cx: &mut Context<Self>) {
+        let svg = cx.svg_renderer();
+        if super::favicons::cache_favicon_png(origin, png, &svg) {
+            super::favicons::flush_dropped_favicons(cx);
+            let _ = self
+                .state
+                .read(cx)
+                .runtime
+                .browsing_history()
+                .record_favicon(origin, png);
+        }
+    }
+
+    pub(super) fn apply_popup_and_new_tabs(
+        &self,
+        adopted_popups: Vec<super::target_handle::AdoptedPopupHandle>,
+        new_tab_urls: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let opener_tab_id = self.browser_tab_id;
+        let opener_pid = opener_tab_id.and_then(|tid| {
+            self.state
+                .read(cx)
+                .browser_tab_meta(tid)
+                .and_then(|m| m.project_id.clone())
+        });
+        for handle in adopted_popups {
+            self.state.update(cx, |s, cx| {
+                s.open_popup_browser_tab_after(opener_tab_id, opener_pid.clone(), handle, cx)
+            });
+        }
+        for url in new_tab_urls {
+            self.state.update(cx, |s, cx| {
+                s.open_browser_tab_after(opener_tab_id, opener_pid.clone(), Some(url), cx)
+            });
         }
     }
 

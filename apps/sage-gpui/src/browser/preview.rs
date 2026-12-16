@@ -6,7 +6,7 @@ use gpui::{
     Point, ScrollDelta, ScrollEvent, Styled, Window, canvas, div, img, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
 use crate::theme::SagePalette;
 
@@ -42,11 +42,7 @@ pub(super) fn render_preview_surface(
             .rounded(px(10.0))
             .bg(p.subcard)
             .border_1()
-            .border_color(if pane.comment_mode {
-                p.accent
-            } else {
-                p.hairline
-            })
+            .border_color(p.hairline)
             .overflow_hidden()
             .child(content);
         return v_flex()
@@ -69,9 +65,6 @@ pub(super) fn render_preview_surface(
         .min_h_0()
         .w_full()
         .bg(p.window)
-        .when(pane.comment_mode, |el| {
-            el.border_t_1().border_color(p.accent)
-        })
         .child(
             canvas(
                 move |bounds, window, cx| {
@@ -107,9 +100,6 @@ fn render_live_frame(
     let draw_w = (frame.pixel_width as f32 / frame.display_scale as f32).max(1.0);
     let draw_h = (frame.pixel_height as f32 / frame.display_scale as f32).max(1.0);
     let commenting = pane.comment_mode;
-    let status_note = commenting.then(|| {
-        "Comment mode — click an element or drag an area to attach context (Esc to exit)".to_owned()
-    });
 
     v_flex()
         .flex_1()
@@ -127,11 +117,13 @@ fn render_live_frame(
                 .w_full()
                 .bg(p.window)
                 .overflow_hidden()
-                .cursor_pointer()
+                .when(commenting, |d| d.cursor_crosshair())
+                .when(!commenting, |d| d.cursor_pointer())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.menu_open = false;
+                        super::downloads::note_user_browser_gesture();
                         this.last_click_pos = Some(ev.position);
                         window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
@@ -141,7 +133,6 @@ fn render_live_frame(
                             if this.comment_mode {
                                 let lx = f32::from(ev.position.x - bounds.origin.x);
                                 let ly = f32::from(ev.position.y - bounds.origin.y);
-                                this.comment_target = None;
                                 this.comment_drag = Some(super::comment::CommentDrag {
                                     start_css: (x, y),
                                     cur_css: (x, y),
@@ -196,12 +187,24 @@ fn render_live_frame(
                         if w >= 8.0 && h >= 8.0 {
                             this.dispatch_comment_pick_area(drag, cx);
                         } else {
-                            this.dispatch_comment_pick_element(
-                                drag.cur_css.0,
-                                drag.cur_css.1,
-                                drag.cur_local,
-                                cx,
-                            );
+                            this.dispatch_comment_pick_element(drag.cur_css.0, drag.cur_css.1, cx);
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        this.menu_open = false;
+                        super::downloads::note_user_browser_gesture();
+                        window.focus(&this.preview_focus, cx);
+                        if let Some(bounds) = this.frame_bounds.get()
+                            && let Some((x, y)) =
+                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
+                        {
+                            let lx = f32::from(ev.position.x - bounds.origin.x);
+                            let ly = f32::from(ev.position.y - bounds.origin.y);
+                            cx.stop_propagation();
+                            this.request_page_context_menu(x, y, (lx, ly), cx);
                         }
                     }),
                 )
@@ -298,9 +301,11 @@ fn render_live_frame(
                         .flex_shrink_0(),
                 )
                 .when_some(pane.comment_drag, |el, drag| {
-                    el.child(super::comment::render_comment_drag_rect(drag, p))
+                    el.child(super::comment_ui::render_comment_drag_rect(drag))
                 })
-                .children(super::comment::render_comment_card(pane, p, cx))
+                .children(super::comment_ui::render_annotation_overlays(
+                    pane, draw_w, draw_h, vw, vh, p, cx,
+                ))
                 .when_some(pane.ime_marked_text.clone(), |el, marked| {
                     el.child(super::preview_fallback::render_ime_composition_pill(
                         marked,
@@ -310,34 +315,6 @@ fn render_live_frame(
                     ))
                 }),
         )
-        .when_some(status_note, |el, note| {
-            el.child(
-                h_flex()
-                    .px_3()
-                    .py(px(5.0))
-                    .gap(px(6.0))
-                    .items_center()
-                    .bg(if commenting { p.accent_surface } else { p.card })
-                    .border_t_1()
-                    .border_color(p.hairline)
-                    .child(
-                        Icon::new(IconName::Inspector)
-                            .size(px(12.0))
-                            .text_color(p.accent),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(if commenting {
-                                p.accent_text
-                            } else {
-                                p.text_secondary
-                            })
-                            .truncate()
-                            .child(note),
-                    ),
-            )
-        })
         .into_any_element()
 }
 

@@ -5,77 +5,12 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
-};
-use gpui_component::Icon;
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui::{AppContext as _, Context, Entity, Window};
 
 use crate::browser::{BrowserPane, BrowserTabState, LifecycleAction, shared_host_memory_bytes};
 use crate::state::{BrowserTabMetaPatch, RightPaneLens};
-use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-
-pub(super) fn render_hidden_project_audio_btn(
-    ids: Vec<u64>,
-    ent_mute: Entity<AgentRightPane>,
-    p: &SagePalette,
-) -> AnyElement {
-    use gpui_component::Sizable as _;
-    use gpui_component::button::{Button, ButtonVariants as _};
-    Button::new("rp-hidden-project-audio")
-        .debug_selector(|| "rp-hidden-project-audio".into())
-        .ghost()
-        .xsmall()
-        .compact()
-        .icon(AssetIcon::Volume2)
-        .tooltip("Audio playing in another project — click to mute")
-        .text_color(p.accent)
-        .on_click(move |_, _, cx| {
-            ent_mute.update(cx, |pane, cx| {
-                for tid in &ids {
-                    pane.toggle_browser_tab_mute(*tid, cx);
-                }
-            });
-        })
-        .into_any_element()
-}
-
-pub(super) fn render_browser_audio_btn(
-    bid: u64,
-    muted: bool,
-    ent_mute: Entity<AgentRightPane>,
-    p: &SagePalette,
-) -> AnyElement {
-    let dbg_audio = format!("rp-tab-browser-{bid}-audio");
-    div()
-        .id(SharedString::from(dbg_audio.clone()))
-        .debug_selector(move || dbg_audio.clone())
-        .size(px(16.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|h| h.bg(p.fill_soft))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            ent_mute.update(cx, |pane, cx| pane.toggle_browser_tab_mute(bid, cx));
-        })
-        .child(
-            Icon::new(if muted {
-                AssetIcon::VolumeX
-            } else {
-                AssetIcon::Volume2
-            })
-            .size(px(11.0))
-            .text_color(if muted { p.text_muted } else { p.accent }),
-        )
-        .into_any_element()
-}
 
 impl AgentRightPane {
     pub(super) fn mount_browser_tab(
@@ -332,11 +267,19 @@ impl AgentRightPane {
 
     pub(super) fn on_browser_tab_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
         if !hovered {
+            if self.hovered_browser_tab == Some(id) {
+                self.hovered_browser_tab = None;
+                cx.notify();
+            }
             self.browser_hover_task.take_if(|(tid, _)| *tid == id);
             if let Some(action) = self.browser_lifecycle.on_hover_leave(id) {
                 self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
             }
             return;
+        }
+        if self.hovered_browser_tab != Some(id) {
+            self.hovered_browser_tab = Some(id);
+            cx.notify();
         }
         if self.browser_lifecycle.state(id) != BrowserTabState::Frozen {
             return;
@@ -354,6 +297,45 @@ impl AgentRightPane {
                 });
             }),
         ));
+    }
+
+    pub(super) fn toggle_browser_tab_pin(&mut self, id: u64, url: String, cx: &mut Context<Self>) {
+        let title = self
+            .state
+            .read(cx)
+            .browser_tab_meta(id)
+            .and_then(|m| m.title.clone());
+        if let Some(browser) = self.browsers.get(&id) {
+            browser.update(cx, |b, cx| b.toggle_pin_current_url(title, url, cx));
+        } else {
+            let runtime = self.state.read(cx).runtime.clone();
+            let pid = self
+                .state
+                .read(cx)
+                .active_project
+                .as_ref()
+                .map(|p| p.id.clone());
+            let label = title.unwrap_or_else(|| crate::browser::format_display_url(&url, false));
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { runtime.add_pinned_app(&label, &url, pid.as_deref()) })
+                    .await;
+                let _ = this.update(cx, |pane, cx| {
+                    pane.state.update(cx, |s, cx| {
+                        if res.is_ok() {
+                            s.rail_revision = s.rail_revision.wrapping_add(1);
+                            s.push_toast("Pinned web app saved.", false);
+                        } else if let Err(err) = res {
+                            s.push_toast(format!("Could not pin app: {err}"), true);
+                        }
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
+        }
+        cx.notify();
     }
 
     pub(super) fn toggle_browser_tab_mute(&mut self, id: u64, cx: &mut Context<Self>) {

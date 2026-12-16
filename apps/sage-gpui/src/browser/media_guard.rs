@@ -140,6 +140,7 @@ pub(super) struct AudioGuard {
     last_top_url: Option<String>,
     pub(super) nav_meta_dirty: bool,
     pub(super) favicon_pending_url: Option<String>,
+    pub(super) main_frame_loading: Option<bool>,
 }
 
 impl AudioGuard {
@@ -157,6 +158,7 @@ impl AudioGuard {
             last_top_url: None,
             nav_meta_dirty: false,
             favicon_pending_url: None,
+            main_frame_loading: None,
         }
     }
 
@@ -326,7 +328,22 @@ impl AudioGuard {
                     }
                 }
             }
+            "Page.frameStartedLoading" => {
+                if let Some(fid) = msg.pointer("/params/frameId").and_then(Value::as_str)
+                    && self.top_frame_id.as_deref() == Some(fid)
+                {
+                    self.main_frame_loading = Some(true);
+                }
+            }
+            "Page.frameStoppedLoading" => {
+                if let Some(fid) = msg.pointer("/params/frameId").and_then(Value::as_str)
+                    && self.top_frame_id.as_deref() == Some(fid)
+                {
+                    self.main_frame_loading = Some(false);
+                }
+            }
             "Page.loadEventFired" => {
+                self.main_frame_loading = Some(false);
                 if !self.top_frame_is_error
                     && let Some(url) = self.last_top_url.clone()
                 {

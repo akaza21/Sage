@@ -4,7 +4,9 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::popover::{popover_menu_row, popover_surface, render_anchored_popover};
 use crate::state::BrowserSettingsTarget;
@@ -166,11 +168,9 @@ pub(super) fn render_browser_menu(
                 pane.downloads_open,
                 &p,
             )
+            .debug_selector(|| "browser-menu-downloads".into())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.menu_open = false;
-                this.downloads_open = true;
-                super::downloads::mark_downloads_seen();
-                cx.notify();
+                this.open_downloads_popover(cx);
             })),
         )
         .child(
@@ -277,4 +277,76 @@ fn zoom_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> 
 
 fn separator(p: SagePalette) -> Div {
     div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(p.hairline)
+}
+
+/// Anchored popover for `⋯ -> Pin web app` (`T6`, replacing the always-on Pinned Apps bar).
+pub(super) fn render_pin_app_popover(
+    pane: &BrowserPane,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> AnyElement {
+    let card = popover_surface(&p)
+        .debug_selector(|| "browser-pin-app-popover".into())
+        .w(px(280.0))
+        .p(px(10.0))
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_semibold()
+                .text_color(p.text_primary)
+                .child("Pin web app"),
+        )
+        .child(
+            v_flex()
+                .gap(px(6.0))
+                .child(Input::new(&pane.pin_title_input).small())
+                .child(Input::new(&pane.pin_url_input).small()),
+        )
+        .child(
+            h_flex()
+                .justify_end()
+                .gap(px(6.0))
+                .child(
+                    Button::new("browser-cancel-pin")
+                        .label("Cancel")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pin_form_open = false;
+                            crate::popover::PopoverDismissRegistry::unregister(
+                                "browser-pin-form",
+                                cx,
+                            );
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("browser-save-pin")
+                        .label("Save")
+                        .icon(IconName::Check)
+                        .small()
+                        .primary()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.submit_pin_app(window, cx);
+                        })),
+                ),
+        )
+        .into_any_element();
+    let dismiss_ent = cx.entity();
+    render_anchored_popover(
+        "browser-pin-form",
+        div().absolute().top(px(44.0)).right(px(8.0)),
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                let was = std::mem::take(&mut this.pin_form_open);
+                if was {
+                    cx.notify();
+                }
+                was
+            })
+        },
+        cx,
+    )
 }

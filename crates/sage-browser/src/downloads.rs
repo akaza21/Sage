@@ -131,7 +131,11 @@ impl DownloadRegistry {
         if self.provenance.get(tab_id) != Some(&NavigationProvenance::User) {
             return Err(R("agent download denied"));
         }
-        let source = admit_url(source).map_err(R)?.origin().ascii_serialization();
+        let source = if source.trim().is_empty() {
+            String::new()
+        } else {
+            admit_url(source).map_err(R)?.origin().ascii_serialization()
+        };
         let file_name = admitted_file_name(file_name).ok_or(R("invalid download name"))?;
         if self.entries.values().filter(|e| is_active(e.state)).count() >= MAX_ACTIVE_DOWNLOADS {
             return Err(R("browser download limit reached"));

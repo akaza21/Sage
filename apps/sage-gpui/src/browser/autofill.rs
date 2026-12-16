@@ -24,6 +24,52 @@ impl BrowserPane {
         self.autofill_error = None;
         self.autofill_url = None;
         self.autofill_task = None;
+        self.autofill_has_saved = false;
+        self.autofill_probe_origin = None;
+        self.autofill_probe_task = None;
+    }
+
+    /// Probes off-thread whether a saved login exists for the active origin so the key icon only
+    /// renders when relevant (`T1`/`T9`).
+    pub(super) fn probe_autofill_for_current_origin(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() || !self.is_live() {
+            self.autofill_has_saved = false;
+            self.autofill_probe_origin = None;
+            self.autofill_probe_task = None;
+            return;
+        }
+        let Some(url) = self.current_url.clone() else {
+            self.autofill_has_saved = false;
+            self.autofill_probe_origin = None;
+            return;
+        };
+        let Some((origin, _)) = exact_autofill_origin(&url) else {
+            self.autofill_has_saved = false;
+            self.autofill_probe_origin = None;
+            return;
+        };
+        if self.autofill_probe_origin.as_deref() == Some(origin.as_str()) {
+            return;
+        }
+        self.autofill_probe_origin = Some(origin.clone());
+        self.autofill_has_saved = false;
+        let runtime = self.state.read(cx).runtime.clone();
+        self.autofill_probe_task = Some(cx.spawn(async move |this, cx| {
+            let has = cx
+                .background_executor()
+                .spawn(async move {
+                    runtime
+                        .list_credentials_for_origin(&url)
+                        .is_ok_and(|items| !items.is_empty())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.autofill_probe_origin.as_deref() == Some(origin.as_str()) {
+                    this.autofill_has_saved = has;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(super) fn toggle_autofill_popover(

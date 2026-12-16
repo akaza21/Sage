@@ -204,6 +204,9 @@ impl BrowserPane {
                 return;
             }
         };
+        if self.console.open && !is_standby {
+            worker.submit_command(seq, WorkerCommand::SetConsoleSubscribed(true));
+        }
         self.worker = Some(worker);
         self.worker_task = Some(cx.spawn(async move |this, cx| {
             while let Some(batch) = rx.recv().await {
@@ -283,11 +286,20 @@ impl BrowserPane {
                 }
             }
         }
+        if let Some(loading) = batch.main_frame_loading
+            && self.nav.loading != loading
+        {
+            self.nav.loading = loading;
+            self.sync_tab_meta(cx);
+        }
         if let Some((title, url, back, fwd, is_error)) = batch.nav_meta {
             self.can_go_back = back;
             self.can_go_forward = fwd;
             if let EngineSurface::Live(ref mut live) = self.surface {
-                live.title = title;
+                // T4/KK11: keep the previous title until a new non-empty title arrives.
+                if !title.trim().is_empty() || is_error {
+                    live.title = title;
+                }
                 live.url = url.clone();
                 live.can_go_back = back;
                 live.can_go_forward = fwd;
@@ -304,16 +316,7 @@ impl BrowserPane {
             self.sync_tab_meta(cx);
         }
         if let Some((origin, png)) = batch.favicon {
-            let svg = cx.svg_renderer();
-            if super::favicons::cache_favicon_png(&origin, &png, &svg) {
-                super::favicons::flush_dropped_favicons(cx);
-                let _ = self
-                    .state
-                    .read(cx)
-                    .runtime
-                    .browsing_history()
-                    .record_favicon(&origin, &png);
-            }
+            self.apply_captured_favicon(&origin, &png, cx);
         }
         if let Some((seq, res)) = batch.find
             && self.find_seq == seq
@@ -326,34 +329,35 @@ impl BrowserPane {
                 self.step_find_in_page(pending, cx);
             }
         }
+        if let Some(hover) = batch.comment_hover {
+            self.annotation.hover_css_rect = hover;
+        }
         if let Some((seq, outcome)) = batch.comment_pick
             && self.nav_seq == seq
         {
             self.on_comment_pick_ready(outcome, cx);
+        }
+        if batch.downloads_rev.is_some() {
+            cx.notify();
         }
         if !batch.console_events.is_empty() {
             for (level, text) in batch.console_events {
                 self.console.push_event(&level, &text);
             }
         }
-        if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
-            let opener_tab_id = self.browser_tab_id;
-            let opener_pid = opener_tab_id.and_then(|tid| {
-                self.state
-                    .read(cx)
-                    .browser_tab_meta(tid)
-                    .and_then(|m| m.project_id.clone())
+        if let Some(menu) = batch.nav_history {
+            self.nav_history_menu = Some(menu);
+        }
+        if let Some((local_pos, hit)) = batch.page_context_hit {
+            self.page_context_seq = self.page_context_seq.wrapping_add(1);
+            self.page_context_menu = Some(super::context_menu::PageContextMenuState {
+                local_pos,
+                hit,
+                seq: self.page_context_seq,
             });
-            for handle in batch.adopted_popups {
-                self.state.update(cx, |s, cx| {
-                    s.open_popup_browser_tab_after(opener_tab_id, opener_pid.clone(), handle, cx)
-                });
-            }
-            for url in batch.new_tab_urls {
-                self.state.update(cx, |s, cx| {
-                    s.open_browser_tab_after(opener_tab_id, opener_pid.clone(), Some(url), cx)
-                });
-            }
+        }
+        if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
+            self.apply_popup_and_new_tabs(batch.adopted_popups, batch.new_tab_urls, cx);
         }
         if batch.page_closed_tab
             && let Some(tab_id) = self.browser_tab_id
@@ -386,8 +390,8 @@ impl BrowserPane {
         self.find_matches = None;
         self.comment_mode = false;
         self.comment_drag = None;
-        self.comment_target = None;
-        self.pending_comment_focus = false;
+        self.annotation.hover_css_rect = None;
+        self.annotation.area_capture_armed = false;
         self.reset_worker_runtime_state(cx);
         self.replace_surface(EngineSurface::Idle, cx);
         let had = self.worker.take().inspect(|w| w.shutdown()).is_some();

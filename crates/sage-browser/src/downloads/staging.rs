@@ -1,18 +1,27 @@
 use super::io::Deadline;
 use std::{
     fs::{File, OpenOptions},
-    io,
+    io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
+const COPY_CHUNK_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublishMode {
+    Unique,
+    ReplaceConfirmed,
+}
+
 #[derive(Debug)]
-pub(crate) struct Staging {
+pub struct Staging {
     directory: PathBuf,
     pub path: PathBuf,
 }
 
 impl Staging {
-    pub(crate) fn create(folder: &Path) -> io::Result<Self> {
+    pub fn create(folder: &Path) -> io::Result<Self> {
         let directory = folder.join(format!(".sage-download-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory)?;
         Ok(Self {
@@ -21,33 +30,50 @@ impl Staging {
         })
     }
 
-    pub(crate) fn publish(
+    /// Streams `source` into this staging file in 64 KiB chunks without imposing the short
+    /// metadata deadline on byte copies (`P2-1`), checking `cancel` between chunks.
+    pub fn copy_from(&self, source: &Path, cancel: &AtomicBool) -> io::Result<u64> {
+        let mut src = File::open(source)?;
+        let mut dst = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.path)?;
+        let mut buf = vec![0u8; COPY_CHUNK_BYTES];
+        let mut total = 0u64;
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "download canceled",
+                ));
+            }
+            let n = src.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            dst.write_all(&buf[..n])?;
+            total = total.saturating_add(n as u64);
+        }
+        dst.sync_all()?;
+        Ok(total)
+    }
+
+    /// Single atomic candidate/replace publish loop shared by reservation and staged downloads.
+    pub fn publish(
         &self,
         folder: &Path,
         name: &str,
+        mode: PublishMode,
         deadline: Deadline,
     ) -> io::Result<PathBuf> {
-        for candidate in super::folder::destination_candidates(folder, name) {
-            deadline.check()?;
-            match move_without_replacing(&self.path, &candidate) {
-                Ok(()) => return Ok(candidate),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "browser download names exhausted",
-        ))
+        move_staged_path(&self.path, folder, name, mode, deadline)
     }
 
-    pub(crate) fn cleanup(self, deadline: Deadline) {
-        if deadline.check().is_ok() {
-            let _ = std::fs::remove_file(&self.path);
-        }
-        if deadline.check().is_ok() {
-            let _ = std::fs::remove_dir(&self.directory);
-        }
+    /// Always removes the staging file and temporary `.sage-download-*` directory regardless of
+    /// whether any prior deadline expired (`P2-1`).
+    pub fn cleanup(self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.directory);
     }
 }
 
@@ -56,52 +82,25 @@ fn is_cross_device(error: &io::Error) -> bool {
         || cfg!(windows) && error.raw_os_error() == Some(17)
 }
 
-fn stage_cross_volume(
-    staging_path: &Path,
-    folder: &Path,
-    deadline: Deadline,
-) -> io::Result<Staging> {
-    deadline.check()?;
-    let staged = Staging::create(folder)?;
-    let copy_res = (|| -> io::Result<()> {
-        let mut src = File::open(staging_path)?;
-        let mut dst = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged.path)?;
-        io::copy(&mut src, &mut dst)?;
-        dst.sync_all()
-    })();
-    if let Err(err) = copy_res {
-        staged.cleanup(deadline);
-        return Err(err);
-    }
-    Ok(staged)
-}
-
-/// Atomically publishes a staged download file into `folder` under the first available unique
-/// candidate for `name`, never overwriting an existing file (`P2-1`).
-pub fn publish_staged_file(
-    staging_path: &Path,
+fn move_staged_path(
+    source: &Path,
     folder: &Path,
     name: &str,
+    mode: PublishMode,
     deadline: Deadline,
 ) -> io::Result<PathBuf> {
+    if mode == PublishMode::ReplaceConfirmed {
+        deadline.check()?;
+        let dest = folder.join(name);
+        move_with_mode(source, &dest, true)?;
+        return Ok(dest);
+    }
     for candidate in super::folder::destination_candidates(folder, name) {
         deadline.check()?;
-        match move_without_replacing(staging_path, &candidate) {
+        match move_with_mode(source, &candidate, false) {
             Ok(()) => return Ok(candidate),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) if is_cross_device(&err) => {
-                let staged = stage_cross_volume(staging_path, folder, deadline)?;
-                let res = staged.publish(folder, name, deadline);
-                staged.cleanup(deadline);
-                if res.is_ok() {
-                    let _ = std::fs::remove_file(staging_path);
-                }
-                return res;
-            }
-            Err(err) => return Err(err),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
         }
     }
     Err(io::Error::new(
@@ -110,35 +109,54 @@ pub fn publish_staged_file(
     ))
 }
 
-/// Atomically publishes a staged download file to `dest` without replacing any existing file (`P2-1`).
-pub fn publish_staged_to_exact_path(
+/// Publishes a staged file into `folder` under `name` using a single move/copy path (`P2-1`, `P3-1`).
+/// Byte copies on cross-volume moves never share the short metadata deadline, temporary
+/// `.sage-download-*` directories are always cleaned up, and `staging_path` is deleted ONLY on `Ok`.
+pub fn publish_staged(
     staging_path: &Path,
-    dest: &Path,
-    deadline: Deadline,
+    folder: &Path,
+    name: &str,
+    mode: PublishMode,
+    metadata_deadline: Deadline,
+    cancel: &AtomicBool,
 ) -> io::Result<PathBuf> {
-    deadline.check()?;
-    let parent = dest
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
-    match move_without_replacing(staging_path, dest) {
-        Ok(()) => Ok(dest.to_owned()),
+    match move_staged_path(staging_path, folder, name, mode, metadata_deadline) {
+        Ok(dest) => Ok(dest),
         Err(err) if is_cross_device(&err) => {
-            let staged = stage_cross_volume(staging_path, parent, deadline)?;
-            let res = move_without_replacing(&staged.path, dest).map(|()| dest.to_owned());
-            staged.cleanup(deadline);
-            if res.is_ok() {
-                let _ = std::fs::remove_file(staging_path);
-            }
-            res
+            publish_cross_volume(staging_path, folder, name, mode, cancel)
         }
         Err(err) => Err(err),
     }
 }
 
+pub fn publish_cross_volume(
+    staging_path: &Path,
+    folder: &Path,
+    name: &str,
+    mode: PublishMode,
+    cancel: &AtomicBool,
+) -> io::Result<PathBuf> {
+    let staged = Staging::create(folder)?;
+    let res = (|| -> io::Result<PathBuf> {
+        staged.copy_from(staging_path, cancel)?;
+        staged.publish(
+            folder,
+            name,
+            mode,
+            Deadline::after(std::time::Duration::from_secs(3)),
+        )
+    })();
+    staged.cleanup();
+    if res.is_ok() {
+        let _ = std::fs::remove_file(staging_path);
+    }
+    res
+}
+
 #[cfg(windows)]
-fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+fn move_with_mode(from: &Path, to: &Path, replace_existing: bool) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
 
     let from = from
         .as_os_str()
@@ -150,9 +168,14 @@ fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
         .encode_wide()
         .chain(Some(0))
         .collect::<Vec<_>>();
-    // SAFETY: both paths are NUL-terminated and live through the call. Zero
-    // flags forbids replacement and cross-volume copy/delete fallbacks.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+    let flags = if replace_existing {
+        MOVEFILE_REPLACE_EXISTING
+    } else {
+        0
+    };
+    // SAFETY: both paths are NUL-terminated and live through the call. Without
+    // MOVEFILE_COPY_ALLOWED, cross-volume moves return ERROR_NOT_SAME_DEVICE.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
@@ -160,8 +183,12 @@ fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::hard_link(from, to)?;
-    let _ = std::fs::remove_file(from);
-    Ok(())
+fn move_with_mode(from: &Path, to: &Path, replace_existing: bool) -> io::Result<()> {
+    if replace_existing {
+        std::fs::rename(from, to)
+    } else {
+        std::fs::hard_link(from, to)?;
+        let _ = std::fs::remove_file(from);
+        Ok(())
+    }
 }

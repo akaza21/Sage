@@ -9,7 +9,8 @@ pub const MAX_PAGE: u32 = 100;
 pub const MAX_HIGHLIGHTS: u32 = 12;
 pub const MAX_SEARCH_CHARS: usize = 256;
 pub const MAX_REMOVE: usize = 100;
-const SCHEMA_VERSION: i64 = 3;
+const DEDUPE_WINDOW_MS: i64 = 60_000;
+const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +108,9 @@ fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
             "CREATE INDEX IF NOT EXISTS browser_visits_by_url ON browser_visits(url);",
         )?;
     }
+    if version < 4 {
+        transaction.execute_batch(super::downloads::DOWNLOADS_SCHEMA_SQL)?;
+    }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()
 }
@@ -126,9 +130,28 @@ pub(crate) fn insert(
     title: Option<&str>,
     visited_at: i64,
 ) -> rusqlite::Result<i64> {
+    let clean_title = title.and_then(bounded_title);
+    // S2/KK16: collapse adjacent identical-URL visits within 60 s into one row.
+    let recent_same: Option<(i64, String, i64)> = transaction
+        .prepare_cached(
+            "SELECT id, url, visited_at FROM browser_visits ORDER BY visited_at DESC, id DESC LIMIT 1",
+        )?
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()?;
+    if let Some((prev_id, prev_url, prev_at)) = recent_same
+        && prev_url == url
+        && (visited_at - prev_at).abs() <= DEDUPE_WINDOW_MS
+    {
+        transaction
+            .prepare_cached(
+                "UPDATE browser_visits SET visited_at = max(visited_at, ?2), title = coalesce(?3, title) WHERE id = ?1",
+            )?
+            .execute(params![prev_id, visited_at, clean_title])?;
+        return Ok(prev_id);
+    }
     transaction
         .prepare_cached("INSERT INTO browser_visits(url, title, visited_at) VALUES (?1, ?2, ?3)")?
-        .execute(params![url, title.and_then(bounded_title), visited_at])?;
+        .execute(params![url, clean_title, visited_at])?;
     Ok(transaction.last_insert_rowid())
 }
 

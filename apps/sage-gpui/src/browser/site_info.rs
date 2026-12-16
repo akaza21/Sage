@@ -195,6 +195,9 @@ pub(super) fn render_pane_popovers(
     if pane.menu_open {
         out.push(super::menu::render_browser_menu(pane, p, cx));
     }
+    if pane.pin_form_open {
+        out.push(super::menu::render_pin_app_popover(pane, p, cx));
+    }
     if pane.downloads_open {
         out.push(super::downloads_ui::render_downloads_popover(pane, p, cx));
     }
@@ -206,6 +209,14 @@ pub(super) fn render_pane_popovers(
     }
     if pane.omnibox.open && !pane.omnibox.suggestions.is_empty() {
         out.push(super::omnibox::render_omnibox_suggestions(pane, p, cx));
+    }
+    if let Some(menu) = &pane.nav_history_menu {
+        out.push(super::context_menu::render_nav_history_popover(menu, p, cx));
+    }
+    if let Some(menu) = &pane.page_context_menu {
+        out.push(super::context_menu::render_page_context_menu(
+            pane, menu, p, cx,
+        ));
     }
     out
 }
@@ -221,6 +232,10 @@ impl BrowserPane {
             crate::popover::PopoverDismissRegistry::unregister("browser-menu", cx);
             closed = true;
         }
+        if std::mem::take(&mut self.pin_form_open) {
+            crate::popover::PopoverDismissRegistry::unregister("browser-pin-form", cx);
+            closed = true;
+        }
         if std::mem::take(&mut self.downloads_open) {
             crate::popover::PopoverDismissRegistry::unregister("browser-downloads", cx);
             closed = true;
@@ -231,6 +246,14 @@ impl BrowserPane {
         }
         if std::mem::take(&mut self.omnibox.open) {
             crate::popover::PopoverDismissRegistry::unregister("browser-omnibox", cx);
+            closed = true;
+        }
+        if self.nav_history_menu.take().is_some() {
+            crate::popover::PopoverDismissRegistry::unregister("browser-nav-history", cx);
+            closed = true;
+        }
+        if self.page_context_menu.take().is_some() {
+            crate::popover::PopoverDismissRegistry::unregister("browser-page-context", cx);
             closed = true;
         }
         if closed {
@@ -249,11 +272,6 @@ impl BrowserPane {
             return;
         }
         if self.dismiss_pane_popovers(cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if self.comment_target.is_some() {
-            self.cancel_comment_card(window, cx);
             cx.stop_propagation();
             return;
         }

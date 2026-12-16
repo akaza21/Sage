@@ -43,7 +43,7 @@ impl ChromiumSession {
                 "Navigation blocked in sandboxed preview.".into(),
             ));
         }
-        let prev_dl = super::downloads::download_begin_count();
+        let prev_dl = super::downloads::download_begin_seq();
         let nav = self.send_nav_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;
         if let Some(err) = nav
             .get("errorText")
@@ -51,9 +51,18 @@ impl ChromiumSession {
             .filter(|e| !e.is_empty())
         {
             if err == "net::ERR_ABORTED" {
-                for _ in 0..8 {
+                let fid = nav
+                    .get("frameId")
+                    .and_then(Value::as_str)
+                    .or(self.audio.top_frame_id.as_deref())
+                    .map(str::to_owned);
+                for _ in 0..20 {
                     self.drain_and_process_events();
-                    if super::downloads::download_begin_count() > prev_dl {
+                    if super::downloads::has_download_for_navigation(
+                        prev_dl,
+                        fid.as_deref(),
+                        normalized.as_str(),
+                    ) {
                         return Ok(NavOutcome::DownloadStarted);
                     }
                     thread::sleep(Duration::from_millis(20));
@@ -98,11 +107,96 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
+    pub(super) fn go_to_history_entry(&mut self, entry_id: i64) -> Result<FrameSnapshot, CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "History disabled in sandboxed preview.".into(),
+            ));
+        }
+        self.send_nav_cdp(
+            "Page.navigateToHistoryEntry",
+            json!({ "entryId": entry_id }),
+        )?;
+        self.wait_for_ready();
+        self.drain_and_process_events();
+        self.capture_frame()
+    }
+
+    pub(super) fn list_nav_history(
+        &mut self,
+        forward: bool,
+    ) -> Result<Vec<super::context_menu::NavHistoryEntry>, CdpError> {
+        if self.sandbox.is_some() {
+            return Ok(Vec::new());
+        }
+        let hist = self.send_cdp("Page.getNavigationHistory", json!({}))?;
+        let idx = hist["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let Some(entries) = hist["entries"].as_array() else {
+            return Ok(Vec::new());
+        };
+        let iter: Vec<&Value> = if forward {
+            entries.iter().skip(idx + 1).take(12).collect()
+        } else {
+            entries.iter().take(idx).rev().take(12).collect()
+        };
+        Ok(iter
+            .into_iter()
+            .filter_map(|e| {
+                let id = e["id"].as_i64()?;
+                let url = e["url"].as_str().unwrap_or("").to_owned();
+                let title = e["title"].as_str().unwrap_or("").to_owned();
+                Some(super::context_menu::NavHistoryEntry { id, title, url })
+            })
+            .collect())
+    }
+
+    pub(super) fn page_context_hit_test(
+        &mut self,
+        x: f64,
+        y: f64,
+    ) -> Result<super::context_menu::PageContextHit, CdpError> {
+        if self.sandbox.is_some() || !x.is_finite() || !y.is_finite() {
+            return Ok(Default::default());
+        }
+        let expr = format!(
+            "(() => {{ \
+              const el = document.elementFromPoint({x:.2}, {y:.2}); \
+              const a = el && el.closest ? el.closest('a[href]') : null; \
+              const sel = (window.getSelection ? String(window.getSelection()) : '').trim().slice(0, 2000); \
+              return {{ link: a ? (a.href || '') : '', sel }}; \
+            }})()"
+        );
+        let Ok(val) = self.eval_value(&expr) else {
+            return Ok(Default::default());
+        };
+        let link_url = val["link"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::to_owned);
+        let selected_text = val["sel"].as_str().unwrap_or("").to_owned();
+        Ok(super::context_menu::PageContextHit {
+            link_url,
+            selected_text,
+        })
+    }
+
     pub(super) fn reload(&mut self) -> Result<FrameSnapshot, CdpError> {
         self.send_nav_cdp("Page.reload", json!({ "ignoreCache": false }))?;
         self.wait_for_ready();
         self.drain_and_process_events();
         self.capture_frame()
+    }
+
+    pub(super) fn apply_normal_chrome_user_agent(&mut self) {
+        if let Ok(ver) = self.bus.send_command(None, "Browser.getVersion", json!({}))
+            && let Some(raw_ua) = ver["userAgent"].as_str().filter(|s| !s.is_empty())
+        {
+            let ua = super::chromium_launch::normalize_browser_user_agent(raw_ua);
+            if ua != raw_ua {
+                let _ = self.send_cdp("Emulation.setUserAgentOverride", json!({ "userAgent": ua }));
+            }
+        }
     }
 
     pub(super) fn stop_loading(&mut self) -> Result<(), CdpError> {

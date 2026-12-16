@@ -9,7 +9,8 @@ use gpui::{
     StyledImage as _, Window, div, img, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
@@ -273,25 +274,52 @@ pub(super) fn render_chips_row(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> impl IntoElement {
-    let mut row = h_flex().flex_wrap().gap(px(6.0)).px(px(14.0)).pt(px(10.0));
+    let mut wrap = v_flex().gap(px(6.0)).px(px(14.0)).pt(px(10.0));
+    let mut row = h_flex().flex_wrap().gap(px(6.0));
+    let mut expanded_lists = Vec::new();
     for chip in chips {
         let st = state.clone();
         let key = chat_key.to_owned();
         let cid = chip.id.clone();
+        let has_details = !chip.details.is_empty();
+        let st_exp = state.clone();
+        let key_exp = chat_key.to_owned();
+        let cid_exp = chip.id.clone();
+        let pill_id = SharedString::from(format!("chip-{slot_tag}-{}", chip.id));
+        let dbg_pill = pill_id.to_string();
+        let mut pill = h_flex()
+            .id(pill_id)
+            .debug_selector(move || dbg_pill.clone())
+            .h(px(26.0))
+            .pl(px(9.0))
+            .pr(px(4.0))
+            .gap(px(5.0))
+            .items_center()
+            .rounded_full()
+            .bg(palette.fill_soft);
+        if has_details {
+            pill = pill
+                .cursor_pointer()
+                .hover(|h| h.bg(palette.row_hover))
+                .on_click(move |_, _, cx| {
+                    st_exp.update(cx, |s, cx| {
+                        s.toggle_context_chip_expanded(&key_exp, &cid_exp, cx);
+                    });
+                });
+        }
+        let icon_el: gpui::AnyElement = if has_details {
+            Icon::new(AssetIcon::MessageSquare)
+                .size(px(12.0))
+                .text_color(palette.text_muted)
+                .into_any_element()
+        } else {
+            Icon::new(IconName::FileText)
+                .size(px(12.0))
+                .text_color(palette.text_muted)
+                .into_any_element()
+        };
         row = row.child(
-            h_flex()
-                .h(px(26.0))
-                .pl(px(10.0))
-                .pr(px(4.0))
-                .gap(px(5.0))
-                .items_center()
-                .rounded_full()
-                .bg(palette.fill_soft)
-                .child(
-                    Icon::new(IconName::FileText)
-                        .size(px(12.0))
-                        .text_color(palette.text_muted),
-                )
+            pill.child(icon_el)
                 .child(
                     div()
                         .text_size(px(12.0))
@@ -307,12 +335,42 @@ pub(super) fn render_chips_row(
                     .ghost()
                     .xsmall()
                     .compact()
-                    .tooltip("Remove context")
+                    .tooltip(if has_details {
+                        "Remove annotations attachment"
+                    } else {
+                        "Remove context"
+                    })
                     .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
                         st.update(cx, |s, cx| s.remove_context_chip(&key, &cid, cx));
                     }),
                 ),
         );
+        if has_details && chip.expanded {
+            let mut details_box = v_flex()
+                .debug_selector(|| "composer-annotations-expanded".into())
+                .px(px(10.0))
+                .py(px(6.0))
+                .gap(px(3.0))
+                .rounded(px(8.0))
+                .bg(palette.subcard)
+                .border_1()
+                .border_color(palette.hairline);
+            for line in &chip.details {
+                details_box = details_box.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(palette.text_secondary)
+                        .truncate()
+                        .child(line.clone()),
+                );
+            }
+            expanded_lists.push(details_box);
+        }
     }
-    row
+    wrap = wrap.child(row);
+    for list in expanded_lists {
+        wrap = wrap.child(list);
+    }
+    wrap
 }

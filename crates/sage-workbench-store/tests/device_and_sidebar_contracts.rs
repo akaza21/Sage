@@ -321,3 +321,108 @@ fn device_name_sanitization_and_store_persistence_contract() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
+    use sage_workbench_store::{HistoryDb, HistoryWrite, HistoryWriter, MAX_PERSISTED_DOWNLOADS};
+
+    let dir = std::env::temp_dir().join(format!("sage-w47-hist-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("browsing-history.db");
+
+    // Seed a realistic v3 database (visits + favicons, no browser_downloads table) and verify v3 -> v4 migration.
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE browser_visits (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2048),
+               title TEXT CHECK (title IS NULL OR length(title) BETWEEN 1 AND 256),
+               visited_at INTEGER NOT NULL CHECK (visited_at >= 0)
+             ) STRICT;
+             CREATE INDEX browser_visits_by_time ON browser_visits(visited_at);
+             CREATE INDEX browser_visits_by_url ON browser_visits(url);
+             CREATE TABLE origin_favicons (
+               origin TEXT PRIMARY KEY CHECK (length(origin) BETWEEN 1 AND 512),
+               png BLOB NOT NULL CHECK (length(png) BETWEEN 45 AND 32768),
+               updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
+             ) STRICT;
+             INSERT INTO browser_visits (url, title, visited_at)
+             VALUES ('https://example.org/old', 'Old Visit', 1000);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+    }
+
+    let path_str = db_path.to_str().unwrap();
+    let mut db = HistoryDb::open(path_str).expect("v3 -> v4 migration succeeds");
+    let mut writer = HistoryWriter::default();
+
+    // S2/KK16: adjacent identical URL within 60 s collapses to ONE row; >60 s adds a new row.
+    let base_ts = 1_700_000_000_000_i64;
+    let url = "https://httpbin.org/anything?q=a%3B%20b";
+    db.apply(
+        &mut writer,
+        &[
+            HistoryWrite::Visit {
+                tab: "t1".into(),
+                url: url.into(),
+                title: Some("First".into()),
+                visited_at: base_ts,
+                same_document: false,
+            },
+            HistoryWrite::Visit {
+                tab: "t2".into(),
+                url: url.into(),
+                title: Some("Updated".into()),
+                visited_at: base_ts + 5_000,
+                same_document: false,
+            },
+        ],
+        base_ts + 5_000,
+    )
+    .unwrap();
+    let page = db.page("", None, 20).unwrap();
+    let matches: Vec<_> = page.visits.iter().filter(|v| v.url == url).collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "S2: duplicate adjacent visit within 60 s must collapse"
+    );
+    assert_eq!(matches[0].title.as_deref(), Some("Updated"));
+
+    // S3/KK14: persisted downloads survive reopen and stay capped at MAX_PERSISTED_DOWNLOADS (100).
+    for i in 0..(MAX_PERSISTED_DOWNLOADS + 12) {
+        db.record_download(
+            &format!("file-{i}.txt"),
+            "https://example.com",
+            &format!("C:\\Downloads\\file-{i}.txt"),
+            128 + i as u64,
+            false,
+            base_ts + i as i64,
+        )
+        .unwrap();
+    }
+    drop(db);
+    let reopened = HistoryDb::open(path_str).expect("reopen v4 db");
+    let rows = reopened.list_downloads().unwrap();
+    assert_eq!(rows.len(), MAX_PERSISTED_DOWNLOADS);
+    assert_eq!(
+        rows[0].file_name,
+        format!("file-{}.txt", MAX_PERSISTED_DOWNLOADS + 11)
+    );
+    assert_eq!(
+        reopened
+            .remove_download_by_path(&rows[0].final_path)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        reopened.list_downloads().unwrap().len(),
+        MAX_PERSISTED_DOWNLOADS - 1
+    );
+    assert!(reopened.clear_downloads().unwrap() > 0);
+    assert!(reopened.list_downloads().unwrap().is_empty());
+
+    let _ = fs::remove_dir_all(dir);
+}

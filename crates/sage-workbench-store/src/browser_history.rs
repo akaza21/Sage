@@ -1,10 +1,12 @@
 use rusqlite::Connection;
 use sage_core::error::{AppError, DatabaseError};
 
+pub(crate) mod downloads;
 pub(crate) mod favicons;
 pub(crate) mod store;
 pub(crate) mod writer;
 
+pub use downloads::{MAX_PERSISTED_DOWNLOADS, PersistedDownload};
 pub use store::{
     Cursor, FrequentSite, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
     MAX_SEARCH_CHARS, Visit, VisitPage,
@@ -66,6 +68,42 @@ impl HistoryDb {
 
     pub fn remove_favicon(&self, origin: &str) -> Result<usize, AppError> {
         favicons::remove_favicon(&self.0, origin)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn record_download(
+        &mut self,
+        file_name: &str,
+        source_origin: &str,
+        final_path: &str,
+        total_bytes: u64,
+        dangerous: bool,
+        completed_at: i64,
+    ) -> Result<i64, AppError> {
+        downloads::record_download(
+            &mut self.0,
+            file_name,
+            source_origin,
+            final_path,
+            total_bytes,
+            dangerous,
+            completed_at,
+        )
+        .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn list_downloads(&self) -> Result<Vec<PersistedDownload>, AppError> {
+        downloads::list_downloads(&self.0)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn remove_download_by_path(&self, final_path: &str) -> Result<usize, AppError> {
+        downloads::remove_download_by_path(&self.0, final_path)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn clear_downloads(&self) -> Result<usize, AppError> {
+        downloads::clear_downloads(&self.0)
             .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 }

@@ -40,6 +40,14 @@ impl BrowserPane {
             return;
         }
         self.pending_url_select_all = false;
+        // A2/KK20: expand host-only display to the full URL synchronously BEFORE setting
+        // `url_focused = true` so immediate focus + select-all always selects the full URL.
+        if !self.url_dirty
+            && let Some(full) = self.current_url.clone()
+            && self.url_input.read(cx).value().as_str() != full.as_str()
+        {
+            self.set_url_input_value(full, window, cx);
+        }
         self.url_focused = true;
         let keep_edit = self.url_dirty;
         self.url_input.update(cx, |inp, cx| {
@@ -58,14 +66,10 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let already_focused = self.url_input.read(cx).focus_handle(cx).is_focused(window);
-        if !already_focused && self.url_input.read(cx).text().len() > 0 {
-            self.pending_url_select_all = true;
-            self.url_mouse_down_pos = Some(pos);
-        } else {
-            self.pending_url_select_all = false;
-            self.url_mouse_down_pos = None;
-        }
+        let focused = self.url_input.read(cx).focus_handle(cx).is_focused(window);
+        let select = !focused && self.url_input.read(cx).text().len() > 0;
+        self.pending_url_select_all = select;
+        self.url_mouse_down_pos = select.then_some(pos);
     }
 
     pub(super) fn on_url_bar_mouse_up(
@@ -74,20 +78,21 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let down_pos = self.url_mouse_down_pos.take();
-        if !std::mem::take(&mut self.pending_url_select_all) {
-            return;
-        }
-        let dragged = down_pos.is_some_and(|start| {
-            let dx = (f32::from(pos.x) - f32::from(start.x)).abs();
-            let dy = (f32::from(pos.y) - f32::from(start.y)).abs();
-            dx > 4.0 || dy > 4.0
-        });
-        if dragged {
+        let down = self.url_mouse_down_pos.take();
+        if !std::mem::take(&mut self.pending_url_select_all)
+            || down.is_some_and(|s| {
+                (f32::from(pos.x) - f32::from(s.x)).abs() > 4.0
+                    || (f32::from(pos.y) - f32::from(s.y)).abs() > 4.0
+            })
+        {
             return;
         }
         let input = self.url_input.clone();
+        let pane_ent = cx.entity().downgrade();
         window.defer(cx, move |_, cx| {
+            if pane_ent.read_with(cx, |p, _| p.url_dirty).unwrap_or(true) {
+                return;
+            }
             input.update(cx, |inp, cx| {
                 let len = inp.text().len();
                 if len > 0 {

@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, relative, svg,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -17,10 +18,22 @@ use super::downloads::{
     browser_downloads_snapshot, has_unseen_downloads, mark_downloads_seen,
 };
 use super::downloads_actions::{
-    cancel_download, clear_finished_downloads, format_bytes, open_download, remove_download,
-    show_download_in_folder,
+    can_open_download_row, cancel_download, clear_finished_downloads, discard_dangerous_download,
+    download_progress_pct, download_row_subtitle, keep_dangerous_download, open_download,
+    remove_download, retry_download, show_download_in_folder,
 };
-use super::downloads_ops::{discard_dangerous_download, keep_dangerous_download};
+
+impl BrowserPane {
+    /// Reliably opens the Downloads popover from `⋯ -> Downloads` (`M2`/`KK19`), clearing any
+    /// stale dismiss marker or open sibling popovers.
+    pub(super) fn open_downloads_popover(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_pane_popovers(cx);
+        crate::popover::PopoverDismissRegistry::clear_outside_dismiss(cx);
+        self.downloads_open = true;
+        mark_downloads_seen();
+        cx.notify();
+    }
+}
 
 pub(super) fn render_downloads_toolbar_button(
     pane: &BrowserPane,
@@ -32,6 +45,11 @@ pub(super) fn render_downloads_toolbar_button(
     if progress_pct.is_none() && !unseen && !pane.downloads_open {
         return None;
     }
+    let icon_color = if pane.downloads_open || progress_pct.is_some() {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
     Some(
         div()
             .id("browser-downloads-trigger")
@@ -46,18 +64,23 @@ pub(super) fn render_downloads_toolbar_button(
             .cursor_pointer()
             .when(pane.downloads_open, |d| d.bg(p.row_hover))
             .hover(move |h| h.bg(p.row_hover))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.downloads_open = !this.downloads_open;
-                if this.downloads_open {
+            .tooltip(|win, cx| Tooltip::new("Downloads").build(win, cx))
+            .on_click(cx.listener(|this, _, win, cx| {
+                let open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                    "browser-downloads",
+                    this.downloads_open,
+                    win,
+                    cx,
+                );
+                this.dismiss_pane_popovers(cx);
+                this.downloads_open = open;
+                if open {
                     mark_downloads_seen();
                 }
-                this.menu_open = false;
-                this.autofill_open = false;
-                this.omnibox.site_info_open = false;
                 cx.notify();
             }))
             .when_some(progress_pct, |d, pct| {
-                let fill_path: SharedString = format!("ring/fill-{pct}.svg").into();
+                let fill: SharedString = format!("ring/fill-{pct}.svg").into();
                 d.child(
                     svg()
                         .path("ring/track.svg")
@@ -67,19 +90,17 @@ pub(super) fn render_downloads_toolbar_button(
                 )
                 .child(
                     svg()
-                        .path(fill_path)
+                        .path(fill)
                         .size(px(22.0))
                         .text_color(p.accent)
                         .absolute(),
                 )
             })
-            .child(Icon::new(AssetIcon::Download).size(px(14.0)).text_color(
-                if pane.downloads_open || progress_pct.is_some() {
-                    p.text_primary
-                } else {
-                    p.text_secondary
-                },
-            ))
+            .child(
+                Icon::new(AssetIcon::Download)
+                    .size(px(14.0))
+                    .text_color(icon_color),
+            )
             .when(
                 unseen && progress_pct.is_none() && !pane.downloads_open,
                 |d| {
@@ -167,6 +188,10 @@ pub(super) fn render_downloads_popover(
                         pill_btn("browser-dl-settings", "Settings", false, p).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.downloads_open = false;
+                                crate::popover::PopoverDismissRegistry::unregister(
+                                    "browser-downloads",
+                                    cx,
+                                );
                                 this.state.update(cx, |s, cx| {
                                     s.open_browser_settings(BrowserSettingsTarget::General, cx)
                                 });
@@ -184,23 +209,28 @@ pub(super) fn render_downloads_popover(
         .child(list)
         .into_any_element();
     let dismiss_ent = cx.entity();
-    let anchor = div().absolute().top(px(44.0)).right(px(8.0));
     render_anchored_popover(
         "browser-downloads",
-        anchor,
+        div().absolute().top(px(44.0)).right(px(8.0)),
         card,
         move |cx| {
             dismiss_ent.update(cx, |this, cx| {
-                if std::mem::take(&mut this.downloads_open) {
+                let was = std::mem::take(&mut this.downloads_open);
+                if was {
                     cx.notify();
-                    true
-                } else {
-                    false
                 }
+                was
             })
         },
         cx,
     )
+}
+
+fn push_download_err(pane: &mut BrowserPane, err: String, cx: &mut Context<BrowserPane>) {
+    pane.state.update(cx, |s, cx| {
+        s.push_toast(err, true);
+        cx.notify();
+    });
 }
 
 fn render_download_row(
@@ -209,41 +239,32 @@ fn render_download_row(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let id = row.id;
-    let subtitle = match row.state {
-        DownloadRowState::InProgress => match row.total_bytes {
-            Some(total) if total > 0 => {
-                format!(
-                    "{} / {}",
-                    format_bytes(row.received_bytes),
-                    format_bytes(total)
-                )
-            }
-            _ => format!("Downloading · {}", format_bytes(row.received_bytes)),
-        },
-        DownloadRowState::AwaitingDangerousDecision => {
-            "This file type can harm your computer".to_owned()
-        }
-        DownloadRowState::AwaitingSaveLocation => "Choose where to save…".to_owned(),
-        DownloadRowState::Completed => {
-            format!("Completed · {}", format_bytes(row.received_bytes))
-        }
-        DownloadRowState::Canceled => "Canceled".to_owned(),
-        DownloadRowState::Interrupted => "Interrupted".to_owned(),
-        DownloadRowState::Error => row.error.unwrap_or_else(|| "Failed".to_owned()),
-    };
-    let progress_pct = match (row.state, row.total_bytes) {
-        (DownloadRowState::InProgress, Some(total)) if total > 0 => {
-            Some((row.received_bytes as f32 / total as f32).clamp(0.0, 1.0))
-        }
-        _ => None,
-    };
-    let can_open = row.state == DownloadRowState::Completed
-        && !row.dangerous
-        && row
-            .final_path
-            .as_deref()
-            .is_some_and(crate::file_actions::is_safe_external_open_path);
+    let subtitle = download_row_subtitle(&row);
+    let progress_pct = download_progress_pct(&row);
+    let can_open = can_open_download_row(&row);
 
+    let remove_btn = |cx: &mut Context<BrowserPane>| {
+        pill_btn(format!("dl-remove-{id}"), "Remove", false, p).on_click(cx.listener(
+            move |_, _, _, cx| {
+                remove_download(id);
+                cx.notify();
+            },
+        ))
+    };
+    let action_btn = |btn_id: String,
+                      label: &'static str,
+                      cx: &mut Context<BrowserPane>,
+                      f: fn(u64) -> Result<(), String>| {
+        let dbg = btn_id.clone();
+        pill_btn(btn_id, label, false, p)
+            .debug_selector(move || dbg.clone())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Err(err) = f(id) {
+                    push_download_err(this, err, cx);
+                }
+                cx.notify();
+            }))
+    };
     let mut actions = h_flex().items_center().gap(px(4.0)).mt(px(4.0));
     match row.state {
         DownloadRowState::InProgress | DownloadRowState::AwaitingSaveLocation => {
@@ -266,66 +287,42 @@ fn render_download_row(
                             cx.notify();
                         })),
                 )
-                .child(
-                    pill_btn(format!("dl-keep-{id}"), "Keep", false, p)
-                        .debug_selector(move || format!("dl-keep-{id}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(err) = keep_dangerous_download(id) {
-                                this.state.update(cx, |s, cx| {
-                                    s.push_toast(err, true);
-                                    cx.notify();
-                                });
-                            }
-                            cx.notify();
-                        })),
-                );
+                .child(action_btn(
+                    format!("dl-keep-{id}"),
+                    "Keep",
+                    cx,
+                    keep_dangerous_download,
+                ));
         }
         DownloadRowState::Completed => {
             if can_open {
-                actions = actions.child(
-                    pill_btn(format!("dl-open-{id}"), "Open", false, p)
-                        .debug_selector(move || format!("dl-open-{id}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(err) = open_download(id) {
-                                this.state.update(cx, |s, cx| {
-                                    s.push_toast(err, true);
-                                    cx.notify();
-                                });
-                            }
-                        })),
-                );
+                actions = actions.child(action_btn(
+                    format!("dl-open-{id}"),
+                    "Open",
+                    cx,
+                    open_download,
+                ));
             }
-            actions = actions
-                .child(
-                    pill_btn(format!("dl-reveal-{id}"), "Show in folder", false, p)
-                        .debug_selector(move || format!("dl-reveal-{id}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(err) = show_download_in_folder(id) {
-                                this.state.update(cx, |s, cx| {
-                                    s.push_toast(err, true);
-                                    cx.notify();
-                                });
-                            }
-                        })),
-                )
-                .child(
-                    pill_btn(format!("dl-remove-{id}"), "Remove", false, p).on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            remove_download(id);
-                            cx.notify();
-                        },
-                    )),
-                );
+            if !row.file_missing {
+                actions = actions.child(action_btn(
+                    format!("dl-reveal-{id}"),
+                    "Show in folder",
+                    cx,
+                    show_download_in_folder,
+                ));
+            }
+            actions = actions.child(remove_btn(cx));
         }
         DownloadRowState::Canceled | DownloadRowState::Interrupted | DownloadRowState::Error => {
-            actions = actions.child(
-                pill_btn(format!("dl-remove-{id}"), "Remove", false, p).on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        remove_download(id);
-                        cx.notify();
-                    },
-                )),
-            );
+            if row.retryable {
+                actions = actions.child(action_btn(
+                    format!("dl-retry-{id}"),
+                    "Retry",
+                    cx,
+                    retry_download,
+                ));
+            }
+            actions = actions.child(remove_btn(cx));
         }
     }
 
@@ -398,8 +395,11 @@ fn pill_btn(
     p: SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
     let fg = if danger { p.danger } else { p.text_secondary };
+    let id: SharedString = id.into();
+    let dbg = id.to_string();
     div()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || dbg.clone())
         .px(px(7.0))
         .py(px(2.0))
         .rounded(px(5.0))

@@ -29,8 +29,9 @@ pub use browser_credentials::{
     CredentialCounts, CredentialDb, CredentialDbError, CredentialRow, CredentialTransaction,
 };
 pub use browser_history::{
-    Cursor, FrequentSite, HistoryDb, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
-    MAX_SEARCH_CHARS, Visit, VisitPage, Write as HistoryWrite, Writer as HistoryWriter,
+    Cursor, FrequentSite, HistoryDb, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE,
+    MAX_PERSISTED_DOWNLOADS, MAX_REMOVE, MAX_SEARCH_CHARS, PersistedDownload, Visit, VisitPage,
+    Write as HistoryWrite, Writer as HistoryWriter,
 };
 pub use browser_pinned_apps::PinnedAppError;
 pub use browser_pinned_apps::store::PinnedAppStore;
@@ -109,7 +110,6 @@ pub use settings_store::SettingsStore;
 pub use settings_store::access::SessionAccessModes;
 pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
 pub use settings_store::artifact_preferences::ArtifactPreferences;
-pub use settings_store::browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord};
 pub use settings_store::browser_preferences::{BrowserPreferences, SearchEngine};
 pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};

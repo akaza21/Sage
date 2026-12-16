@@ -15,6 +15,7 @@ mod artifact_store;
 pub(super) mod artifact_sync;
 mod artifact_toolbar;
 mod artifacts;
+mod browser_tab_ui;
 mod browser_tabs;
 mod changes;
 mod diff_actions;
@@ -62,6 +63,7 @@ pub(super) struct AgentRightPane {
     pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
     pub(super) browser_mem_sample_task: Option<Task<()>>,
     pub(super) browser_hover_task: Option<(u64, Task<()>)>,
+    pub(super) hovered_browser_tab: Option<u64>,
     pub(super) last_probed_new_tab: bool,
     pub(super) detected_dev_ports: Vec<u16>,
     pub(super) dev_probe_task: Option<Task<()>>,
@@ -217,6 +219,7 @@ impl AgentRightPane {
             browser_lifecycle_task: None,
             browser_mem_sample_task: None,
             browser_hover_task: None,
+            hovered_browser_tab: None,
             last_probed_new_tab: start_on_new_tab,
             detected_dev_ports: Vec::new(),
             dev_probe_task: None,
@@ -363,6 +366,7 @@ impl Render for AgentRightPane {
         };
 
         let file_ctx_menu = file_tree_view::render_files_tree_context_menu(self, window, cx);
+        let tab_preview = browser_tab_ui::render_browser_tab_hover_preview(self, &palette, cx);
         let body_wrap = v_flex()
             .flex_1()
             .min_h_0()
@@ -379,6 +383,7 @@ impl Render for AgentRightPane {
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .child(tab_strip)
             .child(body_wrap)
+            .when_some(tab_preview, |d, card| d.child(card))
             .when_some(popover, |d, pop| d.child(pop))
             .when_some(floating_ask, |d, pill| d.child(pill))
             .when_some(file_ctx_menu, |d, menu| d.child(menu))

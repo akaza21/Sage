@@ -288,6 +288,12 @@ fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
     Some(format!("{host}:{port}"))
 }
 
+/// Strips `"Headless"` from a real Chromium User-Agent string (`HeadlessChrome/` -> `Chrome/`)
+/// so sites see a standard Chrome browser instead of a headless automation bot (`R5`/`KK12`).
+pub fn normalize_browser_user_agent(raw: &str) -> String {
+    raw.replace("HeadlessChrome/", "Chrome/")
+}
+
 /// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
 /// sandbox mode (pipe-only CDP, DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP
 /// disabled, all outbound TCP — including loopback except the preview server's exact `host:port`
@@ -323,6 +329,7 @@ pub fn build_chromium_launch_args_for_mode(
         "--disable-client-side-phishing-detection",
         "--metrics-recording-only",
         "--no-pings",
+        "--disable-blink-features=AutomationControlled",
         renderer_limit,
         disabled_features.as_str(),
         "--remote-debugging-pipe",

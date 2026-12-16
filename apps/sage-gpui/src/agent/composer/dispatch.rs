@@ -269,7 +269,7 @@ pub(super) fn execute_send_or_queue(
         let chat_key = chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY).to_owned();
         let attachments = s.attachments_for(&chat_key).to_vec();
         let chips = s.context_chips_for(&chat_key).to_vec();
-        let images: Vec<_> = attachments
+        let mut images: Vec<_> = attachments
             .iter()
             .filter_map(|a| {
                 let bytes = a.image_bytes.as_ref()?;
@@ -277,6 +277,9 @@ pub(super) fn execute_send_or_queue(
                 Some((a.image_media_type?, bytes.clone()))
             })
             .collect();
+        for chip in &chips {
+            images.extend(chip.images.iter().cloned());
+        }
         let has_images = !images.is_empty();
         let mut composed = compose_prompt(raw, &attachments, &chips);
         if composed.trim().is_empty() && !has_images {

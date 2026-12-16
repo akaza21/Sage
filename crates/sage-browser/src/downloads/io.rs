@@ -165,14 +165,9 @@ pub fn acquire(folder: &Path) -> Option<Destination> {
     executor().acquire(folder)
 }
 
-#[cfg(any(windows, test, feature = "test-support"))]
-pub(crate) fn cleanup_deadline() -> Deadline {
-    Deadline(Instant::now() + TIMEOUT)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_deadline() -> Deadline {
-    cleanup_deadline()
+    Deadline(Instant::now() + TIMEOUT)
 }
 
 impl Destination {

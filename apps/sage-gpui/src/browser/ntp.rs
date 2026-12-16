@@ -388,8 +388,8 @@ fn section_heading(title: &'static str, p: SagePalette) -> AnyElement {
         .into_any_element()
 }
 
-/// Renders a browser tab pill's leading icon: rotating muted spinner while loading (`R8`),
-/// or real 15 px site favicon with neutral globe fallback (`EE9`, replacing the old letter badge).
+/// Renders a browser tab pill's leading icon: ChatGPT-style 16 px ring (full dim track +
+/// rotating bright arc) while loading (`T4`/`KK11`), or real 15 px site favicon with globe fallback.
 pub(crate) fn render_browser_tab_icon(
     tab_id: u64,
     loading: bool,
@@ -399,12 +399,22 @@ pub(crate) fn render_browser_tab_icon(
     p: &SagePalette,
 ) -> AnyElement {
     if loading {
-        return render_spinner(
-            SharedString::from(format!("browser-tab-spin-{tab_id}")),
-            SpinnerSize::Xs,
-            p.text_muted,
-            visible,
-        );
+        let sel = format!("browser-tab-spin-{tab_id}");
+        return div()
+            .id(SharedString::from(sel.clone()))
+            .debug_selector(move || sel.clone())
+            .size(px(16.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(render_spinner(
+                SharedString::from(format!("browser-tab-ring-{tab_id}")),
+                SpinnerSize::Md,
+                p.text_primary,
+                visible,
+            ))
+            .into_any_element();
     }
     render_site_favicon(url, 15.0, fg)
 }

@@ -10,7 +10,8 @@ use std::{
 
 pub(crate) use crate::error::BrowsingHistoryError;
 use sage_workbench_store::{
-    Cursor, HistoryDb, HistoryHighlights, HistoryWrite as Write, HistoryWriter as Writer, VisitPage,
+    Cursor, HistoryDb, HistoryHighlights, HistoryWrite as Write, HistoryWriter as Writer,
+    PersistedDownload, VisitPage,
 };
 
 pub const FILE_NAME: &str = "browsing-history.db";
@@ -52,6 +53,20 @@ enum Read {
     },
     RemoveFavicon {
         origin: String,
+        reply: Reply<usize>,
+    },
+    RecordDownload {
+        row: PersistedDownload,
+        reply: Reply<i64>,
+    },
+    ListDownloads {
+        reply: Reply<Vec<PersistedDownload>>,
+    },
+    RemoveDownloadByPath {
+        final_path: String,
+        reply: Reply<usize>,
+    },
+    ClearDownloads {
         reply: Reply<usize>,
     },
 }
@@ -124,6 +139,26 @@ impl BrowsingHistory {
     pub fn remove_favicon(&self, origin: &str) -> Result<usize, BrowsingHistoryError> {
         let origin = origin.to_owned();
         self.ask(|reply| Read::RemoveFavicon { origin, reply })
+    }
+
+    pub fn record_download(&self, mut row: PersistedDownload) -> Result<i64, BrowsingHistoryError> {
+        if row.completed_at <= 0 {
+            row.completed_at = now_ms();
+        }
+        self.ask(|reply| Read::RecordDownload { row, reply })
+    }
+
+    pub fn list_downloads(&self) -> Result<Vec<PersistedDownload>, BrowsingHistoryError> {
+        self.ask(|reply| Read::ListDownloads { reply })
+    }
+
+    pub fn remove_download_by_path(&self, final_path: &str) -> Result<usize, BrowsingHistoryError> {
+        let final_path = final_path.to_owned();
+        self.ask(|reply| Read::RemoveDownloadByPath { final_path, reply })
+    }
+
+    pub fn clear_downloads(&self) -> Result<usize, BrowsingHistoryError> {
+        self.ask(|reply| Read::ClearDownloads { reply })
     }
 
     fn write(&self, write: Write) -> bool {
@@ -344,6 +379,34 @@ fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read
             let _ = reply.send(
                 opened.and_then(|connection| connection.remove_favicon(&origin).map_err(failed)),
             );
+        }
+        Read::RecordDownload { row, reply } => {
+            let _ = reply.send(opened.and_then(|c| {
+                c.record_download(
+                    &row.file_name,
+                    &row.source_origin,
+                    &row.final_path,
+                    row.total_bytes,
+                    row.dangerous,
+                    row.completed_at,
+                )
+                .map_err(failed)
+            }));
+        }
+        Read::ListDownloads { reply } => {
+            let _ = reply
+                .send(opened.and_then(|connection| connection.list_downloads().map_err(failed)));
+        }
+        Read::RemoveDownloadByPath { final_path, reply } => {
+            let _ = reply.send(opened.and_then(|connection| {
+                connection
+                    .remove_download_by_path(&final_path)
+                    .map_err(failed)
+            }));
+        }
+        Read::ClearDownloads { reply } => {
+            let _ = reply
+                .send(opened.and_then(|connection| connection.clear_downloads().map_err(failed)));
         }
     }
 }

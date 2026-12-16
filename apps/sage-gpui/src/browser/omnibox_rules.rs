@@ -266,7 +266,8 @@ fn has_url_userinfo_prefix(trimmed: &str) -> bool {
 }
 
 /// Strips URL fragments and sensitive query parameters (OAuth codes, tokens, secrets)
-/// before writing to `browsing-history.db` (`X2`, `P3-9`).
+/// before writing to `browsing-history.db` (`X2`, `P3-9`, `S2`/`KK16`), preserving non-sensitive
+/// query encoding verbatim (never turning `%20` into `+`).
 pub fn sanitize_history_url(raw: &str) -> Option<String> {
     let mut parsed = Url::parse(raw).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -275,21 +276,31 @@ pub fn sanitize_history_url(raw: &str) -> Option<String> {
     let _ = parsed.set_username("");
     let _ = parsed.set_password(None);
     parsed.set_fragment(None);
-    if parsed.query().is_some() {
-        let kept: Vec<(String, String)> = parsed
-            .query_pairs()
-            .filter(|(k, _)| !is_sensitive_query_param(k))
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+    if let Some(raw_q) = parsed.query().map(str::to_owned) {
+        let mut stripped_any = false;
+        let kept: Vec<&str> = raw_q
+            .split('&')
+            .filter(|seg| {
+                let raw_key = seg.split('=').next().unwrap_or("");
+                let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
+                    .next()
+                    .map(|(k, _)| k.into_owned())
+                    .unwrap_or_else(|| raw_key.to_owned());
+                if is_sensitive_query_param(&decoded_key) {
+                    stripped_any = true;
+                    false
+                } else {
+                    true
+                }
+            })
             .collect();
-        if kept.is_empty() {
-            parsed.set_query(None);
-        } else {
-            let mut ser = url::form_urlencoded::Serializer::new(String::new());
-            for (k, v) in kept {
-                ser.append_pair(&k, &v);
+        if stripped_any {
+            if kept.is_empty() {
+                parsed.set_query(None);
+            } else {
+                let joined = kept.join("&");
+                parsed.set_query(Some(&joined));
             }
-            let q = ser.finish();
-            parsed.set_query(Some(&q));
         }
     }
     Some(parsed.to_string())

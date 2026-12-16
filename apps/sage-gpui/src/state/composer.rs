@@ -289,6 +289,18 @@ impl WorkbenchState {
         payload: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.push_rich_context_chip(chat_key, label, payload, Vec::new(), Vec::new(), cx)
+    }
+
+    pub fn push_rich_context_chip(
+        &mut self,
+        chat_key: &str,
+        label: String,
+        payload: String,
+        details: Vec<String>,
+        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.composer_context_chips.contains_key(chat_key)
             && self.composer_context_chips.len() >= MAX_DRAFT_CHATS
         {
@@ -307,9 +319,32 @@ impl WorkbenchState {
         }
         let id = format!("chip-{}", self.next_chip_id);
         self.next_chip_id += 1;
-        list.push(ComposerContextChip { id, label, payload });
+        list.push(ComposerContextChip {
+            id,
+            label,
+            payload,
+            details,
+            images,
+            expanded: false,
+        });
         cx.notify();
         true
+    }
+
+    pub fn toggle_context_chip_expanded(
+        &mut self,
+        chat_key: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(chip) = self
+            .composer_context_chips
+            .get_mut(chat_key)
+            .and_then(|list| list.iter_mut().find(|c| c.id == id))
+        {
+            chip.expanded = !chip.expanded;
+            cx.notify();
+        }
     }
 
     pub fn remove_context_chip(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {

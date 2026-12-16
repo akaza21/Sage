@@ -256,6 +256,7 @@ fn run_worker(
     }
     let mut last_audible = false;
     let mut last_audio_poll = Instant::now();
+    let mut last_dl_rev = super::downloads::downloads_revision();
     if lock(&shared.0).shutdown {
         return;
     }
@@ -348,8 +349,16 @@ fn run_worker(
                     }
                 });
             }
+            let cur_dl_rev = super::downloads::downloads_revision();
+            if cur_dl_rev != last_dl_rev {
+                last_dl_rev = cur_dl_rev;
+                ctx.out.push(|b| b.downloads_rev = Some(cur_dl_rev));
+            }
             if let Some(meta) = session.take_nav_meta_update() {
                 ctx.out.push(|b| b.nav_meta = Some(meta));
+            }
+            if let Some(loading) = session.take_main_frame_loading() {
+                ctx.out.push(|b| b.main_frame_loading = Some(loading));
             }
             if let Some(fav_url) = session.take_pending_favicon_url()
                 && let Some((bus, sid, origin, in_flight)) =

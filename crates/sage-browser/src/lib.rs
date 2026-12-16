@@ -120,7 +120,10 @@ pub use downloads::io::{
 };
 pub use downloads::placeholder::Placeholder as DownloadPlaceholder;
 pub use downloads::reservation::Reservation;
-pub use downloads::staging::{publish_staged_file, publish_staged_to_exact_path};
+pub use downloads::staging::{
+    PublishMode as DownloadPublishMode, Staging as DownloadStaging,
+    publish_cross_volume as publish_staged_cross_volume, publish_staged,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::worker::flush as flush_downloads;
 pub use downloads::worker::submit as submit_download;

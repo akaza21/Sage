@@ -218,6 +218,7 @@ impl ChromiumSession {
                 self.send_cdp(method, params)?;
             }
         } else {
+            self.apply_normal_chrome_user_agent();
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
                 json!({
@@ -357,11 +358,8 @@ impl ChromiumSession {
         let pending = &mut self.pending_console;
         self.audio
             .drain_events_with(&self.bus, &self.session_id, self.sandbox.is_some(), |msg| {
-                if sub && let Some(ev) = super::console_drawer::extract_cdp_console_event(msg) {
-                    if pending.len() >= 64 {
-                        pending.remove(0);
-                    }
-                    pending.push(ev);
+                if sub {
+                    super::console_drawer::push_pending_cdp_console(pending, msg);
                 }
             });
     }
@@ -378,6 +376,10 @@ impl ChromiumSession {
     pub(super) fn take_pending_favicon_url(&mut self) -> Option<String> {
         self.drain_and_process_events();
         self.audio.favicon_pending_url.take()
+    }
+
+    pub(super) fn take_main_frame_loading(&mut self) -> Option<bool> {
+        self.audio.main_frame_loading.take()
     }
 
     pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {

@@ -146,6 +146,7 @@ impl BrowserPane {
 
     pub(super) fn toggle_pin_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_open = false;
+        crate::popover::PopoverDismissRegistry::unregister("browser-menu", cx);
         self.pin_form_open = !self.pin_form_open;
         if self.pin_form_open {
             let seed = self
@@ -156,8 +157,64 @@ impl BrowserPane {
                 self.pin_url_input
                     .update(cx, |input, cx| input.set_value(seed, window, cx));
             }
+            if let Some(title) = self.tab_title().filter(|t| !t.trim().is_empty()) {
+                self.pin_title_input
+                    .update(cx, |input, cx| input.set_value(title, window, cx));
+            }
         }
         cx.notify();
+    }
+
+    pub(crate) fn is_url_pinned(&self, url: &str) -> bool {
+        self.pinned_apps.iter().any(|app| app.url == url)
+    }
+
+    /// One-click Pin / Unpin for the tab-hover pin icon beside `×` (`T6`).
+    pub(crate) fn toggle_pin_current_url(
+        &mut self,
+        title: Option<String>,
+        url: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.pinned_apps.iter().find(|app| app.url == url) {
+            let id = existing.id.clone();
+            self.delete_pinned_app(id, cx);
+            return;
+        }
+        let normalized = match fetch::validate_and_normalize_url(&url) {
+            Ok(u) => u.to_string(),
+            Err(err) => {
+                self.toast(err, true, cx);
+                return;
+            }
+        };
+        let label = title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| super::omnibox::format_display_url(&normalized, false));
+        let runtime = self.state.read(cx).runtime.clone();
+        let project_id = self.pinned_project_id.clone();
+        self.pin_task = Some(cx.spawn(async move |this, cx| {
+            let outcome =
+                cx.background_executor()
+                    .spawn(async move {
+                        runtime.add_pinned_app(&label, &normalized, project_id.as_deref())
+                    })
+                    .await;
+            let _ = this.update(cx, |this, cx| {
+                match outcome {
+                    Ok(updated) => {
+                        this.pinned_apps = updated;
+                        this.state.update(cx, |s, cx| {
+                            s.rail_revision = s.rail_revision.wrapping_add(1);
+                            s.push_toast("Pinned web app saved.", false);
+                            cx.notify();
+                        });
+                    }
+                    Err(err) => this.toast(format!("Could not pin app: {err}"), true, cx),
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn submit_pin_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -199,7 +256,6 @@ impl BrowserPane {
     }
 
     pub(super) fn delete_pinned_app(&mut self, id: String, cx: &mut Context<Self>) {
-        self.confirm_delete_pin_id = None;
         let runtime = self.state.read(cx).runtime.clone();
         let project_id = self.pinned_project_id.clone();
         self.pin_task = Some(cx.spawn(async move |this, cx| {

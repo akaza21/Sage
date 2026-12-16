@@ -1,10 +1,9 @@
-//! CDP highlight, isolated-world DOM pick, and clipped PNG capture for comment-on-page (`BP-9`).
+//! CDP element hover geometry, isolated-world DOM pick, and redacted PNG capture (`N2`, `N3`, `N8`).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use sage_browser::{
-    ElementRect, ElementViewport, HIDE_OUTLINE, PageElement, PickedElement, admit_screenshot,
-    inspect_params, pick_element,
+    ElementRect, ElementViewport, PageElement, PickedElement, admit_screenshot, pick_element,
 };
 use serde_json::{Value, json};
 
@@ -13,9 +12,9 @@ use super::chromium::{CdpError, ChromiumSession};
 #[derive(Debug, Clone)]
 pub(super) struct CommentPickResult {
     pub picked: PickedElement,
+    pub readable_label: String,
     pub screenshot_png: Option<Vec<u8>>,
-    pub anchor_local: (f32, f32),
-    pub is_area: bool,
+    pub css_rect: (f64, f64, f64, f64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -44,73 +43,112 @@ impl CommentDrag {
     }
 }
 
+/// Converts a picked element into a concise, human-readable label (never a raw HTML tag like `pre`).
+pub fn readable_element_label(page: &PageElement, role: &str, name: &str, is_area: bool) -> String {
+    if is_area {
+        return format!(
+            "Area screenshot ({}×{})",
+            page.rect.width.round() as i64,
+            page.rect.height.round() as i64
+        );
+    }
+    if page.sensitive || page.controls {
+        return "Form field (redacted)".to_owned();
+    }
+    let clean_text = page.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !clean_text.is_empty() {
+        return truncate_label(&clean_text, 48);
+    }
+    let clean_name = name.trim();
+    if !clean_name.is_empty() {
+        return truncate_label(clean_name, 48);
+    }
+    human_role_label(role).to_owned()
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn human_role_label(role: &str) -> &'static str {
+    match role.to_ascii_lowercase().as_str() {
+        "a" | "link" => "Link",
+        "button" => "Button",
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "heading" => "Heading",
+        "img" | "image" | "svg" | "figure" | "canvas" => "Image",
+        "pre" | "code" => "Code block",
+        "p" | "paragraph" => "Paragraph",
+        "li" | "listitem" => "List item",
+        "ul" | "ol" | "list" => "List",
+        "table" | "grid" | "tr" | "td" | "th" => "Table",
+        "nav" | "navigation" => "Navigation",
+        "header" | "banner" => "Header",
+        "footer" | "contentinfo" => "Footer",
+        "article" => "Article",
+        "main" => "Main content",
+        "section" | "region" => "Section",
+        _ => "Page element",
+    }
+}
+
 impl ChromiumSession {
-    pub(super) fn set_comment_mode(&mut self, active: bool) -> Result<(), CdpError> {
-        if self.sandbox.is_some() {
-            return Ok(());
-        }
-        if active {
-            let _ = self.send_cdp("DOM.enable", json!({}));
-            let _ = self.send_cdp("Overlay.enable", json!({}));
-            let _ = self.send_cdp("DOM.getDocument", json!({ "depth": 0, "pierce": true }));
-            let params: Value =
-                serde_json::from_str(&inspect_params()).unwrap_or_else(|_| json!({}));
-            let _ = self.send_cdp("Overlay.setInspectMode", params);
-        } else {
-            let _ = self.send_cdp(
-                "Overlay.setInspectMode",
-                json!({ "mode": "none", "highlightConfig": {} }),
-            );
-            let _ = self.send_cdp("Overlay.hideHighlight", json!({}));
-            let _ = self.send_cdp(HIDE_OUTLINE.0, json!({}));
-            let _ = self.send_cdp("Overlay.disable", json!({}));
-            let _ = self.send_cdp("DOM.disable", json!({}));
-        }
+    pub(super) fn set_comment_mode(&mut self, _active: bool) -> Result<(), CdpError> {
+        // N2: hover outline and markers are painted in GPUI over the live frame (thin 1 px blue
+        // border, zero DevTools tooltip/fill).
         Ok(())
     }
 
-    pub(super) fn hover_comment_node(&mut self, x: f64, y: f64) -> Result<(), CdpError> {
+    pub(super) fn hover_comment_node(
+        &mut self,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<(f64, f64, f64, f64)>, CdpError> {
         if self.sandbox.is_some() || !x.is_finite() || !y.is_finite() {
-            return Ok(());
+            return Ok(None);
         }
-        let Ok(loc) = self.send_cdp(
-            "DOM.getNodeForLocation",
-            json!({
-                "x": x.round() as i64,
-                "y": y.round() as i64,
-                "includeUserAgentShadowDOM": false,
-            }),
-        ) else {
-            return Ok(());
-        };
-        let Some(backend_id) = loc.get("backendNodeId").and_then(Value::as_i64) else {
-            return Ok(());
-        };
-        let cfg = serde_json::from_str::<Value>(&inspect_params())
-            .ok()
-            .and_then(|v| v.get("highlightConfig").cloned())
-            .unwrap_or_else(|| json!({}));
-        let _ = self.send_cdp(
-            "Overlay.highlightNode",
-            json!({ "highlightConfig": cfg, "backendNodeId": backend_id }),
+        let script = format!(
+            "(() => {{ \
+              const el = document.elementFromPoint({x:.2}, {y:.2}); \
+              if (!el) return null; \
+              const r = el.getBoundingClientRect(); \
+              if (r.width < 1 || r.height < 1) return null; \
+              return {{ x: r.x, y: r.y, w: r.width, h: r.height }}; \
+            }})()"
         );
-        Ok(())
+        let Ok(val) = self.eval_isolated_or_main(&script) else {
+            return Ok(None);
+        };
+        if val.is_null() {
+            return Ok(None);
+        }
+        let (rx, ry, rw, rh) = (
+            val["x"].as_f64().unwrap_or(0.0),
+            val["y"].as_f64().unwrap_or(0.0),
+            val["w"].as_f64().unwrap_or(0.0),
+            val["h"].as_f64().unwrap_or(0.0),
+        );
+        Ok((rw >= 1.0 && rh >= 1.0).then_some((rx, ry, rw, rh)))
     }
 
     pub(super) fn pick_comment_element(
         &mut self,
         x: f64,
         y: f64,
-        anchor_local: (f32, f32),
         tab_id: &str,
     ) -> Result<CommentPickResult, CdpError> {
         if self.sandbox.is_some() {
             return Err(CdpError::Command(
-                "Comment mode is disabled in sandboxed preview.".into(),
+                "Annotation mode is disabled in sandboxed preview.".into(),
             ));
         }
         if !x.is_finite() || !y.is_finite() {
-            return Err(CdpError::Command("Invalid comment coordinates.".into()));
+            return Err(CdpError::Command("Invalid annotation coordinates.".into()));
         }
         let script = format!(
             "(() => {{ \
@@ -149,12 +187,18 @@ impl ChromiumSession {
         let url = val["url"].as_str().unwrap_or(&self.last_url).to_owned();
         let picked = pick_element(&page, role, name, tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
-        let clip = self.capture_clipped_png(page.rect);
+        let readable_label = readable_element_label(&page, role, name, false);
+        // P2-5 / N8: never attach an unmasked PNG of form controls or sensitive fields.
+        let clip = if page.sensitive || page.controls {
+            None
+        } else {
+            self.capture_clipped_png_redacted(page.rect)
+        };
         Ok(CommentPickResult {
             picked,
+            readable_label,
             screenshot_png: clip,
-            anchor_local,
-            is_area: false,
+            css_rect: (page.rect.x, page.rect.y, page.rect.width, page.rect.height),
         })
     }
 
@@ -164,12 +208,11 @@ impl ChromiumSession {
         y: f64,
         w: f64,
         h: f64,
-        anchor_local: (f32, f32),
         tab_id: &str,
     ) -> Result<CommentPickResult, CdpError> {
         if self.sandbox.is_some() {
             return Err(CdpError::Command(
-                "Comment mode is disabled in sandboxed preview.".into(),
+                "Annotation mode is disabled in sandboxed preview.".into(),
             ));
         }
         let rect = ElementRect {
@@ -203,12 +246,13 @@ impl ChromiumSession {
         let url = self.last_url.clone();
         let picked = pick_element(&page, "region", "selected area", tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
-        let clip = self.capture_clipped_png(rect);
+        let readable_label = readable_element_label(&page, "region", "selected area", true);
+        let clip = self.capture_clipped_png_redacted(rect);
         Ok(CommentPickResult {
             picked,
+            readable_label,
             screenshot_png: clip,
-            anchor_local,
-            is_area: true,
+            css_rect: (rect.x, rect.y, rect.width, rect.height),
         })
     }
 
@@ -231,6 +275,21 @@ impl ChromiumSession {
             return Ok(res["result"]["value"].clone());
         }
         self.eval_value(expression)
+    }
+
+    fn capture_clipped_png_redacted(&mut self, rect: ElementRect) -> Option<Vec<u8>> {
+        const MASK_ID: &str = "__sage_secret_mask__";
+        let _ = self.eval_isolated_or_main(&format!(
+            "(() => {{ if (document.getElementById('{MASK_ID}')) return; \
+             const s = document.createElement('style'); s.id = '{MASK_ID}'; \
+             s.textContent = 'input,textarea,[contenteditable]{{color:transparent!important;text-shadow:none!important;-webkit-text-fill-color:transparent!important;}}'; \
+             (document.head || document.documentElement).appendChild(s); }})()"
+        ));
+        let shot = self.capture_clipped_png(rect);
+        let _ = self.eval_isolated_or_main(&format!(
+            "(() => {{ const s = document.getElementById('{MASK_ID}'); if (s) s.remove(); }})()"
+        ));
+        shot
     }
 
     fn capture_clipped_png(&mut self, rect: ElementRect) -> Option<Vec<u8>> {

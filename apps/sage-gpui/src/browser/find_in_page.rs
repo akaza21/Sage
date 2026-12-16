@@ -387,21 +387,33 @@ pub(super) fn render_find_bar(
             )
         })
         .child(
-            nav_icon_btn("browser-find-prev", IconName::ChevronUp, can_step, p)
-                .debug_selector(|| "browser-find-prev".into())
-                .when(can_step, |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| this.step_find_in_page(-1, cx)))
-                }),
+            nav_icon_btn(
+                "browser-find-prev",
+                IconName::ChevronUp,
+                "Previous match",
+                can_step,
+                p,
+            )
+            .debug_selector(|| "browser-find-prev".into())
+            .when(can_step, |d| {
+                d.on_click(cx.listener(|this, _, _, cx| this.step_find_in_page(-1, cx)))
+            }),
         )
         .child(
-            nav_icon_btn("browser-find-next", IconName::ChevronDown, can_step, p)
-                .debug_selector(|| "browser-find-next".into())
-                .when(can_step, |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| this.step_find_in_page(1, cx)))
-                }),
+            nav_icon_btn(
+                "browser-find-next",
+                IconName::ChevronDown,
+                "Next match",
+                can_step,
+                p,
+            )
+            .debug_selector(|| "browser-find-next".into())
+            .when(can_step, |d| {
+                d.on_click(cx.listener(|this, _, _, cx| this.step_find_in_page(1, cx)))
+            }),
         )
         .child(
-            nav_icon_btn("browser-find-close", IconName::Close, true, p)
+            nav_icon_btn("browser-find-close", IconName::Close, "Close find", true, p)
                 .debug_selector(|| "browser-find-close".into())
                 .on_click(cx.listener(|this, _, window, cx| this.close_find_bar(window, cx))),
         )

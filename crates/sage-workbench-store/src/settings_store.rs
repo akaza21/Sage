@@ -10,7 +10,6 @@ pub(crate) mod access;
 pub(crate) mod agent_chat_split;
 pub(crate) mod agent_rail_view;
 pub(crate) mod artifact_preferences;
-pub(crate) mod browser_developer;
 pub(crate) mod browser_preferences;
 pub(crate) mod browser_tabs;
 pub(crate) mod chat_access;
@@ -107,7 +106,6 @@ impl SettingsStore {
             editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_tabs::migrate(&migration)?;
-            browser_developer::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;
             agent_rail_view::migrate(&migration)?;
             artifact_preferences::migrate(&migration)?;

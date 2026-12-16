@@ -125,7 +125,7 @@ pub(super) fn render_tab_strip(
         .border_color(p.hairline)
         .child(tabs)
         .when(!hidden_audible_ids.is_empty(), |bar| {
-            bar.child(super::browser_tabs::render_hidden_project_audio_btn(
+            bar.child(super::browser_tab_ui::render_hidden_project_audio_btn(
                 hidden_audible_ids.clone(),
                 ent_mute_hidden.clone(),
                 p,
@@ -182,6 +182,7 @@ fn render_tab_pill(
     let ent = cx.entity();
     let ent_hover = cx.entity();
     let ent_mute = cx.entity();
+    let ent_pin = cx.entity();
     let hover_browser_id = match lens {
         RightPaneLens::Browser(id) => Some(id),
         _ => None,
@@ -195,6 +196,16 @@ fn render_tab_pill(
     let audio_state = browser_meta
         .as_ref()
         .and_then(|&(id, has_audio, muted, _, _)| has_audio.then_some((id, muted)));
+    let pin_state = browser_meta.as_ref().and_then(|(id, _, _, _, url)| {
+        let u = url
+            .as_deref()
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))?;
+        let pinned = pane
+            .browsers
+            .get(id)
+            .is_some_and(|b| b.read(cx).is_url_pinned(u));
+        Some((*id, u.to_owned(), pinned))
+    });
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = match lens {
         RightPaneLens::Browser(id) => format!("rp-tab-browser-{id}"),
@@ -237,6 +248,7 @@ fn render_tab_pill(
             });
             ent.update(cx, |pane, cx| {
                 pane.open_popover = None;
+                pane.hovered_browser_tab = None;
                 if lens == RightPaneLens::Artifacts {
                     pane.focus_tracker.unread_artifacts = false;
                 }
@@ -253,7 +265,7 @@ fn render_tab_pill(
                 .child(spec.label),
         )
         .when_some(audio_state, |d, (bid, muted)| {
-            d.child(super::browser_tabs::render_browser_audio_btn(
+            d.child(super::browser_tab_ui::render_browser_audio_btn(
                 bid, muted, ent_mute, p,
             ))
         })
@@ -267,8 +279,18 @@ fn render_tab_pill(
                     .bg(p.accent),
             )
         })
+        .when_some(pin_state, |d, (bid, pin_url, is_pinned)| {
+            d.child(super::browser_tab_ui::render_browser_tab_pin_btn(
+                bid,
+                pin_url,
+                is_pinned,
+                group_name.clone(),
+                ent_pin,
+                p,
+            ))
+        })
         .when(spec.closable, |d| {
-            d.child(tab_close_btn(
+            d.child(super::browser_tab_ui::tab_close_btn(
                 format!("{tag}-x"),
                 Some(dbg_close),
                 on,
@@ -288,38 +310,6 @@ fn render_tab_pill(
                 },
             ))
         })
-}
-
-fn tab_close_btn(
-    id: String,
-    dbg: Option<String>,
-    always_visible: bool,
-    group_name: SharedString,
-    p: &SagePalette,
-    on_click: impl Fn(&mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(SharedString::from(id))
-        .when_some(dbg, |d, sel| d.debug_selector(move || sel.clone()))
-        .size(px(16.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .when(!always_visible, |d| {
-            d.invisible().group_hover(group_name, |s| s.visible())
-        })
-        .hover(|h| h.bg(p.fill_soft))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            on_click(cx);
-        })
-        .child(
-            Icon::new(IconName::Close)
-                .size(px(10.0))
-                .text_color(p.text_muted),
-        )
 }
 
 fn render_terminal_tab_pill(
@@ -409,7 +399,7 @@ fn render_terminal_tab_pill(
                 .child(label)
                 .into_any_element()
         })
-        .child(tab_close_btn(
+        .child(super::browser_tab_ui::tab_close_btn(
             format!("{tag}-x"),
             None,
             active,

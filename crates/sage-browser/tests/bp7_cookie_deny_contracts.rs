@@ -132,3 +132,110 @@ fn bp8_download_folder_refuses_unc_and_registry_enforces_caps() {
     assert!(!reg.clear_finished().is_empty());
     let _ = std::fs::remove_dir_all(&local);
 }
+
+#[test]
+fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
+    use sage_browser::{
+        DownloadDeadline, DownloadPublishMode, DownloadRegistry, NavigationProvenance,
+        publish_staged, publish_staged_cross_volume,
+    };
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    let base = std::env::temp_dir().join(format!("sage-w47-stg-{}", uuid::Uuid::new_v4()));
+    let src_dir = base.join("src");
+    let dst_dir = base.join("dst");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    // P2-1: cross-volume publish streams multi-MB file without 3 s deadline loss and leaves 0 orphans.
+    let payload = vec![0x5Au8; 2 * 1024 * 1024];
+    let staged_ok = src_dir.join("large.bin");
+    std::fs::write(&staged_ok, &payload).unwrap();
+    let cancel = AtomicBool::new(false);
+    let landed = publish_staged_cross_volume(
+        &staged_ok,
+        &dst_dir,
+        "large.bin",
+        DownloadPublishMode::Unique,
+        &cancel,
+    )
+    .expect("cross-volume publish succeeds");
+    assert_eq!(std::fs::read(&landed).unwrap().len(), payload.len());
+    assert!(!staged_ok.exists(), "source removed only after Ok publish");
+    let orphans: Vec<_> = std::fs::read_dir(&dst_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".sage-download-")
+        })
+        .collect();
+    assert!(
+        orphans.is_empty(),
+        "P2-1: zero .sage-download-* orphans: {orphans:?}"
+    );
+
+    // P2-1 / P3-3: canceled cross-volume copy preserves staged source and leaves zero orphans.
+    let staged_fail = src_dir.join("retryable.bin");
+    std::fs::write(&staged_fail, b"keep-for-retry").unwrap();
+    let canceled = AtomicBool::new(true);
+    let err = publish_staged_cross_volume(
+        &staged_fail,
+        &dst_dir,
+        "retryable.bin",
+        DownloadPublishMode::Unique,
+        &canceled,
+    )
+    .expect_err("canceled copy must fail");
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(
+        std::fs::read(&staged_fail).unwrap(),
+        b"keep-for-retry",
+        "P2-1/P3-3: staged source must survive publish failure"
+    );
+    let orphans2: Vec<_> = std::fs::read_dir(&dst_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".sage-download-")
+        })
+        .collect();
+    assert!(
+        orphans2.is_empty(),
+        "P2-1: cleanup removes temp dir on failure"
+    );
+
+    // P3-1: ReplaceConfirmed overwrites an existing target; Unique allocates (1).
+    let staged_rep = src_dir.join("replace.txt");
+    std::fs::write(&staged_rep, b"v2").unwrap();
+    std::fs::write(dst_dir.join("target.txt"), b"v1").unwrap();
+    let out = publish_staged(
+        &staged_rep,
+        &dst_dir,
+        "target.txt",
+        DownloadPublishMode::ReplaceConfirmed,
+        DownloadDeadline::after(Duration::from_secs(3)),
+        &cancel,
+    )
+    .expect("confirmed Save As replacement succeeds");
+    assert_eq!(out, dst_dir.join("target.txt"));
+    assert_eq!(std::fs::read(&out).unwrap(), b"v2");
+
+    // P3-13: opaque data:/blob: source stores empty origin (no fake about.blank), while file: fails.
+    let mut reg = DownloadRegistry::default();
+    reg.set_provenance("t1", NavigationProvenance::User);
+    let id = reg
+        .begin("t1", "", "blob.txt")
+        .expect("opaque empty source admitted");
+    assert_eq!(reg.entries.get(&id).unwrap().source, "");
+    assert!(
+        reg.begin("t1", "file:///C:/Windows/win.ini", "x.txt")
+            .is_err()
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

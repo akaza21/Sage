@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-#[cfg(any(windows, test, feature = "test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 use super::io;
 #[cfg(windows)]
 use super::io::Deadline;
@@ -91,8 +91,13 @@ impl Reservation {
             .and_then(|path| super::folder::admit_folder_before(path, deadline))
             .ok_or_else(|| std::io::Error::other("download folder unavailable"))?;
         deadline.check()?;
-        let path = staging.publish(&folder, &self.name, deadline)?;
-        staging.cleanup(deadline);
+        let path = staging.publish(
+            &folder,
+            &self.name,
+            super::staging::PublishMode::Unique,
+            deadline,
+        )?;
+        staging.cleanup();
         deadline.check()?;
         Ok(path)
     }
@@ -159,12 +164,11 @@ impl Reservation {
 
     #[cfg(windows)]
     pub fn discard(mut self) {
-        let deadline = io::cleanup_deadline();
         if let Some(placeholder) = self.placeholder.take() {
             placeholder.delete_if_empty();
         }
         if let Some(staging) = self.staging.take() {
-            staging.cleanup(deadline);
+            staging.cleanup();
         }
     }
 }
@@ -192,7 +196,7 @@ impl Drop for Reservation {
             }
             #[cfg(windows)]
             if let Some(staging) = staging {
-                staging.cleanup(deadline);
+                staging.cleanup();
             }
         });
     }

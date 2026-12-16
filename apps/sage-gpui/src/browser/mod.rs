@@ -11,7 +11,9 @@ mod chromium_nav;
 mod clear_data;
 mod comment;
 mod comment_cdp;
+mod comment_ui;
 mod console_drawer;
+mod context_menu;
 mod dom_scripts;
 mod downloads;
 mod downloads_actions;
@@ -30,7 +32,6 @@ mod ntp;
 mod omnibox;
 mod omnibox_rules;
 mod pin_actions;
-mod pinned;
 mod popup_target;
 mod preview;
 mod preview_fallback;
@@ -47,26 +48,24 @@ mod worker;
 mod worker_dispatch;
 
 pub use cdp_wire::extract_top_level_cdp_id;
-pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
+pub use chromium_launch::{
+    build_chromium_launch_args, build_chromium_launch_args_for_mode, normalize_browser_user_agent,
+};
 pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
 };
-pub use comment::build_comment_chip_payload;
+pub use comment_cdp::readable_element_label;
 pub use console_drawer::{ConsoleDrawerState, ConsoleFilter};
 pub use downloads::{
-    DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot,
-    configure_download_host_for_session, has_active_downloads, has_download_entries,
-    sync_download_preferences, take_download_toasts, teardown_download_host_for_session,
+    DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot, has_active_downloads,
+    has_download_entries, sync_download_preferences, take_download_toasts,
 };
 pub use downloads_actions::{
-    cancel_download, clear_finished_downloads, open_download, remove_download,
-    show_download_in_folder,
+    cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
+    open_download, remove_download, retry_download, show_download_in_folder,
 };
-pub use downloads_ops::{
-    complete_save_as_download, discard_dangerous_download, handle_cdp_download_event,
-    keep_dangerous_download,
-};
+pub use downloads_ops::{complete_save_as_download, handle_cdp_download_event};
 pub use favicons::{cache_favicon_png, decode_admitted_favicon_data_url, render_site_favicon};
 pub(crate) use favicons::{flush_dropped_favicons, hydrate_favicons_from_history};
 pub use fetch::{
@@ -134,7 +133,6 @@ pub struct BrowserPane {
     pub(super) url_input: Entity<InputState>,
     pub(super) ntp_input: Entity<InputState>,
     pub(super) find_input: Entity<InputState>,
-    pub(super) comment_input: Entity<InputState>,
     pub(super) pin_title_input: Entity<InputState>,
     pub(super) pin_url_input: Entity<InputState>,
     viewport: DeviceViewport,
@@ -142,13 +140,14 @@ pub struct BrowserPane {
     pub(super) zoom_pct: u32,
     pub(super) comment_mode: bool,
     comment_drag: Option<comment::CommentDrag>,
-    comment_target: Option<comment::CommentPickResult>,
-    pub(super) comment_ordinal: u8,
-    pub(super) pending_comment_focus: bool,
+    annotation: comment::AnnotationState,
     pub(super) last_comment_hover: Option<(std::time::Instant, f64, f64)>,
     pub(super) console: console_drawer::ConsoleDrawerState,
     pub(super) menu_open: bool,
     pub(super) downloads_open: bool,
+    nav_history_menu: Option<context_menu::NavHistoryMenu>,
+    page_context_menu: Option<context_menu::PageContextMenuState>,
+    pub(super) page_context_seq: u64,
     pub(super) last_downloads_rev: u64,
     pub(super) downloads_watch_task: Option<Task<()>>,
     pub(super) find_open: bool,
@@ -159,7 +158,6 @@ pub struct BrowserPane {
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) pinned_project_id: Option<String>,
     pub(super) pin_form_open: bool,
-    pub(super) confirm_delete_pin_id: Option<String>,
     pub(super) current_url: Option<String>,
     surface: EngineSurface,
     last_live_frame: Option<LiveFrame>,
@@ -190,6 +188,9 @@ pub struct BrowserPane {
     pub(super) autofill_error: Option<String>,
     pub(super) autofill_url: Option<String>,
     pub(super) autofill_task: Option<Task<()>>,
+    pub(super) autofill_has_saved: bool,
+    pub(super) autofill_probe_origin: Option<String>,
+    pub(super) autofill_probe_task: Option<Task<()>>,
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
@@ -207,7 +208,6 @@ pub struct BrowserPane {
     pub(super) programmatic_url_value: Option<String>,
     omnibox: omnibox::OmniboxState,
     ntp: ntp::NtpState,
-    pub(super) last_show_full_url: bool,
     pub(super) mode: BrowserPaneMode,
     pub(super) browser_tab_id: Option<u64>,
     _subscriptions: Vec<Subscription>,
@@ -279,7 +279,6 @@ impl Render for BrowserPane {
                     .when(self.device_toolbar_open, |el| {
                         el.child(toolbar::render_device_bar(self, palette, cx))
                     })
-                    .child(pinned::render_pinned_strip(self, palette, cx))
             })
             .child(
                 v_flex()

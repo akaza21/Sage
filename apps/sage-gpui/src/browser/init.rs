@@ -14,11 +14,10 @@ use super::downloads::{
     downloads_revision, has_active_downloads, has_pending_download_side_effects,
     take_download_toasts,
 };
-use super::downloads_actions::cancel_download;
-use super::downloads_ops::{
-    claim_next_save_as_prompt, complete_save_as_download, finish_save_as_dialog,
-    resolve_save_as_initial_dir,
+use super::downloads_actions::{
+    cancel_download, claim_next_save_as_prompt, finish_save_as_dialog, resolve_save_as_initial_dir,
 };
+use super::downloads_ops::complete_save_as_download;
 use super::viewport_hygiene::{ArtifactSandboxConfig, BrowserPaneMode};
 use super::warm_start::{DeviceViewport, EngineSurface};
 use super::{BROWSER_URL_PLACEHOLDER, BrowserPane, ntp, omnibox};
@@ -67,7 +66,6 @@ impl BrowserPane {
         let url_input = mk_input(BROWSER_URL_PLACEHOLDER, window, cx);
         let ntp_input = mk_input(BROWSER_URL_PLACEHOLDER, window, cx);
         let find_input = mk_input("Find in page…", window, cx);
-        let comment_input = mk_input("Add comment for agent…", window, cx);
         let pin_title_input = mk_input("App title", window, cx);
         let pin_url_input = mk_input("https://example.com", window, cx);
 
@@ -90,15 +88,6 @@ impl BrowserPane {
                     this.step_find_in_page(if *secondary || *shift { -1 } else { 1 }, cx);
                 }
                 _ => {}
-            },
-        );
-        let comment_sub = cx.subscribe_in(
-            &comment_input,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_comment_card(window, cx);
-                }
             },
         );
         let pin_url_sub = cx.subscribe_in(
@@ -135,12 +124,11 @@ impl BrowserPane {
                 }
             }
         });
-        let (project_id, last_dark_mode, last_show_full_url) = {
+        let (project_id, last_dark_mode) = {
             let s = state.read(cx);
             (
                 s.active_project.as_ref().map(|p| p.id.clone()),
                 s.palette().is_dark,
-                s.browser_prefs.show_full_url,
             )
         };
         let scale = f64::from(window.scale_factor()).clamp(1.0, 4.0);
@@ -149,7 +137,6 @@ impl BrowserPane {
             url_input,
             ntp_input,
             find_input,
-            comment_input,
             pin_title_input,
             pin_url_input,
             viewport: DeviceViewport::Desktop,
@@ -157,13 +144,14 @@ impl BrowserPane {
             zoom_pct: 100,
             comment_mode: false,
             comment_drag: None,
-            comment_target: None,
-            comment_ordinal: 1,
-            pending_comment_focus: false,
+            annotation: super::comment::AnnotationState::default(),
             last_comment_hover: None,
             console: super::console_drawer::ConsoleDrawerState::default(),
             menu_open: false,
             downloads_open: false,
+            nav_history_menu: None,
+            page_context_menu: None,
+            page_context_seq: 0,
             last_downloads_rev: 0,
             downloads_watch_task: None,
             find_open: false,
@@ -174,7 +162,6 @@ impl BrowserPane {
             pinned_apps: Vec::new(),
             pinned_project_id: project_id.clone(),
             pin_form_open: false,
-            confirm_delete_pin_id: None,
             current_url: None,
             surface: EngineSurface::Idle,
             last_live_frame: None,
@@ -205,6 +192,9 @@ impl BrowserPane {
             autofill_error: None,
             autofill_url: None,
             autofill_task: None,
+            autofill_has_saved: false,
+            autofill_probe_origin: None,
+            autofill_probe_task: None,
             pane_focus: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             pending_preview_focus: false,
@@ -222,14 +212,12 @@ impl BrowserPane {
             programmatic_url_value: None,
             omnibox: omnibox::OmniboxState::default(),
             ntp: ntp::NtpState::new(mode.is_artifact_sandbox()),
-            last_show_full_url,
             mode,
             browser_tab_id,
             _subscriptions: vec![
                 url_sub,
                 ntp_sub,
                 find_sub,
-                comment_sub,
                 pin_url_sub,
                 state_sub,
                 release_sub,
@@ -239,6 +227,28 @@ impl BrowserPane {
         if !pane.mode.is_artifact_sandbox() {
             pane.refresh_pinned_apps_async(project_id, cx);
             pane.refresh_ntp_dev_servers(false, cx);
+            let history = pane.state.read(cx).runtime.browsing_history();
+            if super::downloads::bind_downloads_history(history.clone()) {
+                cx.spawn(async move |this, cx| {
+                    let rows = cx
+                        .background_executor()
+                        .spawn(async move {
+                            history
+                                .list_downloads()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|row| {
+                                    let missing = !std::path::Path::new(&row.final_path).exists();
+                                    (row, missing)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .await;
+                    super::downloads::apply_hydrated_downloads(rows);
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
         }
         pane
     }
@@ -349,9 +359,7 @@ impl BrowserPane {
         if let Some(url) = self.pending_url_sync.take() {
             self.set_url_input_value(url, window, cx);
         }
-        let cur_show_full = self.state.read(cx).browser_prefs.show_full_url;
-        if cur_show_full != self.last_show_full_url {
-            self.last_show_full_url = cur_show_full;
+        if !self.url_focused && !self.url_dirty && window.is_window_active() {
             self.sync_unfocused_url_display(window, cx);
         }
         if self.ntp.needs_autofocus
@@ -366,11 +374,6 @@ impl BrowserPane {
             if !self.url_focused && self.pane_focus.contains_focused(window, cx) {
                 window.focus(&self.preview_focus, cx);
             }
-        }
-        if self.pending_comment_focus && self.comment_target.is_some() {
-            self.pending_comment_focus = false;
-            self.comment_input
-                .update(cx, |inp, cx| inp.focus(window, cx));
         }
         if self.pending_clear_pin_inputs {
             self.pending_clear_pin_inputs = false;
