@@ -1120,11 +1120,40 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         vcx.debug_bounds("rp-browser-tab-hover-preview").is_some(),
         "P3-10: hover preview stays open across PopoverDismissRegistry::dismiss_all"
     );
-    vcx.simulate_click(tab1_b.origin, Modifiers::none());
+    // NN4: clicking outside the right pane (e.g. composer) dismisses the hover preview, AND
+    // opening + closing Settings overlay never resurrects the stale hover card.
+    vcx.simulate_click(
+        gpui::point(gpui::px(80.0), gpui::px(260.0)),
+        Modifiers::none(),
+    );
     draw(&mut vcx);
     assert!(
         vcx.debug_bounds("rp-browser-tab-hover-preview").is_none(),
-        "MM4: mouse-down in right pane must dismiss tab hover preview"
+        "NN4: mouse-down outside right pane (composer) must dismiss tab hover preview"
+    );
+    vcx.simulate_mouse_move(tab2_b.center(), None, Modifiers::none());
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("rp-browser-tab-hover-preview").is_some(),
+        "NN4: fresh hover re-opens tab preview"
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.open_browser_settings(BrowserSettingsTarget::History, cx);
+    });
+    draw(&mut vcx);
+    vcx.simulate_mouse_move(
+        gpui::point(gpui::px(80.0), gpui::px(260.0)),
+        None,
+        Modifiers::none(),
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("rp-browser-tab-hover-preview").is_none(),
+        "NN4: closing Settings must not resurrect stale tab preview card"
     );
 
     // 2. LL7/P2-6/MM5: ⋯ menu omits Print (scope cut) and Import, includes Zoom reset,
@@ -1197,16 +1226,31 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
             std::time::Instant::now() < deadline,
             "LL9: History Today section header did not load"
         );
-        std::thread::yield_now();
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(
-        s_vcx.debug_bounds("browser-history-row-2").is_some()
-            && s_vcx.debug_bounds("browser-history-row-1").is_none()
-            && s_vcx.debug_bounds("browser-history-count-2").is_some()
-            && s_vcx.debug_bounds("browser-history-time-2").is_some()
-            && s_vcx.debug_bounds("browser-history-row-3").is_some()
-            && s_vcx.debug_bounds("browser-history-row-4").is_some(),
-        "LL9/MM6: grouped duplicate, title-less visit, and previous-day visit must all render"
+        s_vcx.debug_bounds("browser-history-row-2").is_some(),
+        "LL9: latest grouped same-day visit row-2 must render"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-row-1").is_none(),
+        "LL9: duplicate same-day visit row-1 must be folded into row-2"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-count-2").is_some(),
+        "LL9: ×2 badge must render for grouped same-day visit"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-time-2").is_some(),
+        "LL9: HH:MM time column must render"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-row-3").is_some(),
+        "MM6: title-less visit row-3 must render"
+    );
+    assert!(
+        s_vcx.debug_bounds("browser-history-row-4").is_some(),
+        "LL9: previous-day visit row-4 must render"
     );
 
     let _ = std::fs::remove_dir_all(&base);

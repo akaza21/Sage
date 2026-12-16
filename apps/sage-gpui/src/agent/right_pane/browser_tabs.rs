@@ -69,7 +69,8 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let (pending_navs, pending_unloads, tabs_snapshot, active_visible_id) =
+        crate::state::WorkbenchState::drain_dropped_chip_thumbnails(cx);
+        let (pending_navs, pending_unloads, tabs_snapshot, active_visible_id, hover_sig) =
             self.state.update(cx, |s, _| {
                 let navs = std::mem::take(&mut s.pending_browser_navs);
                 let unloads = s.take_pending_browser_unloads();
@@ -78,15 +79,25 @@ impl AgentRightPane {
                     .iter()
                     .map(|t| (t.id, t.audible, t.muted))
                     .collect();
-                let active = (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                    && s.right_pane_open)
-                    .then_some(s.right_pane_lens)
-                    .and_then(|l| match l {
-                        RightPaneLens::Browser(id) => Some(id),
-                        _ => None,
-                    });
-                (navs, unloads, tabs, active)
+                let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                    && s.right_pane_open
+                    && s.overlay.is_none();
+                let active = in_agent.then_some(s.right_pane_lens).and_then(|l| match l {
+                    RightPaneLens::Browser(id) => Some(id),
+                    _ => None,
+                });
+                let sig = (
+                    in_agent,
+                    s.active_chat_id.clone(),
+                    s.right_pane_lens,
+                    active.and_then(|id| s.browser_tab_meta(id)?.url.clone()),
+                );
+                (navs, unloads, tabs, active, sig)
             });
+        if self.browser_hover.last_context_sig.as_ref() != Some(&hover_sig) {
+            self.browser_hover.last_context_sig = Some(hover_sig);
+            self.dismiss_browser_tab_hover(cx);
+        }
         // W7 (P2-5): route crash/stop/teardown unloads through BrowserTabLifecycle::mark_unloaded.
         // Keep the active visible pane mounted (e.g. Fallback or Stopped UI) so it never loops;
         // drop hidden unloaded panes so re-selecting them wakes cleanly from meta.url.
@@ -131,12 +142,10 @@ impl AgentRightPane {
         let mut actions = self
             .browser_lifecycle
             .set_visible_tab(active_visible_id, now);
-        for id in self.browsers.keys().copied().collect::<Vec<_>>() {
-            if let Some(b) = self.browsers.get(&id) {
-                b.update(cx, |pane, cx| {
-                    pane.set_visible(Some(id) == active_visible_id, cx)
-                });
-            }
+        for (&id, b) in &self.browsers {
+            b.update(cx, |pane, cx| {
+                pane.set_visible(Some(id) == active_visible_id, cx)
+            });
         }
         // Y6 (P2-5): never reuse a stale RSS reading on every render — pass `0` here and apply
         // fresh RSS samples exactly once from the dedicated bounded `schedule_memory_sample_timer`.
@@ -279,10 +288,10 @@ impl AgentRightPane {
     pub(super) fn on_browser_tab_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
         if !hovered {
             if self.browser_hover.hovered_tab == Some(id) {
-                self.browser_hover.hovered_tab = None;
-                cx.notify();
+                self.dismiss_browser_tab_hover(cx);
+            } else {
+                self.browser_hover.hover_task.take_if(|(tid, _)| *tid == id);
             }
-            self.browser_hover.hover_task.take_if(|(tid, _)| *tid == id);
             if let Some(action) = self.browser_lifecycle.on_hover_leave(id) {
                 self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
             }

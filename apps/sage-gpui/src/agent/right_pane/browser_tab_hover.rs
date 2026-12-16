@@ -5,15 +5,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Image, ImageFormat, ImageId, ImageSource, InteractiveElement as _,
-    IntoElement as _, ObjectFit, ParentElement as _, RenderImage, Styled as _, StyledImage as _,
-    SvgRenderer, Task, div, img, prelude::FluentBuilder as _, px, rgb, rgba,
+    AnyElement, App, Context, ImageId, ImageSource, InteractiveElement as _, IntoElement as _,
+    ObjectFit, ParentElement as _, RenderImage, Styled as _, StyledImage as _, Task, Window, div,
+    img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{StyledExt as _, v_flex};
 
 use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverPlacement, anchor_from_button_bounds, bounds_tracker,
-    clamp_popover_rect,
+    BoundsCell, PopoverPlacement, anchor_from_button_bounds, bounds_tracker, clamp_popover_rect,
 };
 use crate::state::RightPaneLens;
 use crate::theme::SagePalette;
@@ -23,29 +22,19 @@ use super::AgentRightPane;
 const THUMB_MAX_W: u32 = 440;
 const THUMB_MAX_H: u32 = 248;
 
+type HoverContextSig = (bool, Option<String>, RightPaneLens, Option<String>);
+
 /// Groups all inactive-tab hover preview and async thumbnail state owned by `AgentRightPane`.
+#[derive(Default)]
 pub(super) struct BrowserHoverState {
     pub thumbnails: HashMap<u64, (ImageId, Arc<RenderImage>)>,
     pub thumb_tasks: HashMap<u64, Task<()>>,
     pub tab_bounds: HashMap<u64, BoundsCell>,
-    pub preview_bounds: BoundsCell,
+    pub preview_bounds: HashMap<u64, BoundsCell>,
     pub last_active_tab: Option<u64>,
+    pub last_context_sig: Option<HoverContextSig>,
     pub hover_task: Option<(u64, Task<()>)>,
     pub hovered_tab: Option<u64>,
-}
-
-impl Default for BrowserHoverState {
-    fn default() -> Self {
-        Self {
-            thumbnails: HashMap::new(),
-            thumb_tasks: HashMap::new(),
-            tab_bounds: HashMap::new(),
-            preview_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
-            last_active_tab: None,
-            hover_task: None,
-            hovered_tab: None,
-        }
-    }
 }
 
 impl BrowserHoverState {
@@ -54,57 +43,6 @@ impl BrowserHoverState {
             crate::editor::image_tab::drop_render_image(image, cx);
         }
     }
-}
-
-/// Packs raw top-down 32-bit BGRA pixels into a 54-byte uncompressed BMP buffer (zero PNG/zlib
-/// roundtrip — `P2-1`) and builds a GPU `RenderImage`.
-fn bgra_to_render_image(
-    width: u32,
-    height: u32,
-    bgra: &[u8],
-    svg: SvgRenderer,
-) -> Option<Arc<RenderImage>> {
-    let pixel_bytes = u32::try_from(bgra.len()).ok()?;
-    let file_size = 54u32.checked_add(pixel_bytes)?;
-    let mut bmp = Vec::with_capacity(file_size as usize);
-    bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&file_size.to_le_bytes());
-    bmp.extend_from_slice(&0u32.to_le_bytes());
-    bmp.extend_from_slice(&54u32.to_le_bytes());
-    bmp.extend_from_slice(&40u32.to_le_bytes());
-    bmp.extend_from_slice(&width.to_le_bytes());
-    bmp.extend_from_slice(&(-(height as i32)).to_le_bytes());
-    bmp.extend_from_slice(&1u16.to_le_bytes());
-    bmp.extend_from_slice(&32u16.to_le_bytes());
-    bmp.extend_from_slice(&0u32.to_le_bytes());
-    bmp.extend_from_slice(&pixel_bytes.to_le_bytes());
-    bmp.extend_from_slice(&[0u8; 16]);
-    bmp.extend_from_slice(bgra);
-    Image::from_bytes(ImageFormat::Bmp, bmp)
-        .to_image_data(svg)
-        .ok()
-}
-
-fn downsample_frame_to_thumbnail(
-    src: &Arc<RenderImage>,
-    svg: SvgRenderer,
-) -> Option<Arc<RenderImage>> {
-    let sz = src.size(0);
-    let (sw, sh) = (u32::from(sz.width), u32::from(sz.height));
-    if sw == 0 || sh == 0 {
-        return None;
-    }
-    let bytes = src.as_bytes(0)?;
-    if bytes.len() != (sw as usize).checked_mul(sh as usize)?.checked_mul(4)? {
-        return None;
-    }
-    let scale = (THUMB_MAX_W as f64 / sw as f64)
-        .min(THUMB_MAX_H as f64 / sh as f64)
-        .min(1.0);
-    let tw = ((sw as f64 * scale).round() as u32).clamp(1, THUMB_MAX_W);
-    let th = ((sh as f64 * scale).round() as u32).clamp(1, THUMB_MAX_H);
-    let scaled = crate::browser::downsample_bgra(bytes, sw, sh, tw, th);
-    bgra_to_render_image(tw, th, &scaled, svg)
 }
 
 impl AgentRightPane {
@@ -121,28 +59,23 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         for &id in open_ids {
-            self.browser_hover
-                .tab_bounds
-                .entry(id)
-                .or_insert_with(|| std::rc::Rc::new(std::cell::Cell::new(None)));
+            self.browser_hover.tab_bounds.entry(id).or_default();
         }
         self.browser_hover
             .tab_bounds
             .retain(|id, _| open_ids.contains(id));
         self.browser_hover
+            .preview_bounds
+            .retain(|id, _| open_ids.contains(id));
+        self.browser_hover
             .thumb_tasks
             .retain(|id, _| open_ids.contains(id));
-        let closed: Vec<u64> = self
+        for (_, (_, old)) in self
             .browser_hover
             .thumbnails
-            .keys()
-            .copied()
-            .filter(|id| !open_ids.contains(id))
-            .collect();
-        for id in closed {
-            if let Some((_, old)) = self.browser_hover.thumbnails.remove(&id) {
-                crate::editor::image_tab::drop_render_image(old, cx);
-            }
+            .extract_if(|id, _| !open_ids.contains(id))
+        {
+            crate::editor::image_tab::drop_render_image(old, cx);
         }
     }
 
@@ -169,7 +102,14 @@ impl AgentRightPane {
         let task = cx.spawn(async move |this, cx| {
             let scaled = cx
                 .background_executor()
-                .spawn(async move { downsample_frame_to_thumbnail(&frame_img, svg) })
+                .spawn(async move {
+                    crate::state::WorkbenchState::downscale_render_image(
+                        &frame_img,
+                        THUMB_MAX_W,
+                        THUMB_MAX_H,
+                        svg,
+                    )
+                })
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 pane.browser_hover.thumb_tasks.remove(&id);
@@ -205,14 +145,8 @@ impl AgentRightPane {
         }
         pane.and_then(|b| b.current_url().map(str::to_owned))
             .or_else(|| meta.url.clone())
-            .and_then(|u| url::Url::parse(&u).ok())
-            .and_then(|p| {
-                let h = p.host_str()?;
-                Some(
-                    p.port()
-                        .map_or_else(|| h.to_owned(), |port| format!("{h}:{port}")),
-                )
-            })
+            .map(|u| crate::browser::format_display_url(&u, false))
+            .filter(|h| !h.is_empty())
             .unwrap_or_else(|| "Browser".to_owned())
     }
 }
@@ -221,24 +155,29 @@ impl AgentRightPane {
 /// inactive browser tab (`LL3`/`P3-11`/`MM4`/`P3-10`, ref `16-tab-hover-preview.png`).
 /// Does not register in `PopoverDismissRegistry` so Escape in composer/address bar is never stolen.
 pub(super) fn render_browser_tab_hover_preview(
-    pane: &AgentRightPane,
+    pane: &mut AgentRightPane,
+    window: &Window,
     p: &SagePalette,
     cx: &mut Context<AgentRightPane>,
 ) -> Option<AnyElement> {
-    if pane.open_popover.is_some() || pane.file_context_menu.is_some() {
-        return None;
-    }
     let bid = pane.browser_hover.hovered_tab?;
     let s = pane.state.read(cx);
-    if s.right_pane_lens == RightPaneLens::Browser(bid) {
-        return None;
-    }
-    if let RightPaneLens::Browser(active_id) = s.right_pane_lens
-        && pane
+    let has_popover = pane.open_popover.is_some()
+        || pane.file_context_menu.is_some()
+        || s.overlay.is_some()
+        || matches!(s.right_pane_lens, RightPaneLens::Browser(aid) if pane
             .browsers
-            .get(&active_id)
-            .is_some_and(|b| b.read(cx).has_open_popover())
-    {
+            .get(&aid)
+            .is_some_and(|b| b.read(cx).has_open_popover()));
+    let pointer_left = pane
+        .browser_hover
+        .tab_bounds
+        .get(&bid)
+        .and_then(|c| c.get())
+        .is_some_and(|b| !b.contains(&window.mouse_position()));
+    if has_popover || pointer_left || s.right_pane_lens == RightPaneLens::Browser(bid) {
+        pane.browser_hover.hovered_tab = None;
+        pane.browser_hover.hover_task = None;
         return None;
     }
     let meta = s.browser_tab_meta(bid)?;
@@ -257,19 +196,13 @@ pub(super) fn render_browser_tab_hover_preview(
         .thumbnails
         .get(&bid)
         .map(|(_, image)| Arc::clone(image));
-    let (card_bg, title_fg, host_fg, border_fg) = if p.is_dark {
-        (
-            rgb(0x202022).into(),
-            rgb(0xf4f4f5).into(),
-            rgb(0xa1a1aa).into(),
-            rgba(0xffffff1f).into(),
-        )
-    } else {
-        (p.popover, p.text_primary, p.text_muted, p.hairline_strong)
-    };
-    let card_h = pane
+    let preview_cell = pane
         .browser_hover
         .preview_bounds
+        .entry(bid)
+        .or_default()
+        .clone();
+    let card_h = preview_cell
         .get()
         .map(|b| f32::from(b.size.height))
         .filter(|h| *h > 16.0)
@@ -282,11 +215,11 @@ pub(super) fn render_browser_tab_hover_preview(
         .p(px(8.0))
         .gap(px(6.0))
         .rounded(px(10.0))
-        .bg(card_bg)
+        .bg(p.popover)
         .border_1()
-        .border_color(border_fg)
+        .border_color(p.hairline_strong)
         .shadow_md()
-        .child(bounds_tracker(pane.browser_hover.preview_bounds.clone()))
+        .child(bounds_tracker(preview_cell))
         .child(
             v_flex()
                 .gap(px(1.0))
@@ -294,7 +227,7 @@ pub(super) fn render_browser_tab_hover_preview(
                     div()
                         .text_size(px(12.0))
                         .font_semibold()
-                        .text_color(title_fg)
+                        .text_color(p.text_primary)
                         .truncate()
                         .child(title),
                 )
@@ -302,7 +235,7 @@ pub(super) fn render_browser_tab_hover_preview(
                     col.child(
                         div()
                             .text_size(px(11.0))
-                            .text_color(host_fg)
+                            .text_color(p.text_muted)
                             .truncate()
                             .child(h),
                     )
@@ -329,26 +262,12 @@ pub(super) fn render_browser_tab_hover_preview(
         });
     let (left, top) = if let Some(root) = pane.root_bounds.get() {
         let (rx, ry) = (f32::from(root.origin.x), f32::from(root.origin.y));
-        let (anchor, center) = match pane
-            .browser_hover
-            .tab_bounds
-            .get(&bid)
-            .filter(|cell| cell.get().is_some())
-        {
-            Some(cell) => (
-                anchor_from_button_bounds(cell, gpui::point(px(rx + 12.0), px(ry + 22.0))),
-                true,
-            ),
-            None => (
-                PopoverAnchor::Button {
-                    left: rx + 12.0,
-                    top: ry + 8.0,
-                    right: rx + 120.0,
-                    bottom: ry + 36.0,
-                },
-                false,
-            ),
-        };
+        let fallback_cell = BoundsCell::default();
+        let tab_cell = pane.browser_hover.tab_bounds.get(&bid);
+        let anchor = anchor_from_button_bounds(
+            tab_cell.unwrap_or(&fallback_cell),
+            gpui::point(px(rx + 12.0), px(ry + 22.0)),
+        );
         let pos = clamp_popover_rect(PopoverPlacement {
             anchor,
             width: 236.0,
@@ -358,7 +277,7 @@ pub(super) fn render_browser_tab_hover_preview(
             container_origin: (rx, ry),
             min_left: 8.0,
             prefer_below: true,
-            center_horizontally: center,
+            center_horizontally: tab_cell.is_some(),
             gap_above: 6.0,
             gap_below: 6.0,
         });

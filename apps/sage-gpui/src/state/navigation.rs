@@ -256,7 +256,7 @@ impl WorkbenchState {
         self.pending_sends.remove(chat_id);
         self.chat_selections.remove(chat_id);
         self.composer_attachments.remove(chat_id);
-        self.composer_context_chips.remove(chat_id);
+        super::composer_chips::queue_drop_chips(self.composer_context_chips.remove(chat_id));
         self.restored_drafts.remove(chat_id);
         self.composer_drafts.remove(chat_id);
         self.composer_plan_modes.remove(chat_id);

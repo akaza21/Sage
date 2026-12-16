@@ -1,7 +1,8 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
 mod identity;
-pub(super) use identity::build_client_identity;
+use identity::launch_user_agent_for_binary;
+pub(super) use identity::{HIGH_ENTROPY_HINTS_JS, build_identity_from_high_entropy};
 
 #[cfg(unix)]
 use std::fs::File;
@@ -176,14 +177,6 @@ pub(super) struct LaunchedTarget {
     pub version_info: serde_json::Value,
 }
 
-impl LaunchedTarget {
-    /// Releases the persistent profile lock file immediately (used when a crashed host is being
-    /// replaced while older handles still drop — `P3-5`).
-    pub(super) fn release_profile_lock(&mut self) {
-        let _ = self.profile_lock.take();
-    }
-}
-
 impl Drop for LaunchedTarget {
     fn drop(&mut self) {
         self.process.terminate();
@@ -196,11 +189,11 @@ impl Drop for LaunchedTarget {
 
 /// Detects an installed OS Chromium/Edge binary without spawning any process.
 pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
-    if let Some(raw) = std::env::var_os("SAGE_CHROMIUM_PATH") {
-        let p = PathBuf::from(raw);
-        if p.is_file() {
-            return Some(p);
-        }
+    if let Some(p) = std::env::var_os("SAGE_CHROMIUM_PATH")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        return Some(p);
     }
     #[cfg(target_os = "windows")]
     {
@@ -295,11 +288,12 @@ pub fn build_chromium_launch_args_for_mode(
     artifact_sandbox_allowed_url: Option<&str>,
 ) -> Vec<String> {
     let sb = artifact_sandbox_allowed_url.is_some();
-    let disabled_features = if sb {
+    let disabled = if sb {
         format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
     } else {
         format!("--disable-features={BASE_DISABLED_FEATURES}")
     };
+    let ua = launch_user_agent_for_binary(detect_chromium_binary().as_deref());
     let mut args: Vec<String> = [
         "--headless=new",
         "--disable-gpu",
@@ -320,32 +314,30 @@ pub fn build_chromium_launch_args_for_mode(
         } else {
             "--renderer-process-limit=12"
         },
-        disabled_features.as_str(),
         "--remote-debugging-pipe",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
+    args.extend([disabled, format!("--user-agent={ua}")]);
     if let Some(allowed_url) = artifact_sandbox_allowed_url {
         let bypass = match sandbox_allowed_host_port(allowed_url) {
             Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
             None => "--proxy-bypass-list=<-loopback>".to_owned(),
         };
-        args.extend(
-            [
-                "--mute-audio",
-                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                "--proxy-server=http://127.0.0.1:9",
-            ]
-            .into_iter()
-            .map(str::to_owned),
-        );
-        args.push(bypass);
+        args.extend([
+            "--mute-audio".to_owned(),
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned(),
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned(),
+            "--proxy-server=http://127.0.0.1:9".to_owned(),
+            bypass,
+        ]);
     }
-    args.push(format!("--user-data-dir={}", profile_dir.display()));
-    args.push(format!("--window-size={width},{height}"));
-    args.push("about:blank".to_owned());
+    args.extend([
+        format!("--user-data-dir={}", profile_dir.display()),
+        format!("--window-size={width},{height}"),
+        "about:blank".to_owned(),
+    ]);
     args
 }
 

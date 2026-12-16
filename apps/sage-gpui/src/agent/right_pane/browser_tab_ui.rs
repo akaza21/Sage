@@ -14,6 +14,36 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 
+fn tab_mini_icon_btn(
+    id: impl Into<SharedString>,
+    dbg: Option<String>,
+    tip: &'static str,
+    hover_reveal: Option<SharedString>,
+    icon: Icon,
+    p: &SagePalette,
+    on_click: impl Fn(&mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .when_some(dbg, |d, sel| d.debug_selector(move || sel.clone()))
+        .size(px(16.0))
+        .rounded(px(4.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when_some(hover_reveal, |d, group| {
+            d.invisible().group_hover(group, |s| s.visible())
+        })
+        .hover(|h| h.bg(p.fill_soft))
+        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on_click(cx);
+        })
+        .child(icon)
+}
+
 pub(super) fn tab_close_btn(
     id: String,
     dbg: Option<String>,
@@ -22,29 +52,17 @@ pub(super) fn tab_close_btn(
     p: &SagePalette,
     on_click: impl Fn(&mut gpui::App) + 'static,
 ) -> impl gpui::IntoElement {
-    div()
-        .id(SharedString::from(id))
-        .when_some(dbg, |d, sel| d.debug_selector(move || sel.clone()))
-        .size(px(16.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .when(!always_visible, |d| {
-            d.invisible().group_hover(group_name, |s| s.visible())
-        })
-        .hover(|h| h.bg(p.fill_soft))
-        .tooltip(|win, cx| Tooltip::new("Close tab").build(win, cx))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            on_click(cx);
-        })
-        .child(
-            Icon::new(gpui_component::IconName::Close)
-                .size(px(10.0))
-                .text_color(p.text_muted),
-        )
+    tab_mini_icon_btn(
+        id,
+        dbg,
+        "Close tab",
+        (!always_visible).then_some(group_name),
+        Icon::new(gpui_component::IconName::Close)
+            .size(px(10.0))
+            .text_color(p.text_muted),
+        p,
+        on_click,
+    )
 }
 
 pub(super) fn render_hidden_project_audio_btn(
@@ -77,32 +95,23 @@ pub(super) fn render_browser_audio_btn(
     p: &SagePalette,
 ) -> AnyElement {
     let dbg_audio = format!("rp-tab-browser-{bid}-audio");
-    let tip = if muted { "Unmute tab" } else { "Mute tab" };
-    div()
-        .id(SharedString::from(dbg_audio.clone()))
-        .debug_selector(move || dbg_audio.clone())
-        .size(px(16.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|h| h.bg(p.fill_soft))
-        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            ent_mute.update(cx, |pane, cx| pane.toggle_browser_tab_mute(bid, cx));
-        })
-        .child(
-            Icon::new(if muted {
-                AssetIcon::VolumeX
-            } else {
-                AssetIcon::Volume2
-            })
-            .size(px(11.0))
-            .text_color(if muted { p.text_muted } else { p.accent }),
-        )
-        .into_any_element()
+    let icon = Icon::new(if muted {
+        AssetIcon::VolumeX
+    } else {
+        AssetIcon::Volume2
+    })
+    .size(px(11.0))
+    .text_color(if muted { p.text_muted } else { p.accent });
+    tab_mini_icon_btn(
+        dbg_audio.clone(),
+        Some(dbg_audio),
+        if muted { "Unmute tab" } else { "Mute tab" },
+        None,
+        icon,
+        p,
+        move |cx| ent_mute.update(cx, |pane, cx| pane.toggle_browser_tab_mute(bid, cx)),
+    )
+    .into_any_element()
 }
 
 pub(super) fn render_browser_tab_pin_btn(
@@ -114,39 +123,28 @@ pub(super) fn render_browser_tab_pin_btn(
     p: &SagePalette,
 ) -> AnyElement {
     let pin_id = format!("rp-tab-browser-{bid}-pin");
-    let dbg_pin = pin_id.clone();
-    let pin_tip = if is_pinned {
-        "Unpin web app"
+    let icon = Icon::new(if is_pinned {
+        AssetIcon::PinOff
     } else {
-        "Pin web app"
-    };
-    div()
-        .id(SharedString::from(pin_id))
-        .debug_selector(move || dbg_pin.clone())
-        .size(px(16.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .when(!is_pinned, |el| {
-            el.invisible().group_hover(group_name, |s| s.visible())
-        })
-        .hover(|h| h.bg(p.fill_soft))
-        .tooltip(move |win, cx| Tooltip::new(pin_tip).build(win, cx))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
+        AssetIcon::Pin
+    })
+    .size(px(10.5))
+    .text_color(if is_pinned { p.accent } else { p.text_muted });
+    tab_mini_icon_btn(
+        pin_id.clone(),
+        Some(pin_id),
+        if is_pinned {
+            "Unpin web app"
+        } else {
+            "Pin web app"
+        },
+        (!is_pinned).then_some(group_name),
+        icon,
+        p,
+        move |cx| {
             let u = pin_url.clone();
             ent_pin.update(cx, |pane, cx| pane.toggle_browser_tab_pin(bid, u, cx));
-        })
-        .child(
-            Icon::new(if is_pinned {
-                AssetIcon::PinOff
-            } else {
-                AssetIcon::Pin
-            })
-            .size(px(10.5))
-            .text_color(if is_pinned { p.accent } else { p.text_muted }),
-        )
-        .into_any_element()
+        },
+    )
+    .into_any_element()
 }

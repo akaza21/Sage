@@ -23,6 +23,28 @@ const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 type PopupSenderMap = Arc<Mutex<HashMap<String, mpsc::SyncSender<(String, String)>>>>;
 type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
+fn apply_client_identity(bus: &CdpPipeBus, sid: &str, identity: &Value) {
+    let _ = bus.send_command_async(Some(sid), "Network.setUserAgentOverride", identity.clone());
+    let _ = bus.send_command_async(
+        Some(sid),
+        "Emulation.setUserAgentOverride",
+        identity.clone(),
+    );
+}
+
+fn auto_attach_params(types: &[&str]) -> Value {
+    let filter: Vec<Value> = types
+        .iter()
+        .map(|t| json!({ "type": t, "exclude": false }))
+        .collect();
+    json!({
+        "autoAttach": true,
+        "waitForDebuggerOnStart": true,
+        "flatten": true,
+        "filter": filter,
+    })
+}
+
 pub(super) struct SharedBrowserHost {
     bus: Arc<CdpPipeBus>,
     ephemeral_fallback: bool,
@@ -57,7 +79,7 @@ impl SharedBrowserHost {
     fn terminate_and_release_lock(&self) {
         let mut guard = lock(&self.target);
         guard.process.terminate();
-        guard.release_profile_lock();
+        guard.profile_lock = None;
         super::downloads::cleanup_download_staging(
             self.download_host_gen,
             &self.download_staging_dir,
@@ -70,25 +92,27 @@ impl SharedBrowserHost {
     }
 
     fn create_page_target(&self) -> Result<(String, String), String> {
-        self.creating_count.fetch_add(1, Ordering::AcqRel);
-        let res = self.create_page_target_inner();
-        self.creating_count.fetch_sub(1, Ordering::AcqRel);
-        res
+        self.create_target_for_url("about:blank")
     }
 
-    fn create_page_target_inner(&self) -> Result<(String, String), String> {
-        let created = self
-            .bus
-            .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
-            .map_err(|e| e.into_message())?;
-        let target_id = created["targetId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "Chromium Target.createTarget missing targetId".to_owned())?
-            .to_owned();
-        lock(&self.known_targets).insert(target_id.clone());
-        let session_id = self.attach_existing_target_session(&target_id)?;
-        Ok((target_id, session_id))
+    fn create_target_for_url(&self, url: &str) -> Result<(String, String), String> {
+        self.creating_count.fetch_add(1, Ordering::AcqRel);
+        let res = (|| {
+            let created = self
+                .bus
+                .send_command(None, "Target.createTarget", json!({ "url": url }))
+                .map_err(|e| e.into_message())?;
+            let target_id = created["targetId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Chromium Target.createTarget missing targetId".to_owned())?
+                .to_owned();
+            lock(&self.known_targets).insert(target_id.clone());
+            let session_id = self.attach_existing_target_session(&target_id)?;
+            Ok((target_id, session_id))
+        })();
+        self.creating_count.fetch_sub(1, Ordering::AcqRel);
+        res
     }
 
     pub(super) fn register_popup_listener(
@@ -133,11 +157,7 @@ impl SharedBrowserHost {
             .to_owned();
         self.bus.register_session(session_id.clone());
         if let Some(identity) = &self.client_identity {
-            let _ = self.bus.send_command_async(
-                Some(&session_id),
-                "Emulation.setUserAgentOverride",
-                identity.clone(),
-            );
+            apply_client_identity(&self.bus, &session_id, identity);
         }
         Ok(session_id)
     }
@@ -177,15 +197,17 @@ impl SharedBrowserHost {
                         && let Some(bus) = bus.upgrade()
                     {
                         if let Some(id) = identity.as_ref() {
+                            apply_client_identity(&bus, sid, id);
+                        }
+                        if msg
+                            .pointer("/params/targetInfo/type")
+                            .and_then(Value::as_str)
+                            == Some("iframe")
+                        {
                             let _ = bus.send_command_async(
                                 Some(sid),
-                                "Network.setUserAgentOverride",
-                                id.clone(),
-                            );
-                            let _ = bus.send_command_async(
-                                Some(sid),
-                                "Emulation.setUserAgentOverride",
-                                id.clone(),
+                                "Target.setAutoAttach",
+                                auto_attach_params(&["iframe", "worker"]),
                             );
                         }
                         if msg
@@ -254,19 +276,32 @@ impl SharedBrowserHost {
             let _ = self.bus.send_command(
                 None,
                 "Target.setAutoAttach",
-                json!({
-                    "autoAttach": true,
-                    "waitForDebuggerOnStart": true,
-                    "flatten": true,
-                    "filter": [
-                        { "type": "worker", "exclude": false },
-                        { "type": "shared_worker", "exclude": false },
-                        { "type": "service_worker", "exclude": false },
-                        { "type": "iframe", "exclude": false }
-                    ]
-                }),
+                auto_attach_params(&["worker", "shared_worker", "service_worker", "iframe"]),
             );
         }
+    }
+
+    fn probe_high_entropy(&self) -> Option<Value> {
+        let (tid, sid) = self.create_target_for_url("chrome://version").ok()?;
+        let mut hev = None;
+        for _ in 0..6 {
+            if let Ok(v) = self.bus.send_command(
+                Some(&sid),
+                "Runtime.evaluate",
+                json!({
+                    "expression": super::chromium_launch::HIGH_ENTROPY_HINTS_JS,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
+            ) && v["result"]["value"].is_object()
+            {
+                hev = Some(v["result"]["value"].clone());
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(35));
+        }
+        self.close_page_target(&tid, Some(&sid));
+        hev
     }
 
     fn close_initial_blank_targets(&self, keep_target_id: &str) {
@@ -297,26 +332,24 @@ fn shared_host_slot() -> &'static Mutex<Weak<SharedBrowserHost>> {
     SHARED_HOST.get_or_init(|| Mutex::new(Weak::new()))
 }
 
-/// Returns `true` when the shared Chromium host process is currently running.
-/// Uses `try_lock` so callers never stall behind an in-flight Chromium launch.
-pub fn shared_host_is_alive() -> bool {
+fn live_shared_host() -> Option<Arc<SharedBrowserHost>> {
     shared_host_slot()
         .try_lock()
         .ok()
         .and_then(|g| g.upgrade())
-        .is_some_and(|h| h.is_alive())
+        .filter(|h| h.is_alive())
+}
+
+/// Returns `true` when the shared Chromium host process is currently running.
+/// Uses `try_lock` so callers never stall behind an in-flight Chromium launch.
+pub fn shared_host_is_alive() -> bool {
+    live_shared_host().is_some()
 }
 
 /// Returns real resident memory (bytes) of the shared Chromium process tree (`W6`/`P2-4`),
 /// or `0` when the shared host is not running or is currently launching/restarting.
 pub fn shared_host_memory_bytes() -> u64 {
-    let Some(host) = shared_host_slot().try_lock().ok().and_then(|g| g.upgrade()) else {
-        return 0;
-    };
-    if !host.is_alive() {
-        return 0;
-    }
-    host.memory_bytes()
+    live_shared_host().map_or(0, |h| h.memory_bytes())
 }
 
 /// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently
@@ -372,20 +405,24 @@ pub(super) fn acquire_shared_host_tab(
             "eventsEnabled": true,
         }),
     );
-    let client_identity = super::chromium_launch::build_client_identity(&target.version_info);
-    let host = Arc::new(SharedBrowserHost {
-        bus,
+    let version_info = target.version_info.clone();
+    let mut host = SharedBrowserHost {
+        bus: Arc::clone(&bus),
         ephemeral_fallback,
         download_host_gen,
         download_staging_dir,
-        client_identity,
+        client_identity: None,
         known_targets: Arc::new(Mutex::new(HashSet::new())),
         popup_senders: Arc::new(Mutex::new(HashMap::new())),
         destroyed_flags: Arc::new(Mutex::new(HashMap::new())),
         creating_count: Arc::new(AtomicUsize::new(0)),
         target: Mutex::new(target),
-    });
+    };
+    let hev = host.probe_high_entropy().unwrap_or(Value::Null);
+    host.client_identity =
+        super::chromium_launch::build_identity_from_high_entropy(&version_info, &hev);
     let (target_id, session_id) = host.create_page_target()?;
+    let host = Arc::new(host);
     host.close_initial_blank_targets(&target_id);
     host.install_browser_target_guard();
     *slot = Arc::downgrade(&host);

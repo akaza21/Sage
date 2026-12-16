@@ -2193,17 +2193,21 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     console.set_open(false);
     assert!(console.is_suspended());
 
-    // P2-7 + S2/KK16: no stale --user-agent= CLI fallback (identity comes from Browser.getVersion),
-    // AutomationControlled disabled, exact query preserved.
+    // W49-P2-6 + S2/KK16: launch --user-agent backstop never exposes HeadlessChrome (covers
+    // popups & unattached requests), AutomationControlled disabled, exact query preserved.
     let launch_args = build_chromium_launch_args(std::path::Path::new("C:\\tmp\\p"), 1024, 720);
     assert!(
         launch_args
             .iter()
             .any(|a| a == "--disable-blink-features=AutomationControlled")
     );
+    let ua_flag = launch_args
+        .iter()
+        .find(|a| a.starts_with("--user-agent="))
+        .expect("W49-P2-6: launch args must carry normal Chrome --user-agent backstop");
     assert!(
-        !launch_args.iter().any(|a| a.starts_with("--user-agent=")),
-        "P2-7: standard launch args must not pass stale hardcoded --user-agent="
+        ua_flag.contains("Chrome/") && !ua_flag.contains("HeadlessChrome"),
+        "W49-P2-6: launch --user-agent must not expose HeadlessChrome: {ua_flag}"
     );
     assert_eq!(
         sanitize_history_url("https://httpbin.org/anything?q=a%3B%20b&token=secret").as_deref(),
@@ -2281,14 +2285,15 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         bp_vcx.debug_bounds("browser-toggle-pin-form").is_none(),
         "T6: Pinned Apps bar must be deleted"
     );
-    // P2-8 / P3-9 / P3-14: chip thumbnails decode once at push time, over-cap emits toast, and
-    // removal/clear drops cached thumbnails.
-    let valid_png = sage_gpui::mermaid::encode_bgra_png(1, 1, &[0, 0, 255, 255]).unwrap();
+    // W49-P2-7 / P3-9: chip thumbnails decode asynchronously at <= 48x48 icon size (never 2048px
+    // full textures on UI thread), over-cap emits toast, and purge/clear frees cached thumbnails.
+    let big_bgra = vec![200u8; 96 * 96 * 4];
+    let big_png = sage_gpui::mermaid::encode_bgra_png(96, 96, &big_bgra).unwrap();
     state.update(&mut bp_vcx, |s, cx| {
         let img_png = || {
             (
                 sage_acp_protocol::intent::ImageMediaType::Png,
-                valid_png.clone(),
+                big_png.clone(),
             )
         };
         assert!(s.push_rich_context_chip(
@@ -2309,22 +2314,31 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         ));
         let chips = s.context_chips_for("__draft__");
         let total_imgs: usize = chips.iter().map(|c| c.images.len()).sum();
-        let total_thumbs: usize = chips.iter().map(|c| c.thumbnails.len()).sum();
         assert_eq!(total_imgs, sage_gpui::state::MAX_ATTACHMENTS);
-        assert_eq!(
-            total_thumbs, total_imgs,
-            "P2-8: thumbnails built once per chip image"
-        );
         assert!(
             s.toasts
                 .iter()
                 .any(|t| t.message.contains("Some screenshots were omitted")),
             "P3-9: truncating chip screenshots over cap must notify user"
         );
-        s.clear_composer_extras("__draft__", cx);
+    });
+    bp_vcx.run_until_parked();
+    state.read_with(&bp_vcx, |s, _| {
+        let thumb = s
+            .context_chips_for("__draft__")
+            .first()
+            .and_then(|c| c.thumbnails.first())
+            .expect("W49-P2-7: async 48px thumbnail decoded");
+        let sz = thumb.size(0);
+        assert_eq!((u32::from(sz.width), u32::from(sz.height)), (48, 48));
+    });
+    state.update(&mut bp_vcx, |s, cx| {
+        s.purge_chat_ephemeral_state("__draft__");
+        s.clear_composer_extras("__other__", cx);
         assert!(s.context_chips_for("__draft__").is_empty());
     });
-    // P2-2: shared autofill source check matches local logins by exact origin without spawning CLI.
+    // P2-2: shared autofill source check matches local logins by exact origin AND external-vault
+    // provider on PATH without spawning the external CLI.
     assert!(!rt.has_autofill_source_for_origin("https://login.example"));
     let csv_path = dir.join("logins.csv");
     std::fs::write(
@@ -2335,6 +2349,69 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     let _ = rt.passwords().begin_import().unwrap().import(csv_path);
     assert!(rt.has_autofill_source_for_origin("https://login.example"));
     assert!(!rt.has_autofill_source_for_origin("https://other.example"));
+    // P2-2: external-vault-only profile with stub binary on PATH exposes autofill WITHOUT spawning CLI.
+    {
+        let ext_dir = dir.join("ext-only");
+        let bin_dir = dir.join("stub-bin");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let marker = dir.join("op-was-spawned.flag");
+        let stub = if cfg!(windows) {
+            let p = bin_dir.join("op.cmd");
+            std::fs::write(&p, format!("@echo spawned > \"{}\"\r\n", marker.display())).unwrap();
+            p
+        } else {
+            let p = bin_dir.join("op");
+            std::fs::write(
+                &p,
+                format!("#!/bin/sh\necho spawned > \"{}\"\n", marker.display()),
+            )
+            .unwrap();
+            p
+        };
+        let _ = stub;
+        let ext_rt = BackendRuntime::open_in(ext_dir).unwrap();
+        ext_rt
+            .set_vault_provider(sage_gpui::runtime::ExternalVaultProvider::OnePassword)
+            .unwrap();
+        let orig_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin_dir.clone()];
+        paths.extend(std::env::split_paths(&orig_path));
+        // SAFETY: serialized by BP8_DOWNLOADS_TEST_LOCK within this single test binary.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
+        let has_ext = ext_rt.has_autofill_source_for_origin("https://other.example");
+        // SAFETY: restoring prior PATH value immediately.
+        unsafe { std::env::set_var("PATH", orig_path) };
+        assert!(
+            has_ext,
+            "P2-2: external vault on PATH must show autofill key icon"
+        );
+        assert!(
+            !marker.exists(),
+            "P2-2: autofill probe must never spawn external vault CLI"
+        );
+    }
+    // NN5: `⋯ -> Take a screenshot` enters comment mode (same active pill state as clicking pill).
+    bp_vcx.simulate_click(comment_btn, gpui::Modifiers::none());
+    bp_vcx.run_until_parked();
+    assert!(!bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
+    let menu_pt = bp_vcx
+        .debug_bounds("browser-menu-trigger")
+        .expect("browser menu trigger")
+        .center();
+    bp_vcx.simulate_click(menu_pt, gpui::Modifiers::none());
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let shot_pt = bp_vcx
+        .debug_bounds("browser-menu-screenshot")
+        .expect("NN5: Take a screenshot menu item")
+        .center();
+    bp_vcx.simulate_click(shot_pt, gpui::Modifiers::none());
+    bp_vcx.run_until_parked();
+    assert!(
+        bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()),
+        "NN5: Take a screenshot must set the same active comment_mode state as the Ask pill"
+    );
     // MM3: navigation clears comment mode (pill & bar share single comment_mode source).
     assert!(bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
     // T4/KK11 + A2/A3: loading starts on load_url, clears on Stop ×, and clicking host pill
@@ -2466,7 +2543,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test server");
     let addr = listener.local_addr().unwrap();
     let _srv = std::thread::spawn(move || {
-        for stream in listener.incoming().flatten().take(12) {
+        for stream in listener.incoming().flatten().take(64) {
             let mut s = stream;
             let mut buf = [0u8; 4096];
             let Ok(n) = s.read(&mut buf) else { continue };
@@ -2556,12 +2633,18 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let w_ua = worker.get("user-agent").expect("worker user-agent");
     assert_eq!(w_ua, p_ua, "P2-7: worker User-Agent must match page");
     assert!(!p_ua.contains("HeadlessChrome/"));
-    if let (Some(p_ch), Some(w_ch)) = (page.get("sec-ch-ua"), worker.get("sec-ch-ua")) {
-        assert_eq!(w_ch, p_ch, "P2-7: worker sec-ch-ua must match page");
-    }
+    let p_ch = page.get("sec-ch-ua").expect("P2-7: page sec-ch-ua header");
+    let w_ch = worker
+        .get("sec-ch-ua")
+        .expect("P2-7: worker sec-ch-ua header");
+    assert_eq!(w_ch, p_ch, "P2-7: worker sec-ch-ua must match page");
+    assert!(
+        !p_ch.contains("HeadlessChrome") && !w_ch.contains("HeadlessChrome"),
+        "W49-P2-6: sec-ch-ua must never expose HeadlessChrome"
+    );
     drop(g);
-    // P2-5: scrolled page with a closed-shadow-root password field must be masked in Rust PNG
-    // (solid #18181b) or withheld cleanly — never capturing raw #00ff00 password pixels.
+    // Scope Cut 1 / P2-5: scrolled page with a closed-shadow-root password field must attach a
+    // PNG whose password pixels are solid-masked (#18181b), never leaking raw #00ff00 pixels.
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/shadow-scroll"), w, cx);
     });
@@ -2569,7 +2652,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     while std::time::Instant::now() < shadow_deadline {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if vcx.debug_bounds("browser-live-surface").is_some()
+        if vcx.debug_bounds("browser-live-frame").is_some()
             && bp.read_with(&vcx, |b, _| {
                 b.current_url()
                     .is_some_and(|u| u.ends_with("/shadow-scroll"))
@@ -2586,59 +2669,72 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     vcx.simulate_click(comment_pt, gpui::Modifiers::none());
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    if let Some(surface) = vcx.debug_bounds("browser-live-surface") {
-        let p0 = gpui::point(
-            surface.origin.x + gpui::px(20.0),
-            surface.origin.y + gpui::px(60.0),
-        );
-        let p1 = gpui::point(
-            surface.origin.x + gpui::px(220.0),
-            surface.origin.y + gpui::px(140.0),
-        );
-        vcx.simulate_mouse_down(p0, gpui::MouseButton::Left, gpui::Modifiers::none());
-        vcx.simulate_mouse_move(p1, gpui::MouseButton::Left, gpui::Modifiers::none());
-        vcx.simulate_mouse_up(p1, gpui::MouseButton::Left, gpui::Modifiers::none());
-        let pick_deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while std::time::Instant::now() < pick_deadline {
-            vcx.run_until_parked();
-            vcx.update(|w, cx| w.draw(cx).clear(cx));
-            if vcx.debug_bounds("browser-annotation-send").is_some()
-                || vcx.debug_bounds("browser-annotation-notice").is_some()
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(80));
+    let surface = vcx
+        .debug_bounds("browser-live-frame")
+        .expect("browser-live-frame must be mounted for shadow-scroll capture");
+    let p0 = gpui::point(
+        surface.origin.x + gpui::px(10.0),
+        surface.origin.y + gpui::px(40.0),
+    );
+    let p1 = gpui::point(
+        surface.origin.x + gpui::px(290.0),
+        surface.origin.y + gpui::px(170.0),
+    );
+    vcx.simulate_mouse_down(p0, gpui::MouseButton::Left, gpui::Modifiers::none());
+    vcx.simulate_mouse_move(p1, gpui::MouseButton::Left, gpui::Modifiers::none());
+    vcx.simulate_mouse_up(p1, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let pick_deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while std::time::Instant::now() < pick_deadline {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if vcx.debug_bounds("browser-annotation-mark-1").is_some() {
+            break;
         }
-        let send_b = vcx.debug_bounds("browser-annotation-send");
-        let notice_b = vcx.debug_bounds("browser-annotation-notice");
-        assert!(
-            send_b.is_some() || notice_b.is_some(),
-            "P2-5: annotation drag must attach a masked mark or show the fail-closed notice"
-        );
-        if let Some(send_b) = send_b {
-            vcx.simulate_click(send_b.center(), gpui::Modifiers::none());
-            vcx.run_until_parked();
-            state.read_with(&vcx, |s, _| {
-                for chip in s.context_chips_for("__draft__") {
-                    assert!(
-                        !chip.payload.contains("S3CR3T"),
-                        "P2-5: closed-shadow password value must never leak into chip payload"
-                    );
-                    for thumb in &chip.thumbnails {
-                        if let Some(bgra) = thumb.as_bytes(0) {
-                            let green_px = bgra
-                                .chunks_exact(4)
-                                .filter(|px| px[0] < 30 && px[1] > 220 && px[2] < 30)
-                                .count();
-                            assert_eq!(
-                                green_px, 0,
-                                "P2-5: closed-shadow password pixels (#00ff00) must be masked in Rust"
-                            );
-                        }
-                    }
-                }
-            });
-        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
     }
+    assert!(
+        vcx.debug_bounds("browser-annotation-mark-1").is_some(),
+        "Scope Cut 1: area drag must create mark 1"
+    );
+    let send_b = vcx
+        .debug_bounds("browser-annotation-send")
+        .expect("annotation send button");
+    vcx.simulate_click(send_b.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let svg = vcx.update(|_, cx| cx.svg_renderer());
+    state.read_with(&vcx, |s, _| {
+        let chips = s.context_chips_for("__draft__");
+        assert_eq!(chips.len(), 1, "P2-5: Send must attach 1 annotation chip");
+        let chip = &chips[0];
+        assert!(
+            !chip.payload.contains("S3CR3T"),
+            "P2-5: closed-shadow password value must never leak into chip payload"
+        );
+        assert_eq!(
+            chip.images.len(),
+            1,
+            "NN1/Scope Cut 1: masked capture must attach PNG image (not withhold)"
+        );
+        let decoded = gpui::Image::from_bytes(gpui::ImageFormat::Png, chip.images[0].1.clone())
+            .to_image_data(svg)
+            .expect("decode masked PNG");
+        let bgra = decoded.as_bytes(0).expect("masked PNG pixels");
+        let green_px = bgra
+            .chunks_exact(4)
+            .filter(|px| px[0] < 30 && px[1] > 220 && px[2] < 30)
+            .count();
+        let masked_px = bgra
+            .chunks_exact(4)
+            .filter(|px| *px == sage_browser::MASK_FILL_BGRA)
+            .count();
+        assert_eq!(
+            green_px, 0,
+            "P2-5: closed-shadow #00ff00 pixels must be masked"
+        );
+        assert!(
+            masked_px > 0,
+            "P2-5: masked PNG must contain #18181b mask pixels"
+        );
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }

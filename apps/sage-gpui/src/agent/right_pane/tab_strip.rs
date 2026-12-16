@@ -171,6 +171,28 @@ pub(super) fn render_tab_strip(
         )
 }
 
+fn tab_pill_shell(
+    tag: &str,
+    group_name: SharedString,
+    active: bool,
+    p: &SagePalette,
+) -> gpui::Stateful<gpui::Div> {
+    let dbg = tag.to_owned();
+    h_flex()
+        .id(SharedString::from(dbg.clone()))
+        .debug_selector(move || dbg.clone())
+        .group(group_name)
+        .h(px(28.0))
+        .flex_shrink_0()
+        .items_center()
+        .rounded(px(7.0))
+        .px(px(7.0))
+        .gap(px(5.0))
+        .cursor_pointer()
+        .when(active, |d| d.bg(p.row_selected))
+        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+}
+
 fn render_tab_pill(
     pane: &AgentRightPane,
     spec: RightPaneTabSpec,
@@ -220,24 +242,11 @@ fn render_tab_pill(
             .into_any_element(),
     };
 
-    let dbg_pill = tag.clone();
     let dbg_close = format!("{tag}-x");
     let tab_bounds =
         hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
-    h_flex()
-        .id(SharedString::from(tag.clone()))
-        .debug_selector(move || dbg_pill.clone())
+    tab_pill_shell(&tag, group_name.clone(), on, p)
         .relative()
-        .group(group_name.clone())
-        .h(px(28.0))
-        .flex_shrink_0()
-        .items_center()
-        .rounded(px(7.0))
-        .px(px(7.0))
-        .gap(px(5.0))
-        .cursor_pointer()
-        .when(on, |d| d.bg(p.row_selected))
-        .when(!on, |d| d.hover(|h| h.bg(p.row_hover)))
         .when_some(tab_bounds, |d, cell| {
             d.child(crate::popover::bounds_tracker(cell))
         })
@@ -335,20 +344,7 @@ fn render_terminal_tab_pill(
     let tag = format!("rp-tab-term-{tab_id}");
     let group_name = SharedString::from(format!("grp-{tag}"));
 
-    let dbg_pill = tag.clone();
-    h_flex()
-        .id(SharedString::from(tag.clone()))
-        .debug_selector(move || dbg_pill.clone())
-        .group(group_name.clone())
-        .h(px(28.0))
-        .flex_shrink_0()
-        .items_center()
-        .rounded(px(7.0))
-        .px(px(7.0))
-        .gap(px(5.0))
-        .cursor_pointer()
-        .when(active, |d| d.bg(p.row_selected))
-        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+    tab_pill_shell(&tag, group_name.clone(), active, p)
         .on_drag(RightPaneTermDrag(tab_id), |_, _, _, cx| {
             cx.new(|_| gpui::Empty)
         })

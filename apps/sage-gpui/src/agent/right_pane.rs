@@ -117,7 +117,8 @@ impl AgentRightPane {
         let artifact_annotations = artifact_annotations::ArtifactAnnotationsState::new(window, cx);
         let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
 
-        let mut subscriptions = vec![
+        let subscriptions = vec![
+            cx.on_release(|this, cx| this.browser_hover.drop_all_thumbnails(cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.dismiss_browser_tab_hover(cx);
@@ -216,9 +217,6 @@ impl AgentRightPane {
                 s.right_pane_open && s.right_pane_lens == RightPaneLens::NewTab,
             )
         };
-        subscriptions.push(cx.on_release(|this, cx| {
-            this.browser_hover.drop_all_thumbnails(cx);
-        }));
         let mut pane = Self {
             state,
             terminal_dock,
@@ -342,6 +340,14 @@ impl Render for AgentRightPane {
             .map(|kind| popovers::render_popover(self, kind, changes.len(), &palette, cx));
         let floating_ask =
             expanded.then(|| diff_actions::render_floating_ask_pill(self, &palette, cx));
+        let fill = |el: gpui::AnyElement| {
+            div()
+                .flex_1()
+                .min_h_0()
+                .size_full()
+                .child(el)
+                .into_any_element()
+        };
         let body = match lens {
             RightPaneLens::Changes => {
                 changes::render_changes_view(self, &changes, expanded, &palette, cx)
@@ -350,30 +356,20 @@ impl Render for AgentRightPane {
             RightPaneLens::NewTab => {
                 new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
             }
-            RightPaneLens::Browser(id) => self.browsers.get(&id).cloned().map_or_else(
-                || div().into_any_element(),
-                |b| {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .size_full()
-                        .child(b)
-                        .into_any_element()
-                },
-            ),
+            RightPaneLens::Browser(id) => self
+                .browsers
+                .get(&id)
+                .cloned()
+                .map_or_else(|| div().into_any_element(), |b| fill(b.into_any_element())),
             RightPaneLens::Artifacts => {
                 artifact_render::render_artifacts(self, &palette, window, cx)
             }
-            RightPaneLens::Terminal => div()
-                .flex_1()
-                .min_h_0()
-                .size_full()
-                .child(self.terminal_dock.clone())
-                .into_any_element(),
+            RightPaneLens::Terminal => fill(self.terminal_dock.clone().into_any_element()),
         };
 
         let file_ctx_menu = file_tree_view::render_files_tree_context_menu(self, window, cx);
-        let tab_preview = browser_tab_hover::render_browser_tab_hover_preview(self, &palette, cx);
+        let tab_preview =
+            browser_tab_hover::render_browser_tab_hover_preview(self, window, &palette, cx);
         let body_wrap = v_flex()
             .flex_1()
             .min_h_0()
@@ -387,9 +383,10 @@ impl Render for AgentRightPane {
             .size_full()
             .relative()
             .text_color(palette.text_primary)
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.dismiss_browser_tab_hover(cx);
-            }))
+            .capture_any_mouse_down(
+                cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)))
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .child(tab_strip)
             .child(body_wrap)

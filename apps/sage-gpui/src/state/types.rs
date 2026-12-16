@@ -182,19 +182,6 @@ pub struct ComposerContextChip {
     pub expanded: bool,
 }
 
-impl PartialEq for ComposerContextChip {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.label == other.label
-            && self.payload == other.payload
-            && self.details == other.details
-            && self.images == other.images
-            && self.expanded == other.expanded
-    }
-}
-
-impl Eq for ComposerContextChip {}
-
 /// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).
 #[derive(Debug, Clone)]
 pub struct ComposerAttachment {
@@ -207,20 +194,6 @@ pub struct ComposerAttachment {
     pub image_bytes: Option<Vec<u8>>,
     pub image_preview: Option<std::sync::Arc<gpui::Image>>,
 }
-
-impl PartialEq for ComposerAttachment {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.label == other.label
-            && self.kind == other.kind
-            && self.content == other.content
-            && self.byte_len == other.byte_len
-            && self.image_media_type == other.image_media_type
-            && self.image_bytes == other.image_bytes
-    }
-}
-
-impl Eq for ComposerAttachment {}
 
 /// Stable-ID pending follow-up prompt waiting to be read by the active turn (`C08`),
 /// snapshotting the plan/access mode, harness/model/effort, and attached images.
