@@ -14,7 +14,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, RenderOnce, StyleRefinement, Styled,
     Subscription, Task, Transformation, Window, WindowId, div, percentage, px, svg,
 };
-use gpui_component::{IconName, IconNamed as _, v_flex};
+use gpui_component::v_flex;
 
 use super::{
     SKELETON_STEPS_PER_CYCLE, SKELETON_TICK_INTERVAL, SPINNER_STEPS_PER_REV, SPINNER_TICK_INTERVAL,
@@ -23,8 +23,31 @@ use super::{
 use crate::theme::SagePalette;
 
 const MAX_ANIM_VIEWS: usize = 64;
-const MAX_MISSED_TICKS: u8 = 3;
+const MAX_MISSED_TICKS: u8 = 12;
 const LIST_SKELETON_WIDTHS: [f32; 6] = [180.0, 220.0, 150.0, 200.0, 165.0, 210.0];
+
+fn render_ring_spinner_layers(size_px: f32, color: Hsla, delta: f32) -> AnyElement {
+    div()
+        .relative()
+        .size(px(size_px))
+        .flex_shrink_0()
+        .child(
+            svg()
+                .path("ring/track.svg")
+                .size(px(size_px))
+                .text_color(color.opacity(0.28))
+                .absolute(),
+        )
+        .child(
+            svg()
+                .path("ring/fill-25.svg")
+                .size(px(size_px))
+                .text_color(color)
+                .with_transformation(Transformation::rotate(percentage(delta)))
+                .absolute(),
+        )
+        .into_any_element()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum AnimSpec {
@@ -76,7 +99,7 @@ impl LoadingAnimView {
     fn new(spec: AnimSpec, visible: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activation_sub = cx.observe_window_activation(window, |view, window, cx| {
             let vp = window.viewport_size();
-            let can_run = window.is_window_active() && vp.width > px(0.0) && vp.height > px(0.0);
+            let can_run = vp.width > px(0.0) && vp.height > px(0.0);
             if can_run && view.wants_active && view.timer.is_none() {
                 view.visible = true;
                 view.missed_ticks = 0;
@@ -198,13 +221,7 @@ impl Render for LoadingAnimView {
             AnimSpec::Spinner { size, color } => {
                 let delta =
                     (self.step % SPINNER_STEPS_PER_REV) as f32 / (SPINNER_STEPS_PER_REV as f32);
-                svg()
-                    .path(IconName::LoaderCircle.path())
-                    .size(px(size.px_value()))
-                    .flex_shrink_0()
-                    .text_color(color)
-                    .with_transformation(Transformation::rotate(percentage(delta)))
-                    .into_any_element()
+                render_ring_spinner_layers(size.px_value(), color, delta)
             }
             AnimSpec::Skeleton {
                 width,
@@ -329,12 +346,7 @@ pub fn render_spinner(
     visible: bool,
 ) -> AnyElement {
     if !visible {
-        return svg()
-            .path(IconName::LoaderCircle.path())
-            .size(px(size.px_value()))
-            .flex_shrink_0()
-            .text_color(color)
-            .into_any_element();
+        return render_ring_spinner_layers(size.px_value(), color, 0.0);
     }
     LoadingAnimHost {
         id: id.into(),

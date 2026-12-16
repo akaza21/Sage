@@ -14,9 +14,7 @@ use super::SettingsView;
 use super::browser_data::render_browser_privacy_section;
 use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
-use super::browser_ops::{
-    render_delete_controls, render_pinned_app_editor, render_preview_runtime_card,
-};
+use super::browser_ops::{render_delete_controls, render_pinned_app_editor};
 use super::ui::{
     action_button, card_row, card_section, divider, icon_action_button, linear_card,
     page_header_with_actions, setting_row, status_badge, subsection_header_with_right,
@@ -193,7 +191,6 @@ pub(super) fn render_browser(
                 ))
                 .child(pinned_card),
         )
-        .child(render_preview_runtime_card(palette, &mono, cx))
         .into_any_element()
 }
 

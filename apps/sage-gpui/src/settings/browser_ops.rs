@@ -12,11 +12,7 @@ use sage_workbench_store::{
 };
 
 use super::SettingsView;
-use super::nav::SettingsSection;
-use super::ui::{
-    card_row, chevron_button, divider, linear_card, meta_kv, segment_pill, segmented_bar,
-    status_badge, subsection_header_with_right, switch_control,
-};
+use super::ui::{segment_pill, segmented_bar, switch_control};
 use crate::runtime::BackendEvent;
 use crate::theme::SagePalette;
 
@@ -246,83 +242,6 @@ pub(super) fn render_delete_controls(
         .gap(px(6.0))
         .child(confirm_btn)
         .child(cancel_btn)
-        .into_any_element()
-}
-
-pub(super) fn render_preview_runtime_card(
-    palette: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let card = linear_card(palette)
-        .child(
-            card_row()
-                .gap(px(8.0))
-                .child(meta_kv(
-                    "Lifecycle",
-                    "Lazy zero-idle — inactive tabs freeze and unload automatically",
-                    palette,
-                    mono,
-                ))
-                .child(meta_kv(
-                    "Browser Engine",
-                    "Local Chromium / Edge (launched on demand)",
-                    palette,
-                    mono,
-                ))
-                .child(meta_kv(
-                    "Autofill",
-                    "Zero-exposure exact-origin autofill (Local Vault / op / bw / rbw)",
-                    palette,
-                    mono,
-                )),
-        )
-        .child(divider(palette))
-        .child(
-            card_row().child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(200.0))
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(
-                                "Sage keeps zero embedded browser processes running at startup or \
-                                 while no browser tabs are open.",
-                            ),
-                    )
-                    .child(chevron_button(
-                        "browser-manage-passwords",
-                        "Manage Passwords",
-                        false,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.select_section(SettingsSection::Passwords, cx);
-                        }),
-                    )),
-            ),
-        );
-
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(subsection_header_with_right(
-            "Browser Runtime",
-            Some("On-demand local browser lifecycle and autofill isolation.".into()),
-            status_badge(
-                "Lazy · on demand",
-                palette.row_selected,
-                palette.text_secondary,
-            ),
-            palette,
-        ))
-        .child(card)
         .into_any_element()
 }
 
