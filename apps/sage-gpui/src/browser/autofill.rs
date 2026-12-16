@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 
 use super::BrowserPane;
 use super::worker::WorkerCommand;
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::popover_surface;
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
 
@@ -24,15 +24,16 @@ impl BrowserPane {
     }
 
     pub(super) fn clear_autofill_state(&mut self) {
-        (
-            self.autofill_open,
-            self.autofill_loading,
-            self.autofill_has_saved,
-        ) = (false, false, false);
+        self.autofill_open = false;
+        self.autofill_loading = false;
+        self.autofill_has_saved = false;
         self.autofill_delay.reset();
         self.autofill_items.clear();
-        (self.autofill_error, self.autofill_url, self.autofill_task) = (None, None, None);
-        (self.autofill_probe_origin, self.autofill_probe_task) = (None, None);
+        self.autofill_error = None;
+        self.autofill_url = None;
+        self.autofill_task = None;
+        self.autofill_probe_origin = None;
+        self.autofill_probe_task = None;
     }
 
     /// Probes off-thread whether a saved login exists for the active origin so the key icon only
@@ -42,11 +43,9 @@ impl BrowserPane {
             .then(|| self.current_autofill_origin())
             .flatten()
         else {
-            (
-                self.autofill_has_saved,
-                self.autofill_probe_origin,
-                self.autofill_probe_task,
-            ) = (false, None, None);
+            self.autofill_has_saved = false;
+            self.autofill_probe_origin = None;
+            self.autofill_probe_task = None;
             return;
         };
         let runtime = self.state.read(cx).runtime.clone();
@@ -386,22 +385,16 @@ pub(super) fn render_autofill_popover(
             )
         })
         .into_any_element();
-    let dismiss_ent = cx.entity();
-    let anchor = div().absolute().top(px(44.0)).right(px(36.0));
-    render_anchored_popover(
+    super::context_menu::dismiss_menu_popover(
         "browser-autofill",
-        anchor,
+        div().absolute().top(px(44.0)).right(px(36.0)),
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                if this.autofill_open {
-                    this.clear_autofill_state();
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
+        |this| {
+            let was = this.autofill_open;
+            if was {
+                this.clear_autofill_state();
+            }
+            was
         },
         cx,
     )

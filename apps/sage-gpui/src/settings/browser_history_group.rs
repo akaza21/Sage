@@ -90,7 +90,7 @@ pub(super) fn group_same_day_visits(rows: &[Visit]) -> Vec<HistoryGroup> {
             index.insert((day, visit.url.clone()), idx);
             let title = title_opt
                 .map(str::to_owned)
-                .unwrap_or_else(|| crate::browser::OmniboxSuggestion::format_url_label(&visit.url));
+                .unwrap_or_else(|| crate::browser::format_suggestion_url(&visit.url));
             groups.push(HistoryGroup {
                 day,
                 ids: vec![visit.id],

@@ -243,16 +243,38 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
             .is_err()
     );
 
-    // P3-3: SPA same-document pushState preserves title; cross-document navigation clears it.
-    let hist = sage_browser::BrowsingHistory::open(base.join("hist.db"));
-    let mut nav = sage_browser::TabNavigation::new(false);
-    nav.start(1, "https://spa.example/org/repo");
-    assert!(nav.finish("t1", 1, Some("https://spa.example/org/repo"), &hist));
-    assert!(nav.set_document_title("t1", "https://spa.example/org/repo", "Repo", &hist));
-    assert!(nav.source_changed_with_kind("t1", "https://spa.example/org/repo/issues", true, &hist));
-    assert_eq!(nav.title.as_deref(), Some("Repo"));
-    assert!(nav.source_changed_with_kind("t1", "https://spa.example/other", false, &hist));
-    assert_eq!(nav.title, None);
+    // W49-P3-14: black-box public publish_staged contract (cancel returns Interrupted without
+    // consuming source; normal publish delivers full payload cleanly).
+    let big_src = src_dir.join("big.bin");
+    let big_bytes = vec![0xA5u8; 256 * 1024];
+    std::fs::write(&big_src, &big_bytes).unwrap();
+    let canceled = AtomicBool::new(true);
+    let err = publish_staged(
+        &big_src,
+        &dst_dir,
+        "big.bin",
+        DownloadPublishMode::Unique,
+        DownloadDeadline::after(Duration::from_secs(3)),
+        &canceled,
+        &mut |_, _| {},
+    )
+    .expect_err("canceled publish_staged must return Interrupted");
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert!(
+        big_src.exists(),
+        "canceled publish_staged keeps source intact"
+    );
+    let published = publish_staged(
+        &big_src,
+        &dst_dir,
+        "big.bin",
+        DownloadPublishMode::Unique,
+        DownloadDeadline::after(Duration::from_secs(3)),
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("uncanceled publish_staged delivers full payload");
+    assert_eq!(std::fs::read(&published).unwrap().len(), big_bytes.len());
 
     let _ = std::fs::remove_dir_all(&base);
 }

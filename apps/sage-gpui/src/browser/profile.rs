@@ -82,13 +82,7 @@ pub fn cleanup_legacy_sibling_browser_profile_checked(
         return false;
     }
     let lock_path = legacy.join(PROFILE_LOCK_FILENAME);
-    let Ok(lock_file) = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-    else {
+    let Ok(lock_file) = open_profile_lock_file(&lock_path) else {
         return false;
     };
     if lock_file.try_lock().is_err() {
@@ -255,18 +249,22 @@ pub(super) fn prepare_ephemeral_profile() -> Result<PreparedProfile, String> {
     })
 }
 
+fn open_profile_lock_file(lock_path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(lock_path)
+}
+
 /// Acquires an exclusive lock on `preferred/.sage-browser-profile.lock` for persistent cookies,
 /// seeds hardened password-manager/autofill-disabled preferences, or falls back to a clean
 /// ephemeral temp profile (`ephemeral_fallback == true`) if locked by another Sage window.
 pub fn prepare_browser_profile(preferred: &Path) -> Result<(PreparedProfile, bool), String> {
     create_profile_dir(preferred)?;
     let lock_path = preferred.join(PROFILE_LOCK_FILENAME);
-    let file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
+    let file = open_profile_lock_file(&lock_path)
         .map_err(|e| format!("Failed to open browser profile lock: {e}"))?;
     match file.try_lock() {
         Ok(()) => {

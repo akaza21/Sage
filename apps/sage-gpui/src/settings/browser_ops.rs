@@ -12,9 +12,40 @@ use sage_workbench_store::{
 };
 
 use super::SettingsView;
-use super::ui::{segment_pill, segmented_bar, switch_control};
+use super::ui::{card_row, segment_pill, segmented_bar, switch_control};
 use crate::runtime::BackendEvent;
 use crate::theme::SagePalette;
+
+pub(super) fn two_line_skeleton_row(
+    id_prefix: &'static str,
+    w1: f32,
+    w2: f32,
+    palette: &SagePalette,
+    visible: bool,
+) -> AnyElement {
+    card_row()
+        .child(
+            v_flex()
+                .gap(px(8.0))
+                .child(crate::loading::render_skeleton(
+                    SharedString::from(format!("{id_prefix}-1")),
+                    px(w1),
+                    px(14.0),
+                    px(4.0),
+                    palette,
+                    visible,
+                ))
+                .child(crate::loading::render_skeleton(
+                    SharedString::from(format!("{id_prefix}-2")),
+                    px(w2),
+                    px(12.0),
+                    px(4.0),
+                    palette,
+                    visible,
+                )),
+        )
+        .into_any_element()
+}
 
 pub(super) fn render_pinned_app_editor(
     app: &PinnedAppRecord,
@@ -37,6 +68,21 @@ pub(super) fn render_pinned_app_editor(
         palette.window
     };
 
+    let editor_row = |label: &'static str, control: AnyElement| {
+        h_flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_muted)
+                    .child(label),
+            )
+            .child(control)
+    };
+
     v_flex()
         .p(px(12.0))
         .gap(px(10.0))
@@ -44,130 +90,101 @@ pub(super) fn render_pinned_app_editor(
         .bg(well_bg)
         .border_1()
         .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Scope"),
-                )
-                .child(
-                    segmented_bar(palette)
-                        .child(segment_pill(
-                            format!("pinned-scope-global-{idx}"),
-                            "Global",
-                            None,
-                            app.scope == PinnedAppScope::Global,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.update_pinned_app_patch(
-                                    id_global.clone(),
-                                    PinnedAppPatch {
-                                        scope: Some(PinnedAppScope::Global),
-                                        project_id: Some(None),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                );
-                            }),
-                        ))
-                        .when_some(target_project, |bar, pid| {
-                            bar.child(segment_pill(
-                                format!("pinned-scope-project-{idx}"),
-                                "Project",
-                                None,
-                                app.scope == PinnedAppScope::Project,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.update_pinned_app_patch(
-                                        id_project.clone(),
-                                        PinnedAppPatch {
-                                            scope: Some(PinnedAppScope::Project),
-                                            project_id: Some(Some(pid.clone())),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    );
-                                }),
-                            ))
-                        }),
-                ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Agent Access"),
-                )
-                .child(
-                    segmented_bar(palette).children(
-                        [
-                            (PinnedAppAccess::Off, "Agent off", "off"),
-                            (PinnedAppAccess::ReadOnly, "Read-only", "ro"),
-                            (PinnedAppAccess::Interactive, "Interactive", "rw"),
-                        ]
-                        .into_iter()
-                        .map(|(access, label, tag)| {
-                            let aid = app.id.clone();
-                            segment_pill(
-                                format!("pinned-access-{tag}-{idx}"),
-                                label,
-                                None,
-                                app.agent_access == access,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.update_pinned_app_patch(
-                                        aid.clone(),
-                                        PinnedAppPatch {
-                                            agent_access: Some(access),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    );
-                                }),
-                            )
-                        }),
-                    ),
-                ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Keep Alive (max 2 pinned apps)"),
-                )
-                .child(switch_control(
-                    format!("pinned-keep-alive-{idx}"),
-                    keep_alive,
+        .child(editor_row(
+            "Scope",
+            segmented_bar(palette)
+                .child(segment_pill(
+                    format!("pinned-scope-global-{idx}"),
+                    "Global",
+                    None,
+                    app.scope == PinnedAppScope::Global,
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         this.update_pinned_app_patch(
-                            id_keep.clone(),
+                            id_global.clone(),
                             PinnedAppPatch {
-                                keep_alive: Some(!keep_alive),
+                                scope: Some(PinnedAppScope::Global),
+                                project_id: Some(None),
                                 ..Default::default()
                             },
                             cx,
                         );
                     }),
-                )),
-        )
+                ))
+                .when_some(target_project, |bar, pid| {
+                    bar.child(segment_pill(
+                        format!("pinned-scope-project-{idx}"),
+                        "Project",
+                        None,
+                        app.scope == PinnedAppScope::Project,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.update_pinned_app_patch(
+                                id_project.clone(),
+                                PinnedAppPatch {
+                                    scope: Some(PinnedAppScope::Project),
+                                    project_id: Some(Some(pid.clone())),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                        }),
+                    ))
+                })
+                .into_any_element(),
+        ))
+        .child(editor_row(
+            "Agent Access",
+            segmented_bar(palette)
+                .children(
+                    [
+                        (PinnedAppAccess::Off, "Agent off", "off"),
+                        (PinnedAppAccess::ReadOnly, "Read-only", "ro"),
+                        (PinnedAppAccess::Interactive, "Interactive", "rw"),
+                    ]
+                    .into_iter()
+                    .map(|(access, label, tag)| {
+                        let aid = app.id.clone();
+                        segment_pill(
+                            format!("pinned-access-{tag}-{idx}"),
+                            label,
+                            None,
+                            app.agent_access == access,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.update_pinned_app_patch(
+                                    aid.clone(),
+                                    PinnedAppPatch {
+                                        agent_access: Some(access),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                );
+                            }),
+                        )
+                    }),
+                )
+                .into_any_element(),
+        ))
+        .child(editor_row(
+            "Keep Alive (max 2 pinned apps)",
+            switch_control(
+                format!("pinned-keep-alive-{idx}"),
+                keep_alive,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.update_pinned_app_patch(
+                        id_keep.clone(),
+                        PinnedAppPatch {
+                            keep_alive: Some(!keep_alive),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                }),
+            )
+            .into_any_element(),
+        ))
         .into_any_element()
 }
 

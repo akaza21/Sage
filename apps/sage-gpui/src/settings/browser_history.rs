@@ -49,30 +49,16 @@ pub(super) fn render_browser_history_section(
     );
 
     if bd.history_loading && bd.history_rows.is_empty() {
-        let show_skeleton = bd.history_delay.phase() != crate::loading::DelayedPhase::Hidden;
-        if show_skeleton {
-            card = card.child(divider(palette)).child(
-                card_row().child(
-                    v_flex()
-                        .gap(px(8.0))
-                        .child(crate::loading::render_skeleton(
-                            "settings-history-sk-1",
-                            px(240.0),
-                            px(14.0),
-                            px(4.0),
-                            &palette,
-                            view.was_visible,
-                        ))
-                        .child(crate::loading::render_skeleton(
-                            "settings-history-sk-2",
-                            px(180.0),
-                            px(12.0),
-                            px(4.0),
-                            &palette,
-                            view.was_visible,
-                        )),
-                ),
-            );
+        if bd.history_delay.phase() != crate::loading::DelayedPhase::Hidden {
+            card = card
+                .child(divider(palette))
+                .child(super::browser_ops::two_line_skeleton_row(
+                    "settings-history-sk",
+                    240.0,
+                    180.0,
+                    &palette,
+                    view.was_visible,
+                ));
         }
     } else if bd.history_rows.is_empty() {
         card = card.child(divider(palette)).child(
@@ -345,7 +331,7 @@ impl SettingsView {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.clear_busy = false;
                 this.browser_data.clear_task = None;
-                match res {
+                let (msg, is_err) = match res {
                     Ok(report) => {
                         this.browser_data.clear_modal_open = false;
                         let mut parts = Vec::new();
@@ -362,29 +348,21 @@ impl SettingsView {
                             let dl = crate::browser::clear_finished_downloads();
                             parts.push(format!("{dl} downloads"));
                         }
+                        if req.clear_history {
+                            this.refresh_browser_history(cx);
+                        }
                         let msg = if parts.is_empty() {
                             "Browsing data cleared.".to_owned()
                         } else {
                             format!("Cleared {}.", parts.join(", "))
                         };
-                        this.state.update(cx, |s, cx| {
-                            s.finish_progress_toast(toast_id, msg, false, cx)
-                        });
-                        if req.clear_history {
-                            this.refresh_browser_history(cx);
-                        }
+                        (msg, false)
                     }
-                    Err(err) => {
-                        this.state.update(cx, |s, cx| {
-                            s.finish_progress_toast(
-                                toast_id,
-                                format!("Failed to clear data: {err}"),
-                                true,
-                                cx,
-                            );
-                        });
-                    }
-                }
+                    Err(err) => (format!("Failed to clear data: {err}"), true),
+                };
+                this.state.update(cx, |s, cx| {
+                    s.finish_progress_toast(toast_id, msg, is_err, cx)
+                });
                 cx.notify();
             });
         }));

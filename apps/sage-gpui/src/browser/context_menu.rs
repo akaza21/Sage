@@ -1,21 +1,22 @@
-//! Page right-click context menu (`R7`/`R8`, `P3-17`, ref `19-page-context-menu.png`,
+//! Page right-click context menu (`R7`/`R8`, `P3-17`, `W49-P3-7`, ref `19-page-context-menu.png`,
 //! `20-selection-context-menu.png`, with the sole ~100 ms fade-in per `M3`).
 
 mod nav_history;
 pub(super) use nav_history::{NavHistoryEntry, NavHistoryMenu, render_nav_history_popover};
+pub(in crate::browser) use nav_history::{dismiss_menu_popover, nav_icon_btn};
 
 use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, ClipboardItem, Context, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 
 use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_menu_row_shell,
-    popover_surface,
+    BoundsCell, PopoverAnchor, PopoverPlacement, bounds_tracker, clamp_popover_rect,
+    popover_menu_row_shell, popover_surface,
 };
 use crate::state::DRAFT_CHAT_KEY;
 use crate::theme::SagePalette;
@@ -30,7 +31,7 @@ pub(super) struct PageContextHit {
     pub selected_text: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct PageContextMenuState {
     pub local_pos: (f32, f32),
     pub hit: PageContextHit,
@@ -45,8 +46,7 @@ impl PageContextMenuState {
             local_pos,
             hit,
             seq,
-            menu_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
-            container_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            ..Self::default()
         }
     }
 }
@@ -124,6 +124,8 @@ fn ctx_row(
     label: impl Into<SharedString>,
     enabled: bool,
     p: &SagePalette,
+    cx: &mut Context<BrowserPane>,
+    on_run: impl Fn(&mut BrowserPane, &mut Window, &mut Context<BrowserPane>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let fg = if enabled {
         p.text_body
@@ -139,27 +141,12 @@ fn ctx_row(
         .justify_between()
         .gap(px(12.0))
         .child(div().text_size(px(12.5)).text_color(fg).child(label.into()))
-}
-
-fn measured_bounds_tracker(slot: BoundsCell, ent: gpui::Entity<BrowserPane>) -> AnyElement {
-    gpui::canvas(
-        move |bounds, _, cx| {
-            if slot.replace(Some(bounds)) != Some(bounds) {
-                cx.defer(move |cx| ent.update(cx, |_, cx| cx.notify()));
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-    .into_any_element()
-}
-
-pub(super) fn render_page_context_container_tracker(
-    state: &PageContextMenuState,
-    cx: &Context<BrowserPane>,
-) -> AnyElement {
-    measured_bounds_tracker(state.container_bounds.clone(), cx.entity())
+        .when(enabled, |d| {
+            d.on_click(cx.listener(move |t, _, w, cx| {
+                t.dismiss_pane_popovers(cx);
+                on_run(t, w, cx);
+            }))
+        })
 }
 
 /// Renders the ChatGPT-parity page right-click menu (`R7`/`R8`) with ~100 ms fade-in (`M3`).
@@ -174,129 +161,150 @@ pub(super) fn render_page_context_menu(
     let ask_label = pane.ask_harness_label(cx);
     let ask_hit = hit.clone();
     let sep = || div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(p.hairline);
+    let mut rows = 3usize;
+    let mut seps = 2usize;
     let mut card = popover_surface(&p)
         .debug_selector(|| "browser-page-context-menu".into())
         .relative()
         .w(px(214.0))
         .p(px(4.0))
-        .child(measured_bounds_tracker(
-            state.menu_bounds.clone(),
-            cx.entity(),
+        .child(bounds_tracker(state.menu_bounds.clone()))
+        .child(ctx_row(
+            "browser-ctx-ask",
+            ask_label,
+            true,
+            &p,
+            cx,
+            move |t, _, cx| {
+                t.ask_harness_from_context(&ask_hit, cx);
+            },
         ))
-        .child(
-            ctx_row("browser-ctx-ask", ask_label, true, &p).on_click(cx.listener(
-                move |t, _, _, cx| {
-                    t.dismiss_pane_popovers(cx);
-                    t.ask_harness_from_context(&ask_hit, cx);
-                },
-            )),
-        )
-        .child(
-            ctx_row("browser-ctx-annotate", "Annotate", true, &p).on_click(cx.listener(
-                |t, _, w, cx| {
-                    t.dismiss_pane_popovers(cx);
-                    if !t.comment_mode {
-                        t.toggle_comment_mode(w, cx);
-                    }
-                },
-            )),
-        )
+        .child(ctx_row(
+            "browser-ctx-annotate",
+            "Annotate",
+            true,
+            &p,
+            cx,
+            |t, w, cx| {
+                if !t.comment_mode {
+                    t.toggle_comment_mode(w, cx);
+                }
+            },
+        ))
         .child(sep());
     if hit.link_url.is_some() || has_sel {
         if let Some(href) = hit.link_url {
+            rows += 3;
+            seps += 1;
             let (h1, h2) = (href.clone(), href.clone());
             card = card
-                .child(
-                    ctx_row("browser-ctx-open-tab", "Open in new tab", true, &p).on_click(
-                        cx.listener(move |t, _, _, cx| {
-                            t.dismiss_pane_popovers(cx);
-                            t.state
-                                .update(cx, |s, cx| s.open_new_browser_tab(Some(h1.clone()), cx));
-                        }),
-                    ),
-                )
-                .child(
-                    ctx_row("browser-ctx-open-ext", "Open in external browser", true, &p).on_click(
-                        cx.listener(move |t, _, _, cx| {
-                            t.dismiss_pane_popovers(cx);
-                            t.open_external(h2.clone(), cx);
-                        }),
-                    ),
-                )
+                .child(ctx_row(
+                    "browser-ctx-open-tab",
+                    "Open in new tab",
+                    true,
+                    &p,
+                    cx,
+                    move |t, _, cx| {
+                        t.state
+                            .update(cx, |s, cx| s.open_new_browser_tab(Some(h1.clone()), cx));
+                    },
+                ))
+                .child(ctx_row(
+                    "browser-ctx-open-ext",
+                    "Open in external browser",
+                    true,
+                    &p,
+                    cx,
+                    move |t, _, cx| t.open_external(h2.clone(), cx),
+                ))
                 .child(sep())
-                .child(
-                    ctx_row("browser-ctx-copy-link", "Copy link address", true, &p).on_click(
-                        cx.listener(move |t, _, _, cx| {
-                            t.dismiss_pane_popovers(cx);
-                            cx.write_to_clipboard(ClipboardItem::new_string(href.clone()));
-                            t.toast("Link address copied.", false, cx);
-                        }),
-                    ),
-                );
+                .child(ctx_row(
+                    "browser-ctx-copy-link",
+                    "Copy link address",
+                    true,
+                    &p,
+                    cx,
+                    move |t, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(href.clone()));
+                        t.toast("Link address copied.", false, cx);
+                    },
+                ));
         }
         if has_sel {
+            rows += 1;
             let sel = hit.selected_text;
             card = card.child(
-                ctx_row("browser-ctx-copy-text", "Copy", true, &p)
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .child("Ctrl+C"),
-                    )
-                    .on_click(cx.listener(move |t, _, _, cx| {
-                        t.dismiss_pane_popovers(cx);
+                ctx_row(
+                    "browser-ctx-copy-text",
+                    "Copy",
+                    true,
+                    &p,
+                    cx,
+                    move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(sel.clone()));
-                    })),
+                    },
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(p.text_muted)
+                        .child("Ctrl+C"),
+                ),
             );
         }
     } else {
+        rows += 3;
         card = card
-            .child(
-                ctx_row("browser-ctx-back", "Back", pane.can_go_back, &p).when(
-                    pane.can_go_back,
-                    |d| {
-                        d.on_click(cx.listener(|t, _, _, cx| {
-                            t.dismiss_pane_popovers(cx);
-                            t.go_back(cx);
-                        }))
-                    },
-                ),
-            )
-            .child(
-                ctx_row("browser-ctx-fwd", "Forward", pane.can_go_forward, &p).when(
-                    pane.can_go_forward,
-                    |d| {
-                        d.on_click(cx.listener(|t, _, _, cx| {
-                            t.dismiss_pane_popovers(cx);
-                            t.go_forward(cx);
-                        }))
-                    },
-                ),
-            )
-            .child(
-                ctx_row("browser-ctx-reload", "Reload", true, &p).on_click(cx.listener(
-                    |t, _, w, cx| {
-                        t.dismiss_pane_popovers(cx);
-                        t.reload_page(w, cx);
-                    },
-                )),
-            );
+            .child(ctx_row(
+                "browser-ctx-back",
+                "Back",
+                pane.can_go_back,
+                &p,
+                cx,
+                |t, _, cx| {
+                    t.go_back(cx);
+                },
+            ))
+            .child(ctx_row(
+                "browser-ctx-fwd",
+                "Forward",
+                pane.can_go_forward,
+                &p,
+                cx,
+                |t, _, cx| {
+                    t.go_forward(cx);
+                },
+            ))
+            .child(ctx_row(
+                "browser-ctx-reload",
+                "Reload",
+                true,
+                &p,
+                cx,
+                |t, w, cx| {
+                    t.reload_page(w, cx);
+                },
+            ));
     }
-    card = card.child(sep()).child(
-        ctx_row("browser-ctx-inspect", "Inspect", true, &p).on_click(cx.listener(|t, _, _, cx| {
-            t.dismiss_pane_popovers(cx);
+    card = card.child(sep()).child(ctx_row(
+        "browser-ctx-inspect",
+        "Inspect",
+        true,
+        &p,
+        cx,
+        |t, _, cx| {
             if !t.console.open {
                 t.toggle_console_drawer(cx);
             }
-        })),
-    );
+        },
+    ));
+    let est_h = rows as f32 * 28.0 + seps as f32 * 9.0 + 8.0;
     let menu_h = state
         .menu_bounds
         .get()
         .map(|b| f32::from(b.size.height))
         .filter(|h| *h > 16.0)
-        .unwrap_or(240.0);
+        .unwrap_or(est_h);
     let (sb, fb) = (pane.surface_bounds.get(), pane.frame_bounds.get());
     let header_h = sb
         .zip(state.container_bounds.get())
@@ -335,7 +343,7 @@ pub(super) fn render_page_context_menu(
         .absolute()
         .top(px(pos.top.max(header_h)))
         .left(px(pos.left));
-    nav_history::dismiss_menu_popover(
+    dismiss_menu_popover(
         "browser-page-context",
         anchor,
         animated.into_any_element(),

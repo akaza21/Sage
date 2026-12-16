@@ -1,9 +1,11 @@
 //! Browser right-click Back/Forward history dropdown (`T3`, `P3-2`, ref `21-back-history.png`).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::Icon;
+use gpui_component::tooltip::Tooltip;
 
 use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
@@ -11,7 +13,33 @@ use crate::theme::SagePalette;
 use super::super::BrowserPane;
 use super::super::worker::WorkerCommand;
 
-pub(super) fn dismiss_menu_popover(
+pub(in crate::browser) fn nav_icon_btn(
+    id: &'static str,
+    icon: impl Into<Icon>,
+    tip: &'static str,
+    enabled: bool,
+    p: SagePalette,
+) -> Stateful<Div> {
+    let fg: Hsla = if enabled {
+        p.text_secondary
+    } else {
+        p.text_disabled
+    };
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .size(px(28.0))
+        .flex_shrink_0()
+        .rounded(px(7.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
+        .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
+        .child(icon.into().size(px(14.0)).text_color(fg))
+}
+
+pub(in crate::browser) fn dismiss_menu_popover(
     key: &'static str,
     anchor: gpui::Div,
     body: AnyElement,
@@ -68,6 +96,8 @@ impl BrowserPane {
     ) {
         self.nav_history_menu = None;
         crate::popover::PopoverDismissRegistry::unregister("browser-nav-history", cx);
+        self.nav.loading = true;
+        self.sync_tab_meta(cx);
         self.submit_nav_cmd(WorkerCommand::GoToHistoryEntry(entry_id), cx);
     }
 }
@@ -86,7 +116,7 @@ pub(in crate::browser) fn render_nav_history_popover(
         .map(|(idx, item)| {
             let id = item.id;
             let label = if item.title.trim().is_empty() {
-                super::super::omnibox::format_display_url(&item.url, false)
+                super::super::omnibox_rules::format_display_url(&item.url, false)
             } else {
                 item.title.clone()
             };

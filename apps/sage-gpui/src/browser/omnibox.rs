@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::h_flex;
 use gpui_component::input::InputEvent;
 
-use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
+use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -381,19 +381,15 @@ pub(super) fn render_omnibox_suggestions(
         .top(px(40.0))
         .left(px(108.0))
         .right(px(64.0));
-    let pane_ent = cx.entity().downgrade();
-    render_anchored_popover(
+    super::context_menu::dismiss_menu_popover(
         "browser-omnibox-popover",
         anchor,
         h_flex().w_full().child(card.w_full()).into_any_element(),
-        move |cx| {
-            pane_ent
-                .update(cx, |this, cx| {
-                    let was = this.omnibox.open;
-                    this.close_omnibox_suggestions(cx);
-                    was
-                })
-                .unwrap_or(false)
+        |this| {
+            let was = this.omnibox.open;
+            this.omnibox.open = false;
+            this.omnibox.selected = None;
+            was
         },
         cx,
     )

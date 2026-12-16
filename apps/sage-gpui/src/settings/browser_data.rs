@@ -147,22 +147,18 @@ pub(super) fn render_browser_privacy_section(
                     )
                     .child(range_pills),
             )
-            .child(
-                v_flex()
-                    .gap(px(6.0))
-                    .child(data_type_checkbox(
+            .child(v_flex().gap(px(6.0)).children(
+                [
+                    (
                         "browser-clear-chk-history",
                         "Browsing history",
                         "Visited page URLs and titles in Sage history.",
                         bd.clear_history,
                         true,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.browser_data.clear_history = !this.browser_data.clear_history;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(data_type_checkbox(
+                        (|d: &mut BrowserDataState| d.clear_history = !d.clear_history)
+                            as fn(&mut BrowserDataState),
+                    ),
+                    (
                         "browser-clear-chk-cookies",
                         "Cookies and site data",
                         if all_time {
@@ -172,13 +168,9 @@ pub(super) fn render_browser_privacy_section(
                         },
                         all_time && bd.clear_cookies,
                         all_time,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.browser_data.clear_cookies = !this.browser_data.clear_cookies;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(data_type_checkbox(
+                        |d| d.clear_cookies = !d.clear_cookies,
+                    ),
+                    (
                         "browser-clear-chk-cache",
                         "Cached images and files",
                         if all_time {
@@ -188,25 +180,33 @@ pub(super) fn render_browser_privacy_section(
                         },
                         all_time && bd.clear_cache,
                         all_time,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.browser_data.clear_cache = !this.browser_data.clear_cache;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(data_type_checkbox(
+                        |d| d.clear_cache = !d.clear_cache,
+                    ),
+                    (
                         "browser-clear-chk-downloads",
                         "Download list",
                         "Clears completed and canceled entries from the Downloads popover (keeps files on disk).",
                         bd.clear_downloads,
                         true,
+                        |d| d.clear_downloads = !d.clear_downloads,
+                    ),
+                ]
+                .into_iter()
+                .map(|(id, title, sub, checked, enabled, toggle)| {
+                    data_type_checkbox(
+                        id,
+                        title,
+                        sub,
+                        checked,
+                        enabled,
                         palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.browser_data.clear_downloads = !this.browser_data.clear_downloads;
+                        cx.listener(move |this, _, _, cx| {
+                            toggle(&mut this.browser_data);
                             cx.notify();
                         }),
-                    )),
-            )
+                    )
+                }),
+            ))
             .child(
                 h_flex()
                     .justify_end()
@@ -265,19 +265,12 @@ fn data_type_checkbox(
     palette: SagePalette,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let box_bg = if !enabled {
-        palette.card
+    let (box_bg, box_border) = if !enabled {
+        (palette.card, palette.hairline)
     } else if checked {
-        palette.accent_surface
+        (palette.accent_surface, palette.accent)
     } else {
-        palette.composer
-    };
-    let box_border = if !enabled {
-        palette.hairline
-    } else if checked {
-        palette.accent
-    } else {
-        palette.hairline_strong
+        (palette.composer, palette.hairline_strong)
     };
     h_flex()
         .id(id)

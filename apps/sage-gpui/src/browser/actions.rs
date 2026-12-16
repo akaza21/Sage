@@ -96,15 +96,19 @@ impl BrowserPane {
         self.sync_tab_meta(cx);
     }
 
+    fn send_worker(&self, cmd: WorkerCommand) {
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, cmd);
+        }
+    }
+
     pub(super) fn sync_color_scheme(&mut self, cx: &mut Context<Self>) {
         let is_dark = self.state.read(cx).palette().is_dark;
         if is_dark == self.last_dark_mode {
             return;
         }
         self.last_dark_mode = is_dark;
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetColorScheme(is_dark));
-        }
+        self.send_worker(WorkerCommand::SetColorScheme(is_dark));
     }
 
     pub(super) fn on_measured_bounds_changed(
@@ -122,9 +126,7 @@ impl BrowserPane {
         if self.viewport != DeviceViewport::Desktop {
             if scale_changed {
                 self.last_synced_display_scale = next.display_scale;
-                if let Some(worker) = &self.worker {
-                    worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(next));
-                }
+                self.send_worker(WorkerCommand::SetViewport(next));
             }
             return;
         }
@@ -154,9 +156,7 @@ impl BrowserPane {
                 let vp = this.effective_viewport();
                 this.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
                 this.last_synced_display_scale = vp.display_scale;
-                if let Some(worker) = &this.worker {
-                    worker.submit_command(this.nav_seq, WorkerCommand::SetViewport(vp));
-                }
+                this.send_worker(WorkerCommand::SetViewport(vp));
                 cx.notify();
             });
         }));
@@ -194,18 +194,17 @@ impl BrowserPane {
         let prev_nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
         let seq = self.bump_nav_seq();
         self.settle_nav_aborted(prev_nav_id, true, cx);
-        if let Some(worker) = &self.worker {
+        let next_surface = if let Some(worker) = &self.worker {
             worker.stop_loading_immediately();
             worker.submit_command(seq, WorkerCommand::StopLoading);
             worker.submit_command(seq, WorkerCommand::CaptureFrame);
-            if let Some(prev) = self.last_live_frame.clone() {
-                self.replace_surface(EngineSurface::Live(prev), cx);
-            } else {
-                self.replace_surface(EngineSurface::Idle, cx);
-            }
+            self.last_live_frame
+                .clone()
+                .map_or(EngineSurface::Idle, EngineSurface::Live)
         } else {
-            self.replace_surface(EngineSurface::Idle, cx);
-        }
+            EngineSurface::Idle
+        };
+        self.replace_surface(next_surface, cx);
         self.sync_tab_meta(cx);
         cx.notify();
     }
@@ -241,10 +240,8 @@ impl BrowserPane {
     pub(super) fn submit_nav_cmd(&mut self, cmd: WorkerCommand, cx: &mut Context<Self>) {
         self.exit_comment_mode(cx);
         if self.worker.is_some() {
-            let seq = self.bump_nav_seq();
-            if let Some(worker) = &self.worker {
-                worker.submit_command(seq, cmd);
-            }
+            let _ = self.bump_nav_seq();
+            self.send_worker(cmd);
         }
         cx.notify();
     }
@@ -310,16 +307,12 @@ impl BrowserPane {
         self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
             .then_some((viewport.css_width, viewport.css_height));
         self.last_synced_display_scale = viewport.display_scale;
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(viewport));
-        }
+        self.send_worker(WorkerCommand::SetViewport(viewport));
         cx.notify();
     }
 
     pub(super) fn dispatch_click(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::Click(x, y));
-        }
+        self.send_worker(WorkerCommand::Click(x, y));
         cx.notify();
     }
 
@@ -327,9 +320,7 @@ impl BrowserPane {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::OpenLinkAt(x, y));
-        }
+        self.send_worker(WorkerCommand::OpenLinkAt(x, y));
         cx.notify();
     }
 
@@ -351,9 +342,7 @@ impl BrowserPane {
             return false;
         }
         tracing::debug!(len = text.len(), "browser preview dispatch_text_input");
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::InsertText(text.to_owned()));
-        }
+        self.send_worker(WorkerCommand::InsertText(text.to_owned()));
         cx.notify();
         true
     }
@@ -382,9 +371,7 @@ impl BrowserPane {
             return false;
         };
         tracing::debug!(key = %spec.key, mods = spec.modifiers, has_text = spec.text.is_some(), "browser preview dispatch_key");
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::Key(spec));
-        }
+        self.send_worker(WorkerCommand::Key(spec));
         cx.notify();
         true
     }

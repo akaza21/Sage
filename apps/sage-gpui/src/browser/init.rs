@@ -251,6 +251,13 @@ impl BrowserPane {
         pane
     }
 
+    fn should_watch_downloads(&self) -> bool {
+        !self.standby
+            && (self.downloads_open
+                || has_active_downloads()
+                || has_pending_download_side_effects())
+    }
+
     pub(super) fn poll_downloads_side_effects(
         &mut self,
         window: &mut Window,
@@ -259,10 +266,7 @@ impl BrowserPane {
         self.last_downloads_rev = downloads_revision();
         // P3-5: only run the 250 ms watch loop while a download is active, the popover is open,
         // or a side effect is pending (zero background polling on idle browsing tabs).
-        let should_watch = !self.standby
-            && (self.downloads_open
-                || has_active_downloads()
-                || has_pending_download_side_effects());
+        let should_watch = self.should_watch_downloads();
         if should_watch && self.downloads_watch_task.is_none() {
             self.downloads_watch_task = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -271,11 +275,7 @@ impl BrowserPane {
                         .await;
                     let keep = this
                         .update(cx, |pane, cx| {
-                            let active = !pane.standby
-                                && (pane.downloads_open
-                                    || has_active_downloads()
-                                    || has_pending_download_side_effects());
-                            if !active {
+                            if !pane.should_watch_downloads() {
                                 pane.downloads_watch_task = None;
                                 return false;
                             }
@@ -310,7 +310,6 @@ impl BrowserPane {
         // P1-1 & P3-6: zero filesystem I/O on render; resolve folder off-thread and reuse
         // `native_dialog::prompt_save_path_with_filter` with real owner HWND + full dialog guard.
         if let Some((id, file_name, configured_dir)) = claim_next_save_as_prompt() {
-            let state = self.state.clone();
             let owner_hwnd = extract_win32_hwnd(window);
             cx.spawn(async move |this, cx| {
                 let initial_dir = cx
@@ -326,20 +325,19 @@ impl BrowserPane {
                     prompt_save_path_with_filter(owner_hwnd, initial_dir, file_name, filter, cx)
                         .await;
                 finish_save_as_dialog();
-                match picked {
-                    Some(path) => {
-                        if let Err(err) = complete_save_as_download(id, &path) {
-                            state.update(cx, |s, cx| {
-                                s.push_toast(err, true);
-                                cx.notify();
-                            });
+                let _ = this.update(cx, |pane, cx| {
+                    match picked {
+                        Some(path) => {
+                            if let Err(err) = complete_save_as_download(id, &path) {
+                                pane.toast(err, true, cx);
+                            }
+                        }
+                        None => {
+                            cancel_download(id);
                         }
                     }
-                    None => {
-                        cancel_download(id);
-                    }
-                }
-                let _ = this.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
             })
             .detach();
         }

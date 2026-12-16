@@ -165,7 +165,7 @@ impl DownloadsInner {
         self.frame_to_top.retain(|(c, _)| c != frame_id);
         push_bounded(
             &mut self.frame_to_top,
-            64,
+            512,
             (frame_id.to_owned(), top_frame_id.to_owned()),
         );
     }

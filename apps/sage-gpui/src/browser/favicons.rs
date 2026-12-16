@@ -108,10 +108,6 @@ struct FaviconCache {
 }
 
 impl FaviconCache {
-    fn has_same_hash(&self, origin: &str, hash: u64) -> bool {
-        self.by_origin.get(origin).is_some_and(|(h, _)| *h == hash)
-    }
-
     fn insert(&mut self, origin: String, hash: u64, image: Arc<RenderImage>) {
         if !self.by_origin.contains_key(&origin) {
             while self.order.len() >= MAX_CACHED_FAVICONS {
@@ -135,19 +131,11 @@ impl FaviconCache {
         }
     }
 
-    fn get(&self, origin: &str) -> Option<Arc<RenderImage>> {
-        self.by_origin.get(origin).map(|(_, img)| Arc::clone(img))
-    }
-
     fn clear(&mut self) {
         for (_, (_, old)) in self.by_origin.drain() {
             self.pending_drops.push(old);
         }
         self.order.clear();
-    }
-
-    fn take_pending_drops(&mut self) -> Vec<Arc<RenderImage>> {
-        std::mem::take(&mut self.pending_drops)
     }
 }
 
@@ -160,7 +148,7 @@ fn cache() -> &'static Mutex<FaviconCache> {
 
 /// Drops any evicted, replaced, or cleared favicon `RenderImage`s from GPUI's GPU sprite atlas (`P2-3`).
 pub(crate) fn flush_dropped_favicons(cx: &mut App) {
-    for img in lock(cache()).take_pending_drops() {
+    for img in std::mem::take(&mut lock(cache()).pending_drops) {
         crate::editor::image_tab::drop_render_image(img, cx);
     }
 }
@@ -175,7 +163,11 @@ pub fn cache_favicon_png(origin: &str, png: &[u8], svg: &SvgRenderer) -> bool {
         return false;
     }
     let hash = hash_bytes(png);
-    if lock(cache()).has_same_hash(&norm_origin, hash) {
+    if lock(cache())
+        .by_origin
+        .get(&norm_origin)
+        .is_some_and(|(h, _)| *h == hash)
+    {
         return true;
     }
     let Ok(img_data) = Image::from_bytes(ImageFormat::Png, png.to_vec()).to_image_data(svg.clone())
@@ -217,9 +209,9 @@ pub(super) fn remove_cached_favicon(origin: &str) {
 /// Renders a 15–16 px site favicon for `url`, falling back to a quiet neutral globe icon (`EE9`).
 pub fn render_site_favicon(url: Option<&str>, size_px: f32, fallback_color: Hsla) -> AnyElement {
     if let Some(origin) = url.and_then(origin_of_url)
-        && let Some(icon) = lock(cache()).get(&origin)
+        && let Some((_, icon)) = lock(cache()).by_origin.get(&origin)
     {
-        return img(ImageSource::Render(icon))
+        return img(ImageSource::Render(Arc::clone(icon)))
             .size(px(size_px))
             .rounded(px(3.0))
             .flex_shrink_0()

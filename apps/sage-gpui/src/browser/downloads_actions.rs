@@ -66,6 +66,12 @@ fn mark_download_missing(id: u64) {
     bump_revision();
 }
 
+fn remove_file_async(path: PathBuf) {
+    let _ = submit_download(move || {
+        let _ = std::fs::remove_file(path);
+    });
+}
+
 pub fn cancel_download(id: u64) -> bool {
     let (bus, guid, path, ok) = {
         let mut g = lock_downloads();
@@ -80,9 +86,7 @@ pub fn cancel_download(id: u64) -> bool {
         (bus, guid, path, ok)
     };
     if let Some(p) = path {
-        let _ = submit_download(move || {
-            let _ = std::fs::remove_file(p);
-        });
+        remove_file_async(p);
     }
     if let (Some(bus), Some(guid)) = (bus, guid) {
         let _ = bus.send_command_async(None, "Browser.cancelDownload", json!({ "guid": guid }));
@@ -179,14 +183,14 @@ pub fn remove_download(id: u64) -> bool {
         });
         (stale, store_rm)
     };
-    if let Some(p) = stale {
+    if stale.is_some() || store_rm.is_some() {
         let _ = submit_download(move || {
-            let _ = std::fs::remove_file(p);
-        });
-    }
-    if let Some((s, db_id)) = store_rm {
-        let _ = submit_download(move || {
-            let _ = s.remove_download_by_id(db_id);
+            if let Some(p) = stale {
+                let _ = std::fs::remove_file(p);
+            }
+            if let Some((s, db_id)) = store_rm {
+                let _ = s.remove_download_by_id(db_id);
+            }
         });
     }
     bump_revision();
@@ -250,9 +254,7 @@ pub fn discard_dangerous_download(id: u64) -> bool {
         let ok = g.registry.settle(id, "canceled");
         (ok, path)
     };
-    let _ = submit_download(move || {
-        let _ = std::fs::remove_file(path);
-    });
+    remove_file_async(path);
     bump_revision();
     ok
 }

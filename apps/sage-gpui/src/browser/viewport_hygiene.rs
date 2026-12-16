@@ -161,14 +161,26 @@ pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
     no_frag[..end].to_owned()
 }
 
-const SENSITIVE_PARAM_KEYS: &[&str] = &[
-    "token",
+const EXACT_SENSITIVE_PARAM_KEYS: &[&str] = &[
+    "code",
     "key",
+    "state",
+    "nonce",
+    "api_key",
+    "access_key",
+    "secret_key",
+    "private_key",
+    "auth_code",
+    "access_code",
+    "verification_code",
+];
+
+const SEGMENT_SENSITIVE_PARAM_KEYS: &[&str] = &[
+    "token",
     "apikey",
     "secret",
     "auth",
     "authorization",
-    "code",
     "password",
     "passwd",
     "pwd",
@@ -190,10 +202,11 @@ pub(super) fn is_sensitive_param_key(key: &str) -> bool {
     if lower.is_empty() {
         return false;
     }
-    SENSITIVE_PARAM_KEYS.contains(&lower.as_str())
+    EXACT_SENSITIVE_PARAM_KEYS.contains(&lower.as_str())
+        || SEGMENT_SENSITIVE_PARAM_KEYS.contains(&lower.as_str())
         || lower
             .split(['_', '-', '.', '[', ']'])
-            .any(|seg| SENSITIVE_PARAM_KEYS.contains(&seg))
+            .any(|seg| SEGMENT_SENSITIVE_PARAM_KEYS.contains(&seg))
         || ["token", "secret", "password", "sessionid", "apikey"]
             .iter()
             .any(|needle| lower.contains(needle))

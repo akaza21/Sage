@@ -33,12 +33,6 @@ pub struct OmniboxSuggestion {
     pub title: String,
 }
 
-impl OmniboxSuggestion {
-    pub(crate) fn format_url_label(raw: &str) -> String {
-        format_suggestion_url(raw)
-    }
-}
-
 /// Security / transport indicator shown at the left of the browser address bar (`BP-2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UrlSecurityKind {
@@ -165,7 +159,7 @@ pub fn format_display_url(raw: &str, show_full_url: bool) -> String {
 
 /// Formats a URL for history/omnibox suggestion rows (`P3-8`): preserves host + path so distinct
 /// pages on the same origin remain distinguishable while keeping the unfocused address bar host-only.
-pub(super) fn format_suggestion_url(raw: &str) -> String {
+pub(crate) fn format_suggestion_url(raw: &str) -> String {
     let Ok(parsed) = Url::parse(raw) else {
         return raw.to_owned();
     };

@@ -802,9 +802,9 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     assert!(nav.start(1, "https://a.example/page"));
     assert!(nav.finish("tab-1", 1, Some("https://a.example/page"), &hist));
     assert!(nav.set_document_title("tab-1", "https://a.example/page", "Titled Page", &hist));
-    assert!(nav.source_changed("tab-1", "https://a.example/page#part2", &hist));
+    assert!(nav.source_changed_with_kind("tab-1", "https://a.example/page#part2", true, &hist));
     assert_eq!(nav.title.as_deref(), Some("Titled Page"));
-    assert!(nav.source_changed("tab-1", "https://b.example/headers", &hist));
+    assert!(nav.source_changed_with_kind("tab-1", "https://b.example/headers", false, &hist));
     assert_eq!(
         nav.title, None,
         "LL2: cross-document click to title-less page must clear prior title"
@@ -819,6 +819,48 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         b_row.title, None,
         "LL2: history row for title-less destination must not inherit previous page title"
     );
+
+    // W49-P3-9: history URL redaction strips OAuth state/nonce while keeping country_code/sort_key.
+    assert_eq!(
+        sage_gpui::browser::sanitize_history_url(
+            "https://app.example/cb?state=oauth123&nonce=xyz&country_code=US&sort_key=asc&code=sec"
+        )
+        .as_deref(),
+        Some("https://app.example/cb?country_code=US&sort_key=asc")
+    );
+
+    // W49-P3-14: canceling a download maps Interrupted/cancel to Canceled (never Error).
+    let dl_guid = format!("w50-cancel-{}", uuid::Uuid::new_v4());
+    assert!(sage_gpui::browser::handle_cdp_download_event(
+        &serde_json::json!({
+            "method": "Browser.downloadWillBegin",
+            "params": {
+                "guid": dl_guid,
+                "url": "https://example.com/archive.zip",
+                "suggestedFilename": "archive.zip",
+                "frameId": "w50-frame"
+            }
+        })
+    ));
+    let dl_id = sage_gpui::browser::browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| {
+            r.file_name == "archive.zip"
+                && r.state == sage_gpui::browser::DownloadRowState::InProgress
+        })
+        .expect("download entry created")
+        .id;
+    assert!(sage_gpui::browser::cancel_download(dl_id));
+    let canceled_row = sage_gpui::browser::browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| r.id == dl_id)
+        .expect("canceled download snapshot present");
+    assert_eq!(
+        canceled_row.state,
+        sage_gpui::browser::DownloadRowState::Canceled
+    );
+    assert_eq!(canceled_row.error, None);
+    let _ = sage_gpui::browser::remove_download(dl_id);
 
     let _ = std::fs::remove_dir_all(&base);
 }

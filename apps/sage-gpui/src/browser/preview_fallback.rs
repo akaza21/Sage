@@ -43,17 +43,20 @@ pub struct BrowserNavError {
     pub code: String,
 }
 
+fn host_from_url(url: &str) -> String {
+    Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| url.trim().to_owned())
+}
+
 impl BrowserNavError {
     /// Typed browser-engine-missing error page (`P3-18`; never inferred by substring matching).
     pub fn no_browser_engine(url: &str) -> Self {
-        let host = Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| url.trim().to_owned());
         Self {
             url: url.to_owned(),
-            host,
+            host: host_from_url(url),
             heading: "Browser engine not found".to_owned(),
             detail: "Sage couldn't find Chromium, Chrome, or Edge on this machine.".to_owned(),
             suggestions: vec![
@@ -67,11 +70,7 @@ impl BrowserNavError {
     /// Classifies a CDP/Chromium navigation failure into a plain-language browser error page
     /// matching Chrome/ChatGPT (`07-error-dns.png`). Never exposes raw `"CDP ..."` jargon (`FF3`).
     pub fn classify(url: &str, raw_error: &str) -> Self {
-        let host = Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| url.trim().to_owned());
+        let host = host_from_url(url);
         let label = if host.is_empty() {
             "This site".to_owned()
         } else {

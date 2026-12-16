@@ -89,6 +89,7 @@ pub use omnibox::{
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
     sanitize_history_url, search_url, url_security_kind,
 };
+pub(crate) use omnibox_rules::format_suggestion_url;
 pub use popup_target::{PopupTargetAction, classify_popup_target};
 pub use preview_fallback::{BrowserNavError, sanitize_browser_toast_error};
 pub use profile::{

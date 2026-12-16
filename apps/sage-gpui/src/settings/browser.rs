@@ -14,7 +14,7 @@ use super::SettingsView;
 use super::browser_data::render_browser_privacy_section;
 use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
-use super::browser_ops::{render_delete_controls, render_pinned_app_editor};
+use super::browser_ops::{render_delete_controls, render_pinned_app_editor, two_line_skeleton_row};
 use super::ui::{
     action_button, card_row, card_section, divider, icon_action_button, linear_card,
     page_header_with_actions, setting_row, status_badge, subsection_header_with_right,
@@ -88,47 +88,31 @@ pub(super) fn render_browser(
     let pinned_show_skeleton = view.pinned_apps_loading
         && view.pinned_apps.is_empty()
         && view.browser_data.pinned_delay.phase() != crate::loading::DelayedPhase::Hidden;
-    let mut pinned_card = linear_card(palette)
-        .when(pinned_show_skeleton, |el| {
+    let mut pinned_card = linear_card(palette).when(pinned_show_skeleton, |el| {
+        el.child(two_line_skeleton_row(
+            "settings-pinned-sk",
+            220.0,
+            170.0,
+            &palette,
+            view.was_visible,
+        ))
+    });
+    pinned_card = pinned_card.when(
+        !view.pinned_apps_loading && view.pinned_apps.is_empty(),
+        |el| {
             el.child(
                 card_row().child(
-                    v_flex()
-                        .gap(px(8.0))
-                        .child(crate::loading::render_skeleton(
-                            "settings-pinned-sk-1",
-                            px(220.0),
-                            px(14.0),
-                            px(4.0),
-                            &palette,
-                            view.was_visible,
-                        ))
-                        .child(crate::loading::render_skeleton(
-                            "settings-pinned-sk-2",
-                            px(170.0),
-                            px(12.0),
-                            px(4.0),
-                            &palette,
-                            view.was_visible,
-                        )),
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(palette.text_muted)
+                        .child(
+                            "No pinned web apps saved for this project yet. Pin a URL from \
+                                 the Browser menu in Agent mode.",
+                        ),
                 ),
             )
-        })
-        .when(
-            !view.pinned_apps_loading && view.pinned_apps.is_empty(),
-            |el| {
-                el.child(
-                    card_row().child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(palette.text_muted)
-                            .child(
-                                "No pinned web apps saved for this project yet. Pin a URL from \
-                                 the Browser menu in Agent mode.",
-                            ),
-                    ),
-                )
-            },
-        );
+        },
+    );
 
     for (idx, app) in view.pinned_apps.iter().enumerate() {
         if idx > 0 {

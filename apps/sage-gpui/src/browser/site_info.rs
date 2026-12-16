@@ -5,16 +5,16 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
-use crate::popover::{popover_menu_row, popover_surface, render_anchored_popover};
+use crate::popover::{bounds_tracker, popover_menu_row, popover_surface};
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::clear_data::{clear_site_data_for_origin, origin_of_url};
-use super::omnibox::{UrlSecurityKind, url_security_kind};
+use super::omnibox::UrlSecurityKind;
+use super::toolbar::{current_security_kind, render_security_icon};
 
 pub(super) fn render_site_info_popover(
     pane: &BrowserPane,
@@ -22,13 +22,7 @@ pub(super) fn render_site_info_popover(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let origin = pane.current_url.as_deref().and_then(origin_of_url);
-    let sec = if matches!(pane.surface, super::EngineSurface::Error(_))
-        || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
-    {
-        UrlSecurityKind::Failed
-    } else {
-        url_security_kind(pane.current_url.as_deref())
-    };
+    let sec = current_security_kind(pane);
     let (sec_color, sec_label) = match sec {
         UrlSecurityKind::SecureHttps => (p.success, "Connection is secure (HTTPS)"),
         UrlSecurityKind::Loopback => (p.text_secondary, "Local development server"),
@@ -36,15 +30,7 @@ pub(super) fn render_site_info_popover(
         UrlSecurityKind::Failed => (p.text_muted, "Could not connect to this site"),
         UrlSecurityKind::Empty => (p.text_muted, "New tab"),
     };
-    let sec_icon: AnyElement = match sec {
-        UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock),
-        UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert),
-        UrlSecurityKind::Failed => Icon::new(IconName::CircleAlert),
-        UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe),
-    }
-    .size(px(13.0))
-    .text_color(sec_color)
-    .into_any_element();
+    let sec_icon = render_security_icon(sec, 13.0, sec_color);
     let origin_display = origin
         .clone()
         .unwrap_or_else(|| "No active site".to_owned());
@@ -145,22 +131,11 @@ pub(super) fn render_site_info_popover(
         )
         .into_any_element();
 
-    let dismiss_ent = cx.entity();
-    let anchor = div().absolute().top(px(44.0)).left(px(110.0));
-    render_anchored_popover(
+    super::context_menu::dismiss_menu_popover(
         "browser-site-info",
-        anchor,
+        div().absolute().top(px(44.0)).left(px(110.0)),
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                if std::mem::take(&mut this.omnibox.site_info_open) {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
+        |this| std::mem::take(&mut this.omnibox.site_info_open),
         cx,
     )
 }
@@ -193,9 +168,7 @@ pub(super) fn render_pane_popovers(
         out.push(super::context_menu::render_nav_history_popover(menu, p, cx));
     }
     if let Some(menu) = &pane.page_context_menu {
-        out.push(super::context_menu::render_page_context_container_tracker(
-            menu, cx,
-        ));
+        out.push(bounds_tracker(menu.container_bounds.clone()));
         out.push(super::context_menu::render_page_context_menu(
             pane, menu, p, cx,
         ));

@@ -171,8 +171,8 @@ impl BrowserPane {
         self.pinned_apps.iter().any(|app| app.url == url)
     }
 
-    /// Single shared Pin / Unpin toggle (`P3-13`, `P3-7`, `T6`) used for both live and sleeping tabs.
-    /// Serialized per normalized URL so rapid double-clicks cannot interleave add/remove races.
+    /// Single shared Pin / Unpin toggle (`P3-13`, `P3-7`, `T6`, `Pay-back 8`) used for both live
+    /// and sleeping tabs; live tabs serialize rapid clicks via pane-owned `pin_task` cancellation.
     pub(crate) fn toggle_pin_url_for_state(
         state: Entity<WorkbenchState>,
         browser: Option<gpui::WeakEntity<BrowserPane>>,
@@ -180,16 +180,6 @@ impl BrowserPane {
         url: String,
         cx: &mut App,
     ) {
-        static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-            std::sync::OnceLock::new();
-        struct PinFlightGuard(String);
-        impl Drop for PinFlightGuard {
-            fn drop(&mut self) {
-                if let Some(m) = IN_FLIGHT.get() {
-                    super::cdp_wire::lock(m).remove(&self.0);
-                }
-            }
-        }
         let normalized = match fetch::validate_and_normalize_url(&url) {
             Ok(u) => u.to_string(),
             Err(err) => {
@@ -200,20 +190,12 @@ impl BrowserPane {
                 return;
             }
         };
-        let guard = {
-            let set = IN_FLIGHT.get_or_init(Default::default);
-            let mut g = super::cdp_wire::lock(set);
-            if !g.insert(normalized.clone()) {
-                return;
-            }
-            PinFlightGuard(normalized.clone())
-        };
         let label = title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| super::omnibox::format_display_url(&normalized, false));
-        let pane_project = browser
+        let live_pane = browser.as_ref().and_then(|w| w.upgrade());
+        let pane_project = live_pane
             .as_ref()
-            .and_then(|w| w.upgrade())
             .map(|b| b.read(cx).pinned_project_id.clone());
         let (runtime, project_id) = {
             let s = state.read(cx);
@@ -222,8 +204,7 @@ impl BrowserPane {
                 pane_project.unwrap_or_else(|| s.active_project.as_ref().map(|p| p.id.clone())),
             )
         };
-        cx.spawn(async move |cx| {
-            let _guard = guard;
+        let task = cx.spawn(async move |cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
@@ -266,8 +247,12 @@ impl BrowserPane {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        if let Some(pane) = live_pane {
+            pane.update(cx, |this, _| this.pin_task = Some(task));
+        } else {
+            task.detach();
+        }
     }
 
     pub(super) fn submit_pin_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {

@@ -109,6 +109,14 @@ fn collect_recent_origins(history: &BrowsingHistory) -> Vec<String> {
     out
 }
 
+fn clear_origin_storage(bus: &super::cdp_pipe::CdpPipeBus, sid: &str, origin: &str) {
+    let _ = bus.send_command(
+        Some(sid),
+        "Storage.clearDataForOrigin",
+        json!({ "origin": origin, "storageTypes": "all" }),
+    );
+}
+
 /// Clears browsing history (by time range) and all-time cookies/site data/cache (`BP-7`).
 ///
 /// Uses live CDP (`Storage.clearDataForOrigin`, `Network.clearBrowserCookies`,
@@ -146,11 +154,7 @@ pub fn clear_browsing_data(
             if want_cookies {
                 let _ = bus.send_command(Some(sid), "Network.clearBrowserCookies", json!({}));
                 for origin in &origins {
-                    let _ = bus.send_command(
-                        Some(sid),
-                        "Storage.clearDataForOrigin",
-                        json!({ "origin": origin, "storageTypes": "all" }),
-                    );
+                    clear_origin_storage(bus, sid, origin);
                 }
             }
             if want_cache {
@@ -171,13 +175,7 @@ pub fn clear_browsing_data(
 pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, String> {
     let origin = origin_of_url(raw_url_or_origin)
         .ok_or_else(|| "Only http:// and https:// sites have clearable site data.".to_owned())?;
-    let ran = run_on_live_shared_host(|bus, sid| {
-        let _ = bus.send_command(
-            Some(sid),
-            "Storage.clearDataForOrigin",
-            json!({ "origin": origin, "storageTypes": "all" }),
-        );
-    });
+    let ran = run_on_live_shared_host(|bus, sid| clear_origin_storage(bus, sid, &origin));
     if !ran {
         return Err(
             "No live browser session is running; use Settings -> Browser -> Clear browsing data."
@@ -227,22 +225,17 @@ fn clear_offline_profile_storage(
         "WebStorage",
     ];
     let cache_targets: &[&str] = &["Cache", "Code Cache", "GPUCache"];
-    let remove_entry = |name: &str| {
+    let targets = clear_cookies
+        .then_some(cookie_targets)
+        .into_iter()
+        .chain(clear_cache.then_some(cache_targets))
+        .flatten();
+    for name in targets {
         let path = default_dir.join(name);
         if path.is_dir() {
             let _ = std::fs::remove_dir_all(&path);
         } else if path.exists() {
             let _ = std::fs::remove_file(&path);
-        }
-    };
-    if clear_cookies {
-        for name in cookie_targets {
-            remove_entry(name);
-        }
-    }
-    if clear_cache {
-        for name in cache_targets {
-            remove_entry(name);
         }
     }
     Ok(())

@@ -58,20 +58,6 @@ impl TabNavigation {
         true
     }
 
-    pub fn source_changed(
-        &mut self,
-        label: &str,
-        url: &str,
-        browsing_history: &BrowsingHistory,
-    ) -> bool {
-        let prev_doc = self
-            .committed_url
-            .as_deref()
-            .and_then(|u| u.split('#').next());
-        let same_document = prev_doc == url.split('#').next();
-        self.source_changed_with_kind(label, url, same_document, browsing_history)
-    }
-
     /// Updates committed URL and history distinguishing real cross-document navigations from
     /// same-document SPA `history.pushState` / `#fragment` updates (`P3-3`).
     pub fn source_changed_with_kind(

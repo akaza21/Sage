@@ -1,9 +1,8 @@
 //! `42px` Browser toolbar (`R08`), Find bar (`R10`), and Device toolbar (`R11`).
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
@@ -11,8 +10,31 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
 
+pub(super) use super::context_menu::nav_icon_btn;
 use super::omnibox::{UrlSecurityKind, url_security_kind};
 use super::{BrowserPane, DeviceViewport};
+
+pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
+    if matches!(pane.surface, super::EngineSurface::Error(_))
+        || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
+    {
+        UrlSecurityKind::Failed
+    } else {
+        url_security_kind(pane.current_url.as_deref())
+    }
+}
+
+pub(super) fn render_security_icon(sec: UrlSecurityKind, size: f32, color: Hsla) -> AnyElement {
+    match sec {
+        UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock),
+        UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert),
+        UrlSecurityKind::Failed => Icon::new(IconName::CircleAlert),
+        UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe),
+    }
+    .size(px(size))
+    .text_color(color)
+    .into_any_element()
+}
 
 pub(super) fn render_toolbar(
     pane: &BrowserPane,
@@ -23,31 +45,15 @@ pub(super) fn render_toolbar(
     let autofill_on = pane.can_autofill() && (pane.autofill_has_saved || pane.autofill_open);
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
-    let security = if matches!(pane.surface, super::EngineSurface::Error(_))
-        || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
-    {
-        UrlSecurityKind::Failed
-    } else {
-        url_security_kind(pane.current_url.as_deref())
+    let security = current_security_kind(pane);
+    let (sec_size, sec_color) = match security {
+        UrlSecurityKind::SecureHttps => (12.5, p.text_secondary),
+        UrlSecurityKind::InsecureHttp => (13.0, p.warning),
+        UrlSecurityKind::Failed | UrlSecurityKind::Loopback | UrlSecurityKind::Empty => {
+            (13.0, p.text_muted)
+        }
     };
-    let sec_icon: AnyElement = match security {
-        UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock)
-            .size(px(12.5))
-            .text_color(p.text_secondary)
-            .into_any_element(),
-        UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert)
-            .size(px(13.0))
-            .text_color(p.warning)
-            .into_any_element(),
-        UrlSecurityKind::Failed => Icon::new(IconName::CircleAlert)
-            .size(px(13.0))
-            .text_color(p.text_muted)
-            .into_any_element(),
-        UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe)
-            .size(px(13.0))
-            .text_color(p.text_muted)
-            .into_any_element(),
-    };
+    let sec_icon = render_security_icon(security, sec_size, sec_color);
     let reload_or_stop = if loading {
         nav_icon_btn("browser-stop", IconName::Close, "Stop loading", true, p)
             .debug_selector(|| "browser-stop".into())
@@ -226,35 +232,23 @@ pub(super) fn render_toolbar(
         )
         .when(autofill_on, |bar| {
             bar.child(
-                div()
-                    .id("browser-autofill-trigger")
-                    .debug_selector(|| "browser-autofill-trigger".into())
-                    .size(px(28.0))
-                    .flex_shrink_0()
-                    .rounded(px(7.0))
-                    .border_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .tooltip(|win, cx| Tooltip::new("Autofill saved password").build(win, cx))
-                    .when(pane.autofill_open, |d| {
-                        d.bg(p.accent_surface).border_color(p.accent)
-                    })
-                    .when(!pane.autofill_open, |d| {
-                        d.border_color(gpui::transparent_black())
-                            .hover(|h| h.bg(p.row_hover))
-                    })
-                    .on_click(cx.listener(|this, _, win, cx| {
-                        this.toggle_autofill_popover(win, cx);
-                    }))
-                    .child(Icon::new(AssetIcon::Lock).size(px(13.0)).text_color(
-                        if pane.autofill_open {
-                            p.accent
-                        } else {
-                            p.text_secondary
-                        },
-                    )),
+                nav_icon_btn(
+                    "browser-autofill-trigger",
+                    AssetIcon::Lock,
+                    "Autofill saved password",
+                    true,
+                    p,
+                )
+                .border_1()
+                .when(pane.autofill_open, |d| {
+                    d.bg(p.accent_surface).border_color(p.accent)
+                })
+                .when(!pane.autofill_open, |d| {
+                    d.border_color(gpui::transparent_black())
+                })
+                .on_click(cx.listener(|this, _, win, cx| {
+                    this.toggle_autofill_popover(win, cx);
+                })),
             )
         })
         .children(super::downloads_ui::render_downloads_toolbar_button(
@@ -304,31 +298,19 @@ pub(super) fn render_device_bar(
                 .items_center()
                 .gap(px(4.0))
                 .children(DeviceViewport::ALL.into_iter().map(|mode| {
-                    let on = pane.viewport == mode;
                     let text = match mode {
                         DeviceViewport::Desktop => "Desktop",
                         DeviceViewport::Tablet => "Tablet 768×1024",
                         DeviceViewport::Mobile => "Mobile 390×844",
                     };
-                    div()
-                        .id(mode.id())
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(6.0))
-                        .text_size(px(11.5))
-                        .cursor_pointer()
-                        .when(on, |d| {
-                            d.bg(p.accent_surface)
-                                .text_color(p.accent_text)
-                                .font_weight(FontWeight::MEDIUM)
-                        })
-                        .when(!on, |d| {
-                            d.text_color(p.text_secondary).hover(|h| h.bg(p.row_hover))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_viewport_mode(mode, cx);
-                        }))
-                        .child(text)
+                    crate::popover::filter_chip(
+                        mode.id(),
+                        text,
+                        pane.viewport == mode,
+                        true,
+                        &p,
+                        cx.listener(move |this, _, _, cx| this.set_viewport_mode(mode, cx)),
+                    )
                 })),
         )
         .child(
@@ -369,30 +351,4 @@ pub(super) fn render_device_bar(
                 ),
         )
         .into_any_element()
-}
-
-pub(super) fn nav_icon_btn(
-    id: &'static str,
-    icon: IconName,
-    tip: &'static str,
-    enabled: bool,
-    p: SagePalette,
-) -> Stateful<Div> {
-    let fg: Hsla = if enabled {
-        p.text_secondary
-    } else {
-        p.text_disabled
-    };
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .size(px(28.0))
-        .flex_shrink_0()
-        .rounded(px(7.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
-        .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
-        .child(Icon::new(icon).size(px(14.0)).text_color(fg))
 }

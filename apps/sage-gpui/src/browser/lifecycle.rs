@@ -55,7 +55,7 @@ pub enum LifecycleAction {
     PreThaw(u64),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct TabSlot {
     state: BrowserTabState,
     visible: bool,
@@ -78,7 +78,7 @@ impl TabSlot {
 }
 
 /// Deterministic single owner of browser tab lifecycle transitions (`Awake`/`Frozen`/`Unloaded`/`Waking`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct BrowserTabLifecycle {
     policy: BrowserLifecyclePolicy,
     tabs: HashMap<u64, TabSlot>,
@@ -86,19 +86,11 @@ pub struct BrowserTabLifecycle {
     transition_count: u64,
 }
 
-impl Default for BrowserTabLifecycle {
-    fn default() -> Self {
-        Self::new(BrowserLifecyclePolicy::default())
-    }
-}
-
 impl BrowserTabLifecycle {
     pub fn new(policy: BrowserLifecyclePolicy) -> Self {
         Self {
             policy,
-            tabs: HashMap::new(),
-            use_seq: 0,
-            transition_count: 0,
+            ..Self::default()
         }
     }
 
@@ -142,13 +134,8 @@ impl BrowserTabLifecycle {
             self.use_seq = self.use_seq.wrapping_add(1);
             TabSlot {
                 state: initial,
-                visible: false,
-                audible: false,
-                muted: false,
-                hidden_since: None,
-                frozen_since: None,
-                pre_thawed: false,
                 last_used_seq: self.use_seq,
+                ..TabSlot::default()
             }
         });
     }

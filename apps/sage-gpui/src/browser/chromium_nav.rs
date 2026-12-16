@@ -112,10 +112,7 @@ impl ChromiumSession {
         let id = entries[target as usize]["id"]
             .as_i64()
             .ok_or_else(|| CdpError::Command("Missing id".into()))?;
-        self.send_nav_cdp("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
-        self.wait_for_ready();
-        self.drain_and_process_events();
-        self.capture_frame()
+        self.go_to_history_entry(id)
     }
 
     pub(super) fn go_to_history_entry(&mut self, entry_id: i64) -> Result<FrameSnapshot, CdpError> {
@@ -259,17 +256,10 @@ impl ChromiumSession {
                 cached_h1.clone()
             } else {
                 let h1 = self
-                    .send_cdp(
-                        "Runtime.evaluate",
-                        json!({
-                            "expression": "(document.querySelector('h1')?.innerText || '').trim()",
-                            "returnByValue": true,
-                        }),
-                    )
+                    .eval_value("(document.querySelector('h1')?.innerText || '').trim()")
                     .ok()
                     .and_then(|v| {
-                        v.pointer("/result/value")
-                            .and_then(Value::as_str)
+                        v.as_str()
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned)

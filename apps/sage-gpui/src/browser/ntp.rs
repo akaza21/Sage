@@ -13,7 +13,6 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_browser::BrowsingHistory;
-use url::Url;
 
 use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
@@ -42,21 +41,13 @@ pub fn load_recent_origins(history: &BrowsingHistory) -> Vec<RecentOriginEntry> 
     let mut seen_origins = HashSet::new();
     let mut out = Vec::with_capacity(MAX_NTP_RECENT_ORIGINS);
     for visit in hl.recent {
-        let Ok(parsed) = Url::parse(&visit.url) else {
+        let Some(origin_key) = super::omnibox_rules::origin_of_url(&visit.url) else {
             continue;
         };
-        if !matches!(parsed.scheme(), "http" | "https") {
-            continue;
-        }
-        let origin_key = parsed.origin().ascii_serialization();
         if !seen_origins.insert(origin_key.clone()) {
             continue;
         }
-        let host = format_display_url(&origin_key, false)
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .to_owned();
+        let host = format_display_url(&origin_key, false);
         let label = visit
             .title
             .filter(|t| !t.trim().is_empty())
@@ -267,100 +258,38 @@ pub(super) fn render_ntp(
         });
 
     let recent_section = (!recent.is_empty()).then(|| {
-        v_flex()
-            .id("browser-ntp-recent")
-            .debug_selector(|| "browser-ntp-recent".into())
-            .w_full()
-            .max_w(px(520.0))
-            .gap(px(6.0))
-            .child(section_heading("Recent", p))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(px(6.0))
-                    .children(recent.iter().enumerate().map(|(idx, entry)| {
-                        let target = entry.origin_url.clone();
-                        h_flex()
-                            .id(SharedString::from(format!("browser-ntp-recent-{idx}")))
-                            .debug_selector(move || format!("browser-ntp-recent-{idx}"))
-                            .h(px(30.0))
-                            .max_w(px(220.0))
-                            .px(px(10.0))
-                            .gap(px(6.0))
-                            .items_center()
-                            .rounded(px(8.0))
-                            .bg(p.card)
-                            .border_1()
-                            .border_color(p.hairline)
-                            .cursor_pointer()
-                            .hover(|h| h.bg(p.row_hover))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.load_url(target.clone(), window, cx);
-                            }))
-                            .child(render_site_favicon(
-                                Some(&entry.origin_url),
-                                14.0,
-                                p.text_muted,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_primary)
-                                    .child(entry.label.clone()),
-                            )
-                    })),
-            )
+        ntp_section("browser-ntp-recent", "Recent", p).child(
+            h_flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .children(recent.iter().enumerate().map(|(idx, entry)| {
+                    ntp_link_row(
+                        format!("browser-ntp-recent-{idx}"),
+                        &entry.origin_url,
+                        entry.label.clone(),
+                        None,
+                        true,
+                        p,
+                        cx,
+                    )
+                })),
+        )
     });
 
     let pinned_section = (!pinned.is_empty()).then(|| {
-        v_flex()
-            .id("browser-ntp-pinned")
-            .debug_selector(|| "browser-ntp-pinned".into())
-            .w_full()
-            .max_w(px(520.0))
-            .gap(px(6.0))
-            .child(section_heading("Pinned apps", p))
-            .child(
-                v_flex()
-                    .gap(px(3.0))
-                    .children(pinned.iter().take(8).enumerate().map(|(idx, app)| {
-                        let target = app.url.clone();
-                        h_flex()
-                            .id(SharedString::from(format!("browser-ntp-pin-{idx}")))
-                            .debug_selector(move || format!("browser-ntp-pin-{idx}"))
-                            .h(px(32.0))
-                            .px(px(10.0))
-                            .gap(px(8.0))
-                            .items_center()
-                            .rounded(px(8.0))
-                            .cursor_pointer()
-                            .hover(|h| h.bg(p.row_hover))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.load_url(target.clone(), window, cx);
-                            }))
-                            .child(render_site_favicon(Some(&app.url), 14.0, p.text_muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_body)
-                                    .child(app.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .max_w(px(160.0))
-                                    .truncate()
-                                    .text_size(px(11.0))
-                                    .text_color(p.text_muted)
-                                    .child(format_display_url(&app.url, false)),
-                            )
-                    })),
-            )
+        ntp_section("browser-ntp-pinned", "Pinned apps", p).child(v_flex().gap(px(3.0)).children(
+            pinned.iter().take(8).enumerate().map(|(idx, app)| {
+                ntp_link_row(
+                    format!("browser-ntp-pin-{idx}"),
+                    &app.url,
+                    app.title.clone(),
+                    Some(format_display_url(&app.url, false)),
+                    false,
+                    p,
+                    cx,
+                )
+            }),
+        ))
     });
 
     v_flex()
@@ -377,6 +306,66 @@ pub(super) fn render_ntp(
         .when_some(recent_section, |col, sec| col.child(sec))
         .when_some(pinned_section, |col, sec| col.child(sec))
         .into_any_element()
+}
+
+fn ntp_section(id: &'static str, title: &'static str, p: SagePalette) -> gpui::Stateful<gpui::Div> {
+    v_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .w_full()
+        .max_w(px(520.0))
+        .gap(px(6.0))
+        .child(section_heading(title, p))
+}
+
+fn ntp_link_row(
+    id: String,
+    url: &str,
+    label: String,
+    host_hint: Option<String>,
+    pill: bool,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> gpui::Stateful<gpui::Div> {
+    let target = url.to_owned();
+    let dbg = id.clone();
+    h_flex()
+        .id(SharedString::from(id))
+        .debug_selector(move || dbg.clone())
+        .h(px(if pill { 30.0 } else { 32.0 }))
+        .px(px(10.0))
+        .gap(px(if pill { 6.0 } else { 8.0 }))
+        .items_center()
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .hover(|h| h.bg(p.row_hover))
+        .when(pill, |d| {
+            d.max_w(px(220.0))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.hairline)
+        })
+        .on_click(cx.listener(move |this, _, window, cx| this.load_url(target.clone(), window, cx)))
+        .child(render_site_favicon(Some(url), 14.0, p.text_muted))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(if pill { p.text_primary } else { p.text_body })
+                .child(label),
+        )
+        .when_some(host_hint, |d, hint| {
+            d.child(
+                div()
+                    .max_w(px(160.0))
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(p.text_muted)
+                    .child(hint),
+            )
+        })
 }
 
 fn section_heading(title: &'static str, p: SagePalette) -> AnyElement {
