@@ -30,9 +30,13 @@ impl BrowserPane {
     pub fn tab_title(&self) -> Option<String> {
         match &self.surface {
             EngineSurface::Live(frame) if frame.is_error_page => {
-                // P3-10: prefer Chromium's own error-page title when meaningful (not raw URL).
+                // P3-6: prefer Chromium's error heading (`h1`), never a bare hostname or URL.
                 let t = frame.title.trim();
+                let host = super::omnibox::format_display_url(&frame.url, false);
+                let is_bare_host =
+                    !t.contains(' ') && (t.eq_ignore_ascii_case(&host) || t.contains('.'));
                 if !t.is_empty()
+                    && !is_bare_host
                     && !t.starts_with("chrome-error://")
                     && !t.eq_ignore_ascii_case(frame.url.trim())
                     && !t.contains("://")
@@ -115,13 +119,6 @@ impl BrowserPane {
                 if !frame.title.trim().is_empty() {
                     self.nav
                         .set_document_title(&tab_key, &clean_url, &frame.title, &history);
-                }
-                if let Some((origin, png)) = frame.favicon_png.as_ref() {
-                    let nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
-                    self.nav.set_favicon_png(&clean_url, nav_id, Some(png));
-                    super::favicons::cache_favicon_png(origin, png, &cx.svg_renderer());
-                    super::favicons::flush_dropped_favicons(cx);
-                    history.record_favicon(origin, png);
                 }
             }
         }

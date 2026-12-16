@@ -6,7 +6,7 @@
 //! `PipedProcess::member_pids()`. Dropping the last live tab terminates the shared process (`0 MB idle`).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 
@@ -25,11 +25,18 @@ type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 pub(super) struct SharedBrowserHost {
     bus: Arc<CdpPipeBus>,
     ephemeral_fallback: bool,
+    download_staging_dir: PathBuf,
     known_targets: Arc<Mutex<HashSet<String>>>,
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
     creating_count: Arc<AtomicUsize>,
     target: Mutex<LaunchedTarget>,
+}
+
+impl Drop for SharedBrowserHost {
+    fn drop(&mut self) {
+        super::downloads::cleanup_download_staging(&self.download_staging_dir);
+    }
 }
 
 impl SharedBrowserHost {
@@ -55,6 +62,7 @@ impl SharedBrowserHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.process.terminate();
         guard.release_profile_lock();
+        super::downloads::cleanup_download_staging(&self.download_staging_dir);
     }
 
     fn memory_bytes(&self) -> u64 {
@@ -196,6 +204,9 @@ impl SharedBrowserHost {
         let creating = Arc::clone(&self.creating_count);
         self.bus
             .set_browser_event_handler(Box::new(move |msg: Value| {
+                if super::downloads_ops::handle_cdp_download_event(&msg) {
+                    return;
+                }
                 let method = msg["method"].as_str().unwrap_or("");
                 if method == "Target.targetDestroyed"
                     && let Some(tid) = msg.pointer("/params/targetId").and_then(Value::as_str)
@@ -356,11 +367,26 @@ pub(super) fn acquire_shared_host_tab(
         Some(dir) => prepare_browser_profile(dir)?,
         None => (prepare_ephemeral_profile()?, false),
     };
+    let download_staging_dir = profile.dir.join("downloads-staging");
     let target = spawn_headless_target(binary, width, height, None, Some(profile))?;
     let bus = Arc::clone(&target.bus);
+    super::downloads::configure_download_staging(
+        download_staging_dir.clone(),
+        Some(Arc::downgrade(&bus)),
+    );
+    let _ = bus.send_command(
+        None,
+        "Browser.setDownloadBehavior",
+        json!({
+            "behavior": "allowAndName",
+            "downloadPath": download_staging_dir.to_string_lossy(),
+            "eventsEnabled": true,
+        }),
+    );
     let host = Arc::new(SharedBrowserHost {
         bus,
         ephemeral_fallback,
+        download_staging_dir,
         known_targets: Arc::new(Mutex::new(HashSet::new())),
         popup_senders: Arc::new(Mutex::new(HashMap::new())),
         destroyed_flags: Arc::new(Mutex::new(HashMap::new())),

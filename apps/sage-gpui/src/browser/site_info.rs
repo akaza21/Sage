@@ -195,6 +195,9 @@ pub(super) fn render_pane_popovers(
     if pane.menu_open {
         out.push(super::menu::render_browser_menu(pane, p, cx));
     }
+    if pane.downloads_open {
+        out.push(super::downloads_ui::render_downloads_popover(pane, p, cx));
+    }
     if pane.autofill_open {
         out.push(super::autofill::render_autofill_popover(pane, p, cx));
     }
@@ -216,6 +219,10 @@ impl BrowserPane {
         }
         if std::mem::take(&mut self.menu_open) {
             crate::popover::PopoverDismissRegistry::unregister("browser-menu", cx);
+            closed = true;
+        }
+        if std::mem::take(&mut self.downloads_open) {
+            crate::popover::PopoverDismissRegistry::unregister("browser-downloads", cx);
             closed = true;
         }
         if std::mem::take(&mut self.autofill_open) {

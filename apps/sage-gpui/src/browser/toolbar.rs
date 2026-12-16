@@ -59,18 +59,20 @@ pub(super) fn render_toolbar(
     };
 
     let show_full_url = pane.state.read(cx).browser_prefs.show_full_url;
+    // P3-14: while navigating, display the typed/pending target URL's host immediately on Enter
+    // rather than keeping the stale committed host until the new document finishes committing.
+    let typed_url = loading
+        .then(|| pane.url_input.read(cx).value().to_string())
+        .filter(|v| !v.trim().is_empty());
+    let active_display_url = typed_url.as_deref().or(pane.current_url.as_deref());
     let centered_host = (!pane.url_focused && !show_full_url)
-        .then(|| {
-            pane.current_url
-                .as_deref()
-                .map(|u| super::omnibox::format_display_url(u, false))
-        })
+        .then(|| active_display_url.map(|u| super::omnibox::format_display_url(u, false)))
         .flatten();
     let bar = h_flex()
         .h(px(42.0))
         .w_full()
-        .px(px(8.0))
-        .gap(px(4.0))
+        .px(px(6.0))
+        .gap(px(2.0))
         .items_center()
         .bg(p.card)
         .border_b_1()
@@ -119,10 +121,10 @@ pub(super) fn render_toolbar(
                 .id("browser-url-bar")
                 .debug_selector(|| "browser-url-bar".into())
                 .flex_1()
-                .min_w_0()
+                .min_w(px(110.0))
                 .h(px(28.0))
-                .px(px(10.0))
-                .gap(px(6.0))
+                .px(px(8.0))
+                .gap(px(4.0))
                 .items_center()
                 .rounded_full()
                 .bg(p.composer)
@@ -182,7 +184,6 @@ pub(super) fn render_toolbar(
                         .h_full()
                         .items_center()
                         .justify_center()
-                        .pr(px(18.0))
                         .cursor_text()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.focus_address_bar(window, cx);
@@ -243,6 +244,9 @@ pub(super) fn render_toolbar(
                         }),
                 ),
         )
+        .children(super::downloads_ui::render_downloads_toolbar_button(
+            pane, p, cx,
+        ))
         .child(
             nav_icon_btn("browser-menu-trigger", IconName::EllipsisVertical, true, p)
                 .when(pane.menu_open, |d| d.bg(p.row_selected))

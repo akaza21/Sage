@@ -22,6 +22,10 @@ pub(crate) mod probe;
 pub struct Deadline(Instant);
 
 impl Deadline {
+    pub fn after(duration: Duration) -> Self {
+        Self(Instant::now() + duration)
+    }
+
     pub fn check(self) -> io::Result<()> {
         if Instant::now() >= self.0 {
             Err(timed_out())

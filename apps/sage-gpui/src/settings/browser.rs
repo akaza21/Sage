@@ -12,6 +12,7 @@ use sage_workbench_store::{
 
 use super::SettingsView;
 use super::browser_data::render_browser_privacy_section;
+use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
 use super::browser_ops::{
     render_delete_controls, render_pinned_app_editor, render_preview_runtime_card,
@@ -191,6 +192,7 @@ pub(super) fn render_browser(
             prefs_card,
             palette,
         ))
+        .child(render_browser_downloads_section(view, palette, &mono, cx))
         .child(render_browser_privacy_section(view, palette, cx))
         .child(render_browser_history_section(view, palette, &mono, cx))
         .child(
@@ -368,7 +370,7 @@ impl SettingsView {
         self.save_browser_prefs(
             BrowserPreferences {
                 show_full_url,
-                ..self.browser_prefs
+                ..self.browser_prefs.clone()
             },
             cx,
         );
@@ -382,17 +384,18 @@ impl SettingsView {
         self.save_browser_prefs(
             BrowserPreferences {
                 search_engine,
-                ..self.browser_prefs
+                ..self.browser_prefs.clone()
             },
             cx,
         );
     }
 
-    fn save_browser_prefs(&mut self, next: BrowserPreferences, cx: &mut Context<Self>) {
+    pub(super) fn save_browser_prefs(&mut self, next: BrowserPreferences, cx: &mut Context<Self>) {
         let rt = self.state.read(cx).runtime.clone();
         match rt.settings().set_browser_preferences(next) {
             Ok(saved) => {
-                self.browser_prefs = saved;
+                crate::browser::sync_download_preferences(&saved);
+                self.browser_prefs = saved.clone();
                 self.state.update(cx, |s, cx| {
                     s.browser_prefs = saved;
                     cx.notify();

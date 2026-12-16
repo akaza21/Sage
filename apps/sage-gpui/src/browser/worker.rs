@@ -105,7 +105,7 @@ impl SessionWorker {
             C::SetViewport(_)
                 | C::SetColorScheme(_)
                 | C::Find { step: 0, .. }
-                | C::ClearFind(_)
+                | C::ClearFind
                 | C::SetScreencast(_)
                 | C::SetFrozen(_)
                 | C::SetMuted(_)
@@ -318,7 +318,7 @@ fn run_worker(
         } else {
             true
         };
-        if is_adopted_popup && session.target_closed_by_page() {
+        if session.target_closed_by_page() {
             ctx.out.push(|b| b.page_closed_tab = true);
             break;
         }
@@ -332,21 +332,41 @@ fn run_worker(
                 }
             });
         }
-        // P2-9: update nav metadata from events without taking a screenshot, and run favicon
-        // capture lazily only after Page.loadEventFired when no user input commands are waiting.
+        // P2-6: update nav metadata from events without screenshots, and run favicon capture
+        // on a detached background thread so worker input commands never block.
         if !is_sandbox && !frozen {
             if let Some(meta) = session.take_nav_meta_update() {
                 ctx.out.push(|b| b.nav_meta = Some(meta));
             }
-            let input_idle = {
-                let g = lock(&shared.0);
-                !g.shutdown && g.pending_cmds.is_empty() && !g.pending_scroll.has_motion()
-            };
-            if input_idle
-                && let Some(fav_url) = session.take_pending_favicon_url()
-                && let Some(fav) = session.maybe_capture_favicon(&fav_url)
+            if let Some(fav_url) = session.take_pending_favicon_url()
+                && let Some((bus, sid, origin, in_flight)) =
+                    session.prepare_favicon_capture(&fav_url)
             {
-                ctx.out.push(|b| b.favicon = Some(fav));
+                let out = ctx.out.clone();
+                let _ = thread::Builder::new()
+                    .name("sage-favicon".to_owned())
+                    .spawn(move || {
+                        let res = bus.send_command_timeout(
+                            Some(&sid),
+                            "Runtime.evaluate",
+                            serde_json::json!({
+                                "expression": super::favicons::FAVICON_CAPTURE_JS,
+                                "awaitPromise": true,
+                                "returnByValue": true,
+                            }),
+                            Duration::from_secs(3),
+                        );
+                        in_flight.store(false, std::sync::atomic::Ordering::Release);
+                        if let Ok(val) = res
+                            && let Some(data_url) = val
+                                .pointer("/result/value")
+                                .and_then(serde_json::Value::as_str)
+                            && let Some(png) =
+                                super::favicons::decode_admitted_favicon_data_url(data_url)
+                        {
+                            out.push(|b| b.favicon = Some((origin, png)));
+                        }
+                    });
             }
         }
         if !is_sandbox && !frozen && last_audio_poll.elapsed() >= Duration::from_secs(1) {

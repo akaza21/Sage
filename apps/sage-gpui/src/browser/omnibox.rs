@@ -11,10 +11,11 @@ use gpui_component::input::InputEvent;
 use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
+use super::omnibox_rules::format_suggestion_url;
 pub use super::omnibox_rules::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
-    format_display_url, format_suggestion_url, looks_like_url, query_history_suggestions,
-    resolve_omnibox_input, sanitize_history_url, search_url, url_security_kind,
+    format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
+    sanitize_history_url, search_url, url_security_kind,
 };
 use super::{BrowserPane, EngineSurface};
 

@@ -4,6 +4,7 @@ mod actions;
 mod appearance_actions;
 mod browser;
 mod browser_data;
+mod browser_downloads;
 mod browser_history;
 mod browser_ops;
 mod chats_page;

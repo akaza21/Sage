@@ -63,7 +63,7 @@ pub(super) enum WorkerCommand {
         query: String,
         step: i32,
     },
-    ClearFind(Option<ViewportSpec>),
+    ClearFind,
     Inspect {
         x: f64,
         y: f64,

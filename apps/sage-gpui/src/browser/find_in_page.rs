@@ -4,8 +4,9 @@
 //! `scrollIntoView`, and interactive Find bar with Up/Down stepping and Escape clear.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
+    px, relative,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use serde_json::{Value, json};
@@ -16,20 +17,22 @@ use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::toolbar::nav_icon_btn;
 
-pub(super) const FIND_BAR_HEIGHT: u32 = 34;
 pub(super) const MAX_FIND_MATCHES: usize = 1000;
 
-/// Result of an isolated-world CDP Find-in-page query (`GG2`, `BROWSER-PARITY-SPEC.md` d4).
+/// Result of an isolated-world CDP Find-in-page query (`GG2`, `P3-7`, `BROWSER-PARITY-SPEC.md` d4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct FindResult {
     pub active: usize,
     pub total: usize,
     pub capped: bool,
+    pub error: bool,
 }
 
 impl FindResult {
     pub(super) fn badge_text(self) -> String {
-        if self.total == 0 {
+        if self.error {
+            "Search unavailable".to_owned()
+        } else if self.total == 0 {
             "No results".to_owned()
         } else if self.capped {
             format!("{} of {}+", self.active, self.total)
@@ -42,7 +45,7 @@ impl FindResult {
 const FIND_HIGHLIGHT_CSS: &str = "::highlight(sage-find){background-color:#f8e16c;color:#111;}\n\
 ::highlight(sage-find-active){background-color:#ff9632;color:#111;}";
 
-const CLEAR_FIND_JS: &str = "(() => { \
+const CLEAR_FIND_JS: &str = "new Promise((resolve) => { \
   try { \
     if (typeof CSS !== 'undefined' && CSS.highlights) { \
       CSS.highlights.delete('sage-find'); \
@@ -50,8 +53,12 @@ const CLEAR_FIND_JS: &str = "(() => { \
     } \
     delete globalThis.__sageFind; \
   } catch (_) {} \
-  return true; \
-})()";
+  if (typeof requestAnimationFrame === 'function') { \
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); \
+  } else { \
+    resolve(true); \
+  } \
+})";
 
 fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, String> {
     let trimmed = query.trim();
@@ -63,18 +70,24 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
     let css = serde_json::to_string(FIND_HIGHLIGHT_CSS)
         .map_err(|e| format!("Failed to encode find CSS: {e}"))?;
     Ok(Some(format!(
-        "(() => {{ \
+        "new Promise((resolve) => {{ \
+          const finish = (out) => {{ \
+            if (typeof requestAnimationFrame === 'function') {{ \
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve(out))); \
+            }} else {{ resolve(out); }} \
+          }}; \
           const rawQ = ({encoded}); \
           const q = rawQ.toLowerCase(); \
           const step = {step}; \
           const maxMatches = {MAX_FIND_MATCHES}; \
           const maxChars = 500000; \
-          if (!globalThis.__sageFindSheet && typeof CSSStyleSheet === 'function' && document.adoptedStyleSheets) {{ \
+          if (typeof CSSStyleSheet === 'function' && document.adoptedStyleSheets) {{ \
             try {{ \
-              const sh = new CSSStyleSheet(); \
-              sh.replaceSync({css}); \
-              document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; \
-              globalThis.__sageFindSheet = sh; \
+              let sh = globalThis.__sageFindSheet; \
+              if (!sh) {{ sh = new CSSStyleSheet(); sh.replaceSync({css}); globalThis.__sageFindSheet = sh; }} \
+              if (!document.adoptedStyleSheets.includes(sh)) {{ \
+                document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; \
+              }} \
             }} catch (_) {{}} \
           }} \
           const clear = () => {{ \
@@ -91,21 +104,33 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
             let capped = false; \
             if (document.body) {{ \
               const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','TEXTAREA','INPUT']); \
+              const blockOf = (el) => {{ \
+                let cur = el; \
+                while (cur && cur !== document.body) {{ \
+                  const d = getComputedStyle(cur).display; \
+                  if (d && !d.startsWith('inline')) return cur; \
+                  cur = cur.parentElement; \
+                }} \
+                return document.body; \
+              }}; \
               const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); \
               const segs = []; \
               let joined = ''; \
               let scanned = 0; \
+              let prevBlock = null; \
               let node; \
               while ((node = w.nextNode())) {{ \
                 const parent = node.parentElement; \
                 if (!parent || skip.has(parent.tagName)) continue; \
-                if (parent.offsetParent === null) {{ \
-                  const cs = getComputedStyle(parent); \
-                  if (cs.display === 'none' || cs.visibility === 'hidden') continue; \
-                }} \
+                const cs = getComputedStyle(parent); \
+                if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' \
+                  || cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') continue; \
                 const txt = node.nodeValue || ''; \
                 if (!txt) continue; \
                 if (scanned + txt.length > maxChars) {{ capped = true; break; }} \
+                const blk = blockOf(parent); \
+                if (prevBlock && blk !== prevBlock) {{ joined += '\\0'; }} \
+                prevBlock = blk; \
                 const low = txt.toLowerCase(); \
                 segs.push({{ node, start: joined.length, lowLen: low.length, origLen: txt.length }}); \
                 joined += low; \
@@ -120,8 +145,7 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
                   else if (idx >= s.start + s.lowLen) lo = mid + 1; \
                   else return [s.node, Math.min(idx - s.start, s.origLen)]; \
                 }} \
-                const last = segs[segs.length - 1]; \
-                return last ? [last.node, last.origLen] : null; \
+                return null; \
               }}; \
               let pos = 0; \
               while ((pos = joined.indexOf(q, pos)) !== -1) {{ \
@@ -132,7 +156,8 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
                     const r = document.createRange(); \
                     r.setStart(a[0], a[1]); \
                     r.setEnd(b[0], Math.min(b[1] + 1, (b[0].nodeValue || '').length)); \
-                    ranges.push(r); \
+                    const rect = r.getBoundingClientRect(); \
+                    if (rect.width >= 1 && rect.height >= 1) ranges.push(r); \
                   }} catch (_) {{}} \
                 }} \
                 pos += q.length; \
@@ -145,22 +170,33 @@ fn build_isolated_find_script(query: &str, step: i32) -> Result<Option<String>, 
             st.active = ((st.active + step) % n + n) % n; \
           }} \
           clear(); \
-          if (st.ranges.length === 0) return {{ active: 0, total: 0, capped: false }}; \
+          if (st.ranges.length === 0) return finish({{ active: 0, total: 0, capped: false }}); \
           const act = st.ranges[st.active]; \
           if (typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function') {{ \
             try {{ \
-              CSS.highlights.set('sage-find', new Highlight(...st.ranges)); \
-              CSS.highlights.set('sage-find-active', new Highlight(act)); \
+              const allHl = new Highlight(...st.ranges); \
+              allHl.priority = 0; \
+              const actHl = new Highlight(act); \
+              actHl.priority = 1; \
+              CSS.highlights.set('sage-find', allHl); \
+              CSS.highlights.set('sage-find-active', actHl); \
             }} catch (_) {{}} \
           }} \
           try {{ \
-            const el = act.startContainer.parentElement; \
-            if (el && typeof el.scrollIntoView === 'function') {{ \
-              el.scrollIntoView({{ block: 'center', inline: 'nearest' }}); \
+            const rect = act.getBoundingClientRect(); \
+            if (rect && rect.height > 0) {{ \
+              const dy = rect.top - (window.innerHeight - rect.height) / 2; \
+              const dx = rect.left - (window.innerWidth - rect.width) / 2; \
+              if (Math.abs(dy) > 24 || rect.left < 0 || rect.right > window.innerWidth) {{ \
+                window.scrollBy({{ top: dy, left: rect.left < 0 || rect.right > window.innerWidth ? dx : 0, behavior: 'instant' }}); \
+              }} \
+            }} else {{ \
+              const el = act.startContainer.parentElement; \
+              if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({{ block: 'center', inline: 'nearest' }}); \
             }} \
           }} catch (_) {{}} \
-          return {{ active: st.active + 1, total: st.ranges.length, capped: !!st.capped }}; \
-        }})()"
+          finish({{ active: st.active + 1, total: st.ranges.length, capped: !!st.capped }}); \
+        }})"
     )))
 }
 
@@ -169,6 +205,7 @@ fn parse_find_result(val: &Value) -> FindResult {
         active: val.get("active").and_then(Value::as_u64).unwrap_or(0) as usize,
         total: val.get("total").and_then(Value::as_u64).unwrap_or(0) as usize,
         capped: val.get("capped").and_then(Value::as_bool).unwrap_or(false),
+        error: false,
     }
 }
 
@@ -212,13 +249,18 @@ impl ChromiumSession {
         step: i32,
     ) -> Result<(FindResult, FrameSnapshot), CdpError> {
         let Some(expr) = build_isolated_find_script(query, step).map_err(CdpError::Command)? else {
-            let snap = self.clear_find_in_page(None)?;
+            let snap = self.clear_find_in_page()?;
             return Ok((FindResult::default(), snap));
         };
         let ctx_id = self.ensure_find_world()?;
         let res = match self.send_cdp(
             "Runtime.evaluate",
-            json!({ "contextId": ctx_id, "expression": expr, "returnByValue": true }),
+            json!({
+                "contextId": ctx_id,
+                "expression": expr,
+                "awaitPromise": true,
+                "returnByValue": true,
+            }),
         ) {
             Ok(v) => v,
             Err(_) => {
@@ -226,29 +268,34 @@ impl ChromiumSession {
                 let fresh = self.ensure_find_world()?;
                 self.send_cdp(
                     "Runtime.evaluate",
-                    json!({ "contextId": fresh, "expression": expr, "returnByValue": true }),
+                    json!({
+                        "contextId": fresh,
+                        "expression": expr,
+                        "awaitPromise": true,
+                        "returnByValue": true,
+                    }),
                 )?
             }
         };
         let result = parse_find_result(&res["result"]["value"]);
+        self.drain_stale_screencast_frames();
         let snap = self.capture_frame()?;
         Ok((result, snap))
     }
 
-    pub(super) fn clear_find_in_page(
-        &mut self,
-        resize_after: Option<super::warm_start::ViewportSpec>,
-    ) -> Result<FrameSnapshot, CdpError> {
+    pub(super) fn clear_find_in_page(&mut self) -> Result<FrameSnapshot, CdpError> {
         if let Some(ctx_id) = self.find_world_id {
             let _ = self.send_cdp(
                 "Runtime.evaluate",
-                json!({ "contextId": ctx_id, "expression": CLEAR_FIND_JS, "returnByValue": true }),
+                json!({
+                    "contextId": ctx_id,
+                    "expression": CLEAR_FIND_JS,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
             );
         }
-        // II2: resize and repaint in one worker step so closing Find leaves zero dark bottom strip.
-        if let Some(vp) = resize_after {
-            let _ = self.apply_viewport_metrics_only(vp);
-        }
+        self.drain_stale_screencast_frames();
         self.capture_frame()
     }
 }
@@ -258,17 +305,29 @@ pub(super) fn render_find_bar(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let badge = pane.find_matches.map(|r| (r.badge_text(), r.total == 0));
-    let can_step = pane.find_matches.is_some_and(|r| r.total > 0);
+    let badge = pane
+        .find_matches
+        .map(|r| (r.badge_text(), r.error || r.total == 0));
+    let can_step = pane.find_matches.is_some_and(|r| !r.error && r.total > 0);
+    // JJ1: float Find as a top-right overlay pill over the preview surface (like Chrome/ChatGPT)
+    // so opening/closing Find never resizes the viewport or causes a 34 px page jump.
     h_flex()
-        .h(px(34.0))
+        .absolute()
+        .top(px(50.0))
+        .right(px(12.0))
+        .w(px(336.0))
+        .max_w(relative(0.92))
+        .h(px(36.0))
         .px(px(10.0))
         .gap(px(6.0))
         .items_center()
-        .bg(p.subcard)
+        .rounded(px(10.0))
+        .bg(p.card)
+        .shadow_md()
         .debug_selector(|| "browser-find-bar".into())
-        .border_b_1()
-        .border_color(p.hairline)
+        .border_1()
+        .border_color(p.hairline_strong)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
             let k = ev.keystroke.key.as_str();
             let m = ev.keystroke.modifiers;

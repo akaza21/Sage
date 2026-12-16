@@ -150,6 +150,20 @@ pub(super) fn render_browser_menu(
         )
         .child(
             popover_menu_row(
+                "browser-menu-downloads",
+                Some(IconName::FolderOpen),
+                "Downloads",
+                pane.downloads_open,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = false;
+                this.downloads_open = true;
+                cx.notify();
+            })),
+        )
+        .child(
+            popover_menu_row(
                 "browser-menu-clear-data",
                 Some(IconName::Delete),
                 "Clear browsing data…",

@@ -36,7 +36,6 @@ pub(super) struct FrameSnapshot {
     pub viewport_width: u32,
     pub viewport_height: u32,
     pub display_scale: f64,
-    pub favicon_png: Option<(String, Vec<u8>)>,
     pub is_error_page: bool,
 }
 
@@ -76,6 +75,7 @@ pub(super) struct ChromiumSession {
     pub(super) ephemeral_profile_fallback: bool,
     pub(super) last_favicon_origin: Option<String>,
     pub(super) favicon_attempts: Option<(String, u8)>,
+    pub(super) favicon_in_flight: Arc<AtomicBool>,
     popup_rx: Option<mpsc::Receiver<(String, String)>>,
     popup_host: Option<(Arc<SharedBrowserHost>, String)>,
     target_destroyed: Option<Arc<AtomicBool>>,
@@ -134,6 +134,7 @@ impl ChromiumSession {
             ephemeral_profile_fallback,
             last_favicon_origin: None,
             favicon_attempts: None,
+            favicon_in_flight: Arc::new(AtomicBool::new(false)),
             popup_rx,
             popup_host,
             target_destroyed,
@@ -285,7 +286,6 @@ impl ChromiumSession {
                 "Captured screenshot exceeds 16 MiB cap".into(),
             ));
         }
-        // P2-9: favicon capture runs asynchronously after Page.loadEventFired off the input path.
         Ok(FrameSnapshot {
             image_bytes,
             is_jpeg: true,
@@ -296,7 +296,6 @@ impl ChromiumSession {
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
-            favicon_png: None,
             is_error_page: self.last_is_error_page,
         })
     }

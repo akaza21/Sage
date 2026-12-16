@@ -78,12 +78,36 @@ pub fn admit_folder(path: &Path) -> Option<PathBuf> {
     admit_folder_before(path, super::io::test_deadline())
 }
 
+pub fn is_unc_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    (raw.starts_with(r"\\") && !raw.starts_with(r"\\?\"))
+        || raw.starts_with("//")
+        || raw.to_ascii_lowercase().starts_with(r"\\?\unc\")
+}
+
+pub fn default_downloads_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_DOWNLOAD_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")))
+    }
+}
+
 pub fn admit_folder_before(path: &Path, deadline: Deadline) -> Option<PathBuf> {
     deadline.check().ok()?;
-    if !path.is_absolute() {
+    if !path.is_absolute() || is_unc_path(path) {
         return None;
     }
     let canonical = sage_core::win32_path::simplified(&std::fs::canonicalize(path).ok()?);
+    if is_unc_path(&canonical) {
+        return None;
+    }
     deadline.check().ok()?;
     if !canonical.is_dir() {
         return None;
@@ -225,7 +249,7 @@ pub fn unique_destination(
     unique_destination_before(folder, file_name, taken, super::io::test_deadline())
 }
 
-fn unique_destination_before(
+pub fn unique_destination_before(
     folder: &Path,
     file_name: &str,
     taken: impl Fn(&Path) -> bool,

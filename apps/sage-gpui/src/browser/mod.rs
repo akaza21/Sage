@@ -10,6 +10,9 @@ mod chromium_launch;
 mod chromium_nav;
 mod clear_data;
 mod dom_scripts;
+mod downloads;
+mod downloads_ops;
+mod downloads_ui;
 mod favicons;
 mod fetch;
 mod find_in_page;
@@ -45,6 +48,15 @@ pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
 };
+pub use downloads::{
+    DownloadRowSnapshot, DownloadRowState, browser_downloads_snapshot, has_active_downloads,
+    has_download_entries, sync_download_preferences, take_download_toasts,
+};
+pub use downloads_ops::{
+    cancel_download, clear_finished_downloads, complete_save_as_download,
+    discard_dangerous_download, handle_cdp_download_event, keep_dangerous_download, open_download,
+    remove_download, show_download_in_folder,
+};
 pub use favicons::{cache_favicon_png, decode_admitted_favicon_data_url, render_site_favicon};
 pub(crate) use favicons::{flush_dropped_favicons, hydrate_favicons_from_history};
 pub use fetch::{
@@ -64,8 +76,8 @@ pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
 pub(crate) use omnibox::render_history_suggestion_row;
 pub use omnibox::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
-    format_display_url, format_suggestion_url, looks_like_url, query_history_suggestions,
-    resolve_omnibox_input, sanitize_history_url, search_url, url_security_kind,
+    format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
+    sanitize_history_url, search_url, url_security_kind,
 };
 pub use popup_target::{PopupTargetAction, classify_popup_target};
 pub use preview_fallback::{BrowserNavError, sanitize_browser_toast_error};
@@ -117,6 +129,9 @@ pub struct BrowserPane {
     pub(super) zoom_pct: u32,
     pub(super) annotate_active: bool,
     pub(super) menu_open: bool,
+    pub(super) downloads_open: bool,
+    pub(super) last_downloads_rev: u64,
+    pub(super) downloads_watch_task: Option<Task<()>>,
     pub(super) find_open: bool,
     find_matches: Option<find_in_page::FindResult>,
     pub(super) device_toolbar_open: bool,
@@ -186,6 +201,9 @@ impl Render for BrowserPane {
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();
         let sandbox = self.mode.is_artifact_sandbox();
+        if !sandbox {
+            self.poll_downloads_side_effects(window, cx);
+        }
         v_flex()
             .size_full()
             .min_h_0()
@@ -230,15 +248,15 @@ impl Render for BrowserPane {
                         this.handle_pane_escape(ev, window, cx);
                     }))
                     .child(toolbar::render_toolbar(self, palette, cx))
-                    .when(self.find_open, |el| {
-                        el.child(find_in_page::render_find_bar(self, palette, cx))
-                    })
                     .when(self.device_toolbar_open, |el| {
                         el.child(toolbar::render_device_bar(self, palette, cx))
                     })
                     .child(pinned::render_pinned_strip(self, palette, cx))
             })
             .child(preview::render_preview_surface(self, palette, cx))
+            .when(!sandbox && self.find_open, |el| {
+                el.child(find_in_page::render_find_bar(self, palette, cx))
+            })
             .when(!sandbox, |el| {
                 el.children(site_info::render_pane_popovers(self, palette, cx))
             })

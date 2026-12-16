@@ -264,6 +264,7 @@ impl SettingsView {
             clear_cookies: self.browser_data.clear_cookies,
             clear_cache: self.browser_data.clear_cache,
         };
+        let clear_downloads = self.browser_data.clear_downloads;
         let rt = self.state.read(cx).runtime.clone();
         self.browser_data.clear_busy = true;
         let toast_id = self.state.update(cx, |s, cx| {
@@ -295,6 +296,10 @@ impl SettingsView {
                         }
                         if report.cache_cleared {
                             parts.push("cache".to_owned());
+                        }
+                        if clear_downloads {
+                            let dl = crate::browser::clear_finished_downloads();
+                            parts.push(format!("{dl} downloads"));
                         }
                         let msg = if parts.is_empty() {
                             "Browsing data cleared.".to_owned()

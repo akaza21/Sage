@@ -43,12 +43,16 @@ impl SearchEngine {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowserPreferences {
     pub show_full_url: bool,
     #[serde(default)]
     pub search_engine: SearchEngine,
+    #[serde(default)]
+    pub download_dir: Option<String>,
+    #[serde(default)]
+    pub ask_download: bool,
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -57,7 +61,9 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             "CREATE TABLE IF NOT EXISTS browser_preferences (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
            show_full_url INTEGER NOT NULL CHECK (show_full_url IN (0, 1)),
-           search_engine TEXT NOT NULL DEFAULT 'google'
+           search_engine TEXT NOT NULL DEFAULT 'google',
+           download_dir TEXT,
+           ask_download INTEGER NOT NULL DEFAULT 0 CHECK (ask_download IN (0, 1))
          ) STRICT;",
         )
         .db()?;
@@ -77,6 +83,22 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             )
             .db()?;
     }
+    if !cols.iter().any(|c| c == "download_dir") {
+        connection
+            .execute(
+                "ALTER TABLE browser_preferences ADD COLUMN download_dir TEXT",
+                [],
+            )
+            .db()?;
+    }
+    if !cols.iter().any(|c| c == "ask_download") {
+        connection
+            .execute(
+                "ALTER TABLE browser_preferences ADD COLUMN ask_download INTEGER NOT NULL DEFAULT 0 CHECK (ask_download IN (0, 1))",
+                [],
+            )
+            .db()?;
+    }
     Ok(())
 }
 
@@ -88,17 +110,28 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let row = connection
             .query_row(
-                "SELECT show_full_url, search_engine FROM browser_preferences WHERE singleton = 1",
+                "SELECT show_full_url, search_engine, download_dir, ask_download FROM browser_preferences WHERE singleton = 1",
                 [],
-                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, bool>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, bool>(3)?,
+                    ))
+                },
             )
             .optional()
             .db()?;
         Ok(row
-            .map(|(show_full_url, engine)| BrowserPreferences {
-                show_full_url,
-                search_engine: SearchEngine::parse(&engine),
-            })
+            .map(
+                |(show_full_url, engine, download_dir, ask_download)| BrowserPreferences {
+                    show_full_url,
+                    search_engine: SearchEngine::parse(&engine),
+                    download_dir: download_dir.filter(|s| !s.trim().is_empty()),
+                    ask_download,
+                },
+            )
             .unwrap_or_default())
     }
 
@@ -106,17 +139,37 @@ impl SettingsStore {
         &self,
         value: BrowserPreferences,
     ) -> AppResult<BrowserPreferences> {
+        let clean_dir = value
+            .download_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let stored = BrowserPreferences {
+            download_dir: clean_dir,
+            ..value
+        };
         let connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         connection
             .execute(
-                "INSERT INTO browser_preferences(singleton, show_full_url, search_engine) VALUES (1, ?1, ?2)
-             ON CONFLICT(singleton) DO UPDATE SET show_full_url = excluded.show_full_url, search_engine = excluded.search_engine",
-                params![value.show_full_url, value.search_engine.as_str()],
+                "INSERT INTO browser_preferences(singleton, show_full_url, search_engine, download_dir, ask_download)
+                 VALUES (1, ?1, ?2, ?3, ?4)
+                 ON CONFLICT(singleton) DO UPDATE SET
+                   show_full_url = excluded.show_full_url,
+                   search_engine = excluded.search_engine,
+                   download_dir = excluded.download_dir,
+                   ask_download = excluded.ask_download",
+                params![
+                    stored.show_full_url,
+                    stored.search_engine.as_str(),
+                    stored.download_dir,
+                    stored.ask_download,
+                ],
             )
             .db()?;
-        Ok(value)
+        Ok(stored)
     }
 }

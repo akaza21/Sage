@@ -130,8 +130,30 @@ impl ChromiumSession {
             idx > 0,
             idx + 1 < entries.map_or(0, Vec::len),
         );
-        // P2-9: read error-page state from cached `Page.frameNavigated` events (zero extra RPC).
+        // P2-6: read error-page state from cached `Page.frameNavigated` events (zero extra RPC).
         let is_error_page = self.audio.top_frame_is_error;
+        let title = if is_error_page {
+            // P3-6: Chromium's net-error `document.title` is normally the bare host; read its
+            // visible heading (`h1`) so the tab shows "This site can't be reached" (GG5).
+            self.send_cdp(
+                "Runtime.evaluate",
+                json!({
+                    "expression": "(document.querySelector('h1')?.innerText || '').trim()",
+                    "returnByValue": true,
+                }),
+            )
+            .ok()
+            .and_then(|v| {
+                v.pointer("/result/value")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or(title)
+        } else {
+            title
+        };
         self.last_title.clone_from(&title);
         self.last_url.clone_from(&url);
         self.last_can_go_back = back;
@@ -140,7 +162,18 @@ impl ChromiumSession {
         Ok((title, url, back, fwd))
     }
 
-    pub(super) fn maybe_capture_favicon(&mut self, url: &str) -> Option<(String, Vec<u8>)> {
+    /// Prepares a non-blocking off-worker favicon capture task (`P2-6`), capped at 1 in-flight
+    /// capture per tab and at most 2 attempts per origin so worker input never blocks.
+    pub(super) fn prepare_favicon_capture(
+        &mut self,
+        url: &str,
+    ) -> Option<(
+        std::sync::Arc<super::cdp_pipe::CdpPipeBus>,
+        String,
+        String,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )> {
+        use std::sync::atomic::Ordering;
         if self.sandbox.is_some() || self.last_is_error_page {
             return None;
         }
@@ -152,23 +185,36 @@ impl ChromiumSession {
             Some((prev, n)) if prev == &origin => *n,
             _ => 0,
         };
-        if attempts >= 2 {
+        if attempts >= 2 || self.favicon_in_flight.swap(true, Ordering::AcqRel) {
             return None;
         }
         self.favicon_attempts = Some((origin.clone(), attempts + 1));
-        let res = self
-            .send_cdp(
-                "Runtime.evaluate",
-                json!({
-                    "expression": super::favicons::FAVICON_CAPTURE_JS,
-                    "awaitPromise": true,
-                    "returnByValue": true,
-                }),
-            )
-            .ok()?;
-        let data_url = res.pointer("/result/value").and_then(Value::as_str)?;
-        let png = super::favicons::decode_admitted_favicon_data_url(data_url)?;
         self.last_favicon_origin = Some(origin.clone());
-        Some((origin, png))
+        Some((
+            std::sync::Arc::clone(&self.bus),
+            self.session_id.clone(),
+            origin,
+            std::sync::Arc::clone(&self.favicon_in_flight),
+        ))
+    }
+
+    /// Drains any buffered pre-change `Page.screencastFrame` events (acking them so Chromium keeps
+    /// streaming) while still handling non-screencast session events (`JJ1`, `JJ2`).
+    pub(super) fn drain_stale_screencast_frames(&mut self) {
+        for _ in 0..32 {
+            let Ok(Some(msg)) = self
+                .bus
+                .try_recv_session_event(&self.session_id, std::time::Duration::ZERO)
+            else {
+                break;
+            };
+            if msg["method"].as_str() == Some("Page.screencastFrame") {
+                if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
+                    let _ = self.ack_screencast_frame(sid);
+                }
+            } else {
+                let _ = self.handle_session_event(&msg);
+            }
+        }
     }
 }

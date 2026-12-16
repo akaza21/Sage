@@ -159,7 +159,7 @@ pub fn format_display_url(raw: &str, show_full_url: bool) -> String {
 
 /// Formats a URL for history/omnibox suggestion rows (`P3-8`): preserves host + path so distinct
 /// pages on the same origin remain distinguishable while keeping the unfocused address bar host-only.
-pub fn format_suggestion_url(raw: &str) -> String {
+pub(super) fn format_suggestion_url(raw: &str) -> String {
     let Ok(parsed) = Url::parse(raw) else {
         return raw.to_owned();
     };

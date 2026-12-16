@@ -23,6 +23,7 @@ pub(super) struct BrowserDataState {
     pub clear_history: bool,
     pub clear_cookies: bool,
     pub clear_cache: bool,
+    pub clear_downloads: bool,
     pub clear_busy: bool,
     pub history_search_input: Entity<InputState>,
     pub history_rows: Vec<Visit>,
@@ -47,6 +48,7 @@ impl BrowserDataState {
             clear_history: true,
             clear_cookies: true,
             clear_cache: true,
+            clear_downloads: true,
             clear_busy: false,
             history_search_input,
             history_rows: Vec::new(),
@@ -69,8 +71,10 @@ pub(super) fn render_browser_privacy_section(
 ) -> AnyElement {
     let bd = &view.browser_data;
     let all_time = bd.clear_range.allows_cookies_and_cache();
-    let can_clear =
-        !bd.clear_busy && (bd.clear_history || (all_time && (bd.clear_cookies || bd.clear_cache)));
+    let can_clear = !bd.clear_busy
+        && (bd.clear_history
+            || bd.clear_downloads
+            || (all_time && (bd.clear_cookies || bd.clear_cache)));
 
     let mut card = linear_card(palette).child(setting_row(
         "Clear browsing data",
@@ -184,6 +188,18 @@ pub(super) fn render_browser_privacy_section(
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.browser_data.clear_cache = !this.browser_data.clear_cache;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(data_type_checkbox(
+                        "browser-clear-chk-downloads",
+                        "Download list",
+                        "Clears completed and canceled entries from the Downloads popover (keeps files on disk).",
+                        bd.clear_downloads,
+                        true,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.browser_data.clear_downloads = !this.browser_data.clear_downloads;
                             cx.notify();
                         }),
                     )),

@@ -102,8 +102,9 @@ pub use downloads::close::{cancel_after_native, cancel_tab_after_native};
 pub use downloads::folder::file_types::{is_dangerous, is_dangerous_mime};
 pub use downloads::folder::{
     Claimed as ClaimedDownloadFolder, Plan as DownloadPlan,
-    admit_folder_before as admit_download_folder_before, plan_before as plan_download_before,
-    sanitize_file_name,
+    admit_folder_before as admit_download_folder_before, default_downloads_dir,
+    is_unc_path as is_unc_download_path, plan_before as plan_download_before, sanitize_file_name,
+    unique_destination_before,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::folder::{
@@ -121,7 +122,9 @@ pub use downloads::reservation::Reservation;
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::worker::flush as flush_downloads;
 pub use downloads::worker::submit as submit_download;
-pub use downloads::{DownloadRegistry, DownloadView, MAX_ACTIVE_DOWNLOADS, NavigationProvenance};
+pub use downloads::{
+    DownloadRegistry, DownloadView, MAX_ACTIVE_DOWNLOADS, MAX_DOWNLOADS, NavigationProvenance,
+};
 pub use element::{
     BrowserElement, ElementBox, PageElement, Picked as PickedElement, Rect as ElementRect,
     Viewport as ElementViewport, confirm as confirm_element, pick as pick_element,

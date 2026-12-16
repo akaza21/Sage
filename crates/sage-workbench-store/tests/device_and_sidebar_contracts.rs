@@ -255,6 +255,46 @@ fn device_name_sanitization_and_store_persistence_contract() {
         "Y4: exactly tab 2 must remain active after upsert and reopen: {after:?}"
     );
 
+    // BP-8: old-schema `browser_preferences` without `download_dir`/`ask_download` migrates
+    // idempotently while preserving existing columns and round-tripping the new fields.
+    let legacy_prefs_path = dir.join("legacy-browser-prefs.db");
+    {
+        let raw = rusqlite::Connection::open(&legacy_prefs_path).expect("open legacy prefs db");
+        raw.execute_batch(
+            "CREATE TABLE browser_preferences (
+               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+               show_full_url INTEGER NOT NULL CHECK (show_full_url IN (0, 1)),
+               search_engine TEXT NOT NULL DEFAULT 'google'
+             ) STRICT;
+             INSERT INTO browser_preferences (singleton, show_full_url, search_engine)
+             VALUES (1, 1, 'bing');",
+        )
+        .expect("seed legacy browser_preferences");
+    }
+    let prefs_store = SettingsStore::open(&legacy_prefs_path).expect("migrate browser_preferences");
+    let loaded_prefs = prefs_store
+        .browser_preferences()
+        .expect("read migrated prefs");
+    assert!(loaded_prefs.show_full_url);
+    assert_eq!(
+        loaded_prefs.search_engine,
+        sage_workbench_store::SearchEngine::Bing
+    );
+    assert_eq!(loaded_prefs.download_dir, None);
+    assert!(!loaded_prefs.ask_download);
+    let updated_prefs = prefs_store
+        .set_browser_preferences(sage_workbench_store::BrowserPreferences {
+            download_dir: Some(dir.display().to_string()),
+            ask_download: true,
+            ..loaded_prefs
+        })
+        .expect("save download prefs");
+    let prefs_reopened = SettingsStore::open(&legacy_prefs_path).expect("reopen migrated prefs");
+    assert_eq!(
+        prefs_reopened.browser_preferences().expect("reload prefs"),
+        updated_prefs
+    );
+
     // BB22: retain_overview_chats deletes orphaned rows from BOTH agent_overview_state and chat_pull_requests.
     reopened2
         .set_agent_overview_open("chat-keep", true)

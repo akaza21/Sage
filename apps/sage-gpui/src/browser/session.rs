@@ -270,8 +270,7 @@ impl BrowserPane {
             if self.nav_seq == seq {
                 self.apply_live_frame(frame, cx);
             } else if seq == 0 && matches!(self.surface, EngineSurface::Live(_)) {
-                let meta_changed = frame.favicon_png.is_some()
-                    || self.current_url.as_deref() != Some(frame.url.as_str());
+                let meta_changed = self.current_url.as_deref() != Some(frame.url.as_str());
                 if meta_changed {
                     self.apply_live_frame(frame, cx);
                 } else {

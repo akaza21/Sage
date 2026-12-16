@@ -16,7 +16,7 @@ pub(crate) mod worker;
 #[cfg(test)]
 pub(crate) use close::cancel_after_native;
 
-const MAX_DOWNLOADS: usize = 16;
+pub const MAX_DOWNLOADS: usize = 16;
 pub const MAX_ACTIVE_DOWNLOADS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +303,31 @@ impl DownloadRegistry {
         entry.state = "canceled";
         self.destinations.remove(&id);
         true
+    }
+
+    pub fn remove_finished(&mut self, id: u64) -> bool {
+        let Some(entry) = self.entries.get(&id) else {
+            return false;
+        };
+        if is_active(entry.state) {
+            return false;
+        }
+        self.entries.remove(&id);
+        self.destinations.remove(&id);
+        true
+    }
+
+    pub fn clear_finished(&mut self) -> Vec<u64> {
+        let ids: Vec<u64> = self
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| (!is_active(entry.state)).then_some(*id))
+            .collect();
+        for id in &ids {
+            self.entries.remove(id);
+            self.destinations.remove(id);
+        }
+        ids
     }
 }
 

@@ -91,16 +91,38 @@ impl WorkerCtx {
             C::InsertText(text) => return self.frame(seq, insert_text(s, &text), false),
             C::Find { query, step } => match s.find_in_page(&query, step) {
                 Ok((res, snap)) => {
-                    let _ = self.ok(|b| b.find = Some((seq, res)));
-                    return self.frame(0, Ok(snap), false);
+                    // JJ2: decode frame first and push match count + updated frame atomically in
+                    // one outbox batch so the count and page highlights always update together.
+                    match LiveFrame::decode(snap, &self.svg) {
+                        Ok(frame) => {
+                            return self.ok(|b| {
+                                b.find = Some((seq, res));
+                                b.frame = Some((0, frame));
+                            });
+                        }
+                        Err(msg) => {
+                            return self.ok(|b| {
+                                b.find = Some((seq, res));
+                                b.error = Some((0, msg, false, false));
+                            });
+                        }
+                    }
                 }
                 Err(e) if e.is_transport() => e,
                 Err(e) => {
                     tracing::warn!(error = %e.into_message(), "find_in_page failed");
-                    return self.ok(|b| b.find = Some((seq, Default::default())));
+                    return self.ok(|b| {
+                        b.find = Some((
+                            seq,
+                            super::find_in_page::FindResult {
+                                error: true,
+                                ..Default::default()
+                            },
+                        ));
+                    });
                 }
             },
-            C::ClearFind(vp) => match s.clear_find_in_page(vp) {
+            C::ClearFind => match s.clear_find_in_page() {
                 Ok(snap) => return self.frame(0, Ok(snap), false),
                 Err(e) if e.is_transport() => e,
                 _ => return true,

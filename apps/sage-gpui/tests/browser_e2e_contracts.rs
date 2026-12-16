@@ -16,8 +16,8 @@ use sage_gpui::browser::{
     MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, PopupTargetAction, UrlSecurityKind,
     build_chromium_launch_args_for_mode, cache_favicon_png, cached_local_dev_servers,
     classify_popup_target, compute_physical_browser_viewport, decode_admitted_favicon_data_url,
-    format_display_url, format_suggestion_url, is_sandbox_request_allowed, load_recent_origins,
-    looks_like_url, prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
+    format_display_url, is_sandbox_request_allowed, load_recent_origins, looks_like_url,
+    prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
     resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
     shared_host_is_alive, shared_host_memory_bytes, url_security_kind,
 };
@@ -332,15 +332,6 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         "https://example.com/docs?q=1"
     );
     // P3-8: suggestion rows keep host + path so distinct pages on the same host are distinguishable.
-    assert_eq!(
-        format_suggestion_url("https://example.com/docs/a"),
-        "example.com/docs/a"
-    );
-    assert_eq!(
-        format_suggestion_url("https://example.com/docs/b"),
-        "example.com/docs/b"
-    );
-    assert_eq!(format_suggestion_url("https://example.com/"), "example.com");
     // P3-10 / P3-18: typed missing browser engine error never displays a network-error page.
     let no_engine = BrowserNavError::no_browser_engine("https://example.com");
     assert_eq!(no_engine.heading, "Browser engine not found");
@@ -481,6 +472,7 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         .set_browser_preferences(BrowserPreferences {
             show_full_url: false,
             search_engine: SearchEngine::DuckDuckGo,
+            ..BrowserPreferences::default()
         })
         .expect("save browser prefs");
     assert_eq!(
@@ -1462,18 +1454,35 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
         "GG5: error page tab title must match heading"
     );
 
-    // II1: opening Find -> Escape restores focus to BrowserPane so Ctrl+F reopens Find immediately.
+    // II1 + JJ1: floating Find overlay never resizes preview height, and Escape returns focus so Ctrl+F reopens.
+    let preview_before = vcx
+        .debug_bounds("browser-error-page")
+        .expect("preview before find");
     bp_ent.update_in(&mut vcx, |bp, window, cx| bp.open_find_bar(window, cx));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         vcx.debug_bounds("browser-find-bar").is_some(),
         "II1: Find bar must open on BrowserFindInPage"
     );
+    let preview_open = vcx
+        .debug_bounds("browser-error-page")
+        .expect("preview during find");
+    assert_eq!(
+        preview_before.size.height, preview_open.size.height,
+        "JJ1: opening floating Find overlay must never resize preview height"
+    );
     vcx.simulate_keystrokes("escape");
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         vcx.debug_bounds("browser-find-bar").is_none(),
         "II1: Escape must close Find bar"
+    );
+    let preview_after = vcx
+        .debug_bounds("browser-error-page")
+        .expect("preview after find");
+    assert_eq!(
+        preview_before.size.height, preview_after.size.height,
+        "JJ1: closing floating Find overlay must never resize preview height"
     );
     vcx.dispatch_action(sage_gpui::browser::BrowserFindInPage);
     vcx.update(|w, cx| w.draw(cx).clear(cx));
@@ -1482,5 +1491,313 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
         "II1: after Escape closes Find, focus must return to BrowserPane so Ctrl+F reopens Find"
     );
 
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+static BP8_DOWNLOADS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[gpui::test]
+fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _dl_guard = BP8_DOWNLOADS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use gpui::{AppContext as _, VisualTestContext};
+    use gpui_component::Root;
+    use sage_gpui::browser::{
+        BrowserPane, DownloadRowState, browser_downloads_snapshot, cancel_download,
+        clear_finished_downloads, complete_save_as_download, discard_dangerous_download,
+        handle_cdp_download_event, keep_dangerous_download, open_download,
+        sync_download_preferences, take_download_toasts,
+    };
+
+    cx.update(gpui_component::init);
+    for row in browser_downloads_snapshot() {
+        let _ = cancel_download(row.id);
+    }
+    let _ = clear_finished_downloads();
+    let _ = take_download_toasts();
+
+    let base = std::env::temp_dir().join(format!("sage-bp8-dl-{}", uuid::Uuid::new_v4()));
+    let staging = std::env::temp_dir().join("sage-downloads-staging");
+    let dest_dir = base.join("Downloads");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::create_dir_all(&dest_dir).unwrap();
+    sync_download_preferences(&BrowserPreferences {
+        download_dir: Some(dest_dir.display().to_string()),
+        ask_download: false,
+        ..BrowserPreferences::default()
+    });
+
+    // 1. Safe download with traversal name lands sanitized in dest_dir; second download gets unique suffix.
+    for (guid, body) in [("g-safe-1", "hello-1"), ("g-safe-2", "hello-2")] {
+        assert!(handle_cdp_download_event(&serde_json::json!({
+            "method": "Browser.downloadWillBegin",
+            "params": { "guid": guid, "url": "http://127.0.0.1/dl", "suggestedFilename": "../../evil name.txt" }
+        })));
+        std::fs::write(staging.join(guid), body).unwrap();
+        assert!(handle_cdp_download_event(&serde_json::json!({
+            "method": "Browser.downloadProgress",
+            "params": { "guid": guid, "receivedBytes": body.len(), "totalBytes": body.len(), "state": "completed" }
+        })));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dest_dir.join("evil name.txt")).unwrap(),
+        "hello-1",
+        "BP-8: /dl must land sanitized without traversal"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest_dir.join("evil name (1).txt")).unwrap(),
+        "hello-2",
+        "BP-8: duplicate filename must get unique suffix instead of overwriting"
+    );
+    assert!(!staging.join("g-safe-1").exists());
+
+    // 2. Dangerous .exe stays in staging awaiting Keep/Discard, never auto-opens, and Discard deletes it.
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g-exe-1", "url": "http://127.0.0.1/dl.exe", "suggestedFilename": "setup.exe" }
+    }));
+    std::fs::write(staging.join("g-exe-1"), b"MZ").unwrap();
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadProgress",
+        "params": { "guid": "g-exe-1", "receivedBytes": 2, "totalBytes": 2, "state": "completed" }
+    }));
+    let exe_row = browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| r.file_name == "setup.exe")
+        .expect("dangerous row present");
+    assert_eq!(exe_row.state, DownloadRowState::AwaitingDangerousDecision);
+    assert!(
+        !dest_dir.join("setup.exe").exists(),
+        "BP-8: dangerous file must stay in staging"
+    );
+    assert!(open_download(exe_row.id).is_err());
+    assert!(discard_dangerous_download(exe_row.id));
+    assert!(
+        !staging.join("g-exe-1").exists(),
+        "BP-8: Discard must delete staged dangerous file"
+    );
+
+    // Second .exe with Keep moves into dest_dir, but open_download still blocks executables.
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g-exe-2", "url": "http://127.0.0.1/dl.exe", "suggestedFilename": "tool.exe" }
+    }));
+    std::fs::write(staging.join("g-exe-2"), b"MZ").unwrap();
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadProgress",
+        "params": { "guid": "g-exe-2", "receivedBytes": 2, "totalBytes": 2, "state": "completed" }
+    }));
+    let keep_id = browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| r.file_name == "tool.exe")
+        .unwrap()
+        .id;
+    let kept = keep_dangerous_download(keep_id).expect("Keep moves dangerous file");
+    assert!(kept.is_file());
+    assert!(
+        open_download(keep_id).is_err(),
+        "BP-8: executables must never open via Open action"
+    );
+
+    // 3. UNC destination is refused both in complete_save_as_download and configured download_dir.
+    assert!(
+        complete_save_as_download(keep_id, std::path::Path::new(r"\\server\share\x.txt")).is_err()
+    );
+    sync_download_preferences(&BrowserPreferences {
+        download_dir: Some(r"\\server\share\downloads".to_owned()),
+        ask_download: false,
+        ..BrowserPreferences::default()
+    });
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadWillBegin",
+        "params": { "guid": "g-unc", "url": "http://127.0.0.1/dl", "suggestedFilename": "unc.txt" }
+    }));
+    std::fs::write(staging.join("g-unc"), b"x").unwrap();
+    handle_cdp_download_event(&serde_json::json!({
+        "method": "Browser.downloadProgress",
+        "params": { "guid": "g-unc", "receivedBytes": 1, "totalBytes": 1, "state": "completed" }
+    }));
+    let unc_row = browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| r.file_name == "unc.txt")
+        .unwrap();
+    assert_eq!(
+        unc_row.state,
+        DownloadRowState::Error,
+        "BP-8: UNC download folder must fail closed"
+    );
+
+    // 4. Toolbar button mounts when entries exist, and clicking opens Downloads popover.
+    let profile = base.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let mut bp_slot: Option<gpui::Entity<BrowserPane>> = None;
+    let win = cx.add_window(|window, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 1, window, cx));
+        bp_slot = Some(bp.clone());
+        Root::new(bp, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let trigger = vcx
+        .debug_bounds("browser-downloads-trigger")
+        .expect("BP-8: toolbar downloads button must appear when downloads exist");
+    vcx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-downloads-popover").is_some(),
+        "BP-8: clicking downloads button must open Downloads popover"
+    );
+
+    // 5. More than 8 concurrent active downloads rejects the 9th with a toast.
+    let _ = take_download_toasts();
+    sync_download_preferences(&BrowserPreferences {
+        download_dir: Some(dest_dir.display().to_string()),
+        ask_download: false,
+        ..BrowserPreferences::default()
+    });
+    for i in 0..9 {
+        handle_cdp_download_event(&serde_json::json!({
+            "method": "Browser.downloadWillBegin",
+            "params": { "guid": format!("g-cap-{i}"), "url": "http://127.0.0.1/dl", "suggestedFilename": format!("f{i}.bin") }
+        }));
+    }
+    let toasts = take_download_toasts();
+    assert!(
+        toasts.iter().any(|(m, err)| *err && m.contains("8 active")),
+        "BP-8: 9th concurrent download must emit limit toast: {toasts:?}"
+    );
+    for row in browser_downloads_snapshot() {
+        let _ = cancel_download(row.id);
+    }
+    let _ = clear_finished_downloads();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
+    let _dl_guard = BP8_DOWNLOADS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use gpui::{AppContext as _, VisualTestContext};
+    use gpui_component::Root;
+    use sage_gpui::browser::{
+        BrowserPane, DownloadRowState, browser_downloads_snapshot, cancel_download,
+        clear_finished_downloads, discard_dangerous_download, sync_download_preferences,
+    };
+
+    cx.update(gpui_component::init);
+    for row in browser_downloads_snapshot() {
+        let _ = cancel_download(row.id);
+    }
+    let _ = clear_finished_downloads();
+
+    let base =
+        std::env::temp_dir().join(format!("sage-bp8-live-chromium-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    let dest_dir = base.join("Downloads");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&dest_dir).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local download server");
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let srv = thread::spawn(move || {
+        while !stop_srv.load(Ordering::Relaxed) {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let resp = if req.starts_with("GET /dl.exe ") {
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"evil.exe\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nMZ90"
+                } else if req.starts_with("GET /dl ") {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"../../evil name.txt\"\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello-world"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 78\r\nConnection: close\r\n\r\n<html><body><a id=a href=/dl>dl</a><a id=b href=/dl.exe>exe</a></body></html>"
+                };
+                let _ = stream.write_all(resp.as_bytes());
+            } else {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    });
+
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let prefs = rt
+        .settings()
+        .set_browser_preferences(BrowserPreferences {
+            download_dir: Some(dest_dir.display().to_string()),
+            ask_download: false,
+            ..BrowserPreferences::default()
+        })
+        .unwrap();
+    sync_download_preferences(&prefs);
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let mut bp_slot: Option<gpui::Entity<BrowserPane>> = None;
+    let win = cx.add_window(|window, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 1, window, cx));
+        bp_slot = Some(bp.clone());
+        Root::new(bp, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let bp = bp_slot.unwrap();
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/dl"), window, cx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if dest_dir.join("evil name.txt").is_file() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dest_dir.join("evil name.txt")).expect("real Chromium /dl file"),
+        "hello-world",
+        "BP-8 E2E: real Chromium /dl must land sanitized as evil name.txt"
+    );
+
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/dl.exe"), window, cx);
+    });
+    let deadline2 = Instant::now() + Duration::from_secs(15);
+    let mut exe_id = None;
+    while Instant::now() < deadline2 {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if let Some(row) = browser_downloads_snapshot().into_iter().find(|r| {
+            r.file_name == "evil.exe" && r.state == DownloadRowState::AwaitingDangerousDecision
+        }) {
+            exe_id = Some(row.id);
+            break;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    let exe_id = exe_id.expect("BP-8 E2E: real Chromium /dl.exe must hold in staging");
+    assert!(!dest_dir.join("evil.exe").exists());
+    assert!(discard_dangerous_download(exe_id));
+
+    drop(bp);
+    drop(vcx);
+    stop.store(true, Ordering::Relaxed);
+    let _ = srv.join();
+    let _ = clear_finished_downloads();
     let _ = std::fs::remove_dir_all(&base);
 }

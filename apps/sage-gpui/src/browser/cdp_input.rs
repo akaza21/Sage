@@ -31,7 +31,6 @@ pub(super) struct LiveFrame {
     pub pixel_width: u32,
     pub pixel_height: u32,
     pub display_scale: f64,
-    pub favicon_png: Option<(String, Vec<u8>)>,
     pub is_error_page: bool,
 }
 
@@ -57,7 +56,6 @@ impl LiveFrame {
             pixel_width: u32::from(sz.width).max(1),
             pixel_height: u32::from(sz.height).max(1),
             display_scale: s.display_scale.clamp(1.0, 4.0),
-            favicon_png: s.favicon_png,
             is_error_page: s.is_error_page,
         })
     }
@@ -347,7 +345,6 @@ impl ChromiumSession {
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
             display_scale: self.display_scale,
-            favicon_png: None,
             is_error_page: self.last_is_error_page,
         }))
     }

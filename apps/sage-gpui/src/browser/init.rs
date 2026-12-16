@@ -7,8 +7,11 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 
+use crate::native_dialog::acquire_native_dialog_guard;
 use crate::state::WorkbenchState;
 
+use super::downloads::{downloads_revision, has_active_downloads, take_download_toasts};
+use super::downloads_ops::{cancel_download, claim_next_save_as_prompt, complete_save_as_download};
 use super::viewport_hygiene::{ArtifactSandboxConfig, BrowserPaneMode};
 use super::warm_start::{DeviceViewport, EngineSurface};
 use super::{BROWSER_URL_PLACEHOLDER, BrowserPane, ntp, omnibox};
@@ -105,6 +108,7 @@ impl BrowserPane {
             this.clear_autofill_state();
             this.replace_surface(EngineSurface::Idle, cx);
             this.worker_task = None;
+            this.downloads_watch_task = None;
             let (worker, exec) = (this.worker.take(), cx.background_executor().clone());
             async move {
                 if let Some(w) = worker {
@@ -135,6 +139,9 @@ impl BrowserPane {
             zoom_pct: 100,
             annotate_active: false,
             menu_open: false,
+            downloads_open: false,
+            last_downloads_rev: 0,
+            downloads_watch_task: None,
             find_open: false,
             find_matches: None,
             device_toolbar_open: false,
@@ -208,5 +215,82 @@ impl BrowserPane {
             pane.refresh_ntp_dev_servers(false, cx);
         }
         pane
+    }
+
+    pub(super) fn poll_downloads_side_effects(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_downloads_rev = downloads_revision();
+        let should_watch = !self.standby
+            && (self.worker.is_some() || self.downloads_open || has_active_downloads());
+        if should_watch && self.downloads_watch_task.is_none() {
+            self.downloads_watch_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
+                    let keep = this
+                        .update(cx, |pane, cx| {
+                            let active = !pane.standby
+                                && (pane.worker.is_some()
+                                    || pane.downloads_open
+                                    || has_active_downloads());
+                            if !active {
+                                pane.downloads_watch_task = None;
+                                return false;
+                            }
+                            let rev = downloads_revision();
+                            if rev != pane.last_downloads_rev {
+                                pane.last_downloads_rev = rev;
+                                cx.notify();
+                            }
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            }));
+        } else if !should_watch {
+            self.downloads_watch_task = None;
+        }
+        let toasts = take_download_toasts();
+        if !toasts.is_empty() {
+            self.state.update(cx, |s, cx| {
+                for (msg, is_err) in toasts {
+                    s.push_toast(msg, is_err);
+                }
+                cx.notify();
+            });
+        }
+        if let Some((id, file_name, folder)) = claim_next_save_as_prompt() {
+            let state = self.state.clone();
+            let rx = cx.prompt_for_new_path(&folder, Some(&file_name));
+            cx.spawn(async move |this, cx| {
+                let _guard = acquire_native_dialog_guard();
+                let picked = match rx.await {
+                    Ok(Ok(path)) => path,
+                    _ => None,
+                };
+                match picked {
+                    Some(path) => {
+                        if let Err(err) = complete_save_as_download(id, &path) {
+                            state.update(cx, |s, cx| {
+                                s.push_toast(err, true);
+                                cx.notify();
+                            });
+                        }
+                    }
+                    None => {
+                        cancel_download(id);
+                    }
+                }
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
     }
 }
