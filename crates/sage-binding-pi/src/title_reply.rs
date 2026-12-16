@@ -163,10 +163,35 @@ fn parse_title_candidate(raw: &str) -> Option<String> {
         return Some(t);
     }
     let cleaned = normalize_title_wrapper(raw);
-    if cleaned.is_empty() || cleaned == raw {
+    if cleaned.is_empty() {
         return None;
     }
-    sage_acp_core::generated_title(&cleaned)
+    if let Some(t) = sage_acp_core::generated_title(&cleaned) {
+        return Some(t);
+    }
+    // Z3: when the model writes a chatty multi-sentence answer despite the system prompt,
+    // derive a clean short title from its first sentence/clause (capped to 6 words / 50 chars).
+    let first_sentence = cleaned
+        .split(['.', '!', '?', ';', '\n'])
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(&cleaned);
+    let mut derived = String::new();
+    for word in first_sentence.split_whitespace().take(6) {
+        let w = word.trim_matches(['"', '\'', '`', '*', '_', ',', ':']);
+        if w.is_empty() {
+            continue;
+        }
+        let next_len = derived.len() + usize::from(!derived.is_empty()) + w.len();
+        if next_len > 50 {
+            break;
+        }
+        if !derived.is_empty() {
+            derived.push(' ');
+        }
+        derived.push_str(w);
+    }
+    sage_acp_core::generated_title(&derived)
 }
 
 fn normalize_title_wrapper(raw: &str) -> String {

@@ -280,7 +280,7 @@ impl AdmittedClaudeSdkBinding {
 
 const SESSION_ENVIRONMENT: [(&str, &str); 4] = [
     ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
-    ("CLAUDE_CODE_ENABLE_TASKS", "true"),
+    ("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1"),
     ("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT", "1"),
     ("ENABLE_TOOL_SEARCH", "false"),
 ];
@@ -435,6 +435,13 @@ mod tests {
                 ("CLAUDE_CONFIG_DIR".into(), "/elsewhere/.claude".into()),
                 (home.into(), "/home/sage".into()),
             ]
+        );
+        // R8/Z2: session environment enables todo/task tools on newer Claude models (2.1.233+).
+        assert!(
+            SESSION_ENVIRONMENT
+                .iter()
+                .any(|&(k, v)| k == "CLAUDE_CODE_ENABLE_TODO_TOOLS" && v == "1"),
+            "Z2: SESSION_ENVIRONMENT must set CLAUDE_CODE_ENABLE_TODO_TOOLS=1"
         );
     }
 

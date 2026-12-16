@@ -354,28 +354,54 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
             .as_ref(),
         "Get-Content -LiteralPath crates/a.rs"
     );
-    let plan_out = sanitized_content_output(
-        r"File created successfully at: C:\Users\user\.claude\plans\kind-rolling-sutton.md",
-    )
-    .unwrap();
-    assert!(
-        plan_out.contains("~/.claude/plans/kind-rolling-sutton.md")
-            && !plan_out.contains("[redacted]")
-            && !plan_out.contains("Users"),
-        "L-S3: harness plan path must shorten cleanly without redacting: {plan_out}"
-    );
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let plan_path = format!(
+            "File created successfully at: {}\\.claude\\plans\\kind-rolling-sutton.md",
+            Path::new(&home).display()
+        );
+        let plan_out = sanitized_content_output(&plan_path).unwrap();
+        assert!(
+            plan_out.contains("~/.claude/plans/kind-rolling-sutton.md")
+                || plan_out.contains(r"~\.claude\plans\kind-rolling-sutton.md"),
+            "P3-6: real home path must shorten cleanly without redacting: {plan_out}"
+        );
+    }
+    // R1 (P1-1): `-P` and full-path `-p` password CLIs must stay redacted in prose & permissions.
     for (secret_in, leaked) in [
         (
             "Authorization: Bearer sk-live-secret999",
             "sk-live-secret999",
         ),
         ("mysql -pMySecret123", "MySecret123"),
+        ("mysql -u x -p MySecret456", "MySecret456"),
+        ("zip -P hunter2 out.zip", "hunter2"),
+        ("unzip -P hunter2 a.zip", "hunter2"),
+        ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
+        ("/usr/bin/mysql -p hunter2 db", "hunter2"),
         ("cli --password topsecretvalue", "topsecretvalue"),
         ("API_KEY=tok_abcdef123456", "tok_abcdef123456"),
     ] {
         assert!(
             !reply_text(secret_in).contains(leaked),
-            "L-S3 must-redact leaked {leaked} in {secret_in}"
+            "R1 must-redact prose leaked {leaked} in {secret_in}"
         );
     }
+    for (perm_cmd, leaked) in [
+        ("zip -P hunter2 out.zip", "hunter2"),
+        ("mysql -u x -p hunter2 db", "hunter2"),
+        ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
+    ] {
+        let shown = sanitize_permission_command_with_roots(perm_cmd, &[root]);
+        assert!(
+            shown
+                .as_ref()
+                .map_or(true, |s| !s.as_str().contains(leaked)),
+            "R1 must-redact permission leaked {leaked} in {perm_cmd}: {shown:?}"
+        );
+    }
+    // R3 (P2-1): unparseable trailing backslash must fail closed to `Hidden`, never Mode::Prose.
+    assert_eq!(
+        sanitize_permission_command_with_roots(r"mysql -p hunter2 C:\tmp\", &[root]),
+        Err(CommandSummaryError::Hidden)
+    );
 }

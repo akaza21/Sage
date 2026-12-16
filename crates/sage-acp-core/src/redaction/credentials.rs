@@ -220,7 +220,7 @@ pub(crate) fn sensitive_flag(flag: &str) -> bool {
 pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {
     let flag = input.trim_matches(['"', '\'', '\x60', ',', ';']);
     flag.starts_with('-')
-        && !flag.eq_ignore_ascii_case("-p")
+        && flag != "-p"
         && !attached_short_value(flag)
         && !flag.contains(['=', ':'])
         && (sensitive_flag(flag) || sensitive_key(flag))

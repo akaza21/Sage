@@ -259,11 +259,6 @@ fn initialize_observed(runtime: &mut CodexRuntime) -> Result<AdapterBatch, Adapt
     runtime.feed(observed_initialize_response(id))
 }
 
-fn answer(runtime: &mut CodexRuntime, command: AdapterCommand, result: Value) -> AdapterBatch {
-    let id = request_id(&runtime.command(command).unwrap());
-    runtime.feed_ok(json!({"id": id, "result": result}))
-}
-
 #[test]
 #[cfg(windows)]
 fn steer_targets_only_the_active_codex_turn() {
@@ -279,11 +274,16 @@ fn steer_targets_only_the_active_codex_turn() {
     runtime
         .resolve_egress(token, EgressResolution::Queued)
         .unwrap();
-    answer(
-        &mut runtime,
-        new_session(None),
-        json!({"thread":{"id":"thread-1"}}),
+    let start_egress = runtime.command(new_session(None)).unwrap();
+    let start_req: Value = serde_json::from_slice(start_egress.frame().payload()).unwrap();
+    assert_eq!(start_req["method"], "thread/start");
+    assert_eq!(
+        start_req["params"]["config"]["tools.update_plan.enabled"],
+        json!(true),
+        "R8/L-S4: Codex thread/start must enable tools.update_plan.enabled"
     );
+    let start_id = request_id(&start_egress);
+    runtime.feed_ok(json!({"id": start_id, "result": {"thread":{"id":"thread-1"}}}));
     running_turn(&mut runtime);
     let steer_request = runtime
         .command(steer("Change direction", "steer-1"))

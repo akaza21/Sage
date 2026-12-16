@@ -281,7 +281,7 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
                 "subtype": "can_use_tool",
                 "tool_name": "ExitPlanMode",
                 "tool_use_id": "t-exit-perm",
-                "input": {"plan": "# Plan\n- Step 1\n- Step 2"}
+                "input": {"plan": "# Plan\n- **Read the tail of D:\\repo\\AGENTS.md**\n- Token: Bearer sk-secret999"}
             }
         }),
         json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","usage":{}}),
@@ -290,17 +290,22 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
         tool_call(&perm_events, "t-exit-perm", false).expect("exit perm tool");
     assert!(matches!(
         perm_exec.detail.as_deref(),
-        Some(ToolDetail::SwitchMode { plan_markdown: Some(md), .. }) if md.as_str().contains("- Step 1")
+        Some(ToolDetail::SwitchMode { plan_markdown: Some(md), .. })
+            if md.as_str().contains("**Read the tail of D:\\repo\\AGENTS.md**")
+                && !md.as_str().contains("sk-secret999")
     ));
     assert!(perm_events.iter().any(|ev| matches!(
         ev,
         AdapterEvent::PermissionRequest {
             payload: NormalizedPayload::PermissionRequest {
                 category: ToolCategory::SwitchMode,
+                summary,
                 always_allow_scopes,
                 ..
             },
             ..
         } if always_allow_scopes.as_slice().iter().any(|s| s.label.as_str() == "Start, auto-accept edits")
+            && summary.as_str().contains("**Read the tail of D:\\repo\\AGENTS.md**")
+            && !summary.as_str().contains("sk-secret999")
     )));
 }

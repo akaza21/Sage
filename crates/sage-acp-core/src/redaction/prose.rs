@@ -39,7 +39,7 @@ pub(super) fn redact_prose_settling(
     path_display: ProsePaths,
 ) -> Result<RedactedProse, ContractError> {
     let input = if path_display == ProsePaths::Redacted {
-        shorten_harness_plan_paths(input)
+        shorten_safe_home_paths(input)
     } else {
         Cow::Borrowed(input)
     };
@@ -59,51 +59,36 @@ pub(super) fn redact_prose_settling(
     })
 }
 
-/// Shortens non-traversal harness internal plan paths (e.g. `C:\Users\<me>\.claude\plans\a.md`
-/// or `/home/<me>/.claude/plans/a.md`) to `~/.claude/plans/a.md` so tool output never leaks the
-/// local user name and never mangles the harness's own plan path into `[redacted]`.
-fn shorten_harness_plan_paths(input: &str) -> Cow<'_, str> {
-    const MARKERS: [&str; 2] = [r"\.claude\plans\", "/.claude/plans/"];
-    let lower = input.to_ascii_lowercase();
-    if !MARKERS.iter().any(|m| lower.contains(m)) {
+/// Shortens real current-user home paths to `~` when the path has no traversal or sensitive
+/// segments (`.ssh`, `.aws`, `.gnupg`, `.env`, credentials), with zero harness-name hardcoding (`P3-6`).
+fn shorten_safe_home_paths(input: &str) -> Cow<'_, str> {
+    let Some(home) = super::home::HomePrefix::current() else {
         return Cow::Borrowed(input);
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut cursor = 0;
-    let mut changed = false;
-    while cursor < input.len() {
-        let rest = &input[cursor..];
-        let (body, ws) = super::next_token(rest, false);
-        let tok_end = cursor + body.len();
-        let trimmed = body.trim_matches(['"', '\'', '`', '(', ')', ',', ';']);
-        let lead = body.find(trimmed).unwrap_or(0);
-        let tail_start = lead + trimmed.len();
-        let norm = trimmed.replace('\\', "/");
-        let norm_lower = norm.to_ascii_lowercase();
-        if let Some(pos) = norm_lower.find("/.claude/plans/")
-            && !norm.contains("..")
-            && !norm[pos..].contains(['@', '?'])
-            && (norm.starts_with('/')
-                || (norm.len() >= 3
-                    && norm.as_bytes()[0].is_ascii_alphabetic()
-                    && norm.as_bytes()[1] == b':'
-                    && norm.as_bytes()[2] == b'/'))
-        {
-            changed = true;
-            out.push_str(&body[..lead]);
-            out.push('~');
-            out.push_str(&norm[pos..]);
-            out.push_str(&body[tail_start..]);
-        } else {
-            out.push_str(body);
-        }
-        out.push_str(ws);
-        cursor = tok_end + ws.len();
-    }
-    if changed {
-        Cow::Owned(out)
-    } else {
+    };
+    let Cow::Owned(shortened) = home.shorten(input) else {
+        return Cow::Borrowed(input);
+    };
+    // Only keep `~` shortening on segments that do not reference sensitive home dotfiles/keys.
+    let lower = shortened.to_ascii_lowercase();
+    let sensitive = [
+        "/.ssh",
+        r"\.ssh",
+        "/.aws",
+        r"\.aws",
+        "/.gnupg",
+        r"\.gnupg",
+        "/.env",
+        r"\.env",
+        "id_rsa",
+        "id_ed25519",
+        "credentials",
+        "secrets",
+        "..",
+    ];
+    if sensitive.iter().any(|s| lower.contains(s)) {
         Cow::Borrowed(input)
+    } else {
+        Cow::Owned(shortened)
     }
 }
 

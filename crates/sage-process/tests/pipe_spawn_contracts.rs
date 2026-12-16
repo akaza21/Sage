@@ -8,22 +8,29 @@ use sage_process::pipe_spawn::spawn_with_fd34_pipes;
 
 #[test]
 fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
-    let chrome = PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe");
-    if !chrome.is_file() {
-        return;
-    }
+    let chrome = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_file())
+    .expect("Y12: Chrome or Edge binary must be installed to verify real fd 3/4 pipe launch");
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let profile = std::env::temp_dir().join(format!("sage-pipe-probe-{nanos}"));
     std::fs::create_dir_all(&profile).expect("create temp profile");
 
+    // Y12: launch without `--no-sandbox` using production-shaped headless pipe flags.
     let args = vec![
         "--headless=new".to_owned(),
-        "--no-sandbox".to_owned(),
         "--disable-gpu".to_owned(),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
+        "--disable-background-networking".to_owned(),
+        "--disable-features=PasswordManager,AutofillServerCommunication".to_owned(),
         "--remote-debugging-pipe".to_owned(),
         format!("--user-data-dir={}", profile.display()),
         "about:blank".to_owned(),
@@ -60,22 +67,22 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
         pids.contains(&proc.pid()),
         "PipedProcess::member_pids must include root Chromium PID ({pids:?})"
     );
-    if let Ok(out) = std::process::Command::new("netstat")
+    let out = std::process::Command::new("netstat")
         .args(["-ano", "-p", "TCP"])
         .output()
-    {
-        let table = String::from_utf8_lossy(&out.stdout);
-        for line in table.lines().filter(|l| l.contains("LISTENING")) {
-            if let Some(pid) = line
-                .split_whitespace()
-                .last()
-                .and_then(|s| s.parse::<u32>().ok())
-            {
-                assert!(
-                    !pids.contains(&pid),
-                    "W1: Chromium pipe process (pid={pid}) must not listen on any TCP port: {line}"
-                );
-            }
+        .expect("Y12: netstat must run to prove zero listening CDP ports");
+    assert!(out.status.success(), "netstat exited non-zero");
+    let table = String::from_utf8_lossy(&out.stdout);
+    for line in table.lines().filter(|l| l.contains("LISTENING")) {
+        if let Some(pid) = line
+            .split_whitespace()
+            .last()
+            .and_then(|s| s.parse::<u32>().ok())
+        {
+            assert!(
+                !pids.contains(&pid),
+                "W1: Chromium pipe process (pid={pid}) must not listen on any TCP port: {line}"
+            );
         }
     }
     proc.terminate();

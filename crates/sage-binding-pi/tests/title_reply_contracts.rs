@@ -11,9 +11,16 @@ use serde_json::json;
 #[tokio::test]
 async fn pi_title_reply_handles_large_rpc_frames_markdown_and_fallbacks() {
     let huge_pad = "x".repeat(24 * 1024);
+    let oversized_pad = "y".repeat(140 * 1024);
     let large_update = json!({
         "type": "message_update",
         "assistantMessageEvent": {"type": "text_delta", "delta": "Plan contract test", "partial": {"pad": huge_pad}},
+    });
+    let oversized_agent_end =
+        json!({"type": "agent_end", "willRetry": false, "messages": [{"pad": oversized_pad}]});
+    let chatty_end = json!({
+        "type": "message_end",
+        "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "Fix browser typing on Windows GPUI. Here is a detailed explanation of why SendInput events were dropped across multiple frames and how to verify the input handler end to end in the desktop app."}]},
     });
     let normal_end = json!({
         "type": "message_end",
@@ -29,9 +36,9 @@ async fn pi_title_reply_handles_large_rpc_frames_markdown_and_fallbacks() {
 
     let cases: &[(&str, String, Option<&str>)] = &[
         (
-            "large >24KiB update + markdown bold title + warning banner",
+            "large >24KiB update + >128KiB oversized agent_end drained + markdown bold title",
             format!(
-                "warn: non-json startup banner\n{large_update}\n{normal_end}\n{agent_end}\n{settled}\n"
+                "warn: non-json startup banner\n{large_update}\n{normal_end}\n{oversized_agent_end}\n{settled}\n"
             ),
             Some("Plan contract test"),
         ),
@@ -39,6 +46,11 @@ async fn pi_title_reply_handles_large_rpc_frames_markdown_and_fallbacks() {
             "end_turn stopReason + Title: prefix",
             format!("{end_turn_msg}\n{agent_end}\n{settled}\n"),
             Some("Audit render_turn flow"),
+        ),
+        (
+            "Z3 chatty multi-sentence reply derives first-sentence title",
+            format!("{chatty_end}\n{agent_end}\n{settled}\n"),
+            Some("Fix browser typing on Windows GPUI"),
         ),
         (
             "text_delta fallback when message_end is absent",

@@ -127,7 +127,13 @@ fn clean_reason_text(raw: &str, max: usize) -> Option<String> {
 }
 
 fn with_plan_text(label: &str, plan: Option<&str>) -> String {
-    let text = plan.map(str::trim).unwrap_or("");
+    let raw = plan.map(str::trim).unwrap_or("");
+    let cleaned = if raw.is_empty() {
+        String::new()
+    } else {
+        redact_reply("planMarkdown", raw, PERMISSION_PAYLOAD_BYTES).unwrap_or_default()
+    };
+    let text = cleaned.trim();
     let mut limit = SWITCH_TEXT_CHARS;
     while limit > 0 && !text.is_empty() {
         let mut shown = format!("{label}\n\n");

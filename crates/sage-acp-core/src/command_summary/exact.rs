@@ -115,11 +115,13 @@ pub fn sanitize_permission_command_with_roots(
         }
         _ => CommandSummaryError::Hidden,
     })?;
-    let single_line = redacted.replace(['\n', '\r'], " ");
-    let mut shown = redact_tokens(&single_line).unwrap_or(single_line);
+    let mut single_line = redacted.replace(['\n', '\r'], " ");
     for (marker, exact_path) in restored_paths {
-        shown = shown.replace(&marker, &exact_path);
+        single_line = single_line.replace(&marker, &exact_path);
     }
+    // R1/R3 (P2-1): run token redaction AFTER restoring staged command paths (e.g. `/usr/bin/sshpass`)
+    // so password-flag detection sees the real executable name, and fail closed to `Hidden` on parse error.
+    let shown = redact_tokens(&single_line).map_err(|_| CommandSummaryError::Hidden)?;
     if shown.len() > MAX_COMMAND_BYTES {
         return Err(CommandSummaryError::TooLong);
     }

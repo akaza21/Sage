@@ -22,6 +22,16 @@ impl ClaudeSdkRuntime {
         if self.started.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
+        if sdk.get("type").and_then(Value::as_str) == Some("system")
+            && sdk.get("subtype").and_then(Value::as_str) == Some("init")
+        {
+            let tools: Vec<&str> = sdk
+                .get("tools")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            tracing::debug!(tool_count = tools.len(), tools = ?tools, "Claude SDK system/init tool roster");
+        }
         let mut inbound = self
             .bridge()?
             .inbound(&sdk)

@@ -128,6 +128,13 @@ pub fn spawn_with_fd34_pipes(
             &raw mut pi,
         )
     };
+    // Y2 (P2-1): close parent's inheritable child handles immediately after `CreateProcessW`
+    // returns (whether it succeeded or failed), before Job setup or ResumeThread, so no
+    // concurrent spawn on another thread can inherit them.
+    drop(attr_list);
+    drop(child_read);
+    drop(child_write);
+    drop(nul);
     if created == 0 {
         return Err(LaunchError::Io);
     }
@@ -159,9 +166,6 @@ pub fn spawn_with_fd34_pipes(
         return Err(LaunchError::Io);
     }
     drop(thread_handle);
-    drop(child_read);
-    drop(child_write);
-    drop(nul);
 
     // SAFETY: both raw pipe handles are uniquely transferred out of `NativeHandle` into `File`.
     let to_child = unsafe { File::from_raw_handle(parent_write.into_raw().cast()) };

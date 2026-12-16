@@ -172,13 +172,12 @@ pub(crate) fn append(
     Ok(())
 }
 
-fn is_password_cli_or_user_flag(token: &str) -> bool {
-    let base = token
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(token)
+pub(crate) fn is_password_cli_or_user_flag(token: &str) -> bool {
+    let base = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let base = base
         .strip_suffix(".exe")
-        .unwrap_or(token);
+        .or_else(|| base.strip_suffix(".EXE"))
+        .unwrap_or(base);
     matches!(
         base.to_ascii_lowercase().as_str(),
         "mysql"
@@ -195,6 +194,7 @@ fn is_password_cli_or_user_flag(token: &str) -> bool {
             | "smbclient"
             | "ftp"
             | "lftp"
+            | "zip"
             | "unzip"
             | "7z"
             | "rar"

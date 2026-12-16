@@ -363,9 +363,13 @@ fn redact_tokens(input: &str) -> Result<String, ShellTokenError> {
     let mut redact_next = false;
     let mut header_name_waiting = false;
     let mut sensitive_key_waiting = false;
+    let mut password_cli_context = false;
     for token in tokens {
         output.push_str(&input[cursor..token.start]);
         let cooked = token.cooked.as_str();
+        if matches!(cooked, ";" | "&&" | "||" | "|" | "&") {
+            password_cli_context = false;
+        }
         if redact_next && cooked == "<" {
             output.push_str(&input[token.start..token.end]);
             cursor = token.end;
@@ -381,7 +385,8 @@ fn redact_tokens(input: &str) -> Result<String, ShellTokenError> {
             sensitive_assignment(key, '=', value) || sensitive_flag(key)
         });
         let attached = attached_short_value(cooked);
-        let separated_flag = is_sensitive_prose_flag(cooked);
+        let separated_flag =
+            is_sensitive_prose_flag(cooked) || (password_cli_context && cooked == "-p");
         let known_secret = contains_token(cooked) || has_userinfo(cooked);
         let redact = redact_next || header || assigned || attached || inline_auth || known_secret;
         output.push_str(if redact {
@@ -389,6 +394,9 @@ fn redact_tokens(input: &str) -> Result<String, ShellTokenError> {
         } else {
             &input[token.start..token.end]
         });
+        if crate::redaction::text::secrets::is_password_cli_or_user_flag(cooked) {
+            password_cli_context = true;
+        }
         redact_next = (separated_flag && !assigned)
             || auth_marker
             || (header && lower.ends_with(':'))

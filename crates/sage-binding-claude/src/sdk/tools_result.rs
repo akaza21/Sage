@@ -1,8 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::{
-    normalized_label_text, sanitize_command_summary_with_roots, sanitized_content_output,
-};
+use sage_acp_core::{normalized_label_text, sanitize_command_summary_with_roots};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{
@@ -186,12 +184,15 @@ pub(in crate::sdk) fn spec_detail(spec: &ToolSpec) -> Option<ToolDetail> {
         }
         ToolCategory::SwitchMode => {
             let mode_label = normalized_label_text::<128>("modeLabel", &spec.label).ok();
+            // Z4: sanitize plan markdown with `redact_reply` (Mode::Prose) — the exact same policy
+            // used by the permission card — so secrets are redacted while project paths and
+            // markdown formatting (`**...**`) stay intact.
             let plan_markdown = spec
                 .plan_text
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .and_then(|s| sanitized_content_output(s).ok())
+                .and_then(|s| sage_acp_core::redact_reply("planMarkdown", s, 65536).ok())
                 .and_then(|s| SafeText::<65536>::new("planMarkdown", s).ok());
             (mode_label.is_some() || plan_markdown.is_some()).then_some(ToolDetail::SwitchMode {
                 mode_id: None,
