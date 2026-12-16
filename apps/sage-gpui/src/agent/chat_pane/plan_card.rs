@@ -146,6 +146,7 @@ pub(super) struct SwitchModeRowProps<'a> {
     pub plan_markdown: Option<&'a str>,
     pub detail: Option<&'a str>,
     pub tool_state: Option<ToolState>,
+    pub plan_decision: Option<ServerRequestState>,
 }
 
 /// Renders a persisted `ToolPresentation::SwitchMode` item as a Markdown plan card when
@@ -163,19 +164,31 @@ pub(super) fn render_switch_mode_row(
         plan_markdown,
         detail,
         tool_state,
+        plan_decision,
     } = props;
     let plan_body = plan_markdown.map(str::trim).filter(|s| !s.is_empty());
     if let Some(md) = plan_body {
-        let status = match tool_state {
-            Some(ToolState::Completed) => "Started coding",
-            Some(ToolState::Failed | ToolState::Cancelled) => "Kept planning",
-            Some(ToolState::WaitingForApproval) => "Awaiting review",
-            _ => "Proposed plan",
-        };
-        let status_color = match tool_state {
-            Some(ToolState::Completed) => palette.success,
-            Some(ToolState::WaitingForApproval) => palette.accent_text,
-            _ => palette.text_muted,
+        let (status, status_color) = match plan_decision {
+            Some(
+                ServerRequestState::ResolvedAllowed
+                | ServerRequestState::AllowPending
+                | ServerRequestState::AllowCommitted,
+            ) => ("Approved", palette.success),
+            Some(
+                ServerRequestState::ResolvedDeclined
+                | ServerRequestState::DeclinePending
+                | ServerRequestState::DeclineCommitted,
+            ) => ("Declined", palette.text_muted),
+            Some(ServerRequestState::Cancelled) => ("Cancelled", palette.text_muted),
+            Some(ServerRequestState::Received | ServerRequestState::Asked) => {
+                ("Awaiting review", palette.accent_text)
+            }
+            _ => match tool_state {
+                Some(ToolState::Completed) => ("Approved", palette.success),
+                Some(ToolState::Failed | ToolState::Cancelled) => ("Declined", palette.text_muted),
+                Some(ToolState::WaitingForApproval) => ("Awaiting review", palette.accent_text),
+                _ => ("Proposed plan", palette.text_muted),
+            },
         };
         let md_id = format!("plan-md-{id}");
         return v_flex()
@@ -276,33 +289,25 @@ pub(super) fn render_switch_mode_row(
         .into_any_element()
 }
 
-/// Renders the user's submitted plan-approval feedback note directly beneath a resolved plan card
-/// (`Z6`), preferring an in-memory submission note and falling back to a persisted `ResolvedDeclined`
-/// permission request reason so notes survive restarts.
+/// Renders the user's persisted plan-approval refusal note directly beneath a resolved plan card
+/// (`BB3`/`Z6`). Reads ONLY `user_deny_note` from the turn's own plan approval request, never
+/// harness-authored `PermissionRequest.reason`.
 pub(super) fn render_plan_user_feedback_note(
     turn: &sage_acp_store::TurnProjection,
-    live_note: Option<&str>,
     palette: &SagePalette,
 ) -> Option<AnyElement> {
-    let note = live_note
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            turn.items
-                .as_slice()
-                .iter()
-                .rev()
-                .find_map(|it| match &it.content {
-                    sage_acp_store::ItemContent::PermissionRequest {
-                        state:
-                            ServerRequestState::DeclinePending
-                            | ServerRequestState::DeclineCommitted
-                            | ServerRequestState::ResolvedDeclined,
-                        reason: Some(r),
-                        ..
-                    } if !r.as_str().trim().is_empty() => Some(r.as_str().trim()),
-                    _ => None,
-                })
+    let note = turn
+        .items
+        .as_slice()
+        .iter()
+        .rev()
+        .find_map(|it| match &it.content {
+            sage_acp_store::ItemContent::PermissionRequest {
+                is_plan_approval: true,
+                user_deny_note: Some(note),
+                ..
+            } if !note.as_str().trim().is_empty() => Some(note.as_str().trim()),
+            _ => None,
         })?;
     let dbg = format!("plan-user-note-{}", turn.id.as_str());
     Some(

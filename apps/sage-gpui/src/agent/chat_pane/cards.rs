@@ -240,18 +240,33 @@ pub(super) fn render_tool_item(
             mode_id,
             mode_label,
             plan_markdown,
-        } => render_switch_mode_row(
-            SwitchModeRowProps {
-                id: format!("switch-{slot_tag}-{item_id}"),
-                label: label.as_str(),
-                mode_label: opt_str(mode_label),
-                mode_id: opt_str(mode_id),
-                plan_markdown: opt_str(plan_markdown),
-                detail: input_summary,
-                tool_state,
-            },
-            palette,
-        ),
+        } => {
+            let plan_decision = props
+                .turn_items
+                .iter()
+                .rev()
+                .find_map(|it| match &it.content {
+                    sage_acp_store::ItemContent::PermissionRequest {
+                        is_plan_approval: true,
+                        state,
+                        ..
+                    } => Some(*state),
+                    _ => None,
+                });
+            render_switch_mode_row(
+                SwitchModeRowProps {
+                    id: format!("switch-{slot_tag}-{item_id}"),
+                    label: label.as_str(),
+                    mode_label: opt_str(mode_label),
+                    mode_id: opt_str(mode_id),
+                    plan_markdown: opt_str(plan_markdown),
+                    detail: input_summary,
+                    tool_state,
+                    plan_decision,
+                },
+                palette,
+            )
+        }
         ToolPresentation::Other { label, raw_kind } => {
             if raw_kind.is_none()
                 && !is_mcp_tool_label(label.as_str())

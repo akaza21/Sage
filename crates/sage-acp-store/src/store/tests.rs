@@ -826,6 +826,7 @@ fn every_durable_terminal_family_is_idempotent_and_conflict_safe() {
                 request_id: request_id.clone(),
                 state,
                 kept_answers: None,
+                user_deny_note: None,
                 now_millis: 23 + index as i64,
             },
         )
@@ -842,6 +843,7 @@ fn every_durable_terminal_family_is_idempotent_and_conflict_safe() {
             request_id,
             state: ServerRequestState::ResolvedDeclined,
             kept_answers: None,
+            user_deny_note: None,
             now_millis: 30,
         },
     )

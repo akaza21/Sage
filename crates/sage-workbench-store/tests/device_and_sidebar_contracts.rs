@@ -255,5 +255,29 @@ fn device_name_sanitization_and_store_persistence_contract() {
         "Y4: exactly tab 2 must remain active after upsert and reopen: {after:?}"
     );
 
+    // BB22: retain_overview_chats deletes orphaned rows from BOTH agent_overview_state and chat_pull_requests.
+    reopened2
+        .set_agent_overview_open("chat-keep", true)
+        .expect("set keep");
+    reopened2
+        .set_agent_overview_open("chat-gone", true)
+        .expect("set gone");
+    reopened2
+        .retain_overview_chats(|cid| Ok(cid == "chat-keep"))
+        .expect("retain_overview_chats");
+    assert_eq!(
+        reopened2
+            .agent_overview_open("chat-keep")
+            .expect("keep state"),
+        Some(true)
+    );
+    assert_eq!(
+        reopened2
+            .agent_overview_open("chat-gone")
+            .expect("gone state"),
+        None,
+        "BB22: orphaned agent_overview_state row must be deleted by retain_overview_chats"
+    );
+
     let _ = fs::remove_dir_all(dir);
 }

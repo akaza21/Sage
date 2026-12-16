@@ -12,7 +12,7 @@ use sage_ui_model::TurnViewModel;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
-use super::approval::is_plan_approval;
+use super::approval::is_plan_approval_card;
 use super::display_prefs::{
     is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
     render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
@@ -126,11 +126,20 @@ pub(super) fn render_turn(
                 &UserBubbleProps {
                     slot_tag,
                     item_id: pid.as_str(),
+                    turn_id: turn.id.as_str(),
+                    session_id: turn.session_id.as_str(),
                     text: text.as_str(),
                     created_at: item.created_at,
                     expanded: pane_ref.expanded_prompts.contains(&exp_key),
                     chat_id: ctx.chat_id,
                     can_retry: !ctx.read_only && !ctx.chat_running && vm.terminal,
+                    actions: if pidx == 0 {
+                        ctx.turn_actions
+                    } else {
+                        super::turn_actions::TurnMessageActions::default()
+                    },
+                    rewind_menu_open: pidx == 0
+                        && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
                     hl,
                     attached_images: imgs,
                 },
@@ -160,11 +169,12 @@ pub(super) fn render_turn(
         matches!(
             &item.content,
             ItemContent::PermissionRequest {
-                state: sage_acp_protocol::lifecycle::ServerRequestState::Asked,
-                always_allow_scopes,
+                state: sage_acp_protocol::lifecycle::ServerRequestState::Received
+                    | sage_acp_protocol::lifecycle::ServerRequestState::Asked,
+                is_plan_approval,
                 summary,
                 ..
-            } if is_plan_approval(always_allow_scopes.as_slice(), summary.as_str())
+            } if is_plan_approval_card(*is_plan_approval, summary.as_str())
         )
     });
     let suppress_working = |item: &ItemProjection| -> bool {
@@ -255,12 +265,11 @@ pub(super) fn render_turn(
                 inner = inner.child(node);
             }
             group = group.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
-        } else if !turn_expanded
+        } else if vm.running
+            && !turn_expanded
             && let Some(preview) =
                 latest_working_item_preview(&visible_working_items, ctx.transcript_display)
         {
-            // R7 (O5): keep the muted 1-line summary row on finish too so running -> completed
-            // updates only header text with zero row removal or layout jump.
             group = group.child(render_live_work_preview(turn.id.as_str(), preview, palette));
         }
         col = col.child(group);
@@ -280,9 +289,7 @@ pub(super) fn render_turn(
                 col = col.child(render_working_item(
                     pane_ref, item, false, ctx, hl, palette, pane,
                 ));
-                if let Some(note_el) =
-                    render_plan_user_feedback_note(turn, ctx.approval_note, palette)
-                {
+                if let Some(note_el) = render_plan_user_feedback_note(turn, palette) {
                     col = col.child(note_el);
                 }
             }
@@ -319,10 +326,13 @@ pub(super) fn render_turn(
             &AssistantMdProps {
                 slot_tag,
                 item_id: aid.as_str(),
+                turn_id: turn.id.as_str(),
+                session_id: turn.session_id.as_str(),
                 text: text.as_str(),
                 completed_at: item.terminal_at.unwrap_or(item.updated_at),
                 retry_prompt,
                 chat_id: ctx.chat_id,
+                actions: ctx.turn_actions,
                 hl,
             },
             palette,
@@ -376,21 +386,17 @@ pub(super) fn render_turn(
             ctx.harness_display_name,
         );
         let err_key = format!("{slot_tag}-err-{}", turn.id.as_str());
-        let details_expanded = pane_ref.expanded_turns.contains(&err_key);
+        let retryable =
+            vm.terminal || turn.state == TurnState::Cancelled || turn.terminal_reason.is_some();
         col = col.child(render_turn_error_banner(
             &TurnErrorBannerProps {
                 slot_tag,
                 turn_id: turn.id.as_str(),
                 formatted: &formatted,
-                details_expanded,
+                details_expanded: pane_ref.expanded_turns.contains(&err_key),
                 retry_prompt: first_prompt_text,
                 chat_id: ctx.chat_id,
-                can_retry: !ctx.read_only
-                    && ctx.is_latest_turn
-                    && !ctx.chat_running
-                    && (vm.terminal
-                        || turn.state == TurnState::Cancelled
-                        || turn.terminal_reason.is_some()),
+                can_retry: !ctx.read_only && ctx.is_latest_turn && !ctx.chat_running && retryable,
                 auth_recovered: ctx.auth_recovered,
             },
             pane,

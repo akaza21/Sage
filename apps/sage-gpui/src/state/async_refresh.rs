@@ -180,11 +180,7 @@ impl WorkbenchState {
             self.overview_artifacts.clear();
             return;
         };
-        let key = (
-            project_id.clone(),
-            chat_id.clone(),
-            self.projection_revision,
-        );
+        let key = (project_id.clone(), chat_id.clone(), self.artifacts_revision);
         let db_fresh = self
             .overview_artifacts
             .db

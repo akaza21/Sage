@@ -233,6 +233,7 @@ fn only_matching_answers_resolve_a_question_and_approvals_never_take_answers() {
             offered_option_kinds: Some(BoundedVec::new("offered", offered).unwrap()),
             reason: None,
             user_input,
+            is_plan_approval: false,
         };
     let approval = request(
         vec![

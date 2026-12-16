@@ -357,6 +357,7 @@ impl super::AcpService {
                         request_id: request_id.clone(),
                         state: *state,
                         kept_answers: None,
+                        user_deny_note: None,
                         now_millis: now,
                     }),
                     u64::try_from(now)

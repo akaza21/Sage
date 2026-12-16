@@ -11,7 +11,7 @@ use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest, 
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
-use super::approval::{PermissionTarget, is_exit_plan_scopes, latest_pending_permission_item};
+use super::approval::{PermissionTarget, latest_pending_permission_item};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -111,7 +111,7 @@ pub(super) fn render_resolved_permission_pill(
         reason,
         answers,
         user_input,
-        always_allow_scopes,
+        is_plan_approval,
         ..
     } = &item.content
     else {
@@ -125,7 +125,7 @@ pub(super) fn render_resolved_permission_pill(
         _ => palette.text_muted,
     };
     let answer_summary = format_resolved_answers(answers.as_ref(), user_input.as_deref());
-    let summary_text = if is_exit_plan_scopes(always_allow_scopes.as_slice()) {
+    let summary_text = if *is_plan_approval {
         match state {
             ServerRequestState::AllowPending
             | ServerRequestState::AllowCommitted

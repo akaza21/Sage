@@ -242,32 +242,4 @@ impl SettingsStore {
             .db()?;
         Ok(())
     }
-
-    pub(crate) fn retain_overview_chats<F>(&self, mut keep: F) -> AppResult<()>
-    where
-        F: FnMut(&str) -> AppResult<bool>,
-    {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut stmt = connection
-            .prepare("SELECT DISTINCT chat_id FROM chat_pull_requests")
-            .db()?;
-        let ids: Vec<String> = stmt
-            .query_map([], |row| row.get(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
-        drop(stmt);
-        for chat_id in ids {
-            if !keep(&chat_id)? {
-                let _ = connection.execute(
-                    "DELETE FROM chat_pull_requests WHERE chat_id = ?1",
-                    [&chat_id],
-                );
-            }
-        }
-        Ok(())
-    }
 }

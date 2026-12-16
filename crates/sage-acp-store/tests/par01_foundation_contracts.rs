@@ -539,10 +539,84 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         );
     }
     let newer_page = load_chat_page(&conn, project_id.clone(), chat_id.clone(), None).unwrap();
-    let older_page = load_chat_page(&conn, project_id, chat_id, newer_page.next_cursor).unwrap();
+    let older_page = load_chat_page(
+        &conn,
+        project_id.clone(),
+        chat_id.clone(),
+        newer_page.next_cursor,
+    )
+    .unwrap();
     assert!(matches!(
         &older_page.turns.as_slice()[0].items.as_slice().last().unwrap().content,
         ItemContent::ToolCall { presentation: ToolPresentation::Edit { label, additions: Some(9), deletions: Some(4), .. }, .. }
             if label.as_str() == "Boundary edit"
     ));
+
+    // BB3 + BB13: `is_plan_approval` and `user_deny_note` persist across SQLite reload
+    // separately from harness-authored `reason`.
+    let perm_json = r#"{"kind":"permissionRequest","payload":{"category":"switchMode","summary":"Exit plan mode","reason":"Harness rationale","isPlanApproval":true,"alwaysAllowScopes":[],"acceptsDenyReason":true}}"#;
+    let _ = dec(perm_json);
+    let perm_digest = sha256_hex(perm_json);
+    let req_id = sage_acp_protocol::contract::SageServerRequestId::parse("req-plan-bb3").unwrap();
+    let ord: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(ordinal),-1)+1 FROM items WHERE turn_id=?1",
+            [turn_id.as_str()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    conn.execute(
+        "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at) VALUES('item-perm-bb3',?1,?2,?3,?4,1,?5,'primary',NULL,'permissionRequest','started','waitingForApproval','item-perm-bb3',?6,?7,?8,0,400,400,NULL)",
+        params![project_id.as_str(), chat_id.as_str(), session_id.as_str(), turn_id.as_str(), ord, perm_json, perm_json.len() as i64, perm_digest],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO server_requests(id,project_id,chat_id,session_id,turn_id,runtime_epoch,binding_digest,external_request_id,kind,payload_digest_version,payload_digest,state,normalized_payload_json,revision,created_at,updated_at,resolved_at) VALUES(?1,?2,?3,?4,?5,1,?6,'item-perm-bb3','permission',1,?7,'asked',?8,0,400,400,NULL)",
+        params![req_id.as_str(), project_id.as_str(), chat_id.as_str(), session_id.as_str(), turn_id.as_str(), hex64.as_str(), perm_digest, perm_json],
+    )
+    .unwrap();
+    sage_acp_store::apply_request_state(
+        &mut conn,
+        sage_acp_store::RequestStateCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: session_id.clone(),
+            turn_id: turn_id.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            request_id: req_id,
+            state: sage_acp_protocol::lifecycle::ServerRequestState::DeclinePending,
+            kept_answers: None,
+            user_deny_note: Some(SafeText::new("userDenyNote", "Keep it modular").unwrap()),
+            now_millis: 401,
+        },
+    )
+    .unwrap();
+    let bb3_page = load_chat_page(&conn, project_id, chat_id, None).unwrap();
+    let bb3_perm = bb3_page.turns.as_slice()[0]
+        .items
+        .as_slice()
+        .iter()
+        .find(|it| {
+            matches!(
+                &it.content,
+                ItemContent::PermissionRequest {
+                    is_plan_approval: true,
+                    ..
+                }
+            )
+        })
+        .expect("BB3 persisted permission item");
+    assert!(
+        matches!(
+            &bb3_perm.content,
+            ItemContent::PermissionRequest {
+                is_plan_approval: true,
+                reason: Some(r),
+                user_deny_note: Some(note),
+                ..
+            } if r.as_str() == "Harness rationale" && note.as_str() == "Keep it modular"
+        ),
+        "BB3/BB13: SQLite reload must preserve is_plan_approval and keep user_deny_note distinct from reason: {:?}",
+        bb3_perm.content
+    );
 }

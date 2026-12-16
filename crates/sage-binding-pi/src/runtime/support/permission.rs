@@ -267,6 +267,7 @@ impl PiRuntime {
                             .map_err(|_| AdapterRuntimeError::Frame)?,
                     ),
                     reason: None,
+                    is_plan_approval: false,
                 },
             },
             request_payload_digest: request_digest,

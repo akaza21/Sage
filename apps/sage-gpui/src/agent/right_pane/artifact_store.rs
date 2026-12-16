@@ -34,6 +34,7 @@ impl AgentRightPane {
     pub(super) fn sync_db_artifacts_async(&mut self, cx: &mut Context<Self>) {
         self.state
             .update(cx, |s, cx| s.sync_overview_db_artifacts_async(cx));
+        let prev_synced_key = self.db_artifacts.synced_db_key.clone();
         let (chat_key, db_snapshot) = {
             let s = self.state.read(cx);
             let ck = s
@@ -45,13 +46,16 @@ impl AgentRightPane {
                 .overview_artifacts
                 .db
                 .as_ref()
-                .map(|(p, c, r, items, anns)| {
-                    (
-                        (p.clone(), c.clone(), *r),
-                        items.first().map(|a| a.id.clone()),
-                        items.iter().map(|a| a.id.clone()).collect::<HashSet<_>>(),
-                        anns.clone(),
-                    )
+                .and_then(|(p, c, r, items, anns)| {
+                    let key = (p.clone(), c.clone(), *r);
+                    (prev_synced_key.as_ref() != Some(&key)).then(|| {
+                        (
+                            key,
+                            items.first().map(|a| a.id.clone()),
+                            items.iter().map(|a| a.id.clone()).collect::<HashSet<_>>(),
+                            anns.clone(),
+                        )
+                    })
                 });
             (ck, snap)
         };

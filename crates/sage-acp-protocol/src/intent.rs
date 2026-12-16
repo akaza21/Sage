@@ -351,6 +351,10 @@ pub enum NormalizedPayload {
         /// approval; the request is then answered, not allowed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user_input: Option<Box<user_input::UserInputRequest>>,
+        /// True when this permission request asks the user to review and approve
+        /// a proposed plan (`ExitPlanMode` / plan review), independent of scopes (`BB13`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_plan_approval: bool,
     },
     Error {
         #[serde(

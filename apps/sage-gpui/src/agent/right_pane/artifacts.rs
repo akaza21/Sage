@@ -3,7 +3,7 @@
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{ItemContent, PlanEntryState, TextRole};
+use sage_acp_store::{ItemContent, TextRole};
 
 use sage_core::time::now_millis;
 
@@ -96,27 +96,6 @@ pub(super) fn collect_artifacts_from_turns(
         let turn_id = turn.id.as_str();
         for item in turn.items.as_slice().iter().rev() {
             match &item.content {
-                ItemContent::Plan { entries, .. } if !entries.is_empty() => {
-                    let mut md = String::from("### Plan\n\n");
-                    for entry in entries.as_slice() {
-                        let mark = match entry.state {
-                            PlanEntryState::Completed => "x",
-                            PlanEntryState::InProgress => "-",
-                            PlanEntryState::Failed => "!",
-                            _ => " ",
-                        };
-                        md.push_str(&format!("- [{mark}] {}\n", entry.label.as_str()));
-                    }
-                    out.push(new_transcript_artifact(
-                        item.id.as_str().to_owned(),
-                        format!("Turn {turn_num} Plan ({} steps)", entries.as_slice().len()),
-                        "Plan",
-                        "markdown",
-                        md,
-                        turn_id,
-                        turn_num,
-                    ));
-                }
                 ItemContent::Text {
                     role: TextRole::Assistant,
                     text,

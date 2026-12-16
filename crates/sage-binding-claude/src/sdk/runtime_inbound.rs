@@ -30,7 +30,7 @@ impl ClaudeSdkRuntime {
                 .and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
-            tracing::debug!(tool_count = tools.len(), tools = ?tools, "Claude SDK system/init tool roster");
+            tracing::info!(tool_count = tools.len(), tools = ?tools, "Claude SDK system/init tool roster");
         }
         let mut inbound = self
             .bridge()?

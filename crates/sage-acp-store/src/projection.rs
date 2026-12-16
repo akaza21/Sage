@@ -151,6 +151,12 @@ pub enum ItemContent {
         /// approval.
         #[serde(skip_serializing_if = "Option::is_none")]
         user_input: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
+        /// True when this permission request asks to review/approve a proposed plan (`BB13`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_plan_approval: bool,
+        /// The user's persisted refusal note for this request, if any (`BB3`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_deny_note: Option<SafeText<2048>>,
     },
     Error {
         #[serde(skip_serializing_if = "Option::is_none")]

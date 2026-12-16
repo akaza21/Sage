@@ -355,28 +355,6 @@ fn append_block_to_active_composer(state: &Entity<WorkbenchState>, block: String
     });
 }
 
-/// Formats recording elapsed seconds cleanly as `M:SS` (e.g. `0:05`, `1:14`).
-pub fn format_elapsed_mm_ss(secs: u64) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
-
-/// Computes compact pixel bar heights (`3.0..=14.0`) for the 12-bar live RMS waveform.
-pub fn annotation_waveform_heights(
-    level_bars: &[f32; 12],
-    speaking: bool,
-    phase_ms: i64,
-) -> [f32; 12] {
-    let t = (phase_ms.rem_euclid(1_600) as f32) / 1_600.0 * std::f32::consts::TAU;
-    let mut out = [3.0f32; 12];
-    for (idx, dst) in out.iter_mut().enumerate() {
-        let measured = level_bars[idx].clamp(0.0, 1.0);
-        let wave = ((t + idx as f32 * 0.55).sin() * 0.5 + 0.5) * if speaking { 0.25 } else { 0.14 };
-        let combined = (measured * 0.92 + wave).clamp(0.0, 1.0);
-        *dst = (3.0 + combined * 11.0).clamp(3.0, 14.0);
-    }
-    out
-}
-
 fn sanitize_bounded_multiline(raw: &str, max_bytes: usize) -> String {
     let cleaned: String = raw
         .trim()

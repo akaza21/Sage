@@ -274,6 +274,7 @@ fn advance(
             request_id: intent.request_id.clone(),
             state,
             kept_answers: None,
+            user_deny_note: None,
             now_millis: now,
         },
     )

@@ -27,6 +27,7 @@ pub(super) fn local_intent(
         accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
+        is_plan_approval: false,
     })
     .ok()?;
     let normalized_payload_digest = hex_digest(normalized_payload_json.as_bytes());

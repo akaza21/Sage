@@ -2,6 +2,7 @@
 //! and owning bounded `sage-ui-refresh` workbench state.
 
 mod async_refresh;
+mod browser_tab_writer;
 mod browser_tabs;
 mod changes;
 pub mod clipboard;
@@ -10,6 +11,7 @@ mod dispatch;
 mod draft_ops;
 mod editor_tabs;
 mod events;
+mod fork_rewind;
 mod layout;
 mod models_cache;
 mod nav_history;
@@ -194,7 +196,6 @@ pub struct WorkbenchState {
     pub toasts: Vec<ToastMessage>,
     async_refresh: AsyncRefreshState,
     pub(crate) harness_signed_in_at: HashMap<String, i64>,
-    pub(crate) approval_notes: HashMap<String, String>,
     pub(crate) composer_focus_seq: u64,
     pub(crate) focused_composer_handle: Option<(&'static str, gpui::FocusHandle)>,
     pub(crate) root_focus_handle: Option<gpui::FocusHandle>,
@@ -367,7 +368,6 @@ impl WorkbenchState {
             toasts: Vec::new(),
             async_refresh: AsyncRefreshState::default(),
             harness_signed_in_at: HashMap::new(),
-            approval_notes: HashMap::new(),
             composer_focus_seq: 0,
             focused_composer_handle: None,
             root_focus_handle: None,

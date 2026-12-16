@@ -37,16 +37,10 @@ pub(super) fn is_hidden_command_summary(summary: &str) -> bool {
         || trimmed == "command cannot be displayed safely"
 }
 
-/// Returns true when `scopes` carry explicit `ExitPlanMode` scope IDs (`R2`/`P1-2`).
-pub(super) fn is_exit_plan_scopes(scopes: &[AlwaysAllowScope]) -> bool {
-    scopes
-        .iter()
-        .any(|s| s.id.as_str().starts_with("exit-plan-"))
-}
-
-/// Returns true ONLY when a permission item is an explicit `ExitPlanMode` plan approval (`R2`).
-pub(super) fn is_plan_approval(scopes: &[AlwaysAllowScope], summary: &str) -> bool {
-    is_exit_plan_scopes(scopes) && !summary.trim().is_empty()
+/// Returns true ONLY when a permission item carries the typed `is_plan_approval` marker
+/// and a non-empty plan summary (`BB13`).
+pub(super) fn is_plan_approval_card(is_plan_approval: bool, summary: &str) -> bool {
+    is_plan_approval && !summary.trim().is_empty()
 }
 
 /// Strips a redundant `"Ready to code?\n\n"` header prefix from `ExitPlanMode` summaries.
@@ -67,6 +61,7 @@ pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
         summary,
         offered_option_kinds,
         always_allow_scopes,
+        is_plan_approval,
         ..
     } = &item.content
     else {
@@ -75,6 +70,7 @@ pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
     let specs = build_approval_options_for_request(
         offered_option_kinds.as_ref().map(|k| k.as_slice()),
         always_allow_scopes.as_slice(),
+        *is_plan_approval,
     );
     default_approval_selection_idx(&specs, summary.as_str())
 }
@@ -93,20 +89,21 @@ pub(super) fn default_approval_selection_idx(specs: &[ApprovalOptionSpec], summa
 /// Builds the offered approval radio options. When `offered_option_kinds` is `None` (e.g.
 /// Browser / BrowserDeveloper permissions), offers Allow Once, Allow Always, and Deny.
 pub fn build_approval_options(offered: Option<&[PermissionOptionKind]>) -> Vec<ApprovalOptionSpec> {
-    build_approval_options_for_request(offered, &[])
+    build_approval_options_for_request(offered, &[], false)
 }
 
-/// Builds approval radio options honoring `offered_option_kinds` and harness-supplied
-/// `always_allow_scopes`; only explicit `ExitPlanMode` scope IDs use plan-review copy (`R2`).
+/// Builds approval radio options honoring `offered_option_kinds`, harness-supplied
+/// `always_allow_scopes`, and the typed `is_plan_approval` marker (`BB13`).
 pub(super) fn build_approval_options_for_request(
     offered: Option<&[PermissionOptionKind]>,
     scopes: &[AlwaysAllowScope],
+    is_plan_approval: bool,
 ) -> Vec<ApprovalOptionSpec> {
     const NUMS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
     let offer_once = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowOnce));
     let offer_always = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowAlways));
     let mut out = Vec::with_capacity(6);
-    if is_exit_plan_scopes(scopes) {
+    if is_plan_approval {
         if offer_always {
             for (idx, scope) in scopes.iter().take(4).enumerate() {
                 let raw = scope.label.as_str().trim();
@@ -266,18 +263,6 @@ pub(super) fn deny_and_send_alternative(
         && let Ok(Some(reason)) = DenyReason::parse(&instruction)
     {
         if resolve_permission(state, target, PermissionDecision::Deny(Some(reason)), cx) {
-            // Z6: retain the user's submitted write-in feedback so the transcript displays what
-            // they told the agent directly beneath the resolved plan/approval card.
-            state.update(cx, |s, cx| {
-                if s.approval_notes.len() >= 64
-                    && let Some(first) = s.approval_notes.keys().next().cloned()
-                {
-                    s.approval_notes.remove(&first);
-                }
-                s.approval_notes
-                    .insert(target.turn_id.as_str().to_owned(), instruction.clone());
-                cx.notify();
-            });
             alt_input.update(cx, |inp, cx| inp.set_value("", window, cx));
         }
         return;

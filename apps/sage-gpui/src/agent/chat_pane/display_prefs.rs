@@ -228,7 +228,15 @@ pub fn latest_working_item_preview(
                 },
                 ItemContent::ThoughtSummary { summary, .. } => {
                     let t = summary.as_str().trim();
-                    if t.is_empty() { "Thinking…" } else { t }
+                    if t.is_empty() {
+                        if item.lifecycle.is_terminal() {
+                            "Thought"
+                        } else {
+                            "Thinking…"
+                        }
+                    } else {
+                        t
+                    }
                 }
                 ItemContent::Text { text, .. } => text.as_str().trim(),
                 ItemContent::Collaboration { label, summary, .. } => {

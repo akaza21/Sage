@@ -216,4 +216,46 @@ impl SettingsStore {
             .db()?;
         Ok(open)
     }
+
+    /// Removes persisted overview state (`agent_overview_state`) and pull-request rows
+    /// (`chat_pull_requests`) for chats no longer present (`BB22`).
+    pub fn retain_overview_chats<F>(&self, mut keep: F) -> AppResult<()>
+    where
+        F: FnMut(&str) -> AppResult<bool>,
+    {
+        let connection = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stmt = connection
+            .prepare(
+                "SELECT DISTINCT chat_id FROM agent_overview_state
+                 UNION
+                 SELECT DISTINCT chat_id FROM chat_pull_requests",
+            )
+            .db()?;
+        let ids: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .db()?
+            .collect::<Result<Vec<_>, _>>()
+            .db()?;
+        drop(stmt);
+        for chat_id in ids {
+            if !keep(&chat_id)? {
+                connection
+                    .execute(
+                        "DELETE FROM agent_overview_state WHERE chat_id = ?1",
+                        [&chat_id],
+                    )
+                    .db()?;
+                connection
+                    .execute(
+                        "DELETE FROM chat_pull_requests WHERE chat_id = ?1",
+                        [&chat_id],
+                    )
+                    .db()?;
+            }
+        }
+        Ok(())
+    }
 }

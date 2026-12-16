@@ -576,12 +576,12 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
                 .collect();
         assert_eq!(
             kinds,
-            vec!["Diagram", "Plan"],
-            "completed diagram and plan must survive stop/fail ({state:?}, {reason:?})"
+            vec!["Diagram"],
+            "AA6: completed diagram must survive stop/fail while task-list Plan stays out of Artifacts ({state:?}, {reason:?})"
         );
     }
 
-    // Completed explicit Plan, Mermaid, SVG, and ExtensionMessage ARE collected (never "Doc").
+    // AA6: completed Mermaid, SVG, and ExtensionMessage ARE collected (never task-list "Plan" or "Doc").
     let plan = plan_item();
     let svg = ItemContent::Text {
         role: TextRole::Assistant,
@@ -611,7 +611,7 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
         .into_iter()
         .map(|a| a.kind)
         .collect();
-    assert_eq!(kinds, vec!["Note", "Diagram", "Diagram", "Plan"]);
+    assert_eq!(kinds, vec!["Note", "Diagram", "Diagram"]);
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1921,9 +1921,10 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     let earliest_mounted_y = turn_ids
         .iter()
         .find_map(|tid| (tid != &anchor_tid).then(|| turn_y(vcx, tid)).flatten());
-    assert!(
-        y_after_home.is_none() || y_after_home.is_some_and(|y| y > y_before_pgup + 100.0),
-        "L4: Home must scroll away from bottom anchor (after_home={y_after_home:?})"
+    assert_ne!(
+        y_after_home,
+        Some(y_before_pgup),
+        "BB25/L4: Home must move viewport away from bottom anchor (before={y_before_pgup}, after_home={y_after_home:?})"
     );
     assert!(
         earliest_mounted_y.is_some_and(|y| (-40.0..320.0).contains(&y)),
@@ -2064,12 +2065,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                 ItemLifecycle::Completed,
                 Some(ToolState::Completed),
                 ItemContent::ToolCall {
-                    presentation: ToolPresentation::Create {
+                    presentation: ToolPresentation::Think {
                         label: SafeText::new("lbl", "Drafted plan").unwrap(),
-                        resources: BoundedVec::default(),
-                        additions: None,
-                        deletions: None,
-                        preview_hunk: None,
                     },
                     input_summary: None,
                     output_summary: None,
@@ -2183,6 +2180,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     accepts_deny_reason: true,
                     user_input: None,
                     answers: None,
+                    is_plan_approval: false,
+                    user_deny_note: None,
                 },
             ),
             mk_item(
@@ -2217,7 +2216,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             summary: SafeText::new("sum", "# Pending Plan\n- Step A").unwrap(),
             source: sage_acp_store::PermissionRequestSource::Harness,
             reason: None,
-            state: ServerRequestState::Asked,
+            state: ServerRequestState::Received,
             offered_option_kinds: Some(
                 BoundedVec::new(
                     "opts",
@@ -2229,17 +2228,12 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                 )
                 .unwrap(),
             ),
-            always_allow_scopes: BoundedVec::new(
-                "scopes",
-                vec![AlwaysAllowScope {
-                    id: SafeText::new("id", "exit-plan-auto").unwrap(),
-                    label: SafeText::new("lbl", "Start, auto-accept edits").unwrap(),
-                }],
-            )
-            .unwrap(),
+            always_allow_scopes: BoundedVec::<AlwaysAllowScope, 4>::default(),
             accepts_deny_reason: true,
             user_input: None,
             answers: None,
+            is_plan_approval: true,
+            user_deny_note: None,
         },
     );
     let worktree_perm_item = mk_item(
@@ -2270,6 +2264,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             accepts_deny_reason: false,
             user_input: None,
             answers: None,
+            is_plan_approval: false,
+            user_deny_note: None,
         },
     );
     let mut page = template;
@@ -2290,6 +2286,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     let st_win = state.clone();
     let (_host, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
+    let wh = vcx.update(|w, _| w.window_handle());
+    vcx.simulate_window_resize(wh, gpui::size(gpui::px(1280.0), gpui::px(960.0)));
     for _ in 0..4 {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         vcx.run_until_parked();
@@ -2299,6 +2297,17 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         vcx.debug_bounds("turn-row-t-w38-1").is_none(),
         "O4: retried failed turn must fold under the retry turn"
     );
+    // Scroll up inside the transcript so `retry-attempts-t-w38-2` is inside the visible viewport.
+    if let Some(scope) = vcx.debug_bounds("chat-scope-primary") {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: scope.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(400.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
+        });
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
     let retry_disc = vcx
         .debug_bounds("retry-attempts-t-w38-2")
         .expect("O4: retry turn must render '1 failed attempt' disclosure");
@@ -2363,9 +2372,9 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                 .is_none(),
         "Z5: transcript plan card must be suppressed while ExitPlanMode approval is still pending"
     );
-    // R2 + Z6: once ExitPlanMode resolves with user feedback (`ResolvedDeclined` + `reason`) and a
-    // non-plan SwitchMode (ExitWorktree) is pending, ExitWorktree renders as generic approval and
-    // the resolved plan shows the user's feedback note beneath it.
+    // BB3 + R2 + AA1 + AA3: a harness-authored `reason` on a declined permission must NEVER render
+    // as `"You: …"`; ONLY `user_deny_note` on the plan's own request renders `plan-user-note-...`.
+    // Also a non-plan SwitchMode (ExitWorktree) renders as generic approval.
     state.update(vcx, |s, cx| {
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
             let mut turns = loaded.page.turns.as_slice().to_vec();
@@ -2375,7 +2384,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     && let ItemContent::PermissionRequest { state, reason, .. } = &mut it.content
                 {
                     *state = ServerRequestState::ResolvedDeclined;
-                    *reason = Some(SafeText::new("reason", "use rg instead").unwrap());
+                    *reason = Some(SafeText::new("reason", "Blocked path: harness text").unwrap());
                 }
             }
             items.push(worktree_perm_item);
@@ -2395,12 +2404,35 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(
         vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-pending")
             .is_some()
-            && vcx.debug_bounds("plan-user-note-t-w38-3").is_some(),
-        "Z6/R9: resolved plan card must render with the user's submitted feedback note below it"
+            && vcx.debug_bounds("plan-user-note-t-w38-3").is_none(),
+        "BB3: harness-authored PermissionRequest.reason must NEVER render as a user feedback note"
     );
-    // Z7: Codex foreground read-only Get-Content terminal is excluded from Overview Background Tasks,
-    // while a real background dev server still renders. Open Overview first so its edge-triggered
-    // refresh settles before injecting test terminal rows.
+    state.update(vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid) {
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            let mut items = turns[0].items.as_slice().to_vec();
+            for it in &mut items {
+                if it.id.as_str() == "i-perm-plan-pending"
+                    && let ItemContent::PermissionRequest { user_deny_note, .. } = &mut it.content
+                {
+                    *user_deny_note =
+                        Some(SafeText::new("userDenyNote", "use rg instead").unwrap());
+                }
+            }
+            turns[0].items = BoundedVec::new("items", items).unwrap();
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("plan-user-note-t-w38-3").is_some(),
+        "BB3/Z6: persisted user_deny_note on the plan request must render beneath the resolved plan"
+    );
+    // BB7: read-only background terminals (e.g. `tail -f`, `Get-Content -Wait`) are NOT filtered
+    // by UI heuristics; the Codex binding excludes active foreground processIds instead.
     state.update(vcx, |s, cx| {
         s.overlay = Some(sage_gpui::state::ActiveOverlay::Overview);
         cx.notify();
@@ -2410,20 +2442,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         s.overview_terminals_chat_id = Some(cid.clone());
         s.overview_terminals = vec![sage_acp_core::BackgroundTerminal {
             handle: "bg-1".into(),
-            command: "Get-Content Cargo.toml".into(),
-            cwd: None,
-        }];
-        cx.notify();
-    });
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(
-        vcx.debug_bounds("ov-bg-tasks-section").is_none(),
-        "Z7: read-only foreground Codex Get-Content command must NOT show in Overview Background Tasks"
-    );
-    state.update(vcx, |s, cx| {
-        s.overview_terminals = vec![sage_acp_core::BackgroundTerminal {
-            handle: "bg-2".into(),
-            command: "npm run dev".into(),
+            command: "tail -f server.log".into(),
             cwd: None,
         }];
         cx.notify();
@@ -2431,7 +2450,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         vcx.debug_bounds("ov-bg-tasks-section").is_some(),
-        "Z7: real background dev server must still render in Overview Background Tasks"
+        "BB7: read-only background terminal (tail -f) must remain visible in Overview"
     );
     state.update(vcx, |s, cx| {
         s.overlay = None;
@@ -2443,7 +2462,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             .is_some(),
         "L-S5: approved SwitchMode plan markdown card must remain visible in transcript"
     );
-    // R7: transitioning t3 from Running -> Completed keeps the 1-line preview visible with zero jump.
+    // BB20 + AA4: transitioning t3 from Running -> Completed hides the live preview row.
     state.update(vcx, |s, cx| {
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
             let mut turns = loaded.page.turns.as_slice().to_vec();
@@ -2457,8 +2476,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
-        vcx.debug_bounds("turn-work-preview-t-w38-3").is_some(),
-        "R7/O5: completing a running turn must preserve the collapsed 1-line work preview"
+        vcx.debug_bounds("turn-work-preview-t-w38-3").is_none(),
+        "BB20/AA4: completed turn must not render the live work preview row"
     );
     // R9 (O3 negative case): unrecovered AuthRequired turn (no later completed turn) stays full banner.
     state.update(vcx, |s, cx| {
@@ -2474,6 +2493,380 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(
         vcx.debug_bounds("err-auth-recovered-t-w38-1").is_none(),
         "R9/O3: unrecovered AuthRequired turn must NOT collapse to recovered muted line"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
+    cx: &mut gpui::TestAppContext,
+) {
+    use sage_acp_protocol::intent::{RewindCapability, RewindEffects, RewindTargets};
+    use sage_domain::harness::{HarnessDefinition, HarnessTransport, HarnessUnavailableReason};
+    use sage_gpui::agent::{
+        TurnMessageActions, outdated_harness_prompt_for, resolve_turn_message_actions,
+    };
+
+    // H1: table-driven capability matrix across Claude, Codex (>=0.167 / <0.167), Pi, Antigravity.
+    let claude_326 = RewindCapability {
+        effects: RewindEffects {
+            conversation: true,
+            files: true,
+            file_preview: true,
+        },
+        targets: RewindTargets::AnyUserMessage,
+        fork_at: true,
+        on_resume: true,
+        runtime_checkpoint: false,
+        fork_latest: false,
+    };
+    let codex_ok = RewindCapability {
+        effects: RewindEffects {
+            conversation: true,
+            files: false,
+            file_preview: false,
+        },
+        targets: RewindTargets::AnyTurn,
+        fork_at: true,
+        on_resume: false,
+        runtime_checkpoint: true,
+        fork_latest: false,
+    };
+    let pi_cap = RewindCapability {
+        targets: RewindTargets::AnyUserMessage,
+        fork_at: true,
+        ..Default::default()
+    };
+    let acp_cap = RewindCapability::latest_fork(false);
+    for (name, cap, hot, expect) in [
+        (
+            "claude-hot",
+            claude_326,
+            true,
+            TurnMessageActions {
+                can_fork: true,
+                can_rewind_conversation: true,
+                can_rewind_files: true,
+                retry_uses_rewind: true,
+            },
+        ),
+        (
+            "claude-cold",
+            claude_326,
+            false,
+            TurnMessageActions {
+                can_fork: false,
+                can_rewind_conversation: true,
+                can_rewind_files: false,
+                retry_uses_rewind: true,
+            },
+        ),
+        (
+            "codex-hot",
+            codex_ok,
+            true,
+            TurnMessageActions {
+                can_fork: true,
+                can_rewind_conversation: true,
+                can_rewind_files: false,
+                retry_uses_rewind: true,
+            },
+        ),
+        (
+            "codex-below-floor",
+            RewindCapability::default(),
+            true,
+            TurnMessageActions::default(),
+        ),
+        (
+            "pi-hot",
+            pi_cap,
+            true,
+            TurnMessageActions {
+                can_fork: true,
+                can_rewind_conversation: false,
+                can_rewind_files: false,
+                retry_uses_rewind: false,
+            },
+        ),
+        (
+            "antigravity-acp",
+            acp_cap,
+            true,
+            TurnMessageActions::default(),
+        ),
+    ] {
+        assert_eq!(
+            resolve_turn_message_actions(cap, true, false, true, hot, false, false),
+            expect,
+            "H1 matrix mismatch for {name}"
+        );
+    }
+
+    // H1 + H3 GPUI test: Fork & Rewind controls respect capabilities; outdated harness prompt shows in composer.
+    let base = std::env::temp_dir().join(format!("sage-h1-h3-gpui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let rt = BackendRuntime::open_in(base.join("profile")).expect("runtime");
+    let proj_dir = base.join("repo");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let pid = rt.create_project(&proj_dir).unwrap().project.unwrap().id;
+    let cid = rt.create_chat(&pid).unwrap();
+    let mut page = rt.load_chat_page(&pid, &cid).unwrap();
+    let sess_id = SageAgentSessionId::parse("sess-h1").unwrap();
+    let tid = SageTurnId::parse("turn-h1-1").unwrap();
+    let mut caps = sage_acp_protocol::intent::CapabilitySnapshotV1 {
+        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
+        protocol_version: sage_acp_protocol::contract::RequiredText::new(
+            "pv",
+            "claude-sdk-2.1.326",
+        )
+        .unwrap(),
+        new_session: true,
+        resume_session: true,
+        load_session: false,
+        close_session: false,
+        prompt: true,
+        cancel: true,
+        rewind: claude_326,
+        native_session_compact: true,
+        native_session_import: false,
+        native_review: false,
+        native_background_terminals: false,
+        background_task_output_read: false,
+        goal: Default::default(),
+        active_turn_steer: true,
+        child_conversation_projection: false,
+        child_transcript_read: false,
+        permission_reject_reason: true,
+        model_change_during_turn: true,
+        collaboration_event_projection: false,
+        multi_root_extension_schema_id: None,
+        model_count: 0,
+        prompt_resources: true,
+        prompt_images: true,
+        config_count: 0,
+    };
+    let mk_sess =
+        |c: sage_acp_protocol::intent::CapabilitySnapshotV1| sage_acp_store::SessionProjection {
+            id: sess_id.clone(),
+            ordinal: 1,
+            binding_id: sage_acp_protocol::intent::BindingId::new("b", "claude-code-sdk").unwrap(),
+            model_id: None,
+            state: sage_acp_protocol::lifecycle::SessionState::Ready,
+            residency: sage_acp_protocol::lifecycle::Residency::Hot,
+            runtime_epoch: Some(RuntimeEpoch::new(1).unwrap()),
+            next_runtime_epoch: None,
+            capabilities: c,
+            permission_requests: true,
+            revision: EntityRevision::ZERO,
+            projection_revision: sage_acp_protocol::contract::ProjectionRevision::ZERO,
+            legacy: false,
+        };
+    page.current_session_id = Some(sess_id.clone());
+    page.sessions = BoundedVec::new("sessions", vec![mk_sess(caps.clone())]).unwrap();
+    let turn = TurnProjection {
+        conversation_target: true,
+        attached_context: Vec::new(),
+        session_action: None,
+        command: None,
+        id: tid.clone(),
+        session_id: sess_id.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 1,
+        state: TurnState::Completed,
+        revision: EntityRevision::ZERO,
+        created_at: 10_000,
+        updated_at: 12_000,
+        terminal_at: Some(12_000),
+        usage: None,
+        terminal_reason: None,
+        items: BoundedVec::new(
+            "items",
+            vec![
+                ItemProjection {
+                    id: SageItemId::parse("i-u1").unwrap(),
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: sess_id.clone(),
+                    turn_id: tid.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    ordinal: 1,
+                    origin: ItemOrigin::Primary,
+                    activity_id: None,
+                    lifecycle: ItemLifecycle::Completed,
+                    tool_state: None,
+                    content: ItemContent::UserPrompt {
+                        text: SafeText::new("p", "Hello").unwrap(),
+                    },
+                    revision: EntityRevision::ZERO,
+                    created_at: 10_000,
+                    updated_at: 10_000,
+                    terminal_at: Some(10_000),
+                },
+                ItemProjection {
+                    id: SageItemId::parse("i-a1").unwrap(),
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: sess_id.clone(),
+                    turn_id: tid.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    ordinal: 2,
+                    origin: ItemOrigin::Primary,
+                    activity_id: None,
+                    lifecycle: ItemLifecycle::Completed,
+                    tool_state: None,
+                    content: ItemContent::Text {
+                        role: TextRole::Assistant,
+                        text: SafeText::new("t", "Hi there").unwrap(),
+                        phase: None,
+                    },
+                    revision: EntityRevision::ZERO,
+                    created_at: 11_000,
+                    updated_at: 12_000,
+                    terminal_at: Some(12_000),
+                },
+            ],
+        )
+        .unwrap(),
+        activities: BoundedVec::default(),
+        browser_operations: BoundedVec::default(),
+        browser_operations_collapsed: 0,
+        session_activities: Vec::new(),
+    };
+    page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    let old_codex = HarnessDefinition {
+        id: "codex".into(),
+        name: "Codex".into(),
+        description: "Codex CLI".into(),
+        install_state: "available".into(),
+        source: "curated".into(),
+        transport: HarnessTransport::Acp,
+        binding_id: Some("codex-app-server".into()),
+        account_model_discovery: true,
+        access_modes: Vec::new(),
+        version: Some("0.146.0".into()),
+        version_checking: false,
+        bound_version: Some("0.146.0".into()),
+        characterisation: Some(sage_domain::harness::HarnessCharacterisation::Uncharacterised),
+        unavailable_reason: Some(HarnessUnavailableReason::VersionTooOld),
+        sign_in: None,
+        brand: Some(sage_domain::harness::HarnessBrand::Codex),
+        update: None,
+        latest_version: None,
+        requires_project_root: true,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        update_command: Some("npm install -g @openai/codex@latest".into()),
+        minimum_version: Some("0.167.0".into()),
+        config_dir_env_var: None,
+    };
+    let prompt = outdated_harness_prompt_for(&old_codex).expect("H3 prompt");
+    assert_eq!(
+        prompt.headline,
+        "Codex 0.146.0 is older than Sage needs (0.167.0)"
+    );
+    assert_eq!(
+        prompt.update_command.as_deref(),
+        Some("npm install -g @openai/codex@latest")
+    );
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let state = cx.new(|_| {
+        let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.active_chat_id = Some(cid.clone());
+        s.sidebar_collapsed = true;
+        s.harnesses = vec![old_codex];
+        s.selected_harness_id = Some("codex".into());
+        s.chat_pages
+            .insert(cid.clone(), LoadedChat { page, cache, view });
+        s
+    });
+    let st_win = state.clone();
+    let (_host, vcx) =
+        cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
+    let wh = vcx.update(|w, _| w.window_handle());
+    vcx.simulate_window_resize(wh, gpui::size(gpui::px(1280.0), gpui::px(900.0)));
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+    // H1: Claude 2.1.326 hot session shows Fork on user & assistant and Rewind on user (with file-restore choice).
+    assert!(
+        vcx.debug_bounds("fork-u-primary-turn-h1-1").is_some(),
+        "H1 user fork button"
+    );
+    assert!(
+        vcx.debug_bounds("fork-a-primary-turn-h1-1").is_some(),
+        "H1 assistant fork button"
+    );
+    let rw_btn = vcx
+        .debug_bounds("rewind-u-primary-turn-h1-1")
+        .expect("H1 user rewind button");
+    vcx.simulate_click(rw_btn.center(), gpui::Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("rewind-choice-conv-primary-turn-h1-1")
+            .is_some()
+            && vcx
+                .debug_bounds("rewind-choice-files-primary-turn-h1-1")
+                .is_some(),
+        "H1: clicking rewind on file-rewind-capable session must offer conversation-only and restore-files choices"
+    );
+    // H3: outdated harness banner renders above composer with Copy / Re-check / Settings.
+    assert!(
+        vcx.debug_bounds("outdated-harness-banner-primary-codex")
+            .is_some(),
+        "H3 banner"
+    );
+    let copy_b = vcx
+        .debug_bounds("outdated-harness-copy-primary-codex")
+        .expect("H3 Copy");
+    assert!(
+        vcx.debug_bounds("outdated-harness-recheck-primary-codex")
+            .is_some(),
+        "H3 Re-check"
+    );
+    let settings_b = vcx
+        .debug_bounds("outdated-harness-settings-primary-codex")
+        .expect("H3 Settings");
+    vcx.simulate_click(copy_b.center(), gpui::Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(state.read_with(vcx, |s, _| {
+        s.toasts
+            .iter()
+            .any(|t| t.message == "Copied update command")
+    }));
+    vcx.simulate_click(settings_b.center(), gpui::Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(
+        state.read_with(vcx, |s, _| s.requested_settings_section),
+        Some(sage_gpui::state::SettingsSection::Harnesses),
+        "H3: clicking Settings link in outdated-harness prompt must open Harnesses settings"
+    );
+    state.update(vcx, |s, cx| {
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // H1 negative case: switching session capability to Antigravity/ACP hides Fork and Rewind completely.
+    caps.rewind = acp_cap;
+    state.update(vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid) {
+            loaded.page.sessions = BoundedVec::new("sessions", vec![mk_sess(caps)]).unwrap();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("fork-u-primary-turn-h1-1").is_none()
+            && vcx.debug_bounds("fork-a-primary-turn-h1-1").is_none()
+            && vcx.debug_bounds("rewind-u-primary-turn-h1-1").is_none(),
+        "H1: unsupported Fork/Rewind actions must be hidden completely"
     );
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -145,6 +145,7 @@ impl StandardAcpTranslator {
                 always_allow_scopes: Default::default(),
                 accepts_deny_reason: false,
                 reason: None,
+                is_plan_approval: false,
             },
         });
         Ok(events)

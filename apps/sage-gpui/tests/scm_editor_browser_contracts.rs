@@ -377,8 +377,8 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
         "plain 200+ char prose must not become a synthetic Doc artifact"
     );
 
-    // Case 2: Real Plan and Mermaid diagram ARE collected; ordinary heading prose is NOT scraped
-    // into a synthetic Doc artifact (S-67).
+    // Case 2: Mermaid diagrams ARE collected; Plan task lists live in Overview Tasks (AA6) and
+    // ordinary heading prose is NOT scraped into a synthetic Doc artifact (S-67).
     let plan_entries = BoundedVec::new(
         "entries",
         vec![PlanEntry {
@@ -423,7 +423,10 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
         .into_iter()
         .map(|a| a.kind)
         .collect();
-    assert!(kinds.contains(&"Plan"), "missing Plan artifact: {kinds:?}");
+    assert!(
+        !kinds.contains(&"Plan"),
+        "AA6: Plan task lists must NOT appear in Artifacts: {kinds:?}"
+    );
     assert!(
         kinds.contains(&"Diagram"),
         "missing Mermaid Diagram artifact: {kinds:?}"

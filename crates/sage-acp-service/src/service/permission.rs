@@ -163,6 +163,9 @@ impl AcpService {
                 kept_answers = request.kept_answers(answers);
             }
         }
+        let user_deny_note = decision
+            .deny_reason()
+            .and_then(|r| sage_acp_protocol::contract::SafeText::new("userDenyNote", r).ok());
         let label = decision.label();
         tracing::info!(
             acp_request_resolved = request_id.as_str(),
@@ -188,6 +191,7 @@ impl AcpService {
                     request_id: request_id.clone(),
                     state,
                     kept_answers,
+                    user_deny_note,
                     now_millis: sage_core::time::now_millis(),
                 }),
                 u64::try_from(sage_core::time::now_millis())

@@ -121,6 +121,7 @@ pub fn normalize(input: NormalizerInput) -> Result<NormalizedPayload, ContractEr
             accepts_deny_reason: false,
             offered_option_kinds: None,
             reason: None,
+            is_plan_approval: false,
         },
         NormalizerInput::Error {
             code,

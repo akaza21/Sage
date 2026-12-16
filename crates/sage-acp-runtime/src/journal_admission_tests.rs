@@ -142,6 +142,7 @@ fn admitted_mutations() -> Vec<StoreMutation> {
             request_id: permission.request_id,
             state: ServerRequestState::DeclinePending,
             kept_answers: None,
+            user_deny_note: None,
             now_millis: 1,
         }),
         StoreMutation::AdapterInboundBatch(

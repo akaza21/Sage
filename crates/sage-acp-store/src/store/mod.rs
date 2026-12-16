@@ -243,6 +243,8 @@ pub struct RequestStateCommand {
     pub state: ServerRequestState,
     /// The non-secret answers kept with an answered question request.
     pub kept_answers: Option<sage_acp_protocol::intent::user_input::UserInputAnswers>,
+    /// The user's submitted refusal feedback note, kept with the declined request (`BB3`).
+    pub user_deny_note: Option<sage_acp_protocol::contract::SafeText<2048>>,
     pub now_millis: i64,
 }
 

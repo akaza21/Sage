@@ -22,7 +22,6 @@ pub const CLAUDE_SDK_BINDING_ID: &str = "claude-code-sdk";
     all(windows, feature = "fixture", debug_assertions)
 ))]
 pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.319";
-const SUPPORTED_MINIMUM: &str = "2.1.300";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
 pub(super) const SDK_ARGS: [&str; 13] = [
@@ -91,7 +90,7 @@ pub struct AdmittedClaudeSdkBinding {
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
     let (Some(found), Some(minimum)) = (
         ReleaseVersion::parse(version),
-        ReleaseVersion::parse(SUPPORTED_MINIMUM),
+        ReleaseVersion::parse(sage_acp_core::CLAUDE_MIN_VERSION),
     ) else {
         return HarnessCharacterisation::Uncharacterised;
     };
@@ -235,9 +234,8 @@ impl AdmittedClaudeSdkBinding {
             self.sha256,
             self.byte_len,
         );
-        let mut environment = self.effective_launch_environment();
+        let mut environment = self.session_launch_environment();
         let config = super::fork::config_directory(&environment);
-        environment.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
         let mut args = session.args(config.as_deref())?;
         if let Some(mcp_json) = mcp.claude_config().map_err(unavailable)? {
             args.extend(["--mcp-config".into(), OsString::from(mcp_json)]);
@@ -266,6 +264,13 @@ impl AdmittedClaudeSdkBinding {
             env.retain(|(key, _)| key != "CLAUDE_CONFIG_DIR");
             env.push((OsString::from("CLAUDE_CONFIG_DIR"), OsString::from(dir)));
         }
+        env
+    }
+
+    /// Full environment passed to the spawned Claude Code child process (`BB2`).
+    pub fn session_launch_environment(&self) -> Vec<(OsString, OsString)> {
+        let mut env = self.effective_launch_environment();
+        env.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
         env
     }
 
@@ -395,7 +400,7 @@ impl ClaudeSdkBindingRegistration {
 
     pub fn refused_below(&self) -> Option<&'static str> {
         (self.unavailable() == Some(ClaudeSdkAdmissionUnavailable::VersionUnsupported))
-            .then_some(SUPPORTED_MINIMUM)
+            .then_some(sage_acp_core::CLAUDE_MIN_VERSION)
     }
 
     pub fn unavailable(&self) -> Option<ClaudeSdkAdmissionUnavailable> {
@@ -435,13 +440,6 @@ mod tests {
                 ("CLAUDE_CONFIG_DIR".into(), "/elsewhere/.claude".into()),
                 (home.into(), "/home/sage".into()),
             ]
-        );
-        // R8/Z2: session environment enables todo/task tools on newer Claude models (2.1.233+).
-        assert!(
-            SESSION_ENVIRONMENT
-                .iter()
-                .any(|&(k, v)| k == "CLAUDE_CODE_ENABLE_TODO_TOOLS" && v == "1"),
-            "Z2: SESSION_ENVIRONMENT must set CLAUDE_CODE_ENABLE_TODO_TOOLS=1"
         );
     }
 

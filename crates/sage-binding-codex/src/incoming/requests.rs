@@ -66,6 +66,7 @@ pub(super) fn server_request(
         accepts_deny_reason: false,
         reason: approval_reason(params),
         user_input: None,
+        is_plan_approval: false,
     };
     project_server_request(
         adapter,

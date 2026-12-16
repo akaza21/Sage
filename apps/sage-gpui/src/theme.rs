@@ -156,11 +156,6 @@ impl SagePalette {
         Self::linear_charcoal()
     }
 
-    /// Backwards-compatible alias for the default dark theme (Linear Charcoal).
-    pub fn warm_dark() -> Self {
-        Self::linear_charcoal()
-    }
-
     /// Exact Linear Charcoal neutral palette (`#09090A` / `#121213` / `#1A1A1B` / `#232325` / `#5E6AD2`).
     pub fn linear_charcoal() -> Self {
         Self {

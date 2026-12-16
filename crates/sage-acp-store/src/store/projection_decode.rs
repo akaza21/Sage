@@ -288,6 +288,7 @@ pub(super) fn content(
             accepts_deny_reason,
             reason,
             user_input,
+            is_plan_approval,
         } => {
             let (request_id, state, source) =
                 permission.ok_or(StoreError::Corrupt("permission request projection"))?;
@@ -304,6 +305,8 @@ pub(super) fn content(
                 category,
                 reason,
                 user_input,
+                is_plan_approval,
+                user_deny_note: None,
             }
         }
         NormalizedPayload::Error {
@@ -392,8 +395,7 @@ fn positive<T, E>(
     constructor: fn(u64) -> Result<T, E>,
     label: &'static str,
 ) -> Result<T, StoreError> {
-    constructor(u64::try_from(value).map_err(|_| StoreError::Corrupt(label))?)
-        .map_err(|_| StoreError::Corrupt(label))
+    constructor(nonnegative(value, label)?).map_err(|_| StoreError::Corrupt(label))
 }
 fn parse<T, E>(
     value: String,

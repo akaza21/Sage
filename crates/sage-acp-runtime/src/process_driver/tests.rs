@@ -967,6 +967,7 @@ fn permission_request_event() -> AdapterEvent {
             accepts_deny_reason: false,
             offered_option_kinds: None,
             reason: None,
+            is_plan_approval: false,
         },
         request_payload_digest: [3; 32],
     }

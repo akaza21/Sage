@@ -183,17 +183,22 @@ fn load_turn_items(
             break;
         }
         let permission = permission(row, &item)?;
-        let kept = match &permission {
-            Some((request, ..)) => {
-                super::kept_answers::read(connection, &item.session_id, request)?
-            }
-            None => None,
+        let (kept, deny_note) = match &permission {
+            Some((request, ..)) => (
+                super::kept_answers::read(connection, &item.session_id, request)?,
+                super::kept_answers::read_deny_note(connection, &item.session_id, request)?,
+            ),
+            None => (None, None),
         };
         let mut projection = decode_item(item, permission, project_roots)?;
-        if let crate::projection::ItemContent::PermissionRequest { answers, .. } =
-            &mut projection.content
+        if let crate::projection::ItemContent::PermissionRequest {
+            answers,
+            user_deny_note,
+            ..
+        } = &mut projection.content
         {
             *answers = kept;
+            *user_deny_note = deny_note;
         }
         if turn.terminal_at.is_some() {
             super::child_transcript::project_settled_children(connection, &mut projection)?;

@@ -301,6 +301,7 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
                 category: ToolCategory::SwitchMode,
                 summary,
                 always_allow_scopes,
+                is_plan_approval: true,
                 ..
             },
             ..
@@ -308,4 +309,33 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
             && summary.as_str().contains("**Read the tail of D:\\repo\\AGENTS.md**")
             && !summary.as_str().contains("sk-secret999")
     )));
+
+    // BB2 + AA8: real child session launch environment enables todo/task tools and omits ENABLE_TASKS.
+    let tmp = std::env::temp_dir().join(format!("sage-claude-bb2-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let bin = tmp.join(if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    });
+    std::fs::write(&bin, b"stub").expect("write stub bin");
+    let reg = sage_binding_claude::sdk::ClaudeSdkBindingRegistration::startup();
+    let installed = sage_acp_core::InstalledHarness {
+        id: "claude-code",
+        executable: bin.clone(),
+        version: Some("2.1.337".into()),
+    };
+    reg.apply_discovery(Some(&installed));
+    let admitted = reg.admitted().expect("admit 2.1.337 stub");
+    let env = admitted.session_launch_environment();
+    assert!(
+        env.iter()
+            .any(|(k, v)| k == "CLAUDE_CODE_ENABLE_TODO_TOOLS" && v == "1"),
+        "BB2: launched Claude child env must set CLAUDE_CODE_ENABLE_TODO_TOOLS=1"
+    );
+    assert!(
+        !env.iter().any(|(k, _)| k == "CLAUDE_CODE_ENABLE_TASKS"),
+        "BB2: launched Claude child env must not set CLAUDE_CODE_ENABLE_TASKS"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
 }

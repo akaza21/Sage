@@ -42,6 +42,7 @@ pub(super) fn request(
         ),
         reason: None,
         user_input: Some(Box::new(request)),
+        is_plan_approval: false,
     });
     let Some(payload) = payload.filter(|payload| {
         serde_json::to_vec(payload)

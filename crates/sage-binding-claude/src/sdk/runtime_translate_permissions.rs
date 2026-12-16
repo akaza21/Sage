@@ -238,6 +238,7 @@ impl SdkTranslator {
                 accepts_deny_reason,
                 reason,
                 user_input: ask.user_input.map(Box::new),
+                is_plan_approval: ask.tool_name.eq_ignore_ascii_case("ExitPlanMode"),
             },
             request_payload_digest: digest,
         });

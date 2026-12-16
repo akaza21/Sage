@@ -217,6 +217,7 @@ pub(crate) fn service_with_pending_requests_and_deny_id(
                     sage_acp_protocol::contract::BoundedVec::new("offered", offered).unwrap(),
                 ),
                 reason: None,
+                is_plan_approval: false,
             },
         );
     }
@@ -246,6 +247,7 @@ pub(crate) fn service_with_pending_requests_and_deny_id(
                 .unwrap(),
             ),
             reason: None,
+            is_plan_approval: false,
         },
     );
     let connection = database.connection();
