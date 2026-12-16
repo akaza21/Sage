@@ -1,4 +1,4 @@
-//! Local calendar-day & `HH:MM` formatting and same-day URL visit grouping (`LL9`).
+//! Local calendar-day & `HH:MM` formatting and same-day URL visit grouping (`LL9`, `MM6`, `P3-15`).
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ pub(super) struct HistoryGroup {
     pub ids: Vec<i64>,
     pub url: String,
     pub title: String,
+    pub has_explicit_title: bool,
     pub time_label: String,
 }
 
@@ -43,9 +44,11 @@ pub(super) fn local_ymd_hm(ts_ms: i64) -> (i32, u32, u32, u32, u32) {
                 tm.min.max(0) as u32,
             );
         }
+        (1970, 1, 1, 0, 0)
     }
     #[cfg(unix)]
     {
+        // SAFETY: `libc::tm` is a plain C struct; zero-initialization produces valid storage for `localtime_r`.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         let t = secs as libc::time_t;
         // SAFETY: zeroed `libc::tm` and valid `time_t` pointer passed to POSIX `localtime_r`.
@@ -58,19 +61,8 @@ pub(super) fn local_ymd_hm(ts_ms: i64) -> (i32, u32, u32, u32, u32) {
                 tm.tm_min.max(0) as u32,
             );
         }
+        (1970, 1, 1, 0, 0)
     }
-    let days = secs.div_euclid(86_400) + 719_468;
-    let era = days.div_euclid(146_097);
-    let doe = (days - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = (y + i64::from(m <= 2)) as i32;
-    let sod = secs.rem_euclid(86_400) as u32;
-    (y, m, d, sod / 3600, (sod % 3600) / 60)
 }
 
 pub(super) fn group_same_day_visits(rows: &[Visit]) -> Vec<HistoryGroup> {
@@ -87,19 +79,24 @@ pub(super) fn group_same_day_visits(rows: &[Visit]) -> Vec<HistoryGroup> {
         if let Some(&idx) = index.get(&(day, visit.url.clone())) {
             let g = &mut groups[idx];
             g.ids.push(visit.id);
-            if g.title == g.url
+            if !g.has_explicit_title
                 && let Some(t) = title_opt
             {
                 g.title = t.to_owned();
+                g.has_explicit_title = true;
             }
         } else {
             let idx = groups.len();
             index.insert((day, visit.url.clone()), idx);
+            let title = title_opt
+                .map(str::to_owned)
+                .unwrap_or_else(|| crate::browser::OmniboxSuggestion::format_url_label(&visit.url));
             groups.push(HistoryGroup {
                 day,
                 ids: vec![visit.id],
                 url: visit.url.clone(),
-                title: title_opt.unwrap_or(&visit.url).to_owned(),
+                title,
+                has_explicit_title: title_opt.is_some(),
                 time_label: format!("{hh:02}:{mm:02}"),
             });
         }

@@ -2193,7 +2193,7 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     console.set_open(false);
     assert!(console.is_suspended());
 
-    // P2-5 / R5 / KK12 + S2/KK16: normal Chrome UA at launch (never HeadlessChrome),
+    // P2-7 + S2/KK16: no stale --user-agent= CLI fallback (identity comes from Browser.getVersion),
     // AutomationControlled disabled, exact query preserved.
     let launch_args = build_chromium_launch_args(std::path::Path::new("C:\\tmp\\p"), 1024, 720);
     assert!(
@@ -2201,13 +2201,9 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
             .iter()
             .any(|a| a == "--disable-blink-features=AutomationControlled")
     );
-    let ua_arg = launch_args
-        .iter()
-        .find(|a| a.starts_with("--user-agent="))
-        .expect("P2-5: standard launch args must carry --user-agent= so workers & targets share Chrome UA");
     assert!(
-        ua_arg.contains("Chrome/") && !ua_arg.contains("HeadlessChrome/"),
-        "P2-5: launch UA must be standard Chrome: {ua_arg}"
+        !launch_args.iter().any(|a| a.starts_with("--user-agent=")),
+        "P2-7: standard launch args must not pass stale hardcoded --user-agent="
     );
     assert_eq!(
         sanitize_history_url("https://httpbin.org/anything?q=a%3B%20b&token=secret").as_deref(),
@@ -2285,9 +2281,16 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         bp_vcx.debug_bounds("browser-toggle-pin-form").is_none(),
         "T6: Pinned Apps bar must be deleted"
     );
-    // P3-14: rich chip images count against MAX_ATTACHMENTS (8) across chips & attachments.
+    // P2-8 / P3-9 / P3-14: chip thumbnails decode once at push time, over-cap emits toast, and
+    // removal/clear drops cached thumbnails.
+    let valid_png = sage_gpui::mermaid::encode_bgra_png(1, 1, &[0, 0, 255, 255]).unwrap();
     state.update(&mut bp_vcx, |s, cx| {
-        let img_png = || (sage_acp_protocol::intent::ImageMediaType::Png, vec![1u8; 8]);
+        let img_png = || {
+            (
+                sage_acp_protocol::intent::ImageMediaType::Png,
+                valid_png.clone(),
+            )
+        };
         assert!(s.push_rich_context_chip(
             "__draft__",
             "6 annotations".into(),
@@ -2304,31 +2307,46 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
             (0..5).map(|_| img_png()).collect(),
             cx,
         ));
-        let total_imgs: usize = s
-            .context_chips_for("__draft__")
-            .iter()
-            .map(|c| c.images.len())
-            .sum();
+        let chips = s.context_chips_for("__draft__");
+        let total_imgs: usize = chips.iter().map(|c| c.images.len()).sum();
+        let total_thumbs: usize = chips.iter().map(|c| c.thumbnails.len()).sum();
+        assert_eq!(total_imgs, sage_gpui::state::MAX_ATTACHMENTS);
         assert_eq!(
-            total_imgs,
-            sage_gpui::state::MAX_ATTACHMENTS,
-            "P3-14: total chip images must be capped at MAX_ATTACHMENTS (8)"
+            total_thumbs, total_imgs,
+            "P2-8: thumbnails built once per chip image"
+        );
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| t.message.contains("Some screenshots were omitted")),
+            "P3-9: truncating chip screenshots over cap must notify user"
         );
         s.clear_composer_extras("__draft__", cx);
+        assert!(s.context_chips_for("__draft__").is_empty());
     });
-    // P2-4: local password vault revision bumps on delete_all so autofill probes auto-invalidate.
-    let rev_before = rt.passwords().revision();
-    let _ = rt.passwords().delete_all();
-    assert!(
-        rt.passwords().revision() > rev_before,
-        "P2-4: password vault mutation must bump revision to invalidate autofill probe cache"
-    );
+    // P2-2: shared autofill source check matches local logins by exact origin without spawning CLI.
+    assert!(!rt.has_autofill_source_for_origin("https://login.example"));
+    let csv_path = dir.join("logins.csv");
+    std::fs::write(
+        &csv_path,
+        "url,username,password\nhttps://login.example/signin,alice,pw-test\n",
+    )
+    .unwrap();
+    let _ = rt.passwords().begin_import().unwrap().import(csv_path);
+    assert!(rt.has_autofill_source_for_origin("https://login.example"));
+    assert!(!rt.has_autofill_source_for_origin("https://other.example"));
+    // MM3: navigation clears comment mode (pill & bar share single comment_mode source).
+    assert!(bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
     // T4/KK11 + A2/A3: loading starts on load_url, clears on Stop ×, and clicking host pill
     // expands full URL immediately so immediate typing works without losing keystrokes.
     bp.update_in(&mut bp_vcx, |b, w, cx| {
         b.load_url("https://en.wikipedia.org/wiki/Rust".to_owned(), w, cx);
     });
     bp_vcx.run_until_parked();
+    assert!(
+        !bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()),
+        "MM3: navigating must exit comment mode"
+    );
     bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
     let stop_pt = bp_vcx
         .debug_bounds("browser-stop")
@@ -2428,5 +2446,199 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         "BP-10: Clear browsing data panel must open on click"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, VisualTestContext};
+    use gpui_component::Root;
+    use sage_gpui::browser::BrowserPane;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::WorkbenchState;
+    use std::collections::HashMap;
+    use std::io::{Read as _, Write as _};
+    use std::sync::{Arc, Mutex};
+
+    cx.update(gpui_component::init);
+    let captured: Arc<Mutex<HashMap<String, HashMap<String, String>>>> = Default::default();
+    let cap_srv = Arc::clone(&captured);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test server");
+    let addr = listener.local_addr().unwrap();
+    let _srv = std::thread::spawn(move || {
+        for stream in listener.incoming().flatten().take(12) {
+            let mut s = stream;
+            let mut buf = [0u8; 4096];
+            let Ok(n) = s.read(&mut buf) else { continue };
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("/");
+            let mut hdrs = HashMap::new();
+            for line in req.lines().skip(1) {
+                if let Some((k, v)) = line.split_once(':') {
+                    hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+                }
+            }
+            if path == "/page-hdrs" || path == "/worker-hdrs" {
+                cap_srv.lock().unwrap().insert(path.to_owned(), hdrs);
+            }
+            let (ct, body) = match path {
+                "/worker.js" => (
+                    "application/javascript",
+                    "fetch('/worker-hdrs').then(()=>postMessage('ok'));",
+                ),
+                "/shadow-scroll" => (
+                    "text/html",
+                    "<!doctype html><html><body style='margin:0;height:2000px;background:#fff'>\
+                     <div style='height:650px'></div><div id='host' style='width:300px;height:120px'></div>\
+                     <script>const sr=document.getElementById('host').attachShadow({mode:'closed'});\
+                     sr.innerHTML='<input type=\"password\" value=\"S3CR3T\" style=\"width:280px;height:100px;background:#00ff00;border:0\">';\
+                     window.scrollTo(0,600);</script></body></html>",
+                ),
+                "/" => (
+                    "text/html",
+                    "<!doctype html><html><head><title>IDTest</title></head><body>\
+                     <script>fetch('/page-hdrs');const w=new Worker('/worker.js');\
+                     w.onmessage=()=>{document.title='ID_DONE'};</script></body></html>",
+                ),
+                _ => ("text/plain", "ok"),
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes());
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!("sage-w49-p27-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let state = {
+        let _dl = BP8_DOWNLOADS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cx.new(|_| WorkbenchState::new(rt))
+    };
+    let mut slot = None;
+    let win = cx.add_window(|w, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 91, w, cx));
+        slot = Some(bp.clone());
+        Root::new(bp, w, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let bp = slot.unwrap();
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/"), w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let g = captured.lock().unwrap();
+        if g.contains_key("/page-hdrs") && g.contains_key("/worker-hdrs") {
+            break;
+        }
+        drop(g);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    let g = captured.lock().unwrap();
+    let page = g
+        .get("/page-hdrs")
+        .expect("P2-7: page fetch reached server");
+    let worker = g
+        .get("/worker-hdrs")
+        .expect("P2-7: dedicated worker fetch reached server");
+    let p_ua = page.get("user-agent").expect("page user-agent");
+    let w_ua = worker.get("user-agent").expect("worker user-agent");
+    assert_eq!(w_ua, p_ua, "P2-7: worker User-Agent must match page");
+    assert!(!p_ua.contains("HeadlessChrome/"));
+    if let (Some(p_ch), Some(w_ch)) = (page.get("sec-ch-ua"), worker.get("sec-ch-ua")) {
+        assert_eq!(w_ch, p_ch, "P2-7: worker sec-ch-ua must match page");
+    }
+    drop(g);
+    // P2-5: scrolled page with a closed-shadow-root password field must be masked in Rust PNG
+    // (solid #18181b) or withheld cleanly — never capturing raw #00ff00 password pixels.
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/shadow-scroll"), w, cx);
+    });
+    let shadow_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < shadow_deadline {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if vcx.debug_bounds("browser-live-surface").is_some()
+            && bp.read_with(&vcx, |b, _| {
+                b.current_url()
+                    .is_some_and(|u| u.ends_with("/shadow-scroll"))
+            })
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    let comment_pt = vcx
+        .debug_bounds("browser-comment-toggle")
+        .expect("comment toggle")
+        .center();
+    vcx.simulate_click(comment_pt, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    if let Some(surface) = vcx.debug_bounds("browser-live-surface") {
+        let p0 = gpui::point(
+            surface.origin.x + gpui::px(20.0),
+            surface.origin.y + gpui::px(60.0),
+        );
+        let p1 = gpui::point(
+            surface.origin.x + gpui::px(220.0),
+            surface.origin.y + gpui::px(140.0),
+        );
+        vcx.simulate_mouse_down(p0, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.simulate_mouse_move(p1, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.simulate_mouse_up(p1, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let pick_deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while std::time::Instant::now() < pick_deadline {
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            if vcx.debug_bounds("browser-annotation-send").is_some()
+                || vcx.debug_bounds("browser-annotation-notice").is_some()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
+        let send_b = vcx.debug_bounds("browser-annotation-send");
+        let notice_b = vcx.debug_bounds("browser-annotation-notice");
+        assert!(
+            send_b.is_some() || notice_b.is_some(),
+            "P2-5: annotation drag must attach a masked mark or show the fail-closed notice"
+        );
+        if let Some(send_b) = send_b {
+            vcx.simulate_click(send_b.center(), gpui::Modifiers::none());
+            vcx.run_until_parked();
+            state.read_with(&vcx, |s, _| {
+                for chip in s.context_chips_for("__draft__") {
+                    assert!(
+                        !chip.payload.contains("S3CR3T"),
+                        "P2-5: closed-shadow password value must never leak into chip payload"
+                    );
+                    for thumb in &chip.thumbnails {
+                        if let Some(bgra) = thumb.as_bytes(0) {
+                            let green_px = bgra
+                                .chunks_exact(4)
+                                .filter(|px| px[0] < 30 && px[1] > 220 && px[2] < 30)
+                                .count();
+                            assert_eq!(
+                                green_px, 0,
+                                "P2-5: closed-shadow password pixels (#00ff00) must be masked in Rust"
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

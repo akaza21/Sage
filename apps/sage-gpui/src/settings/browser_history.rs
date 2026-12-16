@@ -89,7 +89,7 @@ pub(super) fn render_browser_history_section(
         let (yy, ym, yd, _, _) = local_ymd_hm(now_ms - 86_400_000);
         let (today, yesterday) = ((ty, tm, td), (yy, ym, yd));
         let mut last_day: Option<(i32, u32, u32)> = None;
-        for group in group_same_day_visits(&bd.history_rows) {
+        for group in &bd.history_groups {
             if last_day != Some(group.day) {
                 last_day = Some(group.day);
                 let header = day_section_label(group.day, today, yesterday);
@@ -107,7 +107,7 @@ pub(super) fn render_browser_history_section(
                 );
             }
             let first_id = group.ids[0];
-            let remove_ids = group.ids;
+            let remove_ids = group.ids.clone();
             let count = remove_ids.len();
             let open_url = group.url.clone();
             let hover_bg = palette.row_hover;
@@ -153,7 +153,7 @@ pub(super) fn render_browser_history_section(
                                                         .font_medium()
                                                         .text_color(palette.text_primary)
                                                         .truncate()
-                                                        .child(group.title),
+                                                        .child(group.title.clone()),
                                                 )
                                                 .when(count > 1, |row| {
                                                     row.child(
@@ -180,7 +180,7 @@ pub(super) fn render_browser_history_section(
                                                 .font_family(mono.clone())
                                                 .text_color(palette.text_muted)
                                                 .truncate()
-                                                .child(group.url),
+                                                .child(group.url.clone()),
                                         ),
                                 ),
                         )
@@ -191,7 +191,7 @@ pub(super) fn render_browser_history_section(
                                 .text_size(px(11.0))
                                 .font_family(mono.clone())
                                 .text_color(palette.text_muted)
-                                .child(group.time_label),
+                                .child(group.time_label.clone()),
                         )
                         .child(
                             div()
@@ -267,7 +267,10 @@ impl SettingsView {
                 this.browser_data.history_loaded = true;
                 this.browser_data.history_task = None;
                 match res {
-                    Ok(rows) => this.browser_data.history_rows = rows,
+                    Ok(rows) => {
+                        this.browser_data.history_groups = group_same_day_visits(&rows);
+                        this.browser_data.history_rows = rows;
+                    }
                     Err(err) => {
                         this.push_pw_toast(format!("Failed to load history: {err}"), true, cx)
                     }
@@ -287,6 +290,7 @@ impl SettingsView {
         self.browser_data
             .history_rows
             .retain(|v| !drop_set.contains(&v.id));
+        self.browser_data.history_groups = group_same_day_visits(&self.browser_data.history_rows);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx

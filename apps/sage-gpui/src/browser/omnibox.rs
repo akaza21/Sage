@@ -149,17 +149,7 @@ impl BrowserPane {
             .map(|s| s.url.clone());
         let raw = self.url_input.read(cx).value().to_string();
         self.close_omnibox_suggestions(cx);
-        let engine = self.state.read(cx).browser_prefs.search_engine;
-        match resolve_omnibox_input(&raw, selected_url.as_deref(), engine) {
-            OmniboxDecision::Navigate(url) => {
-                self.url_dirty = false;
-                self.load_url(url, window, cx);
-            }
-            OmniboxDecision::Refused(msg) => {
-                self.toast(msg, true, cx);
-                cx.notify();
-            }
-        }
+        self.submit_omnibox_input(raw, selected_url, window, cx);
     }
 
     pub(super) fn revert_url_bar_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

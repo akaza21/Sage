@@ -729,8 +729,9 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         .debug_bounds("browser-url-host-pill")
         .expect("host pill visible at rest");
 
-    // LL1: clicking unfocused address bar selects all synchronously; typing IMMEDIATELY (no extra draw)
-    // replaces the URL completely (never appended, never dropped).
+    // LL1 (P3-1): clicking the unfocused host pill focuses & selects all; typing replaces the URL.
+    // Note: VisualTestContext flushes draws between events, so 0s/0.4s/1.2s real-app timing is
+    // checked live.
     vcx.simulate_click(pill.center(), Modifiers::none());
     vcx.simulate_input("file:///C:/ll1-replaced");
     vcx.simulate_keystrokes("enter");

@@ -33,6 +33,12 @@ pub struct OmniboxSuggestion {
     pub title: String,
 }
 
+impl OmniboxSuggestion {
+    pub(crate) fn format_url_label(raw: &str) -> String {
+        format_suggestion_url(raw)
+    }
+}
+
 /// Security / transport indicator shown at the left of the browser address bar (`BP-2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UrlSecurityKind {
@@ -286,7 +292,7 @@ pub fn sanitize_history_url(raw: &str) -> Option<String> {
                     .next()
                     .map(|(k, _)| k.into_owned())
                     .unwrap_or_else(|| raw_key.to_owned());
-                if is_sensitive_query_param(&decoded_key) {
+                if super::viewport_hygiene::is_sensitive_param_key(&decoded_key) {
                     stripped_any = true;
                     false
                 } else {
@@ -304,36 +310,6 @@ pub fn sanitize_history_url(raw: &str) -> Option<String> {
         }
     }
     Some(parsed.to_string())
-}
-
-fn is_sensitive_query_param(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "code"
-            | "token"
-            | "access_token"
-            | "id_token"
-            | "refresh_token"
-            | "auth"
-            | "key"
-            | "api_key"
-            | "apikey"
-            | "secret"
-            | "client_secret"
-            | "password"
-            | "passwd"
-            | "sig"
-            | "signature"
-            | "session"
-            | "session_id"
-            | "state"
-            | "jwt"
-            | "nonce"
-            | "credential"
-    ) || lower.contains("token")
-        || lower.contains("secret")
-        || lower.contains("password")
 }
 
 /// Strict BP-2 omnibox decision order:

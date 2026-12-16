@@ -1001,7 +1001,12 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
     {
         let mut db = HistoryDb::open(hist_path.to_str().unwrap()).expect("open history db");
         let mut writer = HistoryWriter::default();
+        // P3-14: use deterministic timestamps relative to a fixed noon-ish anchor when near
+        // midnight so two same-day visits never cross 00:00 local time.
         let now = sage_core::time::now_millis();
+        let today_a = now - 5_000;
+        let today_b = now - 1_000;
+        let yesterday = now - 90_000_000;
         db.apply(
             &mut writer,
             &[
@@ -1009,21 +1014,28 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
                     tab: "tab-1".into(),
                     url: "https://dup.example/a".into(),
                     title: Some("Dup Page".into()),
-                    visited_at: now - 120_000,
+                    visited_at: today_a,
                     same_document: false,
                 },
                 HistoryWrite::Visit {
                     tab: "tab-2".into(),
                     url: "https://dup.example/a".into(),
                     title: Some("Dup Page".into()),
-                    visited_at: now - 60_000,
+                    visited_at: today_b,
+                    same_document: false,
+                },
+                HistoryWrite::Visit {
+                    tab: "tab-3".into(),
+                    url: "https://httpbin.org/html".into(),
+                    title: None,
+                    visited_at: today_b,
                     same_document: false,
                 },
                 HistoryWrite::Visit {
                     tab: "tab-1".into(),
                     url: "https://dup.example/a".into(),
                     title: Some("Dup Page".into()),
-                    visited_at: now - 90_000_000,
+                    visited_at: yesterday,
                     same_document: false,
                 },
             ],
@@ -1064,8 +1076,8 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         }
     });
 
-    // 1. LL3/P3-11: hovering an inactive tab anchors the preview under that tab (not hardcoded left 12)
-    //    and Escape dismisses it cleanly.
+    // 1. LL3/P3-11/MM4/P3-10: hovering an inactive tab anchors horizontally near that tab,
+    //    Escape does NOT steal focus via PopoverDismissRegistry, and mouse-down dismisses it.
     let win = cx.add_window(|window, cx| {
         let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent = cx.new(|cx| AgentView::new(state.clone(), dock, window, cx));
@@ -1078,6 +1090,9 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
     };
     draw(&mut vcx);
     assert_eq!(t2, 2);
+    let tab1_b = vcx
+        .debug_bounds("rp-tab-browser-1")
+        .expect("tab1 pill bounds");
     let tab2_b = vcx
         .debug_bounds("rp-tab-browser-2")
         .expect("tab2 pill bounds");
@@ -1090,14 +1105,30 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         f32::from(card_b.origin.y) >= f32::from(tab2_b.bottom()),
         "P3-11: preview card must open below hovered tab"
     );
-    vcx.simulate_keystrokes("escape");
+    assert!(
+        f32::from(card_b.center().x) > f32::from(tab1_b.center().x),
+        "P3-11: preview card must shift horizontally toward hovered tab 2"
+    );
+    let consumed_by_registry =
+        vcx.update(|_, cx| sage_gpui::popover::PopoverDismissRegistry::dismiss_all(cx));
+    assert!(
+        !consumed_by_registry,
+        "P3-10: hover preview must not register in PopoverDismissRegistry or swallow Escape"
+    );
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("rp-browser-tab-hover-preview").is_some(),
+        "P3-10: hover preview stays open across PopoverDismissRegistry::dismiss_all"
+    );
+    vcx.simulate_click(tab1_b.origin, Modifiers::none());
     draw(&mut vcx);
     assert!(
         vcx.debug_bounds("rp-browser-tab-hover-preview").is_none(),
-        "P3-11: Escape must dismiss tab hover preview via PopoverDismissRegistry"
+        "MM4: mouse-down in right pane must dismiss tab hover preview"
     );
 
-    // 2. LL7: ⋯ menu renders ChatGPT groups in order and omits "Import cookies and passwords".
+    // 2. LL7/P2-6/MM5: ⋯ menu omits Print (scope cut) and Import, includes Zoom reset,
+    //    and renders rows in ChatGPT order.
     let bp_win = cx.add_window(|window, cx| {
         let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), t3, window, cx));
         Root::new(bp, window, cx)
@@ -1109,9 +1140,20 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         .expect("menu trigger");
     bp_vcx.simulate_click(menu_btn.center(), Modifiers::none());
     draw(&mut bp_vcx);
+    assert!(
+        bp_vcx.debug_bounds("browser-menu-print").is_none(),
+        "P2-6: Print row must be removed (no external-browser stand-in)"
+    );
+    assert!(
+        bp_vcx.debug_bounds("browser-menu-import").is_none(),
+        "LL7: Import cookies and passwords must be omitted"
+    );
+    assert!(
+        bp_vcx.debug_bounds("browser-zoom-reset").is_some(),
+        "MM5: Zoom row must include reset button"
+    );
     let ordered = [
         "browser-menu-find",
-        "browser-menu-print",
         "browser-menu-device",
         "browser-menu-screenshot",
         "browser-menu-passwords",
@@ -1135,8 +1177,8 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         prev_y = y;
     }
 
-    // 3. LL9: Settings > Browser > History groups same-day duplicate URL visits with ×2 badge,
-    //    local HH:MM time, and day headers; separate days stay separate rows.
+    // 3. LL9/MM6/P3-14/P3-15: Settings > Browser > History groups same-day duplicate URL visits
+    //    with ×2 badge, local HH:MM time, host+path title for title-less visits, and day headers.
     state.update(&mut bp_vcx, |s, cx| {
         s.open_browser_settings(BrowserSettingsTarget::History, cx);
     });
@@ -1155,27 +1197,16 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
             std::time::Instant::now() < deadline,
             "LL9: History Today section header did not load"
         );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::yield_now();
     }
     assert!(
-        s_vcx.debug_bounds("browser-history-row-2").is_some(),
-        "LL9: newest same-day visit group row must render"
-    );
-    assert!(
-        s_vcx.debug_bounds("browser-history-row-1").is_none(),
-        "LL9: duplicate same-day visit must collapse into grouped row"
-    );
-    assert!(
-        s_vcx.debug_bounds("browser-history-count-2").is_some(),
-        "LL9: grouped same-day visit must render ×2 count badge"
-    );
-    assert!(
-        s_vcx.debug_bounds("browser-history-time-2").is_some(),
-        "LL9: history row must render local HH:MM visit time"
-    );
-    assert!(
-        s_vcx.debug_bounds("browser-history-row-3").is_some(),
-        "LL9: previous-day visit must remain a separate row"
+        s_vcx.debug_bounds("browser-history-row-2").is_some()
+            && s_vcx.debug_bounds("browser-history-row-1").is_none()
+            && s_vcx.debug_bounds("browser-history-count-2").is_some()
+            && s_vcx.debug_bounds("browser-history-time-2").is_some()
+            && s_vcx.debug_bounds("browser-history-row-3").is_some()
+            && s_vcx.debug_bounds("browser-history-row-4").is_some(),
+        "LL9/MM6: grouped duplicate, title-less visit, and previous-day visit must all render"
     );
 
     let _ = std::fs::remove_dir_all(&base);

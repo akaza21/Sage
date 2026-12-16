@@ -185,7 +185,7 @@ const SENSITIVE_PARAM_KEYS: &[&str] = &[
     "ticket",
 ];
 
-fn is_sensitive_param_key(key: &str) -> bool {
+pub(super) fn is_sensitive_param_key(key: &str) -> bool {
     let lower = key.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return false;
