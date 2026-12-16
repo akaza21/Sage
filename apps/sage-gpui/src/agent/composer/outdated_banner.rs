@@ -184,3 +184,58 @@ pub(super) fn render_outdated_harness_banner(
         )
         .into_any_element()
 }
+
+/// Dismissible inline error banner above the composer when an async send fails (`FF1`).
+pub(super) fn render_send_error_banner(
+    error: String,
+    chat_key: String,
+    slot_tag: &str,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let dismiss_st = state.clone();
+    let dismiss_key = chat_key;
+    let dbg_root = format!("send-error-banner-{slot_tag}");
+    h_flex()
+        .id(SharedString::from(format!("comp-send-err-{slot_tag}")))
+        .debug_selector(move || dbg_root.clone())
+        .mb(px(6.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .gap(px(7.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(palette.danger_surface)
+        .border_1()
+        .border_color(palette.danger)
+        .child(
+            Icon::new(IconName::CircleAlert)
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(palette.danger),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .text_size(px(11.5))
+                .text_color(palette.text_primary)
+                .child(error),
+        )
+        .child(
+            Button::new(SharedString::from(format!("comp-send-err-x-{slot_tag}")))
+                .icon(IconName::Close)
+                .ghost()
+                .xsmall()
+                .compact()
+                .on_click(move |_, _, cx| {
+                    let key = dismiss_key.clone();
+                    dismiss_st.update(cx, |s, cx| {
+                        s.last_send_errors.remove(&key);
+                        cx.notify();
+                    });
+                }),
+        )
+        .into_any_element()
+}

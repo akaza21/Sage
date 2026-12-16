@@ -272,6 +272,22 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub(super) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {
+        if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
+            if !existing.trim().is_empty() && !restore_text.trim().is_empty() {
+                existing.push_str("\n\n");
+            }
+            existing.push_str(&restore_text);
+        } else {
+            if self.restored_drafts.len() >= 16
+                && let Some(evict) = self.restored_drafts.keys().next().cloned()
+            {
+                self.restored_drafts.remove(&evict);
+            }
+            self.restored_drafts.insert(chat_id, restore_text);
+        }
+    }
+
     pub(super) fn record_failed_send_draft(
         &mut self,
         chat_id: String,
@@ -295,19 +311,14 @@ impl WorkbenchState {
         } else {
             prompt
         };
-        if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
-            if !existing.trim().is_empty() && !restore_text.trim().is_empty() {
-                existing.push_str("\n\n");
-            }
-            existing.push_str(&restore_text);
-        } else {
-            if self.restored_drafts.len() >= 16
-                && let Some(evict) = self.restored_drafts.keys().next().cloned()
-            {
-                self.restored_drafts.remove(&evict);
-            }
-            self.restored_drafts.insert(chat_id, restore_text);
+        self.merge_restored_draft(chat_id.clone(), restore_text);
+        if !self.last_send_errors.contains_key(&chat_id)
+            && self.last_send_errors.len() >= 16
+            && let Some(evict) = self.last_send_errors.keys().next().cloned()
+        {
+            self.last_send_errors.remove(&evict);
         }
+        self.last_send_errors.insert(chat_id, error.clone());
         self.push_toast(error, true);
     }
 }

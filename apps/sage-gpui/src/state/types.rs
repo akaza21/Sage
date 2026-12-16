@@ -270,6 +270,7 @@ pub struct ToastMessage {
     pub id: u64,
     pub message: String,
     pub is_error: bool,
+    pub in_progress: bool,
 }
 
 /// Cached ACP projection + `sage-ui-model` view-model for a visible chat (bounded to visible panes).
@@ -425,6 +426,7 @@ pub(super) struct AsyncRefreshState {
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
+    pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub pruned_removed_project_tabs: bool,
 }
 

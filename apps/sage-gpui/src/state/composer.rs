@@ -167,6 +167,7 @@ impl WorkbenchState {
     pub(super) fn selection_from_rail_binding(
         &self,
         chat_id: &str,
+        read_persisted: bool,
     ) -> Option<super::ChatComposerSelection> {
         let bid = self
             .all_chat_containers()
@@ -177,13 +178,16 @@ impl WorkbenchState {
         let model_id =
             sage_domain::harness::ModelOption::launched(self.cached_models_for_harness(&hid), None)
                 .map(|m| m.id.clone());
-        let access_mode = self
-            .runtime
-            .settings()
-            .chat_draft_access(chat_id)
-            .ok()
-            .flatten()
-            .map(|c| c.mode);
+        let access_mode = read_persisted
+            .then(|| {
+                self.runtime
+                    .settings()
+                    .chat_draft_access(chat_id)
+                    .ok()
+                    .flatten()
+                    .map(|c| c.mode)
+            })
+            .flatten();
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),
             model_id,

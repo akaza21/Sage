@@ -291,7 +291,12 @@ impl CodexAdapter {
             .external_thread_id
             .clone()
             .ok_or(AdapterError::SessionUnavailable)?;
-        let request = self.reserve(OutgoingRequest::fork(id, &thread, before)?)?;
+        let request = self.reserve(OutgoingRequest::fork(
+            id,
+            &thread,
+            self.native_root.as_ref(),
+            before,
+        )?)?;
         self.pending_fork = Some(id);
         Ok(request)
     }

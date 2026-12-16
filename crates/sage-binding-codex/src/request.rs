@@ -239,15 +239,21 @@ impl OutgoingRequest {
     pub fn fork(
         id: u64,
         thread_id: &RequiredText<512>,
-        before: Option<&str>,
+        root: Option<&NativeProjectRoot>,
+        last_turn_id: Option<&str>,
     ) -> Result<Self, RequestError> {
         let mut params = json!({
             "threadId": thread_id.as_str(),
+            "approvalPolicy": APPROVAL_POLICY_NEVER,
+            "sandbox": SANDBOX_READ_ONLY,
             "excludeTurns": true,
             "ephemeral": false
         });
-        if let Some(before) = before {
-            params["beforeTurnId"] = json!(before);
+        if let Some(root) = root {
+            params["cwd"] = json!(root.as_str());
+        }
+        if let Some(last_turn) = last_turn_id {
+            params["lastTurnId"] = json!(last_turn);
         }
         Self::build(id, RequestKind::Fork, params)
     }

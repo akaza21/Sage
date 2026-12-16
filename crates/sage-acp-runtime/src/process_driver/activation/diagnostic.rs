@@ -13,7 +13,7 @@ pub(super) fn safe_frame_diagnostic(chunk: &[u8]) -> (Option<String>, String, St
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
     let json = parsed
-        .map(redact_frame_value)
+        .map(|v| redact_frame_value(v, false))
         .and_then(|value| serde_json::to_string(&value).ok())
         .unwrap_or_else(|| format!("<non-json-or-fragment bytes={}>", chunk.len()));
     let json = if truncated {
@@ -29,20 +29,31 @@ pub(super) fn safe_frame_diagnostic(chunk: &[u8]) -> (Option<String>, String, St
     (method, json, hex)
 }
 
-fn redact_frame_value(value: Value) -> Value {
+fn redact_frame_value(value: Value, in_error: bool) -> Value {
     match value {
         Value::String(value) => Value::String(format!("<redacted:{}>", value.len())),
-        Value::Array(values) => Value::Array(values.into_iter().map(redact_frame_value).collect()),
+        Value::Array(values) => Value::Array(
+            values
+                .into_iter()
+                .map(|v| redact_frame_value(v, in_error))
+                .collect(),
+        ),
         Value::Object(values) => Value::Object(
             values
                 .into_iter()
                 .map(|(key, value)| {
-                    let value = if matches!(key.as_str(), "method" | "status") {
-                        value
-                    } else {
-                        redact_frame_value(value)
+                    let next = match (key.as_str(), value) {
+                        ("method" | "status", v) => v,
+                        ("error", v @ Value::Object(_)) => redact_frame_value(v, true),
+                        ("message" | "type", Value::String(msg)) if in_error => {
+                            let safe =
+                                sage_acp_core::redact_prose_hiding_paths("errorMessage", &msg, 256)
+                                    .unwrap_or_else(|_| format!("<redacted:{}>", msg.len()));
+                            Value::String(safe)
+                        }
+                        (_, v) => redact_frame_value(v, in_error),
                     };
-                    (key, value)
+                    (key, next)
                 })
                 .collect(),
         ),

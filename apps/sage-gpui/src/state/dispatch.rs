@@ -332,6 +332,8 @@ impl WorkbenchState {
             .as_deref()
             .unwrap_or(DRAFT_CHAT_KEY)
             .to_owned();
+        self.last_send_errors.remove(&lookup_key);
+        self.last_send_errors.remove(DRAFT_CHAT_KEY);
         if self.pending_sends.contains_key(&lookup_key)
             || self.pending_send_turns.contains_key(&lookup_key)
         {
