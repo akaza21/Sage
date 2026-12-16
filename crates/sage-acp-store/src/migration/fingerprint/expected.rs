@@ -277,6 +277,10 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             mig::chat_project_move_guard::VERSION,
             mig::chat_project_move_guard::SQL,
         ),
+        (
+            mig::fork_rebind_identity_guard::VERSION,
+            mig::fork_rebind_identity_guard::SQL,
+        ),
     ] {
         if version >= migration_version {
             let needs_legacy_alter =

@@ -91,6 +91,8 @@ pub enum AdapterRuntimeError {
     RewindUnavailable,
     #[error("the harness reports that it is not signed in")]
     SignInRequired,
+    #[error("the requested harness session could not be found or loaded")]
+    SessionNotFound,
     /// The harness took the prompt into a Turn of its own that runs under
     /// access other than the prompt's; it cannot be declined, so the runtime
     /// stops and the prompt's Turn fails.

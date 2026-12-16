@@ -49,10 +49,16 @@ where
         }
         if let Err(error) = driver.run_next(mailbox).await {
             driver.log_startup_failure("live_runner.activation.run_next", &error);
-            return Err(Box::new(ActivationCompletionFailure {
-                substep: driver.startup_step().into(),
-                driver,
-            }));
+            let substep = match error {
+                crate::ActivationDriverError::TeardownRequired(
+                    crate::TeardownCause::SessionNotFound,
+                ) => RunnerStartSubstep::SessionNotFound,
+                crate::ActivationDriverError::TeardownRequired(
+                    crate::TeardownCause::SignInRequired,
+                ) => RunnerStartSubstep::SignInRequired,
+                _ => driver.startup_step().into(),
+            };
+            return Err(Box::new(ActivationCompletionFailure { substep, driver }));
         }
     }
 }

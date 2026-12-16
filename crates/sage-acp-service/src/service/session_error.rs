@@ -45,15 +45,12 @@ impl CodexSessionError {
         }
     }
 
-    /// True only when cold session activation failed specifically at session resume/load
-    /// (for example, an unstarted fork whose in-memory harness thread was lost on restart).
+    /// True only when cold session activation failed specifically because the harness reported
+    /// the requested session/thread was not found or had no rollout (`P2-6`).
     pub fn is_session_resume_failure(&self) -> bool {
         matches!(
             self,
-            Self::LaunchSetup(
-                CodexLaunchSetupError::RunnerStartSessionResume
-                    | CodexLaunchSetupError::RunnerStartSessionLoad
-            )
+            Self::LaunchSetup(CodexLaunchSetupError::RunnerStartSessionNotFound)
         )
     }
 }

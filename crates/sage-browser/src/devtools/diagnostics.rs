@@ -29,7 +29,11 @@ impl DiagnosticRings {
         self.suspended = true;
     }
 
-    pub(crate) fn push_console(&mut self, level: &str, text: &str) {
+    pub fn clear_console(&mut self) {
+        self.console.clear();
+    }
+
+    pub fn push_console(&mut self, level: &str, text: &str) {
         if self.suspended {
             return;
         }

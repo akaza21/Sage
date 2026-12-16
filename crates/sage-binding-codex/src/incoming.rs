@@ -248,6 +248,10 @@ pub enum IngressError {
     PermissionTeardownRequired,
     #[error("Codex took the pending prompt into a Turn running under other access")]
     TurnAccessRefused,
+    #[error("Codex reports that sign-in is required")]
+    SignInRequired,
+    #[error("Codex reports that the requested thread does not exist or has no rollout")]
+    SessionNotFound,
 }
 
 pub(crate) fn ingress_error_note(error: IngressError) -> &'static str {
@@ -265,6 +269,8 @@ pub(crate) fn ingress_error_note(error: IngressError) -> &'static str {
         IngressError::UnsupportedServerRequest => "harness sent an unsupported server request",
         IngressError::PermissionTeardownRequired => "permission decline state required teardown",
         IngressError::TurnAccessRefused => "harness started a turn under mismatched access mode",
+        IngressError::SignInRequired => "harness reported sign-in required on RPC response",
+        IngressError::SessionNotFound => "harness reported requested thread not found on resume",
     }
 }
 

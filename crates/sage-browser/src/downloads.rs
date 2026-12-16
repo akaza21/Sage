@@ -10,7 +10,6 @@ pub(crate) mod folder;
 pub(crate) mod io;
 pub(crate) mod placeholder;
 pub(crate) mod reservation;
-#[cfg(windows)]
 pub(crate) mod staging;
 pub(crate) mod worker;
 #[cfg(test)]

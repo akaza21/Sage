@@ -10,8 +10,7 @@ use sage_db::database::Database;
 use super::{
     StoreError,
     facts::next_projection_revision,
-    session_head::{HeadSession, install_head_session},
-    sessions::{ensure_one, ensure_session_capacity, update_chat},
+    sessions::{ensure_one, update_chat},
 };
 
 /// Durable parent lineage recorded when a Chat was forked (`P2-1`, `P2-3`).
@@ -20,6 +19,18 @@ pub struct ForkLineage {
     pub parent_chat_id: SageChatId,
     pub source_session_id: SageAgentSessionId,
     pub source_turn_id: SageTurnId,
+}
+
+/// Returns true when `chat_id` still exists in durable ACP storage (`P3-2`).
+pub fn chat_exists(database: &Database, chat_id: &str) -> bool {
+    database
+        .connection()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
+            [chat_id],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
 }
 
 /// Returns the durable native-fork lineage for `child_chat_id`, if any.
@@ -136,30 +147,12 @@ pub fn rebind_fork_external_session(
             resource: "forkRebind",
         });
     }
-    let (binding_id, binding_digest, harness_version, model_id, capabilities, old_state, existing_ext): (
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-        String,
-        Option<String>,
-    ) = tx
+    let (old_state, existing_ext): (String, Option<String>) = tx
         .query_row(
-            "SELECT binding_id,binding_digest,harness_version,model_id,capabilities_json,state,external_session_id
+            "SELECT state,external_session_id
              FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND residency='cold'",
             params![session_id.as_str(), project_id.as_str(), chat_id.as_str()],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                ))
-            },
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
         .ok_or(StoreError::Conflict {
@@ -170,57 +163,31 @@ pub fn rebind_fork_external_session(
     {
         return Ok(session_id.clone());
     }
-    ensure_session_capacity(&tx, project_id, chat_id)?;
-    let ordinal: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",
+    let has_lineage: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_lineage WHERE child_chat_id=?1)",
         [chat_id.as_str()],
         |r| r.get(0),
     )?;
-    let projection = next_projection_revision(&tx, project_id.as_str(), chat_id.as_str())?;
-    tx.execute(
-        "DELETE FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2",
-        params![project_id.as_str(), chat_id.as_str()],
-    )?;
-    if !matches!(old_state.as_str(), "closed" | "failed" | "incompatible") {
-        if old_state != "closing" {
-            ensure_one(
-                tx.execute(
-                    "UPDATE agent_sessions SET state='closing',residency='cold',revision=revision+1,
-                     projection_revision=?2,updated_at=?3 WHERE id=?1",
-                    params![session_id.as_str(), projection.get() as i64, now_millis],
-                )?,
-                "begin closing superseded cold fork head",
-            )?;
-        }
-        ensure_one(
-            tx.execute(
-                "UPDATE agent_sessions SET state='closed',residency='cold',revision=revision+1,
-                 projection_revision=?2,updated_at=?3,terminal_at=?3 WHERE id=?1",
-                params![session_id.as_str(), projection.get() as i64, now_millis],
-            )?,
-            "close superseded cold fork head",
-        )?;
+    if old_state != "ready" || !has_lineage {
+        return Err(StoreError::Conflict {
+            resource: "forkRebind",
+        });
     }
-    let new_session_id = install_head_session(
-        &tx,
-        HeadSession {
-            project: project_id.as_str(),
-            chat: chat_id.as_str(),
-            ordinal,
-            binding_id: &binding_id,
-            binding_digest: &binding_digest,
-            harness_version: harness_version.as_deref(),
-            model_id: model_id.as_deref(),
-            external_session_id: Some(external_session_id.as_str()),
-            resumes_session_id: None,
-            capabilities_json: &capabilities,
-            state: "ready",
-        },
-        projection,
-        now_millis,
+    let projection = next_projection_revision(&tx, project_id.as_str(), chat_id.as_str())?;
+    ensure_one(
+        tx.execute(
+            "UPDATE agent_sessions SET external_session_id=?2,revision=revision+1,
+             projection_revision=?3,updated_at=?4 WHERE id=?1",
+            params![
+                session_id.as_str(),
+                external_session_id.as_str(),
+                projection.get() as i64,
+                now_millis
+            ],
+        )?,
+        "rebind unstarted cold fork head in place",
     )?;
-    crate::session_config::choices::copy(&tx, session_id, &new_session_id)?;
     update_chat(&tx, project_id, chat_id, projection, now_millis)?;
     tx.commit()?;
-    Ok(new_session_id)
+    Ok(session_id.clone())
 }

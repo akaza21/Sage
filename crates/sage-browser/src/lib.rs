@@ -21,7 +21,8 @@ mod redact;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
-pub(crate) use bounds::{admit_capture_pixels, admit_screenshot};
+pub(crate) use bounds::admit_capture_pixels;
+pub use bounds::admit_screenshot;
 #[cfg(test)]
 pub(crate) use contract::dispatch_json;
 pub use contract::{
@@ -119,6 +120,7 @@ pub use downloads::io::{
 };
 pub use downloads::placeholder::Placeholder as DownloadPlaceholder;
 pub use downloads::reservation::Reservation;
+pub use downloads::staging::{publish_staged_file, publish_staged_to_exact_path};
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::worker::flush as flush_downloads;
 pub use downloads::worker::submit as submit_download;

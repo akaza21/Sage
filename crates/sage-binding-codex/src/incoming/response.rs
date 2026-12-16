@@ -111,10 +111,36 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
                 IngressDisposition::GoalMutationRejected
             });
         }
+        let code = error.get("code").and_then(Value::as_i64);
         let message = error
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or("Codex request failed");
+        if matches!(kind, RequestKind::Resume | RequestKind::Start) {
+            let lower = message.to_ascii_lowercase();
+            let auth_refusal = code == Some(-32000)
+                || lower.contains("not signed in")
+                || lower.contains("sign in")
+                || lower.contains("sign-in")
+                || lower.contains("login required")
+                || lower.contains("authentication required")
+                || lower.contains("unauthorized");
+            if auth_refusal {
+                adapter.take_pending(id);
+                return Err(IngressError::SignInRequired);
+            }
+            if kind == RequestKind::Resume
+                && matches!(code, Some(INVALID_REQUEST | -32002 | -32602))
+                && (lower.contains("no rollout")
+                    || lower.contains("not found")
+                    || lower.contains("unknown thread")
+                    || lower.contains("unknown session")
+                    || lower.contains("does not exist"))
+            {
+                adapter.take_pending(id);
+                return Err(IngressError::SessionNotFound);
+            }
+        }
         let payload = error_payload("codexRpc", message, false)?;
         if !kind.starts_turn() {
             let removed = adapter.take_pending(id);

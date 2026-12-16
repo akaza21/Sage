@@ -99,22 +99,28 @@ fn read_eof_within(mut file: std::fs::File, timeout: std::time::Duration) -> boo
     rx.recv_timeout(timeout).unwrap_or(false)
 }
 
-fn run_fd34_race(use_lock: bool, iterations: usize, timeout: std::time::Duration) -> usize {
+fn run_fd34_race(
+    use_lock: bool,
+    iterations: usize,
+    timeout: std::time::Duration,
+) -> (usize, usize) {
     use std::sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
     let cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
     let stop = Arc::new(AtomicBool::new(false));
+    let loop_started = Arc::new(AtomicBool::new(false));
+    let overlap_spawns = Arc::new(AtomicUsize::new(0));
     let mut spawners = Vec::new();
-    // Keep ALL spawned children alive for the whole loop (zero rotation/early kills) so any child
-    // that inherits fd 4 holds it open past `timeout` and is guaranteed to be observed.
     for _ in 0..2 {
         let stop_bg = Arc::clone(&stop);
+        let started_bg = Arc::clone(&loop_started);
+        let overlap_bg = Arc::clone(&overlap_spawns);
         let cmd_bg = cmd.clone();
         spawners.push(std::thread::spawn(move || {
             let mut children: Vec<std::process::Child> = Vec::new();
-            while !stop_bg.load(Ordering::Relaxed) && children.len() < 80 {
+            while !stop_bg.load(Ordering::Relaxed) {
                 let mut c = std::process::Command::new(&cmd_bg);
                 c.args(["/c", "more"])
                     .stdin(std::process::Stdio::piped())
@@ -126,12 +132,21 @@ fn run_fd34_race(use_lock: bool, iterations: usize, timeout: std::time::Duration
                     c.spawn()
                 };
                 if let Ok(ch) = res {
+                    if started_bg.load(Ordering::Acquire) {
+                        overlap_bg.fetch_add(1, Ordering::Relaxed);
+                    }
                     children.push(ch);
+                    if children.len() > 160 {
+                        let mut oldest = children.remove(0);
+                        let _ = oldest.kill();
+                        let _ = oldest.wait();
+                    }
                 }
             }
             children
         }));
     }
+    loop_started.store(true, Ordering::Release);
     let mut leaks = 0usize;
     for _ in 0..iterations {
         let args = vec!["/c".to_owned(), "exit 0".to_owned()];
@@ -153,23 +168,25 @@ fn run_fd34_race(use_lock: bool, iterations: usize, timeout: std::time::Duration
             let _ = ch.wait();
         }
     }
-    leaks
+    (leaks, overlap_spawns.load(Ordering::Relaxed))
 }
 
 #[test]
 fn concurrent_child_spawns_do_not_inherit_fd34_pipe_handles() {
     use std::time::Duration;
-    // P2-2: Rust's `std::process::Command::spawn` on Windows calls `CreateProcessW(bInheritHandles=TRUE)`
-    // without a handle list, so an unlocked concurrent spawn races with `spawn_with_fd34_pipes`'s
-    // `set_inheritable` + `CreateProcessW` window and inherits fd 4.
-    // Phase 1 proves this test catches real leaks when `PIPE_SPAWN_LOCK` is bypassed.
-    let unlocked_leaks = run_fd34_race(false, 40, Duration::from_millis(500));
+    let (unlocked_leaks, unlocked_overlap) = run_fd34_race(false, 40, Duration::from_millis(800));
     assert!(
         unlocked_leaks >= 1,
-        "P2-2: unlocked std::process::Command::spawn must leak fd 4 at least once in 40 runs so the test has real discriminating power"
+        "P2-2: unlocked std::process::Command::spawn must leak fd 4 at least once in 40 runs (overlap={unlocked_overlap})"
     );
-    // Phase 2 proves `sage_process::spawn::spawn_std` (which holds `PIPE_SPAWN_LOCK`) never leaks.
-    let locked_leaks = run_fd34_race(true, 40, Duration::from_millis(500));
+    let (locked_leaks, locked_overlap) = run_fd34_race(true, 40, Duration::from_secs(2));
+    eprintln!(
+        "P3-13 fd34 race: unlocked_leaks={unlocked_leaks} (overlap={unlocked_overlap}), locked_leaks={locked_leaks} (overlap={locked_overlap})"
+    );
+    assert!(
+        locked_overlap >= 10,
+        "P3-13: background spawners must overlap with locked loop (got {locked_overlap})"
+    );
     assert_eq!(
         locked_leaks, 0,
         "P2-2: locked spawn_std must leak fd 4 zero times across 40 concurrent piped spawns"

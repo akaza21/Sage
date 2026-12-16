@@ -1,5 +1,6 @@
 use super::io::Deadline;
 use std::{
+    fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
 };
@@ -50,6 +51,91 @@ impl Staging {
     }
 }
 
+fn is_cross_device(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::CrossesDevices
+        || cfg!(windows) && error.raw_os_error() == Some(17)
+}
+
+fn stage_cross_volume(
+    staging_path: &Path,
+    folder: &Path,
+    deadline: Deadline,
+) -> io::Result<Staging> {
+    deadline.check()?;
+    let staged = Staging::create(folder)?;
+    let copy_res = (|| -> io::Result<()> {
+        let mut src = File::open(staging_path)?;
+        let mut dst = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged.path)?;
+        io::copy(&mut src, &mut dst)?;
+        dst.sync_all()
+    })();
+    if let Err(err) = copy_res {
+        staged.cleanup(deadline);
+        return Err(err);
+    }
+    Ok(staged)
+}
+
+/// Atomically publishes a staged download file into `folder` under the first available unique
+/// candidate for `name`, never overwriting an existing file (`P2-1`).
+pub fn publish_staged_file(
+    staging_path: &Path,
+    folder: &Path,
+    name: &str,
+    deadline: Deadline,
+) -> io::Result<PathBuf> {
+    for candidate in super::folder::destination_candidates(folder, name) {
+        deadline.check()?;
+        match move_without_replacing(staging_path, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) if is_cross_device(&err) => {
+                let staged = stage_cross_volume(staging_path, folder, deadline)?;
+                let res = staged.publish(folder, name, deadline);
+                staged.cleanup(deadline);
+                if res.is_ok() {
+                    let _ = std::fs::remove_file(staging_path);
+                }
+                return res;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "browser download names exhausted",
+    ))
+}
+
+/// Atomically publishes a staged download file to `dest` without replacing any existing file (`P2-1`).
+pub fn publish_staged_to_exact_path(
+    staging_path: &Path,
+    dest: &Path,
+    deadline: Deadline,
+) -> io::Result<PathBuf> {
+    deadline.check()?;
+    let parent = dest
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
+    match move_without_replacing(staging_path, dest) {
+        Ok(()) => Ok(dest.to_owned()),
+        Err(err) if is_cross_device(&err) => {
+            let staged = stage_cross_volume(staging_path, parent, deadline)?;
+            let res = move_without_replacing(&staged.path, dest).map(|()| dest.to_owned());
+            staged.cleanup(deadline);
+            if res.is_ok() {
+                let _ = std::fs::remove_file(staging_path);
+            }
+            res
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(windows)]
 fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
@@ -71,4 +157,11 @@ fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    let _ = std::fs::remove_file(from);
+    Ok(())
 }

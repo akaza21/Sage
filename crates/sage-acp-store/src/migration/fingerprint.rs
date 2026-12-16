@@ -18,7 +18,7 @@ use sage_core::error::{AppError, AppResult};
 pub(super) use super::file_artifact::{FileFingerprint, file_fingerprint, open_read_only};
 
 pub(super) const V10_LEGACY_SESSION_EVENTS: &str = "CREATE TABLE session_events (\n  id TEXT PRIMARY KEY,\n  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,\n  sequence INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  UNIQUE (session_id, sequence)\n) STRICT;\nCREATE INDEX idx_session_events_order\n  ON session_events(session_id, sequence);";
-const MAX_SCHEMA_VERSION: usize = super::chat_project_move_guard::VERSION as usize;
+const MAX_SCHEMA_VERSION: usize = super::fork_rebind_identity_guard::VERSION as usize;
 const MAX_SCHEMA_OBJECTS: usize = 192;
 const MAX_SCHEMA_BYTES: usize = 1_048_576;
 const MAX_COLUMNS: usize = 128;
@@ -101,15 +101,18 @@ pub(super) enum SchemaClass {
     /// The turn appClosed reason schema with the `acp_chat_project_moves` in-transaction
     /// move guard; its version lives in `chat_project_move_guard::VERSION`.
     CurrentChatProjectMoveGuard,
+    /// The chat project move guard schema with in-place cold unstarted fork rebind guard;
+    /// its version lives in `fork_rebind_identity_guard::VERSION`.
+    CurrentForkRebindIdentityGuard,
 }
 
-pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentChatProjectMoveGuard;
+pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentForkRebindIdentityGuard;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) const CURRENT_SCHEMA: SchemaClass = CURRENT_SCHEMA_CLASS;
 
 #[cfg(any(test, feature = "test-support"))]
-pub const CURRENT_SCHEMA_VERSION: u32 = super::chat_project_move_guard::VERSION;
+pub const CURRENT_SCHEMA_VERSION: u32 = super::fork_rebind_identity_guard::VERSION;
 
 impl SchemaClass {
     /// Every schema from v18 on, which opens and verifies in place: the

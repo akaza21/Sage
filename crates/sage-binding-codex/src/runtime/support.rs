@@ -278,6 +278,10 @@ pub(super) fn map_adapter(error: AdapterError) -> AdapterRuntimeError {
         AdapterError::Ingress(IngressError::TurnAccessRefused) => {
             AdapterRuntimeError::HarnessTurnRefused
         }
+        AdapterError::Ingress(IngressError::SignInRequired) => AdapterRuntimeError::SignInRequired,
+        AdapterError::Ingress(IngressError::SessionNotFound) => {
+            AdapterRuntimeError::SessionNotFound
+        }
         _ => AdapterRuntimeError::Operation,
     }
 }

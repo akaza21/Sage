@@ -165,9 +165,7 @@ impl Lane<'_> {
                     lease: session_lease,
                     control: control.clone(),
                 });
-                if let Some(active) = active {
-                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-                }
+                settle_cleanup_err(active);
                 return Err(CodexSessionError::Recovery);
             }
         };
@@ -184,9 +182,7 @@ impl Lane<'_> {
                     lease: session_lease,
                     token,
                 });
-                if let Some(active) = active {
-                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-                }
+                settle_cleanup_err(active);
                 return Err(CodexSessionError::Recovery);
             }
         };
@@ -201,22 +197,18 @@ impl Lane<'_> {
                 lease: session_lease,
                 proof,
             });
-            if let Some(active) = active {
-                active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-            }
+            settle_cleanup_err(active);
             return Err(CodexSessionError::Recovery);
         }
         if self.runtime.abort_start(&abort.owner).is_err() {
             let _ = self.runtime.mark_recovery(&abort.owner);
-            if let Some(active) = active {
-                active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-            }
+            settle_cleanup_err(active);
             return Err(CodexSessionError::Recovery);
         }
         if let Some(active) = active {
             active.settle(Ok(()));
         }
-        Err(CodexSessionError::LaunchSetup(launch_setup))
+        Err(launch_setup_error(launch_setup))
     }
 
     #[expect(
@@ -243,9 +235,7 @@ impl Lane<'_> {
                     category,
                     driver: failure.driver,
                 });
-                if let Some(active) = active {
-                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-                }
+                settle_cleanup_err(active);
                 return Err(CodexSessionError::Recovery);
             }
         };
@@ -335,7 +325,7 @@ impl Lane<'_> {
         if let Some(active) = active {
             active.settle(Ok(()));
         }
-        Err(CodexSessionError::LaunchSetup(launch_setup))
+        Err(launch_setup_error(launch_setup))
     }
 
     pub(super) async fn recover_runner_start(
@@ -372,9 +362,7 @@ impl Lane<'_> {
                 driver, substep, ..
             } => {
                 tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
-                if let Some(active) = active {
-                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-                }
+                settle_cleanup_err(active);
                 let _ = self.runtime.mark_recovery(&abort.owner);
                 let _ = host.abandon_startup();
                 self.retain_codex_recovery(PendingCodexRecovery::Driver {
@@ -386,9 +374,7 @@ impl Lane<'_> {
             }
             ActivationStartFailure::OwnedByRunner { substep, .. } => {
                 tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
-                if let Some(active) = active {
-                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-                }
+                settle_cleanup_err(active);
                 let _ = self.runtime.mark_recovery(&abort.owner);
                 self.retain_codex_recovery(PendingCodexRecovery::Runner {
                     owner: abort.owner.clone(),
@@ -406,5 +392,19 @@ impl Lane<'_> {
         self.runtime
             .abort_start(owner)
             .or_else(|_| self.runtime.recover_after_zero_process(owner))
+    }
+}
+
+fn settle_cleanup_err(active: Option<ActiveCodexOperation>) {
+    if let Some(active) = active {
+        active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
+    }
+}
+
+fn launch_setup_error(setup: super::super::CodexLaunchSetupError) -> CodexSessionError {
+    if setup == super::super::CodexLaunchSetupError::RunnerStartSignInRequired {
+        CodexSessionError::SignInRequired
+    } else {
+        CodexSessionError::LaunchSetup(setup)
     }
 }

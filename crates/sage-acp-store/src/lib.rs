@@ -99,7 +99,8 @@ pub use store::cancel::{begin_cancel, turn_is_terminal};
 pub use store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
 pub use store::chat_fork::{ForkSource, fork_source, install_fork, is_temporary};
 pub use store::chat_fork_lineage::{
-    ForkLineage, fork_lineage_for_child, rebind_fork_external_session, resolve_fork_lineage_chat,
+    ForkLineage, chat_exists, fork_lineage_for_child, rebind_fork_external_session,
+    resolve_fork_lineage_chat,
 };
 pub use store::child_transcript::live::{persist_live_item_in, persist_turn_status_in};
 pub use store::child_transcript::project_child_item_content;

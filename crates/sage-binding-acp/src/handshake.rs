@@ -185,6 +185,10 @@ impl StandardAcpHandshake {
             self.stage = Stage::Ready;
             return Err(StandardAcpHandshakeError::SignInRequired);
         }
+        if expected_id.is_some() && session_not_found(response) {
+            self.stage = Stage::Ready;
+            return Err(StandardAcpHandshakeError::SessionNotFound);
+        }
         let result = response
             .get("result")
             .filter(|value| value.is_object())
@@ -230,6 +234,26 @@ fn auth_refusal(response: &Value) -> bool {
         })
 }
 
+fn session_not_found(response: &Value) -> bool {
+    let Some(error) = response.get("error") else {
+        return false;
+    };
+    let code = error.get("code").and_then(Value::as_i64);
+    let Some(message) = error.get("message").and_then(Value::as_str) else {
+        return false;
+    };
+    if message.len() > 512 || !matches!(code, Some(-32600 | -32002 | -32602)) {
+        return false;
+    }
+    let lower = message.to_ascii_lowercase();
+    lower.contains("not found")
+        || lower.contains("no rollout")
+        || lower.contains("unknown session")
+        || lower.contains("unknown thread")
+        || lower.contains("no such session")
+        || lower.contains("does not exist")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum StandardAcpHandshakeError {
     #[error("standard ACP frame is invalid")]
@@ -238,4 +262,6 @@ pub enum StandardAcpHandshakeError {
     Operation,
     #[error("standard ACP harness requires sign-in")]
     SignInRequired,
+    #[error("standard ACP session was not found")]
+    SessionNotFound,
 }

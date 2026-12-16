@@ -10,6 +10,7 @@ pub(crate) mod file_artifact;
 pub(crate) mod fingerprint;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixture_observation;
+pub(crate) mod fork_rebind_identity_guard;
 pub(crate) mod identity;
 pub(crate) mod imported_history;
 pub(crate) mod item_updated_index;

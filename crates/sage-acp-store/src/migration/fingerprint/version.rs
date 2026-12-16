@@ -94,7 +94,7 @@ pub(super) fn reject_version(stored_version: i64) -> AppResult<()> {
 
 const FIRST_RANKED_VERSION: u32 = 5;
 
-const RANKED_CHAIN: [SchemaClass; 36] = [
+const RANKED_CHAIN: [SchemaClass; 37] = [
     SchemaClass::CurrentV5,
     SchemaClass::CurrentV6,
     SchemaClass::CurrentV7,
@@ -131,6 +131,7 @@ const RANKED_CHAIN: [SchemaClass; 36] = [
     SchemaClass::CurrentItemUpdatedIndex,
     SchemaClass::CurrentTurnAppClosedReason,
     SchemaClass::CurrentChatProjectMoveGuard,
+    SchemaClass::CurrentForkRebindIdentityGuard,
 ];
 
 impl SchemaClass {

@@ -25,6 +25,8 @@ pub enum RunnerStartSubstep {
     SessionNew,
     SessionResume,
     SessionLoad,
+    SessionNotFound,
+    SignInRequired,
     ActivationCommit,
     ReadyHandoff,
     Timeout,

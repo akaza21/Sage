@@ -359,6 +359,12 @@ where
             ActivationPumpError::Adapter(
                 sage_acp_core::AdapterRuntimeError::MandatoryDenyTeardown,
             ) => TeardownCause::MandatoryDenyFailure,
+            ActivationPumpError::Adapter(sage_acp_core::AdapterRuntimeError::SessionNotFound) => {
+                TeardownCause::SessionNotFound
+            }
+            ActivationPumpError::Adapter(sage_acp_core::AdapterRuntimeError::SignInRequired) => {
+                TeardownCause::SignInRequired
+            }
             _ => TeardownCause::PumpFailure,
         })
     }

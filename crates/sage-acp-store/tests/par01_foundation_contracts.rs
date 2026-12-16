@@ -717,29 +717,55 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         sage_acp_store::load_chat_page(&db.connection(), project_id.clone(), child1.clone(), None)
             .unwrap();
     let child_sid = child_page.current_session_id.expect("child head session");
-    let rebound_sid = sage_acp_store::rebind_fork_external_session(
-        &db,
-        &project_id,
-        &child1,
-        &child_sid,
-        &ExternalId::new("e", "ext-fork-reborn").unwrap(),
-        515,
-    )
-    .expect("P2-1: rebind installs fresh immutable head session for unstarted cold fork");
-    assert_ne!(rebound_sid, child_sid);
-    let rebound_page =
-        sage_acp_store::load_chat_page(&db.connection(), project_id.clone(), child1.clone(), None)
-            .unwrap();
-    assert_eq!(rebound_page.current_session_id.as_ref(), Some(&rebound_sid));
+    // P3-1 / v41: rebinding an unstarted cold forked child updates external_session_id in place
+    // so 40 consecutive restarts never consume SESSIONS_PER_CHAT = 32 capacity.
+    for n in 1..=40 {
+        let ext = ExternalId::new("e", format!("ext-fork-reborn-{n}")).unwrap();
+        let rebound_sid = sage_acp_store::rebind_fork_external_session(
+            &db,
+            &project_id,
+            &child1,
+            &child_sid,
+            &ext,
+            515 + n,
+        )
+        .expect(
+            "P3-1: v41 rebind updates unstarted cold fork in place without hitting 32-session cap",
+        );
+        assert_eq!(rebound_sid, child_sid);
+    }
+    let session_count: i64 = db
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM agent_sessions WHERE chat_id=?1",
+            [child1.as_str()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        session_count, 1,
+        "P3-1: 40 rebinds must stay on 1 session row"
+    );
     let rebound_ext: String = db
         .connection()
         .query_row(
             "SELECT external_session_id FROM agent_sessions WHERE id=?1",
-            [rebound_sid.as_str()],
+            [child_sid.as_str()],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(rebound_ext, "ext-fork-reborn");
+    assert_eq!(rebound_ext, "ext-fork-reborn-40");
+    // Non-fork sessions must still reject external_session_id mutation under the v41 trigger.
+    let non_fork_mut = db.write_connection().unwrap().execute(
+        "UPDATE agent_sessions SET external_session_id='illegal-overwrite' WHERE id=?1",
+        [session_id.as_str()],
+    );
+    assert!(
+        non_fork_mut.is_err(),
+        "P3-1/v41: non-fork session external_session_id must remain immutable"
+    );
+    assert!(sage_acp_store::chat_exists(&db, chat_id.as_str()));
+    assert!(!sage_acp_store::chat_exists(&db, "chat-does-not-exist"));
 
     let turn2_id = SageTurnId::parse("turn-par01-2").unwrap();
     let mut conn = db.write_connection().unwrap();

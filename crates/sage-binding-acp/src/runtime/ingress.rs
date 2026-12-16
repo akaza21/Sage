@@ -371,6 +371,7 @@ impl StandardResourceMapper for MapperBridge<'_> {
 pub(super) fn handshake_error(error: StandardAcpHandshakeError) -> AdapterRuntimeError {
     match error {
         StandardAcpHandshakeError::SignInRequired => AdapterRuntimeError::SignInRequired,
+        StandardAcpHandshakeError::SessionNotFound => AdapterRuntimeError::SessionNotFound,
         StandardAcpHandshakeError::Frame | StandardAcpHandshakeError::Operation => {
             AdapterRuntimeError::Frame
         }

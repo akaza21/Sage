@@ -33,6 +33,8 @@ pub enum TeardownCause {
     RefusedVersion {
         observed: sage_acp_protocol::contract::RequiredText<64>,
     },
+    SessionNotFound,
+    SignInRequired,
     HostTermination,
 }
 
@@ -107,6 +109,8 @@ impl From<TeardownCause> for sage_acp_protocol::lifecycle::TurnTerminalReason {
             TeardownCause::RefusedVersion { .. } => Self::RefusedVersion,
             TeardownCause::PumpFailure
             | TeardownCause::MandatoryDenyFailure
+            | TeardownCause::SessionNotFound
+            | TeardownCause::SignInRequired
             | TeardownCause::DeliveryUnknown => Self::Other,
         }
     }
@@ -263,6 +267,8 @@ pub(super) fn tree_exit(cause: TeardownCause) -> TreeExit {
         | TeardownCause::MandatoryDenyFailure
         | TeardownCause::DeliveryUnknown
         | TeardownCause::RefusedVersion { .. }
+        | TeardownCause::SessionNotFound
+        | TeardownCause::SignInRequired
         | TeardownCause::ReaderIo => TreeExit::ProtocolFailure,
     }
 }
