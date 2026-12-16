@@ -89,115 +89,89 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
     let _ = std::fs::remove_dir_all(&profile);
 }
 
-#[test]
-fn concurrent_child_spawns_do_not_inherit_fd34_pipe_handles() {
+fn read_eof_within(mut file: std::fs::File, timeout: std::time::Duration) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut sink = Vec::new();
+        let ok = std::io::Read::read_to_end(&mut file, &mut sink).is_ok();
+        let _ = tx.send(ok);
+    });
+    rx.recv_timeout(timeout).unwrap_or(false)
+}
+
+fn run_fd34_race(use_lock: bool, iterations: usize, timeout: std::time::Duration) -> usize {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
-    use std::time::{Duration, Instant};
-
     let cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
     let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = Arc::clone(&stop);
-    let cmd_bg = cmd.clone();
-    // P2-2: tight zero-sleep concurrent production spawn loop across 20 piped spawns; keeps up to
-    // 6 live `cmd /c more` children rotating for the full test so any leaked fd 4 blocks `read_to_end`.
-    let spawner = std::thread::spawn(move || {
-        let mut children: Vec<std::process::Child> = Vec::new();
-        while !stop_bg.load(Ordering::Relaxed) {
-            let mut c = std::process::Command::new(&cmd_bg);
-            c.args(["/c", "more"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            if let Ok(ch) = sage_process::spawn::spawn_std(&mut c) {
-                children.push(ch);
-                if children.len() > 6 {
-                    let mut oldest = children.remove(0);
-                    let _ = oldest.kill();
-                    let _ = oldest.wait();
+    let mut spawners = Vec::new();
+    // Keep ALL spawned children alive for the whole loop (zero rotation/early kills) so any child
+    // that inherits fd 4 holds it open past `timeout` and is guaranteed to be observed.
+    for _ in 0..2 {
+        let stop_bg = Arc::clone(&stop);
+        let cmd_bg = cmd.clone();
+        spawners.push(std::thread::spawn(move || {
+            let mut children: Vec<std::process::Child> = Vec::new();
+            while !stop_bg.load(Ordering::Relaxed) && children.len() < 80 {
+                let mut c = std::process::Command::new(&cmd_bg);
+                c.args(["/c", "more"])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                let res = if use_lock {
+                    sage_process::spawn::spawn_std(&mut c)
+                } else {
+                    c.spawn()
+                };
+                if let Ok(ch) = res {
+                    children.push(ch);
                 }
             }
-        }
-        children
-    });
-    for _ in 0..20 {
+            children
+        }));
+    }
+    let mut leaks = 0usize;
+    for _ in 0..iterations {
         let args = vec!["/c".to_owned(), "exit 0".to_owned()];
-        let (mut proc, to_child, mut from_child) =
+        let (mut proc, to_child, from_child) =
             spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
         drop(to_child);
-        let started = Instant::now();
-        let mut sink = Vec::new();
-        std::io::Read::read_to_end(&mut from_child, &mut sink).expect("read EOF");
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "P2-2: concurrent child must not hold fd 4 open ({:?})",
-            started.elapsed()
-        );
+        if !read_eof_within(from_child, timeout) {
+            leaks += 1;
+        }
         proc.terminate();
+        if !use_lock && leaks > 0 {
+            break;
+        }
     }
     stop.store(true, Ordering::Relaxed);
-    for mut ch in spawner.join().expect("spawner thread") {
-        let _ = ch.kill();
-        let _ = ch.wait();
+    for h in spawners {
+        for mut ch in h.join().expect("spawner thread") {
+            let _ = ch.kill();
+            let _ = ch.wait();
+        }
     }
+    leaks
 }
 
 #[test]
-fn non_inheritable_handle_list_prevents_unserialized_raw_spawn_leak() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-    use std::time::{Duration, Instant};
-
-    let cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = Arc::clone(&stop);
-    let cmd_bg = cmd.clone();
-    // P2-2: spawn plain `std::process::Command` WITHOUT taking `PIPE_SPAWN_LOCK` concurrently
-    // with `spawn_with_fd34_pipes`. Because `create_anon_pipe` creates non-inheritable ends and
-    // Rust stdlib + `spawn_with_fd34_pipes` both use `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, zero
-    // unserialized child inherits fd 4 even under a tight unthrottled spawn loop.
-    let spawner = std::thread::spawn(move || {
-        let mut children: Vec<std::process::Child> = Vec::new();
-        while !stop_bg.load(Ordering::Relaxed) {
-            if let Ok(ch) = std::process::Command::new(&cmd_bg)
-                .args(["/c", "more"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
-                children.push(ch);
-                if children.len() > 6 {
-                    let mut oldest = children.remove(0);
-                    let _ = oldest.kill();
-                    let _ = oldest.wait();
-                }
-            }
-        }
-        children
-    });
-    for _ in 0..20 {
-        let args = vec!["/c".to_owned(), "exit 0".to_owned()];
-        let (mut proc, to_child, mut from_child) =
-            spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
-        drop(to_child);
-        let started = Instant::now();
-        let mut sink = Vec::new();
-        std::io::Read::read_to_end(&mut from_child, &mut sink).expect("read EOF");
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "P2-2: unserialized child must not inherit fd 4 ({:?})",
-            started.elapsed()
-        );
-        proc.terminate();
-    }
-    stop.store(true, Ordering::Relaxed);
-    for mut ch in spawner.join().expect("spawner thread") {
-        let _ = ch.kill();
-        let _ = ch.wait();
-    }
+fn concurrent_child_spawns_do_not_inherit_fd34_pipe_handles() {
+    use std::time::Duration;
+    // P2-2: Rust's `std::process::Command::spawn` on Windows calls `CreateProcessW(bInheritHandles=TRUE)`
+    // without a handle list, so an unlocked concurrent spawn races with `spawn_with_fd34_pipes`'s
+    // `set_inheritable` + `CreateProcessW` window and inherits fd 4.
+    // Phase 1 proves this test catches real leaks when `PIPE_SPAWN_LOCK` is bypassed.
+    let unlocked_leaks = run_fd34_race(false, 40, Duration::from_millis(500));
+    assert!(
+        unlocked_leaks >= 1,
+        "P2-2: unlocked std::process::Command::spawn must leak fd 4 at least once in 40 runs so the test has real discriminating power"
+    );
+    // Phase 2 proves `sage_process::spawn::spawn_std` (which holds `PIPE_SPAWN_LOCK`) never leaks.
+    let locked_leaks = run_fd34_race(true, 40, Duration::from_millis(500));
+    assert_eq!(
+        locked_leaks, 0,
+        "P2-2: locked spawn_std must leak fd 4 zero times across 40 concurrent piped spawns"
+    );
 }

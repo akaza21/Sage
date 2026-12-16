@@ -9,7 +9,7 @@ pub const MAX_PAGE: u32 = 100;
 pub const MAX_HIGHLIGHTS: u32 = 12;
 pub const MAX_SEARCH_CHARS: usize = 256;
 pub const MAX_REMOVE: usize = 100;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +100,11 @@ fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
                updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
              ) STRICT;
              CREATE INDEX IF NOT EXISTS origin_favicons_by_time ON origin_favicons(updated_at);",
+        )?;
+    }
+    if version < 3 {
+        transaction.execute_batch(
+            "CREATE INDEX IF NOT EXISTS browser_visits_by_url ON browser_visits(url);",
         )?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;

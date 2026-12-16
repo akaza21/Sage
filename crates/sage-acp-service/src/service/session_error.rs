@@ -44,6 +44,18 @@ impl CodexSessionError {
             _ => Self::LaunchSetup(CodexLaunchSetupError::RuntimeConstruction),
         }
     }
+
+    /// True only when cold session activation failed specifically at session resume/load
+    /// (for example, an unstarted fork whose in-memory harness thread was lost on restart).
+    pub fn is_session_resume_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::LaunchSetup(
+                CodexLaunchSetupError::RunnerStartSessionResume
+                    | CodexLaunchSetupError::RunnerStartSessionLoad
+            )
+        )
+    }
 }
 
 #[derive(Debug)]

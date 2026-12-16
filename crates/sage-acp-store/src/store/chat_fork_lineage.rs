@@ -136,16 +136,17 @@ pub fn rebind_fork_external_session(
             resource: "forkRebind",
         });
     }
-    let (binding_id, binding_digest, harness_version, model_id, capabilities, old_state): (
+    let (binding_id, binding_digest, harness_version, model_id, capabilities, old_state, existing_ext): (
         String,
         String,
         Option<String>,
         Option<String>,
         String,
         String,
+        Option<String>,
     ) = tx
         .query_row(
-            "SELECT binding_id,binding_digest,harness_version,model_id,capabilities_json,state
+            "SELECT binding_id,binding_digest,harness_version,model_id,capabilities_json,state,external_session_id
              FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND residency='cold'",
             params![session_id.as_str(), project_id.as_str(), chat_id.as_str()],
             |r| {
@@ -156,6 +157,7 @@ pub fn rebind_fork_external_session(
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
+                    r.get(6)?,
                 ))
             },
         )
@@ -163,6 +165,11 @@ pub fn rebind_fork_external_session(
         .ok_or(StoreError::Conflict {
             resource: "forkRebind",
         })?;
+    if existing_ext.as_deref() == Some(external_session_id.as_str())
+        && !matches!(old_state.as_str(), "closed" | "failed" | "incompatible")
+    {
+        return Ok(session_id.clone());
+    }
     ensure_session_capacity(&tx, project_id, chat_id)?;
     let ordinal: i64 = tx.query_row(
         "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",

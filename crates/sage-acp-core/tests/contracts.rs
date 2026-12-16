@@ -472,13 +472,18 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         sanitize_permission_command_with_roots(r"echo hello \", &[root]),
         Err(CommandSummaryError::Hidden)
     );
-    // P3-16 / P3-3: non-Windows-rooted POSIX backslash escapes in a token with `\ ` unescape
-    // to cooked form (`fi\le:///etc/a\b\ c` -> `file:///etc/ab c`), so permission redaction catches
-    // obfuscated `file://` URLs while keeping benign relative paths displayable.
-    assert_eq!(
-        sanitize_permission_command_with_roots(r"curl fi\le:///etc/a\b\ c", &[root]),
-        Err(CommandSummaryError::Hidden),
-        "P3-3: POSIX backslash unescaping must expose obfuscated file:// URL to absolute-path guard"
+    // P3-16 / P3-3 / P3-18: non-Windows-rooted POSIX backslash escapes in a token with `\ ` unescape
+    // to cooked form (`pa\ssword=hunter2\ x` -> `password=hunter2 x`). Without `token_has_posix_escaped_space`,
+    // `is_windows_path_backslash` treats `pa\s` as a Windows path separator so `cooked` stays `pa\ssword=...`
+    // and leaks `hunter2`; with it, `cooked` becomes `password=hunter2 x` and `redact_tokens` redacts it.
+    let obfuscated_secret =
+        sanitize_permission_command_with_roots(r"env pa\ssword=hunter2\ x echo ok", &[root])
+            .expect("P3-18: command remains displayable with obfuscated assignment redacted");
+    assert!(
+        !obfuscated_secret.as_str().contains("hunter2")
+            && obfuscated_secret.as_str().contains("[redacted]"),
+        "P3-18: POSIX backslash unescaping must expose obfuscated password= assignment (fails without token_has_posix_escaped_space): {}",
+        obfuscated_secret.as_str()
     );
     let posix_esc = sanitize_permission_command_with_roots(r"rm -rf a\b\ c", &[root])
         .expect("P3-16: benign POSIX escaped-space path stays displayable");
