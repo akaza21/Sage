@@ -2164,8 +2164,8 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         "BP-8 E2E: downloaded file must stay strictly inside dest_dir ({final_path:?})"
     );
     assert!(
-        !base.join("evil name.txt").exists(),
-        "BP-8 E2E: traversal payload must not escape dest_dir"
+        !std::env::temp_dir().join("evil name.txt").exists(),
+        "BP-8 E2E: traversal payload must not escape dest_dir into parent temp_dir"
     );
     assert_eq!(
         std::fs::read_to_string(&final_path).expect("real Chromium /dl file"),
@@ -2564,13 +2564,26 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                     hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
                 }
             }
-            if path == "/page-hdrs" || path == "/worker-hdrs" || path == "/popup-hdrs" {
-                cap_srv.lock().unwrap().insert(path.to_owned(), hdrs);
+            let route = path.split('?').next().unwrap_or(path);
+            if matches!(
+                route,
+                "/page-hdrs" | "/worker-hdrs" | "/nested-worker-hdrs" | "/popup-hdrs"
+            ) {
+                if route == "/nested-worker-hdrs" {
+                    hdrs.insert("x-nested-path".to_owned(), path.to_owned());
+                }
+                cap_srv.lock().unwrap().insert(route.to_owned(), hdrs);
             }
-            let (ct, body) = match path {
+            let (ct, body) = match route {
                 "/worker.js" => (
                     "application/javascript",
-                    "fetch('/worker-hdrs').then(()=>postMessage('ok'));",
+                    "const nw=new Worker('/nested-worker.js');\
+                     nw.onmessage=()=>fetch('/worker-hdrs').then(()=>postMessage('ok'));",
+                ),
+                "/nested-worker.js" => (
+                    "application/javascript",
+                    "fetch('/nested-worker-hdrs?ua='+encodeURIComponent(navigator.userAgent))\
+                     .then(()=>postMessage('ok'));",
                 ),
                 "/shadow-scroll" => (
                     "text/html",
@@ -2586,7 +2599,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                      <body style='margin:0;height:2400px;background:#fff'>\
                      <script>let stalled=false;\
                      window.addEventListener('wheel',()=>{if(!stalled){stalled=true;\
-                     const end=performance.now()+5600;while(performance.now()<end){}}},{passive:false});\
+                     const end=performance.now()+3600;while(performance.now()<end){}}},{passive:false});\
                      window.addEventListener('scroll',()=>{document.title='W'+Math.round(window.scrollY)});\
                      </script></body></html>",
                 ),
@@ -2644,6 +2657,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         let g = captured.lock().unwrap();
         if g.contains_key("/page-hdrs")
             && g.contains_key("/worker-hdrs")
+            && g.contains_key("/nested-worker-hdrs")
             && g.contains_key("/popup-hdrs")
         {
             break;
@@ -2658,6 +2672,16 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let worker = g
         .get("/worker-hdrs")
         .expect("P2-7: dedicated worker fetch reached server");
+    let nested = g
+        .get("/nested-worker-hdrs")
+        .expect("W53-P3-5: nested dedicated worker fetch reached server");
+    let nested_path = nested
+        .get("x-nested-path")
+        .expect("W53-P3-5: nested worker query path recorded");
+    assert!(
+        !nested_path.contains("HeadlessChrome"),
+        "W53-P3-5: nested worker navigator.userAgent leaked HeadlessChrome: {nested_path}"
+    );
     let popup = g
         .get("/popup-hdrs")
         .expect("W50-P2-3: user-activated popup link fetch reached server");
@@ -2675,10 +2699,14 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         let wv = worker
             .get(hdr)
             .unwrap_or_else(|| panic!("PP1: worker missing {hdr}"));
+        let nv = nested
+            .get(hdr)
+            .unwrap_or_else(|| panic!("W53-P3-5: nested worker missing {hdr}"));
         let popv = popup
             .get(hdr)
             .unwrap_or_else(|| panic!("PP1: popup missing {hdr}"));
         assert_eq!(wv, pv, "PP1: worker {hdr} must match page");
+        assert_eq!(nv, pv, "W53-P3-5: nested worker {hdr} must match page");
         assert_eq!(popv, pv, "PP1: popup {hdr} must match page");
         assert!(
             !pv.contains("HeadlessChrome"),
@@ -2779,7 +2807,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
             "P2-5: masked PNG must contain #18181b mask pixels"
         );
     });
-    // PP2 / W52-P2-2: one timed-out wheel round-trip (5.6s JS stall > 5s INPUT_TIMEOUT) must
+    // PP2 / W52-P2-2: one timed-out wheel round-trip (3.6s JS stall > 3s INPUT_TIMEOUT) must
     // recover cleanly so wheel #2 advances scrollY PAST wheel #1's settled y1 AND repaints a new
     // LiveFrame (distinct Arc pointer).
     bp.update_in(&mut vcx, |b, w, cx| {
@@ -2813,7 +2841,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         });
     };
     send_wheel(&mut vcx);
-    std::thread::sleep(std::time::Duration::from_millis(6200));
+    std::thread::sleep(std::time::Duration::from_millis(4200));
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let y1 = read_wy(&vcx).unwrap_or(0);
@@ -2823,9 +2851,16 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                 .map(|img| std::sync::Arc::as_ptr(&img) as usize)
         })
         .unwrap_or(0);
-    send_wheel(&mut vcx);
+    // W53-P2-1 / W54 wheel burst: 5 ticks in rapid succession must advance scrollY and deliver
+    // a new screencast frame quickly without blocking 180 ms serially per tick.
+    let burst_t0 = std::time::Instant::now();
+    for _ in 0..5 {
+        send_wheel(&mut vcx);
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
     let (mut y2, mut repainted) = (y1, false);
-    let sc_dl = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let sc_dl = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while std::time::Instant::now() < sc_dl {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
@@ -2839,14 +2874,15 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         {
             repainted = true;
         }
-        if y2 > y1 + 20 && repainted {
+        if y2 > y1 + 40 && repainted {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(25));
     }
     assert!(
-        y2 > y1 + 20 && repainted,
-        "PP2: wheel #2 must advance past wheel #1 (y1={y1}, y2={y2}) AND repaint frame (repainted={repainted})"
+        y2 > y1 + 40 && repainted && burst_t0.elapsed() < std::time::Duration::from_secs(3),
+        "PP2: 5-tick burst after timeout must advance (y1={y1}, y2={y2}) AND repaint quickly (repainted={repainted}, elapsed={:?})",
+        burst_t0.elapsed()
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

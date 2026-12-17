@@ -87,11 +87,6 @@ impl BrowserHistory {
         !self.native_diverged
     }
 
-    pub(crate) fn mark_native_diverged(&mut self) {
-        self.native_diverged = true;
-        self.retry_available = false;
-    }
-
     fn retry_or_fail(&mut self, index: usize, target: String) -> Option<String> {
         self.native_diverged = true;
         if self.retry_available {

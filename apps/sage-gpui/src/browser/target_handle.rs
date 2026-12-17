@@ -141,6 +141,10 @@ pub(super) fn acquire_browser_target(
         let target =
             spawn_headless_target(binary, width, height, artifact_sandbox_allowed_url, None)?;
         let session_id = attach_isolated_page(&target)?;
+        // W53-P3-5: strip `HeadlessChrome/` on isolated artifact sandboxes via the shared helper.
+        if let Some(ua) = super::chromium_launch::fallback_ua_override(&target.version_info) {
+            super::shared_host::apply_client_identity(&target.bus, &session_id, &ua, false);
+        }
         return Ok((BrowserTargetHandle::Isolated { target, session_id }, false));
     }
     let (host, target_id, session_id, warn) =

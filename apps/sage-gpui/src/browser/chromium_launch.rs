@@ -1,7 +1,7 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
 mod identity;
-pub(super) use identity::probe_startup_identity;
+pub(super) use identity::{fallback_ua_override, probe_startup_identity};
 
 #[cfg(unix)]
 use std::fs::File;
@@ -318,11 +318,7 @@ pub fn build_chromium_launch_args_for_mode(
     args.extend([
         format!("--user-data-dir={}", profile_dir.display()),
         format!("--window-size={width},{height}"),
-        if sb {
-            "about:blank".to_owned()
-        } else {
-            "chrome://version".to_owned()
-        },
+        "about:blank".to_owned(),
     ]);
     args
 }

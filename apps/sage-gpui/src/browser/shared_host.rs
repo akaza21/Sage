@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 
 use serde_json::{Value, json};
 
@@ -23,21 +23,28 @@ const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 type PopupSenderMap = Arc<Mutex<HashMap<String, mpsc::SyncSender<(String, String)>>>>;
 type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
-fn apply_client_identity(bus: &CdpPipeBus, sid: &str, identity: &Value) {
+pub(super) fn apply_client_identity(
+    bus: &CdpPipeBus,
+    sid: &str,
+    identity: &Value,
+    is_worker: bool,
+) {
+    if is_worker {
+        // W54 (PP1): worker targets require `Network.enable` before `Network.setUserAgentOverride`
+        // stamps `Sec-CH-UA` headers on worker `fetch()` requests.
+        let _ = bus.send_command_async(
+            Some(sid),
+            "Network.enable",
+            json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 }),
+        );
+    } else {
+        let _ = bus.send_command_async(
+            Some(sid),
+            "Emulation.setUserAgentOverride",
+            identity.clone(),
+        );
+    }
     let _ = bus.send_command_async(Some(sid), "Network.setUserAgentOverride", identity.clone());
-}
-
-pub(super) fn auto_attach_params(types: &[&str]) -> Value {
-    let filter: Vec<Value> = types
-        .iter()
-        .map(|t| json!({ "type": t, "exclude": false }))
-        .collect();
-    json!({
-        "autoAttach": true,
-        "waitForDebuggerOnStart": true,
-        "flatten": true,
-        "filter": filter,
-    })
 }
 
 pub(super) struct SharedBrowserHost {
@@ -96,7 +103,11 @@ impl SharedBrowserHost {
     fn create_page_target_inner(&self) -> Result<(String, String), String> {
         let created = self
             .bus
-            .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
+            .send_command(
+                None,
+                "Target.createTarget",
+                json!({ "url": "about:blank", "newWindow": true }),
+            )
             .map_err(|e| e.into_message())?;
         let target_id = created["targetId"]
             .as_str()
@@ -132,7 +143,7 @@ impl SharedBrowserHost {
         let session_id = self.bus.attach_target_id(target_id).inspect_err(|_| {
             self.close_page_target(target_id, None);
         })?;
-        apply_client_identity(&self.bus, &session_id, &self.client_identity);
+        apply_client_identity(&self.bus, &session_id, &self.client_identity, false);
         Ok(session_id)
     }
 
@@ -170,16 +181,20 @@ impl SharedBrowserHost {
                     if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_str)
                         && let Some(bus) = bus.upgrade()
                     {
-                        apply_client_identity(&bus, sid, &identity);
-                        if msg
+                        let ttype = msg
                             .pointer("/params/targetInfo/type")
-                            .and_then(Value::as_str)
-                            == Some("iframe")
-                        {
+                            .and_then(Value::as_str);
+                        let is_worker =
+                            matches!(ttype, Some("worker" | "shared_worker" | "service_worker"));
+                        apply_client_identity(&bus, sid, &identity, is_worker);
+                        // W53-P3-5: recurse auto-attach on both iframes and workers (no `filter`,
+                        // since session-level Target.setAutoAttach rejects `filter` on non-browser
+                        // targets) so nested dedicated workers inherit client identity before running.
+                        if matches!(ttype, Some("iframe" | "worker")) {
                             let _ = bus.send_command_async(
                                 Some(sid),
                                 "Target.setAutoAttach",
-                                auto_attach_params(&["iframe", "worker"]),
+                                json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
                             );
                         }
                         if msg
@@ -244,16 +259,23 @@ impl SharedBrowserHost {
             "Target.setDiscoverTargets",
             json!({ "discover": true }),
         );
+        let filter: Vec<Value> = [
+            "page",
+            "worker",
+            "shared_worker",
+            "service_worker",
+            "iframe",
+        ]
+        .into_iter()
+        .map(|t| json!({ "type": t, "exclude": false }))
+        .collect();
         let _ = self.bus.send_command(
             None,
             "Target.setAutoAttach",
-            auto_attach_params(&[
-                "page",
-                "worker",
-                "shared_worker",
-                "service_worker",
-                "iframe",
-            ]),
+            json!({
+                "autoAttach": true, "waitForDebuggerOnStart": true,
+                "flatten": true, "filter": filter,
+            }),
         );
     }
 
@@ -279,14 +301,10 @@ impl SharedBrowserHost {
     }
 }
 
-static SHARED_HOST: OnceLock<Mutex<Weak<SharedBrowserHost>>> = OnceLock::new();
-
-fn shared_host_slot() -> &'static Mutex<Weak<SharedBrowserHost>> {
-    SHARED_HOST.get_or_init(|| Mutex::new(Weak::new()))
-}
+static SHARED_HOST: Mutex<Weak<SharedBrowserHost>> = Mutex::new(Weak::new());
 
 fn live_shared_host() -> Option<Arc<SharedBrowserHost>> {
-    shared_host_slot()
+    SHARED_HOST
         .try_lock()
         .ok()
         .and_then(|g| g.upgrade())
@@ -308,7 +326,7 @@ pub fn shared_host_memory_bytes() -> u64 {
 /// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently
 /// running shared Chromium host (`BP-7`, `P3-9`). Returns `false` if no shared host is alive.
 pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool {
-    let Some(host) = lock(shared_host_slot()).upgrade() else {
+    let Some(host) = lock(&SHARED_HOST).upgrade() else {
         return false;
     };
     if !host.is_alive() {
@@ -328,7 +346,7 @@ pub(super) fn acquire_shared_host_tab(
     height: u32,
     persistent_profile_dir: Option<&Path>,
 ) -> Result<(Arc<SharedBrowserHost>, String, String, bool), String> {
-    let mut slot = lock(shared_host_slot());
+    let mut slot = lock(&SHARED_HOST);
     if let Some(host) = slot.upgrade() {
         if host.is_alive() {
             if let Ok((target_id, session_id)) = host.create_page_target() {
@@ -345,6 +363,9 @@ pub(super) fn acquire_shared_host_tab(
     let download_staging_dir = profile.dir.join("downloads-staging");
     let target = spawn_headless_target(binary, width, height, None, Some(profile))?;
     let bus = Arc::clone(&target.bus);
+    let version_info = target.version_info.clone();
+    // W53-P2-3: probe startup identity before switching global download staging.
+    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info);
     let download_host_gen = super::downloads::configure_download_staging(
         download_staging_dir.clone(),
         Some(Arc::downgrade(&bus)),
@@ -360,8 +381,6 @@ pub(super) fn acquire_shared_host_tab(
     ) {
         tracing::warn!(error = %err.into_message(), "Browser.setDownloadBehavior failed");
     }
-    let version_info = target.version_info.clone();
-    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info)?;
     let host = Arc::new(SharedBrowserHost {
         bus: Arc::clone(&bus),
         ephemeral_fallback,
