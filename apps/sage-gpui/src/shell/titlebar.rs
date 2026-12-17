@@ -337,10 +337,13 @@ pub(crate) fn render_titlebar(
                 .justify_between()
                 .window_control_area(WindowControlArea::Drag)
                 .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                    // S-032: on Windows, `WindowControlArea::Drag` (`HTCAPTION`) already toggles
+                    // maximize/restore natively on double-click; calling `zoom_window()` too would
+                    // immediately toggle it right back.
                     if !window.default_prevented() && ev.click_count == 2 {
                         if cfg!(target_os = "macos") {
                             window.titlebar_double_click();
-                        } else {
+                        } else if !cfg!(target_os = "windows") {
                             window.zoom_window();
                         }
                     }

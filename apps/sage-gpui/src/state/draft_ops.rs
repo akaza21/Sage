@@ -311,6 +311,7 @@ impl WorkbenchState {
                         .settings()
                         .clear_agent_chat_split(target_project_id);
                     self.split_chats = None;
+                    self.chat_pages.remove(&cid);
                     self.reload_bootstrap_selecting(Some(cid.clone()));
                     if self.active_project.as_ref().map(|p| p.id.as_str())
                         != Some(target_project_id)
@@ -344,6 +345,7 @@ impl WorkbenchState {
                 .is_ok()
         {
             self.clear_project_split_if_contains(&src_pid, &cid);
+            self.chat_pages.remove(&cid);
             self.reload_bootstrap_selecting(Some(cid.clone()));
             self.select_chat_in_project(target_project_id, cid, cx);
             self.refresh_active_repositories_async(target, cx);

@@ -110,9 +110,9 @@ pub(super) fn render_voice(
         .as_ref()
         .and_then(|s| s.ort_platform.zip(s.ort_library))
     {
-        Some((platform, lib)) => format!("{platform} ({lib})"),
-        None if view.voice_loading => "Checking platform support…".to_owned(),
-        None => "No prebuilt ONNX runtime for this target".to_owned(),
+        Some(_) => "Ready on this device".to_owned(),
+        None if view.voice_loading => "Checking device support…".to_owned(),
+        None => "Offline speech is not available on this platform".to_owned(),
     };
     let files_text = match view.voice_probe.as_ref() {
         Some(status) if status.ready => {
@@ -185,7 +185,7 @@ pub(super) fn render_voice(
                     palette,
                     &mono,
                 ))
-                .child(meta_kv("ONNX Runtime", ort_text, palette, &mono))
+                .child(meta_kv("Speech Engine", ort_text, palette, &mono))
                 .child(meta_kv("Local Cache", files_text, palette, &mono))
                 .when_some(progress_block, |el, block| el.child(block))
                 .when_some(voice_ui.error.clone(), |el, err| {
@@ -206,7 +206,7 @@ pub(super) fn render_voice(
                             .min_w(px(200.0))
                             .text_size(px(12.0))
                             .text_color(palette.text_muted)
-                            .child("SHA-256 verified downloads. Runs out-of-process with zero idle RAM until dictation starts."),
+                            .child("Verified offline downloads. Uses no memory until you start dictation."),
                     )
                     .child(
                         h_flex()
@@ -297,7 +297,7 @@ pub(super) fn render_voice(
         .child(divider(palette))
         .child(setting_row(
             "Idle Model Unload",
-            "Release ONNX runtime RAM automatically after inactivity.",
+            "Free speech engine memory automatically after inactivity.",
             palette,
             segmented_bar(palette).children(IDLE_UNLOAD_OPTIONS.iter().enumerate().map(
                 |(idx, (secs, label))| {
@@ -320,7 +320,7 @@ pub(super) fn render_voice(
         .gap(px(24.0))
         .child(section_header(
             "Voice",
-            "Offline Parakeet ONNX speech-to-text models, microphone selection, and worker unload.",
+            "Offline speech-to-text models, microphone selection, and idle memory release.",
             palette,
         ))
         .child(
@@ -330,7 +330,7 @@ pub(super) fn render_voice(
                 .gap(px(10.0))
                 .child(subsection_header_with_right(
                     "Speech Engine",
-                    Some("Local sage-voice worker status and ONNX model cache.".into()),
+                    Some("Local speech engine status and downloaded voice models.".into()),
                     status_badge(badge_label, badge_bg, badge_fg),
                     palette,
                 ))

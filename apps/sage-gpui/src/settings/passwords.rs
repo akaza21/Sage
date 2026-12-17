@@ -179,7 +179,7 @@ pub(super) fn render_passwords(
         .gap(px(24.0))
         .child(page_header_with_actions(
             "Passwords & Autofill",
-            "Zero-exposure encrypted local vault and external CLI password managers.",
+            "Encrypted local password vault and external password managers.",
             palette,
             icon_action_button(
                 "refresh-passwords",
@@ -277,7 +277,7 @@ fn render_vault_card(
             el.child(divider(palette)).child(
                 card_row().child(
                     div().text_size(px(12.5)).text_color(palette.text_muted).child(
-                        "Local DPAPI encrypted storage is available on Windows. Use an external CLI provider above on this platform.",
+                        "Local encrypted password storage is available on Windows. Use an external password manager above on this platform.",
                     ),
                 ),
             )

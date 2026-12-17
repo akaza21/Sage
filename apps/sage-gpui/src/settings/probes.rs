@@ -13,14 +13,22 @@ use crate::runtime::{BackendRuntime, ExternalVaultProvider, probe_external_vault
 pub const RESOURCES_AUTO_POLL_INTERVAL_SECS: u64 = 3;
 
 impl SettingsView {
+    pub(super) fn effective_default_harness_id(&self, cx: &Context<Self>) -> Option<String> {
+        let s = self.state.read(cx);
+        super::harness_readiness::resolve_displayed_default_harness_id(
+            &s.harnesses,
+            &self.ui_appearance.disabled_harnesses,
+            self.configured_default_harness_id.as_deref(),
+            s.selected_harness_id.as_deref(),
+        )
+        .map(str::to_owned)
+    }
+
     pub(super) fn refresh_harness_models(&mut self, cx: &mut Context<Self>) {
-        let (runtime, target_id, sig) = {
+        let target_id = self.effective_default_harness_id(cx);
+        let (runtime, sig) = {
             let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.selected_harness_id.clone(),
-                harness_signature(&s.harnesses),
-            )
+            (s.runtime.clone(), harness_signature(&s.harnesses))
         };
         self.models_seq = self.models_seq.wrapping_add(1);
         let seq = self.models_seq;
@@ -258,43 +266,38 @@ impl SettingsView {
         let query = self.password_search_input.read(cx).value().to_string();
         self.passwords_seq = self.passwords_seq.wrapping_add(1);
         let seq = self.passwords_seq;
-        self.passwords_loading = true;
+        // S-027: load local SQLite overview immediately so the empty state / list renders on the
+        // first frame, then probe external CLI managers off-thread without hiding the vault UI.
         if probe_clis {
+            self.vault_provider = runtime.vault_provider();
             self.confirm_delete_credential = None;
             self.confirm_delete_all_passwords = false;
         }
+        match runtime.passwords().overview(&query) {
+            Ok(ov) => {
+                self.passwords_overview = Some(ov);
+                self.passwords_error = None;
+            }
+            Err(err) => self.passwords_error = Some(err.to_string()),
+        }
+        if !probe_clis {
+            self.passwords_loading = false;
+            self.passwords_load_task = None;
+            cx.notify();
+            return;
+        }
+        self.passwords_loading = false;
         cx.notify();
         self.passwords_load_task = Some(cx.spawn(async move |this, cx| {
-            let (provider, statuses, overview) = cx
+            let statuses = cx
                 .background_executor()
-                .spawn(async move {
-                    let provider = probe_clis.then(|| runtime.vault_provider());
-                    let statuses = probe_clis.then(probe_external_vault_clis);
-                    let overview = runtime
-                        .passwords()
-                        .overview(&query)
-                        .map_err(|e| e.to_string());
-                    (provider, statuses, overview)
-                })
+                .spawn(async move { probe_external_vault_clis() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.passwords_seq != seq {
                     return;
                 }
-                if let Some(p) = provider {
-                    this.vault_provider = p;
-                }
-                if let Some(s) = statuses {
-                    this.cli_statuses = s;
-                }
-                match overview {
-                    Ok(ov) => {
-                        this.passwords_overview = Some(ov);
-                        this.passwords_error = None;
-                    }
-                    Err(err) => this.passwords_error = Some(err),
-                }
-                this.passwords_loading = false;
+                this.cli_statuses = statuses;
                 this.passwords_load_task = None;
                 cx.notify();
             });

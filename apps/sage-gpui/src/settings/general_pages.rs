@@ -177,7 +177,7 @@ pub(super) fn render_editor(
     }
     typography_card = typography_card.child(divider(palette)).child(setting_row(
         "Editor Status Bar",
-        "Show branch, cursor position, and encoding in the 22px Editor footer.",
+        "Show branch, cursor position, and encoding in the Editor status bar.",
         palette,
         switch_control(
             "editor-status-bar-switch",

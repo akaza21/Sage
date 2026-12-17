@@ -19,7 +19,7 @@ use crate::theme::SagePalette;
 
 use super::chat_search::{ChatSearchState, run_chat_search_job};
 use super::chat_search_text::{render_chat_search_loading, render_chat_search_row};
-use super::commands::{CommandId, execute_command, filter_commands};
+use super::commands::{CommandId, execute_command, filter_commands_for_mode};
 use super::lightbox::render_image_lightbox;
 use super::onboarding::OnboardingView;
 use super::overlay_parts::{
@@ -173,7 +173,11 @@ impl OverlayHost {
                 }
             }
             Some(ActiveOverlay::CommandPalette) => {
-                if let Some(spec) = filter_commands(&query).first().copied() {
+                let mode = self.state.read(cx).window_mode;
+                if let Some(spec) = filter_commands_for_mode(&query, Some(mode))
+                    .first()
+                    .copied()
+                {
                     self.run_command(spec.id, window, cx);
                 }
             }
@@ -265,7 +269,8 @@ impl OverlayHost {
         );
         let leave_rail_interactive = overlay == ActiveOverlay::SettingsModal
             && self.state.read(cx).window_mode == WorkbenchWindowMode::Agent;
-        let scrim_alpha = if palette.is_dark { 0.64 } else { 0.32 };
+        // S-012: dim bright white web pages clearly beneath Settings and transient modals.
+        let scrim_alpha = if palette.is_dark { 0.80 } else { 0.50 };
         div()
             .id("overlay-backdrop")
             .absolute()
@@ -298,7 +303,8 @@ impl OverlayHost {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let matches = filter_commands(&self.query_input.read(cx).value());
+        let mode = self.state.read(cx).window_mode;
+        let matches = filter_commands_for_mode(&self.query_input.read(cx).value(), Some(mode));
         let body = if matches.is_empty() {
             empty_hint("No matching commands.", palette).into_any_element()
         } else {

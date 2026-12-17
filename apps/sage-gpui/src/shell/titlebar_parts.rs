@@ -284,7 +284,10 @@ pub(super) fn render_window_controls(
             .text_color(palette.text_secondary)
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             .when(cfg!(target_os = "windows"), |d| d.window_control_area(area))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .when(
+                !cfg!(target_os = "windows") || !matches!(area, WindowControlArea::Max),
+                |d| d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
+            )
             .child(Icon::new(icon).small())
     };
 
@@ -315,10 +318,16 @@ pub(super) fn render_window_controls(
                 IconName::WindowMaximize
             };
             row.child(
-                ctrl_btn("win-ctrl-maximize", icon, WindowControlArea::Max, false).on_click(
-                    |_, window, cx| {
-                        cx.stop_propagation();
-                        window.zoom_window();
+                // S-032: on Windows, `gpui-pre-windows`'s `window.zoom_window()` only calls
+                // `SW_MAXIMIZE` and never restores, whereas native `WindowControlArea::Max`
+                // (`HTMAXBUTTON`) toggles `SW_NORMAL` / `SW_MAXIMIZE` properly when left unhandled.
+                ctrl_btn("win-ctrl-maximize", icon, WindowControlArea::Max, false).when(
+                    !cfg!(target_os = "windows"),
+                    |d| {
+                        d.on_click(|_, window, cx| {
+                            cx.stop_propagation();
+                            window.zoom_window();
+                        })
                     },
                 ),
             )

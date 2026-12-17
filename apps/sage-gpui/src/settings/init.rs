@@ -183,6 +183,8 @@ pub(super) struct InitialSettingsSnapshot {
     pub harness_overrides: Vec<HarnessOverride>,
     pub custom_acp_agents: Vec<CustomAcpAgent>,
     pub configured_default_harness_id: Option<String>,
+    pub configured_default_model_id: Option<String>,
+    pub configured_default_effort: Option<String>,
     pub harness_update_check: bool,
     pub ui_appearance: UiAppearance,
     pub editor_settings: EditorSettings,
@@ -203,12 +205,15 @@ impl InitialSettingsSnapshot {
     pub(super) fn load(state: &WorkbenchState) -> Self {
         let rt = &state.runtime;
         let st = rt.settings();
+        let defaults = st.new_chat_defaults().ok();
         Self {
             profile_dir: rt.profile_dir().display().to_string(),
             vault_provider: rt.vault_provider(),
             harness_overrides: rt.harness_overrides(),
             custom_acp_agents: rt.custom_acp_agents(),
-            configured_default_harness_id: st.new_chat_defaults().ok().and_then(|d| d.harness_id),
+            configured_default_harness_id: defaults.as_ref().and_then(|d| d.harness_id.clone()),
+            configured_default_model_id: defaults.as_ref().and_then(|d| d.model_id.clone()),
+            configured_default_effort: defaults.and_then(|d| d.effort),
             harness_update_check: st.harness_update_check().unwrap_or(true),
             ui_appearance: st.ui_appearance().unwrap_or_default(),
             editor_settings: st.editor_settings().unwrap_or_default(),

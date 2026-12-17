@@ -278,21 +278,24 @@ pub(super) struct ProjectInboxGroup<'a> {
 pub(super) fn group_entries_by_project<'a>(
     entries: Vec<(&'a ProjectListItem, &'a AgentRailChat)>,
 ) -> Vec<ProjectInboxGroup<'a>> {
-    let mut index_by_pid: HashMap<&'a str, usize> = HashMap::new();
+    let mut index_by_key: HashMap<&'a str, usize> = HashMap::new();
     let mut groups: Vec<ProjectInboxGroup<'a>> = Vec::new();
     for (project, chat) in entries {
-        if let Some(&idx) = index_by_pid.get(project.id.as_str()) {
+        let is_unscoped =
+            project.name.trim().is_empty() || project.name.eq_ignore_ascii_case("No project");
+        let key = if is_unscoped { "" } else { project.id.as_str() };
+        if let Some(&idx) = index_by_key.get(key) {
             groups[idx].entries.push((project, chat));
         } else {
-            let label = if project.name.trim().is_empty() {
+            let label = if is_unscoped {
                 "No project"
             } else {
                 project.name.as_str()
             };
             let idx = groups.len();
-            index_by_pid.insert(project.id.as_str(), idx);
+            index_by_key.insert(key, idx);
             groups.push(ProjectInboxGroup {
-                project_id: project.id.as_str(),
+                project_id: key,
                 label,
                 entries: vec![(project, chat)],
             });

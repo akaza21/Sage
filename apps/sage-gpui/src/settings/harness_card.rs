@@ -280,14 +280,27 @@ pub(super) fn render_harness_row(
                                         }),
                                     ))
                                 })
-                                .child(div().pl(px(4.0)).child(switch_control(
-                                    format!("hc-enable-{}", harness.id),
-                                    enabled,
-                                    palette,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.toggle_harness_enabled(toggle_hid.clone(), cx);
-                                    }),
-                                ))),
+                                .child(div().pl(px(4.0)).child({
+                                    // S-019: uninstalled harnesses show toggle OFF and disabled.
+                                    let not_installed =
+                                        card_state == HarnessCardState::NotInstalled;
+                                    let sw_on = !not_installed && enabled;
+                                    let sw = switch_control(
+                                        format!("hc-enable-{}", harness.id),
+                                        sw_on,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if !not_installed {
+                                                this.toggle_harness_enabled(toggle_hid.clone(), cx);
+                                            }
+                                        }),
+                                    );
+                                    if not_installed {
+                                        div().opacity(0.45).child(sw).into_any_element()
+                                    } else {
+                                        sw.into_any_element()
+                                    }
+                                })),
                         ),
                 )
                 .when(has_strip, |el| {

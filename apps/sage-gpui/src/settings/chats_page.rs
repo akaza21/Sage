@@ -209,8 +209,23 @@ fn render_new_chat_defaults_card(
         .and_then(|id| harnesses.iter().find(|h| h.id == id))
         .map(|h| h.name.clone())
         .unwrap_or_else(|| "Selected harness".to_owned());
-    let models = &view.harness_models;
-    let launched_model = ModelOption::launched(models, selected_model_id);
+    // S-018: list & highlight models strictly for `effective_default_id`, never the active chat's
+    // harness/model when they differ.
+    let models: &[ModelOption] = if view.harness_models_for.as_deref() == effective_default_id {
+        &view.harness_models
+    } else {
+        &[]
+    };
+    let configured_model = view
+        .configured_default_model_id
+        .as_deref()
+        .or(selected_model_id.filter(|_| effective_default_id == selected_harness_id));
+    let configured_effort = view
+        .configured_default_effort
+        .as_deref()
+        .or(selected_effort.filter(|_| effective_default_id == selected_harness_id));
+    let launched_model = ModelOption::launched(models, configured_model);
+    let active_model_id = launched_model.map(|m| m.id.as_str());
     let efforts = launched_model
         .and_then(|m| m.effort_levels.as_ref())
         .filter(|v| !v.is_empty());
@@ -320,7 +335,7 @@ fn render_new_chat_defaults_card(
                         .gap(px(2.0))
                         .overflow_y_scrollbar()
                         .children(models.iter().take(MAX_DISPLAYED_MODELS).map(|model| {
-                            let active = selected_model_id == Some(model.id.as_str());
+                            let active = active_model_id == Some(model.id.as_str());
                             render_default_model_row(model, active, palette, mono, cx)
                         }))
                         .into_any_element()
@@ -336,7 +351,7 @@ fn render_new_chat_defaults_card(
                         "chats-effort-default",
                         "Default",
                         None,
-                        selected_effort.is_none(),
+                        configured_effort.is_none(),
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.select_default_effort(None, cx);
@@ -344,7 +359,7 @@ fn render_new_chat_defaults_card(
                     ))
                     .children(levels.iter().map(|lvl| {
                         let value = lvl.clone();
-                        let active = selected_effort == Some(lvl.as_str());
+                        let active = configured_effort == Some(lvl.as_str());
                         segment_pill(
                             format!("chats-effort-{lvl}"),
                             lvl.clone(),

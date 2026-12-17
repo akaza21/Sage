@@ -10,9 +10,14 @@ use super::overlays::OverlayHost;
 use super::titlebar;
 
 #[cfg(target_os = "macos")]
-const SHORTCUT_TOGGLE_MODE: &str = "Cmd+Shift+E";
+const SHORTCUT_AGENT_MODE: &str = "Cmd+1";
 #[cfg(not(target_os = "macos"))]
-const SHORTCUT_TOGGLE_MODE: &str = "Ctrl+Shift+E";
+const SHORTCUT_AGENT_MODE: &str = "Ctrl+1";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_EDITOR_MODE: &str = "Cmd+2";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_EDITOR_MODE: &str = "Ctrl+2";
 
 #[cfg(target_os = "macos")]
 const SHORTCUT_NEW_CHAT: &str = "Cmd+N";
@@ -106,13 +111,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::SwitchToEditor,
         label: "Switch to Editor Mode",
-        shortcut: SHORTCUT_TOGGLE_MODE,
+        shortcut: SHORTCUT_EDITOR_MODE,
         icon: IconName::FileText,
     },
     CommandSpec {
         id: CommandId::SwitchToAgent,
         label: "Switch to Agent Mode",
-        shortcut: SHORTCUT_TOGGLE_MODE,
+        shortcut: SHORTCUT_AGENT_MODE,
         icon: IconName::Bot,
     },
     CommandSpec {
@@ -172,13 +177,26 @@ pub const COMMANDS: &[CommandSpec] = &[
 ];
 
 pub fn filter_commands(query: &str) -> Vec<&'static CommandSpec> {
+    filter_commands_for_mode(query, None)
+}
+
+pub fn filter_commands_for_mode(
+    query: &str,
+    mode: Option<WorkbenchWindowMode>,
+) -> Vec<&'static CommandSpec> {
     let needle = query.trim().to_lowercase();
     COMMANDS
         .iter()
         .filter(|spec| {
-            needle.is_empty()
-                || spec.label.to_lowercase().contains(&needle)
-                || spec.shortcut.to_lowercase().contains(&needle)
+            let mode_ok = !matches!(
+                (mode, spec.id),
+                (Some(WorkbenchWindowMode::Editor), CommandId::SwitchToEditor)
+                    | (Some(WorkbenchWindowMode::Agent), CommandId::SwitchToAgent)
+            );
+            mode_ok
+                && (needle.is_empty()
+                    || spec.label.to_lowercase().contains(&needle)
+                    || spec.shortcut.to_lowercase().contains(&needle))
         })
         .collect()
 }

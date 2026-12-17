@@ -289,6 +289,8 @@ impl SettingsView {
         });
         if save_res.is_ok() {
             self.configured_default_harness_id = Some(harness_id.clone());
+            self.configured_default_model_id = preserved_model.clone();
+            self.configured_default_effort = preserved_effort.clone();
         }
         self.harness_models.clear();
         self.harness_models_for = Some(harness_id.clone());
@@ -316,17 +318,15 @@ impl SettingsView {
     }
 
     pub(super) fn select_default_model(&mut self, model_id: String, cx: &mut Context<Self>) {
-        let (rt, hid, effort) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.selected_harness_id.clone(),
-                s.selected_effort.clone(),
-            )
-        };
+        let hid = self.effective_default_harness_id(cx);
+        let rt = self.state.read(cx).runtime.clone();
+        let effort = self.configured_default_effort.clone();
+        self.configured_default_model_id = Some(model_id.clone());
         self.state.update(cx, |s, cx| {
-            let key = s.active_chat_key();
-            s.select_model_for_chat(&key, model_id.clone(), cx);
+            if s.selected_harness_id == hid {
+                let key = s.active_chat_key();
+                s.select_model_for_chat(&key, model_id.clone(), cx);
+            }
         });
         if let Some(harness_id) = hid
             && let Err(err) = rt.settings().set_new_chat_defaults(NewChatDefaults {
@@ -337,20 +337,19 @@ impl SettingsView {
         {
             self.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
         }
+        cx.notify();
     }
 
     pub(super) fn select_default_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
-        let (rt, hid, mid) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.selected_harness_id.clone(),
-                s.selected_model_id.clone(),
-            )
-        };
+        let hid = self.effective_default_harness_id(cx);
+        let rt = self.state.read(cx).runtime.clone();
+        let mid = self.configured_default_model_id.clone();
+        self.configured_default_effort = effort.clone();
         self.state.update(cx, |s, cx| {
-            let key = s.active_chat_key();
-            s.select_effort_for_chat(&key, effort.clone(), cx);
+            if s.selected_harness_id == hid {
+                let key = s.active_chat_key();
+                s.select_effort_for_chat(&key, effort.clone(), cx);
+            }
         });
         if let Some(harness_id) = hid
             && let Err(err) = rt.settings().set_new_chat_defaults(NewChatDefaults {
@@ -361,5 +360,6 @@ impl SettingsView {
         {
             self.push_pw_toast(format!("Failed to save default effort: {err}"), true, cx);
         }
+        cx.notify();
     }
 }

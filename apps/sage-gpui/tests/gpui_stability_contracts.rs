@@ -184,17 +184,20 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
     assert_eq!(ranges.len(), 1);
     assert_eq!(&cleaned[ranges[0].clone()], "load_chat_page");
 
-    // S-24: Command Palette uses canonical mode shortcut and covers core actions.
-    let expected_mode_chord = if cfg!(target_os = "macos") {
-        "Cmd+Shift+E"
+    // S-24 / S-023: Command Palette uses distinct canonical mode shortcuts and covers core actions.
+    let (agent_chord, editor_chord) = if cfg!(target_os = "macos") {
+        ("Cmd+1", "Cmd+2")
     } else {
-        "Ctrl+Shift+E"
+        ("Ctrl+1", "Ctrl+2")
     };
     let all_cmds = filter_commands("");
     assert!(all_cmds.len() >= 12);
-    for id in [CommandId::SwitchToAgent, CommandId::SwitchToEditor] {
+    for (id, want) in [
+        (CommandId::SwitchToAgent, agent_chord),
+        (CommandId::SwitchToEditor, editor_chord),
+    ] {
         let spec = all_cmds.iter().find(|c| c.id == id).expect("mode cmd");
-        assert_eq!(spec.shortcut, expected_mode_chord);
+        assert_eq!(spec.shortcut, want);
     }
     let new_chat = all_cmds
         .iter()

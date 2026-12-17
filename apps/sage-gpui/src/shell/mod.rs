@@ -49,12 +49,14 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
-pub use self::commands::{COMMANDS, CommandId, CommandSpec, filter_commands};
+pub use self::commands::{
+    COMMANDS, CommandId, CommandSpec, filter_commands, filter_commands_for_mode,
+};
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
-    DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat, OpenChatSearch,
-    OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
+    CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
+    OpenChatSearch, OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
     SwitchToEditorMode, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal,
     ToggleTheme, ToggleWindowMode, register_keybindings,
 };
@@ -392,6 +394,11 @@ impl Render for WorkbenchView {
             }))
             .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
+            }))
+            .on_action(cx.listener(|this, _: &CloseEditorTab, _, cx| {
+                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+                    this.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)

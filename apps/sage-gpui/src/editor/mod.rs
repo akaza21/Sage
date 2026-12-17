@@ -167,6 +167,12 @@ impl EditorView {
         }
     }
 
+    pub(crate) fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.state.read(cx).active_editor_tab_id.clone() {
+            self.request_close_tab(tab_id, cx);
+        }
+    }
+
     fn finish_rail_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(final_w) = self.drag_rail_width.take() {
             self.rail.update(cx, |r, cx| r.set_live_width(None, cx));

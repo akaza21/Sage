@@ -2648,8 +2648,11 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             rewind: acp_cap,
             ..base_in
         }),
-        TurnMessageActions::default(),
-        "H1: unsupported ACP session hides Fork/Rewind"
+        TurnMessageActions {
+            fork_disabled_reason: Some("This agent does not support forking conversations."),
+            ..TurnMessageActions::default()
+        },
+        "H1 / S-034: unsupported ACP session shows disabled Fork with plain reason and hides Rewind"
     );
 
     // H1 + H3 GPUI test: Fork & Rewind controls respect capabilities; outdated harness prompt shows in composer.
@@ -2959,7 +2962,8 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // H1 negative case: switching session capability to Antigravity/ACP hides Fork and Rewind completely.
+    // H1 / S-034 negative case: switching session capability to Antigravity/ACP renders disabled
+    // Fork controls (with plain-language reason tooltip; clicks are no-ops) and hides Rewind.
     caps.rewind = acp_cap;
     state.update(vcx, |s, cx| {
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
@@ -2970,10 +2974,22 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
-        vcx.debug_bounds("fork-u-primary-turn-h1-1").is_none()
-            && vcx.debug_bounds("fork-a-primary-turn-h1-1").is_none()
+        vcx.debug_bounds("fork-u-primary-turn-h1-1").is_some()
+            && vcx.debug_bounds("fork-a-primary-turn-h1-1").is_some()
             && vcx.debug_bounds("rewind-u-primary-turn-h1-1").is_none(),
-        "H1: unsupported Fork/Rewind actions must be hidden completely"
+        "H1 / S-034: unsupported ACP session must show disabled Fork controls and hide Rewind"
+    );
+    let pages_before = state.read_with(vcx, |s, _| s.chat_pages.len());
+    let active_before = state.read_with(vcx, |s, _| s.active_chat_id.clone());
+    let disabled_fork = vcx
+        .debug_bounds("fork-a-primary-turn-h1-1")
+        .expect("disabled Fork button mounted");
+    vcx.simulate_click(disabled_fork.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        state.read_with(vcx, |s, _| (s.chat_pages.len(), s.active_chat_id.clone())),
+        (pages_before, active_before),
+        "S-034: clicking disabled Fork button must not create or switch to a forked chat"
     );
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -252,7 +252,7 @@ impl WorkbenchState {
         let panel_w = sidebar_override.unwrap_or(self.agent_sidebar_width);
         let sidebar_w = if self.sidebar_collapsed {
             ICON_RAIL_PX
-        } else if viewport_w < 960.0 {
+        } else if viewport_w <= 960.0 {
             ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
         } else {
             ICON_RAIL_PX + panel_w

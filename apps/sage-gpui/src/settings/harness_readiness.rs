@@ -232,7 +232,7 @@ pub fn card_status_summary(harness: &HarnessDefinition, state: HarnessCardState)
         HarnessCardState::NeedsSetup => harness
             .unavailable_reason
             .map(format_unavailable_reason)
-            .unwrap_or("Harness binary found, but setup or admission is incomplete.")
+            .unwrap_or("Found on disk, but setup is incomplete.")
             .to_owned(),
         HarnessCardState::NeedsSignIn => harness
             .sign_in
@@ -247,8 +247,7 @@ pub fn card_status_summary(harness: &HarnessDefinition, state: HarnessCardState)
             })
             .unwrap_or_else(|| "Sign in to discover models and start sessions.".to_owned()),
         HarnessCardState::NotInstalled => {
-            "Not detected on PATH or standard install roots. Install it or locate the binary."
-                .to_owned()
+            "Not installed yet. Install it or choose its location.".to_owned()
         }
         HarnessCardState::Ready => {
             let mut base = if harness.description.trim().is_empty() {

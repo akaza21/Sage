@@ -96,6 +96,10 @@ impl SettingsView {
     }
 
     pub(super) fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        if self.active_section != section {
+            self.section_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        }
         self.active_section = section;
         self.confirm_delete_pinned = None;
         self.editing_pinned_app_id = None;
@@ -105,19 +109,17 @@ impl SettingsView {
         self.sync_resources_auto_poll(cx);
         match section {
             SettingsSection::Harnesses | SettingsSection::Chats => {
-                let (rt, current_harness, sig) = {
+                let (rt, sig) = {
                     let s = self.state.read(cx);
-                    (
-                        s.runtime.clone(),
-                        s.selected_harness_id.clone(),
-                        harness_signature(&s.harnesses),
-                    )
+                    (s.runtime.clone(), harness_signature(&s.harnesses))
                 };
-                self.configured_default_harness_id = rt
-                    .settings()
-                    .new_chat_defaults()
-                    .ok()
-                    .and_then(|d| d.harness_id);
+                let defaults = rt.settings().new_chat_defaults().ok();
+                self.configured_default_harness_id =
+                    defaults.as_ref().and_then(|d| d.harness_id.clone());
+                self.configured_default_model_id =
+                    defaults.as_ref().and_then(|d| d.model_id.clone());
+                self.configured_default_effort = defaults.and_then(|d| d.effort);
+                let target_harness = self.effective_default_harness_id(cx);
                 if section == SettingsSection::Chats {
                     self.transcript_display = self.state.read(cx).transcript_display;
                 }
@@ -131,7 +133,7 @@ impl SettingsView {
                     }
                 }
                 if (!self.harness_models_loaded
-                    || self.harness_models_for != current_harness
+                    || self.harness_models_for != target_harness
                     || self.harness_signature != sig)
                     && !self.harness_models_loading
                 {
@@ -244,28 +246,26 @@ impl SettingsView {
         }
         match self.active_section {
             SettingsSection::Harnesses | SettingsSection::Chats => {
-                let (rt, current_harness, sig) = {
+                let (rt, sig) = {
                     let s = self.state.read(cx);
-                    (
-                        s.runtime.clone(),
-                        s.selected_harness_id.clone(),
-                        harness_signature(&s.harnesses),
-                    )
+                    (s.runtime.clone(), harness_signature(&s.harnesses))
                 };
                 if self.harness_signature != sig {
                     self.rediscovering_harnesses = false;
                 }
-                self.configured_default_harness_id = rt
-                    .settings()
-                    .new_chat_defaults()
-                    .ok()
-                    .and_then(|d| d.harness_id);
+                let defaults = rt.settings().new_chat_defaults().ok();
+                self.configured_default_harness_id =
+                    defaults.as_ref().and_then(|d| d.harness_id.clone());
+                self.configured_default_model_id =
+                    defaults.as_ref().and_then(|d| d.model_id.clone());
+                self.configured_default_effort = defaults.and_then(|d| d.effort);
+                let target_harness = self.effective_default_harness_id(cx);
                 if self.active_section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
                     self.custom_acp_agents = rt.custom_acp_agents();
                 }
                 if (!self.harness_models_loaded
-                    || self.harness_models_for != current_harness
+                    || self.harness_models_for != target_harness
                     || self.harness_signature != sig)
                     && !self.harness_models_loading
                 {
@@ -362,6 +362,7 @@ impl SettingsView {
                 this.harness_models = models;
                 this.harness_models_loaded = true;
                 this.harness_models_loading = false;
+                this.configured_default_model_id = default_model.clone();
                 this.models_task = None;
                 let mut persist_model = None;
                 this.state.update(cx, |s, cx| {

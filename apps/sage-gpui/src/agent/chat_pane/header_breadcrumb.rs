@@ -103,7 +103,7 @@ pub(super) fn render_header_breadcrumb(
                         )
                     }),
             )
-            .child(crumb_separator(palette));
+            .when(show_label, |row| row.child(crumb_separator(palette)));
     }
 
     let chat_tip = props.chat_title.clone();

@@ -47,6 +47,7 @@ pub(super) fn copy_button(
         .xsmall()
         .compact()
         .tooltip(tip)
+        .tooltip_placement(gpui_component::Placement::Bottom)
         .on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             st.update(cx, |s, cx| {

@@ -224,24 +224,40 @@ fn extract_outline_symbols(content: &str) -> Vec<OutlineSymbol> {
         ("class ", "class"),
         ("async def ", "def"),
         ("def ", "def"),
-        ("# ", "h"),
+        ("###### ", "h6"),
+        ("##### ", "h5"),
+        ("#### ", "h4"),
+        ("### ", "h3"),
+        ("## ", "h2"),
+        ("# ", "h1"),
     ];
     let mut out = Vec::new();
+    let mut in_fence = false;
     for (idx, line) in content.lines().enumerate() {
         if out.len() >= MAX_OUTLINE_SYMBOLS {
             break;
         }
         let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
         if let Some((prefix, kind)) = PATTERNS.iter().find(|(p, _)| trimmed.starts_with(p)) {
-            let label: String = trimmed[prefix.len()..]
-                .trim()
-                .split(['{', '(', ';', ':'])
-                .next()
-                .unwrap_or("")
-                .trim()
-                .chars()
-                .take(64)
-                .collect();
+            let raw = trimmed[prefix.len()..].trim();
+            let label: String = if kind.starts_with('h') {
+                raw.trim_end_matches('#').trim().chars().take(64).collect()
+            } else {
+                raw.split(['{', '(', ';', ':'])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(64)
+                    .collect()
+            };
             if !label.is_empty() {
                 out.push(OutlineSymbol {
                     kind,

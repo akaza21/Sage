@@ -181,7 +181,13 @@ impl Render for EditorRail {
 
         let viewport_w = f32::from(window.viewport_size().width);
         let docked_reserve = if is_docked { 360.0 } else { 0.0 };
-        let max_rail = (viewport_w - ACTIVITY_RAIL_WIDTH_PX - docked_reserve - 240.0).max(200.0);
+        let base_max = (viewport_w - ACTIVITY_RAIL_WIDTH_PX - docked_reserve - 240.0).max(200.0);
+        // S-035: keep the Editor side panel compact on narrow viewports so editor text stays readable.
+        let max_rail = if viewport_w <= 1040.0 {
+            base_max.min((viewport_w * 0.28).max(200.0))
+        } else {
+            base_max
+        };
         let effective_rail_w = rail_width.min(max_rail);
 
         let rail_ent = cx.entity();

@@ -13,8 +13,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Cmd+1", "Switch to Agent mode"),
     ("Cmd+2", "Switch to Editor mode"),
     ("Cmd+Shift+E", "Toggle Agent / Editor mode"),
-    ("Cmd+B / [", "Toggle left sidebar"),
-    ("]", "Toggle right pane"),
+    ("Cmd+B", "Toggle left sidebar"),
     ("Cmd+N", "New chat"),
     ("Cmd+K", "Search chats"),
     ("Cmd+F", "Find in chat (Agent mode)"),
@@ -35,8 +34,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+1", "Switch to Agent mode"),
     ("Ctrl+2", "Switch to Editor mode"),
     ("Ctrl+Shift+E", "Toggle Agent / Editor mode"),
-    ("Ctrl+B / [", "Toggle left sidebar"),
-    ("]", "Toggle right pane"),
+    ("Ctrl+B", "Toggle left sidebar"),
     ("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search chats"),
     ("Ctrl+F", "Find in chat (Agent mode)"),
@@ -54,6 +52,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
 
 #[cfg(target_os = "macos")]
 pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
+    ("Cmd+W", "Close active tab"),
     ("Cmd+F", "Find in active file"),
     ("Cmd+G", "Go to line"),
     ("Cmd+S", "Save active file"),
@@ -62,6 +61,7 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
 
 #[cfg(not(target_os = "macos"))]
 pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
+    ("Ctrl+W", "Close active tab"),
     ("Ctrl+F", "Find in active file"),
     ("Ctrl+G", "Go to line"),
     ("Ctrl+S", "Save active file"),

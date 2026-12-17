@@ -26,7 +26,7 @@ pub(super) fn render_provider_card(
         let selected = view.vault_provider == provider;
         let (desc, badge, avail) = match provider {
             ExternalVaultProvider::LocalOnly => (
-                "Windows DPAPI + AES-256-GCM encrypted vault",
+                "Encrypted vault stored on this Windows account",
                 if local_supported {
                     "Available"
                 } else {
@@ -41,12 +41,10 @@ pub(super) fn render_provider_card(
                     .any(|s| s.provider == provider && s.available);
                 let d = match provider {
                     ExternalVaultProvider::OnePassword => {
-                        "Queries exact-origin Login items via `op`"
+                        "Reads matching site logins via 1Password CLI"
                     }
-                    ExternalVaultProvider::Bitwarden => {
-                        "Requires unlocked `BW_SESSION` environment variable"
-                    }
-                    ExternalVaultProvider::Rbw => "Fast local Bitwarden CLI agent (`rbw`)",
+                    ExternalVaultProvider::Bitwarden => "Uses your unlocked Bitwarden CLI session",
+                    ExternalVaultProvider::Rbw => "Uses the local Bitwarden helper (rbw)",
                     ExternalVaultProvider::LocalOnly => "",
                 };
                 (d, if ok { "Detected" } else { "Not installed" }, ok)

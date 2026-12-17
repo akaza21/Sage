@@ -183,23 +183,36 @@ pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoEle
     } else {
         palette.text_secondary
     };
-    div()
-        .relative()
-        .size(px(14.0))
+    // S-024: pair the static ring meter with a subtle percentage readout so it never reads as a
+    // perpetual loading spinner.
+    h_flex()
+        .items_center()
+        .gap(px(4.0))
         .child(
-            gpui::svg()
-                .path(crate::theme::context_ring_track_svg_path())
+            div()
+                .relative()
                 .size(px(14.0))
-                .text_color(track),
-        )
-        .when(pct >= 5, |d| {
-            d.child(
-                div().absolute().inset_0().child(
+                .child(
                     gpui::svg()
-                        .path(crate::theme::context_ring_fill_svg_path(pct))
+                        .path(crate::theme::context_ring_track_svg_path())
                         .size(px(14.0))
-                        .text_color(fill),
-                ),
-            )
-        })
+                        .text_color(track),
+                )
+                .when(pct >= 5, |d| {
+                    d.child(
+                        div().absolute().inset_0().child(
+                            gpui::svg()
+                                .path(crate::theme::context_ring_fill_svg_path(pct))
+                                .size(px(14.0))
+                                .text_color(fill),
+                        ),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(if pct >= 65 { fill } else { palette.text_muted })
+                .child(format!("{pct}%")),
+        )
 }

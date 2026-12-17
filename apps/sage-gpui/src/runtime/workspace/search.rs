@@ -65,6 +65,8 @@ impl BackendRuntime {
                 preserve_case: false,
             })?;
             LineMatcher::Replacer(Box::new(replacer))
+        } else if trimmed.is_ascii() {
+            LineMatcher::AsciiSubstr(trimmed.as_bytes().to_ascii_lowercase())
         } else {
             LineMatcher::SubstrLower(trimmed.to_lowercase())
         };
@@ -100,7 +102,7 @@ impl BackendRuntime {
                     {
                         return ControlFlow::Continue(());
                     }
-                    if let Ok(content) = std::fs::read_to_string(full) {
+                    if let Some(content) = read_searchable_text(full) {
                         for (idx, line) in content.lines().enumerate() {
                             if matcher.matches(line) {
                                 hits.push(SearchHit {
@@ -202,6 +204,7 @@ impl BackendRuntime {
 }
 
 enum LineMatcher {
+    AsciiSubstr(Vec<u8>),
     SubstrLower(String),
     Replacer(Box<Replacer>),
 }
@@ -209,12 +212,42 @@ enum LineMatcher {
 impl LineMatcher {
     fn matches(&self, line: &str) -> bool {
         match self {
+            Self::AsciiSubstr(needle) => {
+                let hay = line.as_bytes();
+                let n = needle.len();
+                n == 0
+                    || (hay.len() >= n
+                        && hay.windows(n).any(|w| {
+                            w.iter()
+                                .zip(needle)
+                                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+                        }))
+            }
             Self::SubstrLower(needle) => line.to_lowercase().contains(needle),
             Self::Replacer(rep) => rep
                 .replace(line, None, 0, line.len().saturating_add(16))
                 .is_ok_and(|res| res.count > 0),
         }
     }
+}
+
+/// S-020: skips binary files via a 1 KiB NUL-byte peek before allocating the full UTF-8 buffer.
+fn read_searchable_text(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    if len == 0 || len > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut head = [0u8; 1024];
+    let n = f.read(&mut head).ok()?;
+    if head[..n].contains(&0) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    bytes.extend_from_slice(&head[..n]);
+    f.read_to_end(&mut bytes).ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 fn walk_files_bounded(
@@ -240,8 +273,10 @@ fn walk_files_bounded(
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if matches!(name_str, ".git" | "node_modules")
-            || (prefix.is_empty() && name_str == "target")
+        if matches!(
+            name_str,
+            ".git" | "node_modules" | "dist" | "build" | ".next" | ".turbo"
+        ) || (prefix.is_empty() && name_str == "target")
         {
             continue;
         }

@@ -66,13 +66,14 @@ pub use self::shortcuts::{
 };
 
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window,
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     h_flex,
     input::{InputState, TextareaState},
-    scroll::ScrollableElement as _,
+    scroll::Scrollbar,
     v_flex,
 };
 use sage_acp_core::{CustomAcpAgent, TitlePreferences};
@@ -111,6 +112,9 @@ pub struct SettingsView {
     pub(super) harness_models_loading: bool,
     pub(super) rediscovering_harnesses: bool,
     pub(super) configured_default_harness_id: Option<String>,
+    pub(super) configured_default_model_id: Option<String>,
+    pub(super) configured_default_effort: Option<String>,
+    pub(super) section_scroll: gpui::ScrollHandle,
     pub(super) harness_update_check: bool,
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
@@ -238,6 +242,9 @@ impl SettingsView {
             harness_models_loading: false,
             rediscovering_harnesses: false,
             configured_default_harness_id: snap.configured_default_harness_id,
+            configured_default_model_id: snap.configured_default_model_id,
+            configured_default_effort: snap.configured_default_effort,
+            section_scroll: gpui::ScrollHandle::new(),
             harness_update_check: snap.harness_update_check,
             models_seq: 0,
             harness_overrides: snap.harness_overrides,
@@ -340,37 +347,53 @@ impl Render for SettingsView {
             (s.palette(), s.overlay == Some(ActiveOverlay::SettingsModal))
         };
         let query = self.search_input.read(cx).value().to_string();
-        let visible_sections: Vec<SettingsSection> = ALL_SECTIONS
+        let visible: Vec<SettingsSection> = ALL_SECTIONS
             .into_iter()
-            .filter(|section| section_matches_query(*section, &query))
+            .filter(|s| section_matches_query(*s, &query))
             .collect();
-        let display_section = if visible_sections.contains(&self.active_section) {
-            Some(self.active_section)
-        } else {
-            visible_sections.first().copied()
-        };
-        if display_section == Some(SettingsSection::Browser)
+        let section = visible
+            .contains(&self.active_section)
+            .then_some(self.active_section)
+            .or_else(|| visible.first().copied());
+        if section == Some(SettingsSection::Browser)
             && std::mem::take(&mut self.browser_data.pending_focus_history_search)
         {
             self.browser_data
                 .history_search_input
                 .update(cx, |inp, cx| inp.focus(window, cx));
         }
-
+        let nav =
+            render_settings_nav_rail(&self.search_input, &visible, section, in_modal, palette, cx)
+                .into_any_element();
+        let body = render_section_body(self, section, palette, cx);
+        let content = v_flex()
+            .w_full()
+            .max_w(px(740.0))
+            .mx_auto()
+            .min_w_0()
+            .px(px(32.0))
+            .py(px(22.0))
+            .child(body);
+        let scroll = v_flex()
+            .id("settings-section-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.section_scroll)
+            .child(content);
+        let pane = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(scroll)
+            .child(Scrollbar::vertical(&self.section_scroll));
         h_flex()
             .items_start()
             .size_full()
             .min_h_0()
             .overflow_hidden()
             .text_color(palette.text_primary)
-            .child(render_settings_nav_rail(
-                &self.search_input,
-                &visible_sections,
-                display_section,
-                in_modal,
-                palette,
-                cx,
-            ))
+            .child(nav)
             .child(
                 v_flex()
                     .flex_1()
@@ -380,23 +403,7 @@ impl Render for SettingsView {
                     .when(in_modal, |el| el.rounded_br(px(11.0)))
                     .py(px(6.0))
                     .pr(px(4.0))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .overflow_y_scrollbar()
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .max_w(px(740.0))
-                                    .mx_auto()
-                                    .min_w_0()
-                                    .px(px(32.0))
-                                    .py(px(22.0))
-                                    .child(render_section_body(self, display_section, palette, cx)),
-                            ),
-                    ),
+                    .child(pane),
             )
     }
 }

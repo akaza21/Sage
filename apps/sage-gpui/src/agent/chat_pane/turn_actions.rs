@@ -1,14 +1,13 @@
 //! Capability-driven per-message Fork / Rewind / Retry actions (`H1`, `O4`, `P1-2`, `CC6`).
 //!
-//! Driven exclusively by `RewindCapability` from `SessionProjection::capabilities.rewind`
-//! (zero harness-name branching). Unsupported actions are hidden completely.
+//! Driven by `RewindCapability` (zero harness-name branching); unsupported Fork is disabled, Rewind hidden.
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, Placement, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::{RewindCapability, RewindTargets};
 
@@ -64,8 +63,14 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         // own native target (Codex inclusive lastTurnId) so offered Fork buttons never fail.
         input.turn_is_latest || (input.next_turn_has_target && input.turn_has_target)
     };
-    // P2-3: offer Fork only when it can succeed; otherwise disabled with a plain-English reason.
-    let (can_fork, fork_disabled_reason) = if !rewind.fork_at || !fork_target_ok {
+    // P2-3 / S-034: offer Fork when it can succeed; otherwise disabled with a plain-English reason
+    // strictly from declared `RewindCapability` (never by harness name).
+    let (can_fork, fork_disabled_reason) = if !rewind.fork_at {
+        (
+            false,
+            Some("This agent does not support forking conversations."),
+        )
+    } else if !fork_target_ok {
         (false, None)
     } else if !input.harness_available {
         (
@@ -142,6 +147,16 @@ impl ChatPane {
     }
 }
 
+fn action_icon_btn(id: String, icon: impl Into<gpui_component::Icon>, tip: &'static str) -> Button {
+    Button::new(SharedString::from(id))
+        .icon(icon)
+        .ghost()
+        .xsmall()
+        .compact()
+        .tooltip(tip)
+        .tooltip_placement(Placement::Bottom)
+}
+
 /// Shared Retry button (`O4`, `P1-2`): rewinds in place on the latest turn only, otherwise resends.
 pub(super) fn retry_turn_button(
     id: String,
@@ -157,25 +172,21 @@ pub(super) fn retry_turn_button(
     } else {
         "Retry prompt"
     };
-    Button::new(SharedString::from(id))
-        .icon(AssetIcon::RefreshCw)
-        .ghost()
-        .xsmall()
-        .compact()
-        .tooltip(tip)
-        .on_click(move |_, _, cx| {
-            let text = prompt_text.clone();
-            let cid = chat_id.clone();
-            let sid = session_id.clone();
-            let tid = turn_id.clone();
-            st.update(cx, |s, cx| {
-                if use_rewind {
-                    s.rewind_chat_to_turn(cid, sid, tid, false, Some(text), cx);
-                } else {
-                    let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
-                }
-            });
-        })
+    action_icon_btn(id, AssetIcon::RefreshCw, tip).on_click(move |_, _, cx| {
+        let (text, cid, sid, tid) = (
+            prompt_text.clone(),
+            chat_id.clone(),
+            session_id.clone(),
+            turn_id.clone(),
+        );
+        st.update(cx, |s, cx| {
+            if use_rewind {
+                s.rewind_chat_to_turn(cid, sid, tid, false, Some(text), cx);
+            } else {
+                let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
+            }
+        });
+    })
 }
 
 /// Shared `"Fork from here"` ghost icon button shown on user and assistant messages when admitted.
@@ -193,13 +204,8 @@ pub(super) fn fork_turn_button(
     } else {
         disabled_reason.unwrap_or("Fork from here")
     };
-    let btn = Button::new(SharedString::from(id))
-        .debug_selector(move || dbg_selector.clone())
-        .icon(AssetIcon::GitBranch)
-        .ghost()
-        .xsmall()
-        .compact()
-        .tooltip(tip);
+    let btn =
+        action_icon_btn(id, AssetIcon::GitBranch, tip).debug_selector(move || dbg_selector.clone());
     if in_flight {
         return btn.loading(true).disabled(true);
     }
@@ -207,8 +213,7 @@ pub(super) fn fork_turn_button(
         return btn.disabled(true);
     }
     btn.on_click(move |_, _, cx| {
-        let cid = chat_id.clone();
-        let tid = turn_id.clone();
+        let (cid, tid) = (chat_id.clone(), turn_id.clone());
         st.update(cx, |s, cx| s.fork_chat_from_turn(cid, tid, cx));
     })
 }
@@ -256,26 +261,16 @@ pub(super) fn rewind_turn_control(
         } else {
             disabled_reason.unwrap_or("Rewind unavailable")
         };
-        return Button::new(SharedString::from(id))
+        return action_icon_btn(id, IconName::Undo2, tip)
             .debug_selector(move || dbg_btn.clone())
-            .icon(IconName::Undo2)
-            .ghost()
-            .xsmall()
-            .compact()
             .loading(in_flight)
             .disabled(true)
-            .tooltip(tip)
             .into_any_element();
     }
     let needs_choice = can_rewind_files || turns_removed > 1 || has_unloaded_newer;
     if !needs_choice {
-        return Button::new(SharedString::from(id))
+        return action_icon_btn(id, IconName::Undo2, "Rewind to before this message")
             .debug_selector(move || dbg_btn.clone())
-            .icon(IconName::Undo2)
-            .ghost()
-            .xsmall()
-            .compact()
-            .tooltip("Rewind to before this message")
             .on_click(move |_, _, cx| {
                 let (cid, sid, tid) = (chat_id.clone(), session_id.clone(), turn_id.clone());
                 st.update(cx, |s, cx| {
@@ -287,13 +282,8 @@ pub(super) fn rewind_turn_control(
     if !menu_open {
         let toggle_pane = pane.clone();
         let tid = turn_id.clone();
-        return Button::new(SharedString::from(id))
+        return action_icon_btn(id, IconName::Undo2, "Rewind to before this message…")
             .debug_selector(move || dbg_btn.clone())
-            .icon(IconName::Undo2)
-            .ghost()
-            .xsmall()
-            .compact()
-            .tooltip("Rewind to before this message…")
             .on_click(move |_, win, cx| {
                 if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(
                     "rewind-menu",

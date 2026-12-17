@@ -601,3 +601,100 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
     });
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use sage_gpui::shell::commands::{CommandId, filter_commands_for_mode};
+
+    // S-028: Pi credential lock contention classifies calmly with plain guidance.
+    let lock_err = reason(
+        TurnTerminalReason::Other,
+        Some("Error: Lock file is already being held at auth.json.lock"),
+        None,
+        None,
+    );
+    let formatted = format_turn_error(Some(&lock_err), None, false, 0);
+    assert_eq!(formatted.title, "Sign-in credentials are busy");
+    assert!(formatted.body.as_deref().unwrap_or("").contains("Retry"));
+
+    // S-023: Command palette hides redundant mode switch and advertises Ctrl+1 / Ctrl+2.
+    let agent_cmds =
+        filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Agent));
+    assert!(!agent_cmds.iter().any(|c| c.id == CommandId::SwitchToAgent));
+    assert!(
+        agent_cmds
+            .iter()
+            .any(|c| c.id == CommandId::SwitchToEditor && c.shortcut.ends_with("+2"))
+    );
+    let editor_cmds =
+        filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Editor));
+    assert!(
+        !editor_cmds
+            .iter()
+            .any(|c| c.id == CommandId::SwitchToEditor)
+    );
+    assert!(
+        editor_cmds
+            .iter()
+            .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+1"))
+    );
+
+    // S-020: Workspace search skips binary files and build directories, matches case-insensitively.
+    let base = std::env::temp_dir().join(format!("sage-w56-sweep-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    let ws = base.join("ws");
+    std::fs::create_dir_all(ws.join("dist")).unwrap();
+    std::fs::create_dir_all(ws.join("target")).unwrap();
+    std::fs::write(ws.join("src.rs"), "pub fn NeedleToken() {}\n").unwrap();
+    std::fs::write(ws.join("blob.bin"), b"\0\x01NeedleToken\0").unwrap();
+    std::fs::write(ws.join("dist").join("out.js"), "NeedleToken\n").unwrap();
+    std::fs::write(ws.join("target").join("gen.rs"), "NeedleToken\n").unwrap();
+    let rt = sage_gpui::runtime::BackendRuntime::open_in(profile).expect("open runtime");
+    let snap = rt.create_project(&ws).expect("create project");
+    let proj_id = snap.project.as_ref().expect("active project").id.clone();
+    let hits = rt
+        .search_workspace(&proj_id, "needletoken")
+        .expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].resource.relative_path, "src.rs");
+
+    // S-030: Non-browser right-pane tabs scope per chat while browser tabs remain global.
+    let chat_a = rt.create_chat(&proj_id).unwrap();
+    let chat_b = rt.create_chat(&proj_id).unwrap();
+    let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.select_chat(chat_a.clone(), cx);
+        s.open_right_pane_lens(sage_gpui::state::RightPaneLens::Files, cx);
+        let browser_tab = sage_gpui::state::RightPaneLens::Browser(
+            s.open_new_browser_tab(None, cx).expect("browser tab"),
+        );
+        assert!(
+            s.right_pane_tabs
+                .contains(&sage_gpui::state::RightPaneLens::Files)
+        );
+        assert!(s.right_pane_tabs.contains(&browser_tab));
+        s.select_chat(chat_b.clone(), cx);
+        assert!(
+            !s.right_pane_tabs
+                .contains(&sage_gpui::state::RightPaneLens::Files)
+        );
+        assert!(s.right_pane_tabs.contains(&browser_tab));
+        s.open_right_pane_lens(sage_gpui::state::RightPaneLens::Changes, cx);
+        s.select_chat(chat_a.clone(), cx);
+        assert!(
+            s.right_pane_tabs
+                .contains(&sage_gpui::state::RightPaneLens::Files)
+        );
+        assert!(
+            !s.right_pane_tabs
+                .contains(&sage_gpui::state::RightPaneLens::Changes)
+        );
+        assert!(s.right_pane_tabs.contains(&browser_tab));
+        // S-035: Narrow <= 960 px layout clamps split and keeps single chat + right pane usable.
+        let narrow =
+            sage_gpui::state::resolve_agent_layout(946.0, 220.0, 4.0, true, false, true, 480.0);
+        assert!(!narrow.show_split);
+    });
+    let _ = std::fs::remove_dir_all(&base);
+}

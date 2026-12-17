@@ -193,8 +193,10 @@ fn render_unified_row(
     let copy_txt = raw_text.clone();
     let hover = p.row_hover;
 
+    let row_grp = SharedString::from(format!("diff-uni-grp-{row_idx}"));
     h_flex()
         .id(("diff-uni", row_idx))
+        .group(row_grp.clone())
         .w_full()
         .min_h(px(20.0))
         .font_family(mono.clone())
@@ -207,7 +209,7 @@ fn render_unified_row(
             this.select_row(row_idx, cx);
         }))
         .child(comment_gutter_btn(
-            "uni-cmt", row_key, line_no, commented, p, cx,
+            "uni-cmt", row_key, line_no, commented, row_grp, p, cx,
         ))
         .child(line_num(old_line, 40.0, false, p))
         .child(line_num(new_line, 40.0, true, p))
@@ -245,8 +247,10 @@ fn render_split_row(
         .map(|c| c.raw_text.clone())
         .unwrap_or_default();
 
+    let row_grp = SharedString::from(format!("diff-sbs-grp-{row_idx}"));
     h_flex()
         .id(("diff-sbs", row_idx))
+        .group(row_grp.clone())
         .w_full()
         .min_h(px(20.0))
         .items_stretch()
@@ -259,7 +263,7 @@ fn render_split_row(
             this.select_row(row_idx, cx);
         }))
         .child(comment_gutter_btn(
-            "sbs-cmt", row_key, line_no, commented, p, cx,
+            "sbs-cmt", row_key, line_no, commented, row_grp, p, cx,
         ))
         .child(render_split_cell(left, true, p))
         .child(div().w(px(1.0)).h_full().bg(p.hairline).flex_shrink_0())
@@ -303,9 +307,12 @@ fn comment_gutter_btn(
     row_key: usize,
     line_no: u32,
     commented: bool,
+    row_grp: SharedString,
     p: SagePalette,
     cx: &mut Context<DiffTabView>,
 ) -> AnyElement {
+    // S-026: keep the comment `+` gutter affordance hover-only unless commented so context and
+    // removed lines never look like added lines.
     h_flex()
         .id((tag, row_key))
         .w(px(18.0))
@@ -317,6 +324,9 @@ fn comment_gutter_btn(
         .text_size(px(10.5))
         .text_color(if commented { p.accent } else { p.text_dim })
         .when(commented, |d| d.bg(p.accent_surface))
+        .when(!commented, |d| {
+            d.opacity(0.0).group_hover(row_grp, |s| s.opacity(1.0))
+        })
         .hover(move |s| s.text_color(p.accent))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.toggle_comment_line(row_key, line_no, cx);
