@@ -35,12 +35,7 @@ pub(super) struct LiveFrame {
 
 impl LiveFrame {
     pub(super) fn decode(s: FrameSnapshot, svg: &SvgRenderer) -> Result<Self, String> {
-        let fmt = if s.is_jpeg {
-            ImageFormat::Jpeg
-        } else {
-            ImageFormat::Png
-        };
-        let image = Image::from_bytes(fmt, s.image_bytes)
+        let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
         Ok(Self {
@@ -241,18 +236,34 @@ impl ChromiumSession {
         y: f64,
         dx: f64,
         dy: f64,
-    ) -> Result<FrameSnapshot, CdpError> {
+    ) -> Result<Option<FrameSnapshot>, CdpError> {
         if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
             return Err(CdpError::Command("Invalid scroll event".to_owned()));
         }
         let cx = x.clamp(0.0, f64::from(self.viewport_width));
         let cy = y.clamp(0.0, f64::from(self.viewport_height));
-        self.send_cdp(
+        let t = super::cdp_pipe::INPUT_TIMEOUT;
+        let wheel = self.bus.send_command_timeout(
+            Some(&self.session_id),
             "Input.dispatchMouseEvent",
             json!({ "type": "mouseWheel", "x": cx, "y": cy, "deltaX": dx, "deltaY": dy }),
-        )?;
+            t,
+        );
+        if let Err(err) = wheel {
+            if matches!(err, CdpError::Timeout(_)) {
+                self.recover_screencast_if_active();
+            }
+            return Err(err);
+        }
         thread::sleep(Duration::from_millis(50));
-        self.capture_frame()
+        let res = self.capture_frame_with_timeout(t);
+        if matches!(&res, Err(CdpError::Timeout(_))) {
+            self.recover_screencast_if_active();
+            if self.screencast_active {
+                return Ok(None);
+            }
+        }
+        res.map(Some)
     }
 
     pub(super) fn click_at(&mut self, x: f64, y: f64) -> Result<FrameSnapshot, CdpError> {
@@ -283,7 +294,6 @@ impl ChromiumSession {
             && self.audio.last_top_url.as_deref() == Some(url.as_str());
         FrameSnapshot {
             image_bytes,
-            is_jpeg: true,
             title,
             url,
             can_go_back,
@@ -321,7 +331,14 @@ impl ChromiumSession {
         if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
             self.ack_screencast_frame(sid)?;
         }
-        self.audio.update_scroll_from_screencast(&msg);
+        if let Some(meta) = msg.pointer("/params/metadata")
+            && let (Some(x), Some(y)) = (
+                meta["scrollOffsetX"].as_f64(),
+                meta["scrollOffsetY"].as_f64(),
+            )
+        {
+            self.audio.last_scroll = (x.max(0.0), y.max(0.0));
+        }
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {
             return Ok(None);
         };

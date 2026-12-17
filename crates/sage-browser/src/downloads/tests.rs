@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use super::*;
 
 #[test]
@@ -169,21 +167,29 @@ fn cancellation_is_scoped_to_the_owning_tab_and_cannot_restart() {
 }
 
 #[test]
-fn failed_native_cancellation_keeps_download_visible_as_active() {
-    let mut downloads = DownloadRegistry::default();
-    downloads.set_provenance("browser-1", NavigationProvenance::User);
-    let id = downloads
-        .begin("browser-1", "https://example.com/file", "file.txt")
-        .unwrap();
-    let downloads = Mutex::new(downloads);
-    let result = cancel_after_native(&downloads, "browser-1", id, || {
-        Err::<(), _>("native dispatch unavailable")
-    });
-    assert!(result.is_err());
-    assert_eq!(
-        downloads.lock().unwrap().views("browser-1")[0].state,
-        "choosingDestination"
-    );
+fn staging_copy_from_cancels_mid_copy_after_first_chunk() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = std::env::temp_dir().join(format!("sage-copy-cancel-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("big.bin");
+    std::fs::write(&src, vec![b'a'; 192 * 1024]).unwrap();
+    let staged = staging::Staging::create(&dir).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut chunks = 0u32;
+    let err = staged
+        .copy_from(&src, &cancel, &mut |copied, _| {
+            if copied > 0 {
+                chunks += 1;
+                cancel.store(true, Ordering::Release);
+            }
+        })
+        .expect_err("mid-copy cancel must return Interrupted");
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(chunks, 1, "cancel must abort right after the first chunk");
+    staged.cleanup();
+    assert!(!dir.join("big-out.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

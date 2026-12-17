@@ -110,46 +110,18 @@ impl Drop for BrowserTargetHandle {
 }
 
 fn attach_isolated_page(target: &LaunchedTarget) -> Result<String, String> {
-    let res = target
+    if let Some(sid) = target.bus.attach_first_page_target()? {
+        return Ok(sid);
+    }
+    let created = target
         .bus
-        .send_command(None, "Target.getTargets", json!({}))
+        .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
         .map_err(|e| e.into_message())?;
-    let existing = res["targetInfos"].as_array().and_then(|infos| {
-        infos
-            .iter()
-            .find(|t| t["type"].as_str() == Some("page"))
-            .and_then(|t| t["targetId"].as_str())
-            .map(str::to_owned)
-    });
-    let target_id = match existing {
-        Some(id) => id,
-        None => {
-            let created = target
-                .bus
-                .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
-                .map_err(|e| e.into_message())?;
-            created["targetId"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "Sandbox Chromium missing page targetId".to_owned())?
-                .to_owned()
-        }
-    };
-    let attached = target
-        .bus
-        .send_command(
-            None,
-            "Target.attachToTarget",
-            json!({ "targetId": target_id, "flatten": true }),
-        )
-        .map_err(|e| e.into_message())?;
-    let session_id = attached["sessionId"]
+    let target_id = created["targetId"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Sandbox Chromium attachToTarget missing sessionId".to_owned())?
-        .to_owned();
-    target.bus.register_session(session_id.clone());
-    Ok(session_id)
+        .ok_or_else(|| "Sandbox Chromium missing page targetId".to_owned())?;
+    target.bus.attach_target_id(target_id)
 }
 
 /// Acquires a CDP page target over `--remote-debugging-pipe`: isolated ephemeral process for

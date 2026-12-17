@@ -28,7 +28,6 @@ pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
     pub image_bytes: Vec<u8>,
-    pub is_jpeg: bool,
     pub title: String,
     pub url: String,
     pub can_go_back: bool,
@@ -213,15 +212,7 @@ impl ChromiumSession {
         } else {
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
-                json!({
-                    "autoAttach": true,
-                    "waitForDebuggerOnStart": true,
-                    "flatten": true,
-                    "filter": [
-                        { "type": "iframe", "exclude": false },
-                        { "type": "worker", "exclude": false }
-                    ],
-                }),
+                super::shared_host::auto_attach_params(&["iframe", "worker"]),
             );
             self.audio
                 .install_initial_probe(&self.bus, &self.session_id);
@@ -251,25 +242,31 @@ impl ChromiumSession {
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
         self.apply_device_metrics()?;
-        if self.screencast_active {
-            let _ = self.stop_screencast();
-            let _ = self.start_screencast();
-        }
+        self.recover_screencast_if_active();
         Ok(())
     }
 
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
+        self.capture_frame_with_timeout(super::cdp_pipe::IO_TIMEOUT)
+    }
+
+    pub(super) fn capture_frame_with_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<FrameSnapshot, CdpError> {
         self.drain_and_process_events();
         let (title, url, can_go_back, can_go_forward) = self.read_nav_state()?;
         // OO1: read current CSS scroll offset alongside captureScreenshot so scroll_at / key /
         // click / zoom frames never carry a stale scroll_offset from before the gesture.
-        if let Ok((px, py, _, _, _)) = self.layout_metrics() {
-            self.audio.last_scroll = (px, py);
+        if let Ok(lm) = self.layout_metrics() {
+            self.audio.last_scroll = (lm.page_x, lm.page_y);
         }
         // EE5: JPEG quality 90 at physical pixel resolution keeps HiDPI text crisp well under 16 MiB.
-        let shot = self.send_cdp(
+        let shot = self.bus.send_command_timeout(
+            Some(&self.session_id),
             "Page.captureScreenshot",
             json!({ "format": "jpeg", "quality": 90 }),
+            timeout,
         )?;
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
@@ -421,6 +418,19 @@ impl ChromiumSession {
             "Page.screencastFrameAck",
             json!({ "sessionId": frame_session_id }),
         )
+    }
+
+    pub(super) fn recover_screencast_if_active(&mut self) {
+        self.drain_and_process_events();
+        if self.screencast_active {
+            let _ = self.bus.send_command_async(
+                Some(&self.session_id),
+                "Page.stopScreencast",
+                json!({}),
+            );
+            self.screencast_active = false;
+            let _ = self.start_screencast();
+        }
     }
 
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {

@@ -21,8 +21,16 @@ pub(super) struct CommentPickResult {
     pub readable_label: String,
     pub screenshot_png: Option<Vec<u8>>,
     pub screenshot_withheld: bool,
-    pub scroll_offset: (f64, f64),
     pub doc_rect: (f64, f64, f64, f64),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LayoutMetrics {
+    pub page_x: f64,
+    pub page_y: f64,
+    pub client_width: f64,
+    pub client_height: f64,
+    pub snapshot_scale: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -133,14 +141,12 @@ impl ChromiumSession {
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, role, &name, false);
         let (sx, sy) = (page.viewport.x, page.viewport.y);
-        self.audio.last_scroll = (sx, sy);
         let (screenshot_png, screenshot_withheld) = self.capture_pick_png(page.rect, svg);
         Ok(CommentPickResult {
             picked,
             readable_label,
             screenshot_png,
             screenshot_withheld,
-            scroll_offset: (sx, sy),
             doc_rect: (
                 page.rect.x + sx,
                 page.rect.y + sy,
@@ -172,9 +178,8 @@ impl ChromiumSession {
         };
         let (sx, sy) = self
             .layout_metrics()
-            .map(|(px, py, _, _, _)| (px, py))
+            .map(|m| (m.page_x, m.page_y))
             .unwrap_or(self.audio.last_scroll);
-        self.audio.last_scroll = (sx, sy);
         let (vw, vh) = (
             f64::from(self.viewport_width.max(1)),
             f64::from(self.viewport_height.max(1)),
@@ -211,7 +216,6 @@ impl ChromiumSession {
             readable_label,
             screenshot_png,
             screenshot_withheld,
-            scroll_offset: (sx, sy),
             doc_rect: (rect.x + sx, rect.y + sy, rect.width, rect.height),
         })
     }
@@ -238,38 +242,37 @@ impl ChromiumSession {
         }
     }
 
-    pub(super) fn layout_metrics(&mut self) -> Result<(f64, f64, f64, f64, f64), CdpError> {
-        let m = self.send_cdp("Page.getLayoutMetrics", json!({}))?;
+    pub(super) fn layout_metrics(&mut self) -> Result<LayoutMetrics, CdpError> {
+        let m = self.bus.send_command_timeout(
+            Some(&self.session_id),
+            "Page.getLayoutMetrics",
+            json!({}),
+            super::cdp_pipe::INPUT_TIMEOUT,
+        )?;
         let vp = if m["cssLayoutViewport"].is_object() {
             &m["cssLayoutViewport"]
         } else {
             &m["layoutViewport"]
         };
-        let dim_ratio = |raw_ptr: &str, css_ptr: &str| -> Option<f64> {
-            let (r, c) = (m.pointer(raw_ptr)?.as_f64()?, m.pointer(css_ptr)?.as_f64()?);
-            (r.is_finite() && c.is_finite() && r > 0.0 && c > 0.0).then(|| (r / c).clamp(0.25, 8.0))
-        };
-        // W50-P1-1: derive DOMSnapshot coordinate scale directly from Chromium's own raw vs CSS
-        // layout metrics (1.0 when Blink emits CSS px; k when Blink emits layout-zoom device px).
-        let snapshot_scale = dim_ratio("/contentSize/width", "/cssContentSize/width")
-            .or_else(|| {
-                dim_ratio(
-                    "/layoutViewport/clientWidth",
-                    "/cssLayoutViewport/clientWidth",
-                )
-            })
-            .unwrap_or(1.0);
-        Ok((
-            vp["pageX"].as_f64().unwrap_or(0.0).max(0.0),
-            vp["pageY"].as_f64().unwrap_or(0.0).max(0.0),
-            vp["clientWidth"]
+        // W50-P1-1 / W51-P3-2: derive DOMSnapshot coordinate scale from Chromium's own raw vs CSS
+        // content size; fail closed (`None`) when missing rather than assuming 1.0.
+        let snapshot_scale = m
+            .pointer("/contentSize/width")
+            .and_then(Value::as_f64)
+            .zip(m.pointer("/cssContentSize/width").and_then(Value::as_f64))
+            .filter(|(r, c)| r.is_finite() && c.is_finite() && *r > 0.0 && *c > 0.0)
+            .map(|(r, c)| (r / c).clamp(0.25, 8.0));
+        Ok(LayoutMetrics {
+            page_x: vp["pageX"].as_f64().unwrap_or(0.0).max(0.0),
+            page_y: vp["pageY"].as_f64().unwrap_or(0.0).max(0.0),
+            client_width: vp["clientWidth"]
                 .as_f64()
                 .unwrap_or_else(|| f64::from(self.viewport_width.max(1))),
-            vp["clientHeight"]
+            client_height: vp["clientHeight"]
                 .as_f64()
                 .unwrap_or_else(|| f64::from(self.viewport_height.max(1))),
             snapshot_scale,
-        ))
+        })
     }
 
     /// Captures `vp_rect` via `Page.captureScreenshot { captureBeyondViewport: false }` + one
@@ -281,8 +284,12 @@ impl ChromiumSession {
         svg: &SvgRenderer,
     ) -> Result<Vec<u8>, String> {
         for attempt in 0..2 {
-            let (page_x, page_y, vp_w, vp_h, snapshot_scale) =
-                self.layout_metrics().map_err(|e| e.into_message())?;
+            let lm = self.layout_metrics().map_err(|e| e.into_message())?;
+            let snapshot_scale = lm
+                .snapshot_scale
+                .ok_or_else(|| "layout metrics missing snapshot scale ratio".to_owned())?;
+            let (page_x, page_y, vp_w, vp_h) =
+                (lm.page_x, lm.page_y, lm.client_width, lm.client_height);
             let vx = vp_rect.x.clamp(0.0, (vp_w - 1.0).max(0.0));
             let vy = vp_rect.y.clamp(0.0, (vp_h - 1.0).max(0.0));
             let clip_w = (vp_rect.width + vp_rect.x.min(0.0))

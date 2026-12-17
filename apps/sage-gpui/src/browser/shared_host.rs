@@ -27,7 +27,7 @@ fn apply_client_identity(bus: &CdpPipeBus, sid: &str, identity: &Value) {
     let _ = bus.send_command_async(Some(sid), "Network.setUserAgentOverride", identity.clone());
 }
 
-fn auto_attach_params(types: &[&str]) -> Value {
+pub(super) fn auto_attach_params(types: &[&str]) -> Value {
     let filter: Vec<Value> = types
         .iter()
         .map(|t| json!({ "type": t, "exclude": false }))
@@ -129,26 +129,9 @@ impl SharedBrowserHost {
     }
 
     pub(super) fn attach_existing_target_session(&self, target_id: &str) -> Result<String, String> {
-        let attached = match self.bus.send_command(
-            None,
-            "Target.attachToTarget",
-            json!({ "targetId": target_id, "flatten": true }),
-        ) {
-            Ok(v) => v,
-            Err(e) => {
-                self.close_page_target(target_id, None);
-                return Err(e.into_message());
-            }
-        };
-        let session_id = attached["sessionId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                self.close_page_target(target_id, None);
-                "Chromium Target.attachToTarget missing sessionId".to_owned()
-            })?
-            .to_owned();
-        self.bus.register_session(session_id.clone());
+        let session_id = self.bus.attach_target_id(target_id).inspect_err(|_| {
+            self.close_page_target(target_id, None);
+        })?;
         if let Some(identity) = &self.client_identity {
             apply_client_identity(&self.bus, &session_id, identity);
         }
@@ -382,39 +365,20 @@ pub(super) fn acquire_shared_host_tab(
         }),
     );
     let version_info = target.version_info.clone();
-    let mut host = SharedBrowserHost {
+    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info);
+    let host = Arc::new(SharedBrowserHost {
         bus: Arc::clone(&bus),
         ephemeral_fallback,
         download_host_gen,
         download_staging_dir,
-        client_identity: None,
+        client_identity,
         known_targets: Arc::new(Mutex::new(HashSet::new())),
         popup_senders: Arc::new(Mutex::new(HashMap::new())),
         destroyed_flags: Arc::new(Mutex::new(HashMap::new())),
         creating_count: Arc::new(AtomicUsize::new(0)),
         target: Mutex::new(target),
-    };
+    });
     let (target_id, session_id) = host.create_page_target()?;
-    let hev = bus
-        .send_command(
-            Some(&session_id),
-            "Runtime.evaluate",
-            json!({
-                "expression": super::chromium_launch::HIGH_ENTROPY_HINTS_JS,
-                "awaitPromise": true,
-                "returnByValue": true,
-            }),
-        )
-        .ok()
-        .map(|v| v["result"]["value"].clone())
-        .unwrap_or(Value::Null);
-    if let Some(identity) =
-        super::chromium_launch::build_identity_from_high_entropy(&version_info, &hev)
-    {
-        apply_client_identity(&bus, &session_id, &identity);
-        host.client_identity = Some(identity);
-    }
-    let host = Arc::new(host);
     host.close_initial_blank_targets(&target_id);
     host.install_browser_target_guard();
     *slot = Arc::downgrade(&host);

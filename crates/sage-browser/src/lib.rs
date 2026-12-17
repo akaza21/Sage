@@ -101,7 +101,6 @@ pub use devtools::snapshot::{DocumentStamp, NativeNode};
 pub use devtools::transport::{
     CdpTransport, OopifSession, Settled as TransportSettled, admit_request as admit_cdp_request,
 };
-pub use downloads::close::{cancel_after_native, cancel_tab_after_native};
 pub use downloads::folder::file_types::{is_dangerous, is_dangerous_mime};
 pub use downloads::folder::{
     Claimed as ClaimedDownloadFolder, Plan as DownloadPlan,

@@ -13,7 +13,6 @@ use super::BrowserPane;
 pub(super) use super::comment_cdp::{CommentDrag, CommentPickResult};
 use super::comment_mask::CAPTURE_SAFE_NOTICE;
 use super::viewport_hygiene::sanitize_url_for_prompt;
-use super::warm_start::EngineSurface;
 use super::worker::WorkerCommand;
 
 pub(super) const MAX_PENDING_ANNOTATIONS: usize = 8;
@@ -73,6 +72,14 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         if self.mode.is_artifact_sandbox() {
+            return;
+        }
+        if self.comment_mode && !area_armed {
+            self.dismiss_pane_popovers(cx);
+            if self.is_live() {
+                window.focus(&self.preview_focus, cx);
+            }
+            cx.notify();
             return;
         }
         self.comment_mode = true;
@@ -187,12 +194,6 @@ impl BrowserPane {
                 let ordinal = (self.annotation.marks.len() + 1) as u8;
                 if pick.screenshot_withheld {
                     self.toast(CAPTURE_SAFE_NOTICE, false, cx);
-                }
-                if let EngineSurface::Live(ref mut frame) = self.surface {
-                    frame.scroll_offset = pick.scroll_offset;
-                }
-                if let Some(ref mut frame) = self.last_live_frame {
-                    frame.scroll_offset = pick.scroll_offset;
                 }
                 self.annotation.selected_ordinal = Some(ordinal);
                 self.annotation.marks.push(PendingAnnotation {

@@ -2,7 +2,7 @@
 
 mod identity;
 use identity::launch_user_agent_for_binary;
-pub(super) use identity::{HIGH_ENTROPY_HINTS_JS, build_identity_from_high_entropy};
+pub(super) use identity::probe_startup_identity;
 
 #[cfg(unix)]
 use std::fs::File;
@@ -268,7 +268,8 @@ pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
 ///   main thread resume) / Linux `PR_SET_PDEATHSIG`, with tab lifecycle governed solely by
 ///   `BrowserTabLifecycle`.
 pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -> Vec<String> {
-    build_chromium_launch_args_for_mode(profile_dir, width, height, None)
+    let bin = detect_chromium_binary();
+    build_chromium_launch_args_for_mode(bin.as_deref(), profile_dir, width, height, None)
 }
 
 const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,PasswordManager,AutofillServerCommunication,AutofillEnableAccountWalletStorage";
@@ -282,22 +283,6 @@ fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
 }
 
 pub fn build_chromium_launch_args_for_mode(
-    profile_dir: &Path,
-    width: u32,
-    height: u32,
-    artifact_sandbox_allowed_url: Option<&str>,
-) -> Vec<String> {
-    let bin = detect_chromium_binary();
-    build_chromium_launch_args_for_binary(
-        bin.as_deref(),
-        profile_dir,
-        width,
-        height,
-        artifact_sandbox_allowed_url,
-    )
-}
-
-fn build_chromium_launch_args_for_binary(
     binary: Option<&Path>,
     profile_dir: &Path,
     width: u32,
@@ -355,7 +340,11 @@ fn build_chromium_launch_args_for_binary(
     args.extend([
         format!("--user-data-dir={}", profile_dir.display()),
         format!("--window-size={width},{height}"),
-        "about:blank".to_owned(),
+        if sb {
+            "about:blank".to_owned()
+        } else {
+            "chrome://version".to_owned()
+        },
     ]);
     args
 }
@@ -374,7 +363,7 @@ pub(super) fn spawn_headless_target(
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
     };
-    let args = build_chromium_launch_args_for_binary(
+    let args = build_chromium_launch_args_for_mode(
         Some(binary),
         &profile_dir,
         width,

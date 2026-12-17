@@ -44,7 +44,8 @@ impl CdpError {
     }
 }
 
-const IO_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
@@ -265,6 +266,39 @@ impl CdpPipeBus {
             lock(&slot.queue).closed = true;
             slot.cv.notify_all();
         }
+    }
+
+    pub(super) fn attach_target_id(&self, target_id: &str) -> Result<String, String> {
+        let attached = self
+            .send_command(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId": target_id, "flatten": true }),
+            )
+            .map_err(|e| e.into_message())?;
+        let session_id = attached["sessionId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Chromium Target.attachToTarget missing sessionId".to_owned())?
+            .to_owned();
+        self.register_session(session_id.clone());
+        Ok(session_id)
+    }
+
+    pub(super) fn attach_first_page_target(&self) -> Result<Option<String>, String> {
+        let res = self
+            .send_command(None, "Target.getTargets", json!({}))
+            .map_err(|e| e.into_message())?;
+        let Some(tid) = res["targetInfos"].as_array().and_then(|infos| {
+            infos
+                .iter()
+                .find(|t| t["type"].as_str() == Some("page"))
+                .and_then(|t| t["targetId"].as_str())
+                .filter(|s| !s.is_empty())
+        }) else {
+            return Ok(None);
+        };
+        self.attach_target_id(tid).map(Some)
     }
 
     fn dispatch(&self, msg: Value) {

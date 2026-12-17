@@ -5,15 +5,12 @@ use serde::Serialize;
 pub(crate) use crate::error::DownloadError;
 use sage_core::browser_url::admit_url;
 
-pub(crate) mod close;
 pub(crate) mod folder;
 pub(crate) mod io;
 pub(crate) mod placeholder;
 pub(crate) mod reservation;
 pub(crate) mod staging;
 pub(crate) mod worker;
-#[cfg(test)]
-pub(crate) use close::cancel_after_native;
 
 pub const MAX_DOWNLOADS: usize = 16;
 pub const MAX_ACTIVE_DOWNLOADS: usize = 8;

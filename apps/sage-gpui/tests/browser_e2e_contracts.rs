@@ -143,8 +143,8 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     drop(p3);
     let _ = std::fs::remove_dir_all(&prof_dir);
 
-    // 3. W1/W9: pipe-only args (no TCP debug port), password manager disabled, URL sanitization.
-    let std_args = build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, None);
+    // 3. W1/W9 + W51-P3-5/6: pipe-only args (no TCP debug port), password manager disabled, URL sanitization.
+    let std_args = build_chromium_launch_args_for_mode(None, Path::new("p"), 1024, 720, None);
     assert!(std_args.iter().any(|a| a == "--remote-debugging-pipe"));
     assert!(
         !std_args
@@ -153,7 +153,12 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     );
     assert!(!std_args.iter().any(|a| a == "--mute-audio"));
     assert!(std_args.iter().any(|a| a == "--renderer-process-limit=12"));
+    assert_eq!(
+        std_args.last().map(String::as_str),
+        Some("chrome://version")
+    );
     let sb_args = build_chromium_launch_args_for_mode(
+        None,
         Path::new("p"),
         1024,
         720,
@@ -162,6 +167,7 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     assert!(sb_args.iter().any(|a| a == "--remote-debugging-pipe"));
     assert!(sb_args.iter().any(|a| a == "--mute-audio"));
     assert!(sb_args.iter().any(|a| a == "--renderer-process-limit=2"));
+    assert_eq!(sb_args.last().map(String::as_str), Some("about:blank"));
     let cleaned = sanitize_url_for_persistence(
         "https://app.example/cb?code=secret123&tab=1#access_token=tok999",
         MAX_URL_BYTES,
@@ -1544,6 +1550,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         take_download_toasts,
     };
 
+    cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     for row in browser_downloads_snapshot() {
         let _ = cancel_download(row.id);
@@ -2002,6 +2009,7 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         clear_finished_downloads, discard_dangerous_download, sync_download_preferences,
     };
 
+    cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     for row in browser_downloads_snapshot() {
         let _ = cancel_download(row.id);
@@ -2193,8 +2201,9 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     console.set_open(false);
     assert!(console.is_suspended());
 
-    // W50-P2-3 + S2/KK16: launch args never expose HeadlessChrome, never fabricate Chrome/136 when
-    // binary version is absent, keep AutomationControlled disabled, and preserve encoded queries.
+    // W50-P2-3 + W51-P2-2 item 7 + W51-P3-6 + S2/KK16: launch args never expose HeadlessChrome,
+    // emit --user-agent for versioned installs (Windows dir & macOS Frameworks/Versions), omit it
+    // when unversioned (no hardcoded 136), and preserve encoded queries.
     let launch_args = build_chromium_launch_args(std::path::Path::new("C:\\tmp\\p"), 1024, 720);
     assert!(
         launch_args
@@ -2205,12 +2214,47 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         launch_args.iter().all(|a| !a.contains("HeadlessChrome")),
         "W50-P2-3: launch args must never expose HeadlessChrome"
     );
-    if let Some(ua_flag) = launch_args.iter().find(|a| a.starts_with("--user-agent=")) {
-        assert!(
-            ua_flag.contains("Chrome/") && !ua_flag.contains("HeadlessChrome"),
-            "W50-P2-3: launch --user-agent must be a clean Chrome UA: {ua_flag}"
-        );
-    }
+    let ver_root = std::env::temp_dir().join(format!("sage-ua-ver-{}", uuid::Uuid::new_v4()));
+    let win_dir = ver_root.join("win");
+    std::fs::create_dir_all(win_dir.join("142.0.7103.93")).unwrap();
+    let win_args = build_chromium_launch_args_for_mode(
+        Some(&win_dir.join("chrome.exe")),
+        std::path::Path::new("C:\\tmp\\p"),
+        1024,
+        720,
+        None,
+    );
+    let win_ua = win_args
+        .iter()
+        .find(|a| a.starts_with("--user-agent="))
+        .expect("W51-P2-2: versioned install must emit --user-agent");
+    assert!(win_ua.contains("Chrome/142.0.0.0") && !win_ua.contains("HeadlessChrome"));
+    let mac_bin = ver_root
+        .join("Contents")
+        .join("MacOS")
+        .join("Google Chrome");
+    std::fs::create_dir_all(
+        ver_root
+            .join("Contents")
+            .join("Frameworks")
+            .join("Google Chrome Framework.framework")
+            .join("Versions")
+            .join("143.0.7200.10"),
+    )
+    .unwrap();
+    let mac_args = build_chromium_launch_args_for_mode(
+        Some(&mac_bin),
+        std::path::Path::new("C:\\tmp\\p"),
+        1024,
+        720,
+        None,
+    );
+    let mac_ua = mac_args
+        .iter()
+        .find(|a| a.starts_with("--user-agent="))
+        .expect("W51-P3-6: macOS Frameworks/Versions install must emit --user-agent");
+    assert!(mac_ua.contains("Chrome/143.0.0.0") && !mac_ua.contains("HeadlessChrome"));
+    let _ = std::fs::remove_dir_all(&ver_root);
     assert_eq!(
         sanitize_history_url("https://httpbin.org/anything?q=a%3B%20b&token=secret").as_deref(),
         Some("https://httpbin.org/anything?q=a%3B%20b"),
@@ -2349,52 +2393,7 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     let _ = rt.passwords().begin_import().unwrap().import(csv_path);
     assert!(rt.has_autofill_source_for_origin("https://login.example"));
     assert!(!rt.has_autofill_source_for_origin("https://other.example"));
-    // P2-2: external-vault-only profile with stub binary on PATH exposes autofill WITHOUT spawning CLI.
-    {
-        let ext_dir = dir.join("ext-only");
-        let bin_dir = dir.join("stub-bin");
-        std::fs::create_dir_all(&ext_dir).unwrap();
-        std::fs::create_dir_all(&bin_dir).unwrap();
-        let marker = dir.join("op-was-spawned.flag");
-        let stub = if cfg!(windows) {
-            let p = bin_dir.join("op.cmd");
-            std::fs::write(&p, format!("@echo spawned > \"{}\"\r\n", marker.display())).unwrap();
-            p
-        } else {
-            let p = bin_dir.join("op");
-            std::fs::write(
-                &p,
-                format!("#!/bin/sh\necho spawned > \"{}\"\n", marker.display()),
-            )
-            .unwrap();
-            p
-        };
-        let _ = stub;
-        let ext_rt = BackendRuntime::open_in(ext_dir).unwrap();
-        ext_rt
-            .set_vault_provider(sage_gpui::runtime::ExternalVaultProvider::OnePassword)
-            .unwrap();
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let orig_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![bin_dir.clone()];
-        paths.extend(std::env::split_paths(&orig_path));
-        // SAFETY: `BP8_DOWNLOADS_TEST_LOCK` is held across the entire PATH mutation and restore.
-        unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
-        let has_ext = ext_rt.has_autofill_source_for_origin("https://other.example");
-        // SAFETY: `BP8_DOWNLOADS_TEST_LOCK` is still held while restoring prior PATH.
-        unsafe { std::env::set_var("PATH", orig_path) };
-        drop(_dl);
-        assert!(
-            has_ext,
-            "P2-2: external vault on PATH must show autofill key icon"
-        );
-        assert!(
-            !marker.exists(),
-            "P2-2: autofill probe must never spawn external vault CLI"
-        );
-    }
+    // (External-vault PATH probe lives in isolated binary `tests/autofill_vault_path_contract.rs`.)
     // MM3 + T4/KK11 + A2/A3: navigation exits comment mode, loading starts on load_url and clears
     // on Stop ×, and clicking host pill expands full URL immediately without losing keystrokes.
     assert!(bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
@@ -2519,6 +2518,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     use std::io::{Read as _, Write as _};
     use std::sync::{Arc, Mutex};
 
+    cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let captured: Arc<Mutex<HashMap<String, HashMap<String, String>>>> = Default::default();
     let cap_srv = Arc::clone(&captured);
@@ -2557,11 +2557,21 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                      sr.innerHTML='<input type=\"password\" value=\"S3CR3T\" style=\"width:280px;height:100px;background:#00ff00;border:0\">';\
                      window.scrollTo(0,600);</script></body></html>",
                 ),
+                "/wheel-stall" => (
+                    "text/html",
+                    "<!doctype html><html><head><title>W0</title></head>\
+                     <body style='margin:0;height:2400px;background:#fff'>\
+                     <script>let stalled=false;\
+                     window.addEventListener('wheel',()=>{if(!stalled){stalled=true;\
+                     const end=performance.now()+3500;while(performance.now()<end){}}},{passive:false});\
+                     window.addEventListener('scroll',()=>{document.title='W'+Math.round(window.scrollY)});\
+                     </script></body></html>",
+                ),
                 "/" => (
                     "text/html",
-                    "<!doctype html><html><head><title>IDTest</title></head><body>\
+                    "<!doctype html><html><head><title>IDTest</title></head><body style='margin:0'>\
+                     <a id='pop' target='_blank' href='/popup-hdrs' style='display:block;width:300px;height:120px;background:#eee'>open</a>\
                      <script>fetch('/page-hdrs');const w=new Worker('/worker.js');\
-                     window.open('/popup-hdrs');\
                      w.onmessage=()=>{document.title='ID_DONE'};</script></body></html>",
                 ),
                 _ => ("text/plain", "ok"),
@@ -2595,9 +2605,19 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         b.load_url(format!("http://{addr}/"), w, cx);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut clicked_popup = false;
     while std::time::Instant::now() < deadline {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if !clicked_popup
+            && let Some(fb) = vcx.debug_bounds("browser-live-frame")
+            && captured.lock().unwrap().contains_key("/page-hdrs")
+        {
+            clicked_popup = true;
+            let pt = gpui::point(fb.origin.x + gpui::px(80.0), fb.origin.y + gpui::px(40.0));
+            vcx.simulate_mouse_down(pt, gpui::MouseButton::Left, gpui::Modifiers::none());
+            vcx.simulate_mouse_up(pt, gpui::MouseButton::Left, gpui::Modifiers::none());
+        }
         let g = captured.lock().unwrap();
         if g.contains_key("/page-hdrs")
             && g.contains_key("/worker-hdrs")
@@ -2615,32 +2635,33 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let worker = g
         .get("/worker-hdrs")
         .expect("P2-7: dedicated worker fetch reached server");
-    let p_ua = page.get("user-agent").expect("page user-agent");
-    let w_ua = worker.get("user-agent").expect("worker user-agent");
-    assert_eq!(w_ua, p_ua, "P2-7: worker User-Agent must match page");
-    assert!(!p_ua.contains("HeadlessChrome/"));
-    let p_ch = page.get("sec-ch-ua").expect("P2-7: page sec-ch-ua header");
-    let w_ch = worker
-        .get("sec-ch-ua")
-        .expect("P2-7: worker sec-ch-ua header");
-    assert_eq!(w_ch, p_ch, "P2-7: worker sec-ch-ua must match page");
-    assert!(
-        !p_ch.contains("HeadlessChrome") && !w_ch.contains("HeadlessChrome"),
-        "W49-P2-6: sec-ch-ua must never expose HeadlessChrome"
-    );
     let popup = g
         .get("/popup-hdrs")
-        .expect("W50-P2-3: window.open popup fetch reached server");
-    assert_eq!(
-        popup.get("user-agent").expect("popup user-agent"),
-        p_ua,
-        "W50-P2-3: popup first-request User-Agent must match page"
-    );
-    assert_eq!(
-        popup.get("sec-ch-ua").expect("popup sec-ch-ua"),
-        p_ch,
-        "W50-P2-3: popup first-request sec-ch-ua must match page (no HeadlessChrome)"
-    );
+        .expect("W50-P2-3: user-activated popup link fetch reached server");
+    let p_ua = page.get("user-agent").expect("page user-agent");
+    assert!(!p_ua.contains("HeadlessChrome/"));
+    for hdr in [
+        "user-agent",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+    ] {
+        let pv = page
+            .get(hdr)
+            .unwrap_or_else(|| panic!("PP1: page missing {hdr}"));
+        let wv = worker
+            .get(hdr)
+            .unwrap_or_else(|| panic!("PP1: worker missing {hdr}"));
+        let popv = popup
+            .get(hdr)
+            .unwrap_or_else(|| panic!("PP1: popup missing {hdr}"));
+        assert_eq!(wv, pv, "PP1: worker {hdr} must match page");
+        assert_eq!(popv, pv, "PP1: popup {hdr} must match page");
+        assert!(
+            !pv.contains("HeadlessChrome"),
+            "PP1: {hdr} must never expose HeadlessChrome: {pv}"
+        );
+    }
     drop(g);
     // Scope Cut 1 / P2-5: scrolled page with a closed-shadow-root password field must attach a
     // PNG whose password pixels are solid-masked (#18181b), never leaking raw #00ff00 pixels.
@@ -2735,5 +2756,57 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
             "P2-5: masked PNG must contain #18181b mask pixels"
         );
     });
+    // PP2: one timed-out wheel round-trip (3.5s JS stall > 3s INPUT_TIMEOUT) must recover cleanly
+    // so the next wheel event still scrolls the page.
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/wheel-stall"), w, cx);
+    });
+    let ws_dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < ws_dl {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if vcx.debug_bounds("browser-live-frame").is_some()
+            && bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("W0"))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    let fb = vcx
+        .debug_bounds("browser-live-frame")
+        .expect("wheel-stall frame");
+    let send_wheel = |vcx: &mut VisualTestContext| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: fb.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-160.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+    };
+    send_wheel(&mut vcx);
+    std::thread::sleep(std::time::Duration::from_millis(4200));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    send_wheel(&mut vcx);
+    let mut scrolled_y = 0i32;
+    let sc_dl = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while std::time::Instant::now() < sc_dl {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if let Some(y) = bp.read_with(&vcx, |b, _| {
+            b.tab_title()
+                .and_then(|t| t.strip_prefix('W').and_then(|n| n.parse::<i32>().ok()))
+        }) && y > 0
+        {
+            scrolled_y = y;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    assert!(
+        scrolled_y > 0,
+        "PP2: wheel after a timed-out wheel round-trip must still scroll (got W{scrolled_y})"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

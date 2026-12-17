@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::cdp_input::ScrollPending;
-use super::cdp_pipe::CdpPipeBus;
+use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::chromium::ChromiumSession;
 use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
@@ -311,7 +311,16 @@ fn run_worker(
         let ok = if let Some((sq, cmd)) = next {
             ctx.run(&mut session, sq, cmd, &mut screencast_enabled, &mut frozen)
         } else if let Some((sq, x, y, dx, dy)) = scroll {
-            ctx.frame(sq, session.scroll_at(x, y, dx, dy), false)
+            match session.scroll_at(x, y, dx, dy) {
+                Ok(Some(snap)) => ctx.frame(sq, Ok(snap), false),
+                Ok(None) => true,
+                Err(err) => {
+                    if matches!(err, CdpError::Timeout(_)) {
+                        lock(&shared.0).pending_scroll.take();
+                    }
+                    ctx.err(sq, err, false)
+                }
+            }
         } else if screencast_enabled {
             match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),

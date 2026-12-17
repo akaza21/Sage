@@ -336,18 +336,12 @@ impl AudioGuard {
                     }
                 }
             }
-            "Page.frameStartedLoading" => {
+            "Page.frameStartedLoading" | "Page.frameStoppedLoading" => {
                 if let Some(fid) = msg.pointer("/params/frameId").and_then(Value::as_str)
                     && self.top_frame_id.as_deref() == Some(fid)
                 {
-                    self.main_frame_loading = Some(true);
-                }
-            }
-            "Page.frameStoppedLoading" => {
-                if let Some(fid) = msg.pointer("/params/frameId").and_then(Value::as_str)
-                    && self.top_frame_id.as_deref() == Some(fid)
-                {
-                    self.main_frame_loading = Some(false);
+                    self.main_frame_loading =
+                        Some(msg["method"].as_str() == Some("Page.frameStartedLoading"));
                 }
             }
             "Page.loadEventFired" => {
@@ -407,17 +401,6 @@ impl AudioGuard {
         }
     }
 
-    pub(super) fn update_scroll_from_screencast(&mut self, msg: &Value) {
-        if let Some(meta) = msg.pointer("/params/metadata")
-            && let (Some(x), Some(y)) = (
-                meta["scrollOffsetX"].as_f64(),
-                meta["scrollOffsetY"].as_f64(),
-            )
-        {
-            self.last_scroll = (x.max(0.0), y.max(0.0));
-        }
-    }
-
     pub(super) fn drain_events(&mut self, bus: &CdpPipeBus, session_id: &str, is_sandbox: bool) {
         self.drain_events_with(bus, session_id, is_sandbox, |_| {});
     }
@@ -435,7 +418,6 @@ impl AudioGuard {
         for sid in sessions {
             for msg in bus.drain_session_events(&sid) {
                 if msg["method"].as_str() == Some("Page.screencastFrame") {
-                    self.update_scroll_from_screencast(&msg);
                     if let Some(sc_id) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
                         let _ = bus.send_command_async(
                             Some(&sid),
