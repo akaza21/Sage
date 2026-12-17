@@ -6,7 +6,6 @@ use serde_json::Value;
 
 pub(super) const CAPTURE_SAFE_NOTICE: &str = "Couldn't capture this area safely";
 const MAX_CAPTURE_BGRA_BYTES: usize = 1_850_000;
-const MAX_CAPTURE_PIXELS: u64 = (MAX_CAPTURE_BGRA_BYTES / 4) as u64;
 
 /// Converts a picked element into a concise, human-readable label (never a raw HTML tag like `pre`).
 pub(super) fn readable_element_label(
@@ -115,7 +114,6 @@ pub(super) fn finalize_capture_png(
 ) -> Result<Vec<u8>, String> {
     if mask_rects.is_empty()
         && let Some((w, h)) = png_ihdr_dimensions(&raw_png)
-        && u64::from(w) * u64::from(h) <= MAX_CAPTURE_PIXELS
         && admit_screenshot(w, h, raw_png.len()).is_ok()
     {
         return Ok(raw_png);

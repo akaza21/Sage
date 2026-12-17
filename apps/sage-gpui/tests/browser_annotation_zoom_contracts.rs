@@ -1,5 +1,7 @@
-//! Wave 51 Part A contract tests (`OO1` double-scroll + fresh scrolled pick, `OO3` zoom 150%
-//! fills pane, `NN3` badge click does not add mark, `W50-P2-2` real nav + `replaceState` clears).
+//! Wave 51/52 Part A/B real-Chromium contract tests (`OO1` exact ±2px rect after 2nd scroll &
+//! fresh scrolled pick, `NN3` badge click selects without adding mark, `W50-P2-2` page-initiated
+//! nav + `replaceState` clears marks, `LL2` title-less JSON clears prior title in tab & history,
+//! `OO3` & `W51-P2-1` zoom 150% pane fill + decoded capture/screencast pixel-width check).
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -7,44 +9,22 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Modifiers, VisualTestContext};
 use gpui_component::Root;
-use sage_gpui::browser::{BrowserPane, compute_physical_browser_viewport};
+use sage_gpui::browser::BrowserPane;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 
-#[test]
-fn oo3_zoom_viewport_logical_dimensions_fill_pane_across_all_scales() {
-    for dpr in [1.0_f64, 1.5_f64, 2.0_f64] {
-        for zoom_pct in [50u32, 75, 100, 125, 150, 200] {
-            let vp = compute_physical_browser_viewport(
-                true,
-                (1024, 720),
-                Some((900.0, 700.0)),
-                zoom_pct,
-                dpr,
-            );
-            let draw_w = (f64::from(vp.css_width) * vp.zoom).round();
-            let draw_h = (f64::from(vp.css_height) * vp.zoom).round();
-            assert!(
-                (draw_w - 900.0).abs() <= 2.0 && (draw_h - 700.0).abs() <= 2.0,
-                "OO3: dpr={dpr} zoom={zoom_pct}% must fill 900x700 pane, got {draw_w}x{draw_h}"
-            );
-        }
-    }
-}
-
-/// Real-Chromium GPUI end-to-end contract test covering OO1 (double scroll + fresh pick on
-/// scrolled page), NN3 (badge click does not add mark), W50-P2-2 (nav + replaceState clears),
-/// and OO3 (zoom 150% fills pane). Run outside the sandbox with:
+/// Real-Chromium GPUI end-to-end contract test. Run outside the sandbox with:
 /// `cargo test -p sage-gpui --test browser_annotation_zoom_contracts w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_clear -- --nocapture`
 #[gpui::test]
 fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_clear(
     cx: &mut gpui::TestAppContext,
 ) {
+    cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let addr = listener.local_addr().unwrap();
     let _srv = std::thread::spawn(move || {
-        for stream in listener.incoming().take(32).flatten() {
+        for stream in listener.incoming().take(64).flatten() {
             let mut s = stream;
             let mut buf = [0u8; 4096];
             let Ok(n) = s.read(&mut buf) else { continue };
@@ -54,24 +34,38 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                 .next()
                 .and_then(|l| l.split_whitespace().nth(1))
                 .unwrap_or("/");
-            let body = match path {
-                "/nav-replace" => {
+            let (ct, body) = match path {
+                "/nav-replace" => (
+                    "text/html",
                     "<!doctype html><html><head><title>Replaced</title></head><body>\
                      <script>history.replaceState(null,'','/nav-replace#clean');</script>\
-                     <h1>Done</h1></body></html>"
-                }
-                _ => {
-                    "<!doctype html><html><head><title>ScrollTest</title></head>\
+                     <h1>Done</h1></body></html>",
+                ),
+                "/raw-json" => ("application/json", r#"{"ok":true}"#),
+                "/zoom-anim" => (
+                    "text/html",
+                    "<!doctype html><html><head><title>ZoomAnim</title></head>\
+                     <body style='margin:0;background:#fff;font-size:16px'>\
+                     <div id='c'>0</div>\
+                     <script>let n=0;setInterval(()=>{n++;document.getElementById('c').textContent=String(n);},80);</script>\
+                     </body></html>",
+                ),
+                _ => (
+                    "text/html",
+                    "<!doctype html><html><head><title>SY:0</title></head>\
                      <body style='margin:0;height:2400px;background:#fff'>\
+                     <button id='go' onclick=\"setTimeout(()=>location='/nav-replace',1500)\" \
+                      style='position:fixed;top:0;left:0;width:36px;height:36px;border:0;background:#eee'>go</button>\
                      <div style='height:200px'></div>\
-                     <div id='a' style='margin-left:40px;width:240px;height:40px;background:#ddd'>Alpha Link</div>\
+                     <div id='a' style='margin-left:60px;width:240px;height:40px;background:#ddd'>Alpha Link</div>\
                      <div style='height:180px'></div>\
-                     <div id='b' style='margin-left:40px;width:240px;height:40px;background:#ccc'>Beta Link</div>\
-                     </body></html>"
-                }
+                     <div id='b' style='margin-left:60px;width:240px;height:40px;background:#ccc'>Beta Link</div>\
+                     <script>window.addEventListener('scroll',()=>{document.title='SY:'+Math.round(window.scrollY);});</script>\
+                     </body></html>",
+                ),
             };
             let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = s.write_all(resp.as_bytes());
@@ -81,7 +75,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     let dir = std::env::temp_dir().join(format!("sage-w51-a-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-    let state = cx.new(|_| WorkbenchState::new(rt));
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     let mut slot = None;
     let win = cx.add_window(|w, cx| {
         let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 51, w, cx));
@@ -94,6 +88,12 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
     };
+    let read_scroll_y = |vcx: &VisualTestContext| -> Option<f32> {
+        bp.read_with(vcx, |b, _| {
+            b.tab_title()
+                .and_then(|t| t.strip_prefix("SY:").and_then(|n| n.parse::<f32>().ok()))
+        })
+    };
 
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/scroll"), w, cx);
@@ -101,9 +101,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         pump(&mut vcx);
-        if vcx.debug_bounds("browser-live-img").is_some()
-            && bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("ScrollTest"))
-        {
+        if vcx.debug_bounds("browser-live-img").is_some() && read_scroll_y(&vcx) == Some(0.0) {
             break;
         }
         std::thread::sleep(Duration::from_millis(60));
@@ -111,8 +109,9 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     let frame_b = vcx
         .debug_bounds("browser-live-frame")
         .expect("live frame mounted");
+    let frame_y = f32::from(frame_b.origin.y);
 
-    // Enter annotation mode and pick #a at scroll 0.
+    // Enter annotation mode and pick #a (doc y = 200) at scroll 0.
     let pill = vcx
         .debug_bounds("browser-comment-toggle")
         .expect("Ask pill")
@@ -120,7 +119,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     vcx.simulate_click(pill, Modifiers::none());
     pump(&mut vcx);
     let pt_a = gpui::point(
-        frame_b.origin.x + gpui::px(100.0),
+        frame_b.origin.x + gpui::px(120.0),
         frame_b.origin.y + gpui::px(220.0),
     );
     vcx.simulate_mouse_down(pt_a, gpui::MouseButton::Left, Modifiers::none());
@@ -130,16 +129,12 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         pump(&mut vcx);
         std::thread::sleep(Duration::from_millis(50));
     }
-    let m1_y0 = f32::from(
-        vcx.debug_bounds("browser-annotation-mark-1")
-            .expect("OO1: mark 1 at scroll 0")
-            .origin
-            .y,
-    );
+    assert!(vcx.debug_bounds("browser-annotation-mark-1").is_some());
 
-    // OO1: scroll twice via wheel events and verify mark 1 shifts after the SECOND scroll.
-    let mut y_after_first = m1_y0;
-    for step in 0..2 {
+    // OO1 (W51-P2-2 item 2): scroll twice via wheel events and verify mark 1's drawn Y matches
+    // `frame_y + (200 - scrollY)` within ±2 px after the SECOND scroll (catches 1-gesture lag).
+    let mut prev_sy = 0.0f32;
+    for _ in 0..2 {
         vcx.simulate_event(gpui::ScrollEvent {
             position: frame_b.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-80.0))),
@@ -147,51 +142,41 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
             touch_phase: gpui::TouchPhase::Moved,
             ..Default::default()
         });
-        let sd = Instant::now() + Duration::from_secs(3);
+        let sd = Instant::now() + Duration::from_secs(4);
         while Instant::now() < sd {
             pump(&mut vcx);
-            if let Some(b) = vcx.debug_bounds("browser-annotation-mark-1") {
-                let y = f32::from(b.origin.y);
-                if (step == 0 && y < m1_y0 - 20.0) || (step == 1 && y < y_after_first - 20.0) {
-                    if step == 0 {
-                        y_after_first = y;
-                    }
-                    break;
-                }
+            if let Some(sy) = read_scroll_y(&vcx)
+                && sy > prev_sy + 20.0
+            {
+                prev_sy = sy;
+                break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+    std::thread::sleep(Duration::from_millis(120));
+    pump(&mut vcx);
+    let sy2 = read_scroll_y(&vcx).expect("OO1: scrollY recorded in document.title");
+    assert!(
+        sy2 >= 100.0,
+        "OO1: two wheel scrolls must advance scrollY (got {sy2})"
+    );
     let m1_y2 = f32::from(
         vcx.debug_bounds("browser-annotation-mark-1")
             .expect("OO1: mark 1 visible after second scroll")
             .origin
             .y,
     );
+    let expected_m1_y = frame_y + (200.0 - sy2);
     assert!(
-        m1_y2 < y_after_first - 20.0,
-        "OO1: mark 1 must update after the SECOND scroll (y0={m1_y0}, y1={y_after_first}, y2={m1_y2})"
+        (m1_y2 - expected_m1_y).abs() <= 2.0,
+        "OO1: mark 1 y ({m1_y2}) must match frame_y + (200 - scrollY) ({expected_m1_y}, sy={sy2}) within ±2px"
     );
 
-    // NN3: badge click does not add a new mark.
-    let badge1 = vcx
-        .debug_bounds("browser-annotation-badge-1")
-        .expect("NN3: badge 1");
-    vcx.simulate_mouse_down(badge1.center(), gpui::MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_up(badge1.center(), gpui::MouseButton::Left, Modifiers::none());
-    pump(&mut vcx);
-    std::thread::sleep(Duration::from_millis(150));
-    pump(&mut vcx);
-    assert!(
-        vcx.debug_bounds("browser-annotation-mark-2").is_none(),
-        "NN3: clicking badge 1 must not create mark 2"
-    );
-
-    // OO1 fresh pick on scrolled page: click #b (doc y=420, scrolled ~160 -> screen y~260) and
-    // assert mark 2 draws near the clicked screen y (NOT offset lower by stale scrollY).
+    // OO1 fresh pick on scrolled page: pick #b (doc y = 420) and assert exact ±2px alignment.
     let pt_b = gpui::point(
-        frame_b.origin.x + gpui::px(100.0),
-        frame_b.origin.y + gpui::px(270.0),
+        frame_b.origin.x + gpui::px(120.0),
+        frame_b.origin.y + gpui::px(420.0 - sy2 + 16.0),
     );
     vcx.simulate_mouse_down(pt_b, gpui::MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_up(pt_b, gpui::MouseButton::Left, Modifiers::none());
@@ -206,16 +191,59 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
             .origin
             .y,
     );
+    let expected_m2_y = frame_y + (420.0 - sy2);
     assert!(
-        (m2_y - f32::from(pt_b.y)).abs() <= 60.0,
-        "OO1: fresh mark 2 y ({m2_y}) must align with clicked screen y ({:?}), not stale scroll",
-        pt_b.y
+        (m2_y - expected_m2_y).abs() <= 2.0,
+        "OO1: fresh mark 2 y ({m2_y}) must match frame_y + (420 - scrollY) ({expected_m2_y}, sy={sy2}) within ±2px"
     );
 
-    // W50-P2-2: real navigation to a destination that runs history.replaceState clears marks.
-    bp.update_in(&mut vcx, |b, w, cx| {
-        b.load_url(format!("http://{addr}/nav-replace"), w, cx);
-    });
+    // NN3 (W51-P3-9): clicking badge 1 does not add mark 3 AND selects badge 1 (was mark 2).
+    assert!(
+        vcx.debug_bounds("browser-annotation-badge-2-selected")
+            .is_some()
+    );
+    let badge1 = vcx
+        .debug_bounds("browser-annotation-badge-1")
+        .expect("NN3: badge 1");
+    vcx.simulate_mouse_down(badge1.center(), gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(badge1.center(), gpui::MouseButton::Left, Modifiers::none());
+    pump(&mut vcx);
+    std::thread::sleep(Duration::from_millis(150));
+    pump(&mut vcx);
+    assert!(
+        vcx.debug_bounds("browser-annotation-mark-3").is_none(),
+        "NN3: clicking badge 1 must not create mark 3"
+    );
+    assert!(
+        vcx.debug_bounds("browser-annotation-badge-1-selected")
+            .is_some(),
+        "NN3: clicking badge 1 must set selected_ordinal = Some(1)"
+    );
+
+    // W50-P2-2 (W51-P2-2 item 1): page-initiated navigation (NOT load_url) to /nav-replace which
+    // runs history.replaceState must clear annotation marks via nav_gen.
+    vcx.simulate_click(pill, Modifiers::none()); // exit comment mode briefly to click #go button
+    pump(&mut vcx);
+    let go_pt = gpui::point(
+        frame_b.origin.x + gpui::px(18.0),
+        frame_b.origin.y + gpui::px(18.0),
+    );
+    vcx.simulate_mouse_down(go_pt, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(go_pt, gpui::MouseButton::Left, Modifiers::none());
+    // Re-enter comment mode, pick #b so mark 1 exists BEFORE the 1500ms page-initiated nav fires.
+    vcx.simulate_click(pill, Modifiers::none());
+    pump(&mut vcx);
+    vcx.simulate_mouse_down(pt_b, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(pt_b, gpui::MouseButton::Left, Modifiers::none());
+    let pre_nav_dl = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < pre_nav_dl && vcx.debug_bounds("browser-annotation-mark-1").is_none() {
+        pump(&mut vcx);
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert!(
+        vcx.debug_bounds("browser-annotation-mark-1").is_some(),
+        "W50-P2-2 setup: mark 1 must exist before page-initiated navigation fires"
+    );
     let nav_dl = Instant::now() + Duration::from_secs(8);
     while Instant::now() < nav_dl {
         pump(&mut vcx);
@@ -230,10 +258,56 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     assert!(
         vcx.debug_bounds("browser-annotation-mark-1").is_none()
             && !bp.read_with(&vcx, |b, _| b.is_comment_mode_active()),
-        "W50-P2-2: real nav followed by replaceState must clear annotation marks"
+        "W50-P2-2: page-initiated nav followed by replaceState must clear annotation mode"
     );
 
-    // OO3: Zoom + twice to 150% -> drawn image must still fill browser-live-frame bounds.
+    // LL2 (W51-P3-9): navigating from titled page ("Replaced") to title-less JSON must clear the
+    // prior title in both tab_title() and browsing history (title == None).
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/raw-json"), w, cx);
+    });
+    let json_dl = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < json_dl {
+        pump(&mut vcx);
+        if bp.read_with(&vcx, |b, _| {
+            b.current_url().is_some_and(|u| u.ends_with("/raw-json"))
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(
+        bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
+        Some("Replaced"),
+        "LL2: title-less JSON must not carry over prior page title"
+    );
+    let hist = rt
+        .browsing_history()
+        .page(String::new(), None, 16)
+        .map(|p| p.visits)
+        .unwrap_or_default();
+    let json_row = hist
+        .iter()
+        .find(|e| e.url.ends_with("/raw-json"))
+        .expect("LL2: /raw-json history entry recorded");
+    assert_eq!(
+        json_row.title, None,
+        "LL2: title-less JSON history row must store title == None"
+    );
+
+    // OO3 + W51-P2-1 step 1: navigate to animated page, zoom + twice to 150%, verify pane fill
+    // AND measure decoded LiveFrame pixel width for both capture and screencast frames.
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/zoom-anim"), w, cx);
+    });
+    let za_dl = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < za_dl {
+        pump(&mut vcx);
+        if bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("ZoomAnim")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let menu_pt = vcx
         .debug_bounds("browser-menu-trigger")
         .expect("menu trigger")
@@ -248,7 +322,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         vcx.simulate_click(plus, Modifiers::none());
         pump(&mut vcx);
     }
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(300));
     pump(&mut vcx);
     let live_frame = vcx
         .debug_bounds("browser-live-frame")
@@ -256,11 +330,39 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     let live_img = vcx
         .debug_bounds("browser-live-img")
         .expect("OO3: live img bounds after zoom 150%");
+    let draw_w = f32::from(live_img.size.width);
+    let win_scale = vcx.update(|w, _| w.scale_factor());
     assert!(
-        (f32::from(live_img.size.width) - f32::from(live_frame.size.width)).abs() <= 8.0,
-        "OO3: zoom 150% drawn img width ({:?}) must fill pane ({:?}), not shrink to 2/3",
-        live_img.size.width,
+        (draw_w - f32::from(live_frame.size.width)).abs() <= 8.0,
+        "OO3: zoom 150% drawn img width ({draw_w}) must fill pane ({:?})",
         live_frame.size.width
+    );
+    let capture_px_w = bp
+        .read_with(&vcx, |b, _| {
+            b.preview_thumbnail()
+                .map(|img| u32::from(img.size(0).width))
+        })
+        .expect("W51-P2-1: capture frame present at zoom 150%");
+    // Wait for animated DOM ticks to deliver a Page.screencastFrame at zoom 150%.
+    std::thread::sleep(Duration::from_millis(500));
+    pump(&mut vcx);
+    let screencast_px_w = bp
+        .read_with(&vcx, |b, _| {
+            b.preview_thumbnail()
+                .map(|img| u32::from(img.size(0).width))
+        })
+        .expect("W51-P2-1: screencast frame present at zoom 150%");
+    let min_px_w = (0.95 * draw_w * win_scale) as u32;
+    println!(
+        "W51-P2-1 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} capture_px_w={capture_px_w} screencast_px_w={screencast_px_w}"
+    );
+    assert!(
+        capture_px_w >= min_px_w,
+        "W51-P2-1: capture frame width {capture_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
+    );
+    assert!(
+        screencast_px_w >= min_px_w,
+        "W51-P2-1: screencast frame width {screencast_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

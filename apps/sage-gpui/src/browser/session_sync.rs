@@ -184,7 +184,7 @@ impl BrowserPane {
         }
     }
 
-    pub(crate) fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    pub fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
         match &self.surface {
             EngineSurface::Live(f) => Some(std::sync::Arc::clone(&f.image)),
             _ => self

@@ -7,26 +7,29 @@ use serde_json::json;
 #[test]
 fn snapshot_mask_plain_clip_flat_shadow_and_device_scale_conversion() {
     // Real Chromium Blink flat-tree DOMSnapshot shape (no `#document-fragment` shadow-root node;
-    // `shadowRootType` marks nodes inside the shadow tree, whose parent is the shadow host `2`).
-    // Node 2 (app-shell shadow host) is 0..800x600; Node 3 is the closed-shadow password INPUT
-    // inside it at CSS (20, 650, 120, 60).
+    // `shadowRootType` marks nodes inside the shadow tree). Node 2 (`APP-SHELL`) is the shadow
+    // host (0..800x900), node 3 is a shadow-tree wrapper `DIV` (parent = 2, `shadowRootType =
+    // closed`), and node 4 is the closed-shadow password `INPUT` inside it (parent = 3, CSS
+    // 20,650,120,60). With the intermediate shadow `DIV`, base `86e4fc688`'s ancestor walk fires
+    // and masks the 800x900 host; the fixed implementation masks only node 4 (`W51-P2-2` item 3).
     for scale in [1.0_f64, 1.5_f64] {
         let snap = json!({
-            "strings": ["#document", "P", "APP-SHELL", "INPUT", "type", "password", "closed"],
+            "strings": ["#document", "P", "APP-SHELL", "DIV", "INPUT", "type", "password", "closed"],
             "documents": [{
                 "scrollOffsetX": 0.0,
                 "scrollOffsetY": 600.0 * scale,
                 "nodes": {
-                    "parentIndex": [-1, 0, 0, 2, 0],
-                    "nodeName": [0, 1, 2, 3, 3],
-                    "attributes": [[], [], [], [4, 5], []],
-                    "shadowRootType": { "index": [3], "value": [6] }
+                    "parentIndex": [-1, 0, 0, 2, 3, 0],
+                    "nodeName": [0, 1, 2, 3, 4, 4],
+                    "attributes": [[], [], [], [], [5, 6], []],
+                    "shadowRootType": { "index": [3, 4], "value": [7, 7] }
                 },
                 "layout": {
-                    "nodeIndex": [1, 2, 3, 4],
+                    "nodeIndex": [1, 2, 3, 4, 5],
                     "bounds": [
                         [10.0 * scale, 10.0 * scale, 200.0 * scale, 40.0 * scale],
                         [0.0, 0.0, 800.0 * scale, 900.0 * scale],
+                        [10.0 * scale, 640.0 * scale, 200.0 * scale, 100.0 * scale],
                         [20.0 * scale, 650.0 * scale, 120.0 * scale, 60.0 * scale],
                         [20.0 * scale, 950.0 * scale, 100.0 * scale, 30.0 * scale]
                     ]

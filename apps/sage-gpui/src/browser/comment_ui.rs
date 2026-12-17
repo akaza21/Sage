@@ -97,9 +97,8 @@ pub(super) fn render_annotation_overlays(
     cx: &mut Context<BrowserPane>,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
-    let (draw_w, draw_h, vw, vh, scroll) = (ov.draw_w, ov.draw_h, ov.vw, ov.vh, ov.scroll);
-    let sx = if vw > 0 { draw_w / vw as f32 } else { 1.0 };
-    let sy = if vh > 0 { draw_h / vh as f32 } else { 1.0 };
+    let sx = ov.draw_w / ov.vw.max(1) as f32;
+    let sy = ov.draw_h / ov.vh.max(1) as f32;
 
     if pane.comment_mode
         && let Some((rx, ry, rw, rh)) = pane.annotation.hover_css_rect
@@ -120,10 +119,10 @@ pub(super) fn render_annotation_overlays(
     }
 
     if !pane.annotation.markers_hidden {
-        let (vp_w, vp_h) = (f64::from(vw.max(1)), f64::from(vh.max(1)));
+        let (vp_w, vp_h) = (f64::from(ov.vw.max(1)), f64::from(ov.vh.max(1)));
         for mark in &pane.annotation.marks {
-            let rx = mark.doc_rect.0 - scroll.0;
-            let ry = mark.doc_rect.1 - scroll.1;
+            let rx = mark.doc_rect.0 - ov.scroll.0;
+            let ry = mark.doc_rect.1 - ov.scroll.1;
             let (rw, rh) = (mark.doc_rect.2, mark.doc_rect.3);
             if rx + rw <= 0.0 || ry + rh <= 0.0 || rx >= vp_w || ry >= vp_h {
                 continue;
@@ -132,18 +131,16 @@ pub(super) fn render_annotation_overlays(
             let ly = ry as f32 * sy;
             let lw = (rw as f32 * sx).max(8.0);
             let lh = (rh as f32 * sy).max(8.0);
-            let bx = (lx - 9.0).clamp(2.0, (draw_w - 20.0).max(2.0)) - lx;
-            let by = (ly - 9.0).clamp(2.0, (draw_h - 20.0).max(2.0)) - ly;
+            let bx = (lx - 9.0).clamp(2.0, (ov.draw_w - 20.0).max(2.0)) - lx;
+            let by = (ly - 9.0).clamp(2.0, (ov.draw_h - 20.0).max(2.0)) - ly;
             let ord = mark.ordinal;
             let selected = pane.annotation.selected_ordinal == Some(ord);
-            let marker_id = format!("browser-annotation-mark-{ord}");
+            let suffix = if selected { "-selected" } else { "" };
             let badge_id = format!("browser-annotation-badge-{ord}");
-            let dbg_id = marker_id.clone();
-            let dbg_badge = badge_id.clone();
             out.push(
                 div()
-                    .id(SharedString::from(marker_id))
-                    .debug_selector(move || dbg_id.clone())
+                    .id(SharedString::from(format!("browser-annotation-mark-{ord}")))
+                    .debug_selector(move || format!("browser-annotation-mark-{ord}"))
                     .absolute()
                     .left(px(lx))
                     .top(px(ly))
@@ -154,7 +151,9 @@ pub(super) fn render_annotation_overlays(
                     .child(
                         div()
                             .id(SharedString::from(badge_id))
-                            .debug_selector(move || dbg_badge.clone())
+                            .debug_selector(move || {
+                                format!("browser-annotation-badge-{ord}{suffix}")
+                            })
                             .absolute()
                             .top(px(by))
                             .left(px(bx))
@@ -186,7 +185,7 @@ pub(super) fn render_annotation_overlays(
     }
 
     if pane.comment_mode {
-        out.push(render_floating_toolbar(pane, draw_w, draw_h, p, cx));
+        out.push(render_floating_toolbar(pane, ov.draw_w, ov.draw_h, p, cx));
     }
     out
 }
