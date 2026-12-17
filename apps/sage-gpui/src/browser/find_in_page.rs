@@ -324,6 +324,13 @@ pub(super) fn render_find_bar(
         .find_matches
         .map(|r| (r.badge_text(), r.error || r.total == 0));
     let can_step = pane.find_matches.is_some_and(|r| !r.error && r.total > 0);
+    let step_btn = |id: &'static str, icon: IconName, tip: &'static str, dir: i32| {
+        nav_icon_btn(id, icon, tip, can_step, p)
+            .debug_selector(move || id.into())
+            .when(can_step, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| this.step_find_in_page(dir, cx)))
+            })
+    };
     // JJ1: float Find as a top-right overlay pill over the preview surface (like Chrome/ChatGPT)
     // so opening/closing Find never resizes the viewport or causes a 34 px page jump.
     h_flex()
@@ -353,16 +360,16 @@ pub(super) fn render_find_bar(
             };
             if k.eq_ignore_ascii_case("escape") {
                 this.close_find_bar(window, cx);
-                cx.stop_propagation();
             } else if k.eq_ignore_ascii_case("f3")
                 || (primary && !m.alt && k.eq_ignore_ascii_case("g"))
             {
                 this.step_find_in_page(if m.shift { -1 } else { 1 }, cx);
-                cx.stop_propagation();
             } else if k.eq_ignore_ascii_case("enter") && m.shift {
                 this.step_find_in_page(-1, cx);
-                cx.stop_propagation();
+            } else {
+                return;
             }
+            cx.stop_propagation();
         }))
         .child(
             Icon::new(IconName::Search)
@@ -391,32 +398,18 @@ pub(super) fn render_find_bar(
                     .child(txt),
             )
         })
-        .child(
-            nav_icon_btn(
-                "browser-find-prev",
-                IconName::ChevronUp,
-                "Previous match",
-                can_step,
-                p,
-            )
-            .debug_selector(|| "browser-find-prev".into())
-            .when(can_step, |d| {
-                d.on_click(cx.listener(|this, _, _, cx| this.step_find_in_page(-1, cx)))
-            }),
-        )
-        .child(
-            nav_icon_btn(
-                "browser-find-next",
-                IconName::ChevronDown,
-                "Next match",
-                can_step,
-                p,
-            )
-            .debug_selector(|| "browser-find-next".into())
-            .when(can_step, |d| {
-                d.on_click(cx.listener(|this, _, _, cx| this.step_find_in_page(1, cx)))
-            }),
-        )
+        .child(step_btn(
+            "browser-find-prev",
+            IconName::ChevronUp,
+            "Previous match",
+            -1,
+        ))
+        .child(step_btn(
+            "browser-find-next",
+            IconName::ChevronDown,
+            "Next match",
+            1,
+        ))
         .child(
             nav_icon_btn("browser-find-close", IconName::Close, "Close find", true, p)
                 .debug_selector(|| "browser-find-close".into())

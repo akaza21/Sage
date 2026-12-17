@@ -11,7 +11,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
-use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
+use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
 
@@ -258,22 +258,11 @@ pub(super) fn render_browser_menu(
             cx,
         ))
         .into_any_element();
-    let dismiss_ent = cx.entity();
-    let anchor = div().absolute().top(px(44.0)).right(px(8.0));
-    render_anchored_popover(
+    super::context_menu::dismiss_menu_popover(
         "browser-menu",
-        anchor,
+        div().absolute().top(px(44.0)).right(px(8.0)),
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                if std::mem::take(&mut this.menu_open) {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
+        |this| std::mem::take(&mut this.menu_open),
         cx,
     )
 }
@@ -353,20 +342,11 @@ pub(super) fn render_pin_app_popover(
                 ),
         )
         .into_any_element();
-    let dismiss_ent = cx.entity();
-    render_anchored_popover(
+    super::context_menu::dismiss_menu_popover(
         "browser-pin-form",
         div().absolute().top(px(44.0)).right(px(8.0)),
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                let was = std::mem::take(&mut this.pin_form_open);
-                if was {
-                    cx.notify();
-                }
-                was
-            })
-        },
+        |this| std::mem::take(&mut this.pin_form_open),
         cx,
     )
 }

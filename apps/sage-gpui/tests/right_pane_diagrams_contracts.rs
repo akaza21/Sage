@@ -1216,18 +1216,12 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         Root::new(sv, window, cx)
     });
     let mut s_vcx = VisualTestContext::from_window(s_win.into(), cx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    loop {
-        draw(&mut s_vcx);
-        if s_vcx.debug_bounds("browser-history-day-Today").is_some() {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "LL9: History Today section header did not load"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    draw(&mut s_vcx);
+    draw(&mut s_vcx);
+    assert!(
+        s_vcx.debug_bounds("browser-history-day-Today").is_some(),
+        "LL9: History Today section header did not load"
+    );
     assert!(
         s_vcx.debug_bounds("browser-history-row-2").is_some(),
         "LL9: latest grouped same-day visit row-2 must render"

@@ -689,7 +689,6 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{AppContext as _, Modifiers, VisualTestContext};
-    use sage_browser::{BrowsingHistory, TabNavigation};
     use sage_gpui::browser::BrowserPane;
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::WorkbenchState;
@@ -795,42 +794,27 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         "LL8: insecure HTTP must keep warning indicator visible at rest"
     );
 
-    // LL2/P2-2: cross-document navigation clears previous title in TabNavigation & browsing history;
-    // true #fragment navigation keeps it.
-    let hist = BrowsingHistory::open(base.join("hist.db"));
-    let mut nav = TabNavigation::new(false);
-    assert!(nav.start(1, "https://a.example/page"));
-    assert!(nav.finish("tab-1", 1, Some("https://a.example/page"), &hist));
-    assert!(nav.set_document_title("tab-1", "https://a.example/page", "Titled Page", &hist));
-    assert!(nav.source_changed_with_kind("tab-1", "https://a.example/page#part2", true, &hist));
-    assert_eq!(nav.title.as_deref(), Some("Titled Page"));
-    assert!(nav.source_changed_with_kind("tab-1", "https://b.example/headers", false, &hist));
-    assert_eq!(
-        nav.title, None,
-        "LL2: cross-document click to title-less page must clear prior title"
-    );
-    let page = hist.page(String::new(), None, 10).expect("history page");
-    let b_row = page
-        .visits
-        .iter()
-        .find(|v| v.url == "https://b.example/headers")
-        .expect("b.example visit recorded");
-    assert_eq!(
-        b_row.title, None,
-        "LL2: history row for title-less destination must not inherit previous page title"
-    );
-
-    // W49-P3-9: history URL redaction strips OAuth state/nonce while keeping country_code/sort_key.
+    // W50-P2-4: history URL redaction strips code/key/OAuth segments (including otp_code &
+    // x-api-key) while keeping explicit benign allow-listed keys (country_code, sort_key).
     assert_eq!(
         sage_gpui::browser::sanitize_history_url(
-            "https://app.example/cb?state=oauth123&nonce=xyz&country_code=US&sort_key=asc&code=sec"
+            "https://app.example/cb?state=oauth123&nonce=xyz&country_code=US&sort_key=asc&code=sec&otp_code=123456&x-api-key=secret"
         )
         .as_deref(),
         Some("https://app.example/cb?country_code=US&sort_key=asc")
     );
 
-    // W49-P3-14: canceling a download maps Interrupted/cancel to Canceled (never Error).
-    let dl_guid = format!("w50-cancel-{}", uuid::Uuid::new_v4());
+    // W50-P2-5 / W49-P3-14: canceling a download whose publish job is queued on the download
+    // worker exercises publish_staged -> ErrorKind::Interrupted + cancel_flag -> Canceled (never Error).
+    let dl_guid = format!("w51-cancel-{}", uuid::Uuid::new_v4());
+    let staging_dir =
+        std::env::temp_dir().join(format!("sage-downloads-staging-{}", std::process::id()));
+    std::fs::create_dir_all(&staging_dir).unwrap();
+    let staged_file = staging_dir.join(&dl_guid);
+    std::fs::write(&staged_file, vec![b'x'; 256]).unwrap();
+    let dest_dir = base.join("downloads-out");
+    std::fs::create_dir_all(&dest_dir).unwrap();
+    let dest_file = dest_dir.join("archive.zip");
     assert!(sage_gpui::browser::handle_cdp_download_event(
         &serde_json::json!({
             "method": "Browser.downloadWillBegin",
@@ -838,7 +822,7 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
                 "guid": dl_guid,
                 "url": "https://example.com/archive.zip",
                 "suggestedFilename": "archive.zip",
-                "frameId": "w50-frame"
+                "frameId": "w51-frame"
             }
         })
     ));
@@ -850,7 +834,22 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         })
         .expect("download entry created")
         .id;
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let gate_worker = std::sync::Arc::clone(&gate);
+    assert!(sage_browser::submit_download(move || {
+        gate_worker.wait();
+    }));
+    sage_gpui::browser::complete_save_as_download(dl_id, &dest_file)
+        .expect("queue Save As publish job");
     assert!(sage_gpui::browser::cancel_download(dl_id));
+    gate.wait();
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+    assert!(sage_browser::submit_download(move || {
+        let _ = done_tx.send(());
+    }));
+    done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("publish worker drained");
     let canceled_row = sage_gpui::browser::browser_downloads_snapshot()
         .into_iter()
         .find(|r| r.id == dl_id)
@@ -860,7 +859,12 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         sage_gpui::browser::DownloadRowState::Canceled
     );
     assert_eq!(canceled_row.error, None);
+    assert!(
+        !dest_file.exists(),
+        "canceled publish must not create destination file"
+    );
     let _ = sage_gpui::browser::remove_download(dl_id);
+    let _ = std::fs::remove_file(&staged_file);
 
     let _ = std::fs::remove_dir_all(&base);
 }

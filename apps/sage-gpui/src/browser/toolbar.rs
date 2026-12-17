@@ -85,6 +85,25 @@ pub(super) fn render_toolbar(
         || pane.omnibox.site_info_open
         || security != UrlSecurityKind::SecureHttps;
     let ask_pill = super::comment_ui::render_ask_harness_pill(pane, p, cx);
+    let nav_hist_btn =
+        |id: &'static str, icon: IconName, tip: &'static str, on: bool, fwd: bool| {
+            nav_icon_btn(id, icon, tip, on, p).when(on, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| {
+                    if fwd {
+                        this.go_forward(cx);
+                    } else {
+                        this.go_back(cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_nav_history_menu(fwd, cx);
+                    }),
+                )
+            })
+        };
     let bar = h_flex()
         .h(px(42.0))
         .w_full()
@@ -94,36 +113,20 @@ pub(super) fn render_toolbar(
         .bg(p.card)
         .border_b_1()
         .border_color(p.hairline)
-        .child(
-            nav_icon_btn("browser-back", IconName::ArrowLeft, "Back", back_on, p).when(
-                back_on,
-                |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_nav_history_menu(false, cx);
-                            }),
-                        )
-                },
-            ),
-        )
-        .child(
-            nav_icon_btn("browser-fwd", IconName::ArrowRight, "Forward", fwd_on, p).when(
-                fwd_on,
-                |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_nav_history_menu(true, cx);
-                            }),
-                        )
-                },
-            ),
-        )
+        .child(nav_hist_btn(
+            "browser-back",
+            IconName::ArrowLeft,
+            "Back",
+            back_on,
+            false,
+        ))
+        .child(nav_hist_btn(
+            "browser-fwd",
+            IconName::ArrowRight,
+            "Forward",
+            fwd_on,
+            true,
+        ))
         .child(reload_or_stop)
         .child(ask_pill)
         .child(
@@ -239,13 +242,7 @@ pub(super) fn render_toolbar(
                     true,
                     p,
                 )
-                .border_1()
-                .when(pane.autofill_open, |d| {
-                    d.bg(p.accent_surface).border_color(p.accent)
-                })
-                .when(!pane.autofill_open, |d| {
-                    d.border_color(gpui::transparent_black())
-                })
+                .when(pane.autofill_open, |d| d.bg(p.row_selected))
                 .on_click(cx.listener(|this, _, win, cx| {
                     this.toggle_autofill_popover(win, cx);
                 })),

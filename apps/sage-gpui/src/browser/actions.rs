@@ -150,14 +150,9 @@ impl BrowserPane {
             cx.background_executor().timer(RESIZE_SYNC_DEBOUNCE).await;
             let _ = this.update(cx, |this, cx| {
                 this.resize_task = None;
-                if this.viewport != DeviceViewport::Desktop || this.worker.is_none() {
-                    return;
+                if this.viewport == DeviceViewport::Desktop && this.worker.is_some() {
+                    this.apply_viewport_change(cx);
                 }
-                let vp = this.effective_viewport();
-                this.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
-                this.last_synced_display_scale = vp.display_scale;
-                this.send_worker(WorkerCommand::SetViewport(vp));
-                cx.notify();
             });
         }));
     }
@@ -287,16 +282,16 @@ impl BrowserPane {
     }
 
     pub(super) fn adjust_zoom(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let next = (self.zoom_pct as i32 + delta).clamp(50, 200) as u32;
-        if next != self.zoom_pct {
-            self.zoom_pct = next;
-            self.apply_viewport_change(cx);
-        }
+        self.set_zoom_pct((self.zoom_pct as i32 + delta).clamp(50, 200) as u32, cx);
     }
 
     pub(super) fn reset_zoom(&mut self, cx: &mut Context<Self>) {
-        if self.zoom_pct != 100 {
-            self.zoom_pct = 100;
+        self.set_zoom_pct(100, cx);
+    }
+
+    fn set_zoom_pct(&mut self, next: u32, cx: &mut Context<Self>) {
+        if next != self.zoom_pct {
+            self.zoom_pct = next;
             self.apply_viewport_change(cx);
         }
     }
