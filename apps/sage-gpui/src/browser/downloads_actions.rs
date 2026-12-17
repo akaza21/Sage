@@ -52,14 +52,8 @@ pub(super) fn resolve_save_as_initial_dir(configured: Option<&Path>) -> PathBuf 
 
 fn mark_download_missing(id: u64) {
     let mut g = lock_downloads();
-    if let Some(raw) = id.checked_sub(1u64 << 62) {
-        if let Some(row) = g
-            .persisted
-            .iter_mut()
-            .find(|(p, _)| p.id.max(0) as u64 == raw)
-        {
-            row.1 = true;
-        }
+    if let Some(idx) = persisted_row_for_id(&g, id) {
+        g.persisted[idx].1 = true;
     } else if let Some(m) = g.meta.get_mut(&id) {
         m.file_missing = true;
     }
@@ -155,33 +149,26 @@ pub fn remove_download(id: u64) -> bool {
         let mut g = lock_downloads();
         if let Some(idx) = persisted_row_for_id(&g, id) {
             let db_id = g.persisted.remove(idx).0.id;
-            let store = g.history_store.clone();
-            drop(g);
-            if let Some(s) = store {
-                let _ = submit_download(move || {
-                    let _ = s.remove_download_by_id(db_id);
-                });
+            (None, g.history_store.clone().map(|s| (s, db_id)))
+        } else {
+            if !g.registry.remove_finished(id) {
+                return false;
             }
-            bump_revision();
-            return true;
-        }
-        if !g.registry.remove_finished(id) {
-            return false;
-        }
-        let store = g.history_store.clone();
-        let meta = g.meta.remove(&id);
-        let store_rm = meta
-            .as_ref()
-            .and_then(|m| m.persisted_db_id)
-            .and_then(|db_id| {
-                g.persisted.retain(|(r, _)| r.id != db_id);
-                store.map(|s| (s, db_id))
+            let store = g.history_store.clone();
+            let meta = g.meta.remove(&id);
+            let store_rm = meta
+                .as_ref()
+                .and_then(|m| m.persisted_db_id)
+                .and_then(|db_id| {
+                    g.persisted.retain(|(r, _)| r.id != db_id);
+                    store.map(|s| (s, db_id))
+                });
+            let stale = meta.map(|m| {
+                g.guid_to_id.remove(&m.guid);
+                m.staging_path
             });
-        let stale = meta.map(|m| {
-            g.guid_to_id.remove(&m.guid);
-            m.staging_path
-        });
-        (stale, store_rm)
+            (stale, store_rm)
+        }
     };
     if stale.is_some() || store_rm.is_some() {
         let _ = submit_download(move || {

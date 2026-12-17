@@ -97,13 +97,16 @@ impl BrowserPane {
         cx.notify();
     }
 
+    pub(super) fn active_url_or_input(&self, cx: &Context<Self>) -> String {
+        self.current_url
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| self.url_input.read(cx).value().trim().to_owned())
+    }
+
     pub(super) fn copy_current_url(&mut self, cx: &mut Context<Self>) {
         self.menu_open = false;
-        let url = self
-            .current_url
-            .clone()
-            .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| self.url_input.read(cx).value().trim().to_owned());
+        let url = self.active_url_or_input(cx);
         if url.is_empty() {
             self.toast("No URL to copy.", true, cx);
             return;
@@ -135,14 +138,13 @@ impl BrowserPane {
         rev: u64,
         apps: Vec<sage_workbench_store::PinnedAppRecord>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         if self.pinned_project_id != *expected_pid || rev < self.applied_pinned_rev {
-            return false;
+            return;
         }
         self.applied_pinned_rev = rev;
         self.pinned_apps = apps;
         cx.notify();
-        true
     }
 
     pub(super) fn refresh_pinned_apps_async(
@@ -177,11 +179,8 @@ impl BrowserPane {
         crate::popover::PopoverDismissRegistry::unregister("browser-menu", cx);
         self.pin_form_open = !self.pin_form_open;
         if self.pin_form_open {
-            let seed = self
-                .current_url
-                .clone()
-                .unwrap_or_else(|| self.url_input.read(cx).value().to_string());
-            if !seed.trim().is_empty() {
+            let seed = self.active_url_or_input(cx);
+            if !seed.is_empty() {
                 self.pin_url_input
                     .update(cx, |input, cx| input.set_value(seed, window, cx));
             }
@@ -241,26 +240,21 @@ impl BrowserPane {
             state.update(cx, |s, cx| {
                 match outcome {
                     Ok((pinned, rev, updated)) => {
-                        let applied = match browser {
-                            Some(b) => b
-                                .update(cx, |pane, cx| {
-                                    pane.apply_pinned_apps(&expected_pid, rev, updated, cx)
-                                })
-                                .unwrap_or(true),
-                            None => true,
-                        };
+                        if let Some(b) = browser {
+                            let _ = b.update(cx, |pane, cx| {
+                                pane.apply_pinned_apps(&expected_pid, rev, updated, cx);
+                            });
+                        }
                         s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
                         s.rail_revision = s.rail_revision.wrapping_add(1);
-                        if applied {
-                            s.push_toast(
-                                if pinned {
-                                    "Pinned web app saved."
-                                } else {
-                                    "Pinned web app removed."
-                                },
-                                false,
-                            );
-                        }
+                        s.push_toast(
+                            if pinned {
+                                "Pinned web app saved."
+                            } else {
+                                "Pinned web app removed."
+                            },
+                            false,
+                        );
                     }
                     Err(err) => s.push_toast(format!("Could not update pinned app: {err}"), true),
                 }
@@ -294,14 +288,12 @@ impl BrowserPane {
                 this.pin_task = None;
                 match outcome {
                     Ok((rev, updated)) => {
-                        let applied = this.apply_pinned_apps(&expected_pid, rev, updated, cx);
+                        this.apply_pinned_apps(&expected_pid, rev, updated, cx);
                         this.pin_form_open = false;
                         this.pending_clear_pin_inputs = true;
                         this.state.update(cx, |s, cx| {
                             s.rail_revision = s.rail_revision.wrapping_add(1);
-                            if applied {
-                                s.push_toast("Pinned web app saved.", false);
-                            }
+                            s.push_toast("Pinned web app saved.", false);
                             cx.notify();
                         });
                     }

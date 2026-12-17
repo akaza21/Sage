@@ -1,5 +1,7 @@
 //! Per-command CDP dispatch helpers for `SessionWorker` (`worker.rs`).
 
+use std::time::{Duration, Instant};
+
 use gpui::SvgRenderer;
 
 use super::LiveFrame;
@@ -8,13 +10,35 @@ use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::preview_fallback::BrowserNavError;
 use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
 
+const SCREENCAST_RETRY_BACKOFF: Duration = Duration::from_secs(2);
+
 pub(super) struct WorkerCtx {
     pub svg: SvgRenderer,
     pub out: WorkerOutbox,
     pub is_sandbox: bool,
+    pub screencast_enabled: bool,
+    pub frozen: bool,
+    pub screencast_failures: u8,
+    pub screencast_retry_at: Option<Instant>,
 }
 
 impl WorkerCtx {
+    pub(super) fn ensure_screencast(&mut self, s: &mut ChromiumSession) {
+        if s.screencast_active
+            || self.screencast_failures >= 2
+            || self.screencast_retry_at.is_some_and(|t| Instant::now() < t)
+        {
+            return;
+        }
+        match s.start_screencast() {
+            Ok(()) => (self.screencast_failures, self.screencast_retry_at) = (0, None),
+            Err(err) => {
+                self.screencast_failures += 1;
+                self.screencast_retry_at = Some(Instant::now() + SCREENCAST_RETRY_BACKOFF);
+                tracing::warn!(error = %err.into_message(), "Page.startScreencast retry failed");
+            }
+        }
+    }
     pub(super) fn ok(&self, f: impl FnOnce(&mut WorkerBatch)) -> bool {
         self.out.push(f);
         true
@@ -47,30 +71,26 @@ impl WorkerCtx {
         }
     }
 
-    pub(super) fn run(
-        &self,
-        s: &mut ChromiumSession,
-        seq: u64,
-        cmd: WorkerCommand,
-        screencast_enabled: &mut bool,
-        frozen: &mut bool,
-    ) -> bool {
+    pub(super) fn run(&mut self, s: &mut ChromiumSession, seq: u64, cmd: WorkerCommand) -> bool {
         use WorkerCommand as C;
         let is_nav = matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload);
         let err = match cmd {
-            C::Navigate(url) => match s.navigate(&url) {
-                Ok(super::chromium_nav::NavOutcome::Committed(snap)) => {
-                    return self.frame(seq, Ok(snap), true);
+            C::Navigate(url) => {
+                (self.screencast_failures, self.screencast_retry_at) = (0, None);
+                match s.navigate(&url) {
+                    Ok(super::chromium_nav::NavOutcome::Committed(snap)) => {
+                        return self.frame(seq, Ok(snap), true);
+                    }
+                    Ok(super::chromium_nav::NavOutcome::DownloadStarted) => {
+                        return self.ok(|b| b.download_nav = Some(seq));
+                    }
+                    Err(e) if e.is_transport() || self.is_sandbox => e,
+                    Err(e) => {
+                        let nav_err = BrowserNavError::classify(&url, &e.into_message());
+                        return self.ok(|b| b.nav_error = Some((seq, nav_err)));
+                    }
                 }
-                Ok(super::chromium_nav::NavOutcome::DownloadStarted) => {
-                    return self.ok(|b| b.download_nav = Some(seq));
-                }
-                Err(e) if e.is_transport() || self.is_sandbox => e,
-                Err(e) => {
-                    let nav_err = BrowserNavError::classify(&url, &e.into_message());
-                    return self.ok(|b| b.nav_error = Some((seq, nav_err)));
-                }
-            },
+            }
             C::CaptureFrame => return self.frame(seq, s.capture_frame(), false),
             C::GoBack => return self.frame(seq, s.go_back(), true),
             C::GoForward => return self.frame(seq, s.go_forward(), true),
@@ -165,17 +185,17 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => e,
                 Err(_) => return true,
             },
-            C::CommentPickElement { x, y, tab_id } => {
-                match s.pick_comment_element(x, y, &tab_id, &self.svg) {
-                    Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
-                    Err(e) if e.is_transport() => e,
-                    Err(e) => {
-                        return self.ok(|b| b.comment_pick = Some((seq, Err(e.into_message()))));
+            C::CommentPickElement { .. } | C::CommentPickArea { .. } => {
+                let res = match cmd {
+                    C::CommentPickElement { x, y, tab_id } => {
+                        s.pick_comment_element(x, y, &tab_id, &self.svg)
                     }
-                }
-            }
-            C::CommentPickArea { x, y, w, h, tab_id } => {
-                match s.pick_comment_area(x, y, w, h, &tab_id, &self.svg) {
+                    C::CommentPickArea { x, y, w, h, tab_id } => {
+                        s.pick_comment_area(x, y, w, h, &tab_id, &self.svg)
+                    }
+                    _ => unreachable!(),
+                };
+                match res {
                     Ok(pick) => return self.ok(|b| b.comment_pick = Some((seq, Ok(pick)))),
                     Err(e) if e.is_transport() => e,
                     Err(e) => {
@@ -187,7 +207,10 @@ impl WorkerCtx {
                 return self.unit(seq, s.set_console_subscribed(enable));
             }
             C::SetScreencast(enable) => {
-                *screencast_enabled = enable;
+                self.screencast_enabled = enable;
+                if enable {
+                    (self.screencast_failures, self.screencast_retry_at) = (0, None);
+                }
                 let res = if enable {
                     s.start_screencast()
                 } else {
@@ -196,9 +219,11 @@ impl WorkerCtx {
                 return self.unit(seq, res);
             }
             C::SetFrozen(next_frozen) => {
-                *frozen = next_frozen;
+                self.frozen = next_frozen;
                 if next_frozen {
-                    *screencast_enabled = false;
+                    self.screencast_enabled = false;
+                } else {
+                    (self.screencast_failures, self.screencast_retry_at) = (0, None);
                 }
                 return self.unit(seq, s.set_frozen(next_frozen));
             }

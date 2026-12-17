@@ -317,9 +317,9 @@ pub(super) fn render_toasts(
     v_flex()
         .debug_selector(|| "workbench-toast-stack".into())
         .absolute()
-        .bottom(px(32.0))
+        .top(px(124.0))
         .right_4()
-        .w(px(360.0))
+        .w(px(340.0))
         .gap_2()
         .when_some(undo_row, |col, row| col.child(row))
         .children(toasts.iter().map(|toast| {

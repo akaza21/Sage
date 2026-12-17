@@ -205,12 +205,15 @@ impl PinnedAppStore {
 
 fn open_connection(path: &str) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
-    conn.pragma_update(None, "busy_timeout", 5_000)?;
-    conn.pragma_update(None, "cache_size", -512)?;
-    conn.pragma_update(None, "wal_autocheckpoint", 256)?;
-    conn.pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -512; PRAGMA wal_autocheckpoint = 256; PRAGMA journal_size_limit = 4194304;",
+    )?;
+    // W54-P3-8: avoid taking a write lock on every read-only open once already migrated.
+    let current_version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current_version >= SCHEMA_VERSION {
+        return Ok(conn);
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version < 1 {

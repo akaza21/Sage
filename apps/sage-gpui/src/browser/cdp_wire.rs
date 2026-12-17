@@ -25,6 +25,7 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) struct SessionQueue {
     pub(super) events: VecDeque<Value>,
     pub(super) closed: bool,
+    pub(super) wake: bool,
     pub(super) interceptor: Option<SessionInterceptor>,
 }
 
@@ -61,6 +62,11 @@ impl SessionSlot {
         self.cv.notify_one();
     }
 
+    pub(super) fn wake(&self) {
+        lock(&self.queue).wake = true;
+        self.cv.notify_one();
+    }
+
     pub(super) fn try_recv(&self, timeout: Duration) -> Result<Option<Value>, String> {
         let mut queue = lock(&self.queue);
         let deadline = Instant::now() + timeout;
@@ -70,6 +76,9 @@ impl SessionSlot {
             }
             if queue.closed {
                 return Err(PIPE_CLOSED_ERR.into());
+            }
+            if std::mem::take(&mut queue.wake) {
+                return Ok(None);
             }
             let Some(remaining) = (!timeout.is_zero())
                 .then(|| deadline.checked_duration_since(Instant::now()))

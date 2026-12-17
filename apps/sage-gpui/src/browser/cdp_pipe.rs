@@ -112,6 +112,12 @@ impl CdpPipeBus {
         }
     }
 
+    pub(super) fn wake_session(&self, session_id: &str) {
+        if let Some(slot) = lock(&self.sessions).get(session_id).cloned() {
+            slot.wake();
+        }
+    }
+
     pub(super) fn try_recv_session_event(
         &self,
         session_id: &str,

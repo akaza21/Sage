@@ -240,11 +240,7 @@ pub(super) fn render_browser_menu(
         .child(
             menu_row("browser-menu-ext", "Open externally", false, &p).on_click(cx.listener(
                 |this, _, _, cx| {
-                    let target = this
-                        .current_url
-                        .clone()
-                        .filter(|u| !u.trim().is_empty())
-                        .unwrap_or_else(|| this.url_input.read(cx).value().trim().to_owned());
+                    let target = this.active_url_or_input(cx);
                     this.open_external(target, cx);
                 },
             )),
@@ -332,6 +328,7 @@ pub(super) fn render_pin_app_popover(
                 )
                 .child(
                     Button::new("browser-save-pin")
+                        .debug_selector(|| "browser-save-pin".into())
                         .label("Save")
                         .icon(IconName::Check)
                         .small()

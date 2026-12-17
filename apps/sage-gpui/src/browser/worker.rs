@@ -22,8 +22,7 @@ use super::worker_dispatch::WorkerCtx;
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
 const MAX_QUEUED_CMDS: usize = 64;
-const SCREENCAST_POLL_MS: u64 = 16;
-const SCREENCAST_RETRY_BACKOFF: Duration = Duration::from_secs(2);
+const SCREENCAST_POLL_MS: u64 = 500;
 
 #[derive(Default)]
 struct Slot {
@@ -57,6 +56,10 @@ impl SessionWorker {
             svg: launch.svg.clone(),
             out: out.clone(),
             is_sandbox: launch.sandbox.is_some(),
+            screencast_enabled: launch.visible,
+            frozen: false,
+            screencast_failures: 0,
+            screencast_retry_at: None,
         };
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
@@ -74,6 +77,13 @@ impl SessionWorker {
 
     pub(super) const fn id(&self) -> u64 {
         self.id
+    }
+
+    fn wake(&self) {
+        self.shared.1.notify_all();
+        if let Some((bus, sid)) = lock(&self.bus_slot).clone() {
+            bus.wake_session(&sid);
+        }
     }
 
     /// Sends `Page.stopLoading` directly over the live CDP pipe without waiting behind an
@@ -133,13 +143,15 @@ impl SessionWorker {
             s.pending_cmds.remove(pos);
         }
         s.pending_cmds.push_back((seq, cmd));
-        self.shared.1.notify_one();
+        drop(s);
+        self.wake();
     }
 
     pub(super) fn submit_scroll(&self, nav_seq: u64, x: f64, y: f64, dx: f64, dy: f64) {
         let mut s = lock(&self.shared.0);
         if !s.shutdown && s.pending_scroll.push(nav_seq, x, y, dx, dy) {
-            self.shared.1.notify_one();
+            drop(s);
+            self.wake();
         }
     }
 
@@ -147,7 +159,8 @@ impl SessionWorker {
         let mut s = lock(&self.shared.0);
         (s.shutdown, s.pending_scroll) = (true, ScrollPending::default());
         s.pending_cmds.clear();
-        self.shared.1.notify_all();
+        drop(s);
+        self.wake();
     }
 
     pub(super) fn shutdown_and_wait(&self, timeout: Duration) {
@@ -219,11 +232,9 @@ fn run_worker(
     launch: WorkerLaunch,
     shared: Arc<(Mutex<Slot>, Condvar)>,
     bus_slot: LiveBusSlot,
-    ctx: WorkerCtx,
+    mut ctx: WorkerCtx,
 ) {
     let _guard = DoneGuard(shared.clone(), bus_slot.clone(), ctx.out.clone());
-    let (mut screencast_enabled, mut frozen, is_sandbox) =
-        (launch.visible, false, launch.sandbox.is_some());
     let (mode, session_res) = match launch.mode {
         StartMode::AdoptPopup(handle) => {
             let initial_url = handle.initial_url();
@@ -258,8 +269,6 @@ fn run_worker(
     let mut last_audible = false;
     let mut last_audio_poll = Instant::now();
     let mut last_dl_rev = super::downloads::downloads_revision();
-    let mut screencast_retry_at: Option<Instant> = None;
-    let mut screencast_failures: u8 = 0;
     if lock(&shared.0).shutdown {
         return;
     }
@@ -268,39 +277,31 @@ fn run_worker(
         session.drain_and_process_events();
         ctx.frame(launch.seq, session.capture_frame(), true)
     } else if let StartMode::Navigate(u) = mode {
-        ctx.run(
-            &mut session,
-            launch.seq,
-            WorkerCommand::Navigate(u),
-            &mut screencast_enabled,
-            &mut frozen,
-        )
+        ctx.run(&mut session, launch.seq, WorkerCommand::Navigate(u))
     } else {
-        screencast_enabled = false;
+        ctx.screencast_enabled = false;
         ctx.ok(|b| b.warm_ready = true)
     };
     if !alive {
         return;
     }
-    if screencast_enabled {
-        let _ = session.start_screencast();
-    }
     loop {
         let mut s = lock(&shared.0);
-        if !screencast_enabled {
-            if frozen || is_sandbox {
-                while !s.shutdown && s.pending_cmds.is_empty() && !s.pending_scroll.has_motion() {
+        if !ctx.screencast_enabled {
+            while !s.shutdown && s.pending_cmds.is_empty() && !s.pending_scroll.has_motion() {
+                if ctx.frozen || ctx.is_sandbox {
                     s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
+                } else {
+                    let wait = Duration::from_secs(1)
+                        .saturating_sub(last_audio_poll.elapsed())
+                        .max(Duration::from_millis(50));
+                    s = shared
+                        .1
+                        .wait_timeout(s, wait)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                    break;
                 }
-            } else if !s.shutdown && s.pending_cmds.is_empty() && !s.pending_scroll.has_motion() {
-                let wait = Duration::from_secs(1)
-                    .saturating_sub(last_audio_poll.elapsed())
-                    .max(Duration::from_millis(50));
-                s = shared
-                    .1
-                    .wait_timeout(s, wait)
-                    .unwrap_or_else(|e| e.into_inner())
-                    .0;
             }
         }
         if s.shutdown {
@@ -310,7 +311,7 @@ fn run_worker(
         let scroll = next.is_none().then(|| s.pending_scroll.take()).flatten();
         drop(s);
         let ok = if let Some((sq, cmd)) = next {
-            ctx.run(&mut session, sq, cmd, &mut screencast_enabled, &mut frozen)
+            ctx.run(&mut session, sq, cmd)
         } else if let Some((sq, x, y, dx, dy)) = scroll {
             match session.scroll_at(x, y, dx, dy) {
                 Ok(Some(snap)) => ctx.frame(sq, Ok(snap), false),
@@ -322,20 +323,8 @@ fn run_worker(
                     ctx.err(sq, err, false)
                 }
             }
-        } else if screencast_enabled {
-            if !session.screencast_active
-                && screencast_failures < 2
-                && screencast_retry_at.is_none_or(|t| Instant::now() >= t)
-            {
-                match session.start_screencast() {
-                    Ok(()) => (screencast_failures, screencast_retry_at) = (0, None),
-                    Err(err) => {
-                        screencast_failures += 1;
-                        screencast_retry_at = Some(Instant::now() + SCREENCAST_RETRY_BACKOFF);
-                        tracing::warn!(error = %err.into_message(), "Page.startScreencast retry failed");
-                    }
-                }
-            }
+        } else if ctx.screencast_enabled {
+            ctx.ensure_screencast(&mut session);
             match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
@@ -355,9 +344,7 @@ fn run_worker(
                 b.adopted_popups.extend(adopted.into_iter().take(cap));
             });
         }
-        // P2-6: update nav metadata from events without screenshots, and run favicon capture
-        // on a detached background thread so worker input commands never block.
-        if !is_sandbox && !frozen {
+        if !ctx.is_sandbox && !ctx.frozen {
             let console_evs = session.take_console_events();
             if !console_evs.is_empty() {
                 ctx.out.push(|b| {
@@ -405,17 +392,17 @@ fn run_worker(
                         }
                     });
             }
-        }
-        if !is_sandbox && !frozen && last_audio_poll.elapsed() >= Duration::from_secs(1) {
-            last_audio_poll = Instant::now();
-            if let Ok(audible) =
-                session
-                    .audio
-                    .poll_audible(&session.bus, &session.session_id, is_sandbox)
-                && audible != last_audible
-            {
-                last_audible = audible;
-                ctx.out.push(|b| b.audible = Some(audible));
+            if last_audio_poll.elapsed() >= Duration::from_secs(1) {
+                last_audio_poll = Instant::now();
+                if let Ok(audible) =
+                    session
+                        .audio
+                        .poll_audible(&session.bus, &session.session_id, ctx.is_sandbox)
+                    && audible != last_audible
+                {
+                    last_audible = audible;
+                    ctx.out.push(|b| b.audible = Some(audible));
+                }
             }
         }
         if !ok {

@@ -212,6 +212,18 @@ fn pinned_apps_v2_migration_keeps_newest_last_active_and_concurrent_toggle_seria
     );
     assert!(store.list_for_project(Some("p2")).unwrap().1.is_empty());
 
+    // W54-P3-8: opening an already-migrated v2 DB must NOT take a write lock (`BEGIN IMMEDIATE`),
+    // so reads succeed immediately even while another connection holds an active write transaction.
+    {
+        let mut writer = Connection::open(&db).unwrap();
+        let _tx = writer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        let reader =
+            PinnedAppStore::open(&db).expect("W54-P3-8: read open must not block on writer");
+        assert_eq!(reader.list_for_project(Some("p1")).unwrap().1.len(), 1);
+    }
+
     // W52-P3-1: open() returns Err instead of silently falling back to :memory:.
     let bad_path = dir
         .join("missing-parent")

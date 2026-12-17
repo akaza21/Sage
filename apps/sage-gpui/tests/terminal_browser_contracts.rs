@@ -922,12 +922,46 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             .toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
             .unwrap();
         assert!(pinned && list.len() == 1);
-        // W53-P3-1 cross-pane check: even after higher store revs from earlier toggles, a freshly
-        // opened second BrowserPane starts at rev 0 and loads the pinned app onto its New Tab page.
-        let (_, global_list) = rt
-            .add_pinned_app("GlobalDocs", "https://docs.rs/global", None)
-            .expect("add global pinned app");
-        assert_eq!(global_list.len(), 1);
+        // W54-P3-8: drive pinning through the real browser menu -> Pin web app -> Save UI
+        // (verifying success toast is never suppressed and a second BrowserPane loads browser-ntp-pinned).
+        state.update(&mut vcx, |s, _| s.toasts.clear());
+        let menu_pt = vcx
+            .debug_bounds("browser-menu-trigger")
+            .expect("W54-P3-8: browser menu trigger")
+            .center();
+        vcx.simulate_click(menu_pt, Modifiers::none());
+        draw(&mut vcx);
+        let pin_row = vcx
+            .debug_bounds("browser-menu-pin")
+            .expect("W54-P3-8: Pin web app menu row")
+            .center();
+        vcx.simulate_click(pin_row, Modifiers::none());
+        draw(&mut vcx);
+        let save_btn = vcx
+            .debug_bounds("browser-save-pin")
+            .expect("W54-P3-8: Save pin button")
+            .center();
+        vcx.simulate_click(save_btn, Modifiers::none());
+        let pin_dl = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < pin_dl {
+            vcx.run_until_parked();
+            if state.read_with(&vcx, |s, _| {
+                s.toasts
+                    .iter()
+                    .any(|t| t.message == "Pinned web app saved.")
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            state.read_with(&vcx, |s, _| {
+                s.toasts
+                    .iter()
+                    .any(|t| t.message == "Pinned web app saved.")
+            }),
+            "W54-P3-8: saving pinned app via UI must emit success toast"
+        );
         let win2 = cx.add_window(|w, cx| {
             let p2 = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 45, w, cx));
             gpui_component::Root::new(p2, w, cx)
@@ -939,171 +973,109 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             vcx2.debug_bounds("browser-ntp-pinned").is_some(),
             "W53-P3-1: newly opened second BrowserPane must not be starved by earlier pane revisions"
         );
-        // Live P3 (toast placement): verify the workbench toast stack renders at the bottom-right,
-        // never covering the top tab strip close/new-tab buttons (y = 40..78).
+        // W54-P3-7: toast stack sits top-right below tab strip + toolbar (y >= 120) and well above
+        // the bottom composer send button / Editor terminal dock + status bar at narrow (946x720)
+        // and desktop (1400x900) window sizes.
         let win_shell = cx.add_window(|w, cx| {
             let view = cx.new(|cx| sage_gpui::shell::WorkbenchView::new(state.clone(), w, cx));
             gpui_component::Root::new(view, w, cx)
         });
-        let mut vcx_shell = VisualTestContext::from_window(win_shell.into(), cx);
-        vcx_shell.run_until_parked();
-        vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
-        let toast_bounds = vcx_shell
-            .debug_bounds("workbench-toast-stack")
-            .expect("Live P3: workbench-toast-stack visible while refused-URL toast is active");
-        assert!(
-            f32::from(toast_bounds.origin.y) >= 120.0,
-            "Live P3: toast stack must sit below the top tab strip (got y={:?})",
-            toast_bounds.origin.y
-        );
+        let wh: gpui::AnyWindowHandle = win_shell.into();
+        let mut vcx_shell = VisualTestContext::from_window(wh, cx);
+        for (win_w, win_h) in [(946.0_f32, 720.0_f32), (1400.0_f32, 900.0_f32)] {
+            vcx_shell.simulate_window_resize(wh, gpui::size(gpui::px(win_w), gpui::px(win_h)));
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+            let tb = vcx_shell
+                .debug_bounds("workbench-toast-stack")
+                .expect("W54-P3-7: workbench-toast-stack visible while toast is active");
+            let top = f32::from(tb.origin.y);
+            let bottom = top + f32::from(tb.size.height);
+            assert!(
+                top >= 120.0,
+                "W54-P3-7 ({win_w}x{win_h}): toast must clear top tab strip & toolbar (top={top})"
+            );
+            assert!(
+                bottom <= win_h - 140.0,
+                "W54-P3-7 ({win_w}x{win_h}): toast must clear composer send & bottom dock (bottom={bottom}, win_h={win_h})"
+            );
+        }
     }
 
-    // W50-P2-5 / W49-P3-14: canceling a download whose publish job is queued on the download
-    // worker exercises publish_staged -> ErrorKind::Interrupted + cancel_flag -> Canceled (never Error).
-    let dl_guid = format!("w51-cancel-{}", uuid::Uuid::new_v4());
+    // W50-P2-5 / W52-P2-3 / W54-P2-4: deterministic barrier-gated cancel works identically on
+    // single-drive and Linux CI machines (zero cross-volume assumption, zero busy-spin) for both
+    // missing destination folders and valid existing folders.
     let staging_dir =
         std::env::temp_dir().join(format!("sage-downloads-staging-{}", std::process::id()));
     std::fs::create_dir_all(&staging_dir).unwrap();
-    let staged_file = staging_dir.join(&dl_guid);
-    std::fs::write(&staged_file, vec![b'x'; 256]).unwrap();
-    let dest_dir = base.join("downloads-out");
-    std::fs::create_dir_all(&dest_dir).unwrap();
-    let dest_file = dest_dir.join("archive.zip");
-    assert!(sage_gpui::browser::handle_cdp_download_event(
-        &serde_json::json!({
-            "method": "Browser.downloadWillBegin",
-            "params": {
-                "guid": dl_guid,
-                "url": "https://example.com/archive.zip",
-                "suggestedFilename": "archive.zip",
-                "frameId": "w51-frame"
-            }
-        })
-    ));
-    let dl_id = sage_gpui::browser::browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| {
-            r.file_name == "archive.zip"
-                && r.state == sage_gpui::browser::DownloadRowState::InProgress
-        })
-        .expect("download entry created")
-        .id;
-    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let gate_worker = std::sync::Arc::clone(&gate);
-    assert!(sage_browser::submit_download(move || {
-        gate_worker.wait();
-    }));
-    sage_gpui::browser::complete_save_as_download(dl_id, &dest_file)
-        .expect("queue Save As publish job");
-    // W52-P2-3: remove destination folder (simulating unplugged drive) before cancelling; the
-    // queued job must still settle as Canceled with zero error toasts.
-    let _ = sage_gpui::browser::take_download_toasts();
-    std::fs::remove_dir(&dest_dir).unwrap();
-    assert!(sage_gpui::browser::cancel_download(dl_id));
-    gate.wait();
-    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-    assert!(sage_browser::submit_download(move || {
-        let _ = done_tx.send(());
-    }));
-    done_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("publish worker drained");
-    let canceled_row = sage_gpui::browser::browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| r.id == dl_id)
-        .expect("canceled download snapshot present");
-    assert_eq!(
-        canceled_row.state,
-        sage_gpui::browser::DownloadRowState::Canceled
-    );
-    assert_eq!(canceled_row.error, None);
-    assert!(
-        sage_gpui::browser::take_download_toasts()
+    for missing_dest in [true, false] {
+        let dl_guid = format!("w55-cancel-{missing_dest}-{}", uuid::Uuid::new_v4());
+        let staged_file = staging_dir.join(&dl_guid);
+        std::fs::write(&staged_file, vec![b'x'; 256]).unwrap();
+        let dest_dir = base.join(format!("downloads-out-{missing_dest}"));
+        std::fs::create_dir_all(&dest_dir).unwrap();
+        let dest_file = dest_dir.join("archive.zip");
+        assert!(sage_gpui::browser::handle_cdp_download_event(
+            &serde_json::json!({
+                "method": "Browser.downloadWillBegin",
+                "params": {
+                    "guid": dl_guid,
+                    "url": "https://example.com/archive.zip",
+                    "suggestedFilename": "archive.zip",
+                    "frameId": "w55-frame"
+                }
+            })
+        ));
+        let dl_id = sage_gpui::browser::browser_downloads_snapshot()
             .into_iter()
-            .all(|(_, is_err)| !is_err),
-        "W52-P2-3: canceled download against missing folder must not emit an error toast"
-    );
-    assert!(
-        !dest_file.exists(),
-        "canceled publish must not create destination file"
-    );
-    let _ = sage_gpui::browser::remove_download(dl_id);
-    let _ = std::fs::remove_file(&staged_file);
-
-    // W53-P3-7: black-box mid-copy cancel test. When staging (temp_dir, C:) and destination
-    // (workspace target, D:) span volumes, `publish_staged` enters the chunked cross-volume copy
-    // loop; cancelling as soon as copy progress begins settles as Canceled with zero error toasts.
-    let mid_guid = format!("w54-midcopy-{}", uuid::Uuid::new_v4());
-    let mid_staged = staging_dir.join(&mid_guid);
-    std::fs::write(&mid_staged, vec![b'z'; 8 * 1024 * 1024]).unwrap();
-    let mid_dest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(format!("w54-midcopy-dst-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&mid_dest_dir).unwrap();
-    let mid_dest_file = mid_dest_dir.join("big.bin");
-    assert!(sage_gpui::browser::handle_cdp_download_event(
-        &serde_json::json!({
-            "method": "Browser.downloadWillBegin",
-            "params": {
-                "guid": mid_guid,
-                "url": "https://example.com/big.bin",
-                "suggestedFilename": "big.bin",
-                "frameId": "w54-frame"
-            }
-        })
-    ));
-    let mid_id = sage_gpui::browser::browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| {
-            r.file_name == "big.bin" && r.state == sage_gpui::browser::DownloadRowState::InProgress
-        })
-        .expect("mid-copy download entry created")
-        .id;
-    let _ = sage_gpui::browser::take_download_toasts();
-    sage_gpui::browser::complete_save_as_download(mid_id, &mid_dest_file)
-        .expect("queue cross-volume Save As publish job");
-    // Wait briefly for the first 64 KiB chunk callback so cancel hits mid-copy when cross-volume.
-    let mid_spin = std::time::Instant::now() + Duration::from_millis(500);
-    while std::time::Instant::now() < mid_spin {
-        if sage_gpui::browser::browser_downloads_snapshot()
-            .into_iter()
-            .any(|r| r.id == mid_id && r.received_bytes > 0)
-        {
-            break;
+            .find(|r| {
+                r.file_name == "archive.zip"
+                    && r.state == sage_gpui::browser::DownloadRowState::InProgress
+            })
+            .expect("download entry created")
+            .id;
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let gate_worker = std::sync::Arc::clone(&gate);
+        assert!(sage_browser::submit_download(move || {
+            gate_worker.wait();
+        }));
+        sage_gpui::browser::complete_save_as_download(dl_id, &dest_file)
+            .expect("queue Save As publish job");
+        let _ = sage_gpui::browser::take_download_toasts();
+        if missing_dest {
+            std::fs::remove_dir(&dest_dir).unwrap();
         }
-        std::thread::yield_now();
-    }
-    assert!(sage_gpui::browser::cancel_download(mid_id));
-    let (mid_tx, mid_rx) = std::sync::mpsc::sync_channel(1);
-    assert!(sage_browser::submit_download(move || {
-        let _ = mid_tx.send(());
-    }));
-    mid_rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("mid-copy publish worker drained");
-    let mid_row = sage_gpui::browser::browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| r.id == mid_id)
-        .expect("mid-copy row present");
-    assert_eq!(
-        mid_row.state,
-        sage_gpui::browser::DownloadRowState::Canceled,
-        "W53-P3-7: mid-copy cancel must settle as Canceled (not Error)"
-    );
-    assert_eq!(mid_row.error, None);
-    assert!(
-        sage_gpui::browser::take_download_toasts()
+        assert!(sage_gpui::browser::cancel_download(dl_id));
+        gate.wait();
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+        assert!(sage_browser::submit_download(move || {
+            let _ = done_tx.send(());
+        }));
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("publish worker drained");
+        let canceled_row = sage_gpui::browser::browser_downloads_snapshot()
             .into_iter()
-            .all(|(_, is_err)| !is_err),
-        "W53-P3-7: mid-copy cancel must emit zero error toasts"
-    );
-    assert!(
-        !mid_dest_file.exists(),
-        "W53-P3-7: canceled mid-copy must leave no destination file"
-    );
-    let _ = sage_gpui::browser::remove_download(mid_id);
-    let _ = std::fs::remove_file(&mid_staged);
-    let _ = std::fs::remove_dir_all(&mid_dest_dir);
+            .find(|r| r.id == dl_id)
+            .expect("canceled download snapshot present");
+        assert_eq!(
+            canceled_row.state,
+            sage_gpui::browser::DownloadRowState::Canceled
+        );
+        assert_eq!(canceled_row.error, None);
+        assert!(
+            sage_gpui::browser::take_download_toasts()
+                .into_iter()
+                .all(|(_, is_err)| !is_err),
+            "W54-P2-4 (missing_dest={missing_dest}): canceled download must emit zero error toasts"
+        );
+        assert!(
+            !dest_file.exists(),
+            "W54-P2-4 (missing_dest={missing_dest}): canceled publish must not create destination file"
+        );
+        let _ = sage_gpui::browser::remove_download(dl_id);
+        let _ = std::fs::remove_file(&staged_file);
+    }
 
     let _ = std::fs::remove_dir_all(&base);
 }
