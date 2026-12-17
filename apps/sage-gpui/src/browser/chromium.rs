@@ -36,7 +36,7 @@ pub(super) struct FrameSnapshot {
     pub draw_height: f32,
     pub is_error_page: bool,
     pub same_document: bool,
-    pub scroll_offset: (f64, f64),
+    pub scroll_offset: Option<(f64, f64)>,
     pub nav_gen: u64,
 }
 
@@ -48,12 +48,12 @@ pub(super) struct ChromiumSession {
     is_adopted_popup: bool,
     pub(super) viewport_width: u32,
     pub(super) viewport_height: u32,
-    pub(super) physical_width: u32,
-    pub(super) physical_height: u32,
     pub(super) zoom: f64,
     pub(super) device_scale: f64,
     mobile: bool,
     dark_mode: bool,
+    pub(super) window_bounds: Option<(i64, u32, u32)>,
+    pub(super) window_bounds_warned: bool,
     pub(super) screencast_active: bool,
     pub(super) last_title: String,
     pub(super) last_url: String,
@@ -67,7 +67,7 @@ pub(super) struct ChromiumSession {
     pub(super) favicon_attempts: Option<(String, u8)>,
     pub(super) favicon_in_flight: Arc<AtomicBool>,
     popup_rx: Option<mpsc::Receiver<(String, String)>>,
-    popup_host: Option<(Arc<SharedBrowserHost>, String)>,
+    pub(super) popup_host: Option<(Arc<SharedBrowserHost>, String)>,
     target_destroyed: Option<Arc<AtomicBool>>,
     pub(super) find_frame_id: Option<String>,
     pub(super) find_world_id: Option<i64>,
@@ -110,12 +110,12 @@ impl ChromiumSession {
             is_adopted_popup,
             viewport_width: vp.css_width,
             viewport_height: vp.css_height,
-            physical_width: vp.physical_width,
-            physical_height: vp.physical_height,
             zoom: vp.zoom.clamp(0.5, 2.0),
             device_scale: vp.device_scale,
             mobile: vp.mobile,
             dark_mode,
+            window_bounds: None,
+            window_bounds_warned: false,
             screencast_active: false,
             last_title: String::new(),
             last_url: String::new(),
@@ -197,7 +197,10 @@ impl ChromiumSession {
     fn init_page(&mut self) -> Result<(), CdpError> {
         self.send_cdp("Page.enable", json!({}))?;
         self.apply_device_metrics()?;
-        self.apply_color_scheme()?;
+        self.send_cdp(
+            "Emulation.setEmulatedMedia",
+            emulated_color_scheme_params(self.dark_mode),
+        )?;
         if let Some(cfg) = self.sandbox.clone() {
             let intercept_cfg = cfg.clone();
             self.bus.set_session_interceptor(
@@ -208,9 +211,11 @@ impl ChromiumSession {
                 self.send_cdp(method, params)?;
             }
         } else {
+            // W54: omit `filter` on page-level Target.setAutoAttach so Chromium always attaches
+            // Dedicated Workers paused (`waitingForDebugger: true`) before their first fetch.
             let _ = self.send_cdp(
                 "Target.setAutoAttach",
-                super::shared_host::auto_attach_params(&["iframe", "worker"]),
+                json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
             );
             self.audio
                 .install_initial_probe(&self.bus, &self.session_id);
@@ -222,26 +227,16 @@ impl ChromiumSession {
         &mut self,
         vp: super::warm_start::ViewportSpec,
     ) -> Result<FrameSnapshot, CdpError> {
-        self.apply_viewport_metrics_only(vp)?;
-        thread::sleep(Duration::from_millis(80));
-        self.capture_frame()
-    }
-
-    pub(super) fn apply_viewport_metrics_only(
-        &mut self,
-        vp: super::warm_start::ViewportSpec,
-    ) -> Result<(), CdpError> {
-        // P3-1: match `compute_physical_browser_viewport` 4096 ceiling so 50% zoom fills wide panes.
         self.viewport_width = vp.css_width.clamp(240, 4096);
         self.viewport_height = vp.css_height.clamp(240, 4096);
-        self.physical_width = vp.physical_width.clamp(240, 4096);
-        self.physical_height = vp.physical_height.clamp(240, 4096);
         self.zoom = vp.zoom.clamp(0.5, 2.0);
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
         self.apply_device_metrics()?;
+        thread::sleep(Duration::from_millis(80));
+        let snap = self.capture_frame()?;
         self.restart_screencast_if_active();
-        Ok(())
+        Ok(snap)
     }
 
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
@@ -254,34 +249,48 @@ impl ChromiumSession {
     ) -> Result<FrameSnapshot, CdpError> {
         self.drain_and_process_events();
         let _ = self.read_nav_state_timeout(timeout)?;
-        // EE5: JPEG quality 90 at physical pixel resolution keeps HiDPI text crisp well under 16 MiB.
-        let shot = self.bus.send_command_timeout(
-            Some(&self.session_id),
-            "Page.captureScreenshot",
-            json!({ "format": "jpeg", "quality": 90 }),
-            timeout,
-        )?;
-        // OO1: read scroll offset AFTER captureScreenshot so it never lags behind the captured frame.
-        if let Ok(lm) = self.layout_metrics_timeout(timeout) {
-            self.audio.last_scroll = (lm.page_x, lm.page_y);
+        let (vw, vh) = (self.viewport_width, self.viewport_height);
+        let mut lm_before = self.layout_metrics_timeout(timeout).ok();
+        let (mut shot, mut lm_after) = (Value::Null, None);
+        for attempt in 0..2 {
+            let params = match lm_before {
+                Some(m) => json!({
+                    "format": "jpeg", "quality": 90, "fromSurface": true,
+                    "clip": { "x": m.page_x, "y": m.page_y, "width": vw, "height": vh, "scale": 1 },
+                }),
+                None => json!({ "format": "jpeg", "quality": 90, "fromSurface": true }),
+            };
+            shot = self.bus.send_command_timeout(
+                Some(&self.session_id),
+                "Page.captureScreenshot",
+                params,
+                timeout,
+            )?;
+            lm_after = self.layout_metrics_timeout(timeout).ok();
+            // W53-P3-4: recapture once if scroll moved during capture; never stamp a stale offset.
+            let moved = lm_before.zip(lm_after).is_some_and(|(b, a)| {
+                (b.page_x - a.page_x).abs() > 1.0 || (b.page_y - a.page_y).abs() > 1.0
+            });
+            if attempt == 0 && moved {
+                lm_before = lm_after;
+                continue;
+            }
+            break;
         }
+        let scroll = lm_after.map(|m| (m.page_x, m.page_y));
+        if let Some(s) = scroll {
+            self.audio.last_scroll = s;
+        }
+        self.audio.pending_screencast = None;
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
-        Ok(self.build_frame_snapshot(super::chromium_nav::decode_capped_jpeg(b64)?))
+        Ok(self.build_frame_snapshot(super::chromium_nav::decode_capped_jpeg(b64)?, scroll))
     }
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
-        self.send_cdp(
-            "Page.startScreencast",
-            json!({
-                "format": "jpeg",
-                "quality": 90,
-                "maxWidth": self.physical_width,
-                "maxHeight": self.physical_height,
-                "everyNthFrame": 1,
-            }),
-        )?;
+        // R4: omit `maxWidth`/`maxHeight` so Viz does not downscale by `maxWidth / deviceScaleFactor`.
+        self.send_cdp("Page.startScreencast", screencast_params())?;
         self.screencast_active = true;
         Ok(())
     }
@@ -296,46 +305,22 @@ impl ChromiumSession {
 
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
         self.dark_mode = dark_mode;
-        self.apply_color_scheme()?;
+        self.send_cdp(
+            "Emulation.setEmulatedMedia",
+            emulated_color_scheme_params(self.dark_mode),
+        )?;
         thread::sleep(Duration::from_millis(40));
         self.capture_frame()
     }
 
-    fn apply_color_scheme(&mut self) -> Result<(), CdpError> {
-        self.send_cdp(
-            "Emulation.setEmulatedMedia",
-            emulated_color_scheme_params(self.dark_mode),
-        )
-        .map(|_| ())
-    }
-
     fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
-        if let Some((_, tid)) = &self.popup_host
-            && let Ok(win) = self.bus.send_command(
-                None,
-                "Browser.getWindowForTarget",
-                json!({ "targetId": tid }),
-            )
-            && let Some(window_id) = win["windowId"].as_i64()
-        {
-            let w = self
-                .physical_width
-                .max(self.viewport_width)
-                .clamp(240, 4096);
-            let h = (self.physical_height.max(self.viewport_height) + 140).clamp(240, 4096);
-            let _ = self.bus.send_command_async(
-                None,
-                "Browser.setWindowBounds",
-                json!({ "windowId": window_id, "bounds": { "width": w, "height": h } }),
-            );
-        }
+        self.sync_window_bounds();
         self.send_cdp(
             "Emulation.setDeviceMetricsOverride",
             json!({
-                "width": self.viewport_width,
-                "height": self.viewport_height,
-                "deviceScaleFactor": self.device_scale,
-                "mobile": self.mobile,
+                "width": self.viewport_width, "height": self.viewport_height,
+                "screenWidth": self.viewport_width, "screenHeight": self.viewport_height,
+                "deviceScaleFactor": self.device_scale, "mobile": self.mobile,
             }),
         )
         .map(|_| ())
@@ -363,20 +348,23 @@ impl ChromiumSession {
 
     pub(super) fn take_nav_meta_update(&mut self) -> Option<(String, String, bool, bool, bool)> {
         self.drain_and_process_events();
-        if !std::mem::take(&mut self.audio.nav_meta_dirty) {
-            return None;
+        if std::mem::take(&mut self.audio.nav_meta_dirty) {
+            let (title, url, back, fwd) = self.read_nav_state().ok()?;
+            return Some((title, url, back, fwd, self.last_is_error_page));
         }
-        let (title, url, back, fwd) = self.read_nav_state().ok()?;
-        Some((title, url, back, fwd, self.last_is_error_page))
-    }
-
-    pub(super) fn take_pending_favicon_url(&mut self) -> Option<String> {
-        self.drain_and_process_events();
-        self.audio.favicon_pending_url.take()
-    }
-
-    pub(super) fn take_main_frame_loading(&mut self) -> Option<bool> {
-        self.audio.main_frame_loading.take()
+        let title = self
+            .audio
+            .live_title
+            .take()
+            .filter(|t| !self.last_is_error_page && *t != self.last_title)?;
+        self.last_title = title.clone();
+        Some((
+            title,
+            self.last_url.clone(),
+            self.last_can_go_back,
+            self.last_can_go_forward,
+            false,
+        ))
     }
 
     pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
@@ -392,37 +380,20 @@ impl ChromiumSession {
         Ok(())
     }
 
-    pub(super) fn set_muted(&mut self, muted: bool) -> Result<(), CdpError> {
-        self.audio
-            .set_muted(&self.bus, &self.session_id, self.sandbox.is_some(), muted)
-    }
-
-    pub(super) fn poll_media_audible(&mut self) -> Result<bool, CdpError> {
-        self.audio
-            .poll_audible(&self.bus, &self.session_id, self.sandbox.is_some())
-    }
-
     pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
-        Ok(self.send_cdp(
-            "Runtime.evaluate",
-            json!({ "expression": expression, "returnByValue": true }),
-        )?["result"]["value"]
-            .clone())
-    }
-
-    pub(super) fn ack_screencast_frame(&mut self, frame_session_id: i64) -> Result<(), CdpError> {
-        self.bus.send_command_async(
-            Some(&self.session_id),
-            "Page.screencastFrameAck",
-            json!({ "sessionId": frame_session_id }),
-        )
+        let params = json!({ "expression": expression, "returnByValue": true });
+        Ok(self.send_cdp("Runtime.evaluate", params)?["result"]["value"].clone())
     }
 
     pub(super) fn restart_screencast_if_active(&mut self) {
         if self.screencast_active {
-            self.drain_and_process_events();
-            let _ = self.stop_screencast();
-            let _ = self.start_screencast();
+            let sid = Some(self.session_id.as_str());
+            let _ = self
+                .bus
+                .send_command_async(sid, "Page.stopScreencast", json!({}));
+            let _ = self
+                .bus
+                .send_command_async(sid, "Page.startScreencast", screencast_params());
         }
     }
 
@@ -430,4 +401,8 @@ impl ChromiumSession {
         self.bus
             .send_command(Some(&self.session_id), method, params)
     }
+}
+
+fn screencast_params() -> Value {
+    json!({ "format": "jpeg", "quality": 90, "everyNthFrame": 1 })
 }

@@ -270,10 +270,17 @@ impl ChromiumSession {
                 cached_h1.clone()
             } else {
                 let h1 = self
-                    .eval_value("(document.querySelector('h1')?.innerText || '').trim()")
+                    .bus
+                    .send_command_timeout(
+                        Some(&self.session_id),
+                        "Runtime.evaluate",
+                        json!({ "expression": "(document.querySelector('h1')?.innerText || '').trim()", "returnByValue": true }),
+                        timeout,
+                    )
                     .ok()
                     .and_then(|v| {
-                        v.as_str()
+                        v["result"]["value"]
+                            .as_str()
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned)
@@ -328,6 +335,54 @@ impl ChromiumSession {
             origin,
             std::sync::Arc::clone(&self.favicon_in_flight),
         ))
+    }
+
+    pub(super) fn sync_window_bounds(&mut self) {
+        let t = super::cdp_pipe::INPUT_TIMEOUT;
+        if self.window_bounds.is_none()
+            && let Some((_, tid)) = &self.popup_host
+            && let Ok(w) = self.bus.send_command_timeout(
+                None,
+                "Browser.getWindowForTarget",
+                json!({ "targetId": tid }),
+                t,
+            )
+            && let Some(wid) = w["windowId"].as_i64()
+        {
+            let b = self.bus.send_command_timeout(
+                None,
+                "Browser.getWindowBounds",
+                json!({ "windowId": wid }),
+                t,
+            );
+            let (cw, ch) =
+                b.ok()
+                    .zip(self.layout_metrics_timeout(t).ok())
+                    .map_or((0, 0), |(b, lm)| {
+                        let dim = |k| b["bounds"][k].as_f64().unwrap_or(0.0);
+                        (
+                            (dim("width") - lm.client_width).round().clamp(0.0, 240.0) as u32,
+                            (dim("height") - lm.client_height).round().clamp(0.0, 240.0) as u32,
+                        )
+                    });
+            self.window_bounds = Some((wid, cw, ch));
+        }
+        if let Some((wid, cw, ch)) = self.window_bounds {
+            let bounds = json!({
+                "width": (self.viewport_width + cw).clamp(240, 4096),
+                "height": (self.viewport_height + ch).clamp(240, 4096),
+                "windowState": "normal",
+            });
+            let cmd = json!({ "windowId": wid, "bounds": bounds });
+            if let Err(err) = self
+                .bus
+                .send_command_timeout(None, "Browser.setWindowBounds", cmd, t)
+                && !self.window_bounds_warned
+            {
+                self.window_bounds_warned = true;
+                tracing::warn!(error = %err.into_message(), "Browser.setWindowBounds failed");
+            }
+        }
     }
 
     pub(super) fn fetch_top_frame_id(&mut self) -> Result<String, CdpError> {

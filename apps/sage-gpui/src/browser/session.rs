@@ -98,8 +98,6 @@ impl BrowserPane {
             css_width: vp.css_width,
             css_height: vp.css_height,
             device_scale: vp.device_scale,
-            physical_width: vp.physical_width,
-            physical_height: vp.physical_height,
             display_scale: vp.display_scale,
             zoom: vp.zoom,
             mobile: self.viewport.is_mobile(),
@@ -278,10 +276,11 @@ impl BrowserPane {
                     || self
                         .last_live_frame
                         .as_ref()
-                        .is_some_and(|p| p.nav_gen != frame.nav_gen);
+                        .is_some_and(|p| p.nav_gen != frame.nav_gen || p.title != frame.title);
                 if meta_changed {
                     self.apply_live_frame(frame, cx);
                 } else {
+                    self.set_last_live_frame(Some(frame.clone()), cx);
                     self.replace_surface(EngineSurface::Live(frame), cx);
                 }
             }

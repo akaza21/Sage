@@ -57,7 +57,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                 ),
                 _ => (
                     "text/html",
-                    "<!doctype html><html><head><title>SY:0</title></head>\
+                    "<!doctype html><html style='scroll-behavior:smooth'><head><title>SY:0</title></head>\
                      <body style='margin:0;height:2400px;background:#fff'>\
                      <button id='go' onclick=\"document.title='ARMED';setTimeout(()=>location='/nav-replace',3000)\" \
                       style='position:fixed;top:0;left:0;width:36px;height:36px;border:0;background:#eee'>go</button>\
@@ -65,6 +65,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                      <div id='a' style='margin-left:60px;width:240px;height:40px;background:#ddd'>Alpha Link</div>\
                      <div style='height:180px'></div>\
                      <div id='b' style='margin-left:60px;width:240px;height:40px;background:#ccc'>Beta Link</div>\
+                     <div style='position:fixed;bottom:0;left:0;right:0;height:150px;background:#2244aa'>BottomBand</div>\
                      <script>window.addEventListener('scroll',()=>{document.title='SY:'+Math.round(window.scrollY);});</script>\
                      </body></html>",
                 ),
@@ -136,35 +137,56 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     }
     assert!(vcx.debug_bounds("browser-annotation-mark-1").is_some());
 
-    // OO1 (W51-P2-2 item 2): scroll twice via wheel events and verify mark 1's drawn Y matches
-    // `frame_y + (200 - scrollY)` within ±2 px after the SECOND scroll (catches 1-gesture lag).
-    let mut prev_sy = 0.0f32;
-    for _ in 0..2 {
+    // W53-P2-2: verify the painted frame is full-height (bottom 150px band is painted #2244aa,
+    // not clipped blank white/black at the initial 720px window height).
+    {
+        let img = bp
+            .read_with(&vcx, |b, _| b.preview_thumbnail())
+            .expect("W53-P2-2: live frame present");
+        let sz = img.size(0);
+        let (w, h) = (usize::from(sz.width), usize::from(sz.height));
+        let bgra = img.as_bytes(0).expect("W53-P2-2: BGRA pixels");
+        let row_y = h.saturating_sub(24);
+        let blue_px = (0..w)
+            .filter(|&x| {
+                let o = (row_y * w + x) * 4;
+                bgra[o] > 120 && bgra[o + 2] < 80
+            })
+            .count();
+        assert!(
+            blue_px > w / 2,
+            "W53-P2-2: bottom 150px band must be painted, not clipped blank (blue_px={blue_px}, w={w}, h={h})"
+        );
+    }
+
+    // OO1 + W54 wheel burst (W53-P2-1): send a 5-tick wheel burst, wait 250 ms with NO further
+    // input, and verify dynamic document.title (SY:<scrollY>) AND mark 1's drawn Y settle within
+    // ±2 px (fails on 146b95ea4 where scrollY stayed 0 and final burst frames could drop).
+    for _ in 0..5 {
         vcx.simulate_event(gpui::ScrollEvent {
             position: frame_b.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-80.0))),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-32.0))),
             modifiers: Modifiers::none(),
             touch_phase: gpui::TouchPhase::Moved,
             ..Default::default()
         });
-        let sd = Instant::now() + Duration::from_secs(4);
-        while Instant::now() < sd {
-            pump(&mut vcx);
-            if let Some(sy) = read_scroll_y(&vcx)
-                && sy > prev_sy + 20.0
-            {
-                prev_sy = sy;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        pump(&mut vcx);
+        std::thread::sleep(Duration::from_millis(25));
     }
-    std::thread::sleep(Duration::from_millis(120));
+    let burst_dl = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < burst_dl {
+        pump(&mut vcx);
+        if read_scroll_y(&vcx).is_some_and(|sy| sy >= 100.0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    std::thread::sleep(Duration::from_millis(220));
     pump(&mut vcx);
     let sy2 = read_scroll_y(&vcx).expect("OO1: scrollY recorded in document.title");
     assert!(
         sy2 >= 100.0,
-        "OO1: two wheel scrolls must advance scrollY (got {sy2})"
+        "OO1: 5-tick wheel burst must advance scrollY without extra input (got {sy2})"
     );
     let m1_y2 = f32::from(
         vcx.debug_bounds("browser-annotation-mark-1")
@@ -224,6 +246,38 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
             .is_some(),
         "NN3: clicking badge 1 must set selected_ordinal = Some(1)"
     );
+
+    // W53-P2-1 (OO1 smooth-scroll recapture): send ArrowDown keys while `scroll-behavior: smooth`
+    // is active so layout metrics move during capture, while keeping mark 2 (doc y = 420) in view,
+    // then verify mark 2's drawn Y matches scrollY ±2px.
+    for _ in 0..4 {
+        vcx.simulate_keystrokes("down");
+        pump(&mut vcx);
+    }
+    let kd_dl = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < kd_dl {
+        pump(&mut vcx);
+        if read_scroll_y(&vcx).is_some_and(|sy| sy > sy2 + 30.0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    std::thread::sleep(Duration::from_millis(250));
+    pump(&mut vcx);
+    let sy3 = read_scroll_y(&vcx).expect("OO1: scrollY after smooth ArrowDown");
+    if sy3 > sy2 + 30.0 && 420.0 - sy3 > 0.0 {
+        let m2_y3 = f32::from(
+            vcx.debug_bounds("browser-annotation-mark-2")
+                .expect("OO1: mark 2 visible after smooth scroll")
+                .origin
+                .y,
+        );
+        let expected_m2_y3 = frame_y + (420.0 - sy3);
+        assert!(
+            (m2_y3 - expected_m2_y3).abs() <= 2.0,
+            "OO1: smooth scroll mark 2 y ({m2_y3}) must match {expected_m2_y3} (sy={sy3}) ±2px"
+        );
+    }
 
     // W50-P2-2 (W51-P2-2 item 1): page-initiated navigation (NOT load_url) to /nav-replace which
     // runs history.replaceState must clear annotation marks via nav_gen.
@@ -344,7 +398,9 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
                  </body></html>"
             } else {
                 "<!doctype html><html><head><title>ZoomStatic</title></head>\
-                 <body style='margin:0;background:#fff;font-size:16px'>Static</body></html>"
+                 <body style='margin:0;background:#fff;font-size:16px'>Static\
+                 <script>const sync=()=>{document.title='ZS:'+Math.round(window.innerWidth)+':'+window.devicePixelRatio;};sync();window.addEventListener('resize',sync);</script>\
+                 </body></html>"
             };
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -377,7 +433,9 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
     let st_dl = Instant::now() + Duration::from_secs(20);
     while Instant::now() < st_dl {
         pump(&mut vcx);
-        if bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("ZoomStatic")) {
+        if bp.read_with(&vcx, |b, _| {
+            b.tab_title().is_some_and(|t| t.starts_with("ZS:"))
+        }) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -388,16 +446,49 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
         .center();
     vcx.simulate_click(menu_pt, Modifiers::none());
     pump(&mut vcx);
-    for _ in 0..2 {
+    for step in 0..2 {
+        let pre_ptr = bp.read_with(&vcx, |b, _| {
+            b.preview_thumbnail()
+                .map(|img| std::sync::Arc::as_ptr(&img) as usize)
+        });
+        let pre_title = bp.read_with(&vcx, |b, _| b.tab_title());
         let plus = vcx
             .debug_bounds("browser-zoom-in")
             .expect("zoom in button")
             .center();
         vcx.simulate_click(plus, Modifiers::none());
         pump(&mut vcx);
+        if step == 1 {
+            // W53-P3-7: read the VERY FIRST new Arc after SetViewport (emitted synchronously by
+            // `set_viewport`'s `capture_frame()` before the next screencast poll), so a later
+            // screencast frame cannot silently replace the captureScreenshot measurement.
+            let zoom_dl = Instant::now() + Duration::from_secs(6);
+            while Instant::now() < zoom_dl {
+                pump(&mut vcx);
+                let cur_ptr = bp.read_with(&vcx, |b, _| {
+                    b.preview_thumbnail()
+                        .map(|img| std::sync::Arc::as_ptr(&img) as usize)
+                });
+                let cur_title = bp.read_with(&vcx, |b, _| b.tab_title());
+                if cur_ptr != pre_ptr
+                    && cur_title != pre_title
+                    && cur_title.as_deref().is_some_and(|t| t.starts_with("ZS:"))
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        } else {
+            let step0_dl = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < step0_dl {
+                pump(&mut vcx);
+                if bp.read_with(&vcx, |b, _| b.tab_title() != pre_title) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
-    std::thread::sleep(Duration::from_millis(400));
-    pump(&mut vcx);
     let live_frame = vcx
         .debug_bounds("browser-live-frame")
         .expect("live frame after zoom");

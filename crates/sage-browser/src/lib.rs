@@ -106,16 +106,8 @@ pub use downloads::folder::{
     admit_folder_before as admit_download_folder_before, default_downloads_dir,
     is_unc_path as is_unc_download_path, sanitize_file_name,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use downloads::io::test_deadline as download_test_deadline;
-pub use downloads::io::{
-    Deadline as DownloadDeadline, Destination as DownloadDestination, Executor as DownloadExecutor,
-    acquire as acquire_download_io, executor as download_executor,
-};
-pub use downloads::placeholder::Placeholder as DownloadPlaceholder;
+pub use downloads::io::Deadline as DownloadDeadline;
 pub use downloads::staging::{PublishMode as DownloadPublishMode, publish_staged};
-#[cfg(any(test, feature = "test-support"))]
-pub use downloads::worker::flush as flush_downloads;
 pub use downloads::worker::submit as submit_download;
 pub use downloads::{
     DownloadRegistry, DownloadView, MAX_ACTIVE_DOWNLOADS, MAX_DOWNLOADS, NavigationProvenance,

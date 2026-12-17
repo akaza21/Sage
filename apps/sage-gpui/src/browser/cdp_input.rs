@@ -28,7 +28,7 @@ pub(super) struct LiveFrame {
     pub draw_height: f32,
     pub is_error_page: bool,
     pub same_document: bool,
-    pub scroll_offset: (f64, f64),
+    pub scroll_offset: Option<(f64, f64)>,
     pub nav_gen: u64,
 }
 
@@ -232,16 +232,13 @@ impl ChromiumSession {
         y: f64,
         dx: f64,
         dy: f64,
-    ) -> Result<FrameSnapshot, CdpError> {
+    ) -> Result<Option<FrameSnapshot>, CdpError> {
         if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
             return Err(CdpError::Command("Invalid scroll event".to_owned()));
         }
         let cx = x.clamp(0.0, f64::from(self.viewport_width));
         let cy = y.clamp(0.0, f64::from(self.viewport_height));
         let t = super::cdp_pipe::INPUT_TIMEOUT;
-        // PP2: drain stale pre-wheel frames before dispatching so any screencast frame received
-        // afterwards reflects the post-wheel scroll offset without blocking on captureScreenshot.
-        self.drain_and_process_events();
         if let Err(err) = self.bus.send_command_timeout(
             Some(&self.session_id),
             "Input.dispatchMouseEvent",
@@ -253,18 +250,14 @@ impl ChromiumSession {
             }
             return Err(err);
         }
+        // W54: when screencast is active, never block 180 ms per tick or fall back to a slow
+        // captureScreenshot; return any already-ready screencast frame immediately and let the
+        // 16 ms worker loop paint intermediate + final frames at frame rate.
         if self.screencast_active {
-            match self.poll_screencast_frame(Duration::from_millis(180)) {
-                Ok(Some(snap)) => return Ok(snap),
-                Err(err) if err.is_transport() => return Err(err),
-                _ => {}
-            }
+            return self.poll_screencast_frame(Duration::ZERO);
         }
-        let res = self.capture_frame_with_timeout(t);
-        if matches!(&res, Err(CdpError::Timeout(_))) {
-            self.restart_screencast_if_active();
-        }
-        res
+        thread::sleep(Duration::from_millis(30));
+        self.capture_frame_with_timeout(t).map(Some)
     }
 
     pub(super) fn click_at(&mut self, x: f64, y: f64) -> Result<FrameSnapshot, CdpError> {
@@ -281,7 +274,11 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
-    pub(super) fn build_frame_snapshot(&self, image_bytes: Vec<u8>) -> FrameSnapshot {
+    pub(super) fn build_frame_snapshot(
+        &self,
+        image_bytes: Vec<u8>,
+        scroll_offset: Option<(f64, f64)>,
+    ) -> FrameSnapshot {
         // W49-P3-11: `same_document` only applies while the committed top-frame URL still matches
         // the `Page.navigatedWithinDocument` event, so a real navigation frame never inherits `true`.
         let same_document = self.audio.last_nav_same_document
@@ -302,7 +299,7 @@ impl ChromiumSession {
                 .max(1.0) as f32,
             is_error_page: self.last_is_error_page,
             same_document,
-            scroll_offset: self.audio.last_scroll,
+            scroll_offset,
             nav_gen: self.audio.top_frame_nav_gen,
         }
     }
@@ -312,7 +309,7 @@ impl ChromiumSession {
         wait: Duration,
     ) -> Result<Option<FrameSnapshot>, CdpError> {
         let deadline = std::time::Instant::now() + wait;
-        let mut latest = None;
+        let mut latest = self.audio.pending_screencast.take();
         for _ in 0..16 {
             let rem = if latest.is_some() {
                 Duration::ZERO
@@ -334,20 +331,24 @@ impl ChromiumSession {
                 continue;
             }
             if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
-                self.ack_screencast_frame(sid)?;
+                self.bus.send_command_async(
+                    Some(&self.session_id),
+                    "Page.screencastFrameAck",
+                    json!({ "sessionId": sid }),
+                )?;
             }
             latest = Some(msg);
         }
         let Some(msg) = latest else {
             return Ok(None);
         };
-        if let Some(meta) = msg.pointer("/params/metadata")
-            && let (Some(x), Some(y)) = (
-                meta["scrollOffsetX"].as_f64(),
-                meta["scrollOffsetY"].as_f64(),
-            )
-        {
-            self.audio.last_scroll = (x.max(0.0), y.max(0.0));
+        let scroll = msg.pointer("/params/metadata").and_then(|meta| {
+            let x = meta["scrollOffsetX"].as_f64()?.max(0.0);
+            let y = meta["scrollOffsetY"].as_f64()?.max(0.0);
+            Some((x, y))
+        });
+        if let Some(s) = scroll {
+            self.audio.last_scroll = s;
         }
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {
             return Ok(None);
@@ -355,7 +356,7 @@ impl ChromiumSession {
         let Ok(bytes) = decode_capped_jpeg(b64) else {
             return Ok(None);
         };
-        Ok(Some(self.build_frame_snapshot(bytes)))
+        Ok(Some(self.build_frame_snapshot(bytes, scroll)))
     }
 
     pub(super) fn autofill_credentials(

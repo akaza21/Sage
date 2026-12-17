@@ -22,6 +22,7 @@ pub(super) struct CommentPickResult {
     pub screenshot_png: Option<Vec<u8>>,
     pub screenshot_withheld: bool,
     pub doc_rect: (f64, f64, f64, f64),
+    pub scroll_offset: (f64, f64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -141,6 +142,7 @@ impl ChromiumSession {
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, role, &name, false);
         let (sx, sy) = (page.viewport.x, page.viewport.y);
+        self.audio.last_scroll = (sx, sy);
         let (screenshot_png, screenshot_withheld) = self.capture_pick_png(page.rect, svg);
         Ok(CommentPickResult {
             picked,
@@ -153,6 +155,7 @@ impl ChromiumSession {
                 page.rect.width,
                 page.rect.height,
             ),
+            scroll_offset: (sx, sy),
         })
     }
 
@@ -217,6 +220,7 @@ impl ChromiumSession {
             screenshot_png,
             screenshot_withheld,
             doc_rect: (rect.x + sx, rect.y + sy, rect.width, rect.height),
+            scroll_offset: (sx, sy),
         })
     }
 

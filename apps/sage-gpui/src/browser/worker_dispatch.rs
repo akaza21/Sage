@@ -206,7 +206,11 @@ impl WorkerCtx {
                 if muted {
                     let _ = self.ok(|b| b.audible = Some(false));
                 }
-                return self.unit(seq, s.set_muted(muted));
+                return self.unit(
+                    seq,
+                    s.audio
+                        .set_muted(&s.bus, &s.session_id, s.sandbox.is_some(), muted),
+                );
             }
             C::Autofill {
                 expected_origin,

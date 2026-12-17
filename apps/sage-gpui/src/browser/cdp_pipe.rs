@@ -45,7 +45,7 @@ impl CdpError {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(10);
-pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
@@ -57,6 +57,7 @@ pub(super) struct CdpPipeBus {
     closed: AtomicBool,
     pending: Mutex<PendingMap>,
     sessions: Mutex<HashMap<String, Arc<SessionSlot>>>,
+    target_sessions: Mutex<HashMap<String, String>>,
     browser_handler: Mutex<Option<BrowserEventHandler>>,
 }
 
@@ -68,6 +69,7 @@ impl CdpPipeBus {
             closed: AtomicBool::new(false),
             pending: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
+            target_sessions: Mutex::new(HashMap::new()),
             browser_handler: Mutex::new(None),
         });
         let reader_bus = Arc::clone(&bus);
@@ -102,6 +104,7 @@ impl CdpPipeBus {
     }
     pub(super) fn unregister_session(&self, session_id: &str) {
         // Drop `self.sessions` lock before locking the slot queue.
+        lock(&self.target_sessions).retain(|_, s| s != session_id);
         let slot = lock(&self.sessions).remove(session_id);
         if let Some(slot) = slot {
             lock(&slot.queue).closed = true;
@@ -291,6 +294,7 @@ impl CdpPipeBus {
             .ok_or_else(|| "Chromium Target.attachToTarget missing sessionId".to_owned())?
             .to_owned();
         self.register_session(session_id.clone());
+        lock(&self.target_sessions).insert(target_id.to_owned(), session_id.clone());
         Ok(session_id)
     }
 
@@ -350,6 +354,15 @@ impl CdpPipeBus {
                 }
             }
             return;
+        }
+        if msg["method"].as_str() == Some("Target.targetInfoChanged")
+            && let Some(tid) = msg
+                .pointer("/params/targetInfo/targetId")
+                .and_then(Value::as_str)
+            && let Some(sid) = lock(&self.target_sessions).get(tid).cloned()
+            && let Some(slot) = lock(&self.sessions).get(&sid).cloned()
+        {
+            slot.push(msg.clone());
         }
         if let Some(handler) = lock(&self.browser_handler).as_mut() {
             handler(msg);

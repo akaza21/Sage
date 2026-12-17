@@ -28,8 +28,6 @@ pub(super) struct ViewportSpec {
     pub css_width: u32,
     pub css_height: u32,
     pub device_scale: f64,
-    pub physical_width: u32,
-    pub physical_height: u32,
     pub display_scale: f64,
     pub zoom: f64,
     pub mobile: bool,

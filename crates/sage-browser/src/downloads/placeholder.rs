@@ -5,8 +5,8 @@ use std::{
 };
 
 #[derive(Debug)]
-pub struct Placeholder {
-    pub path: PathBuf,
+pub(crate) struct Placeholder {
+    path: PathBuf,
     file: File,
 }
 
@@ -54,18 +54,6 @@ fn reopen(file: &File, access: u32, sharing: u32) -> io::Result<File> {
 }
 
 impl Placeholder {
-    #[cfg(windows)]
-    pub fn retire(self) -> Option<PathBuf> {
-        let path = self.path.clone();
-        if !self.delete_if_empty() {
-            return None;
-        }
-        match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(path),
-            _ => None,
-        }
-    }
-
     pub(crate) fn delete_if_empty(self) -> bool {
         if self
             .file

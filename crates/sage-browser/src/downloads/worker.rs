@@ -29,15 +29,3 @@ pub fn submit(job: impl FnOnce() + Send + 'static) -> bool {
         .as_ref()
         .is_some_and(|sender| sender.try_send(Box::new(job)).is_ok())
 }
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn flush() {
-    let (sender, receiver) = sync_channel(1);
-    assert!(submit(move || {
-        let _ = sender.send(());
-    }));
-    receiver
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
-    super::io::flush();
-}

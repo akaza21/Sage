@@ -145,6 +145,8 @@ pub(super) struct AudioGuard {
     pub(super) last_scroll: (f64, f64),
     pub(super) favicon_pending_url: Option<String>,
     pub(super) main_frame_loading: Option<bool>,
+    pub(super) pending_screencast: Option<Value>,
+    pub(super) live_title: Option<String>,
 }
 
 impl AudioGuard {
@@ -388,6 +390,16 @@ impl AudioGuard {
                     self.child_sessions.push(child_sid);
                 }
             }
+            "Target.targetInfoChanged" => {
+                if let Some(title) = msg
+                    .pointer("/params/targetInfo/title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty() && *t != "about:blank")
+                {
+                    self.live_title = Some(title.to_owned());
+                }
+            }
             "Target.detachedFromTarget" => {
                 if let Some(child_sid) = msg.pointer("/params/sessionId").and_then(Value::as_str) {
                     self.child_sessions.retain(|s| s != child_sid);
@@ -424,6 +436,9 @@ impl AudioGuard {
                             "Page.screencastFrameAck",
                             json!({ "sessionId": sc_id }),
                         );
+                    }
+                    if sid == session_id {
+                        self.pending_screencast = Some(msg);
                     }
                     continue;
                 }

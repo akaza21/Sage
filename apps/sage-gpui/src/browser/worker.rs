@@ -5,12 +5,13 @@
 //! while visible, decodes frames into `Arc<RenderImage>`, and drops off-thread.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::cdp_input::ScrollPending;
 use super::cdp_pipe::{CdpError, CdpPipeBus};
+use super::cdp_wire::lock;
 use super::chromium::ChromiumSession;
 use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
@@ -21,7 +22,8 @@ use super::worker_dispatch::WorkerCtx;
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
 const MAX_QUEUED_CMDS: usize = 64;
-const SCREENCAST_POLL_MS: u64 = 33;
+const SCREENCAST_POLL_MS: u64 = 16;
+const SCREENCAST_RETRY_BACKOFF: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Slot {
@@ -102,6 +104,12 @@ impl SessionWorker {
             });
         } else if matches!(
             &cmd,
+            C::CommentPickElement { .. } | C::CommentPickArea { .. }
+        ) {
+            s.pending_cmds
+                .retain(|(_, c)| !matches!(c, C::CommentHover(_, _)));
+        } else if matches!(
+            &cmd,
             C::SetViewport(_)
                 | C::SetColorScheme(_)
                 | C::Find { step: 0, .. }
@@ -116,13 +124,11 @@ impl SessionWorker {
             s.pending_cmds
                 .retain(|(_, c)| std::mem::discriminant(c) != tag);
         }
-        if let Some(pos) = (s.pending_cmds.len() >= MAX_QUEUED_CMDS)
-            .then(|| {
-                s.pending_cmds
-                    .iter()
-                    .position(|(_, c)| !matches!(c, C::Autofill { .. } | C::SetScreencast(_)))
-            })
-            .flatten()
+        if s.pending_cmds.len() >= MAX_QUEUED_CMDS
+            && let Some(pos) = s
+                .pending_cmds
+                .iter()
+                .position(|(_, c)| !matches!(c, C::Autofill { .. } | C::SetScreencast(_)))
         {
             s.pending_cmds.remove(pos);
         }
@@ -170,10 +176,6 @@ impl Drop for DoneGuard {
         lock(&self.0.0).finished = true;
         self.0.1.notify_all();
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn report_launch_err(
@@ -256,6 +258,8 @@ fn run_worker(
     let mut last_audible = false;
     let mut last_audio_poll = Instant::now();
     let mut last_dl_rev = super::downloads::downloads_revision();
+    let mut screencast_retry_at: Option<Instant> = None;
+    let mut screencast_failures: u8 = 0;
     if lock(&shared.0).shutdown {
         return;
     }
@@ -263,20 +267,17 @@ fn run_worker(
         session.wait_for_ready();
         session.drain_and_process_events();
         ctx.frame(launch.seq, session.capture_frame(), true)
+    } else if let StartMode::Navigate(u) = mode {
+        ctx.run(
+            &mut session,
+            launch.seq,
+            WorkerCommand::Navigate(u),
+            &mut screencast_enabled,
+            &mut frozen,
+        )
     } else {
-        match mode {
-            StartMode::Navigate(u) => ctx.run(
-                &mut session,
-                launch.seq,
-                WorkerCommand::Navigate(u),
-                &mut screencast_enabled,
-                &mut frozen,
-            ),
-            StartMode::WarmStandby | StartMode::AdoptPopup(_) => {
-                screencast_enabled = false;
-                ctx.ok(|b| b.warm_ready = true)
-            }
-        }
+        screencast_enabled = false;
+        ctx.ok(|b| b.warm_ready = true)
     };
     if !alive {
         return;
@@ -312,7 +313,8 @@ fn run_worker(
             ctx.run(&mut session, sq, cmd, &mut screencast_enabled, &mut frozen)
         } else if let Some((sq, x, y, dx, dy)) = scroll {
             match session.scroll_at(x, y, dx, dy) {
-                Ok(snap) => ctx.frame(sq, Ok(snap), false),
+                Ok(Some(snap)) => ctx.frame(sq, Ok(snap), false),
+                Ok(None) => true,
                 Err(err) => {
                     if matches!(err, CdpError::Timeout(_)) {
                         lock(&shared.0).pending_scroll.take();
@@ -321,8 +323,18 @@ fn run_worker(
                 }
             }
         } else if screencast_enabled {
-            if !session.screencast_active {
-                let _ = session.start_screencast();
+            if !session.screencast_active
+                && screencast_failures < 2
+                && screencast_retry_at.is_none_or(|t| Instant::now() >= t)
+            {
+                match session.start_screencast() {
+                    Ok(()) => (screencast_failures, screencast_retry_at) = (0, None),
+                    Err(err) => {
+                        screencast_failures += 1;
+                        screencast_retry_at = Some(Instant::now() + SCREENCAST_RETRY_BACKOFF);
+                        tracing::warn!(error = %err.into_message(), "Page.startScreencast retry failed");
+                    }
+                }
             }
             match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
@@ -339,11 +351,8 @@ fn run_worker(
         let adopted = session.drain_adopted_popups();
         if !adopted.is_empty() {
             ctx.out.push(|b| {
-                for handle in adopted {
-                    if b.adopted_popups.len() < 4 {
-                        b.adopted_popups.push(handle);
-                    }
-                }
+                let cap = 4usize.saturating_sub(b.adopted_popups.len());
+                b.adopted_popups.extend(adopted.into_iter().take(cap));
             });
         }
         // P2-6: update nav metadata from events without screenshots, and run favicon capture
@@ -352,11 +361,8 @@ fn run_worker(
             let console_evs = session.take_console_events();
             if !console_evs.is_empty() {
                 ctx.out.push(|b| {
-                    for ev in console_evs {
-                        if b.console_events.len() < 64 {
-                            b.console_events.push(ev);
-                        }
-                    }
+                    let cap = 64usize.saturating_sub(b.console_events.len());
+                    b.console_events.extend(console_evs.into_iter().take(cap));
                 });
             }
             let cur_dl_rev = super::downloads::downloads_revision();
@@ -367,34 +373,33 @@ fn run_worker(
             if let Some(meta) = session.take_nav_meta_update() {
                 ctx.out.push(|b| b.nav_meta = Some(meta));
             }
-            if let Some(loading) = session.take_main_frame_loading() {
+            if let Some(loading) = session.audio.main_frame_loading.take() {
                 ctx.out.push(|b| b.main_frame_loading = Some(loading));
             }
-            if let Some(fav_url) = session.take_pending_favicon_url()
+            if let Some(fav_url) = session.audio.favicon_pending_url.take()
                 && let Some((bus, sid, origin, in_flight)) =
                     session.prepare_favicon_capture(&fav_url)
             {
                 let out = ctx.out.clone();
                 let _ = thread::Builder::new()
-                    .name("sage-favicon".to_owned())
+                    .name("sage-favicon".into())
                     .spawn(move || {
+                        let params = serde_json::json!({
+                            "expression": super::favicons::FAVICON_CAPTURE_JS,
+                            "awaitPromise": true, "returnByValue": true,
+                        });
                         let res = bus.send_command_timeout(
                             Some(&sid),
                             "Runtime.evaluate",
-                            serde_json::json!({
-                                "expression": super::favicons::FAVICON_CAPTURE_JS,
-                                "awaitPromise": true,
-                                "returnByValue": true,
-                            }),
+                            params,
                             Duration::from_secs(3),
                         );
                         in_flight.store(false, std::sync::atomic::Ordering::Release);
                         if let Ok(val) = res
-                            && let Some(data_url) = val
+                            && let Some(u) = val
                                 .pointer("/result/value")
                                 .and_then(serde_json::Value::as_str)
-                            && let Some(png) =
-                                super::favicons::decode_admitted_favicon_data_url(data_url)
+                            && let Some(png) = super::favicons::decode_admitted_favicon_data_url(u)
                         {
                             out.push(|b| b.favicon = Some((origin, png)));
                         }
@@ -403,7 +408,10 @@ fn run_worker(
         }
         if !is_sandbox && !frozen && last_audio_poll.elapsed() >= Duration::from_secs(1) {
             last_audio_poll = Instant::now();
-            if let Ok(audible) = session.poll_media_audible()
+            if let Ok(audible) =
+                session
+                    .audio
+                    .poll_audible(&session.bus, &session.session_id, is_sandbox)
                 && audible != last_audible
             {
                 last_audible = audible;

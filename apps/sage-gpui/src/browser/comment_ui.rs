@@ -86,7 +86,7 @@ pub(super) struct OverlayViewport {
     pub draw_h: f32,
     pub vw: u32,
     pub vh: u32,
-    pub scroll: (f64, f64),
+    pub scroll: Option<(f64, f64)>,
 }
 
 /// Renders hover outline (`N2`), numbered page markers (`N3`), and floating draggable toolbar (`N4`).
@@ -118,11 +118,13 @@ pub(super) fn render_annotation_overlays(
         );
     }
 
-    if !pane.annotation.markers_hidden {
+    if !pane.annotation.markers_hidden
+        && let Some((scroll_x, scroll_y)) = ov.scroll
+    {
         let (vp_w, vp_h) = (f64::from(ov.vw.max(1)), f64::from(ov.vh.max(1)));
         for mark in &pane.annotation.marks {
-            let rx = mark.doc_rect.0 - ov.scroll.0;
-            let ry = mark.doc_rect.1 - ov.scroll.1;
+            let rx = mark.doc_rect.0 - scroll_x;
+            let ry = mark.doc_rect.1 - scroll_y;
             let (rw, rh) = (mark.doc_rect.2, mark.doc_rect.3);
             if rx + rw <= 0.0 || ry + rh <= 0.0 || rx >= vp_w || ry >= vp_h {
                 continue;
