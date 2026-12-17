@@ -11,9 +11,7 @@ use sage_browser::{
 use serde_json::{Value, json};
 
 use super::chromium::{CdpError, ChromiumSession};
-use super::comment_mask::{
-    CAPTURE_SAFE_NOTICE, finalize_capture_png, parse_page_element, readable_element_label,
-};
+use super::comment_mask::{finalize_capture_png, parse_page_element, readable_element_label};
 
 const MAX_SNAPSHOT_MASK_RECTS: usize = 256;
 
@@ -22,7 +20,8 @@ pub(super) struct CommentPickResult {
     pub picked: PickedElement,
     pub readable_label: String,
     pub screenshot_png: Option<Vec<u8>>,
-    pub capture_notice: Option<String>,
+    pub screenshot_withheld: bool,
+    pub scroll_offset: (f64, f64),
     pub doc_rect: (f64, f64, f64, f64),
 }
 
@@ -113,7 +112,7 @@ impl ChromiumSession {
               const text = (sensitive || controls) ? '' : (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 400); \
               return {{ selector: sel, positional: tag || 'element', text, sensitive, controls, \
                 title: document.title || '', role, name, url: location.href, \
-                rect: {{ x: Math.max(0, r.x), y: Math.max(0, r.y), width: Math.max(1, r.width), height: Math.max(1, r.height) }}, \
+                rect: {{ x: r.x, y: r.y, width: Math.max(1, r.width), height: Math.max(1, r.height) }}, \
                 viewport: {{ x: window.scrollX || 0, y: window.scrollY || 0, width: window.innerWidth || 1, height: window.innerHeight || 1, \
                   clientWidth: document.documentElement.clientWidth || 1, clientHeight: document.documentElement.clientHeight || 1, scale: window.devicePixelRatio || 1 }} }}; }})()"
         );
@@ -135,12 +134,13 @@ impl ChromiumSession {
         let readable_label = readable_element_label(&page, role, &name, false);
         let (sx, sy) = (page.viewport.x, page.viewport.y);
         self.audio.last_scroll = (sx, sy);
-        let (screenshot_png, capture_notice) = self.capture_pick_png(page.rect, svg);
+        let (screenshot_png, screenshot_withheld) = self.capture_pick_png(page.rect, svg);
         Ok(CommentPickResult {
             picked,
             readable_label,
             screenshot_png,
-            capture_notice,
+            screenshot_withheld,
+            scroll_offset: (sx, sy),
             doc_rect: (
                 page.rect.x + sx,
                 page.rect.y + sy,
@@ -172,7 +172,7 @@ impl ChromiumSession {
         };
         let (sx, sy) = self
             .layout_metrics()
-            .map(|(px, py, _, _)| (px, py))
+            .map(|(px, py, _, _, _)| (px, py))
             .unwrap_or(self.audio.last_scroll);
         self.audio.last_scroll = (sx, sy);
         let (vw, vh) = (
@@ -198,19 +198,20 @@ impl ChromiumSession {
                 height: vh,
                 client_width: vw,
                 client_height: vh,
-                scale: self.display_scale.max(1.0),
+                scale: self.device_scale.max(1.0),
             },
         };
         let url = self.last_url.clone();
         let picked = pick_element(&page, "region", "selected area", tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, "region", "selected area", true);
-        let (screenshot_png, capture_notice) = self.capture_pick_png(rect, svg);
+        let (screenshot_png, screenshot_withheld) = self.capture_pick_png(rect, svg);
         Ok(CommentPickResult {
             picked,
             readable_label,
             screenshot_png,
-            capture_notice,
+            screenshot_withheld,
+            scroll_offset: (sx, sy),
             doc_rect: (rect.x + sx, rect.y + sy, rect.width, rect.height),
         })
     }
@@ -219,12 +220,12 @@ impl ChromiumSession {
         &mut self,
         vp_rect: ElementRect,
         svg: &SvgRenderer,
-    ) -> (Option<Vec<u8>>, Option<String>) {
+    ) -> (Option<Vec<u8>>, bool) {
         match self.capture_masked_png(vp_rect, svg) {
-            Ok(png) => (Some(png), None),
+            Ok(png) => (Some(png), false),
             Err(reason) => {
                 tracing::warn!(reason = %reason, "annotation screenshot capture withheld");
-                (None, Some(CAPTURE_SAFE_NOTICE.to_owned()))
+                (None, true)
             }
         }
     }
@@ -237,13 +238,27 @@ impl ChromiumSession {
         }
     }
 
-    fn layout_metrics(&mut self) -> Result<(f64, f64, f64, f64), CdpError> {
+    pub(super) fn layout_metrics(&mut self) -> Result<(f64, f64, f64, f64, f64), CdpError> {
         let m = self.send_cdp("Page.getLayoutMetrics", json!({}))?;
         let vp = if m["cssLayoutViewport"].is_object() {
             &m["cssLayoutViewport"]
         } else {
             &m["layoutViewport"]
         };
+        let dim_ratio = |raw_ptr: &str, css_ptr: &str| -> Option<f64> {
+            let (r, c) = (m.pointer(raw_ptr)?.as_f64()?, m.pointer(css_ptr)?.as_f64()?);
+            (r.is_finite() && c.is_finite() && r > 0.0 && c > 0.0).then(|| (r / c).clamp(0.25, 8.0))
+        };
+        // W50-P1-1: derive DOMSnapshot coordinate scale directly from Chromium's own raw vs CSS
+        // layout metrics (1.0 when Blink emits CSS px; k when Blink emits layout-zoom device px).
+        let snapshot_scale = dim_ratio("/contentSize/width", "/cssContentSize/width")
+            .or_else(|| {
+                dim_ratio(
+                    "/layoutViewport/clientWidth",
+                    "/cssLayoutViewport/clientWidth",
+                )
+            })
+            .unwrap_or(1.0);
         Ok((
             vp["pageX"].as_f64().unwrap_or(0.0).max(0.0),
             vp["pageY"].as_f64().unwrap_or(0.0).max(0.0),
@@ -253,6 +268,7 @@ impl ChromiumSession {
             vp["clientHeight"]
                 .as_f64()
                 .unwrap_or_else(|| f64::from(self.viewport_height.max(1))),
+            snapshot_scale,
         ))
     }
 
@@ -265,17 +281,17 @@ impl ChromiumSession {
         svg: &SvgRenderer,
     ) -> Result<Vec<u8>, String> {
         for attempt in 0..2 {
-            let (page_x, page_y, vp_w, vp_h) =
+            let (page_x, page_y, vp_w, vp_h, snapshot_scale) =
                 self.layout_metrics().map_err(|e| e.into_message())?;
             let vx = vp_rect.x.clamp(0.0, (vp_w - 1.0).max(0.0));
             let vy = vp_rect.y.clamp(0.0, (vp_h - 1.0).max(0.0));
-            let clip_w = vp_rect
-                .width
+            let clip_w = (vp_rect.width + vp_rect.x.min(0.0))
+                .max(1.0)
                 .min((vp_w - vx).max(1.0))
                 .round()
                 .clamp(1.0, 1920.0) as u32;
-            let clip_h = vp_rect
-                .height
+            let clip_h = (vp_rect.height + vp_rect.y.min(0.0))
+                .max(1.0)
                 .min((vp_h - vy).max(1.0))
                 .round()
                 .clamp(1.0, 1080.0) as u32;
@@ -299,12 +315,13 @@ impl ChromiumSession {
             let snap = self
                 .send_cdp(
                     "DOMSnapshot.captureSnapshot",
-                    json!({ "computedStyles": [], "includeDOMRects": true }),
+                    json!({ "computedStyles": [] }),
                 )
                 .map_err(|e| e.into_message())?;
             let ((snap_sx, snap_sy), mask_rects) = collect_snapshot_mask_rects(
                 &snap,
                 (clip_x, clip_y, f64::from(clip_w), f64::from(clip_h)),
+                snapshot_scale,
                 MAX_SNAPSHOT_MASK_RECTS,
             )
             .map_err(str::to_owned)?;

@@ -81,16 +81,23 @@ pub(super) fn render_comment_drag_rect(drag: CommentDrag) -> AnyElement {
         .into_any_element()
 }
 
+pub(super) struct OverlayViewport {
+    pub draw_w: f32,
+    pub draw_h: f32,
+    pub vw: u32,
+    pub vh: u32,
+    pub scroll: (f64, f64),
+}
+
 /// Renders hover outline (`N2`), numbered page markers (`N3`), and floating draggable toolbar (`N4`).
 pub(super) fn render_annotation_overlays(
     pane: &BrowserPane,
-    (draw_w, draw_h): (f32, f32),
-    (vw, vh): (u32, u32),
-    scroll: (f64, f64),
+    ov: OverlayViewport,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
+    let (draw_w, draw_h, vw, vh, scroll) = (ov.draw_w, ov.draw_h, ov.vw, ov.vh, ov.scroll);
     let sx = if vw > 0 { draw_w / vw as f32 } else { 1.0 };
     let sy = if vh > 0 { draw_h / vh as f32 } else { 1.0 };
 
@@ -121,8 +128,8 @@ pub(super) fn render_annotation_overlays(
             if rx + rw <= 0.0 || ry + rh <= 0.0 || rx >= vp_w || ry >= vp_h {
                 continue;
             }
-            let lx = (rx as f32 * sx).clamp(0.0, (draw_w - 4.0).max(0.0));
-            let ly = (ry as f32 * sy).clamp(0.0, (draw_h - 4.0).max(0.0));
+            let lx = rx as f32 * sx;
+            let ly = ry as f32 * sy;
             let lw = (rw as f32 * sx).max(8.0);
             let lh = (rh as f32 * sy).max(8.0);
             let bx = (lx - 9.0).clamp(2.0, (draw_w - 20.0).max(2.0)) - lx;
@@ -189,7 +196,8 @@ fn bar_icon_btn(
     tip: &'static str,
     active: bool,
     enabled: bool,
-    icon: AnyElement,
+    icon: Icon,
+    color: impl Into<gpui::Hsla>,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -204,7 +212,7 @@ fn bar_icon_btn(
             d.cursor_pointer().hover(|h| h.bg(rgba(0xffffff1a)))
         })
         .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
-        .child(icon)
+        .child(icon.size(px(13.5)).text_color(color.into()))
 }
 
 fn render_floating_toolbar(
@@ -306,14 +314,12 @@ fn render_floating_toolbar(
                 "Take a screenshot",
                 pane.annotation.area_capture_armed,
                 true,
-                Icon::new(AssetIcon::Images)
-                    .size(px(13.5))
-                    .text_color(if pane.annotation.area_capture_armed {
-                        rgb(OUTLINE_BLUE)
-                    } else {
-                        fg
-                    })
-                    .into_any_element(),
+                Icon::new(AssetIcon::Images),
+                if pane.annotation.area_capture_armed {
+                    rgb(OUTLINE_BLUE)
+                } else {
+                    fg
+                },
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.annotation.area_capture_armed = !this.annotation.area_capture_armed;
@@ -333,14 +339,13 @@ fn render_floating_toolbar(
                 true,
                 if pane.annotation.markers_hidden {
                     Icon::new(IconName::EyeOff)
-                        .size(px(13.5))
-                        .text_color(rgb(OUTLINE_BLUE))
-                        .into_any_element()
                 } else {
                     Icon::new(AssetIcon::Eye)
-                        .size(px(13.5))
-                        .text_color(fg)
-                        .into_any_element()
+                },
+                if pane.annotation.markers_hidden {
+                    rgb(OUTLINE_BLUE)
+                } else {
+                    fg
                 },
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -354,10 +359,8 @@ fn render_floating_toolbar(
                 "Discard annotations",
                 false,
                 count > 0,
-                Icon::new(IconName::Delete)
-                    .size(px(13.5))
-                    .text_color(if count > 0 { fg } else { dim })
-                    .into_any_element(),
+                Icon::new(IconName::Delete),
+                if count > 0 { fg } else { dim },
             )
             .when(count > 0, |d| {
                 d.on_click(cx.listener(|this, _, _, cx| this.discard_annotations(cx)))
@@ -400,10 +403,8 @@ fn render_floating_toolbar(
                 "Exit annotation mode",
                 false,
                 true,
-                Icon::new(IconName::Close)
-                    .size(px(13.0))
-                    .text_color(muted)
-                    .into_any_element(),
+                Icon::new(IconName::Close),
+                muted,
             )
             .on_click(cx.listener(|this, _, _, cx| this.exit_comment_mode(cx))),
         )

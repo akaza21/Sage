@@ -7,7 +7,6 @@ use super::worker::{
     SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch,
 };
 use super::{BrowserPane, DeviceViewport, EngineSurface};
-use crate::runtime::exact_autofill_origin;
 
 impl BrowserPane {
     pub(crate) fn is_live(&self) -> bool {
@@ -69,11 +68,7 @@ impl BrowserPane {
     pub fn can_autofill(&self) -> bool {
         !self.mode.is_artifact_sandbox()
             && self.is_live()
-            && self
-                .current_url
-                .as_deref()
-                .and_then(exact_autofill_origin)
-                .is_some()
+            && self.current_autofill_origin().is_some()
     }
 
     pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
@@ -106,6 +101,7 @@ impl BrowserPane {
             physical_width: vp.physical_width,
             physical_height: vp.physical_height,
             display_scale: vp.display_scale,
+            zoom: vp.zoom,
             mobile: self.viewport.is_mobile(),
         }
     }
@@ -210,10 +206,10 @@ impl BrowserPane {
         self.worker = Some(worker);
         self.worker_task = Some(cx.spawn(async move |this, cx| {
             while let Some(batch) = rx.recv().await {
-                let keep = this
+                if this
                     .update(cx, |this, cx| this.apply_worker_batch(worker_id, batch, cx))
-                    .is_ok();
-                if !keep {
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -355,11 +351,12 @@ impl BrowserPane {
         }
         if let Some((local_pos, hit)) = batch.page_context_hit {
             self.page_context_seq = self.page_context_seq.wrapping_add(1);
-            self.page_context_menu = Some(super::context_menu::PageContextMenuState::new(
+            self.page_context_menu = Some(super::context_menu::PageContextMenuState {
                 local_pos,
                 hit,
-                self.page_context_seq,
-            ));
+                seq: self.page_context_seq,
+                ..Default::default()
+            });
         }
         if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
             self.apply_popup_and_new_tabs(batch.adopted_popups, batch.new_tab_urls, cx);

@@ -35,7 +35,8 @@ pub(super) struct FrameSnapshot {
     pub can_go_forward: bool,
     pub viewport_width: u32,
     pub viewport_height: u32,
-    pub display_scale: f64,
+    pub draw_width: f32,
+    pub draw_height: f32,
     pub is_error_page: bool,
     pub same_document: bool,
     pub scroll_offset: (f64, f64),
@@ -52,8 +53,8 @@ pub(super) struct ChromiumSession {
     pub(super) viewport_height: u32,
     pub(super) physical_width: u32,
     pub(super) physical_height: u32,
-    pub(super) display_scale: f64,
-    device_scale: f64,
+    pub(super) zoom: f64,
+    pub(super) device_scale: f64,
     mobile: bool,
     dark_mode: bool,
     pub(super) screencast_active: bool,
@@ -114,7 +115,7 @@ impl ChromiumSession {
             viewport_height: vp.css_height,
             physical_width: vp.physical_width,
             physical_height: vp.physical_height,
-            display_scale: vp.display_scale,
+            zoom: vp.zoom.clamp(0.5, 2.0),
             device_scale: vp.device_scale,
             mobile: vp.mobile,
             dark_mode,
@@ -246,7 +247,7 @@ impl ChromiumSession {
         self.viewport_height = vp.css_height.clamp(240, 4096);
         self.physical_width = vp.physical_width.clamp(240, 4096);
         self.physical_height = vp.physical_height.clamp(240, 4096);
-        self.display_scale = vp.display_scale.clamp(1.0, 4.0);
+        self.zoom = vp.zoom.clamp(0.5, 2.0);
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
         self.apply_device_metrics()?;
@@ -260,6 +261,11 @@ impl ChromiumSession {
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
         self.drain_and_process_events();
         let (title, url, can_go_back, can_go_forward) = self.read_nav_state()?;
+        // OO1: read current CSS scroll offset alongside captureScreenshot so scroll_at / key /
+        // click / zoom frames never carry a stale scroll_offset from before the gesture.
+        if let Ok((px, py, _, _, _)) = self.layout_metrics() {
+            self.audio.last_scroll = (px, py);
+        }
         // EE5: JPEG quality 90 at physical pixel resolution keeps HiDPI text crisp well under 16 MiB.
         let shot = self.send_cdp(
             "Page.captureScreenshot",

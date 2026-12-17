@@ -121,9 +121,10 @@ impl BrowserPane {
 
     pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
         if let Some(prev) = &self.last_live_frame {
-            let real_nav = !frame.same_document
-                && ((!frame.url.is_empty() && prev.url != frame.url)
-                    || prev.nav_gen != frame.nav_gen);
+            // W50-P2-2: a top-frame navigation generation bump is always a document change even
+            // when the destination runs `history.replaceState` / `#hash` before the next frame.
+            let real_nav = prev.nav_gen != frame.nav_gen
+                || (!frame.same_document && !frame.url.is_empty() && prev.url != frame.url);
             if real_nav {
                 self.exit_comment_mode(cx);
             }

@@ -11,7 +11,9 @@ use crate::state::DRAFT_CHAT_KEY;
 
 use super::BrowserPane;
 pub(super) use super::comment_cdp::{CommentDrag, CommentPickResult};
+use super::comment_mask::CAPTURE_SAFE_NOTICE;
 use super::viewport_hygiene::sanitize_url_for_prompt;
+use super::warm_start::EngineSurface;
 use super::worker::WorkerCommand;
 
 pub(super) const MAX_PENDING_ANNOTATIONS: usize = 8;
@@ -183,9 +185,14 @@ impl BrowserPane {
                     return;
                 }
                 let ordinal = (self.annotation.marks.len() + 1) as u8;
-                let screenshot_withheld = pick.capture_notice.is_some();
-                if let Some(notice) = pick.capture_notice {
-                    self.toast(notice, false, cx);
+                if pick.screenshot_withheld {
+                    self.toast(CAPTURE_SAFE_NOTICE, false, cx);
+                }
+                if let EngineSurface::Live(ref mut frame) = self.surface {
+                    frame.scroll_offset = pick.scroll_offset;
+                }
+                if let Some(ref mut frame) = self.last_live_frame {
+                    frame.scroll_offset = pick.scroll_offset;
                 }
                 self.annotation.selected_ordinal = Some(ordinal);
                 self.annotation.marks.push(PendingAnnotation {
@@ -193,7 +200,7 @@ impl BrowserPane {
                     picked: pick.picked,
                     readable_label: pick.readable_label,
                     screenshot_png: pick.screenshot_png,
-                    screenshot_withheld,
+                    screenshot_withheld: pick.screenshot_withheld,
                     doc_rect: pick.doc_rect,
                 });
             }

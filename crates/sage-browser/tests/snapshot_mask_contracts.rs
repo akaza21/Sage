@@ -1,77 +1,79 @@
-//! Scope Cut 1 (`NN1`, `W49-P1-1`, `W49-P2-1..3`) contract tests for `DOMSnapshot.captureSnapshot`
-//! sensitive-rect extraction and HiDPI BGRA pixel masking.
+//! Scope Cut 1 (`NN1`, `W49-P1-1`, `W50-P1-1`, `W50-P2-1`) contract tests for
+//! `DOMSnapshot.captureSnapshot` sensitive-rect extraction and HiDPI BGRA pixel masking.
 
 use sage_browser::{MASK_FILL_BGRA, collect_snapshot_mask_rects, mask_bgra_boxes};
 use serde_json::json;
 
 #[test]
-fn snapshot_mask_plain_clip_returns_empty_and_scrolled_15x_closed_shadow_masks_exact_pixels() {
-    // 0: DOCUMENT, 1: DIV (plain), 2: DIV (shadow host), 3: #document-fragment (closed shadow),
-    // 4: INPUT type=password inside closed shadow, 5: INPUT far outside plain clip.
-    let snap = json!({
-        "strings": [
-            "#document", "DIV", "#document-fragment", "INPUT", "type", "password", "closed", "P"
-        ],
-        "documents": [{
-            "scrollOffsetX": 0.0,
-            "scrollOffsetY": 600.0,
-            "nodes": {
-                "parentIndex": [-1, 0, 0, 2, 3, 0],
-                "nodeName": [0, 7, 1, 2, 3, 3],
-                "attributes": [[], [], [], [], [4, 5], []],
-                "shadowRootType": { "index": [3], "value": [6] }
-            },
-            "layout": {
-                "nodeIndex": [1, 2, 4, 5],
-                "bounds": [
-                    [10.0, 10.0, 200.0, 40.0],
-                    [20.0, 650.0, 120.0, 60.0],
-                    [20.0, 650.0, 120.0, 60.0],
-                    [20.0, 900.0, 100.0, 30.0]
-                ]
+fn snapshot_mask_plain_clip_flat_shadow_and_device_scale_conversion() {
+    // Real Chromium Blink flat-tree DOMSnapshot shape (no `#document-fragment` shadow-root node;
+    // `shadowRootType` marks nodes inside the shadow tree, whose parent is the shadow host `2`).
+    // Node 2 (app-shell shadow host) is 0..800x600; Node 3 is the closed-shadow password INPUT
+    // inside it at CSS (20, 650, 120, 60).
+    for scale in [1.0_f64, 1.5_f64] {
+        let snap = json!({
+            "strings": ["#document", "P", "APP-SHELL", "INPUT", "type", "password", "closed"],
+            "documents": [{
+                "scrollOffsetX": 0.0,
+                "scrollOffsetY": 600.0 * scale,
+                "nodes": {
+                    "parentIndex": [-1, 0, 0, 2, 0],
+                    "nodeName": [0, 1, 2, 3, 3],
+                    "attributes": [[], [], [], [4, 5], []],
+                    "shadowRootType": { "index": [3], "value": [6] }
+                },
+                "layout": {
+                    "nodeIndex": [1, 2, 3, 4],
+                    "bounds": [
+                        [10.0 * scale, 10.0 * scale, 200.0 * scale, 40.0 * scale],
+                        [0.0, 0.0, 800.0 * scale, 900.0 * scale],
+                        [20.0 * scale, 650.0 * scale, 120.0 * scale, 60.0 * scale],
+                        [20.0 * scale, 950.0 * scale, 100.0 * scale, 30.0 * scale]
+                    ]
+                }
+            }]
+        });
+
+        // (a) NN1 + W50-P2-1: plain clip over paragraph (0, 0, 220, 80) intersects the 800x900
+        // shadow host but NOT the password input -> must NOT mask the app-shell host.
+        let (scroll, plain_rects) =
+            collect_snapshot_mask_rects(&snap, (0.0, 0.0, 220.0, 80.0), scale, 256).unwrap();
+        assert_eq!(scroll, (0.0, 600.0));
+        assert!(
+            plain_rects.is_empty(),
+            "scale={scale}: shadow host must not be over-masked on plain clip"
+        );
+
+        // (b) W50-P1-1: scrolled page (scrollY = 600 CSS) at device scale `scale` -> password
+        // input at CSS (20, 650, 120, 60) maps to exact clip-local CSS (20, 50, 120, 60),
+        // and only that input is masked (len == 1, NOT the 800x900 host).
+        let (scroll2, masked_rects) =
+            collect_snapshot_mask_rects(&snap, (0.0, 600.0, 200.0, 140.0), scale, 256).unwrap();
+        assert_eq!(scroll2, (0.0, 600.0));
+        assert_eq!(masked_rects, vec![(20.0, 50.0, 120.0, 60.0)]);
+
+        if (scale - 1.5).abs() < 1e-6 {
+            let (pw, ph) = (300u32, 210u32);
+            let mut bgra = vec![0u8; (pw * ph * 4) as usize];
+            for px in bgra.chunks_exact_mut(4) {
+                px.copy_from_slice(&[0x00, 0xff, 0x00, 0xff]);
             }
-        }]
-    });
-
-    // (a) NN1: clip over plain paragraph (0, 0, 220, 80) has zero sensitive rects even though
-    // sensitive inputs exist elsewhere on the page.
-    let (scroll, plain_rects) =
-        collect_snapshot_mask_rects(&snap, (0.0, 0.0, 220.0, 80.0), 256).unwrap();
-    assert_eq!(scroll, (0.0, 600.0));
-    assert!(
-        plain_rects.is_empty(),
-        "plain clip must not withhold or mask capture"
-    );
-
-    // (b) Scrolled page (scrollY = 600) at 1.5x device scale: clip is (0, 600, 200, 140) CSS ->
-    // 300x210 physical px. Password field at doc (20, 650, 120, 60) -> clip-local (20, 50, 120, 60)
-    // -> physical [30..210, 75..165].
-    let (_, masked_rects) =
-        collect_snapshot_mask_rects(&snap, (0.0, 600.0, 200.0, 140.0), 256).unwrap();
-    assert_eq!(masked_rects.len(), 2); // closed shadow input + shadow host
-    assert_eq!(masked_rects[0], (20.0, 50.0, 120.0, 60.0));
-
-    let (pw, ph) = (300u32, 210u32);
-    let mut bgra = vec![0u8; (pw * ph * 4) as usize];
-    for px in bgra.chunks_exact_mut(4) {
-        px.copy_from_slice(&[0x00, 0xff, 0x00, 0xff]); // #00ff00 green
+            mask_bgra_boxes(&mut bgra, pw, ph, &masked_rects, (200.0, 140.0));
+            let pixel = |x: u32, y: u32| -> [u8; 4] {
+                let off = ((y * pw + x) * 4) as usize;
+                [bgra[off], bgra[off + 1], bgra[off + 2], bgra[off + 3]]
+            };
+            assert_eq!(pixel(5, 5), [0x00, 0xff, 0x00, 0xff]);
+            assert_eq!(pixel(29, 75), [0x00, 0xff, 0x00, 0xff]);
+            assert_eq!(pixel(30, 75), MASK_FILL_BGRA);
+            assert_eq!(pixel(209, 164), MASK_FILL_BGRA);
+            assert_eq!(pixel(210, 165), [0x00, 0xff, 0x00, 0xff]);
+        }
     }
-    mask_bgra_boxes(&mut bgra, pw, ph, &masked_rects, (200.0, 140.0));
-    let pixel = |x: u32, y: u32| -> [u8; 4] {
-        let off = ((y * pw + x) * 4) as usize;
-        [bgra[off], bgra[off + 1], bgra[off + 2], bgra[off + 3]]
-    };
-    assert_eq!(pixel(5, 5), [0x00, 0xff, 0x00, 0xff]);
-    assert_eq!(pixel(29, 75), [0x00, 0xff, 0x00, 0xff]);
-    assert_eq!(pixel(30, 75), MASK_FILL_BGRA);
-    assert_eq!(pixel(209, 164), MASK_FILL_BGRA);
-    assert_eq!(pixel(210, 165), [0x00, 0xff, 0x00, 0xff]);
 }
 
 #[test]
 fn snapshot_mask_overflow_cap_masks_whole_clip_never_fails_open() {
-    // W49-P1-1: 4 sensitive inputs inside the clip with cap = 3 must mask the entire clip
-    // rather than dropping the 4th input.
     let snap = json!({
         "strings": ["#document", "INPUT"],
         "documents": [{
@@ -93,6 +95,6 @@ fn snapshot_mask_overflow_cap_masks_whole_clip_never_fails_open() {
             }
         }]
     });
-    let (_, rects) = collect_snapshot_mask_rects(&snap, (0.0, 0.0, 200.0, 160.0), 3).unwrap();
+    let (_, rects) = collect_snapshot_mask_rects(&snap, (0.0, 0.0, 200.0, 160.0), 1.0, 3).unwrap();
     assert_eq!(rects, vec![(0.0, 0.0, 200.0, 160.0)]);
 }

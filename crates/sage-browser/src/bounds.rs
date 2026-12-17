@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde_json::Value;
 
 use super::BrowserFailure;
@@ -9,15 +7,22 @@ pub const MASK_FILL_BGRA: [u8; 4] = [0x1b, 0x18, 0x18, 0xff];
 pub type MaskRect = (f64, f64, f64, f64);
 
 /// Extracts clip-local CSS mask rects `(rx, ry, rw, rh)` for all sensitive nodes (form controls,
-/// contenteditable, credential autocomplete, iframes/objects/embeds, plus open/closed shadow hosts
-/// containing them) intersecting `clip = (cx, cy, cw, ch)` from one `DOMSnapshot.captureSnapshot`
-/// payload (`Scope Cut 1`, `W49-P1-1`). If intersecting rects exceed `max_rects`, returns the
-/// whole clip so masking never fails open.
+/// contenteditable, credential autocomplete, iframes/objects/embeds — including nodes inside open
+/// and closed shadow trees emitted by Blink's flat-tree `DOMSnapshot.captureSnapshot`) intersecting
+/// CSS `clip = (cx, cy, cw, ch)`, converting snapshot coordinates by `scale` (`W50-P1-1`,
+/// `W50-P2-1`). If intersecting rects exceed `max_rects`, returns the whole clip so masking never
+/// fails open.
 pub fn collect_snapshot_mask_rects(
     snapshot: &Value,
     clip: MaskRect,
+    scale: f64,
     max_rects: usize,
 ) -> Result<((f64, f64), Vec<MaskRect>), &'static str> {
+    let k = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     let strings = snapshot["strings"]
         .as_array()
         .ok_or("snapshot missing strings")?;
@@ -26,16 +31,13 @@ pub fn collect_snapshot_mask_rects(
         .and_then(|d| d.first())
         .ok_or("snapshot missing primary document")?;
     let scroll = (
-        doc["scrollOffsetX"].as_f64().unwrap_or(0.0).max(0.0),
-        doc["scrollOffsetY"].as_f64().unwrap_or(0.0).max(0.0),
+        doc["scrollOffsetX"].as_f64().unwrap_or(0.0).max(0.0) / k,
+        doc["scrollOffsetY"].as_f64().unwrap_or(0.0).max(0.0) / k,
     );
     let nodes = &doc["nodes"];
     let names = nodes["nodeName"]
         .as_array()
         .ok_or("snapshot missing nodeName")?;
-    let parents = nodes["parentIndex"]
-        .as_array()
-        .ok_or("snapshot missing parentIndex")?;
     let attrs = nodes["attributes"]
         .as_array()
         .ok_or("snapshot missing attributes")?;
@@ -45,13 +47,6 @@ pub fn collect_snapshot_mask_rects(
             .and_then(Value::as_str)
             .unwrap_or("")
     };
-    let shadow_roots: HashSet<usize> = nodes
-        .pointer("/shadowRootType/index")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_u64().map(|i| i as usize))
-        .collect();
     let mut sensitive = vec![false; names.len()];
     for (idx, name_v) in names.iter().enumerate() {
         let tag = str_at(name_v).to_ascii_lowercase();
@@ -74,25 +69,6 @@ pub fn collect_snapshot_mask_rects(
                 v.contains("password") || v.contains("cc-") || v.contains("one-time")
             });
     }
-    if !shadow_roots.is_empty() {
-        for idx in 0..sensitive.len() {
-            if !sensitive[idx] {
-                continue;
-            }
-            let mut cur = parents.get(idx).and_then(Value::as_i64).unwrap_or(-1);
-            for _ in 0..128 {
-                let Ok(u) = usize::try_from(cur) else { break };
-                let next = parents.get(u).and_then(Value::as_i64).unwrap_or(-1);
-                if shadow_roots.contains(&u)
-                    && let Ok(host) = usize::try_from(next)
-                    && host < sensitive.len()
-                {
-                    sensitive[host] = true;
-                }
-                cur = next;
-            }
-        }
-    }
     let layout = &doc["layout"];
     let node_indices = layout["nodeIndex"]
         .as_array()
@@ -111,10 +87,10 @@ pub fn collect_snapshot_mask_rects(
         }
         let Some([bx, by, bw, bh]) = b.as_array().and_then(|a| {
             Some([
-                a.first()?.as_f64()?,
-                a.get(1)?.as_f64()?,
-                a.get(2)?.as_f64()?,
-                a.get(3)?.as_f64()?,
+                a.first()?.as_f64()? / k,
+                a.get(1)?.as_f64()? / k,
+                a.get(2)?.as_f64()? / k,
+                a.get(3)?.as_f64()? / k,
             ])
         }) else {
             continue;

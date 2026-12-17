@@ -16,7 +16,7 @@ use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
 
 impl BrowserPane {
-    fn current_autofill_origin(&self) -> Option<String> {
+    pub(super) fn current_autofill_origin(&self) -> Option<String> {
         self.current_url
             .as_deref()
             .and_then(exact_autofill_origin)

@@ -97,8 +97,8 @@ fn render_live_frame(
     let entity = cx.entity();
     let prepaint_entity = entity.clone();
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
-    let draw_w = (frame.pixel_width as f32 / frame.display_scale as f32).max(1.0);
-    let draw_h = (frame.pixel_height as f32 / frame.display_scale as f32).max(1.0);
+    let draw_w = frame.draw_width.max(1.0);
+    let draw_h = frame.draw_height.max(1.0);
     let commenting = pane.comment_mode;
 
     v_flex()
@@ -311,6 +311,8 @@ fn render_live_frame(
                 )
                 .child(
                     img(ImageSource::Render(frame.image.clone()))
+                        .id("browser-live-img")
+                        .debug_selector(|| "browser-live-img".into())
                         .w(px(draw_w))
                         .h(px(draw_h))
                         .flex_shrink_0(),
@@ -320,9 +322,13 @@ fn render_live_frame(
                 })
                 .children(super::comment_ui::render_annotation_overlays(
                     pane,
-                    (draw_w, draw_h),
-                    (vw, vh),
-                    frame.scroll_offset,
+                    super::comment_ui::OverlayViewport {
+                        draw_w,
+                        draw_h,
+                        vw,
+                        vh,
+                        scroll: frame.scroll_offset,
+                    },
                     p,
                     cx,
                 ))

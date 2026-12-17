@@ -122,6 +122,7 @@ const MUTE_LOCK_SCRIPT_BODY: &str = "(() => { \
     return muted; \
   };";
 
+#[derive(Default)]
 pub(super) struct AudioGuard {
     /// Held CDP `RemoteObjectId` per session; retained across unmute so re-mute toggles the
     /// original closure (`P2-3`). Cleared on top-frame navigation or session detach.
@@ -149,22 +150,9 @@ pub(super) struct AudioGuard {
 impl AudioGuard {
     pub(super) fn new() -> Self {
         Self {
-            remote_controls: HashMap::new(),
-            doc_script_ids: HashMap::new(),
             channel_event: format!("sage-m-{}", uuid::Uuid::new_v4().simple()),
             audio_probe_event: format!("sage-a-{}", uuid::Uuid::new_v4().simple()),
-            probe_installed: HashMap::new(),
-            child_sessions: Vec::new(),
-            muted: false,
-            top_frame_id: None,
-            top_frame_is_error: false,
-            last_top_url: None,
-            nav_meta_dirty: false,
-            last_nav_same_document: false,
-            top_frame_nav_gen: 0,
-            last_scroll: (0.0, 0.0),
-            favicon_pending_url: None,
-            main_frame_loading: None,
+            ..Self::default()
         }
     }
 
@@ -419,6 +407,17 @@ impl AudioGuard {
         }
     }
 
+    pub(super) fn update_scroll_from_screencast(&mut self, msg: &Value) {
+        if let Some(meta) = msg.pointer("/params/metadata")
+            && let (Some(x), Some(y)) = (
+                meta["scrollOffsetX"].as_f64(),
+                meta["scrollOffsetY"].as_f64(),
+            )
+        {
+            self.last_scroll = (x.max(0.0), y.max(0.0));
+        }
+    }
+
     pub(super) fn drain_events(&mut self, bus: &CdpPipeBus, session_id: &str, is_sandbox: bool) {
         self.drain_events_with(bus, session_id, is_sandbox, |_| {});
     }
@@ -435,14 +434,15 @@ impl AudioGuard {
         sessions.extend(self.child_sessions.iter().cloned());
         for sid in sessions {
             for msg in bus.drain_session_events(&sid) {
-                if msg["method"].as_str() == Some("Page.screencastFrame")
-                    && let Some(sc_id) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
-                {
-                    let _ = bus.send_command_async(
-                        Some(&sid),
-                        "Page.screencastFrameAck",
-                        json!({ "sessionId": sc_id }),
-                    );
+                if msg["method"].as_str() == Some("Page.screencastFrame") {
+                    self.update_scroll_from_screencast(&msg);
+                    if let Some(sc_id) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
+                        let _ = bus.send_command_async(
+                            Some(&sid),
+                            "Page.screencastFrameAck",
+                            json!({ "sessionId": sc_id }),
+                        );
+                    }
                     continue;
                 }
                 on_event(&msg);

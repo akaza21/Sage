@@ -40,17 +40,6 @@ pub(super) struct PageContextMenuState {
     pub container_bounds: BoundsCell,
 }
 
-impl PageContextMenuState {
-    pub(super) fn new(local_pos: (f32, f32), hit: PageContextHit, seq: u64) -> Self {
-        Self {
-            local_pos,
-            hit,
-            seq,
-            ..Self::default()
-        }
-    }
-}
-
 impl BrowserPane {
     pub(super) fn request_page_context_menu(
         &mut self,
@@ -71,11 +60,11 @@ impl BrowserPane {
         } else {
             self.page_context_seq = self.page_context_seq.wrapping_add(1);
             let seq = self.page_context_seq;
-            self.page_context_menu = Some(PageContextMenuState::new(
+            self.page_context_menu = Some(PageContextMenuState {
                 local_pos,
-                PageContextHit::default(),
                 seq,
-            ));
+                ..Default::default()
+            });
             cx.notify();
         }
     }
@@ -186,9 +175,7 @@ pub(super) fn render_page_context_menu(
             &p,
             cx,
             |t, w, cx| {
-                if !t.comment_mode {
-                    t.toggle_comment_mode(w, cx);
-                }
+                t.enter_comment_mode(false, w, cx);
             },
         ))
         .child(sep());

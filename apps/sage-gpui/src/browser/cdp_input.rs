@@ -25,9 +25,8 @@ pub(super) struct LiveFrame {
     pub can_go_forward: bool,
     pub viewport_width: u32,
     pub viewport_height: u32,
-    pub pixel_width: u32,
-    pub pixel_height: u32,
-    pub display_scale: f64,
+    pub draw_width: f32,
+    pub draw_height: f32,
     pub is_error_page: bool,
     pub same_document: bool,
     pub scroll_offset: (f64, f64),
@@ -44,7 +43,6 @@ impl LiveFrame {
         let image = Image::from_bytes(fmt, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
-        let sz = image.size(0);
         Ok(Self {
             image,
             title: s.title,
@@ -53,9 +51,8 @@ impl LiveFrame {
             can_go_forward: s.can_go_forward,
             viewport_width: s.viewport_width,
             viewport_height: s.viewport_height,
-            pixel_width: u32::from(sz.width).max(1),
-            pixel_height: u32::from(sz.height).max(1),
-            display_scale: s.display_scale.clamp(1.0, 4.0),
+            draw_width: s.draw_width.max(1.0),
+            draw_height: s.draw_height.max(1.0),
             is_error_page: s.is_error_page,
             same_document: s.same_document,
             scroll_offset: s.scroll_offset,
@@ -293,7 +290,12 @@ impl ChromiumSession {
             can_go_forward,
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
-            display_scale: self.display_scale,
+            draw_width: (f64::from(self.viewport_width) * self.zoom)
+                .round()
+                .max(1.0) as f32,
+            draw_height: (f64::from(self.viewport_height) * self.zoom)
+                .round()
+                .max(1.0) as f32,
             is_error_page: self.last_is_error_page,
             same_document,
             scroll_offset: self.audio.last_scroll,
@@ -319,13 +321,7 @@ impl ChromiumSession {
         if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
             self.ack_screencast_frame(sid)?;
         }
-        if let Some(meta) = msg.pointer("/params/metadata") {
-            let sx = meta["scrollOffsetX"].as_f64();
-            let sy = meta["scrollOffsetY"].as_f64();
-            if let (Some(x), Some(y)) = (sx, sy) {
-                self.audio.last_scroll = (x.max(0.0), y.max(0.0));
-            }
-        }
+        self.audio.update_scroll_from_screencast(&msg);
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {
             return Ok(None);
         };
