@@ -268,4 +268,78 @@ impl AgentRightPane {
         }));
         cx.notify();
     }
+
+    pub(super) fn effective_split(&self, expanded: bool) -> bool {
+        self.split_diff_override.unwrap_or(expanded)
+    }
+
+    pub(super) fn is_diff_loading(&self) -> bool {
+        self.diff_loading || self.diff_task.is_some()
+    }
+
+    pub(super) fn is_git_refreshing(&self) -> bool {
+        self.git_task.is_some()
+    }
+
+    pub(super) fn artifact_toast(
+        &self,
+        msg: impl Into<String>,
+        is_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let msg = msg.into();
+        self.state.update(cx, |s, cx| {
+            s.push_toast(msg, is_error);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn open_browser_url(
+        &mut self,
+        url: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .state
+            .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
+            .is_some()
+        {
+            self.sync_browser_tabs_lifecycle(window, cx);
+        }
+        cx.notify();
+    }
+}
+
+pub(super) fn render_no_project_files_empty(
+    state: gpui::Entity<crate::state::WorkbenchState>,
+    p: &SagePalette,
+) -> AnyElement {
+    use gpui_component::Sizable as _;
+    use gpui_component::button::{Button, ButtonVariants as _};
+    v_flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .px(px(16.0))
+        .py(px(24.0))
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.text_muted)
+                .child("Open a project folder to browse files."),
+        )
+        .child(
+            Button::new("rp-files-open-folder")
+                .debug_selector(|| "rp-files-open-folder".into())
+                .ghost()
+                .xsmall()
+                .icon(IconName::FolderOpen)
+                .label("Open project folder…")
+                .on_click(move |_, _, cx| {
+                    crate::state::prompt_open_project_folder(state.clone(), cx);
+                }),
+        )
+        .into_any_element()
 }

@@ -209,31 +209,36 @@ impl<T: CdpTransport> CdpPort<T> {
         target_id: Option<&str>,
         deadline: Instant,
     ) -> Result<u64, BrowserFailure> {
-        let frame_id = match target_id.filter(|id| !id.is_empty()) {
-            Some(id) => id.to_owned(),
-            None => self
-                .read_session(
-                    Some(session_id),
-                    "Page.getFrameTree",
-                    json!({}),
-                    16_384,
-                    deadline,
-                )?
-                .pointer("/frameTree/frame/id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .ok_or(BrowserFailure::Unavailable)?
-                .to_owned(),
+        let create = |frame_id: &str| {
+            self.read_session(
+                Some(session_id),
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame_id, "worldName": "sage-agent", "grantUniveralAccess": false }),
+                4096,
+                deadline,
+            )?["executionContextId"]
+                .as_u64()
+                .ok_or(BrowserFailure::Unavailable)
         };
-        self.read_session(
-            Some(session_id),
-            "Page.createIsolatedWorld",
-            json!({ "frameId": frame_id, "worldName": "sage-agent", "grantUniveralAccess": false }),
-            4096,
-            deadline,
-        )?["executionContextId"]
-            .as_u64()
-            .ok_or(BrowserFailure::Unavailable)
+        if let Some(id) = target_id.filter(|id| !id.is_empty())
+            && let Ok(ctx) = create(id)
+        {
+            return Ok(ctx);
+        }
+        let frame_id = self
+            .read_session(
+                Some(session_id),
+                "Page.getFrameTree",
+                json!({}),
+                16_384,
+                deadline,
+            )?
+            .pointer("/frameTree/frame/id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or(BrowserFailure::Unavailable)?
+            .to_owned();
+        create(&frame_id)
     }
 }
 

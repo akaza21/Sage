@@ -1,0 +1,190 @@
+//! Viewport, color-scheme, lifecycle, and navigation-metadata helpers for `ChromiumSession`.
+
+use std::fmt::Write as _;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::cdp_wire::wipe_string;
+use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
+use super::dom_scripts::{
+    AutofillOutcome, build_autofill_script, encode_json_string_prealloc, parse_autofill_outcome,
+};
+use super::viewport_hygiene::emulated_color_scheme_params;
+
+impl ChromiumSession {
+    pub(super) fn set_viewport(
+        &mut self,
+        vp: super::warm_start::ViewportSpec,
+    ) -> Result<FrameSnapshot, CdpError> {
+        let mobile_changed = self.mobile != vp.mobile;
+        self.viewport_width = vp.css_width.clamp(240, 4096);
+        self.viewport_height = vp.css_height.clamp(240, 4096);
+        self.zoom = vp.zoom.clamp(0.5, 2.0);
+        self.display_scale = vp.display_scale.clamp(1.0, 4.0);
+        self.device_scale = vp.device_scale.clamp(0.5, 4.0);
+        self.mobile = vp.mobile;
+        self.apply_device_metrics()?;
+        if mobile_changed
+            && self.sandbox.is_none()
+            && !self.last_url.is_empty()
+            && !self.last_url.starts_with("about:")
+        {
+            let _ = self.send_cdp("Page.reload", json!({ "ignoreCache": true }));
+            thread::sleep(Duration::from_millis(200));
+            self.wait_for_ready();
+        } else {
+            thread::sleep(Duration::from_millis(80));
+        }
+        let snap = self.capture_frame()?;
+        self.restart_screencast_if_active();
+        Ok(snap)
+    }
+
+    pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
+        self.dark_mode = dark_mode;
+        self.send_cdp(
+            "Emulation.setEmulatedMedia",
+            emulated_color_scheme_params(dark_mode),
+        )?;
+        thread::sleep(Duration::from_millis(40));
+        self.capture_frame()
+    }
+
+    pub(super) fn handle_session_event(&mut self, msg: &Value) {
+        self.record_console_event_if_subscribed(msg);
+        self.audio
+            .handle_event(&self.bus, self.sandbox.is_some(), msg);
+    }
+
+    pub(super) fn drain_and_process_events(&mut self) {
+        let sub = self.console_subscribed && self.sandbox.is_none();
+        let pending = &mut self.pending_console;
+        self.audio
+            .drain_events_with(&self.bus, &self.session_id, self.sandbox.is_some(), |msg| {
+                if sub {
+                    super::console_drawer::push_pending_cdp_console(pending, msg);
+                }
+            });
+    }
+
+    pub(super) fn title_poll_wait(&self) -> Option<Duration> {
+        self.audio.title_dirty.then(|| {
+            let elapsed = self.last_title_poll.map_or(Duration::MAX, |t| t.elapsed());
+            Duration::from_millis(100)
+                .saturating_sub(elapsed)
+                .max(Duration::from_millis(5))
+        })
+    }
+
+    fn nav_meta_tuple(&self) -> (String, String, bool, bool, bool) {
+        (
+            self.last_title.clone(),
+            self.last_url.clone(),
+            self.last_can_go_back,
+            self.last_can_go_forward,
+            self.last_is_error_page,
+        )
+    }
+
+    pub(super) fn take_nav_meta_update(&mut self) -> Option<(String, String, bool, bool, bool)> {
+        self.drain_and_process_events();
+        let poll_ready = self
+            .last_title_poll
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(100));
+        if !self.audio.nav_meta_dirty && !(self.audio.title_dirty && poll_ready) {
+            return None;
+        }
+        if !self.audio.nav_meta_dirty {
+            self.last_title_poll = Some(Instant::now());
+        }
+        let prev = self.nav_meta_tuple();
+        if self
+            .read_nav_state_timeout(super::cdp_pipe::INPUT_TIMEOUT)
+            .is_err()
+        {
+            (self.audio.nav_meta_dirty, self.audio.title_dirty) = (false, false);
+            return None;
+        }
+        let next = self.nav_meta_tuple();
+        (next != prev).then_some(next)
+    }
+
+    pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
+        let state = if frozen {
+            let _ = self.stop_screencast();
+            "frozen"
+        } else {
+            self.drain_and_process_events();
+            "active"
+        };
+        let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": state }));
+        Ok(())
+    }
+
+    pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
+        let p = json!({ "expression": expression, "returnByValue": true });
+        Ok(self.send_cdp("Runtime.evaluate", p)?["result"]["value"].clone())
+    }
+
+    pub(super) fn autofill_credentials(
+        &mut self,
+        expected_origin: &str,
+        username: &str,
+        password: &sage_browser::PasswordSecret,
+    ) -> Result<(AutofillOutcome, Option<FrameSnapshot>), CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "Autofill is disabled in sandboxed preview.".into(),
+            ));
+        }
+        let frame_id = self.fetch_top_frame_id()?;
+        let world_params = json!({ "frameId": frame_id, "worldName": "sage_autofill" });
+        let world = self.send_cdp("Page.createIsolatedWorld", world_params)?;
+        let ctx_id = world["executionContextId"]
+            .as_i64()
+            .ok_or_else(|| CdpError::Command("Failed to create isolated autofill world.".into()))?;
+        let mut expr = build_autofill_script(expected_origin, username, password.expose())
+            .map_err(CdpError::Command)?;
+        let out = parse_autofill_outcome(&self.eval_in_context_wiped(ctx_id, &mut expr)?);
+        if out.origin_mismatch {
+            return Err(CdpError::Command(
+                "Page origin changed before autofill; aborted.".into(),
+            ));
+        }
+        let snap = match self.capture_frame() {
+            Ok(s) => Some(s),
+            Err(_) if out.filled_password || out.filled_username => None,
+            Err(e) => return Err(e),
+        };
+        Ok((out, snap))
+    }
+
+    fn eval_in_context_wiped(
+        &mut self,
+        context_id: i64,
+        expression: &mut String,
+    ) -> Result<Value, CdpError> {
+        let id = self.bus.next_id();
+        let sid_js = serde_json::to_string(&self.session_id)
+            .map_err(|_| CdpError::Command("Failed to encode CDP session id.".into()))?;
+        let encoded = encode_json_string_prealloc(expression.as_str());
+        wipe_string(expression);
+        let mut expr_js =
+            encoded.map_err(|()| CdpError::Command("Failed to encode autofill script.".into()))?;
+        let mut payload = String::with_capacity(expr_js.len() + sid_js.len() + 144);
+        let _ = write!(
+            payload,
+            r#"{{"id":{id},"sessionId":{sid_js},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
+        );
+        wipe_string(&mut expr_js);
+        let res = self
+            .bus
+            .send_sensitive_command(id, "Runtime.evaluate", &mut payload)?;
+        if res.get("exceptionDetails").is_some() {
+            return Err(CdpError::Command("Autofill script failed in page.".into()));
+        }
+        Ok(res["result"]["value"].clone())
+    }
+}

@@ -99,7 +99,7 @@ fn tab_spec_for_lens(
             .find(|(tid, _)| *tid == id)
             .map(|(_, t)| t.trim())
             .filter(|s| !s.is_empty())
-            .unwrap_or("Browser")
+            .unwrap_or("New tab")
             .to_owned(),
         RightPaneLens::Artifacts => "Artifacts".to_owned(),
         RightPaneLens::Terminal => "Terminal".to_owned(),

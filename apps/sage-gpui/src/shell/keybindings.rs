@@ -127,7 +127,12 @@ pub fn register_keybindings(cx: &mut App) {
             Some(BROWSER_TAB_KEY_CONTEXT),
         ),
         KeyBinding::new("f12", BrowserToggleConsole, Some(BROWSER_TAB_KEY_CONTEXT)),
-        KeyBinding::new(platform_chord("cmd-w", "ctrl-w"), CloseEditorTab, ctx),
+        // W56-P2-5: scope Ctrl+W away from Terminal so Ctrl+W keeps sending \x17 (delete-word) to PTYs.
+        KeyBinding::new(
+            platform_chord("cmd-w", "ctrl-w"),
+            CloseEditorTab,
+            Some("Workbench && !Terminal"),
+        ),
         KeyBinding::new(platform_chord("cmd-q", "ctrl-q"), QuitApp, ctx),
     ]);
     #[cfg(not(target_os = "macos"))]

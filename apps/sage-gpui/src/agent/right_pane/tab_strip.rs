@@ -9,11 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
-
-#[derive(Clone, Copy)]
-struct RightPaneTermDrag(usize);
 
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
@@ -29,6 +25,7 @@ fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button
         .xsmall()
         .compact()
         .icon(icon)
+        .accessibility_label(tip)
         .tooltip(tip)
         .tooltip_show_delay(std::time::Duration::from_millis(180))
 }
@@ -83,8 +80,9 @@ pub(super) fn render_tab_strip(
             });
         });
 
-    // S-029: horizontally scrollable tab strip with `+` pinned outside so the active tab scrolls
-    // into view and `+` stays reachable regardless of tab count.
+    // S-029: tabs shrink down to `min_w(56px)` and scroll horizontally on wheel/overflow while
+    // `+`, expand, and close stay pinned outside the scroll container.
+    let strip_scroll = pane.tab_strip_scroll.clone();
     let mut tabs = h_flex()
         .id("rp-tab-strip-scroll")
         .debug_selector(|| "rp-tab-strip-scroll".into())
@@ -93,11 +91,27 @@ pub(super) fn render_tab_strip(
         .items_center()
         .gap(px(3.0))
         .overflow_x_scroll()
-        .track_scroll(&pane.tab_strip_scroll);
+        .track_scroll(&pane.tab_strip_scroll)
+        .on_scroll(move |ev, _, cx| {
+            let max_x = f32::from(strip_scroll.max_offset().x);
+            if max_x <= 0.0 {
+                return;
+            }
+            let d = ev.delta.pixel_delta(px(28.0));
+            let step = if f32::from(d.x).abs() > 0.1 {
+                f32::from(d.x)
+            } else {
+                f32::from(d.y)
+            };
+            let cur = f32::from(strip_scroll.offset().x);
+            let next = (cur + step).clamp(-max_x, 0.0);
+            strip_scroll.set_offset(gpui::point(px(next), px(0.0)));
+            cx.stop_propagation();
+        });
     for spec in pills {
         if spec.lens == RightPaneLens::Terminal && !term_headers.is_empty() {
             for (tab_id, label, is_active_term, _ended) in &term_headers {
-                tabs = tabs.child(render_terminal_tab_pill(
+                tabs = tabs.child(super::browser_tab_ui::render_terminal_tab_pill(
                     pane,
                     *tab_id,
                     label.clone(),
@@ -176,7 +190,7 @@ pub(super) fn render_tab_strip(
         )
 }
 
-fn tab_pill_shell(
+pub(super) fn tab_pill_shell(
     tag: &str,
     group_name: SharedString,
     active: bool,
@@ -188,7 +202,10 @@ fn tab_pill_shell(
         .debug_selector(move || dbg.clone())
         .group(group_name)
         .h(px(28.0))
-        .flex_shrink_0()
+        .flex_1()
+        .min_w(px(56.0))
+        .max_w(px(164.0))
+        .overflow_hidden()
         .items_center()
         .rounded(px(7.0))
         .px(px(7.0))
@@ -276,7 +293,8 @@ fn render_tab_pill(
         .child(leading_icon)
         .child(
             div()
-                .max_w(px(108.0))
+                .flex_1()
+                .min_w_0()
                 .truncate()
                 .text_size(px(12.0))
                 .text_color(fg)
@@ -328,88 +346,4 @@ fn render_tab_pill(
                 },
             ))
         })
-}
-
-fn render_terminal_tab_pill(
-    pane: &AgentRightPane,
-    tab_id: usize,
-    label: String,
-    active: bool,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> impl IntoElement {
-    let st_sel = pane.state.clone();
-    let dock_sel = pane.terminal_dock.clone();
-    let dock_cls = pane.terminal_dock.clone();
-    let dock_drop = pane.terminal_dock.clone();
-    let (renaming_id, rename_input) = pane.terminal_dock.read(cx).renaming_tab_state();
-    let is_renaming = renaming_id == Some(tab_id);
-    let ent = cx.entity();
-    let fg = if active { p.text_primary } else { p.text_muted };
-    let tag = format!("rp-tab-term-{tab_id}");
-    let group_name = SharedString::from(format!("grp-{tag}"));
-
-    tab_pill_shell(&tag, group_name.clone(), active, p)
-        .on_drag(RightPaneTermDrag(tab_id), |_, _, _, cx| {
-            cx.new(|_| gpui::Empty)
-        })
-        .on_drop(move |drag: &RightPaneTermDrag, _, cx| {
-            dock_drop.update(cx, |d, cx| d.reorder_tab_by_id(drag.0, tab_id, cx));
-        })
-        .on_click(move |ev, window, cx| {
-            if ev.click_count() >= 2 {
-                dock_sel.update(cx, |d, cx| d.start_rename_tab(tab_id, window, cx));
-            } else {
-                dock_sel.update(cx, |d, cx| d.select_tab_by_id(tab_id, window, cx));
-            }
-            st_sel.update(cx, |st, cx| {
-                st.open_right_pane_lens(RightPaneLens::Terminal, cx);
-            });
-            ent.update(cx, |pane, cx| {
-                pane.open_popover = None;
-                cx.notify();
-            });
-        })
-        .child(
-            Icon::new(IconName::SquareTerminal)
-                .size(px(13.0))
-                .flex_shrink_0()
-                .text_color(fg),
-        )
-        .child(if is_renaming {
-            let dock_esc = pane.terminal_dock.clone();
-            div()
-                .w(px(110.0))
-                .on_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {
-                    if ev.keystroke.key.eq_ignore_ascii_case("escape") {
-                        dock_esc.update(cx, |d, cx| d.cancel_rename_tab(window, cx));
-                        cx.stop_propagation();
-                    }
-                })
-                .child(
-                    Input::new(&rename_input)
-                        .xsmall()
-                        .appearance(false)
-                        .bordered(false)
-                        .text_size(px(12.0))
-                        .p_0(),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .max_w(px(144.0))
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(fg)
-                .child(label)
-                .into_any_element()
-        })
-        .child(super::browser_tab_ui::tab_close_btn(
-            format!("{tag}-x"),
-            None,
-            active,
-            group_name,
-            p,
-            move |cx| dock_cls.update(cx, |d, cx| d.close_tab_by_id(tab_id, cx)),
-        ))
 }

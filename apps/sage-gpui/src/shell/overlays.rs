@@ -267,17 +267,12 @@ impl OverlayHost {
             overlay,
             ActiveOverlay::SettingsModal | ActiveOverlay::ConfirmQuit
         );
-        let leave_rail_interactive = overlay == ActiveOverlay::SettingsModal
-            && self.state.read(cx).window_mode == WorkbenchWindowMode::Agent;
-        // S-012: dim bright white web pages clearly beneath Settings and transient modals.
+        // S-012: dim the full window (including title bar and left rail) beneath Settings and modals.
         let scrim_alpha = if palette.is_dark { 0.80 } else { 0.50 };
         div()
             .id("overlay-backdrop")
             .absolute()
-            .when(leave_rail_interactive, |d| {
-                d.top(px(40.0)).bottom_0().right_0().left(px(48.0))
-            })
-            .when(!leave_rail_interactive, |d| d.inset_0())
+            .inset_0()
             .occlude()
             .flex()
             .justify_center()

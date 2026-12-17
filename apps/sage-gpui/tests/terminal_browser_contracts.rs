@@ -922,8 +922,8 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             .toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
             .unwrap();
         assert!(pinned && list.len() == 1);
-        // W55-P3-7: also check global (project-less) pin toggle AND open Pane B BEFORE Pane A's
-        // UI save completes so Pane B's refresh races with Pane A's write.
+        // W55-P3-7 / W56-P3-18: global (project-less) pin toggle + truly concurrent Pane B:
+        // mount AND draw Pane B BEFORE Pane A clicks Save so both panes are live concurrently.
         let (gp, _, glist) = rt
             .toggle_pinned_app("Global", "https://global.example/", None)
             .unwrap();
@@ -933,8 +933,10 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             gpui_component::Root::new(p2, w, cx)
         });
         let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
+        vcx2.run_until_parked();
+        vcx2.update(|w, cx| w.draw(cx).clear(cx));
         // W54-P3-8: drive pinning through the real browser menu -> Pin web app -> Save UI
-        // (verifying success toast is never suppressed and concurrent Pane B loads browser-ntp-pinned).
+        // while Pane B is already mounted and rendered.
         state.update(&mut vcx, |s, _| s.toasts.clear());
         let menu_pt = vcx
             .debug_bounds("browser-menu-trigger")
@@ -974,14 +976,22 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             }),
             "W54-P3-8: saving pinned app via UI must emit success toast"
         );
-        vcx2.run_until_parked();
-        vcx2.update(|w, cx| w.draw(cx).clear(cx));
+        let b_dl = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < b_dl {
+            vcx2.run_until_parked();
+            vcx2.update(|w, cx| w.draw(cx).clear(cx));
+            if vcx2.debug_bounds("browser-ntp-pinned").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(
             vcx2.debug_bounds("browser-ntp-pinned").is_some(),
-            "W53-P3-1/W55-P3-7: concurrent second BrowserPane must load browser-ntp-pinned"
+            "W53-P3-1/W55-P3-7: concurrently-mounted Pane B must refresh and show browser-ntp-pinned"
         );
-        // W55-P3-3: toast stack must NOT overlap browser-find-bar, browser-downloads-popover,
-        // top toolbar, or bottom status bar at narrow (946x720) and desktop (1400x900) sizes.
+        // W55-P3-3 / W56-P2-4: toast stack must clear toolbar/tab strip (`top >= 120`), composer
+        // send button (`bottom <= win_h - 140`), left sidebar, browser-downloads-popover, AND
+        // browser-find-bar (non-vacuous `.expect(...)` checks at both 946x720 and 1400x900).
         let intersects = |a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| {
             let (ax1, ay1) = (f32::from(a.origin.x), f32::from(a.origin.y));
             let (ax2, ay2) = (
@@ -1015,32 +1025,65 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             let top = f32::from(tb.origin.y);
             let bottom = top + f32::from(tb.size.height);
             assert!(
-                top >= 120.0 && bottom <= win_h - 24.0,
-                "W55-P3-3 ({win_w}x{win_h}): toast must clear toolbar & status bar (top={top}, bottom={bottom})"
+                top >= 120.0 && bottom <= win_h - 140.0,
+                "W56-P2-4 ({win_w}x{win_h}): toast must clear toolbar & composer/dock (top={top}, bottom={bottom})"
             );
-            // Open browser-downloads-popover and browser-find-bar inside right pane & check 0 overlap.
-            if let Some(m) = vcx_shell.debug_bounds("browser-menu-trigger") {
-                vcx_shell.simulate_click(m.center(), Modifiers::none());
-                vcx_shell.run_until_parked();
-                vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
-                if let Some(dl) = vcx_shell.debug_bounds("browser-menu-downloads") {
-                    vcx_shell.simulate_click(dl.center(), Modifiers::none());
-                    vcx_shell.run_until_parked();
-                    vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
-                    if let Some(dp) = vcx_shell.debug_bounds("browser-downloads-popover") {
-                        assert!(
-                            !intersects(tb, dp),
-                            "W55-P3-3 ({win_w}x{win_h}): toast must not overlap downloads popover"
-                        );
-                    }
-                }
-            }
-            if let Some(fb) = vcx_shell.debug_bounds("browser-find-bar") {
-                assert!(
-                    !intersects(tb, fb),
-                    "W55-P3-3 ({win_w}x{win_h}): toast must not overlap browser-find-bar"
-                );
-            }
+            // Toast sits on right side, clear of the left sidebar footer (`x >= 300`).
+            assert!(
+                f32::from(tb.origin.x) >= 300.0,
+                "W56-P2-4 ({win_w}x{win_h}): toast must stay clear of left sidebar (x={})",
+                f32::from(tb.origin.x)
+            );
+            // Non-vacuous Downloads popover overlap check: open via ⋯ -> Downloads, expect bounds.
+            let menu_pt = vcx_shell
+                .debug_bounds("browser-menu-trigger")
+                .expect("W56-P2-4: browser-menu-trigger mounted")
+                .center();
+            vcx_shell.simulate_click(menu_pt, Modifiers::none());
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+            let dl_pt = vcx_shell
+                .debug_bounds("browser-menu-downloads")
+                .expect("W56-P2-4: browser-menu-downloads row visible")
+                .center();
+            vcx_shell.simulate_click(dl_pt, Modifiers::none());
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+            let dp = vcx_shell
+                .debug_bounds("browser-downloads-popover")
+                .expect("W56-P2-4: browser-downloads-popover must open");
+            assert!(
+                !intersects(tb, dp),
+                "W56-P2-4 ({win_w}x{win_h}): toast {tb:?} must not overlap downloads popover {dp:?}"
+            );
+            // Close downloads popover via Esc, then open Find bar via ⋯ -> Find in page.
+            vcx_shell.simulate_keystrokes("escape");
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+            let menu_pt2 = vcx_shell
+                .debug_bounds("browser-menu-trigger")
+                .expect("W56-P2-4: browser-menu-trigger mounted")
+                .center();
+            vcx_shell.simulate_click(menu_pt2, Modifiers::none());
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+            let find_pt = vcx_shell
+                .debug_bounds("browser-menu-find")
+                .expect("W56-P2-4: browser-menu-find row visible")
+                .center();
+            vcx_shell.simulate_click(find_pt, Modifiers::none());
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+            let fb = vcx_shell
+                .debug_bounds("browser-find-bar")
+                .expect("W56-P2-4: browser-find-bar must open");
+            assert!(
+                !intersects(tb, fb),
+                "W56-P2-4 ({win_w}x{win_h}): toast {tb:?} must not overlap browser-find-bar {fb:?}"
+            );
+            vcx_shell.simulate_keystrokes("escape");
+            vcx_shell.run_until_parked();
+            vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
             // S-029: `+` new-tab button sits outside scrollable tab strip and stays reachable.
             assert!(
                 vcx_shell.debug_bounds("rp-tab-new").is_some()
@@ -1124,6 +1167,81 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         let _ = sage_gpui::browser::remove_download(dl_id);
         let _ = std::fs::remove_file(&staged_file);
     }
+
+    // W53-P3-7 / W56-P2-7: restored black-box mid-copy cancel test via public downloads API.
+    // Staging (temp_dir, C:) -> destination (workspace target, D:) exercises the real 64 KiB
+    // chunked cross-volume copy loop; canceling once copy progress begins settles as Canceled
+    // with zero error toasts and leaves no destination file.
+    let mid_guid = format!("w57-midcopy-{}", uuid::Uuid::new_v4());
+    let mid_staged = staging_dir.join(&mid_guid);
+    std::fs::write(&mid_staged, vec![b'z'; 8 * 1024 * 1024]).unwrap();
+    let mid_dest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("w57-midcopy-dst-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&mid_dest_dir).unwrap();
+    let mid_dest_file = mid_dest_dir.join("big.bin");
+    assert!(sage_gpui::browser::handle_cdp_download_event(
+        &serde_json::json!({
+            "method": "Browser.downloadWillBegin",
+            "params": {
+                "guid": mid_guid,
+                "url": "https://example.com/big.bin",
+                "suggestedFilename": "big.bin",
+                "frameId": "w57-frame"
+            }
+        })
+    ));
+    let mid_id = sage_gpui::browser::browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| {
+            r.file_name == "big.bin" && r.state == sage_gpui::browser::DownloadRowState::InProgress
+        })
+        .expect("mid-copy download entry created")
+        .id;
+    let _ = sage_gpui::browser::take_download_toasts();
+    sage_gpui::browser::complete_save_as_download(mid_id, &mid_dest_file)
+        .expect("queue cross-volume Save As publish job");
+    let mid_spin = std::time::Instant::now() + Duration::from_millis(500);
+    while std::time::Instant::now() < mid_spin {
+        if sage_gpui::browser::browser_downloads_snapshot()
+            .into_iter()
+            .any(|r| r.id == mid_id && r.received_bytes > 0)
+        {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(sage_gpui::browser::cancel_download(mid_id));
+    let (mid_tx, mid_rx) = std::sync::mpsc::sync_channel(1);
+    assert!(sage_browser::submit_download(move || {
+        let _ = mid_tx.send(());
+    }));
+    mid_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("mid-copy publish worker drained");
+    let mid_row = sage_gpui::browser::browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| r.id == mid_id)
+        .expect("mid-copy row present");
+    assert_eq!(
+        mid_row.state,
+        sage_gpui::browser::DownloadRowState::Canceled,
+        "W56-P2-7: mid-copy cancel must settle as Canceled (not Error)"
+    );
+    assert_eq!(mid_row.error, None);
+    assert!(
+        sage_gpui::browser::take_download_toasts()
+            .into_iter()
+            .all(|(_, is_err)| !is_err),
+        "W56-P2-7: mid-copy cancel must emit zero error toasts"
+    );
+    assert!(
+        !mid_dest_file.exists(),
+        "W56-P2-7: canceled mid-copy must leave no destination file"
+    );
+    let _ = sage_gpui::browser::remove_download(mid_id);
+    let _ = std::fs::remove_file(&mid_staged);
+    let _ = std::fs::remove_dir_all(&mid_dest_dir);
 
     let _ = std::fs::remove_dir_all(&base);
 }

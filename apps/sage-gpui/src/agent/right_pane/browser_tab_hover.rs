@@ -147,7 +147,7 @@ impl AgentRightPane {
             .or_else(|| meta.url.clone())
             .map(|u| crate::browser::format_display_url(&u, false))
             .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| "Browser".to_owned())
+            .unwrap_or_else(|| "New tab".to_owned())
     }
 }
 

@@ -2665,8 +2665,9 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     });
     let mut vcx = VisualTestContext::from_window(win.into(), cx);
     let bp = slot.unwrap();
+    let host_addr = format!("localhost:{}", addr.port());
     bp.update_in(&mut vcx, |b, w, cx| {
-        b.load_url(format!("http://{addr}/"), w, cx);
+        b.load_url(format!("http://{host_addr}/"), w, cx);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     let mut clicked_popup = false;
@@ -2749,18 +2750,15 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         let popv = popup
             .get(hdr)
             .unwrap_or_else(|| panic!("PP1: popup missing {hdr}"));
+        let wv = worker
+            .get(hdr)
+            .unwrap_or_else(|| panic!("PP1: worker missing {hdr}"));
+        let nv = nested
+            .get(hdr)
+            .unwrap_or_else(|| panic!("W53-P3-5: nested worker missing {hdr}"));
         assert_eq!(popv, pv, "PP1: popup {hdr} must match page");
-        // Raw Chromium 159 omits Sec-CH-UA* on DedicatedWorker fetches over plain http://127.0.0.1
-        // (verified directly against un-instrumented chrome.exe); if present, they must match page.
-        if let Some(wv) = worker.get(hdr) {
-            assert_eq!(wv, pv, "PP1: worker {hdr} must match page when sent");
-        }
-        if let Some(nv) = nested.get(hdr) {
-            assert_eq!(
-                nv, pv,
-                "W53-P3-5: nested worker {hdr} must match page when sent"
-            );
-        }
+        assert_eq!(wv, pv, "PP1: worker {hdr} must match page");
+        assert_eq!(nv, pv, "W53-P3-5: nested worker {hdr} must match page");
         assert!(
             !pv.contains("HeadlessChrome"),
             "PP1: {hdr} must never expose HeadlessChrome: {pv}"

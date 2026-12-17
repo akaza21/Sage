@@ -1,6 +1,5 @@
 //! GPUI keyboard input, scroll, and live CDP screencast methods for `ChromiumSession`.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -8,12 +7,8 @@ use std::time::{Duration, Instant};
 use gpui::{Image, ImageFormat, KeyDownEvent, RenderImage, SvgRenderer};
 use serde_json::{Value, json};
 
-use super::cdp_wire::wipe_string;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
-use super::dom_scripts::{
-    AutofillOutcome, build_autofill_script, encode_json_string_prealloc, parse_autofill_outcome,
-};
 
 #[derive(Clone)]
 pub(super) struct LiveFrame {
@@ -362,75 +357,28 @@ impl ChromiumSession {
         let Ok(bytes) = decode_capped_jpeg(b64) else {
             return Ok(None);
         };
-        // W55-P2-1/P2-2: validate decoded JPEG dimensions against `PhysicalViewport` (single
-        // source of truth). Reject transient clip-sized frames (e.g. 480x80) and upgrade zoomed
-        // frames whose compositor scale fell below physical target width.
+        // W56-P2-1 / W56-P3-5: validate decoded JPEG dimensions against `PhysicalViewport`
+        // (so 50% zoom frames are never dropped against raw CSS width). When zoomed > 100%,
+        // Chromium's screencast emits host-DSF pixels (`css * host_dsf`); rate-limit hi-res
+        // settle upgrades to at most once every 2.5s instead of per frame.
         if let Some((jw, jh)) = jpeg_dimensions(&bytes) {
-            if jw < self.viewport_width / 2 || jh < self.viewport_height / 2 {
+            let phys = self.physical_viewport();
+            let min_w = (phys.physical_width / 2).max(160);
+            let min_h = (phys.physical_height / 2).max(120);
+            if jw < min_w || jh < min_h {
                 return Ok(None);
             }
-            let min_w = (f64::from(self.physical_viewport().physical_width) * 0.95) as u32;
-            if self.zoom > 1.001 && jw < min_w {
+            let target_w = (f64::from(phys.physical_width) * 0.95) as u32;
+            let upgrade_due = self
+                .last_zoom_upgrade_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(2500));
+            if self.zoom > 1.001 && jw < target_w && upgrade_due {
+                self.last_zoom_upgrade_at = Some(Instant::now());
                 return self
                     .capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT)
                     .map(Some);
             }
         }
         Ok(Some(self.build_frame_snapshot(bytes, scroll)))
-    }
-
-    pub(super) fn autofill_credentials(
-        &mut self,
-        expected_origin: &str,
-        username: &str,
-        password: &sage_browser::PasswordSecret,
-    ) -> Result<(AutofillOutcome, Option<FrameSnapshot>), CdpError> {
-        if self.sandbox.is_some() {
-            return Err(cmd_err("Autofill is disabled in sandboxed preview."));
-        }
-        let frame_id = self.fetch_top_frame_id()?;
-        let world_params = json!({ "frameId": frame_id, "worldName": "sage_autofill" });
-        let world = self.send_cdp("Page.createIsolatedWorld", world_params)?;
-        let ctx_id = world["executionContextId"]
-            .as_i64()
-            .ok_or_else(|| cmd_err("Failed to create isolated autofill world."))?;
-        let mut expr = build_autofill_script(expected_origin, username, password.expose())
-            .map_err(CdpError::Command)?;
-        let out = parse_autofill_outcome(&self.eval_in_context_wiped(ctx_id, &mut expr)?);
-        if out.origin_mismatch {
-            return Err(cmd_err("Page origin changed before autofill; aborted."));
-        }
-        let snap = match self.capture_frame() {
-            Ok(s) => Some(s),
-            Err(_) if out.filled_password || out.filled_username => None,
-            Err(e) => return Err(e),
-        };
-        Ok((out, snap))
-    }
-
-    fn eval_in_context_wiped(
-        &mut self,
-        context_id: i64,
-        expression: &mut String,
-    ) -> Result<Value, CdpError> {
-        let id = self.bus.next_id();
-        let sid_js = serde_json::to_string(&self.session_id)
-            .map_err(|_| cmd_err("Failed to encode CDP session id."))?;
-        let encoded = encode_json_string_prealloc(expression.as_str());
-        wipe_string(expression);
-        let mut expr_js = encoded.map_err(|()| cmd_err("Failed to encode autofill script."))?;
-        let mut payload = String::with_capacity(expr_js.len() + sid_js.len() + 144);
-        let _ = write!(
-            payload,
-            r#"{{"id":{id},"sessionId":{sid_js},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
-        );
-        wipe_string(&mut expr_js);
-        let res = self
-            .bus
-            .send_sensitive_command(id, "Runtime.evaluate", &mut payload)?;
-        if res.get("exceptionDetails").is_some() {
-            return Err(cmd_err("Autofill script failed in page."));
-        }
-        Ok(res["result"]["value"].clone())
     }
 }

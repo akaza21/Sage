@@ -64,6 +64,7 @@ pub(crate) fn open_in_editor_button(
         .ghost()
         .xsmall()
         .compact()
+        .accessibility_label("Open in Editor")
         .tooltip("Open in Editor")
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

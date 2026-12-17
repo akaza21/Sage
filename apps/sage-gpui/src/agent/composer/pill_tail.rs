@@ -50,6 +50,8 @@ pub(super) fn render_composer_pill_tail(
             row.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-mic-{slot_tag}")))
+                    .role(gpui::Role::Button)
+                    .aria_label("Dictate")
                     .size(px(28.0))
                     .flex_shrink_0()
                     .rounded_full()
@@ -105,6 +107,8 @@ pub(super) fn render_composer_pill_tail(
             d.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-send-{slot_tag}")))
+                    .role(gpui::Role::Button)
+                    .aria_label("Send message")
                     .size(px(28.0))
                     .rounded_full()
                     .bg(if send_ok {
@@ -138,6 +142,8 @@ pub(super) fn render_composer_pill_tail(
             d.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-stop-{slot_tag}")))
+                    .role(gpui::Role::Button)
+                    .aria_label("Stop response")
                     .size(px(28.0))
                     .rounded_full()
                     .bg(palette.text_primary)

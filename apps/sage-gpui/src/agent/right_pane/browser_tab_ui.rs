@@ -26,6 +26,8 @@ fn tab_mini_icon_btn(
     div()
         .id(id.into())
         .when_some(dbg, |d, sel| d.debug_selector(move || sel.clone()))
+        .role(gpui::Role::Button)
+        .aria_label(tip)
         .size(px(16.0))
         .rounded(px(4.0))
         .flex()
@@ -76,6 +78,7 @@ pub(super) fn render_hidden_project_audio_btn(
         .xsmall()
         .compact()
         .icon(AssetIcon::Volume2)
+        .accessibility_label("Mute audio in another project")
         .tooltip("Audio playing in another project — click to mute")
         .text_color(p.accent)
         .on_click(move |_, _, cx| {
@@ -147,4 +150,92 @@ pub(super) fn render_browser_tab_pin_btn(
         },
     )
     .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+struct RightPaneTermDrag(usize);
+
+pub(super) fn render_terminal_tab_pill(
+    pane: &AgentRightPane,
+    tab_id: usize,
+    label: String,
+    active: bool,
+    p: &SagePalette,
+    cx: &gpui::Context<AgentRightPane>,
+) -> impl gpui::IntoElement {
+    let st_sel = pane.state.clone();
+    let dock_sel = pane.terminal_dock.clone();
+    let dock_cls = pane.terminal_dock.clone();
+    let dock_drop = pane.terminal_dock.clone();
+    let (renaming_id, rename_input) = pane.terminal_dock.read(cx).renaming_tab_state();
+    let is_renaming = renaming_id == Some(tab_id);
+    let ent = cx.entity();
+    let fg = if active { p.text_primary } else { p.text_muted };
+    let tag = format!("rp-tab-term-{tab_id}");
+    let group_name = SharedString::from(format!("grp-{tag}"));
+
+    super::tab_strip::tab_pill_shell(&tag, group_name.clone(), active, p)
+        .on_drag(RightPaneTermDrag(tab_id), |_, _, _, cx| {
+            gpui::AppContext::new(cx, |_| gpui::Empty)
+        })
+        .on_drop(move |drag: &RightPaneTermDrag, _, cx| {
+            dock_drop.update(cx, |d, cx| d.reorder_tab_by_id(drag.0, tab_id, cx));
+        })
+        .on_click(move |ev, window, cx| {
+            if ev.click_count() >= 2 {
+                dock_sel.update(cx, |d, cx| d.start_rename_tab(tab_id, window, cx));
+            } else {
+                dock_sel.update(cx, |d, cx| d.select_tab_by_id(tab_id, window, cx));
+            }
+            st_sel.update(cx, |st, cx| {
+                st.open_right_pane_lens(crate::state::RightPaneLens::Terminal, cx);
+            });
+            ent.update(cx, |pane, cx| {
+                pane.open_popover = None;
+                cx.notify();
+            });
+        })
+        .child(
+            Icon::new(gpui_component::IconName::SquareTerminal)
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(fg),
+        )
+        .child(if is_renaming {
+            let dock_esc = pane.terminal_dock.clone();
+            div()
+                .w(px(110.0))
+                .on_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {
+                    if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                        dock_esc.update(cx, |d, cx| d.cancel_rename_tab(window, cx));
+                        cx.stop_propagation();
+                    }
+                })
+                .child(
+                    gpui_component::input::Input::new(&rename_input)
+                        .xsmall()
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(12.0))
+                        .p_0(),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(fg)
+                .child(label)
+                .into_any_element()
+        })
+        .child(tab_close_btn(
+            format!("{tag}-x"),
+            None,
+            active,
+            group_name,
+            p,
+            move |cx| dock_cls.update(cx, |d, cx| d.close_tab_by_id(tab_id, cx)),
+        ))
 }

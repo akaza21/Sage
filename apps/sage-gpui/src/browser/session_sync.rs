@@ -2,9 +2,79 @@
 
 use gpui::Context;
 
-use super::{BrowserPane, EngineSurface, LiveFrame};
+use super::worker::WorkerCommand;
+use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
 
 impl BrowserPane {
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if !visible {
+            self.flush_pending_history_title(cx);
+        }
+        if !visible && self.url_dirty {
+            self.url_dirty = false;
+            self.url_focused = false;
+            if let Some(url) = self.current_url.clone() {
+                let show_full = self.state.read(cx).browser_prefs.show_full_url;
+                self.pending_url_sync = Some(super::omnibox::format_display_url(&url, show_full));
+            }
+        }
+        if let Some(worker) = &self.worker
+            && !self.standby
+        {
+            if visible {
+                let vp = self.effective_viewport();
+                let vp_stale = (self.viewport == DeviceViewport::Desktop
+                    && super::viewport_hygiene::desktop_viewport_needs_sync(
+                        self.last_synced_desktop_vp,
+                        (vp.css_width, vp.css_height),
+                    ))
+                    || (self.last_synced_display_scale - vp.display_scale).abs() > 0.01;
+                if vp_stale {
+                    self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
+                        .then_some((vp.css_width, vp.css_height));
+                    self.last_synced_display_scale = vp.display_scale;
+                    worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(vp));
+                }
+            }
+            worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        if self.frozen == frozen {
+            return;
+        }
+        self.frozen = frozen;
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
+            if !frozen && self.visible && !self.standby {
+                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
+                worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if self.muted == muted {
+            return;
+        }
+        self.muted = muted;
+        if muted {
+            self.audible = false;
+        }
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetMuted(muted));
+        }
+        self.sync_tab_meta(cx);
+        cx.notify();
+    }
+
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
         if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
             && !self
@@ -99,6 +169,28 @@ impl BrowserPane {
         }
     }
 
+    pub(super) fn flush_pending_history_title(&mut self, cx: &Context<Self>) {
+        if !self.mode.is_artifact_sandbox() && self.nav.has_pending_title() {
+            let history = self.state.read(cx).runtime.browsing_history();
+            self.nav.flush_pending_title(&self.tab_key(), &history);
+        }
+    }
+
+    fn schedule_pending_history_title_flush(&mut self, cx: &mut Context<Self>) {
+        if !self.nav.has_pending_title() || self.history_flush_task.is_some() {
+            return;
+        }
+        self.history_flush_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.history_flush_task = None;
+                pane.flush_pending_history_title(cx);
+            });
+        }));
+    }
+
     pub(super) fn apply_nav_meta(
         &mut self,
         (title, url, back, fwd, is_error): (String, String, bool, bool, bool),
@@ -128,6 +220,7 @@ impl BrowserPane {
                 let history = self.state.read(cx).runtime.browsing_history();
                 self.nav
                     .set_document_title(&self.tab_key(), &clean, &title, &history);
+                self.schedule_pending_history_title_flush(cx);
             }
         }
         self.sync_tab_meta(cx);
@@ -202,6 +295,7 @@ impl BrowserPane {
                 if !frame.title.trim().is_empty() {
                     self.nav
                         .set_document_title(&tab_key, &clean_url, &frame.title, &history);
+                    self.schedule_pending_history_title_flush(cx);
                 }
             }
         }

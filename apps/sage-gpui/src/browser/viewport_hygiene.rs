@@ -85,10 +85,10 @@ pub fn compute_physical_browser_viewport(
     {
         (
             f64::from(cw)
-                .round()
+                .floor()
                 .clamp(MIN_VIEWPORT_PX, MAX_VIEWPORT_PX) as u32,
             f64::from(ch)
-                .round()
+                .floor()
                 .clamp(MIN_VIEWPORT_PX, MAX_VIEWPORT_PX) as u32,
         )
     } else {

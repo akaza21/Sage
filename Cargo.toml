@@ -314,12 +314,3 @@ opt-level = 3
 
 [profile.release.package.regex-automata]
 opt-level = 3
-
-[profile.release.package.zune-core]
-opt-level = 3
-
-[profile.release.package.zune-jpeg]
-opt-level = 3
-
-[profile.release.package.image]
-opt-level = 3

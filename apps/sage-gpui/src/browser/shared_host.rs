@@ -18,47 +18,13 @@ use super::cdp_wire::lock;
 use super::chromium_launch::{ClientIdentity, LaunchedTarget, spawn_headless_target};
 use super::popup_target::{PopupTargetAction, classify_popup_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
+pub(super) use super::shared_host_ops::apply_client_identity;
+use super::shared_host_ops::{close_target_async, identity_trace};
 
 const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 
 type PopupSenderMap = Arc<Mutex<HashMap<String, mpsc::SyncSender<(String, String)>>>>;
 type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
-
-fn identity_trace(args: std::fmt::Arguments<'_>) {
-    if std::env::var_os("SAGE_BROWSER_IDENTITY_TRACE").is_some() {
-        use std::io::Write as _;
-        let _ = writeln!(std::io::stderr(), "[w56-id-trace] {args}");
-    }
-}
-
-fn close_target_async(bus: &CdpPipeBus, target_id: &str) {
-    if !target_id.is_empty() {
-        let _ =
-            bus.send_command_async(None, "Target.closeTarget", json!({ "targetId": target_id }));
-    }
-}
-
-pub(super) fn apply_client_identity(
-    bus: &CdpPipeBus,
-    sid: &str,
-    identity: &ClientIdentity,
-    is_worker: bool,
-) {
-    let method = if is_worker {
-        let _ = bus.send_command_async(
-            Some(sid),
-            "Network.enable",
-            json!({ "maxTotalBufferSize": 1_048_576, "maxResourceBufferSize": 262_144, "maxPostDataSize": 0 }),
-        );
-        "Network.setUserAgentOverride"
-    } else {
-        "Emulation.setUserAgentOverride"
-    };
-    let _ = bus.send_command_async(Some(sid), method, identity.ua_override.clone());
-    identity_trace(format_args!(
-        "apply_client_identity sid={sid} is_worker={is_worker} method={method}"
-    ));
-}
 
 pub(super) struct SharedBrowserHost {
     bus: Arc<CdpPipeBus>,
@@ -70,7 +36,9 @@ pub(super) struct SharedBrowserHost {
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
     creating_count: Arc<AtomicUsize>,
-    window_max_dims: Mutex<(u32, u32)>,
+    window_chrome_overhead: Mutex<HashMap<i64, (u32, u32)>>,
+    window_dims: Mutex<HashMap<i64, (u32, u32)>>,
+    window_resize_warned: AtomicBool,
     target: Mutex<LaunchedTarget>,
 }
 
@@ -86,6 +54,10 @@ impl Drop for SharedBrowserHost {
 impl SharedBrowserHost {
     pub(super) fn bus(&self) -> Arc<CdpPipeBus> {
         Arc::clone(&self.bus)
+    }
+
+    pub(super) fn client_identity(&self) -> &ClientIdentity {
+        &self.client_identity
     }
 
     fn is_alive(&self) -> bool {
@@ -149,36 +121,23 @@ impl SharedBrowserHost {
         lock(&self.destroyed_flags).remove(opener_target_id);
     }
 
-    pub(super) fn ensure_window_covers(&self, target_id: &str, min_w: u32, min_h: u32) {
-        // S-031: `--headless=new` runs a real browser window whose top tabstrip/omnibox chrome
-        // consumes ~100-140 px; pad outer window bounds so inner WebContents always covers the
-        // requested CSS viewport without Emulation letterboxing or black bands.
-        let (want_w, want_h) = (min_w.clamp(240, 4096), min_h.clamp(240, 4096));
-        let (cur_w, cur_h) = *lock(&self.window_max_dims);
-        if want_w <= cur_w && want_h <= cur_h {
-            return;
-        }
-        let (next_w, next_h) = (cur_w.max(want_w), cur_h.max(want_h));
-        let t = super::cdp_pipe::INPUT_TIMEOUT;
-        let Ok(win) = self.bus.send_command_timeout(
-            None,
-            "Browser.getWindowForTarget",
-            json!({ "targetId": target_id }),
-            t,
-        ) else {
-            return;
-        };
-        let Some(window_id) = win["windowId"].as_i64() else {
-            return;
-        };
-        let bounds = json!({ "windowId": window_id, "bounds": { "width": next_w.saturating_add(64), "height": next_h.saturating_add(180) } });
-        if self
-            .bus
-            .send_command_timeout(None, "Browser.setWindowBounds", bounds, t)
-            .is_ok()
-        {
-            *lock(&self.window_max_dims) = (next_w, next_h);
-        }
+    pub(super) fn ensure_window_covers(
+        &self,
+        target_id: &str,
+        session_id: &str,
+        css_w: u32,
+        css_h: u32,
+    ) {
+        super::shared_host_ops::ensure_window_covers(
+            &self.bus,
+            &self.window_chrome_overhead,
+            &self.window_dims,
+            &self.window_resize_warned,
+            target_id,
+            session_id,
+            css_w,
+            css_h,
+        );
     }
 
     pub(super) fn attach_existing_target_session(&self, target_id: &str) -> Result<String, String> {
@@ -436,7 +395,9 @@ pub(super) fn acquire_shared_host_tab(
         popup_senders: Default::default(),
         destroyed_flags: Default::default(),
         creating_count: Default::default(),
-        window_max_dims: Mutex::new((0, 0)),
+        window_chrome_overhead: Default::default(),
+        window_dims: Default::default(),
+        window_resize_warned: AtomicBool::new(false),
         target: Mutex::new(target),
     });
     let (target_id, session_id) = host.create_page_target()?;

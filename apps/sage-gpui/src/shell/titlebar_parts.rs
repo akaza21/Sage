@@ -115,6 +115,7 @@ pub(super) fn chrome_icon_btn(
     tooltip: impl Into<SharedString>,
     palette: SagePalette,
 ) -> Button {
+    let tip: SharedString = tooltip.into();
     Button::new(id)
         .ghost()
         .compact()
@@ -123,7 +124,8 @@ pub(super) fn chrome_icon_btn(
         .rounded(px(7.0))
         .when(selected, |b| b.bg(palette.row_hover))
         .disabled(disabled)
-        .tooltip(tooltip)
+        .accessibility_label(tip.clone())
+        .tooltip(tip)
         .child(icon.text_color(color))
 }
 
@@ -262,7 +264,11 @@ pub(super) fn render_window_controls(
     let maximized = window.is_maximized();
     let close_st = state.clone();
 
-    let ctrl_btn = |id: &'static str, icon: IconName, area: WindowControlArea, danger: bool| {
+    let ctrl_btn = |id: &'static str,
+                    label: &'static str,
+                    icon: IconName,
+                    area: WindowControlArea,
+                    danger: bool| {
         let hover_bg = if danger {
             palette.danger
         } else {
@@ -275,6 +281,8 @@ pub(super) fn render_window_controls(
         };
         h_flex()
             .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(label)
             .w(px(36.0))
             .h_full()
             .flex_shrink_0()
@@ -301,6 +309,7 @@ pub(super) fn render_window_controls(
             row.child(
                 ctrl_btn(
                     "win-ctrl-minimize",
+                    "Minimize",
                     IconName::WindowMinimize,
                     WindowControlArea::Min,
                     false,
@@ -312,29 +321,34 @@ pub(super) fn render_window_controls(
             )
         })
         .when(supported.maximize, |row| {
-            let icon = if maximized {
-                IconName::WindowRestore
+            let (label, icon) = if maximized {
+                ("Restore", IconName::WindowRestore)
             } else {
-                IconName::WindowMaximize
+                ("Maximize", IconName::WindowMaximize)
             };
             row.child(
                 // S-032: on Windows, `gpui-pre-windows`'s `window.zoom_window()` only calls
                 // `SW_MAXIMIZE` and never restores, whereas native `WindowControlArea::Max`
                 // (`HTMAXBUTTON`) toggles `SW_NORMAL` / `SW_MAXIMIZE` properly when left unhandled.
-                ctrl_btn("win-ctrl-maximize", icon, WindowControlArea::Max, false).when(
-                    !cfg!(target_os = "windows"),
-                    |d| {
-                        d.on_click(|_, window, cx| {
-                            cx.stop_propagation();
-                            window.zoom_window();
-                        })
-                    },
-                ),
+                ctrl_btn(
+                    "win-ctrl-maximize",
+                    label,
+                    icon,
+                    WindowControlArea::Max,
+                    false,
+                )
+                .when(!cfg!(target_os = "windows"), |d| {
+                    d.on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.zoom_window();
+                    })
+                }),
             )
         })
         .child(
             ctrl_btn(
                 "win-ctrl-close",
+                "Close",
                 IconName::WindowClose,
                 WindowControlArea::Close,
                 true,

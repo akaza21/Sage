@@ -567,8 +567,12 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
                 .map(|img| std::sync::Arc::as_ptr(&img) as usize)
         })
         .expect("R4: initial ZoomAnim frame present");
-    let sc_dl = Instant::now() + Duration::from_secs(4);
+    let captures_before = sage_gpui::browser::screenshot_capture_count();
+    let sc_start = Instant::now();
+    let sc_dl = sc_start + Duration::from_secs(4);
     let mut screencast_px_w = None;
+    let mut distinct_frames = 0u32;
+    let mut last_ptr = initial_ptr;
     while Instant::now() < sc_dl {
         pump(&mut vcx);
         if let Some((ptr, w)) = bp.read_with(&vcx, |b, _| {
@@ -578,18 +582,28 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
                     u32::from(img.size(0).width),
                 )
             })
-        }) && ptr != initial_ptr
+        }) && ptr != last_ptr
         {
-            screencast_px_w = Some(w);
+            last_ptr = ptr;
+            distinct_frames += 1;
+            screencast_px_w = Some(screencast_px_w.unwrap_or(0).max(w));
+        }
+        if sc_start.elapsed() >= Duration::from_secs(2) && screencast_px_w.is_some() {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    let captures_during_2s =
+        sage_gpui::browser::screenshot_capture_count().saturating_sub(captures_before);
     let screencast_px_w =
         screencast_px_w.expect("R4: animated page must push a distinct screencast frame");
     let min_px_w = (0.95 * draw_w * win_scale) as u32;
     println!(
-        "R4 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} capture_px_w={capture_px_w} screencast_px_w={screencast_px_w}"
+        "R4 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} capture_px_w={capture_px_w} screencast_px_w={screencast_px_w} distinct_frames={distinct_frames} captures_2s={captures_during_2s}"
+    );
+    assert!(
+        captures_during_2s <= 1,
+        "W56-P2-1: 2s animated screencast at 150% zoom must trigger at most 1 captureScreenshot, got {captures_during_2s} over {distinct_frames} frames"
     );
     assert!(
         capture_px_w >= min_px_w,

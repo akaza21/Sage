@@ -204,6 +204,8 @@ fn bar_icon_btn(
     div()
         .id(id)
         .debug_selector(move || id.into())
+        .role(gpui::Role::Button)
+        .aria_label(tip)
         .size(px(26.0))
         .rounded(px(6.0))
         .flex()

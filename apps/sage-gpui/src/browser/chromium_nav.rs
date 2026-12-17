@@ -39,6 +39,7 @@ impl ChromiumSession {
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<NavOutcome, CdpError> {
+        self.last_zoom_upgrade_at = None;
         let normalized = validate_and_normalize_url(url).map_err(CdpError::Command)?;
         if self
             .sandbox
@@ -182,7 +183,7 @@ impl ChromiumSession {
               const el = document.elementFromPoint({x:.2}, {y:.2}); \
               const a = el && el.closest ? el.closest('a[href]') : null; \
               const sel = (window.getSelection ? String(window.getSelection()) : '').trim().slice(0, 2000); \
-              return {{ link: a ? (a.href || '') : '', linkText: a ? (a.innerText || '').trim().slice(0, 500) : '', sel }}; \
+              return {{ link: a ? (a.href || '') : '', sel }}; \
             }})()"
         );
         let Ok(val) = self.eval_isolated_or_main(&expr) else {
@@ -193,11 +194,9 @@ impl ChromiumSession {
             .map(str::trim)
             .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
             .map(str::to_owned);
-        let link_text = val["linkText"].as_str().unwrap_or("").to_owned();
         let selected_text = val["sel"].as_str().unwrap_or("").to_owned();
         Ok(super::context_menu::PageContextHit {
             link_url,
-            link_text,
             selected_text,
         })
     }

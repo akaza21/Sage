@@ -333,51 +333,5 @@ fn dispatched_result_carries_the_exact_session_and_tab_scope() {
     ));
 }
 
-#[test]
-fn w56_p2_6_mid_copy_cancel_and_m6_multibyte_console_contracts() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    // W55-P2-6: deterministic mid-copy cancel on chunk 1 of the 64 KiB chunked copy path.
-    let base = std::env::temp_dir().join(format!("sage-w56-p2-6-{}", uuid::Uuid::new_v4()));
-    let src_dir = base.join("src");
-    let dst_dir = base.join("dst");
-    std::fs::create_dir_all(&src_dir).unwrap();
-    std::fs::create_dir_all(&dst_dir).unwrap();
-    let src_file = src_dir.join("staged.bin");
-    std::fs::write(&src_file, vec![b'A'; 192 * 1024]).unwrap();
-    let cancel = AtomicBool::new(false);
-    let mut chunks = 0u32;
-    let err = downloads::staging::publish_cross_volume(
-        &src_file,
-        &dst_dir,
-        "archive.bin",
-        DownloadPublishMode::Unique,
-        &cancel,
-        &mut |written, total| {
-            chunks += 1;
-            assert!(written > 0 && written <= total);
-            cancel.store(true, Ordering::Release);
-        },
-    )
-    .expect_err("mid-copy cancel must return Interrupted");
-    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
-    assert_eq!(chunks, 1, "cancel must stop after chunk 1");
-    assert!(!dst_dir.join("archive.bin").exists());
-    assert!(
-        std::fs::read_dir(&dst_dir).unwrap().next().is_none(),
-        "staging dir must be cleaned up on mid-copy cancel"
-    );
-    assert!(src_file.exists(), "source must stay intact on cancel");
-    let _ = std::fs::remove_dir_all(&base);
-
-    // M6: >4 KiB multibyte UTF-8 console output never panics and stays valid UTF-8.
-    let mut rings = DiagnosticRings::default();
-    let long_cjk = "東京🚀".repeat(1500);
-    rings.push_console("log", &long_cjk);
-    let (_, entries) = rings.console(None, 8).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert!(!entries[0].text.is_empty() && entries[0].text.len() <= long_cjk.len());
-}
-
 mod conformance;
 mod redaction;

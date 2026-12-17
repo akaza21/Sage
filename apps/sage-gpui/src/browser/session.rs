@@ -22,57 +22,6 @@ impl BrowserPane {
         self.current_url.as_deref()
     }
 
-    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.visible == visible {
-            return;
-        }
-        self.visible = visible;
-        if !visible && self.url_dirty {
-            self.url_dirty = false;
-            self.url_focused = false;
-            if let Some(url) = self.current_url.clone() {
-                let show_full = self.state.read(cx).browser_prefs.show_full_url;
-                self.pending_url_sync = Some(super::omnibox::format_display_url(&url, show_full));
-            }
-        }
-        if let Some(worker) = &self.worker
-            && !self.standby
-        {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
-        if self.frozen == frozen {
-            return;
-        }
-        self.frozen = frozen;
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
-            if !frozen && self.visible && !self.standby {
-                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
-                worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
-            }
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
-        if self.muted == muted {
-            return;
-        }
-        self.muted = muted;
-        if muted {
-            self.audible = false;
-        }
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetMuted(muted));
-        }
-        self.sync_tab_meta(cx);
-        cx.notify();
-    }
-
     pub fn can_autofill(&self) -> bool {
         !self.mode.is_artifact_sandbox()
             && self.is_live()
@@ -379,9 +328,11 @@ impl BrowserPane {
     }
 
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) -> bool {
+        self.flush_pending_history_title(cx);
         self.bump_nav_seq();
         self.find_seq = self.find_seq.wrapping_add(1);
         self.resize_task = None;
+        self.history_flush_task = None;
         self.find_task = None;
         self.last_synced_desktop_vp = None;
         self.find_matches = None;

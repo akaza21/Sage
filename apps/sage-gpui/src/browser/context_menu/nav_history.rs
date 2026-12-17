@@ -28,6 +28,8 @@ pub(in crate::browser) fn nav_icon_btn(
     div()
         .id(id)
         .debug_selector(move || id.into())
+        .role(gpui::Role::Button)
+        .aria_label(tip)
         .size(px(28.0))
         .flex_shrink_0()
         .rounded(px(7.0))

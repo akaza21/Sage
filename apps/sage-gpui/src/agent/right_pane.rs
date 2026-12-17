@@ -266,47 +266,6 @@ impl AgentRightPane {
         }
         pane
     }
-
-    pub(super) fn effective_split(&self, expanded: bool) -> bool {
-        self.split_diff_override.unwrap_or(expanded)
-    }
-
-    pub(super) fn is_diff_loading(&self) -> bool {
-        self.diff_loading || self.diff_task.is_some()
-    }
-
-    pub(super) fn is_git_refreshing(&self) -> bool {
-        self.git_task.is_some()
-    }
-
-    pub(super) fn artifact_toast(
-        &self,
-        msg: impl Into<String>,
-        is_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let msg = msg.into();
-        self.state.update(cx, |s, cx| {
-            s.push_toast(msg, is_error);
-            cx.notify();
-        });
-    }
-
-    pub(super) fn open_browser_url(
-        &mut self,
-        url: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .state
-            .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
-            .is_some()
-        {
-            self.sync_browser_tabs_lifecycle(window, cx);
-        }
-        cx.notify();
-    }
 }
 
 impl Render for AgentRightPane {
@@ -335,8 +294,15 @@ impl Render for AgentRightPane {
         };
         if self.last_scrolled_lens != Some((lens, tabs_len)) {
             self.last_scrolled_lens = Some((lens, tabs_len));
-            if let Some(ix) = active_tab_ix {
-                self.tab_strip_scroll.scroll_to_item(ix);
+            if let Some(ix) = active_tab_ix
+                && tabs_len > 1
+            {
+                let max_x = f32::from(self.tab_strip_scroll.max_offset().x);
+                if max_x > 0.0 {
+                    let frac = ix as f32 / (tabs_len - 1) as f32;
+                    self.tab_strip_scroll
+                        .set_offset(gpui::point(px(-(max_x * frac)), px(0.0)));
+                }
             }
         }
         let mut changes = Vec::new();

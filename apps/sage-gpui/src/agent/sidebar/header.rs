@@ -89,6 +89,7 @@ fn hdr_icon_btn(
         .p_0()
         .size(px(28.0))
         .rounded(px(7.0))
+        .accessibility_label(tip)
         .tooltip(tip)
         .child(icon.text_color(color))
 }

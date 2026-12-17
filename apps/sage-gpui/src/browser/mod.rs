@@ -8,6 +8,7 @@ mod cdp_wire;
 mod chromium;
 mod chromium_launch;
 mod chromium_nav;
+mod chromium_viewport;
 mod clear_data;
 mod comment;
 mod comment_cdp;
@@ -40,6 +41,7 @@ mod profile;
 mod session;
 mod session_sync;
 mod shared_host;
+mod shared_host_ops;
 mod site_info;
 mod target_handle;
 mod toolbar;
@@ -49,6 +51,7 @@ mod worker;
 mod worker_dispatch;
 
 pub use cdp_wire::extract_top_level_cdp_id;
+pub use chromium::screenshot_capture_count;
 pub use chromium_launch::build_chromium_launch_args_for_mode;
 pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
@@ -181,6 +184,7 @@ pub struct BrowserPane {
     pub(super) find_pending_step: i32,
     pub(super) worker_task: Option<Task<()>>,
     pub(super) resize_task: Option<Task<()>>,
+    pub(super) history_flush_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
     pub(super) pin_refresh_task: Option<Task<()>>,
@@ -200,6 +204,7 @@ pub struct BrowserPane {
     pub(super) menu_trigger_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) pointer_selecting: bool,
+    pub(super) last_pointer_css: Option<(f64, f64)>,
     pub(super) last_pointer_move: Option<std::time::Instant>,
     pub(super) ime_marked_text: Option<String>,
     pub(super) last_click_pos: Option<gpui::Point<Pixels>>,

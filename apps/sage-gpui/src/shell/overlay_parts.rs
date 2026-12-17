@@ -314,13 +314,14 @@ pub(super) fn render_toasts(
             )
     });
 
-    // W55-P3-3: anchor bottom-left above the status bar so toasts never cover browser-find-bar,
-    // browser-downloads-popover, the ⋯ menu, the tab strip/toolbar, or the composer send button.
+    // W55-P3-3 / W56-P2-4: anchor bottom-right above the composer/dock band (`bottom >= 148px`)
+    // so toasts never cover browser-find-bar, browser-downloads-popover, the ⋯ menu, the tab
+    // strip/toolbar, the composer send button, or the left sidebar footer.
     v_flex()
         .debug_selector(|| "workbench-toast-stack".into())
         .absolute()
-        .bottom(px(36.0))
-        .left(px(16.0))
+        .bottom(px(148.0))
+        .right(px(16.0))
         .w(px(320.0))
         .gap_2()
         .when_some(undo_row, |col, row| col.child(row))

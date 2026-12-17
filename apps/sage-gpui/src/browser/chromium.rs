@@ -1,9 +1,8 @@
 //! Lazy opt-in OS Chromium/Edge headless CDP session over anonymous pipes (`W1`, `W3`, `W4`, `W5`).
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -22,6 +21,13 @@ use super::viewport_hygiene::{
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
+
+static SCREENSHOT_CAPTURE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Total `Page.captureScreenshot` RPCs issued across live browser sessions (`W56-P2-1`).
+pub fn screenshot_capture_count() -> u64 {
+    SCREENSHOT_CAPTURE_COUNT.load(Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
@@ -49,11 +55,13 @@ pub(super) struct ChromiumSession {
     pub(super) viewport_width: u32,
     pub(super) viewport_height: u32,
     pub(super) zoom: f64,
+    pub(super) display_scale: f64,
     pub(super) device_scale: f64,
-    mobile: bool,
-    dark_mode: bool,
+    pub(super) mobile: bool,
+    pub(super) dark_mode: bool,
     pub(super) screencast_active: bool,
-    last_title_poll: Option<Instant>,
+    pub(super) last_zoom_upgrade_at: Option<Instant>,
+    pub(super) last_title_poll: Option<Instant>,
     pub(super) last_title: String,
     pub(super) last_url: String,
     pub(super) last_can_go_back: bool,
@@ -113,10 +121,12 @@ impl ChromiumSession {
             viewport_width: vp.css_width,
             viewport_height: vp.css_height,
             zoom: vp.zoom.clamp(0.5, 2.0),
+            display_scale: vp.display_scale.clamp(1.0, 4.0),
             device_scale: vp.device_scale,
             mobile: vp.mobile,
             dark_mode,
             screencast_active: false,
+            last_zoom_upgrade_at: None,
             last_title_poll: None,
             last_title: String::new(),
             last_url: String::new(),
@@ -219,22 +229,6 @@ impl ChromiumSession {
         Ok(())
     }
 
-    pub(super) fn set_viewport(
-        &mut self,
-        vp: super::warm_start::ViewportSpec,
-    ) -> Result<FrameSnapshot, CdpError> {
-        self.viewport_width = vp.css_width.clamp(240, 4096);
-        self.viewport_height = vp.css_height.clamp(240, 4096);
-        self.zoom = vp.zoom.clamp(0.5, 2.0);
-        self.device_scale = vp.device_scale.clamp(0.5, 4.0);
-        self.mobile = vp.mobile;
-        self.apply_device_metrics()?;
-        thread::sleep(Duration::from_millis(80));
-        let snap = self.capture_frame()?;
-        self.restart_screencast_if_active();
-        Ok(snap)
-    }
-
     pub(super) fn physical_viewport(&self) -> PhysicalViewport {
         PhysicalViewport::from_css_and_scale(
             self.viewport_width,
@@ -273,6 +267,7 @@ impl ChromiumSession {
             |m| json!({ "format": "jpeg", "quality": 90, "clip": { "x": m.page_x, "y": m.page_y, "width": vw, "height": vh, "scale": cap_scale } }),
         );
         let sid = Some(self.session_id.as_str());
+        SCREENSHOT_CAPTURE_COUNT.fetch_add(1, Ordering::Relaxed);
         let shot = self
             .bus
             .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)?;
@@ -320,19 +315,19 @@ impl ChromiumSession {
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
     }
 
-    pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
-        self.dark_mode = dark_mode;
-        self.send_cdp(
-            "Emulation.setEmulatedMedia",
-            emulated_color_scheme_params(dark_mode),
-        )?;
-        thread::sleep(Duration::from_millis(40));
-        self.capture_frame()
-    }
-
-    fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
+    pub(super) fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
+        self.last_zoom_upgrade_at = None;
         if let Some((host, tid)) = &self.popup_host {
-            host.ensure_window_covers(tid, self.viewport_width, self.viewport_height);
+            host.ensure_window_covers(
+                tid,
+                &self.session_id,
+                self.viewport_width,
+                self.viewport_height,
+            );
+            if self.sandbox.is_none() {
+                let ua = host.client_identity().ua_override_for(self.mobile).clone();
+                let _ = self.send_cdp("Emulation.setUserAgentOverride", ua);
+            }
         }
         let metrics = json!({
             "width": self.viewport_width, "height": self.viewport_height,
@@ -344,82 +339,6 @@ impl ChromiumSession {
         let touch = json!({ "enabled": self.mobile });
         let _ = self.send_cdp("Emulation.setTouchEmulationEnabled", touch);
         Ok(())
-    }
-
-    pub(super) fn handle_session_event(&mut self, msg: &Value) {
-        self.record_console_event_if_subscribed(msg);
-        self.audio
-            .handle_event(&self.bus, self.sandbox.is_some(), msg);
-    }
-
-    pub(super) fn drain_and_process_events(&mut self) {
-        let sub = self.console_subscribed && self.sandbox.is_none();
-        let pending = &mut self.pending_console;
-        self.audio
-            .drain_events_with(&self.bus, &self.session_id, self.sandbox.is_some(), |msg| {
-                if sub {
-                    super::console_drawer::push_pending_cdp_console(pending, msg);
-                }
-            });
-    }
-
-    pub(super) fn title_poll_wait(&self) -> Option<Duration> {
-        self.audio.title_dirty.then(|| {
-            let elapsed = self.last_title_poll.map_or(Duration::MAX, |t| t.elapsed());
-            Duration::from_millis(100)
-                .saturating_sub(elapsed)
-                .max(Duration::from_millis(5))
-        })
-    }
-
-    fn nav_meta_tuple(&self) -> (String, String, bool, bool, bool) {
-        (
-            self.last_title.clone(),
-            self.last_url.clone(),
-            self.last_can_go_back,
-            self.last_can_go_forward,
-            self.last_is_error_page,
-        )
-    }
-
-    pub(super) fn take_nav_meta_update(&mut self) -> Option<(String, String, bool, bool, bool)> {
-        self.drain_and_process_events();
-        let poll_ready = self
-            .last_title_poll
-            .is_none_or(|t| t.elapsed() >= Duration::from_millis(100));
-        if !self.audio.nav_meta_dirty && !(self.audio.title_dirty && poll_ready) {
-            return None;
-        }
-        if !self.audio.nav_meta_dirty {
-            self.last_title_poll = Some(Instant::now());
-        }
-        let prev = self.nav_meta_tuple();
-        if self
-            .read_nav_state_timeout(super::cdp_pipe::INPUT_TIMEOUT)
-            .is_err()
-        {
-            (self.audio.nav_meta_dirty, self.audio.title_dirty) = (false, false);
-            return None;
-        }
-        let next = self.nav_meta_tuple();
-        (next != prev).then_some(next)
-    }
-
-    pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
-        let state = if frozen {
-            let _ = self.stop_screencast();
-            "frozen"
-        } else {
-            self.drain_and_process_events();
-            "active"
-        };
-        let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": state }));
-        Ok(())
-    }
-
-    pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
-        let p = json!({ "expression": expression, "returnByValue": true });
-        Ok(self.send_cdp("Runtime.evaluate", p)?["result"]["value"].clone())
     }
 
     pub(super) fn restart_screencast_if_active(&mut self) {

@@ -338,5 +338,16 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
         assert_eq!(raw_json.title, None);
     }
 
+    // M6 (already working, now locked by a black-box contract test): >4 KiB multibyte UTF-8
+    // console output never panics and preserves valid UTF-8 boundaries.
+    {
+        let mut rings = sage_browser::DiagnosticRings::default();
+        let long_cjk = "東京🚀".repeat(1500);
+        rings.push_console("log", &long_cjk);
+        let (_, entries) = rings.console(None, 8).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].text.is_empty() && entries[0].text.len() <= long_cjk.len());
+    }
+
     let _ = std::fs::remove_dir_all(&base);
 }

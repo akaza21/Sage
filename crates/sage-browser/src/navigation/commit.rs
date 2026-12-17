@@ -7,6 +7,10 @@ use sage_core::browser_url::admit_url;
 const HISTORY_TITLE_COALESCE: Duration = Duration::from_secs(2);
 
 impl TabNavigation {
+    pub fn has_pending_title(&self) -> bool {
+        self.pending_history_title.is_some()
+    }
+
     pub fn flush_pending_title(&mut self, label: &str, browsing_history: &BrowsingHistory) {
         if let Some(title) = self.pending_history_title.take()
             && self.visited_url.is_some()

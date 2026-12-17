@@ -200,14 +200,6 @@ pub(super) fn render_browser_menu(
             &p,
             cx,
         ))
-        .child(settings_row(
-            "browser-menu-import-passwords",
-            "Import cookies and passwords…",
-            false,
-            None,
-            &p,
-            cx,
-        ))
         .child(
             menu_row("browser-menu-downloads", "Downloads", false, &p)
                 .on_click(cx.listener(|this, _, _, cx| this.open_downloads_popover(cx))),
