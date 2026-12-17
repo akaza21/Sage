@@ -1,9 +1,6 @@
-use crate::{
-    error::{AcpHostError, BrowserAttachmentError},
-    service::browser_permission::BrowserPermissionOwner,
-};
+use crate::error::{AcpHostError, BrowserAttachmentError};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_browser::{AttachmentLease, BrowserFailure};
+use sage_browser::AttachmentLease;
 
 #[derive(Debug, PartialEq, Eq)]
 enum SweepResult {
@@ -45,26 +42,10 @@ where
 }
 
 impl super::AcpService {
-    pub fn suspend_browser_tab(&self, label: &str) {
-        self.browser_attachments.suspend_tab(label);
-    }
-
     fn clear_browser_highlight(&self, label: &str) {
         if let Some(host) = self.browser_host() {
             host.clear_browser_highlight(label);
         }
-    }
-
-    pub fn enable_browser(&self) {
-        let Some(host) = self.host.clone() else {
-            return;
-        };
-        self.browser_attachments
-            .set_agent_control_emitter(std::sync::Arc::new(move |tab| {
-                host.emit_browser_agent_control(tab);
-            }));
-        self.browser_enabled
-            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     fn browser_chat_is_live(&self, project: &SageProjectId, chat: &SageChatId) -> bool {
@@ -73,29 +54,6 @@ impl super::AcpService {
             project.as_str(),
             chat.as_str(),
         )
-    }
-
-    pub fn attach_browser_tab(
-        &self,
-        project: SageProjectId,
-        chat: SageChatId,
-        label: &str,
-        url: &str,
-        revision: u64,
-    ) -> Result<(), BrowserAttachmentError> {
-        if !self.browser_chat_is_live(&project, &chat) {
-            return Err(BrowserAttachmentError::ChatNotLive);
-        }
-        let previous = self
-            .browser_attachments
-            .resolve(&project, &chat)
-            .map(|lease| lease.tab_label);
-        self.browser_attachments
-            .attach(project, chat, label, url, revision)?;
-        if let Some(previous) = previous {
-            self.clear_browser_highlight(&previous);
-        }
-        Ok(())
     }
 
     pub fn detach_browser_tab(
@@ -133,106 +91,6 @@ impl super::AcpService {
         }
         self.browser_attachments
             .agent_resolve(project, chat, session, tab_number)
-    }
-
-    pub fn latest_agent_browser_attachment(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &str,
-    ) -> Option<AttachmentLease> {
-        if !self.browser_chat_is_live(project, chat) {
-            return None;
-        }
-        self.browser_attachments
-            .agent_latest(project, chat, session)
-    }
-
-    pub fn agent_browser_count(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &str,
-    ) -> usize {
-        self.browser_attachments.agent_count(project, chat, session)
-    }
-
-    fn browser_owner_is_live(&self, owner: &BrowserPermissionOwner) -> bool {
-        self.browser_chat_is_live(&owner.project_id, &owner.chat_id)
-            && self.browser_owner_precheck_matches(owner)
-    }
-
-    pub fn attach_agent_browser_tab(
-        &self,
-        owner: &BrowserPermissionOwner,
-        label: &str,
-        url: &str,
-        revision: u64,
-    ) -> Result<(), BrowserAttachmentError> {
-        if !self.browser_owner_is_live(owner) {
-            return Err(BrowserAttachmentError::OwnerNotLive);
-        }
-        self.browser_attachments
-            .attach_agent(
-                owner.project_id.clone(),
-                owner.chat_id.clone(),
-                owner.session_id.as_str(),
-                label,
-                url,
-                revision,
-            )
-            .map_err(Into::into)
-    }
-
-    pub fn acquire_pinned_app_lease(
-        &self,
-        owner: &BrowserPermissionOwner,
-        label: &str,
-        url: &str,
-        revision: u64,
-    ) -> Result<AttachmentLease, BrowserFailure> {
-        if !self.browser_owner_is_live(owner) {
-            return Err(BrowserFailure::Denied);
-        }
-        self.browser_attachments.attach_pinned_agent(
-            owner.project_id.clone(),
-            owner.chat_id.clone(),
-            owner.session_id.as_str(),
-            label,
-            url,
-            revision,
-        )
-    }
-
-    pub fn release_pinned_app_lease(&self, tab_number: u64, lease: &AttachmentLease) {
-        self.browser_attachments
-            .detach_pinned_agent(tab_number, lease);
-    }
-
-    pub fn browser_tab_under_user_control(&self, label: &str) -> bool {
-        self.browser_attachments.tab_under_user_control(label)
-    }
-
-    pub fn detach_agent_browser_tab(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &str,
-        tab_number: u64,
-    ) {
-        self.browser_attachments
-            .agent_detach(project, chat, session, tab_number);
-    }
-
-    pub fn retire_agent_browser_tab(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &str,
-        tab_number: u64,
-    ) {
-        self.browser_attachments
-            .agent_retire(project, chat, session, tab_number);
     }
 
     pub fn revoke_browser_chat(&self, project: &SageProjectId, chat: &SageChatId) {
@@ -288,18 +146,6 @@ impl super::AcpService {
         self.clear_browser_highlight(label);
     }
 
-    pub fn take_over_browser_tab(&self, label: &str) -> bool {
-        let taken = self.browser_attachments.take_over(label);
-        if taken {
-            self.clear_browser_highlight(label);
-        }
-        taken
-    }
-
-    pub fn hand_back_browser_tab(&self, label: &str) -> bool {
-        self.browser_attachments.hand_back(label)
-    }
-
     pub(crate) fn browser_hand_back_generation(
         &self,
         project: &SageProjectId,
@@ -308,45 +154,8 @@ impl super::AcpService {
         self.browser_attachments.hand_back_generation(project, chat)
     }
 
-    pub fn browser_joined_popups(&self, opener: &str) -> Vec<String> {
-        self.browser_attachments.joined_popups(opener)
-    }
-
     pub(crate) fn begin_browser_agent_action(&self, label: &str) -> sage_browser::AgentAction<'_> {
         self.browser_attachments.begin_agent_action(label)
-    }
-
-    pub fn adopt_browser_popup(&self, opener: &str, child: &str, settled: Option<(&str, u64)>) {
-        self.browser_attachments
-            .adopt_popup(opener, child, settled, &|project, chat, session| {
-                self.browser_turn_running(project, chat, session)
-            });
-    }
-
-    fn browser_turn_running(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &str,
-    ) -> bool {
-        self.browser_chat_is_live(project, chat)
-            && sage_acp_protocol::contract::SageAgentSessionId::parse(session).is_ok_and(
-                |session| {
-                    self.current_browser_owner(project, chat, &session)
-                        .is_some_and(|owner| {
-                            self.browser_owner_precheck_matches(&owner)
-                                && self.browser_owner_witness_matches(&owner)
-                        })
-                },
-            )
-    }
-
-    pub fn end_browser_developer_mode(&self) -> Vec<String> {
-        let labels = self.browser_attachments.end_developer_mode();
-        for label in &labels {
-            self.clear_browser_highlight(label);
-        }
-        labels
     }
 
     pub fn browser_agent_control(&self, label: &str) -> Option<sage_browser::AgentControl> {
@@ -360,18 +169,5 @@ impl super::AcpService {
     ) -> bool {
         self.browser_attachments
             .chat_under_user_control(project, chat)
-    }
-
-    pub fn browser_navigation_started(&self, label: &str) {
-        self.browser_attachments.navigation_started(label);
-    }
-
-    pub fn browser_navigation_settled(&self, label: &str, url: &str, revision: u64) {
-        self.browser_attachments
-            .navigation_settled(label, url, revision);
-        self.browser_attachments
-            .join_popup(label, url, revision, &|project, chat, session| {
-                self.browser_turn_running(project, chat, session)
-            });
     }
 }

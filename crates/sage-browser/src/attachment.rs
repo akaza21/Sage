@@ -199,7 +199,7 @@ impl BrowserAttachments {
             return Err(E::AlreadyAttached);
         }
         if let Some(previous) = entries.remove(&key) {
-            previous.stop_or_hand_off();
+            previous.stop();
             self.drop_joined_popups(&previous.tab_label);
         }
         entries.insert(
@@ -258,7 +258,7 @@ impl BrowserAttachments {
     pub fn detach(&self, project: &SageProjectId, chat: &SageChatId) -> Option<String> {
         let lease = self.entries.lock().ok().and_then(|mut entries| {
             let key = (project.clone(), chat.clone());
-            entries.get(&key)?.stop_or_hand_off();
+            entries.get(&key)?.stop();
             entries.remove(&key)
         })?;
         self.drop_joined_popups(&lease.tab_label);

@@ -91,15 +91,6 @@ pub struct ProjectSwitchRequest {
     pub current_layout: ProjectLayoutRequest,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectTransitionResult {
-    pub committed: bool,
-    pub transition_epoch: u64,
-    pub snapshot: Option<BootstrapSnapshot>,
-    pub recovery_error: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapSnapshot {

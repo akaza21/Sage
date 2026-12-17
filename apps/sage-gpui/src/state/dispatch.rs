@@ -306,17 +306,6 @@ impl WorkbenchState {
         )
     }
 
-    pub fn dispatch_prompt_with_images(
-        &mut self,
-        target_chat_id: Option<String>,
-        prompt: String,
-        plan_mode: bool,
-        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
-        cx: &mut Context<Self>,
-    ) -> Result<String, String> {
-        self.dispatch_prompt_with_snapshot(target_chat_id, prompt, plan_mode, images, None, cx)
-    }
-
     /// Dispatches a prompt using the target chat's own per-chat harness/model/effort/access
     /// selection and retains `snapshot` so async `SendFailed` restores raw draft & images intact.
     pub fn dispatch_prompt_with_snapshot(

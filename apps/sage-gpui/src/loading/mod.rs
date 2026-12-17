@@ -15,8 +15,6 @@ use std::time::Duration;
 
 use gpui::{Context, Task};
 
-pub const SPINNER_PERIOD: Duration = Duration::from_secs(1);
-pub const SKELETON_PERIOD: Duration = Duration::from_millis(2400);
 pub const SHOW_DELAY: Duration = Duration::from_millis(300);
 pub const SLOW_THRESHOLD: Duration = Duration::from_secs(8);
 

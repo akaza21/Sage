@@ -126,7 +126,7 @@ impl BrowserAttachments {
                 .is_some_and(|(_, _, _, lease)| lease.same_attachment(expected))
         {
             if let Some((_, _, _, lease)) = pinned.get(&tab_number) {
-                lease.stop_or_hand_off();
+                lease.stop();
             }
             pinned.remove(&tab_number);
         }

@@ -13,7 +13,7 @@ use sage_acp_store::AcpChatPage;
 use sage_core::error::AppResult;
 use sage_db::provider_usage::{
     HarnessQuotaRecord, HarnessQuotaSummary, ProviderSpendSummary, ProviderUsageSummary,
-    QuotaWindowInput, QuotaWindowSummary, SpendBudgetInput, SpendWindowTotals,
+    QuotaWindowInput, QuotaWindowSummary, SpendWindowTotals,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -290,16 +290,6 @@ impl AcpService {
             .flatten()
     }
 
-    pub fn update_session_usage(
-        &self,
-        owner: &RuntimeOwner,
-        snapshot: UsageSnapshot,
-    ) -> Option<UsageState> {
-        let cell = self.lane_for(owner)?.runtime.usage.cell(owner)?;
-        cell.replace(snapshot);
-        Some(cell.state())
-    }
-
     pub fn set_quota_changed_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) {
         *self
             .quota_changed
@@ -378,27 +368,6 @@ impl AcpService {
     pub fn provider_usage(&self) -> AppResult<ProviderUsageSummaryDto> {
         let now_ms = current_unix_ms();
         self.database.backfill_provider_usage(now_ms);
-        self.database
-            .provider_usage()
-            .query_summary(now_ms)
-            .map(map_summary)
-    }
-
-    pub fn set_provider_spend_budget(
-        &self,
-        provider_id: String,
-        daily_usd_cap: Option<f64>,
-        weekly_usd_cap: Option<f64>,
-    ) -> AppResult<ProviderUsageSummaryDto> {
-        let now_ms = current_unix_ms();
-        self.database
-            .provider_usage()
-            .set_budget(&SpendBudgetInput {
-                provider_id,
-                daily_usd_cap,
-                weekly_usd_cap,
-                updated_at_ms: now_ms,
-            })?;
         self.database
             .provider_usage()
             .query_summary(now_ms)

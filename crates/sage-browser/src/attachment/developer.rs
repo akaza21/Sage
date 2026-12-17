@@ -8,7 +8,6 @@ use super::types::DeveloperRelease;
 use super::{AttachmentLease, BrowserAttachments};
 use crate::developer;
 
-pub(crate) mod command;
 mod session;
 
 pub(super) type GrantAudit = Arc<dyn Fn(developer::CdpAuditOutcome) -> bool + Send + Sync>;
@@ -30,7 +29,6 @@ struct TabGrants {
 pub(super) struct DeveloperAccess {
     tab: Arc<Mutex<TabGrants>>,
     key: Arc<()>,
-    label: String,
     events: Arc<DeveloperRegistry>,
 }
 
@@ -54,7 +52,6 @@ impl DeveloperAccess {
         Self {
             tab,
             key: Arc::new(()),
-            label: label.to_owned(),
             events,
         }
     }
@@ -83,15 +80,11 @@ impl DeveloperAccess {
 }
 
 struct DeveloperGrant {
-    identity: Arc<()>,
-    session: String,
     origin: String,
     audit: GrantAudit,
     active: std::sync::Weak<AtomicBool>,
     retiring: std::sync::Weak<AtomicBool>,
     user_control: std::sync::Weak<AtomicBool>,
-    commands: usize,
-    draining: bool,
     revoked: bool,
 }
 
@@ -183,15 +176,11 @@ impl AttachmentLease {
             &self.tab_label,
             &mut grant,
             Some(DeveloperGrant {
-                identity: Arc::new(()),
-                session: session.to_owned(),
                 origin: origin.to_owned(),
                 audit,
                 active: Arc::downgrade(&self.active),
                 retiring: Arc::downgrade(&self.retiring),
                 user_control: Arc::downgrade(&self.user_control),
-                commands: 0,
-                draining: false,
                 revoked: false,
             }),
         );
@@ -202,14 +191,14 @@ impl AttachmentLease {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn developer_granted(&self, session: &str, origin: &str) -> bool {
+    pub fn developer_granted(&self, _session: &str, origin: &str) -> bool {
         self.is_live()
             && !self.user_controls()
             && self.developer.tab.lock().is_ok_and(|grant| {
                 grant
                     .grants
                     .get(&self.developer.key())
-                    .is_some_and(|grant| grant.session == session && grant.origin == origin)
+                    .is_some_and(|grant| grant.origin == origin)
             })
     }
 

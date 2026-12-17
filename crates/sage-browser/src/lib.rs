@@ -53,9 +53,7 @@ pub fn valid_page_context_tab_id(tab_id: &str) -> bool {
 }
 
 pub use attachment::control::AgentControl;
-pub use attachment::developer::command::DeveloperCommand;
 pub use attachment::popup::AgentAction;
-pub use attachment::resources::developer::DeveloperScope;
 pub use attachment::resources::{DiagnosticOperation, DiagnosticScope};
 pub use attachment::types::MAX_AGENT_TABS_PER_SESSION;
 pub use attachment::{AgentSweepClaim, AttachmentLease, BrowserAttachments};

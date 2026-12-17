@@ -306,10 +306,6 @@ impl super::BackendRuntime {
         current_ort_runtime_spec().is_some_and(|ort| self.inner.voice.paths().is_ready_fast(ort))
     }
 
-    pub fn voice_is_downloading(&self) -> bool {
-        lock_or_recover(&self.inner.voice.download_cancel).is_some()
-    }
-
     pub fn has_active_voice_worker(&self) -> bool {
         self.inner.voice.has_active_worker()
     }

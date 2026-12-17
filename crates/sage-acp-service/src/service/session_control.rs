@@ -1,9 +1,7 @@
 use super::*;
 use sage_acp_core::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
-    contract::{RequiredText, SafeText},
-    scheduler::RuntimeOwner,
-    session_control::SessionControl,
+    contract::SafeText, scheduler::RuntimeOwner, session_control::SessionControl,
 };
 use sage_acp_runtime::HostError;
 
@@ -60,51 +58,5 @@ pub(super) fn needs_recovery(error: &HostError, abandons: bool) -> bool {
         | HostError::RecoveryRequired => true,
         HostError::Deadline => !abandons,
         _ => false,
-    }
-}
-
-const RETITLE_PASSES: usize = 3;
-
-impl AcpService {
-    pub fn retitle_live_session(&self, project_id: &str, chat_id: &str) {
-        let Some(owner) = self.lanes().find_map(|lane| {
-            lane.runtime.owner().filter(|owner| {
-                owner.project_id.as_str() == project_id && owner.chat_id.as_str() == chat_id
-            })
-        }) else {
-            return;
-        };
-        let mut sent = None;
-        for _ in 0..RETITLE_PASSES {
-            let Some(title) = self.kept_chat_title(project_id, chat_id) else {
-                return;
-            };
-            if sent.as_ref() == Some(&title) {
-                return;
-            }
-            if self
-                .control_session(
-                    owner.clone(),
-                    SessionControl::SetTitle {
-                        title: title.clone(),
-                    },
-                )
-                .is_err()
-            {
-                return;
-            }
-            sent = Some(title);
-        }
-    }
-
-    fn kept_chat_title(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-    ) -> Option<RequiredText<{ sage_acp_protocol::intent::session_event::SESSION_TITLE_BYTES }>>
-    {
-        let stored =
-            sage_workbench_store::chat_title(&self.database, project_id, chat_id).ok()??;
-        RequiredText::new("sessionTitle", sage_acp_core::chat_display_title(&stored)).ok()
     }
 }

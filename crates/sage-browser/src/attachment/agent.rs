@@ -134,7 +134,7 @@ impl BrowserAttachments {
                 session.to_owned(),
                 tab_number,
             );
-            entries.get(&key)?.stop_or_hand_off();
+            entries.get(&key)?.stop();
             entries.remove(&key)
         });
         if let Some(lease) = lease {

@@ -1,5 +1,5 @@
 {
-  "total": 125,
+  "total": 115,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -45,7 +45,7 @@
       ]
     },
     "sage-acp-service": {
-      "count": 62,
+      "count": 52,
       "pairs": [
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_artifact",
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_render",
@@ -53,7 +53,6 @@
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::file_rewind",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::file_snapshot",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::goal",
-        "sage_acp_service::service::background_terminals <-> sage_acp_service::service::mcp",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::session_control",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::session_surface",
@@ -62,7 +61,6 @@
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::turn_undo",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::file_snapshot",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::goal",
-        "sage_acp_service::service::file_rewind <-> sage_acp_service::service::mcp",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::session_control",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::session_surface",
@@ -70,26 +68,18 @@
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::turn_undo",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::goal",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::mcp",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_control",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_surface",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::goal <-> sage_acp_service::service::mcp",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_control",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_surface",
         "sage_acp_service::service::goal <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::goal <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::goal <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::session_config",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::session_control",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::session_surface",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::shutdown",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::slash_commands",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::turn_undo",
         "sage_acp_service::service::project_switch <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::runtime_slot::access <-> sage_acp_service::service::runtime_slot::recovery",
         "sage_acp_service::service::runtime_slot::access <-> sage_acp_service::service::runtime_slot::shutdown",
