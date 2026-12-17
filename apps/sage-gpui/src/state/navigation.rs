@@ -251,12 +251,19 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str) {
+    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut gpui::App) {
         self.queued_prompts.remove(chat_id);
         self.pending_sends.remove(chat_id);
         self.chat_selections.remove(chat_id);
         self.composer_attachments.remove(chat_id);
-        super::composer_chips::queue_drop_chips(self.composer_context_chips.remove(chat_id));
+        for mut chip in self
+            .composer_context_chips
+            .remove(chat_id)
+            .into_iter()
+            .flatten()
+        {
+            super::composer_chips::drop_chip_thumbnails(&mut chip, cx);
+        }
         self.restored_drafts.remove(chat_id);
         self.composer_drafts.remove(chat_id);
         self.composer_plan_modes.remove(chat_id);

@@ -287,13 +287,29 @@ pub fn build_chromium_launch_args_for_mode(
     height: u32,
     artifact_sandbox_allowed_url: Option<&str>,
 ) -> Vec<String> {
+    let bin = detect_chromium_binary();
+    build_chromium_launch_args_for_binary(
+        bin.as_deref(),
+        profile_dir,
+        width,
+        height,
+        artifact_sandbox_allowed_url,
+    )
+}
+
+fn build_chromium_launch_args_for_binary(
+    binary: Option<&Path>,
+    profile_dir: &Path,
+    width: u32,
+    height: u32,
+    artifact_sandbox_allowed_url: Option<&str>,
+) -> Vec<String> {
     let sb = artifact_sandbox_allowed_url.is_some();
     let disabled = if sb {
         format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
     } else {
         format!("--disable-features={BASE_DISABLED_FEATURES}")
     };
-    let ua = launch_user_agent_for_binary(detect_chromium_binary().as_deref());
     let mut args: Vec<String> = [
         "--headless=new",
         "--disable-gpu",
@@ -319,7 +335,10 @@ pub fn build_chromium_launch_args_for_mode(
     .into_iter()
     .map(str::to_owned)
     .collect();
-    args.extend([disabled, format!("--user-agent={ua}")]);
+    args.push(disabled);
+    if let Some(ua) = launch_user_agent_for_binary(binary) {
+        args.push(format!("--user-agent={ua}"));
+    }
     if let Some(allowed_url) = artifact_sandbox_allowed_url {
         let bypass = match sandbox_allowed_host_port(allowed_url) {
             Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
@@ -355,7 +374,8 @@ pub(super) fn spawn_headless_target(
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
     };
-    let args = build_chromium_launch_args_for_mode(
+    let args = build_chromium_launch_args_for_binary(
+        Some(binary),
         &profile_dir,
         width,
         height,

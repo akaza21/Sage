@@ -161,21 +161,20 @@ pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
     no_frag[..end].to_owned()
 }
 
-const EXACT_SENSITIVE_PARAM_KEYS: &[&str] = &[
-    "code",
-    "key",
-    "state",
-    "nonce",
-    "api_key",
-    "access_key",
-    "secret_key",
-    "private_key",
-    "auth_code",
-    "access_code",
-    "verification_code",
+const BENIGN_PARAM_KEYS: &[&str] = &[
+    "country_code",
+    "language_code",
+    "currency_code",
+    "postal_code",
+    "zip_code",
+    "sort_key",
 ];
 
+const EXACT_SENSITIVE_PARAM_KEYS: &[&str] = &["state", "nonce"];
+
 const SEGMENT_SENSITIVE_PARAM_KEYS: &[&str] = &[
+    "code",
+    "key",
     "token",
     "apikey",
     "secret",
@@ -199,7 +198,7 @@ const SEGMENT_SENSITIVE_PARAM_KEYS: &[&str] = &[
 
 pub(super) fn is_sensitive_param_key(key: &str) -> bool {
     let lower = key.trim().to_ascii_lowercase();
-    if lower.is_empty() {
+    if lower.is_empty() || BENIGN_PARAM_KEYS.contains(&lower.as_str()) {
         return false;
     }
     EXACT_SENSITIVE_PARAM_KEYS.contains(&lower.as_str())

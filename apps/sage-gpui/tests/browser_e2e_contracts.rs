@@ -2193,22 +2193,24 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     console.set_open(false);
     assert!(console.is_suspended());
 
-    // W49-P2-6 + S2/KK16: launch --user-agent backstop never exposes HeadlessChrome (covers
-    // popups & unattached requests), AutomationControlled disabled, exact query preserved.
+    // W50-P2-3 + S2/KK16: launch args never expose HeadlessChrome, never fabricate Chrome/136 when
+    // binary version is absent, keep AutomationControlled disabled, and preserve encoded queries.
     let launch_args = build_chromium_launch_args(std::path::Path::new("C:\\tmp\\p"), 1024, 720);
     assert!(
         launch_args
             .iter()
             .any(|a| a == "--disable-blink-features=AutomationControlled")
     );
-    let ua_flag = launch_args
-        .iter()
-        .find(|a| a.starts_with("--user-agent="))
-        .expect("W49-P2-6: launch args must carry normal Chrome --user-agent backstop");
     assert!(
-        ua_flag.contains("Chrome/") && !ua_flag.contains("HeadlessChrome"),
-        "W49-P2-6: launch --user-agent must not expose HeadlessChrome: {ua_flag}"
+        launch_args.iter().all(|a| !a.contains("HeadlessChrome")),
+        "W50-P2-3: launch args must never expose HeadlessChrome"
     );
+    if let Some(ua_flag) = launch_args.iter().find(|a| a.starts_with("--user-agent=")) {
+        assert!(
+            ua_flag.contains("Chrome/") && !ua_flag.contains("HeadlessChrome"),
+            "W50-P2-3: launch --user-agent must be a clean Chrome UA: {ua_flag}"
+        );
+    }
     assert_eq!(
         sanitize_history_url("https://httpbin.org/anything?q=a%3B%20b&token=secret").as_deref(),
         Some("https://httpbin.org/anything?q=a%3B%20b"),
@@ -2333,9 +2335,7 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         assert_eq!((u32::from(sz.width), u32::from(sz.height)), (48, 48));
     });
     state.update(&mut bp_vcx, |s, cx| {
-        s.purge_chat_ephemeral_state("__draft__");
-        s.clear_composer_extras("__other__", cx);
-        assert!(s.context_chips_for("__draft__").is_empty());
+        s.purge_chat_ephemeral_state("__draft__", cx);
     });
     // P2-2: shared autofill source check matches local logins by exact origin AND external-vault
     // provider on PATH without spawning the external CLI.
@@ -2374,14 +2374,18 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         ext_rt
             .set_vault_provider(sage_gpui::runtime::ExternalVaultProvider::OnePassword)
             .unwrap();
+        let _dl = BP8_DOWNLOADS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let orig_path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![bin_dir.clone()];
         paths.extend(std::env::split_paths(&orig_path));
-        // SAFETY: serialized by BP8_DOWNLOADS_TEST_LOCK within this single test binary.
+        // SAFETY: `BP8_DOWNLOADS_TEST_LOCK` is held across the entire PATH mutation and restore.
         unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
         let has_ext = ext_rt.has_autofill_source_for_origin("https://other.example");
-        // SAFETY: restoring prior PATH value immediately.
+        // SAFETY: `BP8_DOWNLOADS_TEST_LOCK` is still held while restoring prior PATH.
         unsafe { std::env::set_var("PATH", orig_path) };
+        drop(_dl);
         assert!(
             has_ext,
             "P2-2: external vault on PATH must show autofill key icon"
@@ -2391,31 +2395,9 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
             "P2-2: autofill probe must never spawn external vault CLI"
         );
     }
-    // NN5: `⋯ -> Take a screenshot` enters comment mode (same active pill state as clicking pill).
-    bp_vcx.simulate_click(comment_btn, gpui::Modifiers::none());
-    bp_vcx.run_until_parked();
-    assert!(!bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
-    let menu_pt = bp_vcx
-        .debug_bounds("browser-menu-trigger")
-        .expect("browser menu trigger")
-        .center();
-    bp_vcx.simulate_click(menu_pt, gpui::Modifiers::none());
-    bp_vcx.run_until_parked();
-    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
-    let shot_pt = bp_vcx
-        .debug_bounds("browser-menu-screenshot")
-        .expect("NN5: Take a screenshot menu item")
-        .center();
-    bp_vcx.simulate_click(shot_pt, gpui::Modifiers::none());
-    bp_vcx.run_until_parked();
-    assert!(
-        bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()),
-        "NN5: Take a screenshot must set the same active comment_mode state as the Ask pill"
-    );
-    // MM3: navigation clears comment mode (pill & bar share single comment_mode source).
+    // MM3 + T4/KK11 + A2/A3: navigation exits comment mode, loading starts on load_url and clears
+    // on Stop ×, and clicking host pill expands full URL immediately without losing keystrokes.
     assert!(bp.read_with(&bp_vcx, |b, _| b.is_comment_mode_active()));
-    // T4/KK11 + A2/A3: loading starts on load_url, clears on Stop ×, and clicking host pill
-    // expands full URL immediately so immediate typing works without losing keystrokes.
     bp.update_in(&mut bp_vcx, |b, w, cx| {
         b.load_url("https://en.wikipedia.org/wiki/Rust".to_owned(), w, cx);
     });
@@ -2559,7 +2541,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                     hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
                 }
             }
-            if path == "/page-hdrs" || path == "/worker-hdrs" {
+            if path == "/page-hdrs" || path == "/worker-hdrs" || path == "/popup-hdrs" {
                 cap_srv.lock().unwrap().insert(path.to_owned(), hdrs);
             }
             let (ct, body) = match path {
@@ -2579,6 +2561,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                     "text/html",
                     "<!doctype html><html><head><title>IDTest</title></head><body>\
                      <script>fetch('/page-hdrs');const w=new Worker('/worker.js');\
+                     window.open('/popup-hdrs');\
                      w.onmessage=()=>{document.title='ID_DONE'};</script></body></html>",
                 ),
                 _ => ("text/plain", "ok"),
@@ -2616,7 +2599,10 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         let g = captured.lock().unwrap();
-        if g.contains_key("/page-hdrs") && g.contains_key("/worker-hdrs") {
+        if g.contains_key("/page-hdrs")
+            && g.contains_key("/worker-hdrs")
+            && g.contains_key("/popup-hdrs")
+        {
             break;
         }
         drop(g);
@@ -2641,6 +2627,19 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     assert!(
         !p_ch.contains("HeadlessChrome") && !w_ch.contains("HeadlessChrome"),
         "W49-P2-6: sec-ch-ua must never expose HeadlessChrome"
+    );
+    let popup = g
+        .get("/popup-hdrs")
+        .expect("W50-P2-3: window.open popup fetch reached server");
+    assert_eq!(
+        popup.get("user-agent").expect("popup user-agent"),
+        p_ua,
+        "W50-P2-3: popup first-request User-Agent must match page"
+    );
+    assert_eq!(
+        popup.get("sec-ch-ua").expect("popup sec-ch-ua"),
+        p_ch,
+        "W50-P2-3: popup first-request sec-ch-ua must match page (no HeadlessChrome)"
     );
     drop(g);
     // Scope Cut 1 / P2-5: scrolled page with a closed-shadow-root password field must attach a

@@ -103,7 +103,7 @@ impl AgentRightPane {
             let scaled = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::state::WorkbenchState::downscale_render_image(
+                    crate::browser::downscale_render_image(
                         &frame_img,
                         THUMB_MAX_W,
                         THUMB_MAX_H,

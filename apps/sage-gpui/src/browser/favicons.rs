@@ -223,6 +223,60 @@ pub fn render_site_favicon(url: Option<&str>, size_px: f32, fallback_color: Hsla
         .into_any_element()
 }
 
+/// Packs raw top-down 32-bit BGRA pixels into a 54-byte uncompressed BMP (`apps/sage-gpui` keeps
+/// `image`/`smallvec` out of direct deps under `--locked`) and builds a `RenderImage`.
+fn bgra_to_render_image(
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    svg: SvgRenderer,
+) -> Option<Arc<RenderImage>> {
+    let pixel_bytes = u32::try_from(bgra.len()).ok()?;
+    let file_size = 54u32.checked_add(pixel_bytes)?;
+    let mut header = [0u8; 54];
+    header[0..2].copy_from_slice(b"BM");
+    header[2..6].copy_from_slice(&file_size.to_le_bytes());
+    header[10..14].copy_from_slice(&54u32.to_le_bytes());
+    header[14..18].copy_from_slice(&40u32.to_le_bytes());
+    header[18..22].copy_from_slice(&width.to_le_bytes());
+    header[22..26].copy_from_slice(&(-(height as i32)).to_le_bytes());
+    header[26..28].copy_from_slice(&1u16.to_le_bytes());
+    header[28..30].copy_from_slice(&32u16.to_le_bytes());
+    header[34..38].copy_from_slice(&pixel_bytes.to_le_bytes());
+    let mut bmp = Vec::with_capacity(file_size as usize);
+    bmp.extend_from_slice(&header);
+    bmp.extend_from_slice(bgra);
+    Image::from_bytes(ImageFormat::Bmp, bmp)
+        .to_image_data(svg)
+        .ok()
+}
+
+/// Downscales a decoded `RenderImage` into `(max_w, max_h)` using the shared BGRA box downsampler
+/// (`W49-P2-7`, `P2-1`, `P3-6`).
+pub(crate) fn downscale_render_image(
+    src: &RenderImage,
+    max_w: u32,
+    max_h: u32,
+    svg: SvgRenderer,
+) -> Option<Arc<RenderImage>> {
+    let sz = src.size(0);
+    let (sw, sh) = (u32::from(sz.width), u32::from(sz.height));
+    let bytes = src.as_bytes(0)?;
+    if sw == 0
+        || sh == 0
+        || bytes.len() != (sw as usize).checked_mul(sh as usize)?.checked_mul(4)?
+    {
+        return None;
+    }
+    let scale = (max_w as f64 / sw as f64)
+        .min(max_h as f64 / sh as f64)
+        .min(1.0);
+    let tw = ((sw as f64 * scale).round() as u32).clamp(1, max_w);
+    let th = ((sh as f64 * scale).round() as u32).clamp(1, max_h);
+    let scaled = super::downsample_bgra(bytes, sw, sh, tw, th);
+    bgra_to_render_image(tw, th, &scaled, svg)
+}
+
 impl super::BrowserPane {
     pub(super) fn apply_captured_favicon(
         &self,

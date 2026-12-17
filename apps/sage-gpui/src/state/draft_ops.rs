@@ -409,7 +409,7 @@ impl WorkbenchState {
         }
         if let Some(priv_pid) = old_private_pid {
             let _ = self.runtime.archive_chat(priv_pid, old_cid);
-            self.purge_chat_ephemeral_state(old_cid);
+            self.purge_chat_ephemeral_state(old_cid, cx);
             self.reload_bootstrap_selecting(Some(new_cid));
         }
         self.composer_drafts.remove(DRAFT_CHAT_KEY);

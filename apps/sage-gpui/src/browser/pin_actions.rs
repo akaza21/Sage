@@ -140,6 +140,7 @@ impl BrowserPane {
                 .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.pin_task = None;
                 this.pinned_apps = apps;
                 cx.notify();
             });
@@ -194,6 +195,12 @@ impl BrowserPane {
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| super::omnibox::format_display_url(&normalized, false));
         let live_pane = browser.as_ref().and_then(|w| w.upgrade());
+        if live_pane
+            .as_ref()
+            .is_some_and(|p| p.read(cx).pin_task.is_some())
+        {
+            return;
+        }
         let pane_project = live_pane
             .as_ref()
             .map(|b| b.read(cx).pinned_project_id.clone());
@@ -224,6 +231,9 @@ impl BrowserPane {
                 })
                 .await;
             state.update(cx, |s, cx| {
+                if let Some(b) = browser.as_ref() {
+                    let _ = b.update(cx, |pane, _| pane.pin_task = None);
+                }
                 match outcome {
                     Ok((pinned, updated)) => {
                         if let Some(b) = browser {
@@ -256,6 +266,9 @@ impl BrowserPane {
     }
 
     pub(super) fn submit_pin_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.pin_task.is_some() {
+            return;
+        }
         let title = self.pin_title_input.read(cx).value().to_string();
         let raw_url = self.pin_url_input.read(cx).value().to_string();
         let normalized = match fetch::validate_and_normalize_url(&raw_url) {
@@ -275,6 +288,7 @@ impl BrowserPane {
                     })
                     .await;
             let _ = this.update(cx, |this, cx| {
+                this.pin_task = None;
                 match outcome {
                     Ok(updated) => {
                         this.pinned_apps = updated;

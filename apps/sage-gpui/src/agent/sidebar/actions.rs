@@ -186,7 +186,7 @@ pub(super) fn archive_chat_with_undo(
             s.clear_project_split_if_contains(pid, cid);
             s.prune_chat_from_history(cid);
             s.clear_review_if_chat(cid);
-            s.purge_chat_ephemeral_state(cid);
+            s.purge_chat_ephemeral_state(cid, cx);
             s.undo_archive = Some(ArchivedUndo {
                 project_id: pid.to_owned(),
                 chat_id: cid.to_owned(),
@@ -228,7 +228,7 @@ pub(super) fn delete_archived_chat_confirmed(
     state.update(cx, |s, cx| {
         match s.runtime.delete_archived_chat(pid, cid) {
             Ok(()) => {
-                s.purge_chat_ephemeral_state(cid);
+                s.purge_chat_ephemeral_state(cid, cx);
                 s.prune_chat_from_history(cid);
                 s.clear_review_if_chat(cid);
                 if s.undo_archive.as_ref().is_some_and(|u| u.chat_id == cid) {
@@ -268,7 +268,7 @@ pub(super) fn remove_project_with_cleanup(
                     s.push_toast(format!("Remove incomplete: {reason}"), true);
                 } else {
                     for cid in &chat_ids {
-                        s.purge_chat_ephemeral_state(cid);
+                        s.purge_chat_ephemeral_state(cid, cx);
                         s.prune_chat_from_history(cid);
                         s.clear_review_if_chat(cid);
                     }

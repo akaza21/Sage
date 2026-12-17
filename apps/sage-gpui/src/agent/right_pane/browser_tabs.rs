@@ -69,7 +69,6 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        crate::state::WorkbenchState::drain_dropped_chip_thumbnails(cx);
         let (pending_navs, pending_unloads, tabs_snapshot, active_visible_id, hover_sig) =
             self.state.update(cx, |s, _| {
                 let navs = std::mem::take(&mut s.pending_browser_navs);

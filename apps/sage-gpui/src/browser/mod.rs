@@ -66,7 +66,9 @@ pub use downloads_actions::{
 };
 pub use downloads_ops::{complete_save_as_download, handle_cdp_download_event};
 pub use favicons::{cache_favicon_png, decode_admitted_favicon_data_url, render_site_favicon};
-pub(crate) use favicons::{flush_dropped_favicons, hydrate_favicons_from_history};
+pub(crate) use favicons::{
+    downscale_render_image, flush_dropped_favicons, hydrate_favicons_from_history,
+};
 pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
     cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
