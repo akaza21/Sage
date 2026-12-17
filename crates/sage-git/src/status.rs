@@ -42,17 +42,23 @@ async fn status_inner(
             RepositoryBoundary::Exact => {
                 status_cache::record_exact_boundary(workspace.root(), ref_stamp);
             }
-            RepositoryBoundary::Nested => {
-                return Ok(RootRepositoryStatus::repository_subdirectory(
-                    workspace.root_id(),
-                    started.elapsed().as_millis() as u64,
-                ));
-            }
-            RepositoryBoundary::NotRepository => {
-                return Ok(RootRepositoryStatus::not_repository(
-                    workspace.root_id(),
-                    started.elapsed().as_millis() as u64,
-                ));
+            boundary => {
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                return Ok(match (unusable_git_entry(workspace.root()), boundary) {
+                    (Some(message), _) => RootRepositoryStatus {
+                        message: Some(message.into()),
+                        ..RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms)
+                    },
+                    (None, RepositoryBoundary::Nested) => {
+                        RootRepositoryStatus::repository_subdirectory(
+                            workspace.root_id(),
+                            elapsed_ms,
+                        )
+                    }
+                    (None, _) => {
+                        RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms)
+                    }
+                });
             }
         }
     }
@@ -182,6 +188,24 @@ async fn status_inner(
         changes_overflowed,
         elapsed_ms: started.elapsed().as_millis() as u64,
         message: None,
+    })
+}
+
+/// The root holds its own `.git`, yet Git did not open it as this folder's
+/// repository: a damaged `.git` directory, a `gitdir:` file naming a moved or
+/// missing Git directory (a relocated submodule or worktree), or one Git
+/// refuses to trust. Saying so beats calling the folder "not a repository" or
+/// pointing at a parent repository Git fell back to.
+fn unusable_git_entry(root: &std::path::Path) -> Option<&'static str> {
+    let entry = root.join(".git");
+    std::fs::symlink_metadata(&entry).ok()?;
+    Some(if entry.is_file() {
+        "This folder's .git file points to a Git directory that is missing or unreadable, \
+         as after moving a submodule or worktree. Fix the gitdir path in .git or remove it \
+         to use Source Control."
+    } else {
+        "This folder's .git directory is not a Git repository Git can open: it may be \
+         damaged or owned by another user. Repair it, or remove it to use Source Control."
     })
 }
 
