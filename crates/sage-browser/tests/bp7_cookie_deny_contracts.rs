@@ -276,5 +276,56 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
     .expect("uncanceled publish_staged delivers full payload");
     assert_eq!(std::fs::read(&published).unwrap().len(), big_bytes.len());
 
+    // W54-P2-1: 100 rapid dynamic title changes on one visit update `nav.title` live while
+    // recording at most ONE history title write (initial title kept, zero queue flooding/visit loss).
+    // Fails on dcd13e536, which sent 100 `record_title` writes and overwrote history to "Tick 100".
+    {
+        let hist = sage_browser::BrowsingHistory::open(base.join("hist.sqlite"));
+        let mut nav = sage_browser::TabNavigation::new(false);
+        assert!(nav.start(1, "https://ticker.example/page"));
+        assert!(nav.finish("browser-1", 1, Some("https://ticker.example/page"), &hist));
+        assert!(nav.set_document_title(
+            "browser-1",
+            "https://ticker.example/page",
+            "Initial Title",
+            &hist,
+        ));
+        for i in 1..=100 {
+            assert!(nav.set_document_title(
+                "browser-1",
+                "https://ticker.example/page",
+                &format!("Tick {i}"),
+                &hist,
+            ));
+        }
+        assert_eq!(nav.title.as_deref(), Some("Tick 100"));
+        assert!(nav.start(2, "https://after.example/"));
+        assert!(nav.finish("browser-1", 2, Some("https://after.example/"), &hist));
+        assert!(nav.set_document_title("browser-1", "https://after.example/", "After", &hist));
+        assert!(nav.start(3, "https://api.example/raw.json"));
+        assert!(nav.finish("browser-1", 3, Some("https://api.example/raw.json"), &hist));
+        assert!(!nav.set_document_title("browser-1", "https://api.example/raw.json", "", &hist));
+        let visits = hist.page(String::new(), None, 16).unwrap().visits;
+        let ticker = visits
+            .iter()
+            .find(|v| v.url == "https://ticker.example/page")
+            .expect("ticker visit present");
+        assert_eq!(
+            ticker.title.as_deref(),
+            Some("Initial Title"),
+            "W54-P2-1: rapid title churn must not emit unbounded history title overwrites"
+        );
+        let after = visits
+            .iter()
+            .find(|v| v.url == "https://after.example/")
+            .expect("visit after 100 title ticks must not be dropped");
+        assert_eq!(after.title.as_deref(), Some("After"));
+        let raw_json = visits
+            .iter()
+            .find(|v| v.url == "https://api.example/raw.json")
+            .expect("untitled JSON visit present");
+        assert_eq!(raw_json.title, None);
+    }
+
     let _ = std::fs::remove_dir_all(&base);
 }

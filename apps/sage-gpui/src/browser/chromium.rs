@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -52,9 +52,8 @@ pub(super) struct ChromiumSession {
     pub(super) device_scale: f64,
     mobile: bool,
     dark_mode: bool,
-    pub(super) window_bounds: Option<(i64, u32, u32)>,
-    pub(super) window_bounds_warned: bool,
     pub(super) screencast_active: bool,
+    last_title_poll: Option<Instant>,
     pub(super) last_title: String,
     pub(super) last_url: String,
     pub(super) last_can_go_back: bool,
@@ -67,7 +66,7 @@ pub(super) struct ChromiumSession {
     pub(super) favicon_attempts: Option<(String, u8)>,
     pub(super) favicon_in_flight: Arc<AtomicBool>,
     popup_rx: Option<mpsc::Receiver<(String, String)>>,
-    pub(super) popup_host: Option<(Arc<SharedBrowserHost>, String)>,
+    popup_host: Option<(Arc<SharedBrowserHost>, String)>,
     target_destroyed: Option<Arc<AtomicBool>>,
     pub(super) find_frame_id: Option<String>,
     pub(super) find_world_id: Option<i64>,
@@ -114,9 +113,8 @@ impl ChromiumSession {
             device_scale: vp.device_scale,
             mobile: vp.mobile,
             dark_mode,
-            window_bounds: None,
-            window_bounds_warned: false,
             screencast_active: false,
+            last_title_poll: None,
             last_title: String::new(),
             last_url: String::new(),
             last_can_go_back: false,
@@ -197,10 +195,7 @@ impl ChromiumSession {
     fn init_page(&mut self) -> Result<(), CdpError> {
         self.send_cdp("Page.enable", json!({}))?;
         self.apply_device_metrics()?;
-        self.send_cdp(
-            "Emulation.setEmulatedMedia",
-            emulated_color_scheme_params(self.dark_mode),
-        )?;
+        self.apply_color_scheme()?;
         if let Some(cfg) = self.sandbox.clone() {
             let intercept_cfg = cfg.clone();
             self.bus.set_session_interceptor(
@@ -247,40 +242,38 @@ impl ChromiumSession {
         &mut self,
         timeout: Duration,
     ) -> Result<FrameSnapshot, CdpError> {
+        // W54-P3-3: share one deadline across all capture RPCs and stamp the exact clip origin.
+        let deadline = Instant::now() + timeout;
+        let rem = || {
+            deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or_else(|| CdpError::Timeout("Browser capture timed out".into()))
+        };
         self.drain_and_process_events();
-        let _ = self.read_nav_state_timeout(timeout)?;
+        let _ = self.read_nav_state_timeout(rem()?)?;
         let (vw, vh) = (self.viewport_width, self.viewport_height);
-        let mut lm_before = self.layout_metrics_timeout(timeout).ok();
-        let (mut shot, mut lm_after) = (Value::Null, None);
-        for attempt in 0..2 {
-            let params = match lm_before {
-                Some(m) => json!({
-                    "format": "jpeg", "quality": 90, "fromSurface": true,
-                    "clip": { "x": m.page_x, "y": m.page_y, "width": vw, "height": vh, "scale": 1 },
-                }),
-                None => json!({ "format": "jpeg", "quality": 90, "fromSurface": true }),
-            };
-            shot = self.bus.send_command_timeout(
-                Some(&self.session_id),
-                "Page.captureScreenshot",
-                params,
-                timeout,
-            )?;
-            lm_after = self.layout_metrics_timeout(timeout).ok();
-            // W53-P3-4: recapture once if scroll moved during capture; never stamp a stale offset.
-            let moved = lm_before.zip(lm_after).is_some_and(|(b, a)| {
-                (b.page_x - a.page_x).abs() > 1.0 || (b.page_y - a.page_y).abs() > 1.0
-            });
-            if attempt == 0 && moved {
-                lm_before = lm_after;
-                continue;
-            }
-            break;
-        }
-        let scroll = lm_after.map(|m| (m.page_x, m.page_y));
+        let lm = self.layout_metrics_timeout(rem()?).ok();
+        let (cap_scale, _, _) = capped_frame_dims(vw, vh, self.device_scale);
+        let params = match lm {
+            Some(m) => json!({
+                "format": "jpeg", "quality": 90,
+                "clip": { "x": m.page_x, "y": m.page_y, "width": vw, "height": vh, "scale": cap_scale },
+            }),
+            None => json!({ "format": "jpeg", "quality": 90 }),
+        };
+        let shot = self.bus.send_command_timeout(
+            Some(&self.session_id),
+            "Page.captureScreenshot",
+            params,
+            rem()?,
+        )?;
+        let scroll = lm.map(|m| (m.page_x, m.page_y));
         if let Some(s) = scroll {
             self.audio.last_scroll = s;
         }
+        // W54-P3-2: drain pre-capture screencast frames so none paint out of order after capture.
+        self.drain_and_process_events();
         self.audio.pending_screencast = None;
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
@@ -289,13 +282,23 @@ impl ChromiumSession {
     }
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
-        // R4: omit `maxWidth`/`maxHeight` so Viz does not downscale by `maxWidth / deviceScaleFactor`.
-        self.send_cdp("Page.startScreencast", screencast_params())?;
+        let (_, max_w, max_h) =
+            capped_frame_dims(self.viewport_width, self.viewport_height, self.device_scale);
+        self.bus.send_command_timeout(
+            Some(&self.session_id),
+            "Page.startScreencast",
+            json!({
+                "format": "jpeg", "quality": 90,
+                "maxWidth": max_w, "maxHeight": max_h, "everyNthFrame": 1,
+            }),
+            super::cdp_pipe::INPUT_TIMEOUT,
+        )?;
         self.screencast_active = true;
         Ok(())
     }
 
     pub(super) fn stop_screencast(&mut self) -> Result<(), CdpError> {
+        self.audio.pending_screencast = None;
         if !self.screencast_active {
             return Ok(());
         }
@@ -303,18 +306,22 @@ impl ChromiumSession {
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
     }
 
-    pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
-        self.dark_mode = dark_mode;
+    fn apply_color_scheme(&mut self) -> Result<(), CdpError> {
         self.send_cdp(
             "Emulation.setEmulatedMedia",
             emulated_color_scheme_params(self.dark_mode),
-        )?;
+        )
+        .map(|_| ())
+    }
+
+    pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
+        self.dark_mode = dark_mode;
+        self.apply_color_scheme()?;
         thread::sleep(Duration::from_millis(40));
         self.capture_frame()
     }
 
     fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
-        self.sync_window_bounds();
         self.send_cdp(
             "Emulation.setDeviceMetricsOverride",
             json!({
@@ -348,23 +355,29 @@ impl ChromiumSession {
 
     pub(super) fn take_nav_meta_update(&mut self) -> Option<(String, String, bool, bool, bool)> {
         self.drain_and_process_events();
-        if std::mem::take(&mut self.audio.nav_meta_dirty) {
-            let (title, url, back, fwd) = self.read_nav_state().ok()?;
-            return Some((title, url, back, fwd, self.last_is_error_page));
+        let nav_dirty = self.audio.nav_meta_dirty;
+        let title_due = self.audio.title_dirty
+            && self
+                .last_title_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(100));
+        if !nav_dirty && !title_due {
+            return None;
         }
-        let title = self
-            .audio
-            .live_title
-            .take()
-            .filter(|t| !self.last_is_error_page && *t != self.last_title)?;
-        self.last_title = title.clone();
-        Some((
-            title,
+        if !nav_dirty {
+            self.last_title_poll = Some(Instant::now());
+        }
+        let prev = (
+            self.last_title.clone(),
             self.last_url.clone(),
             self.last_can_go_back,
             self.last_can_go_forward,
-            false,
-        ))
+            self.last_is_error_page,
+        );
+        let (title, url, back, fwd) = self
+            .read_nav_state_timeout(super::cdp_pipe::INPUT_TIMEOUT)
+            .ok()?;
+        let next = (title, url, back, fwd, self.last_is_error_page);
+        (next != prev).then_some(next)
     }
 
     pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
@@ -386,14 +399,14 @@ impl ChromiumSession {
     }
 
     pub(super) fn restart_screencast_if_active(&mut self) {
+        self.audio.pending_screencast = None;
         if self.screencast_active {
-            let sid = Some(self.session_id.as_str());
-            let _ = self
-                .bus
-                .send_command_async(sid, "Page.stopScreencast", json!({}));
-            let _ = self
-                .bus
-                .send_command_async(sid, "Page.startScreencast", screencast_params());
+            self.screencast_active = false;
+            let _ = self.bus.send_command_async(
+                Some(&self.session_id),
+                "Page.stopScreencast",
+                json!({}),
+            );
         }
     }
 
@@ -403,6 +416,13 @@ impl ChromiumSession {
     }
 }
 
-fn screencast_params() -> Value {
-    json!({ "format": "jpeg", "quality": 90, "everyNthFrame": 1 })
+fn capped_frame_dims(vw: u32, vh: u32, dsf: f64) -> (f64, u32, u32) {
+    let raw_w = f64::from(vw.max(1)) * dsf;
+    let raw_h = f64::from(vh.max(1)) * dsf;
+    let cap = (4096.0 / raw_w.max(raw_h)).min(1.0);
+    (
+        cap,
+        (raw_w * cap).round().clamp(240.0, 4096.0) as u32,
+        (raw_h * cap).round().clamp(240.0, 4096.0) as u32,
+    )
 }

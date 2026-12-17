@@ -272,11 +272,13 @@ impl BrowserPane {
             if self.nav_seq == seq {
                 self.apply_live_frame(frame, cx);
             } else if seq == 0 && matches!(self.surface, EngineSurface::Live(_)) {
+                // W54-P2-1: title-only changes travel through `batch.nav_meta` in place; never
+                // run `apply_live_frame` (history writes + Find re-runs) on title ticks.
                 let meta_changed = self.current_url.as_deref() != Some(frame.url.as_str())
                     || self
                         .last_live_frame
                         .as_ref()
-                        .is_some_and(|p| p.nav_gen != frame.nav_gen || p.title != frame.title);
+                        .is_some_and(|p| p.nav_gen != frame.nav_gen);
                 if meta_changed {
                     self.apply_live_frame(frame, cx);
                 } else {
@@ -291,29 +293,8 @@ impl BrowserPane {
             self.nav.loading = loading;
             self.sync_tab_meta(cx);
         }
-        if let Some((title, url, back, fwd, is_error)) = batch.nav_meta {
-            self.can_go_back = back;
-            self.can_go_forward = fwd;
-            if let EngineSurface::Live(ref mut live) = self.surface {
-                // LL2/P2-2: clear previous title whenever navigating to a different URL so
-                // title-less pages (JSON, plain text, images) fall back to their host.
-                if !title.trim().is_empty() || is_error || url != live.url {
-                    live.title = title;
-                }
-                live.url = url.clone();
-                live.can_go_back = back;
-                live.can_go_forward = fwd;
-                live.is_error_page = is_error;
-            }
-            if !url.is_empty() && !is_error {
-                self.current_url = Some(url.clone());
-                if !self.url_focused && !self.url_dirty {
-                    let show_full = self.state.read(cx).browser_prefs.show_full_url;
-                    self.pending_url_sync =
-                        Some(super::omnibox::format_display_url(&url, show_full));
-                }
-            }
-            self.sync_tab_meta(cx);
+        if let Some(meta) = batch.nav_meta {
+            self.apply_nav_meta(meta, cx);
         }
         if let Some((origin, png)) = batch.favicon {
             self.apply_captured_favicon(&origin, &png, cx);

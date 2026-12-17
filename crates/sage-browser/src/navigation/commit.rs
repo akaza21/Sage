@@ -1,7 +1,5 @@
 use super::TabNavigation;
-use crate::{
-    browsing_history::BrowsingHistory, favicon::admitted_data_url, history::HistoryFinish,
-};
+use crate::{browsing_history::BrowsingHistory, favicon::admitted_data_url};
 use sage_core::browser_url::admit_url;
 
 impl TabNavigation {
@@ -29,30 +27,18 @@ impl TabNavigation {
         if url.is_some_and(|url| admit_url(url).is_err()) {
             return false;
         }
-        let outcome = self.history.finish(navigation_id, url);
-        let traversed = matches!(outcome, HistoryFinish::Traversed);
-        self.fallback_url = match outcome {
-            HistoryFinish::Retry(retry) => Some(retry),
-            HistoryFinish::NewVisit | HistoryFinish::Traversed => None,
-        };
-        if self.history.take_failure() {
-            self.last_error = Some("Back or Forward could not reach the saved page");
-            self.loading = false;
-        } else if self.fallback_url.is_none() {
-            let previous = std::mem::replace(&mut self.committed_url, url.map(str::to_owned));
-            if previous.as_deref() != url {
-                self.title = None;
-            }
-            if let Some(url) = url
-                && visit
-                && !traversed
-                && (previous.as_deref() != Some(url) || self.visited_url.as_deref() != Some(url))
-            {
-                let queued = browsing_history.record_visit(label, url, None);
-                self.visited_url = queued.then(|| url.to_owned());
-            }
-            self.loading = false;
+        let previous = std::mem::replace(&mut self.committed_url, url.map(str::to_owned));
+        if previous.as_deref() != url {
+            self.title = None;
         }
+        if let Some(url) = url
+            && visit
+            && (previous.as_deref() != Some(url) || self.visited_url.as_deref() != Some(url))
+        {
+            let queued = browsing_history.record_visit(label, url, None);
+            self.visited_url = queued.then(|| url.to_owned());
+        }
+        self.loading = false;
         self.revision = self.revision.wrapping_add(1);
         self.document_revision = self.document_revision.wrapping_add(1);
         true
@@ -70,47 +56,23 @@ impl TabNavigation {
         if admit_url(url).is_err() {
             return false;
         }
-        if (self.loading && !self.history.pending_target_is(url))
+        if self.loading
             || self.last_error.is_some()
             || self.committed_url.is_none()
             || self.committed_url.as_deref() == Some(url)
         {
             return false;
         }
-        let outcome = self.history.same_document(url);
-        let traversed = matches!(outcome, HistoryFinish::Traversed);
-        self.fallback_url = match outcome {
-            HistoryFinish::Retry(retry) => Some(retry),
-            HistoryFinish::NewVisit | HistoryFinish::Traversed => None,
-        };
-        if self.history.take_failure() {
-            self.last_error = Some("Back or Forward could not reach the saved page");
-            self.loading = false;
-        } else if self.fallback_url.is_none() {
-            let cross_doc = !same_document;
-            if cross_doc {
-                self.title = None;
-            }
-            if !traversed {
-                if cross_doc {
-                    let queued = browsing_history.record_visit(label, url, None);
-                    self.visited_url = queued.then(|| url.to_owned());
-                } else {
-                    record_same_document(browsing_history, label, self, url);
-                }
-            } else if self.visited_url.is_some() && self.visited_url == self.committed_url {
-                let queued = if cross_doc {
-                    browsing_history.record_visit(label, url, None)
-                } else {
-                    browsing_history.record_same_document(label, url, self.title.as_deref())
-                };
-                self.visited_url = queued.then(|| url.to_owned());
-            }
-            self.committed_url = Some(url.to_owned());
-            self.loading = false;
+        let cross_doc = !same_document;
+        if cross_doc {
+            self.title = None;
+            let queued = browsing_history.record_visit(label, url, None);
+            self.visited_url = queued.then(|| url.to_owned());
         } else {
-            self.loading = true;
+            record_same_document(browsing_history, label, self, url);
         }
+        self.committed_url = Some(url.to_owned());
+        self.loading = false;
         self.revision = self.revision.wrapping_add(1);
         self.document_revision = self.document_revision.wrapping_add(1);
         true
@@ -130,7 +92,10 @@ impl TabNavigation {
         if self.title == title {
             return false;
         }
+        // W54-P2-1: record the document title into BrowsingHistory at most once per visit so rapid
+        // dynamic title churn (timers, unread counters, scroll tickers) never floods the write queue.
         if let Some(title) = &title
+            && self.title.is_none()
             && self.visited_url.as_deref() == Some(url)
         {
             browsing_history.record_title(label, title);

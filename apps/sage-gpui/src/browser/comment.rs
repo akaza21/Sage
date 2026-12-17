@@ -190,9 +190,6 @@ impl BrowserPane {
                     self.toast(CAPTURE_SAFE_NOTICE, false, cx);
                 }
                 self.annotation.selected_ordinal = Some(ordinal);
-                if let super::EngineSurface::Live(frame) = &mut self.surface {
-                    frame.scroll_offset = Some(pick.scroll_offset);
-                }
                 self.annotation.marks.push(PendingAnnotation {
                     ordinal,
                     picked: pick.picked,

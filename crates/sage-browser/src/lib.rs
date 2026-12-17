@@ -10,7 +10,6 @@ mod downloads;
 mod element;
 mod error;
 mod favicon;
-mod history;
 mod mcp;
 mod navigation;
 mod passwords;
@@ -118,7 +117,6 @@ pub use element::{
     redacted as redacted_element, render_prompt as render_element_prompt,
 };
 pub use favicon::MAX_FAVICON_BYTES;
-pub use history::{BrowserHistory, HistoryFinish, MAX_BROWSER_HISTORY};
 #[cfg(all(windows, any(test, feature = "test-support"), debug_assertions))]
 pub use mcp::transport::windows::connect_for_test;
 #[cfg(windows)]

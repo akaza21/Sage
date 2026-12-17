@@ -22,7 +22,6 @@ pub(super) struct CommentPickResult {
     pub screenshot_png: Option<Vec<u8>>,
     pub screenshot_withheld: bool,
     pub doc_rect: (f64, f64, f64, f64),
-    pub scroll_offset: (f64, f64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,7 +154,6 @@ impl ChromiumSession {
                 page.rect.width,
                 page.rect.height,
             ),
-            scroll_offset: (sx, sy),
         })
     }
 
@@ -220,7 +218,6 @@ impl ChromiumSession {
             screenshot_png,
             screenshot_withheld,
             doc_rect: (rect.x + sx, rect.y + sy, rect.width, rect.height),
-            scroll_offset: (sx, sy),
         })
     }
 
@@ -330,6 +327,9 @@ impl ChromiumSession {
                     }),
                 )
                 .map_err(|e| e.into_message())?;
+            // W55: discard any transient clip-sized screencast frame emitted during clipped shot.
+            self.drain_and_process_events();
+            self.audio.pending_screencast = None;
             let snap = self
                 .send_cdp(
                     "DOMSnapshot.captureSnapshot",

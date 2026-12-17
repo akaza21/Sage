@@ -330,19 +330,23 @@ impl ChromiumSession {
                 }
                 continue;
             }
-            if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
-                self.bus.send_command_async(
-                    Some(&self.session_id),
-                    "Page.screencastFrameAck",
-                    json!({ "sessionId": sid }),
-                )?;
-            }
+            super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
             latest = Some(msg);
         }
         let Some(msg) = latest else {
             return Ok(None);
         };
-        let scroll = msg.pointer("/params/metadata").and_then(|meta| {
+        let meta = msg.pointer("/params/metadata");
+        // W55 (`w51_part_a` 480x80): reject transient clip-sized screencast frames emitted while
+        // `Page.captureScreenshot { clip }` temporarily resizes the render widget.
+        if let Some((dw, dh)) =
+            meta.and_then(|m| Some((m["deviceWidth"].as_f64()?, m["deviceHeight"].as_f64()?)))
+            && ((dw - f64::from(self.viewport_width)).abs() > 4.0
+                || (dh - f64::from(self.viewport_height)).abs() > 4.0)
+        {
+            return Ok(None);
+        }
+        let scroll = meta.and_then(|meta| {
             let x = meta["scrollOffsetX"].as_f64()?.max(0.0);
             let y = meta["scrollOffsetY"].as_f64()?.max(0.0);
             Some((x, y))

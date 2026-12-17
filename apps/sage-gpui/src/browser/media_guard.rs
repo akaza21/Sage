@@ -17,6 +17,21 @@ use super::cdp_pipe::{CdpError, CdpPipeBus};
 
 const MAX_CHILD_IFRAME_SESSIONS: usize = 32;
 
+pub(super) fn ack_screencast_frame(
+    bus: &CdpPipeBus,
+    session_id: &str,
+    msg: &Value,
+) -> Result<(), CdpError> {
+    if let Some(sc_id) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
+        bus.send_command_async(
+            Some(session_id),
+            "Page.screencastFrameAck",
+            json!({ "sessionId": sc_id }),
+        )?;
+    }
+    Ok(())
+}
+
 const READONLY_MEDIA_CHECK_JS: &str = "(() => { \
   for (const el of document.querySelectorAll('audio,video')) { \
     if (!el.paused && !el.ended && !el.muted && el.volume > 0) return true; \
@@ -146,7 +161,7 @@ pub(super) struct AudioGuard {
     pub(super) favicon_pending_url: Option<String>,
     pub(super) main_frame_loading: Option<bool>,
     pub(super) pending_screencast: Option<Value>,
-    pub(super) live_title: Option<String>,
+    pub(super) title_dirty: bool,
 }
 
 impl AudioGuard {
@@ -348,6 +363,7 @@ impl AudioGuard {
             }
             "Page.loadEventFired" => {
                 self.main_frame_loading = Some(false);
+                self.nav_meta_dirty = true;
                 if !self.top_frame_is_error
                     && let Some(url) = self.last_top_url.clone()
                 {
@@ -391,14 +407,9 @@ impl AudioGuard {
                 }
             }
             "Target.targetInfoChanged" => {
-                if let Some(title) = msg
-                    .pointer("/params/targetInfo/title")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty() && *t != "about:blank")
-                {
-                    self.live_title = Some(title.to_owned());
-                }
+                // W55 (P1/P2-2): treat targetInfoChanged strictly as a coalesced dirty signal;
+                // never copy WebContents::GetTitle() URL fallbacks over authoritative <title>.
+                self.title_dirty = true;
             }
             "Target.detachedFromTarget" => {
                 if let Some(child_sid) = msg.pointer("/params/sessionId").and_then(Value::as_str) {
@@ -430,13 +441,7 @@ impl AudioGuard {
         for sid in sessions {
             for msg in bus.drain_session_events(&sid) {
                 if msg["method"].as_str() == Some("Page.screencastFrame") {
-                    if let Some(sc_id) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
-                        let _ = bus.send_command_async(
-                            Some(&sid),
-                            "Page.screencastFrameAck",
-                            json!({ "sessionId": sc_id }),
-                        );
-                    }
+                    let _ = ack_screencast_frame(bus, &sid, &msg);
                     if sid == session_id {
                         self.pending_screencast = Some(msg);
                     }

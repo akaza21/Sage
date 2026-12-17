@@ -92,6 +92,47 @@ impl BrowserPane {
         self.nav.loading = false;
     }
 
+    fn sync_url_display(&mut self, url: &str, cx: &Context<Self>) {
+        if !self.url_focused && !self.url_dirty {
+            let show_full = self.state.read(cx).browser_prefs.show_full_url;
+            self.pending_url_sync = Some(super::omnibox::format_display_url(url, show_full));
+        }
+    }
+
+    pub(super) fn apply_nav_meta(
+        &mut self,
+        (title, url, back, fwd, is_error): (String, String, bool, bool, bool),
+        cx: &mut Context<Self>,
+    ) {
+        (self.can_go_back, self.can_go_forward) = (back, fwd);
+        let patch = |live: &mut LiveFrame| {
+            if !title.trim().is_empty() || is_error || url != live.url {
+                live.title.clone_from(&title);
+            }
+            live.url.clone_from(&url);
+            (live.can_go_back, live.can_go_forward, live.is_error_page) = (back, fwd, is_error);
+        };
+        if let EngineSurface::Live(ref mut live) = self.surface {
+            patch(live);
+        }
+        if let Some(ref mut prev) = self.last_live_frame {
+            patch(prev);
+        }
+        if !url.is_empty() && !is_error {
+            self.current_url = Some(url.clone());
+            self.sync_url_display(&url, cx);
+            if !self.mode.is_artifact_sandbox()
+                && !title.trim().is_empty()
+                && let Some(clean) = super::omnibox_rules::sanitize_history_url(&url)
+            {
+                let history = self.state.read(cx).runtime.browsing_history();
+                self.nav
+                    .set_document_title(&self.tab_key(), &clean, &title, &history);
+            }
+        }
+        self.sync_tab_meta(cx);
+    }
+
     /// Handles a navigation that Chromium turned into a download (`KK8`, `KK9`): cancels the
     /// pending history entry, keeps the committed page and title, and restores the address bar.
     pub(super) fn apply_download_nav_cancelled(&mut self, seq: u64, cx: &mut Context<Self>) {
@@ -100,14 +141,10 @@ impl BrowserPane {
         self.url_dirty = false;
         self.settle_nav_aborted(nav_id, true, cx);
         if let Some(prev) = self.last_live_frame.clone() {
-            let show_full = self.state.read(cx).browser_prefs.show_full_url;
             self.current_url = Some(prev.url.clone());
             self.can_go_back = prev.can_go_back;
             self.can_go_forward = prev.can_go_forward;
-            if !self.url_focused {
-                self.pending_url_sync =
-                    Some(super::omnibox::format_display_url(&prev.url, show_full));
-            }
+            self.sync_url_display(&prev.url, cx);
             self.replace_surface(EngineSurface::Live(prev), cx);
         } else {
             self.current_url = None;
@@ -140,11 +177,7 @@ impl BrowserPane {
         }
         if !frame.url.is_empty() && frame.url != "about:blank" {
             self.current_url = Some(frame.url.clone());
-            if !self.url_focused && !self.url_dirty {
-                let show_full = self.state.read(cx).browser_prefs.show_full_url;
-                self.pending_url_sync =
-                    Some(super::omnibox::format_display_url(&frame.url, show_full));
-            }
+            self.sync_url_display(&frame.url, cx);
             if !self.mode.is_artifact_sandbox()
                 && !frame.is_error_page
                 && let Some(clean_url) = super::omnibox_rules::sanitize_history_url(&frame.url)

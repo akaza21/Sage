@@ -167,12 +167,10 @@ impl TabNavigation {
     fn abandon_navigation(
         &mut self,
         label: &str,
-        navigation_id: u64,
+        _navigation_id: u64,
         source: Option<&str>,
         browsing_history: &BrowsingHistory,
     ) {
-        self.history.abandon(navigation_id);
-        self.fallback_url = None;
         self.loading = false;
         if let Some(restore) = self.evidence.restore.take() {
             self.title = restore.title;
@@ -185,7 +183,6 @@ impl TabNavigation {
             && let (Ok(next), Ok(current)) = (admit_url(source), admit_url(committed))
             && next.origin() == current.origin()
         {
-            let _ = self.history.same_document(source);
             record_same_document(browsing_history, label, self, source);
             self.committed_url = Some(source.to_owned());
         }
