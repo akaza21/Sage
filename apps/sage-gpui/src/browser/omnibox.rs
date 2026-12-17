@@ -62,14 +62,12 @@ impl BrowserPane {
                     {
                         self.set_url_input_value(full, window, cx);
                     }
-                    if !self.url_dirty {
-                        self.url_input.update(cx, |inp, cx| {
-                            let n = inp.text().len();
-                            if n > 0 {
-                                inp.set_selected_range(0..n, cx);
-                            }
-                        });
-                    }
+                    self.url_input.update(cx, |inp, cx| {
+                        let n = inp.text().len();
+                        if n > 0 {
+                            inp.set_selected_range(0..n, cx);
+                        }
+                    });
                 }
             }
             InputEvent::Blur => {
@@ -93,9 +91,8 @@ impl BrowserPane {
                     self.refresh_omnibox_suggestions(q, cx);
                 }
             }
-            InputEvent::PressEnter { .. } => {
-                self.submit_url_bar_enter(window, cx);
-            }
+            // Handled once in `on_url_bar_key_down` before `InputState` can alter an all-selected URL.
+            InputEvent::PressEnter { .. } => {}
         }
     }
 
@@ -165,6 +162,17 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if ev.keystroke.key.as_str() == "enter"
+            && !ev.keystroke.modifiers.control
+            && !ev.keystroke.modifiers.alt
+            && !ev.keystroke.modifiers.platform
+            && !self.omnibox.ntp_open
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            self.submit_url_bar_enter(window, cx);
+            return;
+        }
         if ev.keystroke.key.as_str() == "escape" {
             if self.url_dirty || self.omnibox.open || self.omnibox.ntp_open {
                 self.revert_url_bar_edit(window, cx);

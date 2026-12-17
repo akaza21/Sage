@@ -238,9 +238,6 @@ enum PublishOutcome {
 }
 
 fn run_publish_job(job: &PublishJob) -> PublishOutcome {
-    if job.cancel.load(Ordering::Acquire) {
-        return PublishOutcome::Canceled;
-    }
     let deadline = DownloadDeadline::after(IO_DEADLINE);
     let (folder, err_msg) = match (job.mode, job.folder.as_deref()) {
         (DownloadPublishMode::ReplaceConfirmed, Some(dir)) => (

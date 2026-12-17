@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
 use serde_json::{Value, json};
@@ -307,16 +307,23 @@ pub(super) fn render_console_drawer(
                                 .child("Clear"),
                         )
                         .child(
-                            super::context_menu::nav_icon_btn(
-                                "browser-console-close",
-                                IconName::Close,
-                                "Close console",
-                                true,
-                                p,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_console_drawer(cx);
-                            })),
+                            div()
+                                .id("browser-console-close")
+                                .size(px(22.0))
+                                .rounded(px(4.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|h| h.bg(p.row_hover))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_console_drawer(cx);
+                                }))
+                                .child(
+                                    Icon::new(IconName::Close)
+                                        .size(px(12.0))
+                                        .text_color(p.text_muted),
+                                ),
                         ),
                 ),
         )

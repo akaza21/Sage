@@ -86,22 +86,21 @@ pub(super) fn render_toolbar(
         || security != UrlSecurityKind::SecureHttps;
     let ask_pill = super::comment_ui::render_ask_harness_pill(pane, p, cx);
     let nav_hist_btn =
-        |id: &'static str, icon: IconName, tip: &'static str, on: bool, fwd: bool| {
+        |id: &'static str,
+         icon: IconName,
+         tip: &'static str,
+         on: bool,
+         on_nav: fn(&mut BrowserPane, &mut Context<BrowserPane>),
+         on_menu: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
             nav_icon_btn(id, icon, tip, on, p).when(on, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
-                    if fwd {
-                        this.go_forward(cx);
-                    } else {
-                        this.go_back(cx);
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.open_nav_history_menu(fwd, cx);
-                    }),
-                )
+                d.on_click(cx.listener(move |this, _, _, cx| on_nav(this, cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            on_menu(this, cx);
+                        }),
+                    )
             })
         };
     let bar = h_flex()
@@ -118,14 +117,16 @@ pub(super) fn render_toolbar(
             IconName::ArrowLeft,
             "Back",
             back_on,
-            false,
+            BrowserPane::go_back,
+            |this, cx| this.open_nav_history_menu(false, cx),
         ))
         .child(nav_hist_btn(
             "browser-fwd",
             IconName::ArrowRight,
             "Forward",
             fwd_on,
-            true,
+            BrowserPane::go_forward,
+            |this, cx| this.open_nav_history_menu(true, cx),
         ))
         .child(reload_or_stop)
         .child(ask_pill)
@@ -242,7 +243,9 @@ pub(super) fn render_toolbar(
                     true,
                     p,
                 )
-                .when(pane.autofill_open, |d| d.bg(p.row_selected))
+                .when(pane.autofill_open, |d| {
+                    d.bg(p.accent_surface).border_1().border_color(p.accent)
+                })
                 .on_click(cx.listener(|this, _, win, cx| {
                     this.toggle_autofill_popover(win, cx);
                 })),

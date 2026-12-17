@@ -267,36 +267,29 @@ impl BackendRuntime {
         self.active_turn_chat_ids().len()
     }
 
-    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
-        let path = self
-            .inner
-            .profile_dir
-            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
-        PinnedAppStore::open(&path)
-            .list_for_project(project_id)
-            .unwrap_or_default()
+    fn pinned_app_store(&self) -> PinnedAppStore {
+        PinnedAppStore::open(
+            &self
+                .inner
+                .profile_dir
+                .join(sage_workbench_store::PINNED_APPS_FILE_NAME),
+        )
     }
 
-    pub fn add_pinned_app(
-        &self,
+    fn build_pinned_app_record(
         title: &str,
         raw_url: &str,
         project_id: Option<&str>,
-    ) -> AppResult<Vec<PinnedAppRecord>> {
+    ) -> AppResult<PinnedAppRecord> {
         let (parsed, allowed_origin) =
             canonical_app_origin(raw_url).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         let fallback_host = parsed.host_str().unwrap_or("app");
         let now = sage_core::time::now_millis();
-        let path = self
-            .inner
-            .profile_dir
-            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
-        let store = PinnedAppStore::open(&path);
         let (scope, scoped_pid) = match project_id.filter(|s| !s.is_empty()) {
             Some(pid) => (PinnedAppScope::Project, Some(pid.to_owned())),
             None => (PinnedAppScope::Global, None),
         };
-        let record = PinnedAppRecord {
+        Ok(PinnedAppRecord {
             id: format!("app-{}", Uuid::new_v4()),
             title: sanitize_pinned_app_title(title, fallback_host),
             url: parsed.to_string(),
@@ -310,7 +303,23 @@ impl BackendRuntime {
             sort_order: 0,
             last_active_at: now,
             created_at: now,
-        };
+        })
+    }
+
+    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
+        self.pinned_app_store()
+            .list_for_project(project_id)
+            .unwrap_or_default()
+    }
+
+    pub fn add_pinned_app(
+        &self,
+        title: &str,
+        raw_url: &str,
+        project_id: Option<&str>,
+    ) -> AppResult<Vec<PinnedAppRecord>> {
+        let record = Self::build_pinned_app_record(title, raw_url, project_id)?;
+        let store = self.pinned_app_store();
         store
             .insert(record)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
@@ -320,16 +329,27 @@ impl BackendRuntime {
             .map_err(|e| AppError::InvalidRequest(e.to_string()))
     }
 
+    pub fn toggle_pinned_app(
+        &self,
+        title: &str,
+        raw_url: &str,
+        project_id: Option<&str>,
+    ) -> AppResult<(bool, Vec<PinnedAppRecord>)> {
+        let record = Self::build_pinned_app_record(title, raw_url, project_id)?;
+        let res = self
+            .pinned_app_store()
+            .toggle_url(record, project_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        self.emit(BackendEvent::PinnedAppsChanged);
+        Ok(res)
+    }
+
     pub fn delete_pinned_app(
         &self,
         id: &str,
         project_id: Option<&str>,
     ) -> AppResult<Vec<PinnedAppRecord>> {
-        let path = self
-            .inner
-            .profile_dir
-            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
-        let store = PinnedAppStore::open(&path);
+        let store = self.pinned_app_store();
         store
             .delete(id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;

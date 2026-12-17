@@ -698,7 +698,7 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     let profile = base.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
-    let state = cx.new(|_| WorkbenchState::new(rt));
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
     let mut bp_slot = None;
     let win = cx.add_window(|window, cx| {
@@ -744,14 +744,30 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         "LL1: immediate typing after click must replace full URL (not append to https://example.com/...)"
     );
 
-    // Blur back to unfocused host pill by pressing Escape (reverts refused draft) and clicking toolbar button.
-    vcx.simulate_keystrokes("escape");
-    draw(&mut vcx);
-    let sec_pt = vcx
+    // PP3: after a rejected URL (which leaves url_dirty = true), blurring the bar and clicking back
+    // into it must select all text so typing replaces the rejected text instead of appending.
+    let sec_blur = vcx
         .debug_bounds("browser-url-security")
-        .expect("LL8: focused HTTPS address bar must show site-info padlock")
+        .expect("security icon to blur url bar")
         .center();
-    vcx.simulate_click(sec_pt, Modifiers::none());
+    vcx.simulate_click(sec_blur, Modifiers::none());
+    draw(&mut vcx);
+    let bar_after_refusal = vcx
+        .debug_bounds("browser-url-bar")
+        .expect("url bar after refusal blur");
+    vcx.simulate_click(bar_after_refusal.center(), Modifiers::none());
+    vcx.simulate_input("https://pp3-replaced.example/");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned))
+            .as_deref(),
+        Some("https://pp3-replaced.example/"),
+        "PP3: clicking unfocused bar after rejected URL must select all so typing replaces it"
+    );
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url("https://example.com/deep/path".into(), w, cx);
+    });
     draw(&mut vcx);
     vcx.simulate_keystrokes("escape");
     draw(&mut vcx);
@@ -803,6 +819,63 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         .as_deref(),
         Some("https://app.example/cb?country_code=US&sort_key=asc")
     );
+
+    // LL2 (W51-P3-9): navigating from a titled page to a title-less URL stores title == None
+    // in browsing history (no title carry-over across documents).
+    {
+        let hist = rt.browsing_history();
+        let mut nav = sage_browser::TabNavigation::new(false);
+        assert!(nav.start(1, "https://example.com/article"));
+        nav.finish("browser-ll2", 1, Some("https://example.com/article"), &hist);
+        nav.set_document_title(
+            "browser-ll2",
+            "https://example.com/article",
+            "Article Title",
+            &hist,
+        );
+        assert!(nav.start(2, "https://example.com/raw.json"));
+        nav.finish(
+            "browser-ll2",
+            2,
+            Some("https://example.com/raw.json"),
+            &hist,
+        );
+        let rows = hist.page(String::new(), None, 8).unwrap().visits;
+        let json_row = rows
+            .iter()
+            .find(|r| r.url == "https://example.com/raw.json")
+            .expect("LL2: title-less URL recorded in history");
+        assert_eq!(
+            json_row.title, None,
+            "LL2: title-less document must record title == None in history"
+        );
+    }
+
+    // W51-P3-3: atomic SQLite toggle_pinned_app serializes concurrent toggles with UNIQUE (project, url).
+    {
+        let rt_a = rt.clone();
+        let rt_b = rt.clone();
+        let h1 = std::thread::spawn(move || {
+            rt_a.toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
+        });
+        let h2 = std::thread::spawn(move || {
+            rt_b.toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
+        });
+        let (p1, _) = h1.join().unwrap().expect("toggle 1");
+        let (p2, _) = h2.join().unwrap().expect("toggle 2");
+        assert_ne!(
+            p1, p2,
+            "W51-P3-3: two concurrent toggles must pin then unpin cleanly"
+        );
+        assert!(
+            rt.pinned_apps(Some("proj-1")).is_empty(),
+            "W51-P3-3: zero duplicate rows after concurrent pin+unpin"
+        );
+        let (pinned, list) = rt
+            .toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
+            .unwrap();
+        assert!(pinned && list.len() == 1);
+    }
 
     // W50-P2-5 / W49-P3-14: canceling a download whose publish job is queued on the download
     // worker exercises publish_staged -> ErrorKind::Interrupted + cancel_flag -> Canceled (never Error).

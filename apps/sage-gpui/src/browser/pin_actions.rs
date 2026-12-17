@@ -134,13 +134,13 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         let runtime = self.state.read(cx).runtime.clone();
-        self.pin_task = Some(cx.spawn(async move |this, cx| {
+        self.pin_refresh_task = Some(cx.spawn(async move |this, cx| {
             let apps = cx
                 .background_executor()
                 .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.pin_task = None;
+                this.pin_refresh_task = None;
                 this.pinned_apps = apps;
                 cx.notify();
             });
@@ -172,8 +172,8 @@ impl BrowserPane {
         self.pinned_apps.iter().any(|app| app.url == url)
     }
 
-    /// Single shared Pin / Unpin toggle (`P3-13`, `P3-7`, `T6`, `Pay-back 8`) used for both live
-    /// and sleeping tabs; live tabs serialize rapid clicks via pane-owned `pin_task` cancellation.
+    /// Single shared Pin / Unpin toggle (`W51-P3-3`): executes one atomic SQLite transaction via
+    /// `runtime.toggle_pinned_app`, safe across rapid clicks, sleeping tabs, refreshes, and panes.
     pub(crate) fn toggle_pin_url_for_state(
         state: Entity<WorkbenchState>,
         browser: Option<gpui::WeakEntity<BrowserPane>>,
@@ -194,15 +194,9 @@ impl BrowserPane {
         let label = title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| super::omnibox::format_display_url(&normalized, false));
-        let live_pane = browser.as_ref().and_then(|w| w.upgrade());
-        if live_pane
+        let pane_project = browser
             .as_ref()
-            .is_some_and(|p| p.read(cx).pin_task.is_some())
-        {
-            return;
-        }
-        let pane_project = live_pane
-            .as_ref()
+            .and_then(|w| w.upgrade())
             .map(|b| b.read(cx).pinned_project_id.clone());
         let (runtime, project_id) = {
             let s = state.read(cx);
@@ -211,29 +205,14 @@ impl BrowserPane {
                 pane_project.unwrap_or_else(|| s.active_project.as_ref().map(|p| p.id.clone())),
             )
         };
-        let task = cx.spawn(async move |cx| {
+        cx.spawn(async move |cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let existing = runtime
-                        .pinned_apps(project_id.as_deref())
-                        .into_iter()
-                        .find(|a| a.url == url || a.url == normalized);
-                    if let Some(app) = existing {
-                        runtime
-                            .delete_pinned_app(&app.id, project_id.as_deref())
-                            .map(|updated| (false, updated))
-                    } else {
-                        runtime
-                            .add_pinned_app(&label, &normalized, project_id.as_deref())
-                            .map(|updated| (true, updated))
-                    }
+                    runtime.toggle_pinned_app(&label, &normalized, project_id.as_deref())
                 })
                 .await;
             state.update(cx, |s, cx| {
-                if let Some(b) = browser.as_ref() {
-                    let _ = b.update(cx, |pane, _| pane.pin_task = None);
-                }
                 match outcome {
                     Ok((pinned, updated)) => {
                         if let Some(b) = browser {
@@ -257,18 +236,11 @@ impl BrowserPane {
                 }
                 cx.notify();
             });
-        });
-        if let Some(pane) = live_pane {
-            pane.update(cx, |this, _| this.pin_task = Some(task));
-        } else {
-            task.detach();
-        }
+        })
+        .detach();
     }
 
     pub(super) fn submit_pin_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.pin_task.is_some() {
-            return;
-        }
         let title = self.pin_title_input.read(cx).value().to_string();
         let raw_url = self.pin_url_input.read(cx).value().to_string();
         let normalized = match fetch::validate_and_normalize_url(&raw_url) {

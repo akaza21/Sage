@@ -182,6 +182,7 @@ pub struct BrowserPane {
     pub(super) resize_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
+    pub(super) pin_refresh_task: Option<Task<()>>,
     pub(super) standby: bool,
     pub(super) autofill_open: bool,
     pub(super) autofill_loading: bool,
