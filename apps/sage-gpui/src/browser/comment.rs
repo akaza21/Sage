@@ -74,19 +74,13 @@ impl BrowserPane {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        if self.comment_mode && !area_armed {
-            self.dismiss_pane_popovers(cx);
-            if self.is_live() {
-                window.focus(&self.preview_focus, cx);
-            }
-            cx.notify();
-            return;
+        if !(self.comment_mode && !area_armed) {
+            self.comment_mode = true;
+            self.comment_drag = None;
+            self.annotation.hover_css_rect = None;
+            self.annotation.area_capture_armed = area_armed;
+            self.annotation.markers_hidden = false;
         }
-        self.comment_mode = true;
-        self.comment_drag = None;
-        self.annotation.hover_css_rect = None;
-        self.annotation.area_capture_armed = area_armed;
-        self.annotation.markers_hidden = false;
         self.dismiss_pane_popovers(cx);
         if self.is_live() {
             window.focus(&self.preview_focus, cx);

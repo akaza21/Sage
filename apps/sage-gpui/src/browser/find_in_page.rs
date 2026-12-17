@@ -223,16 +223,7 @@ impl ChromiumSession {
     pub(super) fn ensure_isolated_world(&mut self) -> Result<i64, CdpError> {
         let frame_id = match self.audio.top_frame_id.clone() {
             Some(id) => id,
-            None => {
-                let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
-                tree.pointer("/frameTree/frame/id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| {
-                        CdpError::Command("Failed to resolve top browser frame.".into())
-                    })?
-                    .to_owned()
-            }
+            None => self.fetch_top_frame_id()?,
         };
         if self.find_frame_id.as_deref() == Some(frame_id.as_str())
             && let Some(ctx_id) = self.find_world_id
@@ -293,7 +284,7 @@ impl ChromiumSession {
         };
         let val = self.eval_in_isolated_world(&expr, true)?;
         let result = parse_find_result(&val);
-        self.drain_stale_screencast_frames();
+        self.drain_and_process_events();
         let snap = self.capture_frame()?;
         Ok((result, snap))
     }
@@ -310,7 +301,7 @@ impl ChromiumSession {
                 }),
             );
         }
-        self.drain_stale_screencast_frames();
+        self.drain_and_process_events();
         self.capture_frame()
     }
 }

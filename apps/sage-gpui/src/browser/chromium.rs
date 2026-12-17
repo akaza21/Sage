@@ -6,8 +6,6 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 pub(super) use super::cdp_pipe::CdpError;
@@ -242,7 +240,7 @@ impl ChromiumSession {
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
         self.apply_device_metrics()?;
-        self.recover_screencast_if_active();
+        self.restart_screencast_if_active();
         Ok(())
     }
 
@@ -255,12 +253,7 @@ impl ChromiumSession {
         timeout: Duration,
     ) -> Result<FrameSnapshot, CdpError> {
         self.drain_and_process_events();
-        let (title, url, can_go_back, can_go_forward) = self.read_nav_state()?;
-        // OO1: read current CSS scroll offset alongside captureScreenshot so scroll_at / key /
-        // click / zoom frames never carry a stale scroll_offset from before the gesture.
-        if let Ok(lm) = self.layout_metrics() {
-            self.audio.last_scroll = (lm.page_x, lm.page_y);
-        }
+        let _ = self.read_nav_state_timeout(timeout)?;
         // EE5: JPEG quality 90 at physical pixel resolution keeps HiDPI text crisp well under 16 MiB.
         let shot = self.bus.send_command_timeout(
             Some(&self.session_id),
@@ -268,18 +261,14 @@ impl ChromiumSession {
             json!({ "format": "jpeg", "quality": 90 }),
             timeout,
         )?;
+        // OO1: read scroll offset AFTER captureScreenshot so it never lags behind the captured frame.
+        if let Ok(lm) = self.layout_metrics_timeout(timeout) {
+            self.audio.last_scroll = (lm.page_x, lm.page_y);
+        }
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
-        let image_bytes = STANDARD
-            .decode(b64)
-            .map_err(|e| CdpError::Command(format!("Failed to decode screenshot JPEG: {e}")))?;
-        if image_bytes.len() > MAX_SCREENSHOT_BYTES {
-            return Err(CdpError::Command(
-                "Captured screenshot exceeds 16 MiB cap".into(),
-            ));
-        }
-        Ok(self.build_frame_snapshot(image_bytes, title, url, can_go_back, can_go_forward))
+        Ok(self.build_frame_snapshot(super::chromium_nav::decode_capped_jpeg(b64)?))
     }
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
@@ -321,6 +310,25 @@ impl ChromiumSession {
     }
 
     fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
+        if let Some((_, tid)) = &self.popup_host
+            && let Ok(win) = self.bus.send_command(
+                None,
+                "Browser.getWindowForTarget",
+                json!({ "targetId": tid }),
+            )
+            && let Some(window_id) = win["windowId"].as_i64()
+        {
+            let w = self
+                .physical_width
+                .max(self.viewport_width)
+                .clamp(240, 4096);
+            let h = (self.physical_height.max(self.viewport_height) + 140).clamp(240, 4096);
+            let _ = self.bus.send_command_async(
+                None,
+                "Browser.setWindowBounds",
+                json!({ "windowId": window_id, "bounds": { "width": w, "height": h } }),
+            );
+        }
         self.send_cdp(
             "Emulation.setDeviceMetricsOverride",
             json!({
@@ -333,11 +341,10 @@ impl ChromiumSession {
         .map(|_| ())
     }
 
-    pub(super) fn handle_session_event(&mut self, msg: &Value) -> Result<(), CdpError> {
+    pub(super) fn handle_session_event(&mut self, msg: &Value) {
         self.record_console_event_if_subscribed(msg);
         self.audio
             .handle_event(&self.bus, self.sandbox.is_some(), msg);
-        Ok(())
     }
 
     pub(super) fn drain_and_process_events(&mut self) {
@@ -403,15 +410,6 @@ impl ChromiumSession {
             .clone())
     }
 
-    pub(super) fn send_cdp_sensitive(
-        &mut self,
-        id: u64,
-        method: &str,
-        payload: &mut String,
-    ) -> Result<Value, CdpError> {
-        self.bus.send_sensitive_command(id, method, payload)
-    }
-
     pub(super) fn ack_screencast_frame(&mut self, frame_session_id: i64) -> Result<(), CdpError> {
         self.bus.send_command_async(
             Some(&self.session_id),
@@ -420,15 +418,10 @@ impl ChromiumSession {
         )
     }
 
-    pub(super) fn recover_screencast_if_active(&mut self) {
-        self.drain_and_process_events();
+    pub(super) fn restart_screencast_if_active(&mut self) {
         if self.screencast_active {
-            let _ = self.bus.send_command_async(
-                Some(&self.session_id),
-                "Page.stopScreencast",
-                json!({}),
-            );
-            self.screencast_active = false;
+            self.drain_and_process_events();
+            let _ = self.stop_screencast();
             let _ = self.start_screencast();
         }
     }

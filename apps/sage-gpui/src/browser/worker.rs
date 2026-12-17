@@ -312,8 +312,7 @@ fn run_worker(
             ctx.run(&mut session, sq, cmd, &mut screencast_enabled, &mut frozen)
         } else if let Some((sq, x, y, dx, dy)) = scroll {
             match session.scroll_at(x, y, dx, dy) {
-                Ok(Some(snap)) => ctx.frame(sq, Ok(snap), false),
-                Ok(None) => true,
+                Ok(snap) => ctx.frame(sq, Ok(snap), false),
                 Err(err) => {
                     if matches!(err, CdpError::Timeout(_)) {
                         lock(&shared.0).pending_scroll.take();
@@ -322,6 +321,9 @@ fn run_worker(
                 }
             }
         } else if screencast_enabled {
+            if !session.screencast_active {
+                let _ = session.start_screencast();
+            }
             match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
                 Err(err) if err.is_transport() => ctx.err(0, err, false),

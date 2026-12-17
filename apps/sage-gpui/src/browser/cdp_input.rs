@@ -1,17 +1,16 @@
 //! GPUI keyboard input, scroll, and live CDP screencast methods for `ChromiumSession`.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use gpui::{Image, ImageFormat, KeyDownEvent, RenderImage, SvgRenderer};
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 use super::cdp_wire::wipe_string;
-use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, MAX_SCREENSHOT_BYTES};
+use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
+use super::chromium_nav::decode_capped_jpeg;
 use super::dom_scripts::{
     AutofillOutcome, build_autofill_script, encode_json_string_prealloc, parse_autofill_outcome,
 };
@@ -88,14 +87,11 @@ impl ScrollPending {
         {
             return false;
         }
-        if self.seq == nav_seq {
-            self.dx = (self.dx + dx).clamp(-MAX_SCROLL_DELTA, MAX_SCROLL_DELTA);
-            self.dy = (self.dy + dy).clamp(-MAX_SCROLL_DELTA, MAX_SCROLL_DELTA);
-        } else {
-            self.seq = nav_seq;
-            self.dx = dx.clamp(-MAX_SCROLL_DELTA, MAX_SCROLL_DELTA);
-            self.dy = dy.clamp(-MAX_SCROLL_DELTA, MAX_SCROLL_DELTA);
+        if self.seq != nav_seq {
+            (self.seq, self.dx, self.dy) = (nav_seq, 0.0, 0.0);
         }
+        self.dx = (self.dx + dx).clamp(-MAX_SCROLL_DELTA, MAX_SCROLL_DELTA);
+        self.dy = (self.dy + dy).clamp(-MAX_SCROLL_DELTA, MAX_SCROLL_DELTA);
         self.x = x;
         self.y = y;
         true
@@ -236,34 +232,39 @@ impl ChromiumSession {
         y: f64,
         dx: f64,
         dy: f64,
-    ) -> Result<Option<FrameSnapshot>, CdpError> {
+    ) -> Result<FrameSnapshot, CdpError> {
         if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
             return Err(CdpError::Command("Invalid scroll event".to_owned()));
         }
         let cx = x.clamp(0.0, f64::from(self.viewport_width));
         let cy = y.clamp(0.0, f64::from(self.viewport_height));
         let t = super::cdp_pipe::INPUT_TIMEOUT;
-        let wheel = self.bus.send_command_timeout(
+        // PP2: drain stale pre-wheel frames before dispatching so any screencast frame received
+        // afterwards reflects the post-wheel scroll offset without blocking on captureScreenshot.
+        self.drain_and_process_events();
+        if let Err(err) = self.bus.send_command_timeout(
             Some(&self.session_id),
             "Input.dispatchMouseEvent",
             json!({ "type": "mouseWheel", "x": cx, "y": cy, "deltaX": dx, "deltaY": dy }),
             t,
-        );
-        if let Err(err) = wheel {
+        ) {
             if matches!(err, CdpError::Timeout(_)) {
-                self.recover_screencast_if_active();
+                self.restart_screencast_if_active();
             }
             return Err(err);
         }
-        thread::sleep(Duration::from_millis(50));
-        let res = self.capture_frame_with_timeout(t);
-        if matches!(&res, Err(CdpError::Timeout(_))) {
-            self.recover_screencast_if_active();
-            if self.screencast_active {
-                return Ok(None);
+        if self.screencast_active {
+            match self.poll_screencast_frame(Duration::from_millis(180)) {
+                Ok(Some(snap)) => return Ok(snap),
+                Err(err) if err.is_transport() => return Err(err),
+                _ => {}
             }
         }
-        res.map(Some)
+        let res = self.capture_frame_with_timeout(t);
+        if matches!(&res, Err(CdpError::Timeout(_))) {
+            self.restart_screencast_if_active();
+        }
+        res
     }
 
     pub(super) fn click_at(&mut self, x: f64, y: f64) -> Result<FrameSnapshot, CdpError> {
@@ -280,24 +281,17 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
-    pub(super) fn build_frame_snapshot(
-        &self,
-        image_bytes: Vec<u8>,
-        title: String,
-        url: String,
-        can_go_back: bool,
-        can_go_forward: bool,
-    ) -> FrameSnapshot {
+    pub(super) fn build_frame_snapshot(&self, image_bytes: Vec<u8>) -> FrameSnapshot {
         // W49-P3-11: `same_document` only applies while the committed top-frame URL still matches
         // the `Page.navigatedWithinDocument` event, so a real navigation frame never inherits `true`.
         let same_document = self.audio.last_nav_same_document
-            && self.audio.last_top_url.as_deref() == Some(url.as_str());
+            && self.audio.last_top_url.as_deref() == Some(self.last_url.as_str());
         FrameSnapshot {
             image_bytes,
-            title,
-            url,
-            can_go_back,
-            can_go_forward,
+            title: self.last_title.clone(),
+            url: self.last_url.clone(),
+            can_go_back: self.last_can_go_back,
+            can_go_forward: self.last_can_go_forward,
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
             draw_width: (f64::from(self.viewport_width) * self.zoom)
@@ -317,20 +311,36 @@ impl ChromiumSession {
         &mut self,
         wait: Duration,
     ) -> Result<Option<FrameSnapshot>, CdpError> {
-        let Some(msg) = self
-            .bus
-            .try_recv_session_event(&self.session_id, wait)
-            .map_err(CdpError::Transport)?
-        else {
+        let deadline = std::time::Instant::now() + wait;
+        let mut latest = None;
+        for _ in 0..16 {
+            let rem = if latest.is_some() {
+                Duration::ZERO
+            } else {
+                deadline.saturating_duration_since(std::time::Instant::now())
+            };
+            let Some(msg) = self
+                .bus
+                .try_recv_session_event(&self.session_id, rem)
+                .map_err(CdpError::Transport)?
+            else {
+                break;
+            };
+            if msg["method"].as_str() != Some("Page.screencastFrame") {
+                self.handle_session_event(&msg);
+                if latest.is_none() && std::time::Instant::now() >= deadline {
+                    break;
+                }
+                continue;
+            }
+            if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
+                self.ack_screencast_frame(sid)?;
+            }
+            latest = Some(msg);
+        }
+        let Some(msg) = latest else {
             return Ok(None);
         };
-        if msg["method"].as_str() != Some("Page.screencastFrame") {
-            self.handle_session_event(&msg)?;
-            return Ok(None);
-        }
-        if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
-            self.ack_screencast_frame(sid)?;
-        }
         if let Some(meta) = msg.pointer("/params/metadata")
             && let (Some(x), Some(y)) = (
                 meta["scrollOffsetX"].as_f64(),
@@ -342,19 +352,10 @@ impl ChromiumSession {
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {
             return Ok(None);
         };
-        let bytes = STANDARD
-            .decode(b64)
-            .map_err(|e| CdpError::Command(format!("Failed to decode screencast frame: {e}")))?;
-        if bytes.len() > MAX_SCREENSHOT_BYTES {
+        let Ok(bytes) = decode_capped_jpeg(b64) else {
             return Ok(None);
-        }
-        Ok(Some(self.build_frame_snapshot(
-            bytes,
-            self.last_title.clone(),
-            self.last_url.clone(),
-            self.last_can_go_back,
-            self.last_can_go_forward,
-        )))
+        };
+        Ok(Some(self.build_frame_snapshot(bytes)))
     }
 
     pub(super) fn autofill_credentials(
@@ -368,13 +369,7 @@ impl ChromiumSession {
                 "Autofill is disabled in sandboxed preview.".into(),
             ));
         }
-        let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
-        let frame_id = tree
-            .pointer("/frameTree/frame/id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| CdpError::Command("Failed to resolve top browser frame.".into()))?
-            .to_owned();
+        let frame_id = self.fetch_top_frame_id()?;
         let world = self.send_cdp(
             "Page.createIsolatedWorld",
             json!({ "frameId": frame_id, "worldName": "sage_autofill" }),
@@ -416,7 +411,9 @@ impl ChromiumSession {
             r#"{{"id":{id},"sessionId":{sid_js},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
         );
         wipe_string(&mut expr_js);
-        let res = self.send_cdp_sensitive(id, "Runtime.evaluate", &mut payload)?;
+        let res = self
+            .bus
+            .send_sensitive_command(id, "Runtime.evaluate", &mut payload)?;
         if res.get("exceptionDetails").is_some() {
             return Err(CdpError::Command("Autofill script failed in page.".into()));
         }

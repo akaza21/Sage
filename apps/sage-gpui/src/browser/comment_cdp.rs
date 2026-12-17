@@ -243,11 +243,18 @@ impl ChromiumSession {
     }
 
     pub(super) fn layout_metrics(&mut self) -> Result<LayoutMetrics, CdpError> {
+        self.layout_metrics_timeout(super::cdp_pipe::IO_TIMEOUT)
+    }
+
+    pub(super) fn layout_metrics_timeout(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<LayoutMetrics, CdpError> {
         let m = self.bus.send_command_timeout(
             Some(&self.session_id),
             "Page.getLayoutMetrics",
             json!({}),
-            super::cdp_pipe::INPUT_TIMEOUT,
+            timeout,
         )?;
         let vp = if m["cssLayoutViewport"].is_object() {
             &m["cssLayoutViewport"]

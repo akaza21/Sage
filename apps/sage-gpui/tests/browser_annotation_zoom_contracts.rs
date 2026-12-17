@@ -42,6 +42,11 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                      <h1>Done</h1></body></html>",
                 ),
                 "/raw-json" => ("application/json", r#"{"ok":true}"#),
+                "/zoom-static" => (
+                    "text/html",
+                    "<!doctype html><html><head><title>ZoomStatic</title></head>\
+                     <body style='margin:0;background:#fff;font-size:16px'>Static</body></html>",
+                ),
                 "/zoom-anim" => (
                     "text/html",
                     "<!doctype html><html><head><title>ZoomAnim</title></head>\
@@ -54,7 +59,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                     "text/html",
                     "<!doctype html><html><head><title>SY:0</title></head>\
                      <body style='margin:0;height:2400px;background:#fff'>\
-                     <button id='go' onclick=\"setTimeout(()=>location='/nav-replace',1500)\" \
+                     <button id='go' onclick=\"document.title='ARMED';setTimeout(()=>location='/nav-replace',3000)\" \
                       style='position:fixed;top:0;left:0;width:36px;height:36px;border:0;background:#eee'>go</button>\
                      <div style='height:200px'></div>\
                      <div id='a' style='margin-left:60px;width:240px;height:40px;background:#ddd'>Alpha Link</div>\
@@ -230,12 +235,24 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     );
     vcx.simulate_mouse_down(go_pt, gpui::MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_up(go_pt, gpui::MouseButton::Left, Modifiers::none());
-    // Re-enter comment mode, pick #b so mark 1 exists BEFORE the 1500ms page-initiated nav fires.
+    let arm_dl = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < arm_dl
+        && bp.read_with(&vcx, |b, _| b.tab_title().as_deref() != Some("ARMED"))
+    {
+        pump(&mut vcx);
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
+        Some("ARMED"),
+        "W50-P2-2 setup: #go button click must arm the delayed navigation"
+    );
+    // Re-enter comment mode and pick #b BEFORE the 3000ms page-initiated nav fires.
     vcx.simulate_click(pill, Modifiers::none());
     pump(&mut vcx);
     vcx.simulate_mouse_down(pt_b, gpui::MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_up(pt_b, gpui::MouseButton::Left, Modifiers::none());
-    let pre_nav_dl = Instant::now() + Duration::from_millis(1200);
+    let pre_nav_dl = Instant::now() + Duration::from_millis(2400);
     while Instant::now() < pre_nav_dl && vcx.debug_bounds("browser-annotation-mark-1").is_none() {
         pump(&mut vcx);
         std::thread::sleep(Duration::from_millis(40));
@@ -295,15 +312,72 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         "LL2: title-less JSON history row must store title == None"
     );
 
-    // OO3 + W51-P2-1 step 1: navigate to animated page, zoom + twice to 150%, verify pane fill
-    // AND measure decoded LiveFrame pixel width for both capture and screencast frames.
-    bp.update_in(&mut vcx, |b, w, cx| {
-        b.load_url(format!("http://{addr}/zoom-anim"), w, cx);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// W52-P2-5: Separate zoom-150% sharpness check comparing static captureScreenshot vs animated
+/// Page.screencastFrame pixel widths (verified by distinct `Arc<RenderImage>` pointer).
+/// Run outside the sandbox with:
+/// `cargo test -p sage-gpui --test browser_annotation_zoom_contracts r4_zoom_150_sharpness_capture_vs_screencast -- --nocapture`
+#[gpui::test]
+fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let _srv = std::thread::spawn(move || {
+        for stream in listener.incoming().take(32).flatten() {
+            let mut s = stream;
+            let mut buf = [0u8; 4096];
+            let Ok(n) = s.read(&mut buf) else { continue };
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("/");
+            let body = if path == "/zoom-anim" {
+                "<!doctype html><html><head><title>ZoomAnim</title></head>\
+                 <body style='margin:0;background:#fff;font-size:16px'>\
+                 <div id='c'>0</div>\
+                 <script>let n=0;setInterval(()=>{n++;document.getElementById('c').textContent=String(n);},80);</script>\
+                 </body></html>"
+            } else {
+                "<!doctype html><html><head><title>ZoomStatic</title></head>\
+                 <body style='margin:0;background:#fff;font-size:16px'>Static</body></html>"
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes());
+        }
     });
-    let za_dl = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < za_dl {
+
+    let dir = std::env::temp_dir().join(format!("sage-w53-r4-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let mut slot = None;
+    let win = cx.add_window(|w, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 53, w, cx));
+        slot = Some(bp.clone());
+        Root::new(bp, w, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let bp = slot.unwrap();
+    let pump = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/zoom-static"), w, cx);
+    });
+    let st_dl = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < st_dl {
         pump(&mut vcx);
-        if bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("ZoomAnim")) {
+        if bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("ZoomStatic")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -322,7 +396,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         vcx.simulate_click(plus, Modifiers::none());
         pump(&mut vcx);
     }
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(400));
     pump(&mut vcx);
     let live_frame = vcx
         .debug_bounds("browser-live-frame")
@@ -342,27 +416,56 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
             b.preview_thumbnail()
                 .map(|img| u32::from(img.size(0).width))
         })
-        .expect("W51-P2-1: capture frame present at zoom 150%");
-    // Wait for animated DOM ticks to deliver a Page.screencastFrame at zoom 150%.
-    std::thread::sleep(Duration::from_millis(500));
-    pump(&mut vcx);
-    let screencast_px_w = bp
+        .expect("R4: static captureScreenshot frame present at zoom 150%");
+
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/zoom-anim"), w, cx);
+    });
+    let za_dl = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < za_dl {
+        pump(&mut vcx);
+        if bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("ZoomAnim")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let initial_ptr = bp
         .read_with(&vcx, |b, _| {
             b.preview_thumbnail()
-                .map(|img| u32::from(img.size(0).width))
+                .map(|img| std::sync::Arc::as_ptr(&img) as usize)
         })
-        .expect("W51-P2-1: screencast frame present at zoom 150%");
+        .expect("R4: initial ZoomAnim frame present");
+    let sc_dl = Instant::now() + Duration::from_secs(4);
+    let mut screencast_px_w = None;
+    while Instant::now() < sc_dl {
+        pump(&mut vcx);
+        if let Some((ptr, w)) = bp.read_with(&vcx, |b, _| {
+            b.preview_thumbnail().map(|img| {
+                (
+                    std::sync::Arc::as_ptr(&img) as usize,
+                    u32::from(img.size(0).width),
+                )
+            })
+        }) && ptr != initial_ptr
+        {
+            screencast_px_w = Some(w);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let screencast_px_w =
+        screencast_px_w.expect("R4: animated page must push a distinct screencast frame");
     let min_px_w = (0.95 * draw_w * win_scale) as u32;
     println!(
-        "W51-P2-1 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} capture_px_w={capture_px_w} screencast_px_w={screencast_px_w}"
+        "R4 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} capture_px_w={capture_px_w} screencast_px_w={screencast_px_w}"
     );
     assert!(
         capture_px_w >= min_px_w,
-        "W51-P2-1: capture frame width {capture_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
+        "R4: capture frame width {capture_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
     );
     assert!(
         screencast_px_w >= min_px_w,
-        "W51-P2-1: screencast frame width {screencast_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
+        "R4: screencast frame width {screencast_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -3,10 +3,12 @@
 use std::thread;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use super::cdp_pipe::CdpError;
-use super::chromium::{ChromiumSession, FrameSnapshot};
+use super::chromium::{ChromiumSession, FrameSnapshot, MAX_SCREENSHOT_BYTES};
 use super::fetch::validate_and_normalize_url;
 
 pub(super) enum NavOutcome {
@@ -225,7 +227,19 @@ impl ChromiumSession {
     }
 
     pub(super) fn read_nav_state(&mut self) -> Result<(String, String, bool, bool), CdpError> {
-        let hist = match self.send_cdp("Page.getNavigationHistory", json!({})) {
+        self.read_nav_state_timeout(super::cdp_pipe::IO_TIMEOUT)
+    }
+
+    pub(super) fn read_nav_state_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<(String, String, bool, bool), CdpError> {
+        let hist = match self.bus.send_command_timeout(
+            Some(&self.session_id),
+            "Page.getNavigationHistory",
+            json!({}),
+            timeout,
+        ) {
             Ok(h) => h,
             Err(e) if e.is_transport() => return Err(e),
             Err(_) => return Ok((String::new(), String::new(), false, false)),
@@ -316,23 +330,24 @@ impl ChromiumSession {
         ))
     }
 
-    /// Drains any buffered pre-change `Page.screencastFrame` events (acking them so Chromium keeps
-    /// streaming) while still handling non-screencast session events (`JJ1`, `JJ2`).
-    pub(super) fn drain_stale_screencast_frames(&mut self) {
-        for _ in 0..32 {
-            let Ok(Some(msg)) = self
-                .bus
-                .try_recv_session_event(&self.session_id, std::time::Duration::ZERO)
-            else {
-                break;
-            };
-            if msg["method"].as_str() == Some("Page.screencastFrame") {
-                if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64) {
-                    let _ = self.ack_screencast_frame(sid);
-                }
-            } else {
-                let _ = self.handle_session_event(&msg);
-            }
-        }
+    pub(super) fn fetch_top_frame_id(&mut self) -> Result<String, CdpError> {
+        let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
+        tree.pointer("/frameTree/frame/id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CdpError::Command("Failed to resolve top browser frame.".into()))
+            .map(str::to_owned)
     }
+}
+
+pub(super) fn decode_capped_jpeg(b64: &str) -> Result<Vec<u8>, CdpError> {
+    let bytes = STANDARD
+        .decode(b64)
+        .map_err(|e| CdpError::Command(format!("Failed to decode screenshot JPEG: {e}")))?;
+    if bytes.len() > MAX_SCREENSHOT_BYTES {
+        return Err(CdpError::Command(
+            "Captured screenshot exceeds 16 MiB cap".into(),
+        ));
+    }
+    Ok(bytes)
 }
