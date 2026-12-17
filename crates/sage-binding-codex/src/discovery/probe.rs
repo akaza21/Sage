@@ -109,26 +109,12 @@ fn spawn_probe_transport<'a>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    isolate(&mut command);
     ProbeTransport::spawn(
         command,
         binding,
         deadline.cleanup_end(),
         Arc::clone(unresolved),
     )
-}
-
-fn isolate(command: &mut Command) {
-    #[cfg(unix)]
-    sage_process::process_group::isolate(command);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(
-            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
-                | sage_process::process_tree::CREATION_FLAGS,
-        );
-    }
 }
 
 #[cfg(unix)]
@@ -164,7 +150,7 @@ impl<'a> ProbeTransport<'a> {
         cleanup_end: Instant,
         unresolved: Arc<AtomicUsize>,
     ) -> Option<Self> {
-        let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
+        let mut child = sage_process::spawn::spawn_suspended_std(&mut command).ok()?;
         let tree = match contain(&child) {
             Ok(tree) => tree,
             Err(_) => {

@@ -208,9 +208,5 @@ fn configured_command(
             .env("GIT_DIR", repository.git_dir())
             .env("GIT_WORK_TREE", repository.work_tree());
     }
-    #[cfg(windows)]
-    command.creation_flags(
-        sage_process::console::CREATION_FLAGS | sage_process::process_tree::CREATION_FLAGS,
-    );
     command
 }

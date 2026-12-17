@@ -75,11 +75,12 @@ impl TitleProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        platform::isolate(&mut command);
+        #[cfg(unix)]
+        sage_process::process_group::isolate(&mut command);
         let _runtime = sage_core::rt::handle().enter();
         let mut tokio_cmd = tokio::process::Command::from(command);
         tokio_cmd.kill_on_drop(true);
-        let child = sage_process::spawn::spawn_tokio(&mut tokio_cmd)
+        let child = sage_process::spawn::spawn_suspended_tokio(&mut tokio_cmd)
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         let tree = platform::contain(&child).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         let tree = Arc::new(OwnedTree::new(tree));

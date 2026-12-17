@@ -3,12 +3,9 @@
 use sage_process::process_group::ProcessGroup as TitleTree;
 #[cfg(windows)]
 use sage_process::process_tree::ProcessTree as TitleTree;
-use std::{
-    process::Command,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::process::Child;
 
@@ -39,18 +36,6 @@ pub(crate) struct Process {
 impl Drop for Process {
     fn drop(&mut self) {
         self.tree.terminate();
-    }
-}
-pub(crate) fn isolate(command: &mut Command) {
-    #[cfg(unix)]
-    sage_process::process_group::isolate(command);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(
-            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
-                | sage_process::process_tree::CREATION_FLAGS,
-        );
     }
 }
 #[cfg(windows)]

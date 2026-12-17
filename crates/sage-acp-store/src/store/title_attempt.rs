@@ -174,39 +174,26 @@ fn claim_with_timing(
     if !anchor_valid(&transaction, &attempt)? {
         return Ok(TitleClaim::Stopped);
     }
-    // SQLite clips each extracted text before it crosses the native boundary.
-    // Only the prompt and last completed assistant text are admitted, never tools/thoughts.
-    let text = |predicate: &str, direction: &str| -> Result<Option<String>, StoreError> {
-        Ok(transaction
-            .query_row(
-                &format!(
-                    "SELECT substr(json_extract(payload_json,'$.payload.text'),1,2048) FROM items
+    // SQLite clips the first user prompt before it crosses the native boundary.
+    // Auto-titles summarize only the user's first message, never assistant replies/refusals.
+    let user: Option<String> = transaction
+        .query_row(
+            "SELECT substr(json_extract(payload_json,'$.payload.text'),1,2048) FROM items
              WHERE turn_id=?1 AND session_id=?2 AND origin='primary' AND kind='text'
-             AND lifecycle='completed' AND {predicate} ORDER BY ordinal {direction} LIMIT 1"
-                ),
-                params![attempt.anchor.as_str(), attempt.owner.session_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten())
-    };
-    let Some(user) = text("ordinal=0", "ASC")? else {
+             AND lifecycle='completed' AND ordinal=0 ORDER BY ordinal ASC LIMIT 1",
+            params![attempt.anchor.as_str(), attempt.owner.session_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(user) = user else {
         return Ok(TitleClaim::Stopped);
     };
     if user.trim().is_empty() {
         return Ok(TitleClaim::Stopped);
     }
-    let assistant = text("ordinal>0", "DESC")?;
     let mut attempt = attempt;
-    attempt.input = match (timing, assistant) {
-        (_, Some(assistant)) => format!(
-            "User:\n{}\nAssistant:\n{}",
-            prefix(&user, 2000),
-            prefix(&assistant, 2000)
-        ),
-        (ClaimTiming::TurnStarted, None) => format!("User:\n{}", prefix(&user, 2000)),
-        (ClaimTiming::TurnCompleted, None) => return Ok(TitleClaim::Stopped),
-    };
+    attempt.input = format!("User:\n{}", prefix(&user, 2000));
     append_state(
         &transaction,
         &attempt,

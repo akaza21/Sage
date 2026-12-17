@@ -557,4 +557,15 @@ fn pending_write_budget_rejection_and_eviction_release_contract() {
         FileChangeOperation::Created,
         "after-evict.txt"
     ));
+    assert!(
+        !sage_binding_acp::profile_for("antigravity")
+            .expect("antigravity profile")
+            .accept_session_info_title,
+        "W56: Antigravity must not overwrite user-prompt titles with session_info_update"
+    );
+    assert!(
+        sage_binding_acp::profile_for("opencode")
+            .expect("opencode profile")
+            .accept_session_info_title
+    );
 }

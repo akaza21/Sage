@@ -78,11 +78,6 @@ pub fn exchange_lines<A: Send + 'static, R>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(sage_process::console::CREATION_FLAGS);
-    }
     let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
     let stdout = child.stdout.take();
     let mut stdin = child.stdin.take();

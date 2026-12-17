@@ -1,4 +1,4 @@
-//! Contract test for L4: curated Antigravity launch env (`AGY_CLI_DISABLE_AUTO_UPDATE=1`)
+//! Contract test for L4: curated Antigravity launch env (`AGY_CLI_DISABLE_AUTO_UPDATE=true`)
 //! propagates through both discovery/version probes and Standard ACP binding launches.
 
 use std::ffi::OsStr;
@@ -18,8 +18,8 @@ fn antigravity_launch_env_disables_auto_update_in_profile_and_spawned_child() {
     let spec = known_harness_spec("antigravity").expect("antigravity spec");
     assert!(
         spec.launch_env
-            .contains(&("AGY_CLI_DISABLE_AUTO_UPDATE", "1")),
-        "curated Antigravity harness spec must carry AGY_CLI_DISABLE_AUTO_UPDATE=1"
+            .contains(&("AGY_CLI_DISABLE_AUTO_UPDATE", "true")),
+        "curated Antigravity harness spec must carry AGY_CLI_DISABLE_AUTO_UPDATE=true"
     );
     let profile = profile_for("antigravity").expect("antigravity profile");
     assert_eq!(profile.launch_env, spec.launch_env);
@@ -65,8 +65,8 @@ fn antigravity_launch_env_disables_auto_update_in_profile_and_spawned_child() {
     let env = binding_environment(&binding).expect("binding environment");
     assert!(
         env.iter()
-            .any(|(k, v)| k == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "1"),
-        "binding_environment must inject AGY_CLI_DISABLE_AUTO_UPDATE=1 from profile.launch_env"
+            .any(|(k, v)| k == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "true"),
+        "binding_environment must inject AGY_CLI_DISABLE_AUTO_UPDATE=true from profile.launch_env"
     );
 
     // Spawn the echo fixture through the shared launcher and confirm child sees the variable.
@@ -80,8 +80,8 @@ fn antigravity_launch_env_disables_auto_update_in_profile_and_spawned_child() {
     .expect("spawn echo fixture");
     let stdout = String::from_utf8_lossy(&out.stdout.bytes);
     assert!(
-        stdout.contains("AGY=1"),
-        "child process did not receive AGY_CLI_DISABLE_AUTO_UPDATE=1; stdout={stdout:?}"
+        stdout.contains("AGY=true"),
+        "child process did not receive AGY_CLI_DISABLE_AUTO_UPDATE=true; stdout={stdout:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -296,11 +296,15 @@ impl WorkbenchState {
             self.selected_access_mode = next_access;
         }
         cx.notify();
-        self.runtime.spawn_quota_probe_with_trigger(
-            sage_acp_service::QuotaProbeTrigger::OnDemand {
-                harness_id: harness_id.clone(),
-            },
-        );
+        if !sage_acp_core::known_harness_spec(&harness_id)
+            .is_some_and(|spec| spec.usage_probe_on_demand_only)
+        {
+            self.runtime.spawn_quota_probe_with_trigger(
+                sage_acp_service::QuotaProbeTrigger::OnDemand {
+                    harness_id: harness_id.clone(),
+                },
+            );
+        }
         self.request_harness_models_async(harness_id, cx);
         notice
     }

@@ -219,16 +219,7 @@ fn run_cli_bounded(binary: &Path, args: &[&str]) -> Result<WipeBytes, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(
-            sage_process::console::CREATION_FLAGS | sage_process::process_tree::CREATION_FLAGS,
-        );
-    }
-    #[cfg(unix)]
-    process_group::isolate(&mut cmd);
-    let child = sage_process::spawn::spawn_std(&mut cmd)
+    let child = sage_process::spawn::spawn_suspended_std(&mut cmd)
         .map_err(|_| "Failed to launch password manager CLI.".to_owned())?;
     let mut guard = ChildGuard {
         #[cfg(unix)]

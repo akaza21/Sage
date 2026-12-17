@@ -146,12 +146,6 @@ fn fetch_via_gh(pr_ref: &PullRequestRef) -> Option<ChatPullRequest> {
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     let mut child = sage_process::spawn::spawn_std(&mut cmd).ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {

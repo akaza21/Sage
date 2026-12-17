@@ -226,6 +226,20 @@ fn format_failure(
     remediation: Option<&str>,
     details: Option<String>,
 ) -> FormattedTurnError {
+    if contains_any(
+        lower,
+        &[
+            "lock file is already being held",
+            "credential store modify failed",
+        ],
+    ) {
+        return make_failure(
+            "Sign-in credentials are busy",
+            "Another process is updating your saved sign-in credentials. Wait a moment and click Retry.".to_owned(),
+            details,
+            false,
+        );
+    }
     if kind == Some(TurnTerminalReason::RefusedVersion) {
         let body = remediation.map(sentence_case).unwrap_or_else(|| {
             "Update this harness in Settings, then retry your prompt.".to_owned()

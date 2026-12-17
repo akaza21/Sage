@@ -73,21 +73,23 @@ impl StandardAcpRuntime {
                 return Err(AdapterRuntimeError::Frame);
             }
             let mut batch_events = Vec::new();
-            match value["params"]["update"].get("title") {
-                None => {}
-                Some(Value::Null) => batch_events.push(SharedEvent::Session {
-                    id: self.session_identity(active.external_id.clone()),
-                    event: sage_acp_core::harness_title_cleared(),
-                }),
-                Some(Value::String(title)) => {
-                    if let Some(event) = sage_acp_core::harness_title_event(title) {
-                        batch_events.push(SharedEvent::Session {
-                            id: self.session_identity(active.external_id.clone()),
-                            event,
-                        });
+            if self.profile.accept_session_info_title {
+                match value["params"]["update"].get("title") {
+                    None => {}
+                    Some(Value::Null) => batch_events.push(SharedEvent::Session {
+                        id: self.session_identity(active.external_id.clone()),
+                        event: sage_acp_core::harness_title_cleared(),
+                    }),
+                    Some(Value::String(title)) => {
+                        if let Some(event) = sage_acp_core::harness_title_event(title) {
+                            batch_events.push(SharedEvent::Session {
+                                id: self.session_identity(active.external_id.clone()),
+                                event,
+                            });
+                        }
                     }
+                    Some(_) => return Err(AdapterRuntimeError::Frame),
                 }
-                Some(_) => return Err(AdapterRuntimeError::Frame),
             }
             if let Some(focus) = value["params"]["update"]
                 .get("focus")

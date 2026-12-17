@@ -270,3 +270,120 @@ fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
         Some(parent_ext.as_str())
     );
 }
+
+#[test]
+fn w56_title_attempt_summarizes_only_first_user_message() {
+    let db = open_migrated_database(
+        Path::new(":memory:"),
+        sage_db::database::DatabaseOptions {
+            reader_busy_timeout: std::time::Duration::from_millis(500),
+            storage_limits: sage_db::physical_storage::StorageLimits::production(),
+        },
+    )
+    .expect("open migrated db");
+    let proj = SageProjectId::new();
+    let chat = SageChatId::new();
+    let session = SageAgentSessionId::new();
+    let turn = SageTurnId::new();
+    let hex64 = "b".repeat(64);
+    {
+        let mut conn = db.write_connection().unwrap();
+        let tx = conn.transaction().unwrap();
+        insert_project_row(&tx, proj.as_str(), "Sage", 1).unwrap();
+        seed_empty_project(&tx, proj.as_str(), None, 1).unwrap();
+        insert_chat_records(&tx, proj.as_str(), chat.as_str(), "Chat: New chat", "{}", 1).unwrap();
+        tx.execute(
+            "UPDATE chats SET projection_revision = 1 WHERE project_id = ?1 AND id = ?2",
+            rusqlite::params![proj.as_str(), chat.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               harness_version,model_id,external_session_id,capabilities_json,state,residency,
+               legacy,revision,projection_revision,created_at,updated_at,terminal_at,resumes_session_id)
+             VALUES(?1,?2,?3,1,'pi-rpc',?4,NULL,NULL,'ext-1','{}','active','hot',0,1,1,1,1,NULL,NULL)",
+            rusqlite::params![session.as_str(), proj.as_str(), chat.as_str(), hex64],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at)
+             VALUES(?1,?2,?3,1,1)",
+            rusqlite::params![proj.as_str(), chat.as_str(), session.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
+               item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+             VALUES(?1,?2,?3,1,2,128,0,0,128,1)",
+            rusqlite::params![proj.as_str(), chat.as_str(), session.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR IGNORE INTO acp_project_usage(project_id,chat_count,session_count,
+               turn_count,item_count,fact_count,payload_bytes,revision)
+             VALUES(?1,1,1,1,2,0,128,1)",
+            rusqlite::params![proj.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+               artifact_digest,started_at,terminal_at,exit_kind)
+             VALUES(?1,?2,?3,1,'running',?4,1,NULL,NULL)",
+            rusqlite::params![proj.as_str(), chat.as_str(), session.as_str(), hex64],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             VALUES(?1,?2,?3,?4,1,1,'ci-1','completed','correlated',1,1,1,2)",
+            rusqlite::params![
+                turn.as_str(),
+                proj.as_str(),
+                chat.as_str(),
+                session.as_str()
+            ],
+        )
+        .unwrap();
+        for (id, ord, text) in [
+            (
+                "item-u0",
+                0i64,
+                r#"{"kind":"text","payload":{"text":"Read-only, change nothing: reply with OK"}}"#,
+            ),
+            (
+                "item-a1",
+                1i64,
+                r#"{"kind":"text","payload":{"text":"System Instruction Violation Override refusal"}}"#,
+            ),
+        ] {
+            tx.execute(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+                   origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,
+                   payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+                 VALUES(?1,?2,?3,?4,?5,1,?6,'primary',NULL,'text','completed',NULL,NULL,?7,?8,?9,1,1,1,2)",
+                rusqlite::params![id, proj.as_str(), chat.as_str(), session.as_str(), turn.as_str(), ord, text, text.len() as i64, hex64],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let owner = sage_acp_protocol::scheduler::RuntimeOwner {
+        project_id: proj,
+        chat_id: chat,
+        session_id: session,
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+    };
+    let sage_acp_store::TitleClaim::Started(attempt) =
+        sage_acp_store::claim_title_attempt(&db, owner, turn, true).expect("claim title")
+    else {
+        panic!("expected Started title attempt");
+    };
+    assert_eq!(
+        attempt.input,
+        "User:\nRead-only, change nothing: reply with OK"
+    );
+    assert!(
+        !attempt.input.contains("Assistant:"),
+        "W56: title input must summarize only the user's first message, never assistant refusals"
+    );
+}

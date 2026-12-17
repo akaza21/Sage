@@ -143,11 +143,6 @@ pub fn run_bounded_command_with_env(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(sage_process::console::CREATION_FLAGS);
-    }
     let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;

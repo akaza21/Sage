@@ -71,7 +71,7 @@ pub enum InstallLayout {
     CursorAgent,
 }
 
-pub const ANTIGRAVITY_LAUNCH_ENV: &[(&str, &str)] = &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")];
+pub const ANTIGRAVITY_LAUNCH_ENV: &[(&str, &str)] = &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")];
 pub const CLAUDE_MIN_VERSION: &str = "2.1.300";
 pub const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";
 

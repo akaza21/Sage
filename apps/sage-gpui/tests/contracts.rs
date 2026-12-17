@@ -2263,11 +2263,11 @@ fn harness_override_verification_and_custom_acp_contract() {
         .verify_harness_binary_path(&shim.display().to_string(), Some("pi"))
         .expect("verify local shim");
     assert_eq!(verified.version_output, "probe-harness 1.2.3");
-    // W4: verifying an Antigravity override passes curated launch_env (AGY_CLI_DISABLE_AUTO_UPDATE=1).
+    // W4: verifying an Antigravity override passes curated launch_env (AGY_CLI_DISABLE_AUTO_UPDATE=true).
     let agy_verified = rt
         .verify_harness_binary_path(&shim.display().to_string(), Some("antigravity"))
         .expect("verify agy shim");
-    assert_eq!(agy_verified.version_output, "probe-harness 1.2.3 1");
+    assert_eq!(agy_verified.version_output, "probe-harness 1.2.3 true");
     // W4: poll scheduler never launches Antigravity on Background or while unfocused,
     // and admits an explicit focused OnDemand / ManualRefresh trigger.
     let agy_spec = sage_acp_core::known_harness_spec("antigravity").expect("agy spec");

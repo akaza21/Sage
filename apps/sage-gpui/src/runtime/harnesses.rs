@@ -22,7 +22,7 @@ pub struct VerifiedHarnessBinary {
 
 impl BackendRuntime {
     /// Validates a user-supplied harness binary path and requires `--version` to succeed,
-    /// propagating curated `launch_env` (e.g. `AGY_CLI_DISABLE_AUTO_UPDATE=1`) when `harness_id`
+    /// propagating curated `launch_env` (e.g. `AGY_CLI_DISABLE_AUTO_UPDATE=true`) when `harness_id`
     /// matches a curated spec (`W4`).
     pub fn verify_harness_binary_path(
         &self,

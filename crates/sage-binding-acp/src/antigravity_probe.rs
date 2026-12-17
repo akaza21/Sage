@@ -332,33 +332,22 @@ pub(super) fn spawn_contained(
         } else {
             Stdio::null()
         });
+    let mut child = sage_process::spawn::spawn_suspended_std(&mut command).ok()?;
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(
-            sage_process::console::CREATION_FLAGS | sage_process::process_tree::CREATION_FLAGS,
-        );
-        let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
-        let Ok(tree) = ProcessTree::contain_blocking(&child) else {
+    let tree = match ProcessTree::contain_blocking(&child) {
+        Ok(tree) => tree,
+        Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
             return None;
-        };
-        Some(ContainedChild {
-            child,
-            tree: Some(tree),
-        })
-    }
+        }
+    };
     #[cfg(unix)]
-    {
-        sage_process::process_group::isolate(&mut command);
-        let child = command.spawn().ok()?;
-        let group = ProcessGroup::led_by(child.id()).ok();
-        Some(ContainedChild {
-            child,
-            tree: Some(group),
-        })
-    }
+    let tree = ProcessGroup::led_by(child.id()).ok();
+    Some(ContainedChild {
+        child,
+        tree: Some(tree),
+    })
 }
 
 fn reap_contained(child: &mut Child, tree: ContainedTree, grace: Duration) {

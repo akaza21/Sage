@@ -26,7 +26,7 @@ impl PiRuntime {
                 })
             })
             .ok_or(AdapterRuntimeError::Operation)?;
-        if self.title_request.is_some() || input.len() > 4096 {
+        if self.active_turn.is_some() || self.title_request.is_some() || input.len() > 4096 {
             return Err(AdapterRuntimeError::Operation);
         }
         let command = self

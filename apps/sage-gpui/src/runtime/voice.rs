@@ -141,11 +141,6 @@ impl VoiceManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(sage_process::console::CREATION_FLAGS);
-        }
         let mut child = sage_process::spawn::spawn_std(&mut cmd)
             .map_err(|err| format!("Failed to launch sage-voice worker: {err}"))?;
         let mut stdin = child

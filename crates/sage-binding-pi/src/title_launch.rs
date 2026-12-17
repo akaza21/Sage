@@ -24,7 +24,6 @@ impl TitleLaunch {
             .clone();
         let agent = PathBuf::from(home).join(".pi").join("agent");
         let paths = [
-            agent.join("auth.json"),
             agent.join("models.json"),
             agent.join("settings.json"),
             spec.project_root.as_path().join(".pi/settings.json"),

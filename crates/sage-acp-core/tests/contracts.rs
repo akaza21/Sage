@@ -489,3 +489,27 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         .expect("P3-16: benign POSIX escaped-space path stays displayable");
     assert_eq!(posix_esc.as_str(), r"rm -rf a\b\ c");
 }
+
+#[cfg(windows)]
+#[test]
+fn shared_spawn_helpers_start_console_children_without_console_window() {
+    use sage_test_support::console_window_fixture::{
+        FIXTURE_ARGUMENT, assert_launch_has_no_console_window,
+    };
+    assert_launch_has_no_console_window(
+        "shared_spawn_helpers_start_console_children_without_console_window",
+        |executable| {
+            let mut cmd = std::process::Command::new(executable);
+            cmd.arg(FIXTURE_ARGUMENT)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            let out = sage_process::spawn::spawn_std(&mut cmd)
+                .expect("spawn_std hidden console")
+                .wait_with_output()
+                .expect("wait_with_output");
+            assert!(out.status.success());
+            out.stdout
+        },
+    );
+}
