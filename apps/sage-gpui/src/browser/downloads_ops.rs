@@ -238,42 +238,44 @@ enum PublishOutcome {
 }
 
 fn run_publish_job(job: &PublishJob) -> PublishOutcome {
-    let deadline = DownloadDeadline::after(IO_DEADLINE);
-    let (folder, err_msg) = match (job.mode, job.folder.as_deref()) {
-        (DownloadPublishMode::ReplaceConfirmed, Some(dir)) => (
-            admit_download_folder_before(dir, deadline),
-            "Selected folder is not writable or not allowed.",
-        ),
-        _ => (
-            admit_or_default_download_folder(job.folder.as_deref(), deadline),
-            "Download folder is unavailable or not allowed.",
-        ),
-    };
-    let Some(folder) = folder else {
-        return PublishOutcome::Err(err_msg.to_owned());
-    };
-    if !job.staging_path.exists() {
-        return PublishOutcome::MissingStaging;
+    if job.cancel.load(Ordering::Acquire) {
+        return PublishOutcome::Canceled;
     }
-    let id = job.id;
-    let mut on_progress = |copied: u64, total: u64| update_copy_progress(id, copied, total);
-    match publish_staged(
-        &job.staging_path,
-        &folder,
-        &job.file_name,
-        job.mode,
-        deadline,
-        &job.cancel,
-        &mut on_progress,
-    ) {
-        Ok(path) => PublishOutcome::Ok(path),
-        Err(e)
-            if e.kind() == std::io::ErrorKind::Interrupted
-                && job.cancel.load(Ordering::Acquire) =>
-        {
-            PublishOutcome::Canceled
+    let deadline = DownloadDeadline::after(IO_DEADLINE);
+    let outcome = match (job.mode, job.folder.as_deref()) {
+        (DownloadPublishMode::ReplaceConfirmed, Some(dir)) => {
+            admit_download_folder_before(dir, deadline)
+                .ok_or("Selected folder is not writable or not allowed.")
         }
-        Err(e) => PublishOutcome::Err(format!("Could not save file: {e}")),
+        _ => admit_or_default_download_folder(job.folder.as_deref(), deadline)
+            .ok_or("Download folder is unavailable or not allowed."),
+    }
+    .map_or_else(
+        |err| PublishOutcome::Err(err.to_owned()),
+        |folder| {
+            if !job.staging_path.exists() {
+                return PublishOutcome::MissingStaging;
+            }
+            let id = job.id;
+            let mut on_progress = |c, t| update_copy_progress(id, c, t);
+            match publish_staged(
+                &job.staging_path,
+                &folder,
+                &job.file_name,
+                job.mode,
+                deadline,
+                &job.cancel,
+                &mut on_progress,
+            ) {
+                Ok(path) => PublishOutcome::Ok(path),
+                Err(e) => PublishOutcome::Err(format!("Could not save file: {e}")),
+            }
+        },
+    );
+    if !matches!(outcome, PublishOutcome::Ok(_)) && job.cancel.load(Ordering::Acquire) {
+        PublishOutcome::Canceled
+    } else {
+        outcome
     }
 }
 
@@ -342,12 +344,8 @@ fn finish_publish_outcome(id: u64, outcome: PublishOutcome) {
                 None
             }
             PublishOutcome::MissingStaging => {
-                fail_download(
-                    &mut g,
-                    id,
-                    "Staged download file is no longer available.",
-                    false,
-                );
+                let msg = "Staged download file is no longer available.";
+                fail_download(&mut g, id, msg, false);
                 None
             }
             PublishOutcome::Err(err) => {

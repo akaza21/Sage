@@ -22,17 +22,18 @@ fn external_vault_on_path_exposes_autofill_without_spawning_cli() {
         )
         .unwrap();
     }
+    let orig_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![bin_dir];
+    paths.extend(std::env::split_paths(&orig_path));
+    // SAFETY: single-test binary; PATH is mutated before BackendRuntime::open_in spawns any threads.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
     let ext_rt = BackendRuntime::open_in(ext_dir).unwrap();
     ext_rt
         .set_vault_provider(ExternalVaultProvider::OnePassword)
         .unwrap();
-    let orig_path = std::env::var_os("PATH").unwrap_or_default();
-    let mut paths = vec![bin_dir];
-    paths.extend(std::env::split_paths(&orig_path));
-    // SAFETY: single-test binary with no other threads running.
-    unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
     let has_ext = ext_rt.has_autofill_source_for_origin("https://other.example");
-    // SAFETY: restoring original PATH in the same single-threaded test binary.
+    drop(ext_rt);
+    // SAFETY: restoring original PATH in the isolated test binary.
     unsafe { std::env::set_var("PATH", orig_path) };
     assert!(
         has_ext,

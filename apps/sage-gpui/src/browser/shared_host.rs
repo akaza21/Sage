@@ -45,7 +45,7 @@ pub(super) struct SharedBrowserHost {
     ephemeral_fallback: bool,
     download_host_gen: u64,
     download_staging_dir: PathBuf,
-    client_identity: Option<Value>,
+    client_identity: Value,
     known_targets: Arc<Mutex<HashSet<String>>>,
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
@@ -132,9 +132,7 @@ impl SharedBrowserHost {
         let session_id = self.bus.attach_target_id(target_id).inspect_err(|_| {
             self.close_page_target(target_id, None);
         })?;
-        if let Some(identity) = &self.client_identity {
-            apply_client_identity(&self.bus, &session_id, identity);
-        }
+        apply_client_identity(&self.bus, &session_id, &self.client_identity);
         Ok(session_id)
     }
 
@@ -172,9 +170,7 @@ impl SharedBrowserHost {
                     if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_str)
                         && let Some(bus) = bus.upgrade()
                     {
-                        if let Some(id) = identity.as_ref() {
-                            apply_client_identity(&bus, sid, id);
-                        }
+                        apply_client_identity(&bus, sid, &identity);
                         if msg
                             .pointer("/params/targetInfo/type")
                             .and_then(Value::as_str)
@@ -248,19 +244,17 @@ impl SharedBrowserHost {
             "Target.setDiscoverTargets",
             json!({ "discover": true }),
         );
-        if self.client_identity.is_some() {
-            let _ = self.bus.send_command(
-                None,
-                "Target.setAutoAttach",
-                auto_attach_params(&[
-                    "page",
-                    "worker",
-                    "shared_worker",
-                    "service_worker",
-                    "iframe",
-                ]),
-            );
-        }
+        let _ = self.bus.send_command(
+            None,
+            "Target.setAutoAttach",
+            auto_attach_params(&[
+                "page",
+                "worker",
+                "shared_worker",
+                "service_worker",
+                "iframe",
+            ]),
+        );
     }
 
     fn close_initial_blank_targets(&self, keep_target_id: &str) {
@@ -355,7 +349,7 @@ pub(super) fn acquire_shared_host_tab(
         download_staging_dir.clone(),
         Some(Arc::downgrade(&bus)),
     );
-    let _ = bus.send_command(
+    if let Err(err) = bus.send_command(
         None,
         "Browser.setDownloadBehavior",
         json!({
@@ -363,9 +357,11 @@ pub(super) fn acquire_shared_host_tab(
             "downloadPath": download_staging_dir.to_string_lossy(),
             "eventsEnabled": true,
         }),
-    );
+    ) {
+        tracing::warn!(error = %err.into_message(), "Browser.setDownloadBehavior failed");
+    }
     let version_info = target.version_info.clone();
-    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info);
+    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info)?;
     let host = Arc::new(SharedBrowserHost {
         bus: Arc::clone(&bus),
         ephemeral_fallback,

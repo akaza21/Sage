@@ -49,7 +49,7 @@ mod worker;
 mod worker_dispatch;
 
 pub use cdp_wire::extract_top_level_cdp_id;
-pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
+pub use chromium_launch::build_chromium_launch_args_for_mode;
 pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,

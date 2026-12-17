@@ -110,7 +110,10 @@ impl Drop for BrowserTargetHandle {
 }
 
 fn attach_isolated_page(target: &LaunchedTarget) -> Result<String, String> {
-    if let Some(sid) = target.bus.attach_first_page_target()? {
+    if let Some(sid) = target
+        .bus
+        .attach_page_target_timeout(None, super::cdp_pipe::IO_TIMEOUT)?
+    {
         return Ok(sid);
     }
     let created = target

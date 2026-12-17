@@ -1,48 +1,13 @@
 //! Consistent Chromium client-hint identity derived directly from Chromium's own
 //! `Browser.getVersion` + `navigator.userAgentData.getHighEntropyValues` (`Scope Cut 3`, `W50-P2-3`).
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::super::cdp_pipe::CdpPipeBus;
 
-const UA_OS: &str = if cfg!(target_os = "windows") {
-    "Windows NT 10.0; Win64; x64"
-} else if cfg!(target_os = "macos") {
-    "Macintosh; Intel Mac OS X 10_15_7"
-} else {
-    "X11; Linux x86_64"
-};
-
-fn scan_version_major(dir: &Path) -> Option<u32> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| {
-            let name = e.ok()?.file_name().into_string().ok()?;
-            let mut parts = name.split('.');
-            let maj: u32 = parts.next()?.parse().ok()?;
-            (parts.clone().count() == 3 && parts.all(|p| p.parse::<u32>().is_ok())).then_some(maj)
-        })
-        .max()
-}
-
-pub(in crate::browser) fn launch_user_agent_for_binary(binary: Option<&Path>) -> Option<String> {
-    let dir = binary?.parent()?;
-    let major = scan_version_major(dir).or_else(|| {
-        let fw = dir.parent()?.join("Frameworks");
-        std::fs::read_dir(fw)
-            .ok()?
-            .filter_map(|e| scan_version_major(&e.ok()?.path().join("Versions")))
-            .max()
-    })?;
-    Some(format!(
-        "Mozilla/5.0 ({UA_OS}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
-    ))
-}
-
-pub(in crate::browser) const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
+const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
   ? navigator.userAgentData.getHighEntropyValues([\
       'architecture','bitness','fullVersionList','model','platform','platformVersion','wow64'\
     ]).then((v) => ({ brands: navigator.userAgentData.brands || [], mobile: !!navigator.userAgentData.mobile, ...v })) \
@@ -66,12 +31,8 @@ fn replace_headless_brand(list: &Value) -> Vec<Value> {
 }
 
 /// Builds one `Network.setUserAgentOverride` payload from Chromium's real `getHighEntropyValues`
-/// output, swapping only `"HeadlessChrome"` -> `"Google Chrome"`. Returns `None` when high-entropy
-/// hints are unavailable so we never send a metadata-less override that strips `Sec-CH-UA*`.
-pub(in crate::browser) fn build_identity_from_high_entropy(
-    version_info: &Value,
-    hev: &Value,
-) -> Option<Value> {
+/// output, swapping only `"HeadlessChrome"` -> `"Google Chrome"`.
+fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option<Value> {
     let ua = version_info["userAgent"]
         .as_str()
         .filter(|s| !s.is_empty())?
@@ -104,36 +65,57 @@ pub(in crate::browser) fn build_identity_from_high_entropy(
     }))
 }
 
-/// Probes `navigator.userAgentData.getHighEntropyValues` on Chromium's existing initial
-/// `chrome://version` startup target (secure context, zero extra renderer/target created) so
-/// `Network.setUserAgentOverride` always carries full `userAgentMetadata` (`PP1`, `W50-P2-3`).
+/// Probes `navigator.userAgentData.getHighEntropyValues` on `chrome://version` under bounded
+/// per-call timeouts, retrying once with an explicit `chrome://version` target if needed, and
+/// failing closed (`Err`) so we never run with `HeadlessChrome` defaults (`PP1`, `W52-P2-1`).
 pub(in crate::browser) fn probe_startup_identity(
     bus: &CdpPipeBus,
     version_info: &Value,
-) -> Option<Value> {
-    let deadline = Instant::now() + Duration::from_millis(1200);
-    let mut sid: Option<String> = None;
+) -> Result<Value, String> {
     let params = json!({
         "expression": HIGH_ENTROPY_HINTS_JS,
         "awaitPromise": true,
         "returnByValue": true,
     });
-    while Instant::now() < deadline {
-        if sid.is_none() {
-            sid = bus.attach_first_page_target().ok().flatten();
-        }
-        if let Some(s) = sid.as_deref()
-            && let Ok(v) = bus.send_command(Some(s), "Runtime.evaluate", params.clone())
-            && let Some(id) = build_identity_from_high_entropy(version_info, &v["result"]["value"])
+    for attempt in 0..2 {
+        let deadline = Instant::now() + Duration::from_millis(2500);
+        let mut sid = if attempt == 1
+            && let Some(rem) = deadline.checked_duration_since(Instant::now())
+            && let Ok(c) = bus.send_command_timeout(
+                None,
+                "Target.createTarget",
+                json!({ "url": "chrome://version" }),
+                rem,
+            )
+            && let Some(tid) = c["targetId"].as_str().filter(|s| !s.is_empty())
+            && let Some(rem) = deadline.checked_duration_since(Instant::now())
         {
-            bus.unregister_session(s);
-            return Some(id);
+            bus.attach_target_id_timeout(tid, rem).ok()
+        } else {
+            None
+        };
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            if sid.is_none() {
+                sid = bus
+                    .attach_page_target_timeout(Some("chrome://version"), rem)
+                    .ok()
+                    .flatten();
+            }
+            if let Some(s) = sid.as_deref()
+                && let Some(rem) = deadline.checked_duration_since(Instant::now())
+                && let Ok(v) =
+                    bus.send_command_timeout(Some(s), "Runtime.evaluate", params.clone(), rem)
+                && let Some(id) =
+                    build_identity_from_high_entropy(version_info, &v["result"]["value"])
+            {
+                bus.unregister_session(s);
+                return Ok(id);
+            }
+            std::thread::sleep(Duration::from_millis(30));
         }
-        std::thread::sleep(Duration::from_millis(30));
+        if let Some(s) = sid.as_deref() {
+            bus.unregister_session(s);
+        }
     }
-    if let Some(s) = sid.as_deref() {
-        bus.unregister_session(s);
-    }
-    tracing::warn!("browser client identity probe returned no high-entropy brands");
-    None
+    Err("Chromium client identity probe returned no high-entropy brands.".to_owned())
 }

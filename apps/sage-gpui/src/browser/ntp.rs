@@ -142,7 +142,7 @@ pub(super) fn render_ntp(
         .w_full()
         .max_w(px(460.0))
         .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-            this.on_url_bar_key_down(ev, window, cx);
+            this.on_omnibox_nav_key_down(ev, window, cx);
         }))
         .child(
             h_flex()

@@ -45,7 +45,7 @@ impl CdpError {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(10);
-pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
+pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
@@ -269,11 +269,20 @@ impl CdpPipeBus {
     }
 
     pub(super) fn attach_target_id(&self, target_id: &str) -> Result<String, String> {
+        self.attach_target_id_timeout(target_id, IO_TIMEOUT)
+    }
+
+    pub(super) fn attach_target_id_timeout(
+        &self,
+        target_id: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
         let attached = self
-            .send_command(
+            .send_command_timeout(
                 None,
                 "Target.attachToTarget",
                 json!({ "targetId": target_id, "flatten": true }),
+                timeout,
             )
             .map_err(|e| e.into_message())?;
         let session_id = attached["sessionId"]
@@ -285,20 +294,28 @@ impl CdpPipeBus {
         Ok(session_id)
     }
 
-    pub(super) fn attach_first_page_target(&self) -> Result<Option<String>, String> {
+    pub(super) fn attach_page_target_timeout(
+        &self,
+        url_prefix: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Option<String>, String> {
         let res = self
-            .send_command(None, "Target.getTargets", json!({}))
+            .send_command_timeout(None, "Target.getTargets", json!({}), timeout)
             .map_err(|e| e.into_message())?;
         let Some(tid) = res["targetInfos"].as_array().and_then(|infos| {
             infos
                 .iter()
-                .find(|t| t["type"].as_str() == Some("page"))
+                .find(|t| {
+                    t["type"].as_str() == Some("page")
+                        && url_prefix
+                            .is_none_or(|p| t["url"].as_str().is_some_and(|u| u.starts_with(p)))
+                })
                 .and_then(|t| t["targetId"].as_str())
                 .filter(|s| !s.is_empty())
         }) else {
             return Ok(None);
         };
-        self.attach_target_id(tid).map(Some)
+        self.attach_target_id_timeout(tid, timeout).map(Some)
     }
 
     fn dispatch(&self, msg: Value) {

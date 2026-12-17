@@ -15,7 +15,9 @@ use super::omnibox::{UrlSecurityKind, url_security_kind};
 use super::{BrowserPane, DeviceViewport};
 
 pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
-    if matches!(pane.surface, super::EngineSurface::Error(_))
+    if pane.url_dirty {
+        UrlSecurityKind::Empty
+    } else if matches!(pane.surface, super::EngineSurface::Error(_))
         || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
     {
         UrlSecurityKind::Failed
@@ -25,15 +27,24 @@ pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
 }
 
 pub(super) fn render_security_icon(sec: UrlSecurityKind, size: f32, color: Hsla) -> AnyElement {
-    match sec {
+    let icon = match sec {
         UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock),
         UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert),
         UrlSecurityKind::Failed => Icon::new(IconName::CircleAlert),
         UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe),
     }
     .size(px(size))
-    .text_color(color)
-    .into_any_element()
+    .text_color(color);
+    if sec == UrlSecurityKind::SecureHttps {
+        div()
+            .debug_selector(|| "browser-url-padlock".into())
+            .flex()
+            .items_center()
+            .child(icon)
+            .into_any_element()
+    } else {
+        icon.into_any_element()
+    }
 }
 
 pub(super) fn render_toolbar(
@@ -145,7 +156,7 @@ pub(super) fn render_toolbar(
                 .border_1()
                 .border_color(p.hairline_strong)
                 .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    this.on_url_bar_key_down(ev, window, cx);
+                    this.on_toolbar_url_key_down(ev, window, cx);
                 }))
                 .when(show_sec_badge, |bar| {
                     bar.child(

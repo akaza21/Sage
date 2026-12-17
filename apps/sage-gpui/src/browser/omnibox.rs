@@ -156,7 +156,7 @@ impl BrowserPane {
         self.set_url_input_value(target, window, cx);
     }
 
-    pub(super) fn on_url_bar_key_down(
+    pub(super) fn on_toolbar_url_key_down(
         &mut self,
         ev: &KeyDownEvent,
         window: &mut Window,
@@ -166,13 +166,21 @@ impl BrowserPane {
             && !ev.keystroke.modifiers.control
             && !ev.keystroke.modifiers.alt
             && !ev.keystroke.modifiers.platform
-            && !self.omnibox.ntp_open
         {
             window.prevent_default();
             cx.stop_propagation();
             self.submit_url_bar_enter(window, cx);
             return;
         }
+        self.on_omnibox_nav_key_down(ev, window, cx);
+    }
+
+    pub(super) fn on_omnibox_nav_key_down(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if ev.keystroke.key.as_str() == "escape" {
             if self.url_dirty || self.omnibox.open || self.omnibox.ntp_open {
                 self.revert_url_bar_edit(window, cx);

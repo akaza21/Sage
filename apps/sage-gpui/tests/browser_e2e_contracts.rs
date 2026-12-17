@@ -144,7 +144,7 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     let _ = std::fs::remove_dir_all(&prof_dir);
 
     // 3. W1/W9 + W51-P3-5/6: pipe-only args (no TCP debug port), password manager disabled, URL sanitization.
-    let std_args = build_chromium_launch_args_for_mode(None, Path::new("p"), 1024, 720, None);
+    let std_args = build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, None);
     assert!(std_args.iter().any(|a| a == "--remote-debugging-pipe"));
     assert!(
         !std_args
@@ -158,7 +158,6 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         Some("chrome://version")
     );
     let sb_args = build_chromium_launch_args_for_mode(
-        None,
         Path::new("p"),
         1024,
         720,
@@ -2034,17 +2033,41 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                 let mut buf = [0u8; 2048];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let resp = if req.starts_with("GET /dl.exe ") {
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"evil.exe\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nMZ90"
+                let (ct, extra, body) = if req.starts_with("GET /dl.exe ") {
+                    (
+                        "application/octet-stream",
+                        "Content-Disposition: attachment; filename=\"evil.exe\"\r\n",
+                        "MZ90",
+                    )
                 } else if req.starts_with("GET /dl ") {
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"../../evil name.txt\"\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello-world"
+                    (
+                        "text/plain",
+                        "Content-Disposition: attachment; filename=\"../../evil name.txt\"\r\n",
+                        "hello-world",
+                    )
                 } else if req.starts_with("GET /prev ") {
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 55\r\nConnection: close\r\n\r\n<html><head><title>Prev Page</title></head><body>P</body></html>"
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Prev Page</title></head><body>P</body></html>",
+                    )
                 } else if req.starts_with("GET /page-a ") {
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 52\r\nConnection: close\r\n\r\n<html><head><title>Page A</title></head><body>A</body></html>"
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Page A</title></head><body>A</body></html>",
+                    )
                 } else {
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 78\r\nConnection: close\r\n\r\n<html><body><a id=a href=/dl>dl</a><a id=b href=/dl.exe>exe</a></body></html>"
+                    (
+                        "text/html",
+                        "",
+                        "<html><body><a id=a href=/dl>dl</a><a id=b href=/dl.exe>exe</a></body></html>",
+                    )
                 };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
                 let _ = stream.write_all(resp.as_bytes());
             } else {
                 thread::sleep(Duration::from_millis(10));
@@ -2097,18 +2120,57 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         bp.load_url(format!("http://127.0.0.1:{port}/dl"), window, cx);
     });
     let deadline = Instant::now() + Duration::from_secs(15);
+    let mut completed_row = None;
     while Instant::now() < deadline {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if dest_dir.join("evil name.txt").is_file() {
+        if let Some(row) = browser_downloads_snapshot().into_iter().find(|r| {
+            r.state == DownloadRowState::Completed && r.file_name.ends_with("evil name.txt")
+        }) {
+            completed_row = Some(row);
             break;
         }
         thread::sleep(Duration::from_millis(80));
     }
+    let completed = completed_row.unwrap_or_else(|| {
+        let entries: Vec<_> = std::fs::read_dir(&dest_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        panic!(
+            "BP-8 E2E: /dl did not complete; snapshot={:?}, toasts={:?}, dest_dir={entries:?}",
+            browser_downloads_snapshot(),
+            sage_gpui::browser::take_download_toasts(),
+        );
+    });
+    let final_path = completed
+        .final_path
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .expect("BP-8 E2E: completed download must carry final_path");
+    assert!(
+        !completed.file_name.contains('/') && !completed.file_name.contains('\\'),
+        "BP-8 E2E: sanitized filename must not contain path separators: {:?}",
+        completed.file_name
+    );
     assert_eq!(
-        std::fs::read_to_string(dest_dir.join("evil name.txt")).expect("real Chromium /dl file"),
+        std::fs::canonicalize(&final_path)
+            .ok()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
+        std::fs::canonicalize(&dest_dir).ok(),
+        "BP-8 E2E: downloaded file must stay strictly inside dest_dir ({final_path:?})"
+    );
+    assert!(
+        !base.join("evil name.txt").exists(),
+        "BP-8 E2E: traversal payload must not escape dest_dir"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&final_path).expect("real Chromium /dl file"),
         "hello-world",
-        "BP-8 E2E: real Chromium /dl must land sanitized as evil name.txt"
+        "BP-8 E2E: real Chromium /dl contents mismatch"
     );
     assert_eq!(
         bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
@@ -2153,8 +2215,8 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     use sage_browser::admit_screenshot;
     use sage_core::limits::BROWSER_LIMITS;
     use sage_gpui::browser::{
-        BrowserChord, BrowserPane, ConsoleDrawerState, ConsoleFilter, build_chromium_launch_args,
-        reserved_browser_chord, sanitize_history_url,
+        BrowserChord, BrowserPane, ConsoleDrawerState, ConsoleFilter,
+        build_chromium_launch_args_for_mode, reserved_browser_chord, sanitize_history_url,
     };
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::WorkbenchState;
@@ -2201,60 +2263,21 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     console.set_open(false);
     assert!(console.is_suspended());
 
-    // W50-P2-3 + W51-P2-2 item 7 + W51-P3-6 + S2/KK16: launch args never expose HeadlessChrome,
-    // emit --user-agent for versioned installs (Windows dir & macOS Frameworks/Versions), omit it
-    // when unversioned (no hardcoded 136), and preserve encoded queries.
-    let launch_args = build_chromium_launch_args(std::path::Path::new("C:\\tmp\\p"), 1024, 720);
+    // PP1 + W52-P3-3 + S2/KK16: launch args omit --user-agent= (which empties navigator.userAgentData
+    // brands in Chromium), never expose HeadlessChrome, and preserve encoded queries.
+    let launch_args =
+        build_chromium_launch_args_for_mode(std::path::Path::new("C:\\tmp\\p"), 1024, 720, None);
     assert!(
         launch_args
             .iter()
             .any(|a| a == "--disable-blink-features=AutomationControlled")
     );
     assert!(
-        launch_args.iter().all(|a| !a.contains("HeadlessChrome")),
-        "W50-P2-3: launch args must never expose HeadlessChrome"
+        launch_args
+            .iter()
+            .all(|a| !a.starts_with("--user-agent=") && !a.contains("HeadlessChrome")),
+        "PP1: launch args must omit --user-agent= so chrome://version exposes full Sec-CH-UA brands"
     );
-    let ver_root = std::env::temp_dir().join(format!("sage-ua-ver-{}", uuid::Uuid::new_v4()));
-    let win_dir = ver_root.join("win");
-    std::fs::create_dir_all(win_dir.join("142.0.7103.93")).unwrap();
-    let win_args = build_chromium_launch_args_for_mode(
-        Some(&win_dir.join("chrome.exe")),
-        std::path::Path::new("C:\\tmp\\p"),
-        1024,
-        720,
-        None,
-    );
-    let win_ua = win_args
-        .iter()
-        .find(|a| a.starts_with("--user-agent="))
-        .expect("W51-P2-2: versioned install must emit --user-agent");
-    assert!(win_ua.contains("Chrome/142.0.0.0") && !win_ua.contains("HeadlessChrome"));
-    let mac_bin = ver_root
-        .join("Contents")
-        .join("MacOS")
-        .join("Google Chrome");
-    std::fs::create_dir_all(
-        ver_root
-            .join("Contents")
-            .join("Frameworks")
-            .join("Google Chrome Framework.framework")
-            .join("Versions")
-            .join("143.0.7200.10"),
-    )
-    .unwrap();
-    let mac_args = build_chromium_launch_args_for_mode(
-        Some(&mac_bin),
-        std::path::Path::new("C:\\tmp\\p"),
-        1024,
-        720,
-        None,
-    );
-    let mac_ua = mac_args
-        .iter()
-        .find(|a| a.starts_with("--user-agent="))
-        .expect("W51-P3-6: macOS Frameworks/Versions install must emit --user-agent");
-    assert!(mac_ua.contains("Chrome/143.0.0.0") && !mac_ua.contains("HeadlessChrome"));
-    let _ = std::fs::remove_dir_all(&ver_root);
     assert_eq!(
         sanitize_history_url("https://httpbin.org/anything?q=a%3B%20b&token=secret").as_deref(),
         Some("https://httpbin.org/anything?q=a%3B%20b"),
@@ -2563,7 +2586,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                      <body style='margin:0;height:2400px;background:#fff'>\
                      <script>let stalled=false;\
                      window.addEventListener('wheel',()=>{if(!stalled){stalled=true;\
-                     const end=performance.now()+3500;while(performance.now()<end){}}},{passive:false});\
+                     const end=performance.now()+5600;while(performance.now()<end){}}},{passive:false});\
                      window.addEventListener('scroll',()=>{document.title='W'+Math.round(window.scrollY)});\
                      </script></body></html>",
                 ),
@@ -2756,18 +2779,23 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
             "P2-5: masked PNG must contain #18181b mask pixels"
         );
     });
-    // PP2: one timed-out wheel round-trip (3.5s JS stall > 3s INPUT_TIMEOUT) must recover cleanly
-    // so the next wheel event still scrolls the page.
+    // PP2 / W52-P2-2: one timed-out wheel round-trip (5.6s JS stall > 5s INPUT_TIMEOUT) must
+    // recover cleanly so wheel #2 advances scrollY PAST wheel #1's settled y1 AND repaints a new
+    // LiveFrame (distinct Arc pointer).
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/wheel-stall"), w, cx);
     });
+    let read_wy = |vcx: &VisualTestContext| -> Option<i32> {
+        bp.read_with(vcx, |b, _| {
+            b.tab_title()
+                .and_then(|t| t.strip_prefix('W').and_then(|n| n.parse::<i32>().ok()))
+        })
+    };
     let ws_dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::time::Instant::now() < ws_dl {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if vcx.debug_bounds("browser-live-frame").is_some()
-            && bp.read_with(&vcx, |b, _| b.tab_title().as_deref() == Some("W0"))
-        {
+        if vcx.debug_bounds("browser-live-frame").is_some() && read_wy(&vcx) == Some(0) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(60));
@@ -2785,28 +2813,40 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         });
     };
     send_wheel(&mut vcx);
-    std::thread::sleep(std::time::Duration::from_millis(4200));
+    std::thread::sleep(std::time::Duration::from_millis(6200));
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let y1 = read_wy(&vcx).unwrap_or(0);
+    let ptr_before_w2 = bp
+        .read_with(&vcx, |b, _| {
+            b.preview_thumbnail()
+                .map(|img| std::sync::Arc::as_ptr(&img) as usize)
+        })
+        .unwrap_or(0);
     send_wheel(&mut vcx);
-    let mut scrolled_y = 0i32;
+    let (mut y2, mut repainted) = (y1, false);
     let sc_dl = std::time::Instant::now() + std::time::Duration::from_secs(6);
     while std::time::Instant::now() < sc_dl {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if let Some(y) = bp.read_with(&vcx, |b, _| {
-            b.tab_title()
-                .and_then(|t| t.strip_prefix('W').and_then(|n| n.parse::<i32>().ok()))
-        }) && y > 0
+        if let Some(y) = read_wy(&vcx) {
+            y2 = y;
+        }
+        if bp.read_with(&vcx, |b, _| {
+            b.preview_thumbnail()
+                .map(|img| std::sync::Arc::as_ptr(&img) as usize)
+        }) != Some(ptr_before_w2)
         {
-            scrolled_y = y;
+            repainted = true;
+        }
+        if y2 > y1 + 20 && repainted {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert!(
-        scrolled_y > 0,
-        "PP2: wheel after a timed-out wheel round-trip must still scroll (got W{scrolled_y})"
+        y2 > y1 + 20 && repainted,
+        "PP2: wheel #2 must advance past wheel #1 (y1={y1}, y2={y2}) AND repaint frame (repainted={repainted})"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

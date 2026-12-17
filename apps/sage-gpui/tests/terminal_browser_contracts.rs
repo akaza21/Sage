@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use sage_gpui::browser::build_chromium_launch_args;
+use sage_gpui::browser::build_chromium_launch_args_for_mode;
 use sage_gpui::terminal::{
     CompleteSpawnOutcome, HOME_TERMINAL_PROJECT_ID, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT,
     TerminalCapacityError, TerminalProjectAuthority, TerminalTabRegistry,
@@ -151,7 +151,7 @@ fn terminal_inflight_spawn_cancelled_on_close_or_reload_without_dead_tab() {
 #[test]
 fn browser_chromium_launch_args_pipe_hardening() {
     let profile = Path::new("/tmp/sage-cdp-contract-test");
-    let args = build_chromium_launch_args(profile, 1280, 800);
+    let args = build_chromium_launch_args_for_mode(profile, 1280, 800, None);
 
     assert!(
         args.iter().any(|a| a == "--remote-debugging-pipe"),
@@ -713,6 +713,28 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         vcx.update(|w, cx| w.draw(cx).clear(cx));
     };
 
+    // W52-P1-1: Enter in the New Tab search box with no history dropdown must submit ONLY the
+    // NTP query without also submitting the empty address bar (no "Enter a URL or search query." toast).
+    draw(&mut vcx);
+    let ntp_box = vcx
+        .debug_bounds("browser-ntp-search")
+        .expect("NTP search box mounted on idle tab");
+    vcx.simulate_click(ntp_box.center(), Modifiers::none());
+    vcx.simulate_input("rust lifetimes");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    let ntp_url = bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned));
+    assert!(
+        ntp_url
+            .as_deref()
+            .is_some_and(|u| u.contains("rust") && u.contains("lifetimes")),
+        "W52-P1-1: NTP Enter must navigate to the search query; got {ntp_url:?}"
+    );
+    assert!(
+        state.read_with(&vcx, |s, _| s.toasts.is_empty()),
+        "W52-P1-1: NTP Enter must not also submit the empty address bar and emit an error toast"
+    );
+
     // LL8: unfocused HTTPS page hides padlock; focusing bar reveals site-info icon; HTTP always shows warning.
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url("https://example.com/deep/path".into(), w, cx);
@@ -742,6 +764,10 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
                 .is_some_and(|t| t.message.contains("Local files"))
         }),
         "LL1: immediate typing after click must replace full URL (not append to https://example.com/...)"
+    );
+    assert!(
+        vcx.debug_bounds("browser-url-padlock").is_none(),
+        "New Live P3: refused/dirty URL draft must not show the HTTPS padlock"
     );
 
     // PP3: after a rejected URL (which leaves url_dirty = true), blurring the bar and clicking back
@@ -784,8 +810,9 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     vcx.simulate_click(pill2.center(), Modifiers::none());
     draw(&mut vcx);
     assert!(
-        vcx.debug_bounds("browser-url-security").is_some(),
-        "LL8: focused HTTPS address bar must show site-info padlock"
+        vcx.debug_bounds("browser-url-security").is_some()
+            && vcx.debug_bounds("browser-url-padlock").is_some(),
+        "LL8: focused clean HTTPS address bar must show site-info padlock"
     );
     let bar_b = vcx.debug_bounds("browser-url-bar").expect("url bar bounds");
     vcx.simulate_click(bar_b.center(), Modifiers::none());
@@ -914,6 +941,10 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     }));
     sage_gpui::browser::complete_save_as_download(dl_id, &dest_file)
         .expect("queue Save As publish job");
+    // W52-P2-3: remove destination folder (simulating unplugged drive) before cancelling; the
+    // queued job must still settle as Canceled with zero error toasts.
+    let _ = sage_gpui::browser::take_download_toasts();
+    std::fs::remove_dir(&dest_dir).unwrap();
     assert!(sage_gpui::browser::cancel_download(dl_id));
     gate.wait();
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
@@ -932,6 +963,12 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         sage_gpui::browser::DownloadRowState::Canceled
     );
     assert_eq!(canceled_row.error, None);
+    assert!(
+        sage_gpui::browser::take_download_toasts()
+            .into_iter()
+            .all(|(_, is_err)| !is_err),
+        "W52-P2-3: canceled download against missing folder must not emit an error toast"
+    );
     assert!(
         !dest_file.exists(),
         "canceled publish must not create destination file"

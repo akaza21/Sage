@@ -1,7 +1,6 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
 mod identity;
-use identity::launch_user_agent_for_binary;
 pub(super) use identity::probe_startup_identity;
 
 #[cfg(unix)]
@@ -254,24 +253,6 @@ pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
     None
 }
 
-/// Builds the hardened headless Chromium/Edge argv for Sage's CDP preview sidecar.
-///
-/// Security boundary (`W1`):
-/// - **Anonymous OS pipe transport only (`--remote-debugging-pipe`)**: CDP runs exclusively over
-///   inherited anonymous pipes (fd 3 / fd 4). No TCP listening port and no `DevToolsActivePort`
-///   file are ever created, so no other same-user process (including agent shells) can connect
-///   to DevTools or dump signed-in session cookies.
-/// - **Password manager & form autofill disabled**: both `Default/Preferences` and
-///   `--disable-features` turn off Chromium's built-in credential saving and autofill across all
-///   profiles so Sage's vault autofill is never persisted into Chromium's `Login Data`.
-/// - **OS process-tree containment**: Windows `JobBoundary` (assigned while suspended before
-///   main thread resume) / Linux `PR_SET_PDEATHSIG`, with tab lifecycle governed solely by
-///   `BrowserTabLifecycle`.
-pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -> Vec<String> {
-    let bin = detect_chromium_binary();
-    build_chromium_launch_args_for_mode(bin.as_deref(), profile_dir, width, height, None)
-}
-
 const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,PasswordManager,AutofillServerCommunication,AutofillEnableAccountWalletStorage";
 const SANDBOX_EXTRA_DISABLED_FEATURES: &str = "Prerender2";
 
@@ -282,8 +263,8 @@ fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
     Some(format!("{host}:{port}"))
 }
 
+/// Builds the hardened headless Chromium/Edge argv for Sage's CDP preview sidecar (`W1`).
 pub fn build_chromium_launch_args_for_mode(
-    binary: Option<&Path>,
     profile_dir: &Path,
     width: u32,
     height: u32,
@@ -321,9 +302,6 @@ pub fn build_chromium_launch_args_for_mode(
     .map(str::to_owned)
     .collect();
     args.push(disabled);
-    if let Some(ua) = launch_user_agent_for_binary(binary) {
-        args.push(format!("--user-agent={ua}"));
-    }
     if let Some(allowed_url) = artifact_sandbox_allowed_url {
         let bypass = match sandbox_allowed_host_port(allowed_url) {
             Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
@@ -364,7 +342,6 @@ pub(super) fn spawn_headless_target(
         None => prepare_ephemeral_profile()?.into_parts(),
     };
     let args = build_chromium_launch_args_for_mode(
-        Some(binary),
         &profile_dir,
         width,
         height,

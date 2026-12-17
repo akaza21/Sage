@@ -387,9 +387,9 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
     }
 
     // 4. X2 engine-level containment launch-flag asserts.
-    let std_args = build_chromium_launch_args_for_mode(None, Path::new("/tmp/p"), 800, 600, None);
+    let std_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, None);
     let sb_args =
-        build_chromium_launch_args_for_mode(None, Path::new("/tmp/p"), 800, 600, Some(&srv.url));
+        build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, Some(&srv.url));
     for pref in [
         "--force-webrtc-ip-handling-policy=",
         "--proxy-server=",
