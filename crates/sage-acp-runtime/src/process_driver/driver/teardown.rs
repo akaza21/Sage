@@ -174,9 +174,10 @@ where
     }
 
     pub(crate) fn title_poll_deadline_millis(&self) -> Option<i64> {
-        self.pump
-            .title_pending()
-            .then(|| self.clock.now_millis().saturating_add(100))
+        self.pump.title_poll_after().map(|after| {
+            let after = i64::try_from(after.as_millis()).unwrap_or(i64::MAX);
+            self.clock.now_millis().saturating_add(after)
+        })
     }
 
     pub(crate) fn poll_title(&mut self) -> Result<(), DriverError> {

@@ -3,22 +3,47 @@
 
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::state::{RightPaneLens, WorkbenchState};
+use crate::state::{AgentRightPaneMode, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::new_tab_lists::{render_new_tab_suggestions_overlay, render_pinned_apps};
 
+const NEW_TAB_PAD_X: f32 = 24.0;
+const NEW_TAB_MAX_W: f32 = 580.0;
+const TILE_MIN_W: f32 = 104.0;
+const TILE_GAP: f32 = 10.0;
+
+/// O-1: equal "Open" tile columns for the pane's resolved width — five across when
+/// they fit, otherwise a balanced 3 + 2 or 2 + 2 + 1 grid, never a stretched last tile.
+fn tile_columns(s: &WorkbenchState, viewport_w: f32) -> u16 {
+    let (sidebar_w, plan) = s.resolve_agent_layout_with_overrides(viewport_w, None, None);
+    let pane_w = match plan.right_mode {
+        AgentRightPaneMode::Inline { width } | AgentRightPaneMode::OverlaySheet { width } => width,
+        AgentRightPaneMode::Expanded | AgentRightPaneMode::Hidden => viewport_w - sidebar_w,
+    };
+    let tiles_w = (pane_w - 2.0 * NEW_TAB_PAD_X).min(NEW_TAB_MAX_W);
+    let fits = |cols: f32| tiles_w >= cols * TILE_MIN_W + (cols - 1.0) * TILE_GAP;
+    if fits(5.0) {
+        5
+    } else if fits(3.0) {
+        3
+    } else {
+        2
+    }
+}
+
 pub(super) fn render_new_tab(
     pane: &AgentRightPane,
-    _s: &WorkbenchState,
+    s: &WorkbenchState,
     p: &SagePalette,
+    window: &Window,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let query = pane
@@ -35,10 +60,10 @@ pub(super) fn render_new_tab(
     let st_browser = pane.state.clone();
     let term_dock = pane.terminal_dock.clone();
 
-    // Evenly laid out 5-tile flex-wrap grid (A16): 5 across when wide, 3+2 balanced when narrow.
-    let tiles_grid = h_flex()
-        .flex_wrap()
-        .gap(px(10.0))
+    let tiles_grid = div()
+        .grid()
+        .grid_cols(tile_columns(s, f32::from(window.viewport_size().width)))
+        .gap(px(TILE_GAP))
         .child(
             open_tile("rp-nt-term", IconName::SquareTerminal, "Terminal", p).on_click(
                 move |_, _, cx| {
@@ -69,13 +94,11 @@ pub(super) fn render_new_tab(
             p,
         ))
         .child(
-            open_tile("rp-nt-browser", IconName::Globe, "Browser", p)
-                .debug_selector(|| "rp-nt-browser".into())
-                .on_click(move |_, _, cx| {
-                    st_browser.update(cx, |s, cx| {
-                        s.open_new_browser_tab(None, cx);
-                    });
-                }),
+            open_tile("rp-nt-browser", IconName::Globe, "Browser", p).on_click(move |_, _, cx| {
+                st_browser.update(cx, |s, cx| {
+                    s.open_new_browser_tab(None, cx);
+                });
+            }),
         )
         .child(lens_tile(
             "rp-nt-art",
@@ -105,7 +128,7 @@ pub(super) fn render_new_tab(
         })
         .flex_1()
         .min_h_0()
-        .px(px(24.0))
+        .px(px(NEW_TAB_PAD_X))
         .py(px(28.0))
         .gap(px(22.0))
         .overflow_y_scrollbar()
@@ -255,8 +278,8 @@ fn open_tile(
 ) -> Stateful<Div> {
     v_flex()
         .id(id)
-        .flex_1()
-        .min_w(px(104.0))
+        .debug_selector(move || id.into())
+        .min_w_0()
         .h(px(82.0))
         .p(px(14.0))
         .justify_between()

@@ -23,11 +23,12 @@ use sage_domain::harness::{
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{
-    CURATED_THEMES, HarnessAuthDisplay, HarnessSummaryCounts, RESOURCES_AUTO_POLL_INTERVAL_SECS,
-    SettingsView, active_curated_theme_id, classify_harness_auth, classify_harness_readiness,
-    curated_theme_by_id, default_selector_harnesses, format_cpu_percent, format_process_count,
-    is_settings_visible, resolve_displayed_default_harness_id, settings_modal_dimensions,
-    should_poll_resources, summarize_harnesses, visible_harnesses_grouped,
+    CURATED_THEMES, HarnessAuthDisplay, HarnessSummaryCounts, ModelMenuEmptyState,
+    RESOURCES_AUTO_POLL_INTERVAL_SECS, SettingsView, active_curated_theme_id,
+    classify_harness_auth, classify_harness_readiness, curated_theme_by_id,
+    default_selector_harnesses, format_cpu_percent, format_process_count, is_settings_visible,
+    resolve_displayed_default_harness_id, settings_modal_dimensions, should_poll_resources,
+    summarize_harnesses, visible_harnesses_grouped,
 };
 use sage_gpui::state::{ActiveOverlay, EditorTab, EditorTabKind, SettingsSection, WorkbenchState};
 use sage_gpui::theme::{DarkThemePreset, parse_hex_rgb};
@@ -514,6 +515,23 @@ fn harness_readiness_default_consistency_resources_and_modal_dimensions_contract
     assert_eq!(
         classify_harness_auth(&pi_auth, classify_harness_readiness(&pi_auth), Some(&usage)),
         HarnessAuthDisplay::NeedsSignIn
+    );
+    // W57-P2-5: the model picker shares the Settings readiness classifier; sign-in
+    // metadata alone (signed-in agy, empty model list) never shows "Sign in".
+    for (harness, loading, expected) in [
+        (&agy, false, ModelMenuEmptyState::DefaultModel),
+        (&pi_auth, false, ModelMenuEmptyState::NeedsSignIn),
+        (&pi_auth, true, ModelMenuEmptyState::Checking),
+        (&claude_missing, false, ModelMenuEmptyState::NotInstalled),
+    ] {
+        assert_eq!(
+            ModelMenuEmptyState::classify(Some(harness), loading),
+            expected
+        );
+    }
+    assert_eq!(
+        ModelMenuEmptyState::DefaultModel.message("Antigravity"),
+        "Harness uses its default model."
     );
     assert_eq!(
         summarize_harnesses(&[agy, pi_auth, gemini_setup, claude_missing], &[]),

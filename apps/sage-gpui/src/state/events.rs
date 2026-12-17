@@ -38,7 +38,6 @@ impl WorkbenchState {
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
         self.projects = snap.projects;
-        self.reapply_expanded_project_chat_limits();
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;

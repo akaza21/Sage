@@ -351,3 +351,73 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// W57-P2-4: deterministic mid-copy cancel on any single volume. Cancel is raised from the
+/// first progress callback, so the chunked copy stops at a known chunk with no busy-spin.
+#[test]
+fn w57_mid_copy_cancel_is_interrupted_without_partial_output() {
+    use sage_browser::{DownloadPublishMode, publish_by_copy};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let base = std::env::temp_dir().join(format!("sage-w57-midcopy-{}", uuid::Uuid::new_v4()));
+    let dst = base.join("dst");
+    std::fs::create_dir_all(&dst).unwrap();
+    let src = base.join("big.bin");
+    std::fs::write(&src, vec![0x5Au8; 1024 * 1024]).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut progress = Vec::new();
+    let err = publish_by_copy(
+        &src,
+        &dst,
+        "big.bin",
+        DownloadPublishMode::Unique,
+        &cancel,
+        &mut |done, total| {
+            progress.push((done, total));
+            cancel.store(true, Ordering::Release);
+        },
+    )
+    .expect_err("mid-copy cancel must fail the publish");
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(
+        progress,
+        [(64 * 1024, 1024 * 1024)],
+        "stopped after one chunk"
+    );
+    assert_eq!(std::fs::metadata(&src).unwrap().len(), 1024 * 1024);
+    assert_eq!(
+        std::fs::read_dir(&dst).unwrap().count(),
+        0,
+        "no destination file and no .sage-download-* staging left behind"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// W57-P2-6(c): a coalesced history title still pending when the tab closes is flushed by
+/// the close/hide/idle flush and lands as the final title exactly once.
+#[test]
+fn w57_pending_history_title_flushes_on_tab_close() {
+    let base = std::env::temp_dir().join(format!("sage-w57-title-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let hist = sage_browser::BrowsingHistory::open(base.join("hist.sqlite"));
+    let mut nav = sage_browser::TabNavigation::new(false);
+    let url = "https://close.example/page";
+    assert!(nav.start(1) && nav.finish("browser-9", 1, Some(url), &hist));
+    for title in ["First", "Second", "Final"] {
+        assert!(nav.set_document_title("browser-9", url, title, &hist));
+    }
+    assert!(
+        nav.has_pending_title(),
+        "later titles coalesce while rate-bound"
+    );
+    nav.flush_pending_title("browser-9", &hist);
+    assert!(!nav.has_pending_title());
+    nav.flush_pending_title("browser-9", &hist);
+    let visits = hist.page(String::new(), None, 16).unwrap().visits;
+    let visit = visits
+        .iter()
+        .find(|v| v.url == url)
+        .expect("visit recorded");
+    assert_eq!(visit.title.as_deref(), Some("Final"));
+    let _ = std::fs::remove_dir_all(&base);
+}

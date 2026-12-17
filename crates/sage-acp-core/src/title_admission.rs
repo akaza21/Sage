@@ -28,6 +28,12 @@ impl TitleAdmission {
     pub fn generation(&self) -> u64 {
         self.state().foreground
     }
+    /// Cheap, transaction-free check that a completed-turn title could be
+    /// admitted now: no title holds the lease and no foreground turn runs.
+    pub fn admits(&self) -> bool {
+        let state = self.state();
+        !state.busy && state.active_turns == 0
+    }
     pub fn acquire(self: &Arc<Self>) -> Option<(Lease, u64)> {
         self.acquire_with_active_turns(false)
     }

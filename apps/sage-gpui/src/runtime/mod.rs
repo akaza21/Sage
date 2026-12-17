@@ -171,6 +171,7 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     pub last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+    pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
@@ -271,6 +272,7 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             last_layout,
+            rail_limits: Mutex::default(),
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
@@ -365,7 +367,7 @@ impl BackendRuntime {
         let snap = self
             .inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses, &self.rail_limits())?;
         if let Some(project) = &snap.project {
             *self
                 .inner

@@ -1,5 +1,8 @@
 use sage_db::database::Database;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use sage_acp_core::TitleLane;
 use sage_acp_core::{AdapterEgress, HarnessAdapter};
@@ -15,6 +18,16 @@ use sage_acp_core::PumpIntent;
 use sage_acp_core::TitleCapability;
 
 use sage_acp_core::TitleSettings;
+
+/// A completed-turn title waiting for admission backs off to this interval.
+/// It never claims in SQLite until [`TitleAdmission::admits`] reports release.
+pub const DEFERRED_TITLE_POLL_CAP: Duration = Duration::from_secs(2);
+
+struct Deferred {
+    owner: sage_acp_protocol::scheduler::RuntimeOwner,
+    turn: sage_acp_protocol::contract::SageTurnId,
+    poll_after: Duration,
+}
 
 struct Active {
     attempt: Box<TitleAttempt>,
@@ -45,10 +58,7 @@ pub struct TitleScheduler {
     settings: Option<TitleSettings>,
     binding_id: String,
     active: Option<Active>,
-    deferred_completion: Option<(
-        sage_acp_protocol::scheduler::RuntimeOwner,
-        sage_acp_protocol::contract::SageTurnId,
-    )>,
+    deferred_completion: Option<Deferred>,
     considered: bool,
 }
 
@@ -126,7 +136,11 @@ impl TitleScheduler {
         } else {
             self.admission.acquire()
         };
-        let deferred_key = (!parallel).then(|| (owner.clone(), turn_id.clone()));
+        let deferred_key = (!parallel).then(|| Deferred {
+            owner: owner.clone(),
+            turn: turn_id.clone(),
+            poll_after: sage_acp_core::TITLE_POLL_INTERVAL,
+        });
         let claim = if parallel {
             claim_started_title(&self.database, owner, turn_id, admission.is_some())
         } else {
@@ -212,8 +226,11 @@ impl TitleLane for TitleScheduler {
         self.trigger(intent, adapter, ClaimTiming::TurnCompleted);
     }
 
-    fn pending(&self) -> bool {
-        self.active.is_some() || self.deferred_completion.is_some()
+    fn poll_after(&self) -> Option<Duration> {
+        if self.active.is_some() {
+            return Some(sage_acp_core::TITLE_POLL_INTERVAL);
+        }
+        self.deferred_completion.as_ref().map(|d| d.poll_after)
     }
 
     fn cancel(&mut self, adapter: &mut dyn HarnessAdapter) {
@@ -233,9 +250,21 @@ impl TitleLane for TitleScheduler {
         if self.active.is_none()
             && !adapter.config_pending()
             && !adapter.native_rpc_pending()
-            && let Some((owner, turn)) = self.deferred_completion.take()
+            && let Some(mut deferred) = self.deferred_completion.take()
         {
-            self.start_with_timing(owner, turn, adapter, ClaimTiming::TurnCompleted);
+            // W57-P2-3: wait on admission release before reopening a SQLite
+            // claim; while another chat's turn runs, back off instead.
+            if self.admission.admits() {
+                self.start_with_timing(
+                    deferred.owner,
+                    deferred.turn,
+                    adapter,
+                    ClaimTiming::TurnCompleted,
+                );
+            } else {
+                deferred.poll_after = (deferred.poll_after * 2).min(DEFERRED_TITLE_POLL_CAP);
+                self.deferred_completion = Some(deferred);
+            }
         }
         let active = self.active.as_mut()?;
         let prior_result = adapter.take_title_result();

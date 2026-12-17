@@ -279,8 +279,8 @@ pub use terminal_detail::{
 };
 pub use title_admission::{ForegroundLease, Lease, TitleAdmission};
 pub use title_process::{
-    MAX_TITLE_INPUT_BYTES, PLAIN_TEXT_TITLE_EXCHANGE, TITLE_DEADLINE, TITLE_EXIT_GRACE,
-    TitleExchange, TitleOutcome, TitleProcess, TitleReply, TitleStdout,
+    MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TITLE_EXIT_GRACE, TITLE_POLL_INTERVAL, TitleExchange,
+    TitleOutcome, TitleProcess, TitleReply, TitleStdout,
 };
 pub use transport::{
     BoundedMethodTag, CommandWirePath, EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeScanner,

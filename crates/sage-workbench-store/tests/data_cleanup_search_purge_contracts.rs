@@ -36,7 +36,9 @@ impl HarnessCatalogRestore for NoCatalog {
 }
 
 fn live_layout(db: &sage_db::database::Database, project_id: &str) -> ProjectLayoutRequest {
-    let snap = db.bootstrap_snapshot_with_catalog(&NoCatalog).unwrap();
+    let snap = db
+        .bootstrap_snapshot_with_catalog(&NoCatalog, &Default::default())
+        .unwrap();
     ProjectLayoutRequest {
         project_id: project_id.to_owned(),
         tabs: snap.tabs,

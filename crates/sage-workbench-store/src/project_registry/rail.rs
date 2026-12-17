@@ -8,6 +8,13 @@ use sage_project::MAX_PROJECTS;
 
 pub(super) const MAX_AGENT_RAIL_CHATS_PER_PROJECT: i64 = 8;
 
+/// "Show more" never expands one project rail past this many chats.
+pub const MAX_EXPANDED_RAIL_CHATS: usize = 200;
+
+/// Per-project rail limits requested by "Show more"; absent projects use the
+/// default preview window. Bounded by `MAX_PROJECTS` keys.
+pub type RailChatLimits = std::collections::HashMap<String, usize>;
+
 const RAIL_RECENCY_ORDER: &str =
     "w.pinned DESC, COALESCE(c.updated_at, w.updated_at, 0) DESC, w.position, w.id";
 
@@ -54,7 +61,10 @@ pub(crate) fn rail_chat_ids(connection: &Connection) -> AppResult<Vec<String>> {
     Ok(ids)
 }
 
-pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<ProjectListItem>> {
+pub(super) fn load_project_list(
+    connection: &Connection,
+    limits: &RailChatLimits,
+) -> AppResult<Vec<ProjectListItem>> {
     let mut statement = connection
         .prepare(
             "SELECT p.id, p.name, COUNT(r.id), p.last_opened_at, (SELECT absolute_path FROM project_roots WHERE project_id=p.id ORDER BY ordinal LIMIT 1)
@@ -86,7 +96,7 @@ pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<Projec
         .db()?
         .collect::<Result<Vec<_>, _>>()
         .db()?;
-    attach_rail_chats(connection, &mut projects)?;
+    attach_rail_chats(connection, &mut projects, limits)?;
     attach_rail_archived(connection, &mut projects)?;
     Ok(projects)
 }
@@ -145,43 +155,12 @@ fn map_rail_chat_rows(rows: Vec<RailChatRow>) -> Vec<AgentRailChat> {
         .collect()
 }
 
-pub(super) fn list_project_rail_chats(
-    connection: &Connection,
-    project_id: &str,
-    limit: usize,
-) -> AppResult<(Vec<AgentRailChat>, bool)> {
-    if project_id.is_empty() || project_id.len() > 512 {
-        return Ok((Vec::new(), false));
-    }
-    let capped = limit.clamp(1, 200) as i64;
-    let mut by_recency = connection
-        .prepare(&format!(
-            "{}
-         ORDER BY {RAIL_RECENCY_ORDER}
-         LIMIT ?2",
-            rail_chat_columns()
-        ))
-        .db()?;
-    let rows = by_recency
-        .query_map(params![project_id, capped], read_rail_chat_row)
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    let total: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM workbench_tabs w
-             WHERE w.project_id = ?1 AND w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0",
-            params![project_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let truncated = total > rows.len() as i64;
-    Ok((map_rail_chat_rows(rows), truncated))
-}
-
-pub(super) fn attach_rail_chats(
+/// The single rail query path: recency and pinned/position order are merged so
+/// position-ordered chats survive any per-project "Show more" limit.
+fn attach_rail_chats(
     connection: &Connection,
     projects: &mut [ProjectListItem],
+    limits: &RailChatLimits,
 ) -> AppResult<()> {
     let mut by_recency = connection
         .prepare(&format!(
@@ -207,19 +186,17 @@ pub(super) fn attach_rail_chats(
         if project.id.is_empty() || project.id.len() > 512 {
             continue;
         }
+        let default = MAX_AGENT_RAIL_CHATS_PER_PROJECT as usize;
+        let limit = limits.get(&project.id).map_or(default, |limit| {
+            (*limit).clamp(default, MAX_EXPANDED_RAIL_CHATS)
+        });
         let mut rows = by_recency
-            .query_map(
-                params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
-                read_rail_chat_row,
-            )
+            .query_map(params![project.id, limit as i64], read_rail_chat_row)
             .db()?
             .collect::<Result<Vec<_>, _>>()
             .db()?;
         for row in by_position
-            .query_map(
-                params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
-                read_rail_chat_row,
-            )
+            .query_map(params![project.id, limit as i64], read_rail_chat_row)
             .db()?
         {
             let row = row.db()?;
@@ -230,7 +207,8 @@ pub(super) fn attach_rail_chats(
         let count: i64 = total
             .query_row(params![project.id], |row| row.get(0))
             .db()?;
-        project.rail_chats_truncated = count > rows.len() as i64;
+        // At the expansion cap there is nothing more "Show more" can load.
+        project.rail_chats_truncated = count > rows.len() as i64 && limit < MAX_EXPANDED_RAIL_CHATS;
         project.rail_chats = map_rail_chat_rows(rows);
     }
     Ok(())

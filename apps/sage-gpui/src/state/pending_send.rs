@@ -291,7 +291,6 @@ impl WorkbenchState {
                             state.insert_chat_selection(chat_id.clone(), sel);
                         }
                         state.projects = snap.projects;
-                        state.reapply_expanded_project_chat_limits();
                         state.unscoped_chats = snap.unscoped_chats;
                         state.active_project = snap.project;
                         state.active_chat_id = Some(chat_id.clone());

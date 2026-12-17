@@ -221,9 +221,14 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
     }
 
     fn title_pending(&self) -> bool {
-        self.titles
-            .as_ref()
-            .map_or_else(|| self.inner.title_pending(), |titles| titles.pending())
+        self.title_poll_after().is_some()
+    }
+
+    fn title_poll_after(&self) -> Option<std::time::Duration> {
+        self.titles.as_ref().map_or_else(
+            || self.inner.title_poll_after(),
+            |titles| titles.poll_after(),
+        )
     }
 
     fn receive_command_update(&mut self, frame: &Frame) -> Result<(), AdapterRuntimeError> {

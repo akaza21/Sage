@@ -84,7 +84,7 @@ pub use downloads::folder::{
     is_unc_path as is_unc_download_path, sanitize_file_name,
 };
 pub use downloads::io::Deadline as DownloadDeadline;
-pub use downloads::staging::{PublishMode as DownloadPublishMode, publish_staged};
+pub use downloads::staging::{PublishMode as DownloadPublishMode, publish_by_copy, publish_staged};
 pub use downloads::worker::submit as submit_download;
 pub use downloads::{
     DownloadRegistry, DownloadView, MAX_ACTIVE_DOWNLOADS, MAX_DOWNLOADS, NavigationProvenance,

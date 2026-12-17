@@ -693,7 +693,8 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     // and returning from a project-less chat restores the active browser tab without a New tab.
     let chat_a = rt.create_chat(&proj_id).unwrap();
     let chat_b = rt.create_chat(&proj_id).unwrap();
-    // N-003: creating >15 chats truncates initial rail and list_project_rail_chats expands it.
+    // N-003: creating >15 chats truncates the initial rail; "Show more" widens it through
+    // the same bootstrap query path.
     for _ in 0..16 {
         let _ = rt.create_chat(&proj_id).unwrap();
     }
@@ -703,11 +704,13 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
         proj_item.rail_chats_truncated,
         "N-003: >15 project chats must report rail_chats_truncated"
     );
-    let (expanded_chats, _) = rt.list_project_rail_chats(&proj_id, 60).unwrap();
+    rt.expand_project_rail(&proj_id, 60);
+    let boot = rt.bootstrap().unwrap();
+    let expanded = boot.projects.iter().find(|p| p.id == proj_id).unwrap();
     assert!(
-        expanded_chats.len() >= 18,
-        "N-003: list_project_rail_chats(60) must expand past initial 15-chat cap, got {}",
-        expanded_chats.len()
+        expanded.rail_chats.len() >= 18 && !expanded.rail_chats_truncated,
+        "N-003: an expanded rail must reach past the initial cap, got {}",
+        expanded.rail_chats.len()
     );
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt));
     state.update(cx, |s, cx| {

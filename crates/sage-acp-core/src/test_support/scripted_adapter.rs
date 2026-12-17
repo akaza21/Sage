@@ -64,6 +64,9 @@ pub struct ScriptedAdapter {
     on_answers_delivered: Option<AnswersDeliveredFn>,
     on_commit_mandatory_egress: Option<CommitMandatoryFn>,
     on_resolve_egress: Option<ResolveEgressFn>,
+    title: Option<String>,
+    title_result: Option<Option<String>>,
+    pub title_starts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Default for ScriptedAdapter {
@@ -96,6 +99,9 @@ impl ScriptedAdapter {
             on_answers_delivered: None,
             on_commit_mandatory_egress: None,
             on_resolve_egress: None,
+            title: None,
+            title_result: None,
+            title_starts: Arc::default(),
         }
     }
 
@@ -152,6 +158,12 @@ impl ScriptedAdapter {
 
     pub fn with_config_pending(mut self, f: impl Fn() -> bool + Send + 'static) -> Self {
         self.config_pending = Some(Box::new(f));
+        self
+    }
+
+    /// Every `start_title` records its input and immediately yields `title`.
+    pub fn with_title(mut self, title: &str) -> Self {
+        self.title = Some(title.to_owned());
         self
     }
 
@@ -286,6 +298,23 @@ impl HarnessAdapter for ScriptedAdapter {
 
     fn native_rpc_pending(&self) -> bool {
         self.native_rpc_pending.as_ref().is_some_and(|f| f())
+    }
+
+    fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
+        let title = self
+            .title
+            .clone()
+            .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
+        self.title_starts
+            .lock()
+            .expect("title starts")
+            .push(input.to_owned());
+        self.title_result = Some(Some(title));
+        Ok(())
+    }
+
+    fn take_title_result(&mut self) -> Option<Option<String>> {
+        self.title_result.take()
     }
 
     fn goal_get(&mut self) -> AdapterOptionalEgress {

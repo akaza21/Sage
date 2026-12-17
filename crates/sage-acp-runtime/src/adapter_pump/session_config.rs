@@ -221,8 +221,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             self.adapter.title_started(&self.intent);
         }
     }
-    pub(crate) fn title_pending(&self) -> bool {
-        self.adapter.title_pending()
+    pub(crate) fn title_poll_after(&self) -> Option<std::time::Duration> {
+        self.adapter.title_poll_after()
     }
 
     pub fn write_session_config(

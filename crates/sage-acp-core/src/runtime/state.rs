@@ -47,7 +47,9 @@ pub trait TitleLane: Send {
     fn foreground_turn(&self) -> ForegroundLease;
     fn started(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter);
     fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter);
-    fn pending(&self) -> bool;
+    /// How long the owner may sleep before the next `poll`; `None` once no
+    /// title work is pending.
+    fn poll_after(&self) -> Option<std::time::Duration>;
     fn cancel(&mut self, adapter: &mut dyn HarnessAdapter);
     fn poll(&mut self, adapter: &mut dyn HarnessAdapter) -> Option<AdapterEgress>;
 }
@@ -73,7 +75,7 @@ impl TitleLane for NoTitleLane {
         match *self {}
     }
 
-    fn pending(&self) -> bool {
+    fn poll_after(&self) -> Option<std::time::Duration> {
         match *self {}
     }
 

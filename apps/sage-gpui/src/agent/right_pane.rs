@@ -340,7 +340,7 @@ impl Render for AgentRightPane {
             }
             RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
             RightPaneLens::NewTab => {
-                new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
+                new_tab::render_new_tab(self, self.state.read(cx), &palette, window, cx)
             }
             RightPaneLens::Browser(id) => self
                 .browsers

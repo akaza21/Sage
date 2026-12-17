@@ -82,6 +82,9 @@ impl<A: HarnessAdapter> HarnessAdapter for InterceptingAdapter<A> {
     fn title_pending(&self) -> bool {
         self.inner.title_pending()
     }
+    fn title_poll_after(&self) -> Option<std::time::Duration> {
+        self.inner.title_poll_after()
+    }
     fn title_requires_teardown(&self) -> bool {
         self.inner.title_requires_teardown()
     }

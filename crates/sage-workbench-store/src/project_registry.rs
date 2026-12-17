@@ -1,6 +1,7 @@
 pub(crate) mod create;
 mod local;
 mod rail;
+pub use rail::{MAX_EXPANDED_RAIL_CHATS, RailChatLimits};
 pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::error::SqliteResultExt;
 pub(crate) mod seed;
@@ -16,7 +17,7 @@ use sage_core::{
 };
 use sage_db::database::Database;
 use sage_domain::{
-    project::{AgentRailChat, ProjectListItem, ProjectRootSummary, ProjectSummary},
+    project::{ProjectListItem, ProjectRootSummary, ProjectSummary},
     resource::ResourceRef,
 };
 use sage_project::{
@@ -26,7 +27,7 @@ use sage_project::{
 use sage_workspace::Workspace;
 use uuid::Uuid;
 
-use self::rail::{list_project_rail_chats, load_project_list};
+use self::rail::load_project_list;
 use self::seed::{active_project_in, insert_root};
 
 pub fn active_project_id(connection: &Connection) -> AppResult<Option<String>> {
@@ -87,13 +88,7 @@ pub trait ProjectRegistryStore {
 
     fn project_count(&self) -> AppResult<i64>;
 
-    fn project_list(&self) -> AppResult<Vec<ProjectListItem>>;
-
-    fn project_rail_chats(
-        &self,
-        project_id: &str,
-        limit: usize,
-    ) -> AppResult<(Vec<AgentRailChat>, bool)>;
+    fn project_list(&self, rail_limits: &RailChatLimits) -> AppResult<Vec<ProjectListItem>>;
 
     fn active_project_id(&self) -> AppResult<Option<String>>;
 
@@ -186,16 +181,8 @@ impl ProjectRegistryStore for Database {
             .db()
     }
 
-    fn project_list(&self) -> AppResult<Vec<ProjectListItem>> {
-        load_project_list(&self.read_connection())
-    }
-
-    fn project_rail_chats(
-        &self,
-        project_id: &str,
-        limit: usize,
-    ) -> AppResult<(Vec<AgentRailChat>, bool)> {
-        list_project_rail_chats(&self.read_connection(), project_id, limit)
+    fn project_list(&self, rail_limits: &RailChatLimits) -> AppResult<Vec<ProjectListItem>> {
+        load_project_list(&self.read_connection(), rail_limits)
     }
 
     fn active_project_id(&self) -> AppResult<Option<String>> {

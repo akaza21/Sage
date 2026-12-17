@@ -138,13 +138,16 @@ pub fn publish_staged(
     match move_staged_path(staging_path, folder, name, mode, metadata_deadline) {
         Ok(dest) => Ok(dest),
         Err(err) if is_cross_device(&err) => {
-            publish_cross_volume(staging_path, folder, name, mode, cancel, on_progress)
+            publish_by_copy(staging_path, folder, name, mode, cancel, on_progress)
         }
         Err(err) => Err(err),
     }
 }
 
-fn publish_cross_volume(
+/// Chunked-copy publish used when a rename crosses volumes: 64 KiB chunks, `cancel`
+/// checked before each chunk, staging cleaned up on every outcome, and the source
+/// deleted only on `Ok`.
+pub fn publish_by_copy(
     staging_path: &Path,
     folder: &Path,
     name: &str,

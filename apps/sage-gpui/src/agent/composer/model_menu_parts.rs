@@ -26,22 +26,10 @@ pub(super) fn render_model_empty_state(
     let hover = menu_row_hover(palette);
     let harness_full = selected_harness.map_or("Harness", |h| h.name.as_str());
     let hid_cur = selected_harness.map_or("", |h| h.id.as_str());
-    let install_state = selected_harness
-        .map(|h| h.install_state.as_str())
-        .unwrap_or("notInstalled");
-    let is_checking = models_loading || install_state == "detecting";
-    let readiness = selected_harness.map(crate::settings::classify_harness_readiness);
-    let empty_msg = if is_checking {
-        format!("Checking {harness_full}…")
-    } else if install_state == "notInstalled" {
-        format!("{harness_full} CLI is not installed on this machine.")
-    } else if readiness == Some(crate::settings::HarnessCardState::NeedsSignIn)
-        || selected_harness.is_some_and(|h| h.sign_in.is_some())
-    {
-        format!("Sign in to {harness_full} to choose a model.")
-    } else {
-        "Harness uses its default model.".to_owned()
-    };
+    let empty_state =
+        crate::settings::ModelMenuEmptyState::classify(selected_harness, models_loading);
+    let is_checking = empty_state == crate::settings::ModelMenuEmptyState::Checking;
+    let empty_msg = empty_state.message(harness_full);
 
     let mut box_el = v_flex().child(if is_checking {
         h_flex()
@@ -73,7 +61,7 @@ pub(super) fn render_model_empty_state(
             .child(empty_msg)
             .into_any_element()
     });
-    if install_state == "notInstalled" {
+    if empty_state == crate::settings::ModelMenuEmptyState::NotInstalled {
         let install_cmd = selected_harness.and_then(|h| h.install_command.clone());
         let (loc_c, loc_hid, loc_name) = (
             composer.clone(),
@@ -127,10 +115,7 @@ pub(super) fn render_model_empty_state(
                         .child("Locate binary…"),
                 ),
         );
-    } else if !models_loading
-        && install_state != "detecting"
-        && selected_harness.is_some_and(|h| h.sign_in.is_some())
-    {
+    } else if empty_state == crate::settings::ModelMenuEmptyState::NeedsSignIn {
         let (sign_st, sign_c, sign_hid) = (state.clone(), composer.clone(), hid_cur.to_owned());
         box_el = box_el.child(
             h_flex().px(px(8.0)).pb(px(4.0)).child(

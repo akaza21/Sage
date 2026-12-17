@@ -4,7 +4,6 @@
 use crate::adapter::AdapterRuntimeError;
 use std::{
     future::Future,
-    path::Path,
     pin::Pin,
     process::{Command, Stdio},
     sync::{Arc, mpsc},
@@ -20,6 +19,8 @@ pub(crate) mod platform;
 use platform::{OwnedTree, Process, exit_code};
 
 pub const TITLE_DEADLINE: Duration = Duration::from_secs(25);
+/// Poll cadence while a title exchange is in flight.
+pub const TITLE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const TITLE_EXIT_GRACE: Duration = Duration::from_millis(2_500);
 pub const MAX_TITLE_INPUT_BYTES: usize = 4096;
 const MAX_STDERR_DIAG_BYTES: usize = 1024;
@@ -57,23 +58,6 @@ impl TitleProcess {
     #[cfg(any(test, feature = "test-support"))]
     pub fn tree_is_empty(&self) -> bool {
         self.tree.is_empty()
-    }
-
-    pub fn spawn_plain_text<K, V>(
-        executable: &Path,
-        args: &[&str],
-        env: impl IntoIterator<Item = (K, V)>,
-        cwd: &Path,
-        input: &str,
-        deadline: Instant,
-    ) -> Result<Self, AdapterRuntimeError>
-    where
-        K: AsRef<std::ffi::OsStr>,
-        V: AsRef<std::ffi::OsStr>,
-    {
-        let mut command = Command::new(executable);
-        command.args(args).env_clear().envs(env).current_dir(cwd);
-        Self::spawn(command, input, deadline, &PLAIN_TEXT_TITLE_EXCHANGE)
     }
 
     pub fn spawn(
@@ -258,35 +242,6 @@ impl Drop for TitleProcess {
     fn drop(&mut self) {
         self.cancel();
     }
-}
-
-static PLAIN_TEXT_CAPACITY: Semaphore = Semaphore::const_new(1);
-
-/// Shared EOF-delimited plain-text title exchange for CLI harnesses invoked with `-p`.
-pub static PLAIN_TEXT_TITLE_EXCHANGE: TitleExchange = TitleExchange {
-    harness: "acp",
-    capacity: &PLAIN_TEXT_CAPACITY,
-    encode: |_| Vec::new(),
-    close_stdin: true,
-    read: read_plain_text_title,
-};
-
-fn read_plain_text_title(stdout: TitleStdout) -> TitleReply {
-    Box::pin(async move {
-        let mut reader = stdout.take(1025);
-        let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).await.ok()?;
-        if bytes.len() > 1024 {
-            return None;
-        }
-        let text = String::from_utf8(bytes).ok()?;
-        let line = text
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())?
-            .to_owned();
-        Some(line)
-    })
 }
 
 async fn drain_stdout(mut stdout: ChildStdout, writer: DuplexStream) {

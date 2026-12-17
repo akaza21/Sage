@@ -1168,80 +1168,211 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         let _ = std::fs::remove_file(&staged_file);
     }
 
-    // W53-P3-7 / W56-P2-7: restored black-box mid-copy cancel test via public downloads API.
-    // Staging (temp_dir, C:) -> destination (workspace target, D:) exercises the real 64 KiB
-    // chunked cross-volume copy loop; canceling once copy progress begins settles as Canceled
-    // with zero error toasts and leaves no destination file.
-    let mid_guid = format!("w57-midcopy-{}", uuid::Uuid::new_v4());
-    let mid_staged = staging_dir.join(&mid_guid);
-    std::fs::write(&mid_staged, vec![b'z'; 8 * 1024 * 1024]).unwrap();
-    let mid_dest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(format!("w57-midcopy-dst-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&mid_dest_dir).unwrap();
-    let mid_dest_file = mid_dest_dir.join("big.bin");
-    assert!(sage_gpui::browser::handle_cdp_download_event(
-        &serde_json::json!({
-            "method": "Browser.downloadWillBegin",
-            "params": {
-                "guid": mid_guid,
-                "url": "https://example.com/big.bin",
-                "suggestedFilename": "big.bin",
-                "frameId": "w57-frame"
-            }
-        })
-    ));
-    let mid_id = sage_gpui::browser::browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| {
-            r.file_name == "big.bin" && r.state == sage_gpui::browser::DownloadRowState::InProgress
-        })
-        .expect("mid-copy download entry created")
-        .id;
-    let _ = sage_gpui::browser::take_download_toasts();
-    sage_gpui::browser::complete_save_as_download(mid_id, &mid_dest_file)
-        .expect("queue cross-volume Save As publish job");
-    let mid_spin = std::time::Instant::now() + Duration::from_millis(500);
-    while std::time::Instant::now() < mid_spin {
-        if sage_gpui::browser::browser_downloads_snapshot()
-            .into_iter()
-            .any(|r| r.id == mid_id && r.received_bytes > 0)
-        {
-            break;
-        }
-        std::thread::yield_now();
-    }
-    assert!(sage_gpui::browser::cancel_download(mid_id));
-    let (mid_tx, mid_rx) = std::sync::mpsc::sync_channel(1);
-    assert!(sage_browser::submit_download(move || {
-        let _ = mid_tx.send(());
-    }));
-    mid_rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("mid-copy publish worker drained");
-    let mid_row = sage_gpui::browser::browser_downloads_snapshot()
-        .into_iter()
-        .find(|r| r.id == mid_id)
-        .expect("mid-copy row present");
-    assert_eq!(
-        mid_row.state,
-        sage_gpui::browser::DownloadRowState::Canceled,
-        "W56-P2-7: mid-copy cancel must settle as Canceled (not Error)"
-    );
-    assert_eq!(mid_row.error, None);
-    assert!(
-        sage_gpui::browser::take_download_toasts()
-            .into_iter()
-            .all(|(_, is_err)| !is_err),
-        "W56-P2-7: mid-copy cancel must emit zero error toasts"
-    );
-    assert!(
-        !mid_dest_file.exists(),
-        "W56-P2-7: canceled mid-copy must leave no destination file"
-    );
-    let _ = sage_gpui::browser::remove_download(mid_id);
-    let _ = std::fs::remove_file(&mid_staged);
-    let _ = std::fs::remove_dir_all(&mid_dest_dir);
-
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// W56-P2-5 / W57-P2-6(a): with a live shell focused, Ctrl+W is consumed by the Terminal and
+/// written to the PTY as `\x17` (delete-word); the Workbench `CloseEditorTab` binding never
+/// fires. The same chord still closes the Editor tab when the Terminal is not focused.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{
+        AppContext as _, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _,
+    };
+    use gpui::{InteractiveElement as _, VisualTestContext};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::shell::{CloseEditorTab, register_keybindings};
+    use sage_gpui::state::WorkbenchState;
+    use sage_gpui::terminal::{TerminalDock, vt_keys::encode_keystroke};
+    use std::{cell::Cell, rc::Rc};
+
+    struct EditorRoot {
+        dock: gpui::Entity<TerminalDock>,
+        focus: FocusHandle,
+        closed: Rc<Cell<u32>>,
+    }
+    impl Render for EditorRoot {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let closed = Rc::clone(&self.closed);
+            gpui::div()
+                .key_context("Workbench")
+                .track_focus(&self.focus)
+                .size_full()
+                .on_action(move |_: &CloseEditorTab, _, _| closed.set(closed.get() + 1))
+                .child(self.dock.clone())
+        }
+    }
+    struct ShutdownGuard(BackendRuntime, std::path::PathBuf);
+    impl Drop for ShutdownGuard {
+        fn drop(&mut self) {
+            let _ = self.0.terminals().shutdown();
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        register_keybindings(cx);
+    });
+    let ctrl_w = gpui::Keystroke::parse("ctrl-w").unwrap();
+    assert_eq!(encode_keystroke(&ctrl_w), Some(vec![0x17]));
+
+    let profile = std::env::temp_dir().join(format!("sage-w57-ctrlw-{}", uuid::Uuid::new_v4()));
+    let repo = profile.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let _guard = ShutdownGuard(runtime.clone(), profile);
+    let project = runtime.create_project(&repo).unwrap().project.unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        s.terminal_open = false;
+        cx.notify();
+    });
+    let closed = Rc::new(Cell::new(0));
+    let (root_closed, mut root_focus) = (Rc::clone(&closed), None);
+    let window = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let focus = cx.focus_handle();
+        root_focus = Some(focus.clone());
+        let root = cx.new(|_| EditorRoot {
+            dock,
+            focus,
+            closed: root_closed,
+        });
+        gpui_component::Root::new(root, window, cx)
+    });
+    let root_focus = root_focus.unwrap();
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.background_executor.allow_parking();
+
+    vcx.update(|w, cx| root_focus.focus(w, cx));
+    vcx.update(|w, cx| w.dispatch_keystroke(ctrl_w.clone(), cx));
+    assert_eq!(
+        closed.get(),
+        1,
+        "Ctrl+W outside the Terminal closes the Editor tab"
+    );
+
+    state.update(&mut vcx, |s, cx| {
+        s.active_project = Some(project);
+        s.terminal_open = true;
+        cx.notify();
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while runtime.terminals().active_session_count().unwrap() != 1 {
+        assert!(std::time::Instant::now() < deadline, "shell never spawned");
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    for open in [false, true] {
+        state.update(&mut vcx, |s, cx| {
+            s.terminal_open = open;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_some_and(|f| f != root_focus)),
+        "live shell takes focus"
+    );
+    assert!(
+        vcx.update(|w, cx| w.dispatch_keystroke(ctrl_w, cx)),
+        "the focused Terminal consumes Ctrl+W and writes \\x17 to its PTY"
+    );
+    vcx.run_until_parked();
+    assert_eq!(
+        closed.get(),
+        1,
+        "Ctrl+W in the Terminal never closes the Editor tab"
+    );
+}
+
+/// O-1: the New tab "Open" tiles form an equal-column grid at every pane width — five
+/// across when they fit, otherwise balanced 3 + 2 or 2 + 2 + 1 rows — so `Artifacts` never
+/// stretches across a row on its own.
+#[gpui::test]
+fn o1_new_tab_open_tiles_stay_uniform_when_the_pane_narrows(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, VisualTestContext};
+    use sage_gpui::agent::AgentView;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::{RightPaneLens, WorkbenchState};
+    use sage_gpui::terminal::TerminalDock;
+
+    cx.update(gpui_component::init);
+    let profile = std::env::temp_dir().join(format!("sage-o1-tiles-{}", uuid::Uuid::new_v4()));
+    let repo = profile.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = runtime.create_project(&repo).unwrap().project.unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, cx| {
+        s.active_project = Some(project);
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::NewTab;
+        cx.notify();
+    });
+    let window = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let agent = cx.new(|cx| AgentView::new(state.clone(), dock, window, cx));
+        gpui_component::Root::new(agent, window, cx)
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let mut vcx = VisualTestContext::from_window(handle, cx);
+    let mut seen_columns = std::collections::BTreeSet::new();
+    for (pane_w, viewport_w) in [
+        (None, 1800.0_f32),
+        (Some(420.0), 1400.0),
+        (Some(300.0), 1400.0),
+    ] {
+        state.update(&mut vcx, |s, cx| {
+            s.agent_right_pane_width = pane_w;
+            cx.notify();
+        });
+        vcx.simulate_window_resize(handle, gpui::size(gpui::px(viewport_w), gpui::px(900.0)));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let tiles: Vec<gpui::Bounds<gpui::Pixels>> = [
+            "rp-nt-term",
+            "rp-nt-files",
+            "rp-nt-changes",
+            "rp-nt-browser",
+            "rp-nt-art",
+        ]
+        .iter()
+        .map(|id| vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id} tile")))
+        .collect();
+        let first = tiles[0];
+        for tile in &tiles {
+            assert!(
+                (f32::from(tile.size.width) - f32::from(first.size.width)).abs() < 0.5
+                    && tile.size.height == first.size.height,
+                "O-1 ({pane_w:?}): every tile shares one size, got {tiles:?}"
+            );
+        }
+        let columns = tiles
+            .iter()
+            .filter(|t| t.origin.y == first.origin.y)
+            .count();
+        assert!(
+            [5, 3, 2].contains(&columns),
+            "O-1: balanced columns, got {columns}"
+        );
+        seen_columns.insert(columns);
+    }
+    assert!(
+        seen_columns.len() > 1,
+        "O-1: narrowing must re-balance: {seen_columns:?}"
+    );
 }

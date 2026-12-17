@@ -132,7 +132,7 @@ impl AgentSidebar {
                         .collect();
                     sort_rail_chats(&mut visible, params.sort_by, |c| c);
                     visible.sort_by_key(|c| !c.pinned);
-                    visible.truncate(MAX_RAIL_CHATS);
+                    visible.truncate(sage_workbench_store::MAX_EXPANDED_RAIL_CHATS);
                     let limit = if self.expanded_all.contains(&project.id) {
                         visible.len()
                     } else {

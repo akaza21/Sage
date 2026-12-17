@@ -85,6 +85,40 @@ pub fn classify_harness_readiness(harness: &HarnessDefinition) -> HarnessCardSta
     }
 }
 
+/// Model-picker empty state. W57-P2-5: driven only by
+/// [`classify_harness_readiness`], so the picker and the Settings badge agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelMenuEmptyState {
+    Checking,
+    NotInstalled,
+    NeedsSignIn,
+    DefaultModel,
+}
+
+impl ModelMenuEmptyState {
+    pub fn classify(harness: Option<&HarnessDefinition>, models_loading: bool) -> Self {
+        let install_state = harness.map_or("notInstalled", |h| h.install_state.as_str());
+        if models_loading || install_state == "detecting" {
+            Self::Checking
+        } else if install_state == "notInstalled" {
+            Self::NotInstalled
+        } else if harness.map(classify_harness_readiness) == Some(HarnessCardState::NeedsSignIn) {
+            Self::NeedsSignIn
+        } else {
+            Self::DefaultModel
+        }
+    }
+
+    pub fn message(self, harness_name: &str) -> String {
+        match self {
+            Self::Checking => format!("Checking {harness_name}…"),
+            Self::NotInstalled => format!("{harness_name} CLI is not installed on this machine."),
+            Self::NeedsSignIn => format!("Sign in to {harness_name} to choose a model."),
+            Self::DefaultModel => "Harness uses its default model.".to_owned(),
+        }
+    }
+}
+
 pub const fn readiness_group(state: HarnessCardState) -> HarnessReadinessGroup {
     match state {
         HarnessCardState::Ready | HarnessCardState::Detecting => HarnessReadinessGroup::Ready,

@@ -146,6 +146,10 @@ pub trait HarnessAdapter {
     fn title_pending(&self) -> bool {
         false
     }
+    /// How long the driver may sleep before polling title work again.
+    fn title_poll_after(&self) -> Option<std::time::Duration> {
+        self.title_pending().then_some(crate::TITLE_POLL_INTERVAL)
+    }
     /// Failed cleanup requires the existing supervisor to prove process exit.
     fn title_requires_teardown(&self) -> bool {
         false
