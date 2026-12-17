@@ -124,8 +124,25 @@ impl BrowserPane {
             .map(|p| p.id.clone());
         if next != self.pinned_project_id {
             self.pinned_project_id = next.clone();
+            self.applied_pinned_rev = 0;
             self.refresh_pinned_apps_async(next, cx);
         }
+    }
+
+    fn apply_pinned_apps(
+        &mut self,
+        expected_pid: &Option<String>,
+        rev: u64,
+        apps: Vec<sage_workbench_store::PinnedAppRecord>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pinned_project_id != *expected_pid || rev < self.applied_pinned_rev {
+            return false;
+        }
+        self.applied_pinned_rev = rev;
+        self.pinned_apps = apps;
+        cx.notify();
+        true
     }
 
     pub(super) fn refresh_pinned_apps_async(
@@ -134,18 +151,22 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         let runtime = self.state.read(cx).runtime.clone();
+        let expected_pid = project_id.clone();
         self.pin_refresh_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
-                .spawn(async move { runtime.pinned_apps_with_rev(project_id.as_deref()) })
+                .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_refresh_task = None;
-                if let Ok((rev, apps)) = outcome
-                    && this.state.read(cx).runtime.accept_pinned_apps_rev(rev)
-                {
-                    this.pinned_apps = apps;
-                    cx.notify();
+                match outcome {
+                    Ok((rev, apps)) => {
+                        this.apply_pinned_apps(&expected_pid, rev, apps, cx);
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "Failed to load pinned web apps");
+                        this.toast(format!("Could not load pinned apps: {err}"), true, cx);
+                    }
                 }
             });
         }));
@@ -209,34 +230,37 @@ impl BrowserPane {
                 pane_project.unwrap_or_else(|| s.active_project.as_ref().map(|p| p.id.clone())),
             )
         };
+        let expected_pid = project_id.clone();
         cx.spawn(async move |cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime.toggle_pinned_app_with_rev(&label, &normalized, project_id.as_deref())
+                    runtime.toggle_pinned_app(&label, &normalized, project_id.as_deref())
                 })
                 .await;
             state.update(cx, |s, cx| {
                 match outcome {
                     Ok((pinned, rev, updated)) => {
-                        if s.runtime.accept_pinned_apps_rev(rev)
-                            && let Some(b) = browser
-                        {
-                            let _ = b.update(cx, |pane, cx| {
-                                pane.pinned_apps = updated;
-                                cx.notify();
-                            });
-                        }
+                        let applied = match browser {
+                            Some(b) => b
+                                .update(cx, |pane, cx| {
+                                    pane.apply_pinned_apps(&expected_pid, rev, updated, cx)
+                                })
+                                .unwrap_or(true),
+                            None => true,
+                        };
                         s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
                         s.rail_revision = s.rail_revision.wrapping_add(1);
-                        s.push_toast(
-                            if pinned {
-                                "Pinned web app saved."
-                            } else {
-                                "Pinned web app removed."
-                            },
-                            false,
-                        );
+                        if applied {
+                            s.push_toast(
+                                if pinned {
+                                    "Pinned web app saved."
+                                } else {
+                                    "Pinned web app removed."
+                                },
+                                false,
+                            );
+                        }
                     }
                     Err(err) => s.push_toast(format!("Could not update pinned app: {err}"), true),
                 }
@@ -258,25 +282,26 @@ impl BrowserPane {
         };
         let runtime = self.state.read(cx).runtime.clone();
         let project_id = self.pinned_project_id.clone();
+        let expected_pid = project_id.clone();
         self.pin_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move {
-                    runtime.add_pinned_app_with_rev(&title, &normalized, project_id.as_deref())
-                })
-                .await;
+            let outcome =
+                cx.background_executor()
+                    .spawn(async move {
+                        runtime.add_pinned_app(&title, &normalized, project_id.as_deref())
+                    })
+                    .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_task = None;
                 match outcome {
                     Ok((rev, updated)) => {
-                        if this.state.read(cx).runtime.accept_pinned_apps_rev(rev) {
-                            this.pinned_apps = updated;
-                        }
+                        let applied = this.apply_pinned_apps(&expected_pid, rev, updated, cx);
                         this.pin_form_open = false;
                         this.pending_clear_pin_inputs = true;
                         this.state.update(cx, |s, cx| {
                             s.rail_revision = s.rail_revision.wrapping_add(1);
-                            s.push_toast("Pinned web app saved.", false);
+                            if applied {
+                                s.push_toast("Pinned web app saved.", false);
+                            }
                             cx.notify();
                         });
                     }

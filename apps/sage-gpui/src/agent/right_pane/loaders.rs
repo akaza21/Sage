@@ -130,13 +130,16 @@ impl AgentRightPane {
         self.pinned_apps_project = Some(pid.clone());
         let expected_pid = pid.clone();
         self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let apps = cx
+            let outcome = cx
                 .background_executor()
                 .spawn(async move { runtime.pinned_apps(pid.as_deref()) })
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.pinned_apps_project.as_ref() == Some(&expected_pid) {
-                    pane.pinned_apps_cache = apps;
+                    match outcome {
+                        Ok((_, apps)) => pane.pinned_apps_cache = apps,
+                        Err(err) => tracing::warn!(error = %err, "Failed to load pinned web apps"),
+                    }
                     pane.pinned_apps_task = None;
                     cx.notify();
                 }

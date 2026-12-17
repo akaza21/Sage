@@ -113,10 +113,6 @@ impl DownloadRegistry {
         }
     }
 
-    pub fn cancel_user_navigation(&mut self, tab_id: &str) {
-        self.pending_user_navigation.remove(tab_id);
-    }
-
     pub fn begin(
         &mut self,
         tab_id: &str,
@@ -262,12 +258,6 @@ impl DownloadRegistry {
             self.destinations.remove(&id);
         }
         true
-    }
-
-    pub fn forget_tab(&mut self, tab_id: &str) {
-        self.provenance.remove(tab_id);
-        self.agent_generation.remove(tab_id);
-        self.pending_user_navigation.remove(tab_id);
     }
 
     pub fn cancel_tab(&mut self, tab_id: &str) -> Vec<u64> {

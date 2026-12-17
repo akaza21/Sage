@@ -73,8 +73,8 @@ impl PinnedAppStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         insert_in_tx(&tx, &mut record)?;
         let list = list_in_conn(&tx, project_id)?;
-        let rev = bump_store_rev();
         tx.commit()?;
+        let rev = bump_store_rev();
         Ok((rev, list))
     }
 
@@ -99,8 +99,8 @@ impl PinnedAppStore {
             true
         };
         let list = list_in_conn(&tx, project_id)?;
-        let rev = bump_store_rev();
         tx.commit()?;
+        let rev = bump_store_rev();
         Ok((pinned, rev, list))
     }
 
@@ -185,8 +185,8 @@ impl PinnedAppStore {
             ],
         )
         .map_err(map_write_err)?;
-        bump_store_rev();
         tx.commit()?;
+        bump_store_rev();
         Ok(current)
     }
 
@@ -197,8 +197,8 @@ impl PinnedAppStore {
             "DELETE FROM pinned_browser_apps WHERE id = ?1",
             params![app_id],
         )?;
-        bump_store_rev();
         tx.commit()?;
+        bump_store_rev();
         Ok(changed > 0)
     }
 }
@@ -211,7 +211,7 @@ fn open_connection(path: &str) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "cache_size", -512)?;
     conn.pragma_update(None, "wal_autocheckpoint", 256)?;
     conn.pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)?;
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version < 1 {
         tx.execute_batch(

@@ -13,7 +13,6 @@ pub struct Completion<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Commit {
     Document,
-    ErrorPage,
 }
 
 #[derive(Debug, PartialEq, Eq)]

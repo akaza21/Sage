@@ -151,12 +151,21 @@ impl SettingsView {
         cx.notify();
 
         self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let apps = cx
+            let outcome = cx
                 .background_executor()
                 .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.pinned_apps = apps;
+                match outcome {
+                    Ok((_, apps)) => this.pinned_apps = apps,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "Failed to load pinned web apps");
+                        this.state.update(cx, |s, cx| {
+                            s.push_toast(format!("Could not load pinned apps: {err}"), true);
+                            cx.notify();
+                        });
+                    }
+                }
                 this.pinned_apps_loaded = true;
                 this.pinned_apps_loading = false;
                 this.browser_data.pinned_delay.reset();

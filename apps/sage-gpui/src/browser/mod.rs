@@ -159,6 +159,7 @@ pub struct BrowserPane {
     pub(super) can_go_forward: bool,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) pinned_project_id: Option<String>,
+    pub(super) applied_pinned_rev: u64,
     pub(super) pin_form_open: bool,
     pub(super) current_url: Option<String>,
     surface: EngineSurface,

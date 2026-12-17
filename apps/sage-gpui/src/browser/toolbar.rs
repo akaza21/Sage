@@ -15,9 +15,7 @@ use super::omnibox::{UrlSecurityKind, url_security_kind};
 use super::{BrowserPane, DeviceViewport};
 
 pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
-    if pane.url_dirty {
-        UrlSecurityKind::Empty
-    } else if matches!(pane.surface, super::EngineSurface::Error(_))
+    if matches!(pane.surface, super::EngineSurface::Error(_))
         || matches!(&pane.surface, super::EngineSurface::Live(f) if f.is_error_page)
     {
         UrlSecurityKind::Failed
@@ -56,7 +54,13 @@ pub(super) fn render_toolbar(
     let autofill_on = pane.can_autofill() && (pane.autofill_has_saved || pane.autofill_open);
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
-    let security = current_security_kind(pane);
+    // W53-P3-6: hide padlock in the toolbar while editing/refused, while `current_security_kind`
+    // continues to describe the committed page for the site-info popover.
+    let security = if pane.url_dirty {
+        UrlSecurityKind::Empty
+    } else {
+        current_security_kind(pane)
+    };
     let (sec_size, sec_color) = match security {
         UrlSecurityKind::SecureHttps => (12.5, p.text_secondary),
         UrlSecurityKind::InsecureHttp => (13.0, p.warning),

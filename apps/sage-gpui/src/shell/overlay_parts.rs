@@ -315,8 +315,9 @@ pub(super) fn render_toasts(
     });
 
     v_flex()
+        .debug_selector(|| "workbench-toast-stack".into())
         .absolute()
-        .top(px(52.0))
+        .bottom(px(32.0))
         .right_4()
         .w(px(360.0))
         .gap_2()

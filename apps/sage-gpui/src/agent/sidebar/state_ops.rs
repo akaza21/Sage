@@ -164,8 +164,11 @@ impl AgentSidebar {
                 sidebar.read_marks = read_marks;
                 sidebar.chat_created_at = created_at;
                 sidebar.project_branches.extend(branches);
-                if let Some(pinned) = pinned_apps {
-                    sidebar.pinned_apps = pinned;
+                if let Some(outcome) = pinned_apps {
+                    match outcome {
+                        Ok((_, pinned)) => sidebar.pinned_apps = pinned,
+                        Err(err) => tracing::warn!(error = %err, "Failed to load pinned web apps"),
+                    }
                 }
                 cx.notify();
             });

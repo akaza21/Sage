@@ -770,13 +770,27 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         "New Live P3: refused/dirty URL draft must not show the HTTPS padlock"
     );
 
-    // PP3: after a rejected URL (which leaves url_dirty = true), blurring the bar and clicking back
-    // into it must select all text so typing replaces the rejected text instead of appending.
+    // W53-P3-6: clicking the security icon on a loaded HTTPS page while a dirty/refused draft is
+    // typed must STILL describe the committed HTTPS page (padlock inside `browser-site-info`),
+    // never "New tab" with a globe. Also blurs the bar for the PP3 check below.
     let sec_blur = vcx
         .debug_bounds("browser-url-security")
-        .expect("security icon to blur url bar")
+        .expect("security icon to open site info / blur url bar")
         .center();
     vcx.simulate_click(sec_blur, Modifiers::none());
+    draw(&mut vcx);
+    let site_info = vcx
+        .debug_bounds("browser-site-info")
+        .expect("W53-P3-6: site-info popover opens on security icon click");
+    let popover_lock = vcx
+        .debug_bounds("browser-url-padlock")
+        .expect("W53-P3-6: site-info popover must show HTTPS padlock for committed HTTPS page even with dirty draft");
+    assert!(
+        popover_lock.origin.y >= site_info.origin.y,
+        "W53-P3-6: HTTPS padlock must belong to site-info popover, not toolbar"
+    );
+    // Close site-info popover before testing PP3 click-to-select-all on the refused bar.
+    vcx.simulate_keystrokes("escape");
     draw(&mut vcx);
     let bar_after_refusal = vcx
         .debug_bounds("browser-url-bar")
@@ -878,7 +892,9 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         );
     }
 
-    // W51-P3-3: atomic SQLite toggle_pinned_app serializes concurrent toggles with UNIQUE (project, url).
+    // W51-P3-3 & W53-P3-1: atomic SQLite toggle_pinned_app serializes concurrent toggles with
+    // UNIQUE (project, url), bumps revision after commit, and per-pane revision gates never starve
+    // a newly opened second tab's initial refresh.
     {
         let rt_a = rt.clone();
         let rt_b = rt.clone();
@@ -888,20 +904,58 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         let h2 = std::thread::spawn(move || {
             rt_b.toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
         });
-        let (p1, _) = h1.join().unwrap().expect("toggle 1");
-        let (p2, _) = h2.join().unwrap().expect("toggle 2");
+        let (p1, r1, _) = h1.join().unwrap().expect("toggle 1");
+        let (p2, r2, _) = h2.join().unwrap().expect("toggle 2");
         assert_ne!(
             p1, p2,
             "W51-P3-3: two concurrent toggles must pin then unpin cleanly"
         );
+        assert_ne!(r1, r2, "W53-P3-1: committed writes advance store rev");
         assert!(
-            rt.pinned_apps(Some("proj-1")).is_empty(),
+            rt.pinned_apps(Some("proj-1"))
+                .expect("list pinned")
+                .1
+                .is_empty(),
             "W51-P3-3: zero duplicate rows after concurrent pin+unpin"
         );
-        let (pinned, list) = rt
+        let (pinned, _, list) = rt
             .toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
             .unwrap();
         assert!(pinned && list.len() == 1);
+        // W53-P3-1 cross-pane check: even after higher store revs from earlier toggles, a freshly
+        // opened second BrowserPane starts at rev 0 and loads the pinned app onto its New Tab page.
+        let (_, global_list) = rt
+            .add_pinned_app("GlobalDocs", "https://docs.rs/global", None)
+            .expect("add global pinned app");
+        assert_eq!(global_list.len(), 1);
+        let win2 = cx.add_window(|w, cx| {
+            let p2 = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 45, w, cx));
+            gpui_component::Root::new(p2, w, cx)
+        });
+        let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
+        vcx2.run_until_parked();
+        vcx2.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(
+            vcx2.debug_bounds("browser-ntp-pinned").is_some(),
+            "W53-P3-1: newly opened second BrowserPane must not be starved by earlier pane revisions"
+        );
+        // Live P3 (toast placement): verify the workbench toast stack renders at the bottom-right,
+        // never covering the top tab strip close/new-tab buttons (y = 40..78).
+        let win_shell = cx.add_window(|w, cx| {
+            let view = cx.new(|cx| sage_gpui::shell::WorkbenchView::new(state.clone(), w, cx));
+            gpui_component::Root::new(view, w, cx)
+        });
+        let mut vcx_shell = VisualTestContext::from_window(win_shell.into(), cx);
+        vcx_shell.run_until_parked();
+        vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+        let toast_bounds = vcx_shell
+            .debug_bounds("workbench-toast-stack")
+            .expect("Live P3: workbench-toast-stack visible while refused-URL toast is active");
+        assert!(
+            f32::from(toast_bounds.origin.y) >= 120.0,
+            "Live P3: toast stack must sit below the top tab strip (got y={:?})",
+            toast_bounds.origin.y
+        );
     }
 
     // W50-P2-5 / W49-P3-14: canceling a download whose publish job is queued on the download
@@ -975,6 +1029,81 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     );
     let _ = sage_gpui::browser::remove_download(dl_id);
     let _ = std::fs::remove_file(&staged_file);
+
+    // W53-P3-7: black-box mid-copy cancel test. When staging (temp_dir, C:) and destination
+    // (workspace target, D:) span volumes, `publish_staged` enters the chunked cross-volume copy
+    // loop; cancelling as soon as copy progress begins settles as Canceled with zero error toasts.
+    let mid_guid = format!("w54-midcopy-{}", uuid::Uuid::new_v4());
+    let mid_staged = staging_dir.join(&mid_guid);
+    std::fs::write(&mid_staged, vec![b'z'; 8 * 1024 * 1024]).unwrap();
+    let mid_dest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("w54-midcopy-dst-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&mid_dest_dir).unwrap();
+    let mid_dest_file = mid_dest_dir.join("big.bin");
+    assert!(sage_gpui::browser::handle_cdp_download_event(
+        &serde_json::json!({
+            "method": "Browser.downloadWillBegin",
+            "params": {
+                "guid": mid_guid,
+                "url": "https://example.com/big.bin",
+                "suggestedFilename": "big.bin",
+                "frameId": "w54-frame"
+            }
+        })
+    ));
+    let mid_id = sage_gpui::browser::browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| {
+            r.file_name == "big.bin" && r.state == sage_gpui::browser::DownloadRowState::InProgress
+        })
+        .expect("mid-copy download entry created")
+        .id;
+    let _ = sage_gpui::browser::take_download_toasts();
+    sage_gpui::browser::complete_save_as_download(mid_id, &mid_dest_file)
+        .expect("queue cross-volume Save As publish job");
+    // Wait briefly for the first 64 KiB chunk callback so cancel hits mid-copy when cross-volume.
+    let mid_spin = std::time::Instant::now() + Duration::from_millis(500);
+    while std::time::Instant::now() < mid_spin {
+        if sage_gpui::browser::browser_downloads_snapshot()
+            .into_iter()
+            .any(|r| r.id == mid_id && r.received_bytes > 0)
+        {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(sage_gpui::browser::cancel_download(mid_id));
+    let (mid_tx, mid_rx) = std::sync::mpsc::sync_channel(1);
+    assert!(sage_browser::submit_download(move || {
+        let _ = mid_tx.send(());
+    }));
+    mid_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("mid-copy publish worker drained");
+    let mid_row = sage_gpui::browser::browser_downloads_snapshot()
+        .into_iter()
+        .find(|r| r.id == mid_id)
+        .expect("mid-copy row present");
+    assert_eq!(
+        mid_row.state,
+        sage_gpui::browser::DownloadRowState::Canceled,
+        "W53-P3-7: mid-copy cancel must settle as Canceled (not Error)"
+    );
+    assert_eq!(mid_row.error, None);
+    assert!(
+        sage_gpui::browser::take_download_toasts()
+            .into_iter()
+            .all(|(_, is_err)| !is_err),
+        "W53-P3-7: mid-copy cancel must emit zero error toasts"
+    );
+    assert!(
+        !mid_dest_file.exists(),
+        "W53-P3-7: canceled mid-copy must leave no destination file"
+    );
+    let _ = sage_gpui::browser::remove_download(mid_id);
+    let _ = std::fs::remove_file(&mid_staged);
+    let _ = std::fs::remove_dir_all(&mid_dest_dir);
 
     let _ = std::fs::remove_dir_all(&base);
 }

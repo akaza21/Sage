@@ -191,7 +191,7 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
         "clean local vector SVG with internal #fragment must be allowed"
     );
 
-    let pinned = runtime
+    let (_, pinned) = runtime
         .add_pinned_app("Local Dev", "http://127.0.0.1:3000", Some(&project.id))
         .expect("add pinned app");
     assert_eq!(pinned.len(), 1);

@@ -66,31 +66,12 @@ impl TabNavigation {
         ));
     }
 
-    pub fn note_content_loading(&mut self, id: u64, error: bool) {
-        let current = self.loading && self.navigation_id == Some(id);
-        self.evidence.record(format!(
-            "content {id} error_page={error}{}",
-            if current { "" } else { " stale" }
-        ));
-        if current {
-            self.evidence.commit = Some(if error {
-                Commit::ErrorPage
-            } else {
-                Commit::Document
-            });
-        }
-    }
-
     pub fn note_download(&mut self) {
         let event = format!(
             "download loading={} navigation={:?}",
             self.loading, self.navigation_id
         );
         self.evidence.record(event);
-    }
-
-    pub fn navigation_trace(&self) -> Vec<String> {
-        self.evidence.trace.iter().cloned().collect()
     }
 
     pub fn settle(

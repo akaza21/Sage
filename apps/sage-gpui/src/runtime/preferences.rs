@@ -277,14 +277,6 @@ impl BackendRuntime {
         .map_err(|e| AppError::InvalidRequest(e.to_string()))
     }
 
-    pub(crate) fn accept_pinned_apps_rev(&self, rev: u64) -> bool {
-        let prev = self
-            .inner
-            .applied_pinned_apps_rev
-            .fetch_max(rev, std::sync::atomic::Ordering::AcqRel);
-        rev >= prev
-    }
-
     fn build_pinned_app_record(
         title: &str,
         raw_url: &str,
@@ -315,22 +307,13 @@ impl BackendRuntime {
         })
     }
 
-    pub(crate) fn pinned_apps_with_rev(
-        &self,
-        project_id: Option<&str>,
-    ) -> AppResult<(u64, Vec<PinnedAppRecord>)> {
+    pub fn pinned_apps(&self, project_id: Option<&str>) -> AppResult<(u64, Vec<PinnedAppRecord>)> {
         self.pinned_app_store()?
             .list_for_project(project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))
     }
 
-    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
-        self.pinned_apps_with_rev(project_id)
-            .map(|(_, apps)| apps)
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn add_pinned_app_with_rev(
+    pub fn add_pinned_app(
         &self,
         title: &str,
         raw_url: &str,
@@ -345,17 +328,7 @@ impl BackendRuntime {
         Ok(res)
     }
 
-    pub fn add_pinned_app(
-        &self,
-        title: &str,
-        raw_url: &str,
-        project_id: Option<&str>,
-    ) -> AppResult<Vec<PinnedAppRecord>> {
-        self.add_pinned_app_with_rev(title, raw_url, project_id)
-            .map(|(_, apps)| apps)
-    }
-
-    pub(crate) fn toggle_pinned_app_with_rev(
+    pub fn toggle_pinned_app(
         &self,
         title: &str,
         raw_url: &str,
@@ -368,16 +341,6 @@ impl BackendRuntime {
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         self.emit(BackendEvent::PinnedAppsChanged);
         Ok(res)
-    }
-
-    pub fn toggle_pinned_app(
-        &self,
-        title: &str,
-        raw_url: &str,
-        project_id: Option<&str>,
-    ) -> AppResult<(bool, Vec<PinnedAppRecord>)> {
-        self.toggle_pinned_app_with_rev(title, raw_url, project_id)
-            .map(|(pinned, _, apps)| (pinned, apps))
     }
 
     pub fn delete_pinned_app(

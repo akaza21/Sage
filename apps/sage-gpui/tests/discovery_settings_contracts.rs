@@ -249,7 +249,7 @@ fn settings_data_browser_and_title_model_persistence_contracts() {
     );
 
     // 2. Browser pinned-app scope/access editing persists through PinnedAppStore::update.
-    let apps = runtime
+    let (_, apps) = runtime
         .add_pinned_app("Docs", "https://docs.rs", Some(&project.id))
         .expect("add pinned app");
     assert_eq!(apps.len(), 1);

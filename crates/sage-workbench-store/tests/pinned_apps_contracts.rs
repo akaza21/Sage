@@ -98,6 +98,11 @@ fn pinned_apps_crud_already_pinned_and_keep_alive_cap() {
     assert_eq!(store.list_for_project(Some("proj-1")).unwrap().1.len(), 3);
     assert_eq!(store.list_for_project(Some("proj-2")).unwrap().1.len(), 2);
     assert!(store.delete("app_auth").unwrap());
+    assert_eq!(
+        store.list_for_project(Some("proj-1")).unwrap().1.len(),
+        2,
+        "W53-P3-7: deleting app_auth must remove the row from list_for_project"
+    );
 
     for idx in 1..=3 {
         let mut rec = sample(

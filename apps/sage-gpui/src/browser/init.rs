@@ -161,6 +161,7 @@ impl BrowserPane {
             can_go_forward: false,
             pinned_apps: Vec::new(),
             pinned_project_id: project_id.clone(),
+            applied_pinned_rev: 0,
             pin_form_open: false,
             current_url: None,
             surface: EngineSurface::Idle,
