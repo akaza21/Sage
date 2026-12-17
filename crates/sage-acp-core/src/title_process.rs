@@ -4,6 +4,7 @@
 use crate::adapter::AdapterRuntimeError;
 use std::{
     future::Future,
+    path::Path,
     pin::Pin,
     process::{Command, Stdio},
     sync::{Arc, mpsc},
@@ -58,6 +59,23 @@ impl TitleProcess {
         self.tree.is_empty()
     }
 
+    pub fn spawn_plain_text<K, V>(
+        executable: &Path,
+        args: &[&str],
+        env: impl IntoIterator<Item = (K, V)>,
+        cwd: &Path,
+        input: &str,
+        deadline: Instant,
+    ) -> Result<Self, AdapterRuntimeError>
+    where
+        K: AsRef<std::ffi::OsStr>,
+        V: AsRef<std::ffi::OsStr>,
+    {
+        let mut command = Command::new(executable);
+        command.args(args).env_clear().envs(env).current_dir(cwd);
+        Self::spawn(command, input, deadline, &PLAIN_TEXT_TITLE_EXCHANGE)
+    }
+
     pub fn spawn(
         mut command: Command,
         input: &str,
@@ -75,8 +93,6 @@ impl TitleProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(unix)]
-        sage_process::process_group::isolate(&mut command);
         let _runtime = sage_core::rt::handle().enter();
         let mut tokio_cmd = tokio::process::Command::from(command);
         tokio_cmd.kill_on_drop(true);
@@ -157,11 +173,14 @@ impl TitleProcess {
                 },
             };
             drop(reader);
-            if exchange.close_stdin {
-                drop(stdin.take());
+            drop(stdin.take());
+            // W56-P3-6: on preemption, give the child a brief graceful EOF exit window so
+            // harnesses holding user-profile locks (e.g. Pi) release them cleanly before kill.
+            if matches!(outcome, TitleOutcome::Preempted) && exit_code(&process.child).is_none() {
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(200), process.child.wait()).await;
             }
             process.tree.terminate();
-            drop(stdin);
             if exit_code(&process.child).is_none() {
                 let _ = process.child.start_kill();
             }
@@ -239,6 +258,35 @@ impl Drop for TitleProcess {
     fn drop(&mut self) {
         self.cancel();
     }
+}
+
+static PLAIN_TEXT_CAPACITY: Semaphore = Semaphore::const_new(1);
+
+/// Shared EOF-delimited plain-text title exchange for CLI harnesses invoked with `-p`.
+pub static PLAIN_TEXT_TITLE_EXCHANGE: TitleExchange = TitleExchange {
+    harness: "acp",
+    capacity: &PLAIN_TEXT_CAPACITY,
+    encode: |_| Vec::new(),
+    close_stdin: true,
+    read: read_plain_text_title,
+};
+
+fn read_plain_text_title(stdout: TitleStdout) -> TitleReply {
+    Box::pin(async move {
+        let mut reader = stdout.take(1025);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.ok()?;
+        if bytes.len() > 1024 {
+            return None;
+        }
+        let text = String::from_utf8(bytes).ok()?;
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())?
+            .to_owned();
+        Some(line)
+    })
 }
 
 async fn drain_stdout(mut stdout: ChildStdout, writer: DuplexStream) {

@@ -639,14 +639,26 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
             .iter()
             .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+1"))
     );
+    assert!(
+        !editor_cmds
+            .iter()
+            .any(|c| matches!(c.id, CommandId::NewChat | CommandId::ToggleRightPane)),
+        "S-023: Agent-only commands must be hidden in Editor mode"
+    );
 
-    // S-020: Workspace search skips binary files and build directories, matches case-insensitively.
+    // S-020 / W56-P3-9 / N-015: Workspace search respects .gitignore (no hardcoded dist skip),
+    // skips binary files, matches case-insensitively, and centers long-line previews on the match.
     let base = std::env::temp_dir().join(format!("sage-w56-sweep-{}", uuid::Uuid::new_v4()));
     let profile = base.join("profile");
     let ws = base.join("ws");
     std::fs::create_dir_all(ws.join("dist")).unwrap();
     std::fs::create_dir_all(ws.join("target")).unwrap();
-    std::fs::write(ws.join("src.rs"), "pub fn NeedleToken() {}\n").unwrap();
+    std::fs::write(ws.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(
+        ws.join("src.rs"),
+        format!("{}pub fn NeedleToken() {{}}\n", "a".repeat(260)),
+    )
+    .unwrap();
     std::fs::write(ws.join("blob.bin"), b"\0\x01NeedleToken\0").unwrap();
     std::fs::write(ws.join("dist").join("out.js"), "NeedleToken\n").unwrap();
     std::fs::write(ws.join("target").join("gen.rs"), "NeedleToken\n").unwrap();
@@ -656,12 +668,47 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     let hits = rt
         .search_workspace(&proj_id, "needletoken")
         .expect("search");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].resource.relative_path, "src.rs");
+    let paths: Vec<_> = hits
+        .iter()
+        .map(|h| h.resource.relative_path.as_str())
+        .collect();
+    assert!(
+        paths.contains(&"src.rs")
+            && paths.contains(&"dist/out.js")
+            && !paths.contains(&"target/gen.rs")
+            && !paths.contains(&"blob.bin"),
+        "W56-P3-9: search must honor .gitignore without hardcoded dist skip, got {paths:?}"
+    );
+    let src_hit = hits
+        .iter()
+        .find(|h| h.resource.relative_path == "src.rs")
+        .unwrap();
+    assert!(
+        src_hit.preview.contains("NeedleToken"),
+        "N-015: long-line search preview must center around match, got {:?}",
+        src_hit.preview
+    );
 
-    // S-030: Non-browser right-pane tabs scope per chat while browser tabs remain global.
+    // S-030 & N-001: Non-browser right-pane tabs scope per chat while browser tabs stay global
+    // and returning from a project-less chat restores the active browser tab without a New tab.
     let chat_a = rt.create_chat(&proj_id).unwrap();
     let chat_b = rt.create_chat(&proj_id).unwrap();
+    // N-003: creating >15 chats truncates initial rail and list_project_rail_chats expands it.
+    for _ in 0..16 {
+        let _ = rt.create_chat(&proj_id).unwrap();
+    }
+    let boot = rt.bootstrap().unwrap();
+    let proj_item = boot.projects.iter().find(|p| p.id == proj_id).unwrap();
+    assert!(
+        proj_item.rail_chats_truncated,
+        "N-003: >15 project chats must report rail_chats_truncated"
+    );
+    let (expanded_chats, _) = rt.list_project_rail_chats(&proj_id, 60).unwrap();
+    assert!(
+        expanded_chats.len() >= 18,
+        "N-003: list_project_rail_chats(60) must expand past initial 15-chat cap, got {}",
+        expanded_chats.len()
+    );
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt));
     state.update(cx, |s, cx| {
         s.select_chat(chat_a.clone(), cx);
@@ -691,10 +738,28 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
                 .contains(&sage_gpui::state::RightPaneLens::Changes)
         );
         assert!(s.right_pane_tabs.contains(&browser_tab));
-        // S-035: Narrow <= 960 px layout clamps split and keeps single chat + right pane usable.
-        let narrow =
-            sage_gpui::state::resolve_agent_layout(946.0, 220.0, 4.0, true, false, true, 480.0);
-        assert!(!narrow.show_split);
+        s.open_right_pane_lens(browser_tab, cx);
+        s.create_projectless_new_chat(cx);
+        s.open_right_pane_lens(sage_gpui::state::RightPaneLens::Files, cx);
+        assert!(s.select_chat_in_project(&proj_id, chat_a.clone(), cx));
+        assert_eq!(
+            s.right_pane_lens, browser_tab,
+            "N-001: returning from project-less Files must restore browser tab, not NewTab"
+        );
+        assert!(
+            !s.right_pane_tabs
+                .contains(&sage_gpui::state::RightPaneLens::NewTab),
+            "N-001: must not append spurious NewTab on return"
+        );
+        // S-035: Narrow <= 960 px layout clamps sidebar width at exactly 960 px (fails on < 960).
+        s.agent_sidebar_width = 360.0;
+        let (sb_at_960, narrow_960) = s.resolve_agent_layout_with_overrides(960.0, None, None);
+        let (sb_at_961, _) = s.resolve_agent_layout_with_overrides(961.0, None, None);
+        assert!(
+            sb_at_960 < sb_at_961,
+            "S-035: 960 px viewport must clamp sidebar narrower than 961 px (960={sb_at_960}, 961={sb_at_961})"
+        );
+        assert!(!narrow_960.show_split);
     });
     let _ = std::fs::remove_dir_all(&base);
 }

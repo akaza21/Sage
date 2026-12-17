@@ -303,7 +303,7 @@ impl SagePalette {
             brand_claude: rgb(0xc25124).into(),
             brand_codex: rgb(0x18181b).into(),
             brand_antigravity: rgb(0x6441c4).into(),
-            brand_pi: rgb(0x256d34).into(),
+            brand_pi: rgb(0x27272a).into(),
             diff_add: rgb(0x1e7e34).into(),
             diff_delete: rgb(0xc62828).into(),
             diff_add_bg: hsla(133.0 / 360.0, 0.49, 0.35, 0.12),

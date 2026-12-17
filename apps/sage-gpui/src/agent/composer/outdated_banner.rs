@@ -239,3 +239,49 @@ pub(super) fn render_send_error_banner(
         )
         .into_any_element()
 }
+
+pub(super) fn render_access_notice_banner(
+    msg: String,
+    slot_tag: &str,
+    composer: &Entity<super::ComposerView>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let dismiss_c = composer.clone();
+    h_flex()
+        .mb(px(6.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .gap(px(7.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(palette.surface_elevated)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .child(
+            Icon::new(IconName::Info)
+                .size(px(12.5))
+                .flex_shrink_0()
+                .text_color(palette.text_muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .text_size(px(11.5))
+                .text_color(palette.text_secondary)
+                .child(msg),
+        )
+        .child(
+            Button::new(SharedString::from(format!("comp-acc-notice-x-{slot_tag}")))
+                .icon(IconName::Close)
+                .accessibility_label("Dismiss notice")
+                .ghost()
+                .xsmall()
+                .compact()
+                .on_click(move |_, _, cx| {
+                    dismiss_c.update(cx, |c, cx| c.dismiss_access_change_notice(cx));
+                }),
+        )
+        .into_any_element()
+}

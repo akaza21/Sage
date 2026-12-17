@@ -148,22 +148,32 @@ impl AgentSidebar {
                             cx,
                         ));
                     }
-                    if visible.len() > limit {
+                    if visible.len() > limit || project.rail_chats_truncated {
                         let pid_all = project.id.clone();
-                        list = list.child(
-                            div()
-                                .id(SharedString::from(format!("see-all-{}", project.id)))
-                                .pl(px(28.0))
-                                .py(px(4.0))
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(palette.text_muted)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                        let truncated = project.rail_chats_truncated;
+                        let st_more = self.state.clone();
+                        let sb = cx.entity();
+                        let label = if truncated {
+                            "Show more".to_owned()
+                        } else {
+                            format!("See all ({})", visible.len())
+                        };
+                        list = list.child(super::row_actions::render_show_more_row(
+                            format!("see-all-{}", project.id),
+                            label,
+                            palette,
+                            move |cx| {
+                                sb.update(cx, |this, cx| {
                                     this.expanded_all.insert(pid_all.clone());
                                     cx.notify();
-                                }))
-                                .child(format!("See all ({})", visible.len())),
-                        );
+                                });
+                                if truncated {
+                                    st_more.update(cx, |s, cx| {
+                                        s.load_more_project_chats(&pid_all, cx);
+                                    });
+                                }
+                            },
+                        ));
                     }
                 }
             }
@@ -310,6 +320,24 @@ impl AgentSidebar {
                     if !folded {
                         for (project, chat) in group.entries {
                             list = list.child(row("iprj", true, project, chat, cx));
+                        }
+                        if params
+                            .projects
+                            .iter()
+                            .any(|p| p.id == group.project_id && p.rail_chats_truncated)
+                        {
+                            let pid_more = group.project_id.to_owned();
+                            let st_more = self.state.clone();
+                            list = list.child(super::row_actions::render_show_more_row(
+                                format!("inb-show-more-{}", group.project_id),
+                                "Show more".to_owned(),
+                                palette,
+                                move |cx| {
+                                    st_more.update(cx, |s, cx| {
+                                        s.load_more_project_chats(&pid_more, cx);
+                                    });
+                                },
+                            ));
                         }
                     }
                 }

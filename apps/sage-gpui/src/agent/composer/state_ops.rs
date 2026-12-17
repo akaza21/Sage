@@ -75,6 +75,7 @@ impl ComposerView {
             self.active_chat_key = chat_key.to_owned();
             self.last_synced_draft = shared_draft.clone();
             self.active_popover = None;
+            self.browsing_harness_id = None;
             self.project_anchor_hero = false;
             self.access_change_notice = None;
             self.model_flyout = ModelFlyout::None;

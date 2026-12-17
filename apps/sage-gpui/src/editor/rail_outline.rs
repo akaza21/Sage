@@ -92,7 +92,7 @@ impl OutlineState {
                     runtime
                         .read_text_file(&pid, &res)
                         .ok()
-                        .map(|file| extract_outline_symbols(&file.content))
+                        .map(|file| extract_outline_symbols(&file.content, &res.relative_path))
                         .unwrap_or_default()
                 })
                 .await;
@@ -200,8 +200,8 @@ impl OutlineState {
     }
 }
 
-fn extract_outline_symbols(content: &str) -> Vec<OutlineSymbol> {
-    const PATTERNS: &[(&str, &str)] = &[
+fn extract_outline_symbols(content: &str, relative_path: &str) -> Vec<OutlineSymbol> {
+    const CODE_PATTERNS: &[(&str, &str)] = &[
         ("pub(crate) fn ", "fn"),
         ("pub(super) fn ", "fn"),
         ("pub async fn ", "fn"),
@@ -224,6 +224,8 @@ fn extract_outline_symbols(content: &str) -> Vec<OutlineSymbol> {
         ("class ", "class"),
         ("async def ", "def"),
         ("def ", "def"),
+    ];
+    const MD_PATTERNS: &[(&str, &str)] = &[
         ("###### ", "h6"),
         ("##### ", "h5"),
         ("#### ", "h4"),
@@ -231,6 +233,19 @@ fn extract_outline_symbols(content: &str) -> Vec<OutlineSymbol> {
         ("## ", "h2"),
         ("# ", "h1"),
     ];
+    let is_markdown = std::path::Path::new(relative_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("md")
+                || ext.eq_ignore_ascii_case("mdx")
+                || ext.eq_ignore_ascii_case("markdown")
+        });
+    let patterns = if is_markdown {
+        MD_PATTERNS
+    } else {
+        CODE_PATTERNS
+    };
     let mut out = Vec::new();
     let mut in_fence = false;
     for (idx, line) in content.lines().enumerate() {
@@ -245,7 +260,7 @@ fn extract_outline_symbols(content: &str) -> Vec<OutlineSymbol> {
         if in_fence {
             continue;
         }
-        if let Some((prefix, kind)) = PATTERNS.iter().find(|(p, _)| trimmed.starts_with(p)) {
+        if let Some((prefix, kind)) = patterns.iter().find(|(p, _)| trimmed.starts_with(p)) {
             let raw = trimmed[prefix.len()..].trim();
             let label: String = if kind.starts_with('h') {
                 raw.trim_end_matches('#').trim().chars().take(64).collect()

@@ -53,6 +53,7 @@ impl ComposerView {
             return;
         }
         self.focus_slot_chat(cx);
+        self.browsing_harness_id = None;
         self.model_flyout = ModelFlyout::None;
         self.confirm_full_access = false;
         self.project_anchor_hero = true;
@@ -70,18 +71,42 @@ impl ComposerView {
         }
     }
 
-    pub(super) fn switch_harness_preserving_access(
-        &mut self,
-        chat_key: &str,
-        harness_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        let notice = self.state.update(cx, |s, cx| {
-            s.select_harness_for_chat_with_notice(chat_key, harness_id, cx)
+    /// N-002: browsing harness tabs inside the model picker previews that harness's models
+    /// without mutating the chat's selected harness or access mode until a model is picked.
+    pub(super) fn preview_harness_tab(&mut self, harness_id: String, cx: &mut Context<Self>) {
+        self.browsing_harness_id = Some(harness_id.clone());
+        self.state.update(cx, |s, cx| {
+            if s.cached_models_for_harness(&harness_id).is_empty() {
+                s.request_harness_models_async(harness_id, cx);
+            }
         });
-        self.access_change_notice = notice;
         self.set_model_flyout(ModelFlyout::None, false, cx);
         cx.notify();
+    }
+
+    pub(super) fn commit_model_selection(
+        &mut self,
+        chat_key: &str,
+        model_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target_hid) = self.browsing_harness_id.take() {
+            let current_hid = self
+                .state
+                .read(cx)
+                .harness_for_chat(chat_key)
+                .map(|h| h.id.clone());
+            if current_hid.as_deref() != Some(target_hid.as_str()) {
+                let notice = self.state.update(cx, |s, cx| {
+                    s.select_harness_for_chat_with_notice(chat_key, target_hid, cx)
+                });
+                self.access_change_notice = notice;
+            }
+        }
+        self.state
+            .update(cx, |s, cx| s.select_model_for_chat(chat_key, model_id, cx));
+        self.close_popover(window, cx);
     }
 
     pub(in crate::agent) fn toggle_popover(
@@ -97,6 +122,7 @@ impl ComposerView {
             return;
         }
         self.focus_slot_chat(cx);
+        self.browsing_harness_id = None;
         self.model_flyout = ModelFlyout::None;
         self.confirm_full_access = false;
         self.project_anchor_hero = false;

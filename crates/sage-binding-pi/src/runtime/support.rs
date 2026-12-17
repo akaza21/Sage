@@ -355,13 +355,8 @@ impl PiRuntime {
                 Some(self.diagnostic_notice(level, source, &text, None)?),
                 None,
             ),
-            AdapterOutput::Title(title) => (
-                Some(
-                    sage_acp_core::harness_title_event(&title)
-                        .map_or(AdapterEvent::IgnoredLate, |event| self.session_event(event)),
-                ),
-                None,
-            ),
+            // W56-P3-7: Sage owns chat titles from the first user message via TitleScheduler.
+            AdapterOutput::Title(_) => (Some(AdapterEvent::IgnoredLate), None),
             AdapterOutput::PermissionRequested { external_id } => (
                 Some(self.question_arrived(external_id, request_digest)?),
                 None,

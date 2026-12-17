@@ -93,6 +93,7 @@ pub(super) struct ComposerView {
     pub(super) branch_task: Option<Task<()>>,
     pub(super) slash_scroll: ScrollHandle,
     pub(super) active_popover: Option<ComposerPopover>,
+    pub(super) browsing_harness_id: Option<String>,
     pub(super) model_flyout: ModelFlyout,
     pub(super) flyout_from_hover: bool,
     pub(super) confirm_full_access: bool,
@@ -269,6 +270,7 @@ impl ComposerView {
             branch_task: None,
             slash_scroll: ScrollHandle::new(),
             active_popover: None,
+            browsing_harness_id: None,
             model_flyout: ModelFlyout::None,
             flyout_from_hover: false,
             confirm_full_access: false,
@@ -375,6 +377,7 @@ impl ComposerView {
 
     pub(super) fn close_popover_silent(&mut self, cx: &mut Context<Self>) {
         self.active_popover = None;
+        self.browsing_harness_id = None;
         self.project_anchor_hero = false;
         self.model_flyout = ModelFlyout::None;
         self.flyout_from_hover = false;

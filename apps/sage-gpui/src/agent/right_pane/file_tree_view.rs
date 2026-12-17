@@ -119,7 +119,7 @@ impl RightPaneFileTree {
             );
 
         let body = if !has_project {
-            tree_notice("Open a project folder to browse files.", p)
+            super::loaders::render_no_project_files_empty(pane.state.clone(), p)
         } else if let Some(err) = &self.error {
             tree_notice(err, p)
         } else if !query.is_empty() {

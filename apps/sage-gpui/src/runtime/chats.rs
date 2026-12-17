@@ -46,6 +46,14 @@ impl BackendRuntime {
         self.inner.acp.set_shown_chats(parsed);
     }
 
+    pub fn list_project_rail_chats(
+        &self,
+        project_id: &str,
+        limit: usize,
+    ) -> AppResult<(Vec<sage_domain::project::AgentRailChat>, bool)> {
+        self.inner.database.project_rail_chats(project_id, limit)
+    }
+
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         let _summary = self.inner.database.create_project_from_root(folder)?;
         self.invalidate_layout_cache();

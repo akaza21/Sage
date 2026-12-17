@@ -190,7 +190,7 @@ fn render_summary(
         .flex_wrap()
         .gap(px(10.0))
         .child(metric_tile(
-            "Sage RSS",
+            "Total Process Tree",
             format_mb(snapshot.all.current_rss_bytes),
             format!("Peak {}", format_mb(snapshot.all.peak_rss_bytes)),
             palette,
@@ -223,8 +223,24 @@ fn render_categories(
     mono: &SharedString,
 ) -> AnyElement {
     let total_rss = snapshot.all.current_rss_bytes.max(1) as f32;
+    // W56-P3-12: `app_and_agents` includes harness processes in the shared aggregator; subtract
+    // harnesses so the three breakdown rows partition `Total Process Tree` without double-counting.
+    let app_only = ResourceAggregate {
+        process_count: snapshot
+            .app_and_agents
+            .process_count
+            .saturating_sub(snapshot.harnesses.process_count),
+        current_cpu_percent: (snapshot.app_and_agents.current_cpu_percent
+            - snapshot.harnesses.current_cpu_percent)
+            .max(0.0),
+        current_rss_bytes: snapshot
+            .app_and_agents
+            .current_rss_bytes
+            .saturating_sub(snapshot.harnesses.current_rss_bytes),
+        ..snapshot.app_and_agents.clone()
+    };
     let rows: [(&str, &ResourceAggregate, Hsla); 3] = [
-        ("App & Agents", &snapshot.app_and_agents, palette.accent),
+        ("Sage App & Terminals", &app_only, palette.accent),
         ("Harnesses", &snapshot.harnesses, palette.brand_claude),
         (
             "Browser Preview",

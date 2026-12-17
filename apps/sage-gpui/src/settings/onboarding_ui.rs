@@ -7,7 +7,6 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
-use sage_voice::PARAKEET_TDT_V3_DISPLAY_NAME;
 
 use super::ui::{card_row, card_surface, linear_card};
 use crate::state::VoiceUiState;
@@ -233,7 +232,7 @@ pub(crate) fn render_voice_launch_card(
                 )
                 .child(div().text_size(px(12.0)).text_color(palette.text_muted).child(
                     format!(
-                        "{PARAKEET_TDT_V3_DISPLAY_NAME} ({size_mb}). Dictate directly into the composer with zero cloud audio; you can download later in Settings -> Voice."
+                        "Offline speech model ({size_mb}). Dictate directly into the composer with zero cloud audio; you can download later in Settings -> Voice."
                     ),
                 ))
                 .when_some(

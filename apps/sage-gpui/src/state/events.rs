@@ -38,6 +38,7 @@ impl WorkbenchState {
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
         self.projects = snap.projects;
+        self.reapply_expanded_project_chat_limits();
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
@@ -66,6 +67,8 @@ impl WorkbenchState {
         let same_project = prev_project.as_deref().is_some()
             && prev_project.as_deref() == next_project_id.as_deref();
         if !same_project {
+            // N-001: save outgoing chat's scoped tabs BEFORE project browser-tab sync alters `right_pane_lens`.
+            self.save_right_pane_tabs_for_chat(prev_chat_id.as_deref());
             self.runtime.sync_active_project_to_acp();
             self.subagent_stack.clear();
             self.return_thread = None;
@@ -156,7 +159,11 @@ impl WorkbenchState {
             self.split_chats = None;
         }
         let next_chat_id = self.active_chat_id.clone();
-        self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
+        if !same_project {
+            self.restore_right_pane_tabs_for_chat(next_chat_id.as_deref());
+        } else {
+            self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
+        }
         self.queue_visible_chat_loads();
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();

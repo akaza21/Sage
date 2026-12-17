@@ -266,29 +266,53 @@ impl SettingsView {
         let query = self.password_search_input.read(cx).value().to_string();
         self.passwords_seq = self.passwords_seq.wrapping_add(1);
         let seq = self.passwords_seq;
-        // S-027: load local SQLite overview immediately so the empty state / list renders on the
-        // first frame, then probe external CLI managers off-thread without hiding the vault UI.
         if probe_clis {
-            self.vault_provider = runtime.vault_provider();
             self.confirm_delete_credential = None;
             self.confirm_delete_all_passwords = false;
         }
-        match runtime.passwords().overview(&query) {
-            Ok(ov) => {
-                self.passwords_overview = Some(ov);
-                self.passwords_error = None;
-            }
-            Err(err) => self.passwords_error = Some(err.to_string()),
-        }
-        if !probe_clis {
-            self.passwords_loading = false;
-            self.passwords_load_task = None;
-            cx.notify();
-            return;
-        }
-        self.passwords_loading = false;
+        // W56-P3-10 / S-027: run local SQLite overview off the UI thread in a fast task so the
+        // UI thread does zero DB I/O while slow external CLI probes run independently.
+        let rt_local = runtime.clone();
+        self.passwords_loading = self.passwords_overview.is_none();
         cx.notify();
         self.passwords_load_task = Some(cx.spawn(async move |this, cx| {
+            let (provider, overview) = cx
+                .background_executor()
+                .spawn(async move {
+                    let provider = probe_clis.then(|| rt_local.vault_provider());
+                    let ov = rt_local
+                        .passwords()
+                        .overview(&query)
+                        .map_err(|e| e.to_string());
+                    (provider, ov)
+                })
+                .await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    if this.passwords_seq != seq {
+                        return false;
+                    }
+                    if let Some(p) = provider {
+                        this.vault_provider = p;
+                    }
+                    match overview {
+                        Ok(ov) => {
+                            this.passwords_overview = Some(ov);
+                            this.passwords_error = None;
+                        }
+                        Err(err) => this.passwords_error = Some(err),
+                    }
+                    this.passwords_loading = false;
+                    if !probe_clis {
+                        this.passwords_load_task = None;
+                    }
+                    cx.notify();
+                    probe_clis
+                })
+                .unwrap_or(false);
+            if !keep {
+                return;
+            }
             let statuses = cx
                 .background_executor()
                 .spawn(async move { probe_external_vault_clis() })

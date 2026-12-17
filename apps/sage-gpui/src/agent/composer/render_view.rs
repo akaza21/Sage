@@ -2,10 +2,9 @@
 
 use gpui::{
     Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::v_flex;
 
 use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
@@ -159,6 +158,12 @@ impl Render for ComposerView {
         };
 
         let popover_el = self.active_popover.map(|kind| {
+            let browse_hid = self
+                .browsing_harness_id
+                .as_deref()
+                .or_else(|| cur_h.as_ref().map(|h| h.id.as_str()));
+            let browse_models = browse_hid.map_or(&[][..], |id| s.cached_models_for_harness(id));
+            let browsing_other = browse_hid != cur_h.as_ref().map(|h| h.id.as_str());
             render_active_popover(
                 &ActivePopoverCtx {
                     kind,
@@ -176,13 +181,16 @@ impl Render for ComposerView {
                     plan_mode: self.plan_mode,
                     harnesses: &s.harnesses,
                     disabled_harnesses: &s.disabled_harnesses,
-                    selected_harness_id: cur_h.as_ref().map(|h| h.id.as_str()),
-                    models,
-                    models_loading: cur_h
-                        .as_ref()
-                        .is_some_and(|h| s.models_fetch_tasks.contains_key(&h.id)),
-                    selected_model_id: sel_model.as_deref(),
-                    selected_effort: sel_effort,
+                    selected_harness_id: browse_hid,
+                    models: browse_models,
+                    models_loading: browse_hid
+                        .is_some_and(|id| s.models_fetch_tasks.contains_key(id)),
+                    selected_model_id: if browsing_other {
+                        None
+                    } else {
+                        sel_model.as_deref()
+                    },
+                    selected_effort: if browsing_other { None } else { sel_effort },
                     starred_models: &s.starred_models,
                     model_flyout: self.model_flyout,
                     flyout_from_hover: self.flyout_from_hover,
@@ -288,8 +296,6 @@ impl Render for ComposerView {
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
         let send_error = s.last_send_errors.get(&chat_key).cloned();
         let access_notice = self.access_change_notice.clone();
-        let notice_dismiss_c = this_ent.clone();
-        let notice_hover = palette.row_hover;
 
         v_flex()
             .track_focus(&self.focus_handle)
@@ -329,53 +335,9 @@ impl Render for ComposerView {
                 ))
             })
             .when_some(access_notice, |col, msg| {
-                col.child(
-                    h_flex()
-                        .mb(px(6.0))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .gap(px(7.0))
-                        .items_center()
-                        .rounded(px(8.0))
-                        .bg(palette.surface_elevated)
-                        .border_1()
-                        .border_color(palette.hairline_strong)
-                        .child(
-                            Icon::new(IconName::Info)
-                                .size(px(12.5))
-                                .flex_shrink_0()
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_size(px(11.5))
-                                .text_color(palette.text_secondary)
-                                .child(msg),
-                        )
-                        .child(
-                            h_flex()
-                                .id(SharedString::from(format!("comp-acc-notice-x-{slot_tag}")))
-                                .size(px(20.0))
-                                .rounded(px(5.0))
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(notice_hover))
-                                .on_click(move |_, _, cx| {
-                                    notice_dismiss_c
-                                        .update(cx, |c, cx| c.dismiss_access_change_notice(cx));
-                                })
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(px(10.5))
-                                        .text_color(palette.text_muted),
-                                ),
-                        ),
-                )
+                col.child(super::outdated_banner::render_access_notice_banner(
+                    msg, slot_tag, &this_ent, &palette,
+                ))
             })
             .child(
                 div()

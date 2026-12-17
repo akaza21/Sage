@@ -124,7 +124,7 @@ impl SearchState {
                 .background_executor()
                 .spawn(async move {
                     runtime
-                        .search_workspace_with_options(
+                        .search_workspace_with_options_bounded(
                             &pid,
                             &query,
                             case_sensitive,
@@ -141,8 +141,8 @@ impl SearchState {
                 rail.search.loading = false;
                 rail.search.search_task = None;
                 match result {
-                    Ok(mut hits) => {
-                        let truncated = hits.len() >= MAX_SEARCH_MATCHES;
+                    Ok((mut hits, engine_truncated)) => {
+                        let truncated = engine_truncated || hits.len() >= MAX_SEARCH_MATCHES;
                         hits.truncate(MAX_SEARCH_MATCHES);
                         rail.search.groups = group_search_hits(&hits);
                         rail.search.hits = hits;
@@ -197,8 +197,13 @@ impl SearchState {
                 "matches"
             };
             if self.truncated {
+                let note = if self.hits.len() >= MAX_SEARCH_MATCHES {
+                    format!("capped at {MAX_SEARCH_MATCHES}")
+                } else {
+                    "partial".to_owned()
+                };
                 format!(
-                    "{}+ {match_noun} in {file_count} {file_noun} (capped at {MAX_SEARCH_MATCHES})",
+                    "{}+ {match_noun} in {file_count} {file_noun} ({note})",
                     self.hits.len()
                 )
             } else if self.hits.is_empty() {
@@ -371,9 +376,11 @@ impl SearchState {
                                 .py_2()
                                 .text_xs()
                                 .text_color(palette.warning)
-                                .child(format!(
-                                    "Results truncated at {MAX_SEARCH_MATCHES} matches."
-                                )),
+                                .child(if self.hits.len() >= MAX_SEARCH_MATCHES {
+                                    format!("Results truncated at {MAX_SEARCH_MATCHES} matches.")
+                                } else {
+                                    "Search stopped early at scan limit.".to_owned()
+                                }),
                         )
                     })
                     .overflow_y_scrollbar()

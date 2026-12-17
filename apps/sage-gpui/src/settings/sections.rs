@@ -45,7 +45,10 @@ pub(super) fn render_appearance(
     let app = &view.ui_appearance;
     let active_curated_id =
         active_curated_theme_id(active_theme, dark_preset, &app.dark_theme.accent);
-    let save_disabled = view.device_name_input.read(cx).value().trim().is_empty();
+    let draft_device = view.device_name_input.read(cx).value();
+    let trimmed_device = draft_device.trim();
+    let saved_device = view.state.read(cx).local_device_name().trim().to_owned();
+    let save_disabled = trimmed_device.is_empty() || trimmed_device == saved_device;
     let show_ctx = app.show_context_usage;
     let reduced_motion = app.reduced_motion;
 

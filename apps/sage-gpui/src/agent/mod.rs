@@ -139,6 +139,7 @@ impl AgentView {
                 this.was_agent_mode = false;
             }
         });
+        let bounds_sub = cx.observe_window_bounds(window, |_, _, cx| cx.notify());
         Self {
             state,
             sidebar,
@@ -150,7 +151,7 @@ impl AgentView {
             drag_right_pane_width: None,
             drag_split_percent: None,
             was_agent_mode,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub, bounds_sub],
         }
     }
 }

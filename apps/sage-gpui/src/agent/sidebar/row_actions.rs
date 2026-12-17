@@ -343,3 +343,24 @@ pub(super) fn render_inbox_empty_state(
             .into_any_element()
     }
 }
+
+pub(super) fn render_show_more_row(
+    id: String,
+    label: String,
+    palette: SagePalette,
+    on_click: impl Fn(&mut gpui::App) + 'static,
+) -> AnyElement {
+    let dbg = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || dbg.clone())
+        .pl(px(28.0))
+        .py(px(4.0))
+        .cursor_pointer()
+        .text_xs()
+        .text_color(palette.text_muted)
+        .hover(move |s| s.text_color(palette.text_primary))
+        .on_click(move |_, _, cx| on_click(cx))
+        .child(label)
+        .into_any_element()
+}

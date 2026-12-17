@@ -55,7 +55,6 @@ pub(super) fn render_model_popover(
             harnesses: props.harnesses,
             disabled_harnesses: props.disabled_harnesses,
             selected_harness_id: props.selected_harness_id,
-            chat_key: props.chat_key,
             slot_tag,
         },
         palette,

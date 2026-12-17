@@ -8,7 +8,10 @@ impl AdmittedBindingRecord<'_> {
             return Unsupported;
         }
         match &self.record.admission {
-            Admission::Codex(_) | Admission::PiNative(_) | Admission::ClaudeSdk(_)
+            Admission::Codex(_)
+            | Admission::PiNative(_)
+            | Admission::ClaudeSdk(_)
+            | Admission::Antigravity(_)
                 if self
                     .record
                     .bound_build()

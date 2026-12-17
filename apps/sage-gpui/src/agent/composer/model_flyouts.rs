@@ -55,7 +55,6 @@ pub(super) struct HarnessBarProps<'a> {
     pub harnesses: &'a [HarnessDefinition],
     pub disabled_harnesses: &'a [String],
     pub selected_harness_id: Option<&'a str>,
-    pub chat_key: &'a str,
     pub slot_tag: &'a str,
 }
 
@@ -69,7 +68,6 @@ pub(super) fn render_harness_bar(
         harnesses,
         disabled_harnesses,
         selected_harness_id,
-        chat_key,
         slot_tag,
     } = *props;
     let hover = menu_row_hover(palette);
@@ -98,7 +96,7 @@ pub(super) fn render_harness_bar(
             "gemini-cli" => "Gemini",
             _ => h.name.split_whitespace().next().unwrap_or(&h.name),
         };
-        let (comp, hid, ckey) = (composer.clone(), h.id.clone(), chat_key.to_owned());
+        let (comp, hid) = (composer.clone(), h.id.clone());
         let _ = state;
         let dot = if is_avail {
             brand_color(h.brand, palette)
@@ -121,9 +119,9 @@ pub(super) fn render_harness_bar(
                 .when(!is_avail, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    let (target_hid, target_key) = (hid.clone(), ckey.clone());
+                    let target_hid = hid.clone();
                     comp.update(cx, |c, cx| {
-                        c.switch_harness_preserving_access(&target_key, target_hid, cx);
+                        c.preview_harness_tab(target_hid, cx);
                     });
                 })
                 .child(harness_brand_icon(h.brand, 15.0, dot))
@@ -211,8 +209,10 @@ pub(super) fn render_model_row(
             })
         })
         .on_click(move |_, win, cx| {
-            st.update(cx, |s, cx| s.select_model_for_chat(&ckey, mid.clone(), cx));
-            comp.update(cx, |c, cx| c.close_popover(win, cx));
+            let _ = &st;
+            comp.update(cx, |c, cx| {
+                c.commit_model_selection(&ckey, mid.clone(), win, cx);
+            });
         })
         .child(
             h_flex()

@@ -112,6 +112,73 @@ fn rail_chat_columns() -> String {
     )
 }
 
+fn read_rail_chat_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RailChatRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get::<_, i64>(2)? != 0,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+    ))
+}
+
+fn map_rail_chat_rows(rows: Vec<RailChatRow>) -> Vec<AgentRailChat> {
+    rows.into_iter()
+        .filter(|(id, title, ..)| !id.is_empty() && id.len() <= 512 && !title.contains('\0'))
+        .map(
+            |(id, title, pinned, position, status, updated_at, finished_at, last_binding_id)| {
+                AgentRailChat {
+                    id,
+                    title,
+                    pinned,
+                    position,
+                    status,
+                    updated_at,
+                    finished_at,
+                    last_binding_id,
+                }
+            },
+        )
+        .collect()
+}
+
+pub(super) fn list_project_rail_chats(
+    connection: &Connection,
+    project_id: &str,
+    limit: usize,
+) -> AppResult<(Vec<AgentRailChat>, bool)> {
+    if project_id.is_empty() || project_id.len() > 512 {
+        return Ok((Vec::new(), false));
+    }
+    let capped = limit.clamp(1, 200) as i64;
+    let mut by_recency = connection
+        .prepare(&format!(
+            "{}
+         ORDER BY {RAIL_RECENCY_ORDER}
+         LIMIT ?2",
+            rail_chat_columns()
+        ))
+        .db()?;
+    let rows = by_recency
+        .query_map(params![project_id, capped], read_rail_chat_row)
+        .db()?
+        .collect::<Result<Vec<_>, _>>()
+        .db()?;
+    let total: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM workbench_tabs w
+             WHERE w.project_id = ?1 AND w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .db()?;
+    let truncated = total > rows.len() as i64;
+    Ok((map_rail_chat_rows(rows), truncated))
+}
+
 pub(super) fn attach_rail_chats(
     connection: &Connection,
     projects: &mut [ProjectListItem],
@@ -136,29 +203,23 @@ pub(super) fn attach_rail_chats(
         "SELECT COUNT(*) FROM workbench_tabs w
          WHERE w.project_id = ?1 AND w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0",
     ).db()?;
-    let read = |row: &rusqlite::Row<'_>| -> rusqlite::Result<RailChatRow> {
-        Ok((
-            row.get(0)?,
-            row.get(1)?,
-            row.get::<_, i64>(2)? != 0,
-            row.get(3)?,
-            row.get(4)?,
-            row.get(5)?,
-            row.get(6)?,
-            row.get(7)?,
-        ))
-    };
     for project in projects.iter_mut() {
         if project.id.is_empty() || project.id.len() > 512 {
             continue;
         }
         let mut rows = by_recency
-            .query_map(params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT], read)
+            .query_map(
+                params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
+                read_rail_chat_row,
+            )
             .db()?
             .collect::<Result<Vec<_>, _>>()
             .db()?;
         for row in by_position
-            .query_map(params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT], read)
+            .query_map(
+                params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
+                read_rail_chat_row,
+            )
             .db()?
         {
             let row = row.db()?;
@@ -170,33 +231,7 @@ pub(super) fn attach_rail_chats(
             .query_row(params![project.id], |row| row.get(0))
             .db()?;
         project.rail_chats_truncated = count > rows.len() as i64;
-        project.rail_chats = rows
-            .into_iter()
-            .filter(|(id, title, ..)| !id.is_empty() && id.len() <= 512 && !title.contains('\0'))
-            .map(
-                |(
-                    id,
-                    title,
-                    pinned,
-                    position,
-                    status,
-                    updated_at,
-                    finished_at,
-                    last_binding_id,
-                )| {
-                    AgentRailChat {
-                        id,
-                        title,
-                        pinned,
-                        position,
-                        status,
-                        updated_at,
-                        finished_at,
-                        last_binding_id,
-                    }
-                },
-            )
-            .collect();
+        project.rail_chats = map_rail_chat_rows(rows);
     }
     Ok(())
 }

@@ -138,33 +138,34 @@ impl WorkbenchState {
     }
 
     /// Saves non-browser right-pane tabs (`Files`, `Changes`, `Artifacts`, `Terminal`) for
-    /// `prev_chat_id` and restores them for `next_chat_id`, keeping browser tabs project-scoped (`S-030`).
-    pub(super) fn sync_right_pane_tabs_for_chat(
-        &mut self,
-        prev_chat_id: Option<&str>,
-        next_chat_id: Option<&str>,
-    ) {
-        if prev_chat_id == next_chat_id {
+    /// `prev_chat_id` in LRU order (cap 64), never saving `NewTab` as a forced active override
+    /// over project browser tabs (`S-030`, `N-001`, `W56-P3-16`).
+    pub(super) fn save_right_pane_tabs_for_chat(&mut self, prev_chat_id: Option<&str>) {
+        let Some(prev) = prev_chat_id else {
             return;
+        };
+        let scoped: Vec<RightPaneLens> = self
+            .right_pane_tabs
+            .iter()
+            .copied()
+            .filter(|l| !matches!(l, RightPaneLens::Browser(_) | RightPaneLens::NewTab))
+            .collect();
+        let active = (!matches!(
+            self.right_pane_lens,
+            RightPaneLens::Browser(_) | RightPaneLens::NewTab
+        ))
+        .then_some(self.right_pane_lens);
+        self.right_pane_tabs_by_chat.retain(|(id, _, _)| id != prev);
+        if self.right_pane_tabs_by_chat.len() >= 64 {
+            self.right_pane_tabs_by_chat.remove(0);
         }
-        if let Some(prev) = prev_chat_id {
-            let scoped: Vec<RightPaneLens> = self
-                .right_pane_tabs
-                .iter()
-                .copied()
-                .filter(|l| !matches!(l, RightPaneLens::Browser(_)))
-                .collect();
-            let active = (!matches!(self.right_pane_lens, RightPaneLens::Browser(_)))
-                .then_some(self.right_pane_lens);
-            if self.right_pane_tabs_by_chat.len() >= 64
-                && !self.right_pane_tabs_by_chat.contains_key(prev)
-                && let Some(evict) = self.right_pane_tabs_by_chat.keys().next().cloned()
-            {
-                self.right_pane_tabs_by_chat.remove(&evict);
-            }
-            self.right_pane_tabs_by_chat
-                .insert(prev.to_owned(), (scoped, active));
-        }
+        self.right_pane_tabs_by_chat
+            .push((prev.to_owned(), scoped, active));
+    }
+
+    /// Restores saved per-chat non-browser tabs for `next_chat_id` while preserving project-scoped
+    /// browser tabs and keeping the active browser tab intact (`S-030`, `N-001`, `W56-P3-16`).
+    pub(super) fn restore_right_pane_tabs_for_chat(&mut self, next_chat_id: Option<&str>) {
         let browser_tabs: Vec<RightPaneLens> = self
             .right_pane_tabs
             .iter()
@@ -172,12 +173,21 @@ impl WorkbenchState {
             .filter(|l| matches!(l, RightPaneLens::Browser(_)))
             .collect();
         let (restored, restored_active) = next_chat_id
-            .and_then(|cid| self.right_pane_tabs_by_chat.get(cid).cloned())
+            .and_then(|cid| {
+                let pos = self
+                    .right_pane_tabs_by_chat
+                    .iter()
+                    .position(|(id, _, _)| id == cid)?;
+                let entry = self.right_pane_tabs_by_chat.remove(pos);
+                let out = (entry.1.clone(), entry.2);
+                self.right_pane_tabs_by_chat.push(entry);
+                Some(out)
+            })
             .unwrap_or_default();
         self.right_pane_tabs = restored;
         self.right_pane_tabs.extend(browser_tabs);
         if let Some(lens) = restored_active
-            && (lens == RightPaneLens::NewTab || self.right_pane_tabs.contains(&lens))
+            && self.right_pane_tabs.contains(&lens)
         {
             self.right_pane_lens = lens;
         } else if !matches!(self.right_pane_lens, RightPaneLens::Browser(id) if self.right_pane_tabs.contains(&RightPaneLens::Browser(id)))
@@ -188,6 +198,19 @@ impl WorkbenchState {
                 .copied()
                 .unwrap_or(RightPaneLens::NewTab);
         }
+    }
+
+    /// Saves `prev_chat_id` and restores `next_chat_id` for same-project chat switches (`S-030`).
+    pub(super) fn sync_right_pane_tabs_for_chat(
+        &mut self,
+        prev_chat_id: Option<&str>,
+        next_chat_id: Option<&str>,
+    ) {
+        if prev_chat_id == next_chat_id {
+            return;
+        }
+        self.save_right_pane_tabs_for_chat(prev_chat_id);
+        self.restore_right_pane_tabs_for_chat(next_chat_id);
     }
 
     /// Opens a browser tab optionally placed right after `after_tab_id` (`EE6`).

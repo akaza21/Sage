@@ -30,20 +30,17 @@ pub(super) fn render_model_empty_state(
         .map(|h| h.install_state.as_str())
         .unwrap_or("notInstalled");
     let is_checking = models_loading || install_state == "detecting";
+    let readiness = selected_harness.map(crate::settings::classify_harness_readiness);
     let empty_msg = if is_checking {
         format!("Checking {harness_full}…")
     } else if install_state == "notInstalled" {
         format!("{harness_full} CLI is not installed on this machine.")
+    } else if readiness == Some(crate::settings::HarnessCardState::NeedsSignIn)
+        || selected_harness.is_some_and(|h| h.sign_in.is_some())
+    {
+        format!("Sign in to {harness_full} to choose a model.")
     } else {
-        selected_harness
-            .and_then(|h| h.sign_in.as_ref())
-            .map(|si| match (si.command.trim(), si.hint.trim()) {
-                ("", "") => "Harness uses its default model.".to_owned(),
-                (cmd, "") => format!("Run `{cmd}` to sign in."),
-                ("", hint) => hint.to_owned(),
-                (cmd, hint) => format!("Run `{cmd}`. {hint}"),
-            })
-            .unwrap_or_else(|| "Harness uses its default model.".to_owned())
+        "Harness uses its default model.".to_owned()
     };
 
     let mut box_el = v_flex().child(if is_checking {

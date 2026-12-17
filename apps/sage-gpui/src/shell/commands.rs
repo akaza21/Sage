@@ -45,9 +45,9 @@ const SHORTCUT_OVERVIEW: &str = "Cmd+Alt+O";
 const SHORTCUT_OVERVIEW: &str = "Ctrl+Alt+O";
 
 #[cfg(target_os = "macos")]
-const SHORTCUT_TERMINAL: &str = "Cmd+`";
+const SHORTCUT_TERMINAL: &str = "Cmd+J";
 #[cfg(not(target_os = "macos"))]
-const SHORTCUT_TERMINAL: &str = "Ctrl+`";
+const SHORTCUT_TERMINAL: &str = "Ctrl+J";
 
 #[cfg(target_os = "macos")]
 const SHORTCUT_FIND_CHAT: &str = "Cmd+F";
@@ -129,7 +129,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::ToggleRightPane,
         label: "Toggle Right Pane",
-        shortcut: "]",
+        shortcut: "",
         icon: IconName::PanelRight,
     },
     CommandSpec {
@@ -190,8 +190,15 @@ pub fn filter_commands_for_mode(
         .filter(|spec| {
             let mode_ok = !matches!(
                 (mode, spec.id),
-                (Some(WorkbenchWindowMode::Editor), CommandId::SwitchToEditor)
-                    | (Some(WorkbenchWindowMode::Agent), CommandId::SwitchToAgent)
+                (
+                    Some(WorkbenchWindowMode::Editor),
+                    CommandId::SwitchToEditor
+                        | CommandId::NewChat
+                        | CommandId::SearchChats
+                        | CommandId::ToggleRightPane
+                        | CommandId::ToggleOverview
+                        | CommandId::FindInChat
+                ) | (Some(WorkbenchWindowMode::Agent), CommandId::SwitchToAgent)
             );
             mode_ok
                 && (needle.is_empty()

@@ -68,10 +68,13 @@ pub fn spawn_tokio(cmd: &mut tokio::process::Command) -> io::Result<tokio::proce
     }
 }
 
-/// Spawns a hidden-console `tokio::process::Command` suspended for Job Object containment on Windows.
+/// Spawns a hidden-console `tokio::process::Command` suspended for Job Object containment on Windows
+/// (isolated into its own process group on Unix).
 pub fn spawn_suspended_tokio(
     cmd: &mut tokio::process::Command,
 ) -> io::Result<tokio::process::Child> {
+    #[cfg(unix)]
+    crate::process_group::isolate(cmd.as_std_mut());
     #[cfg(windows)]
     {
         cmd.creation_flags(windows_flags(true));

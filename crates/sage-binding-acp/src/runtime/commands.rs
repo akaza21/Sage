@@ -120,21 +120,32 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn title_requires_teardown(&self) -> bool {
         self.delivery_unknown.is_some()
     }
-    fn start_title(&mut self, _input: &str) -> Result<(), AdapterRuntimeError> {
+    fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
+        if !self.profile.accept_session_info_title {
+            return self.begin_isolated_title(input);
+        }
         self.begin_title_read()
     }
     fn poll_title(&mut self) -> Option<AdapterEgress> {
+        if !self.profile.accept_session_info_title {
+            self.isolated_title.poll();
+            return None;
+        }
         self.poll_title_read()
     }
     fn cancel_title(&mut self) {
+        self.isolated_title.cancel();
         if let Some(read) = &mut self.title_read {
             read.finished = true;
         }
     }
     fn title_pending(&self) -> bool {
-        self.title_read.as_ref().is_some_and(|r| !r.finished)
+        self.isolated_title.pending() || self.title_read.as_ref().is_some_and(|r| !r.finished)
     }
     fn take_title_result(&mut self) -> Option<Option<String>> {
+        if !self.profile.accept_session_info_title {
+            return self.isolated_title.take_result();
+        }
         self.title_read.as_mut()?.result.take()
     }
 

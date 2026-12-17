@@ -232,6 +232,7 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         if execute_send_or_queue(&self.state, self.slot, cmd, &mut self.plan_mode, cx) {
+            self.access_change_notice = None;
             self.replace_draft("", win, cx);
             self.close_popover(win, cx);
         } else {
@@ -290,6 +291,7 @@ impl ComposerView {
             }
         }
         if execute_send_or_queue(&self.state, self.slot, &raw, &mut self.plan_mode, cx) {
+            self.access_change_notice = None;
             self.replace_draft("", win, cx);
             self.close_popover(win, cx);
         }

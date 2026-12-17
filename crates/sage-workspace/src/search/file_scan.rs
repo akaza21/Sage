@@ -237,28 +237,60 @@ impl<'a> LineMatches<'a> {
     ) -> WorkspaceSearchMatch {
         let column_number = self.column(start);
         let (line, max_chars) = (self.line, self.max_preview_chars);
+        let preview = if line.len() <= max_chars {
+            self.preview
+                .get_or_insert_with(|| bounded_preview_around(line, start, max_chars))
+                .clone()
+        } else {
+            bounded_preview_around(line, start, max_chars)
+        };
         WorkspaceSearchMatch {
             resource: resource.clone(),
             line_number,
             column_number,
-            preview: self
-                .preview
-                .get_or_insert_with(|| bounded_preview(line, max_chars))
-                .clone(),
+            preview,
         }
     }
 }
 
-fn bounded_preview(line: &str, max_chars: usize) -> String {
-    let trimmed = line.trim();
-    if trimmed.chars().count() <= max_chars {
+fn bounded_preview_around(line: &str, match_byte: usize, max_chars: usize) -> String {
+    let trimmed_start = line.trim_start();
+    let leading_ws = line.len().saturating_sub(trimmed_start.len());
+    let trimmed = trimmed_start.trim_end();
+    let total_chars = trimmed.chars().count();
+    if total_chars <= max_chars {
         return trimmed.into();
     }
-    let mut preview = trimmed
-        .chars()
-        .take(max_chars.saturating_sub(1))
-        .collect::<String>();
-    preview.push('…');
+    let rel_byte = match_byte.saturating_sub(leading_ws).min(trimmed.len());
+    let mut safe_byte = rel_byte;
+    while safe_byte > 0 && !trimmed.is_char_boundary(safe_byte) {
+        safe_byte -= 1;
+    }
+    let match_char = trimmed[..safe_byte].chars().count();
+    if match_char.saturating_add(24) < max_chars {
+        let mut preview = trimmed
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect::<String>();
+        preview.push('…');
+        return preview;
+    }
+    let half = max_chars / 2;
+    let start_char = match_char
+        .saturating_sub(half)
+        .min(total_chars.saturating_sub(max_chars.saturating_sub(1)));
+    let has_prefix = start_char > 0;
+    let budget = max_chars.saturating_sub(usize::from(has_prefix));
+    let has_suffix = start_char.saturating_add(budget) < total_chars;
+    let body_chars = budget.saturating_sub(usize::from(has_suffix));
+    let mut preview = String::with_capacity(max_chars + 6);
+    if has_prefix {
+        preview.push('…');
+    }
+    preview.extend(trimmed.chars().skip(start_char).take(body_chars));
+    if has_suffix {
+        preview.push('…');
+    }
     preview
 }
 

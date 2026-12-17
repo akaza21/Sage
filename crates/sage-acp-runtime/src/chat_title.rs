@@ -45,6 +45,10 @@ pub struct TitleScheduler {
     settings: Option<TitleSettings>,
     binding_id: String,
     active: Option<Active>,
+    deferred_completion: Option<(
+        sage_acp_protocol::scheduler::RuntimeOwner,
+        sage_acp_protocol::contract::SageTurnId,
+    )>,
     considered: bool,
 }
 
@@ -63,6 +67,7 @@ impl TitleScheduler {
             settings: None,
             binding_id: String::new(),
             active: None,
+            deferred_completion: None,
             considered: false,
         }
     }
@@ -121,6 +126,7 @@ impl TitleScheduler {
         } else {
             self.admission.acquire()
         };
+        let deferred_key = (!parallel).then(|| (owner.clone(), turn_id.clone()));
         let claim = if parallel {
             claim_started_title(&self.database, owner, turn_id, admission.is_some())
         } else {
@@ -132,7 +138,12 @@ impl TitleScheduler {
                 self.considered = true;
                 return;
             }
-            Ok(TitleClaim::Pending) => return,
+            Ok(TitleClaim::Pending) => {
+                if let Some(key) = deferred_key {
+                    self.deferred_completion = Some(key);
+                }
+                return;
+            }
             Err(error) => {
                 tracing::info!(?error, "Auxiliary chat title claim failed");
                 self.considered = true;
@@ -142,8 +153,13 @@ impl TitleScheduler {
         self.considered = true;
         tracing::info!(parallel, "Auxiliary chat title attempt claimed");
         let Some((lease, foreground)) = admission else {
+            if let Some(key) = deferred_key {
+                self.considered = false;
+                self.deferred_completion = Some(key);
+            }
             return;
         };
+        self.deferred_completion = None;
         adapter.set_title_model_override(
             preferences
                 .model_for_binding(&self.binding_id)
@@ -197,7 +213,7 @@ impl TitleLane for TitleScheduler {
     }
 
     fn pending(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() || self.deferred_completion.is_some()
     }
 
     fn cancel(&mut self, adapter: &mut dyn HarnessAdapter) {
@@ -214,6 +230,13 @@ impl TitleLane for TitleScheduler {
     }
 
     fn poll(&mut self, adapter: &mut dyn HarnessAdapter) -> Option<AdapterEgress> {
+        if self.active.is_none()
+            && !adapter.config_pending()
+            && !adapter.native_rpc_pending()
+            && let Some((owner, turn)) = self.deferred_completion.take()
+        {
+            self.start_with_timing(owner, turn, adapter, ClaimTiming::TurnCompleted);
+        }
         let active = self.active.as_mut()?;
         let prior_result = adapter.take_title_result();
         if !active.cancelled

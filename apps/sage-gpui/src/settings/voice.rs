@@ -7,9 +7,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
-use sage_voice::{
-    PARAKEET_TDT_V3_DISPLAY_NAME, VoicePaths, current_ort_runtime_spec, total_disk_bytes,
-};
+use sage_voice::{VoicePaths, current_ort_runtime_spec, total_disk_bytes};
 
 use super::SettingsView;
 use super::ui::{
@@ -181,7 +179,7 @@ pub(super) fn render_voice(
                 .gap(px(8.0))
                 .child(meta_kv(
                     "Model",
-                    format!("{PARAKEET_TDT_V3_DISPLAY_NAME} ({})", prefs.selected_model),
+                    "Offline speech model (multilingual)".to_owned(),
                     palette,
                     &mono,
                 ))

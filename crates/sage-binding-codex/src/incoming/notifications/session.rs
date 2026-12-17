@@ -1,9 +1,7 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::harness_title_event;
-
 use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
+    CodexAdapter, IngressDisposition, IngressError, record_unprojected,
     support::{identity, text},
 };
 
@@ -29,9 +27,8 @@ pub(super) fn thread_name_updated(
     if !adapter.has_bound_thread() {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let id = adapter.thread_session_id(thread).map_err(identity)?;
-    Ok(match name.and_then(harness_title_event) {
-        Some(event) => IngressDisposition::Events(vec![IncomingEvent::Session { id, event }]),
-        None => IngressDisposition::IgnoredLate,
-    })
+    let _ = (adapter.thread_session_id(thread).map_err(identity)?, name);
+    // W56-P3-7: Sage owns chat titles from the first user message via one shared TitleScheduler;
+    // ignore unsolicited harness thread-name pushes so Codex never overwrites Sage's title.
+    Ok(IngressDisposition::IgnoredLate)
 }

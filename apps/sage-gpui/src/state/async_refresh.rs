@@ -68,6 +68,7 @@ impl WorkbenchState {
                 }
                 if let Some(snap) = snap {
                     state.projects = snap.projects;
+                    state.reapply_expanded_project_chat_limits();
                     state.unscoped_chats = snap.unscoped_chats;
                     state.async_refresh.last_rail_refresh = Some(Instant::now());
                     state.rail_revision = state.rail_revision.wrapping_add(1);
@@ -307,5 +308,40 @@ impl WorkbenchState {
             &self.flattened_repo_changes(),
             older,
         )
+    }
+
+    /// N-003: loads additional bounded chats for a truncated project group in the sidebar.
+    pub fn load_more_project_chats(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let cur_len = self
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map_or(0, |p| p.rail_chats.len());
+        let next_limit = cur_len.saturating_add(25).min(200);
+        if let Ok((chats, truncated)) = self.runtime.list_project_rail_chats(project_id, next_limit)
+        {
+            if let Some(proj) = self.projects.iter_mut().find(|p| p.id == project_id) {
+                proj.rail_chats = chats;
+                proj.rail_chats_truncated = truncated;
+            }
+            self.expanded_project_chat_limits
+                .insert(project_id.to_owned(), next_limit);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn reapply_expanded_project_chat_limits(&mut self) {
+        if self.expanded_project_chat_limits.is_empty() {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        for proj in &mut self.projects {
+            if let Some(&limit) = self.expanded_project_chat_limits.get(&proj.id)
+                && let Ok((chats, truncated)) = runtime.list_project_rail_chats(&proj.id, limit)
+            {
+                proj.rail_chats = chats;
+                proj.rail_chats_truncated = truncated;
+            }
+        }
     }
 }

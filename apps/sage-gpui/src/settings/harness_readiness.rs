@@ -120,7 +120,9 @@ pub fn classify_harness_auth(
     match card_state {
         HarnessCardState::NeedsSignIn => HarnessAuthDisplay::NeedsSignIn,
         HarnessCardState::Ready => {
-            if harness_has_live_quota(harness, usage) || harness.sign_in.is_some() {
+            // N-005: only show "Signed in" when live quota/usage confirms authentication,
+            // never merely because static `sign_in` CLI metadata exists.
+            if harness_has_live_quota(harness, usage) {
                 HarnessAuthDisplay::SignedIn
             } else {
                 HarnessAuthDisplay::None

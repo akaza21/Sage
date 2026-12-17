@@ -145,6 +145,7 @@ impl EditorView {
                 }
             }
         });
+        let bounds_sub = cx.observe_window_bounds(window, |_, _, cx| cx.notify());
         Self {
             state,
             rail,
@@ -163,7 +164,7 @@ impl EditorView {
             active_line_col: (1, 1),
             drag_rail_width: None,
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
-            _subs: vec![state_sub, rail_sub],
+            _subs: vec![state_sub, rail_sub, bounds_sub],
         }
     }
 
