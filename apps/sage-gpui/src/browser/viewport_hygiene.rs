@@ -3,7 +3,6 @@
 use serde_json::{Value, json};
 use url::Url;
 
-pub const DEFAULT_DESKTOP_VIEWPORT: (u32, u32) = (1024, 720);
 const MIN_VIEWPORT_PX: f64 = 240.0;
 const MAX_VIEWPORT_PX: f64 = 2560.0;
 const MAX_PHYSICAL_PX: f64 = 4096.0;
@@ -66,12 +65,11 @@ pub fn compute_physical_browser_viewport(
     let css_height = (f64::from(base_h) / zoom)
         .round()
         .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
-    let physical_width = (f64::from(css_width) * device_scale)
-        .round()
-        .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
-    let physical_height = (f64::from(css_height) * device_scale)
-        .round()
-        .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
+    let raw_w = f64::from(css_width) * device_scale;
+    let raw_h = f64::from(css_height) * device_scale;
+    let cap = (MAX_PHYSICAL_PX / raw_w.max(raw_h)).min(1.0);
+    let physical_width = (raw_w * cap).round().max(MIN_VIEWPORT_PX) as u32;
+    let physical_height = (raw_h * cap).round().max(MIN_VIEWPORT_PX) as u32;
     PhysicalViewport {
         css_width,
         css_height,
@@ -109,6 +107,37 @@ pub fn emulated_color_scheme_params(dark: bool) -> Value {
     })
 }
 
+/// Clears userinfo and strips sensitive query parameters in place while preserving remaining
+/// query encoding verbatim (shared by `sanitize_url_for_prompt` and `sanitize_history_url`).
+pub(super) fn strip_sensitive_query(parsed: &mut Url) {
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    let Some(raw_q) = parsed.query().map(str::to_owned) else {
+        return;
+    };
+    let mut stripped = false;
+    let kept: Vec<&str> = raw_q
+        .split('&')
+        .filter(|seg| {
+            let raw_key = seg.split('=').next().unwrap_or("");
+            let decoded = url::form_urlencoded::parse(raw_key.as_bytes())
+                .next()
+                .map(|(k, _)| k.into_owned())
+                .unwrap_or_else(|| raw_key.to_owned());
+            if is_sensitive_param_key(&decoded) {
+                stripped = true;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    if stripped {
+        let joined = kept.join("&");
+        parsed.set_query((!joined.is_empty()).then_some(joined.as_str()));
+    }
+}
+
 /// Strips userinfo and sensitive query/fragment parameters (`token`, `key`, `secret`, `auth`,
 /// `code`, passwords, sessions, signatures) before interpolating a browser URL into agent prompts.
 pub fn sanitize_url_for_prompt(raw: &str) -> String {
@@ -120,24 +149,7 @@ pub fn sanitize_url_for_prompt(raw: &str) -> String {
             .unwrap_or(trimmed)
             .to_owned();
     };
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
-
-    let kept_query: Vec<(String, String)> = parsed
-        .query_pairs()
-        .filter(|(k, _)| !is_sensitive_param_key(k))
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect();
-    if kept_query.is_empty() {
-        parsed.set_query(None);
-    } else {
-        let mut pairs = parsed.query_pairs_mut();
-        pairs.clear();
-        for (k, v) in kept_query {
-            pairs.append_pair(&k, &v);
-        }
-    }
-
+    strip_sensitive_query(&mut parsed);
     if let Some(frag) = parsed.fragment()
         && fragment_has_sensitive_param(frag)
     {
@@ -151,11 +163,8 @@ pub fn sanitize_url_for_prompt(raw: &str) -> String {
 pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
     let cleaned = sanitize_url_for_prompt(raw);
     let no_frag = cleaned.split('#').next().unwrap_or(&cleaned);
-    if no_frag.len() <= max_bytes {
-        return no_frag.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !no_frag.is_char_boundary(end) {
+    let mut end = max_bytes.min(no_frag.len());
+    while !no_frag.is_char_boundary(end) {
         end -= 1;
     }
     no_frag[..end].to_owned()

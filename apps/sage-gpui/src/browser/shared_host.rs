@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::cdp_pipe::CdpPipeBus;
 use super::cdp_wire::lock;
-use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
+use super::chromium_launch::{ClientIdentity, LaunchedTarget, spawn_headless_target};
 use super::popup_target::{PopupTargetAction, classify_popup_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 
@@ -26,25 +26,27 @@ type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 pub(super) fn apply_client_identity(
     bus: &CdpPipeBus,
     sid: &str,
-    identity: &Value,
+    identity: &ClientIdentity,
     is_worker: bool,
 ) {
     if is_worker {
-        // W54 (PP1): worker targets require `Network.enable` before `Network.setUserAgentOverride`
-        // stamps `Sec-CH-UA` headers on worker `fetch()` requests.
         let _ = bus.send_command_async(
             Some(sid),
-            "Network.enable",
-            json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 }),
+            "Network.setUserAgentOverride",
+            identity.ua_override.clone(),
+        );
+        let _ = bus.send_command_async(
+            Some(sid),
+            "Network.setExtraHTTPHeaders",
+            json!({ "headers": identity.worker_ch_headers }),
         );
     } else {
         let _ = bus.send_command_async(
             Some(sid),
             "Emulation.setUserAgentOverride",
-            identity.clone(),
+            identity.ua_override.clone(),
         );
     }
-    let _ = bus.send_command_async(Some(sid), "Network.setUserAgentOverride", identity.clone());
 }
 
 pub(super) struct SharedBrowserHost {
@@ -52,7 +54,7 @@ pub(super) struct SharedBrowserHost {
     ephemeral_fallback: bool,
     download_host_gen: u64,
     download_staging_dir: PathBuf,
-    client_identity: Value,
+    client_identity: ClientIdentity,
     known_targets: Arc<Mutex<HashSet<String>>>,
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
@@ -103,11 +105,7 @@ impl SharedBrowserHost {
     fn create_page_target_inner(&self) -> Result<(String, String), String> {
         let created = self
             .bus
-            .send_command(
-                None,
-                "Target.createTarget",
-                json!({ "url": "about:blank", "newWindow": true }),
-            )
+            .send_command(None, "Target.createTarget", json!({ "url": "about:blank" }))
             .map_err(|e| e.into_message())?;
         let target_id = created["targetId"]
             .as_str()
@@ -184,6 +182,16 @@ impl SharedBrowserHost {
                         let ttype = msg
                             .pointer("/params/targetInfo/type")
                             .and_then(Value::as_str);
+                        let waiting = msg
+                            .pointer("/params/waitingForDebugger")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        tracing::debug!(
+                            target_type = ?ttype,
+                            url = msg.pointer("/params/targetInfo/url").and_then(serde_json::Value::as_str).unwrap_or(""),
+                            waiting,
+                            "CDP Target.attachedToTarget"
+                        );
                         let is_worker =
                             matches!(ttype, Some("worker" | "shared_worker" | "service_worker"));
                         apply_client_identity(&bus, sid, &identity, is_worker);
@@ -197,11 +205,7 @@ impl SharedBrowserHost {
                                 json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
                             );
                         }
-                        if msg
-                            .pointer("/params/waitingForDebugger")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false)
-                        {
+                        if waiting {
                             let _ = bus.send_command_async(
                                 Some(sid),
                                 "Runtime.runIfWaitingForDebugger",
@@ -361,11 +365,12 @@ pub(super) fn acquire_shared_host_tab(
         None => (prepare_ephemeral_profile()?, false),
     };
     let download_staging_dir = profile.dir.join("downloads-staging");
-    let target = spawn_headless_target(binary, width, height, None, Some(profile))?;
+    let (w, h) = (width.max(1920), height.max(1200));
+    let target = spawn_headless_target(binary, w, h, None, Some(profile))?;
     let bus = Arc::clone(&target.bus);
     let version_info = target.version_info.clone();
-    // W53-P2-3: probe startup identity before switching global download staging.
-    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info);
+    // W53-P2-3 / W54-P3-6: fail closed before switching global download staging.
+    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info)?;
     let download_host_gen = super::downloads::configure_download_staging(
         download_staging_dir.clone(),
         Some(Arc::downgrade(&bus)),

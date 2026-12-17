@@ -153,9 +153,18 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     );
     assert!(!std_args.iter().any(|a| a == "--mute-audio"));
     assert!(std_args.iter().any(|a| a == "--renderer-process-limit=12"));
+    assert!(
+        std_args
+            .iter()
+            .any(|a| a == "--force-device-scale-factor=3")
+    );
+    assert_eq!(std_args.last().map(String::as_str), Some("about:blank"));
+    // W54-P2-3: 4096 px physical cap preserves aspect ratio (never distorts 2560x1440@2x to 4096x2880).
+    let capped =
+        compute_physical_browser_viewport(true, (1024, 720), Some((2560.0, 1440.0)), 200, 2.0);
     assert_eq!(
-        std_args.last().map(String::as_str),
-        Some("chrome://version")
+        (capped.physical_width, capped.physical_height),
+        (4096, 2304)
     );
     let sb_args = build_chromium_launch_args_for_mode(
         Path::new("p"),
@@ -166,6 +175,11 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     assert!(sb_args.iter().any(|a| a == "--remote-debugging-pipe"));
     assert!(sb_args.iter().any(|a| a == "--mute-audio"));
     assert!(sb_args.iter().any(|a| a == "--renderer-process-limit=2"));
+    assert!(
+        !sb_args
+            .iter()
+            .any(|a| a.starts_with("--force-device-scale-factor="))
+    );
     assert_eq!(sb_args.last().map(String::as_str), Some("about:blank"));
     let cleaned = sanitize_url_for_persistence(
         "https://app.example/cb?code=secret123&tab=1#access_token=tok999",
@@ -2685,6 +2699,9 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let popup = g
         .get("/popup-hdrs")
         .expect("W50-P2-3: user-activated popup link fetch reached server");
+    println!(
+        "w49_p2_7 captured headers:\n  page={page:?}\n  worker={worker:?}\n  nested={nested:?}\n  popup={popup:?}"
+    );
     let p_ua = page.get("user-agent").expect("page user-agent");
     assert!(!p_ua.contains("HeadlessChrome/"));
     for hdr in [

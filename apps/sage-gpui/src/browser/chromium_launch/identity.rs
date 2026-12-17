@@ -13,88 +13,101 @@ const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
     ]).then((v) => ({ brands: navigator.userAgentData.brands || [], mobile: !!navigator.userAgentData.mobile, ...v })) \
   : null";
 
-fn replace_headless_brand(list: &Value) -> Vec<Value> {
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let brand = item["brand"].as_str()?;
-            let version = item["version"].as_str()?;
-            let normalized = if brand.eq_ignore_ascii_case("HeadlessChrome") {
-                "Google Chrome"
-            } else {
-                brand
-            };
-            Some(json!({ "brand": normalized, "version": version }))
-        })
-        .collect()
+#[derive(Clone)]
+pub(in crate::browser) struct ClientIdentity {
+    pub ua_override: Value,
+    pub worker_ch_headers: Value,
 }
 
-/// Builds one `Network.setUserAgentOverride` payload from Chromium's real `getHighEntropyValues`
-/// output, swapping only `"HeadlessChrome"` -> `"Google Chrome"`.
-fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option<Value> {
+fn sf_quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn replace_headless_brand(list: &Value) -> (Vec<Value>, String) {
+    let mut out = Vec::new();
+    let mut header = Vec::new();
+    for item in list.as_array().into_iter().flatten() {
+        let (Some(brand), Some(version)) = (item["brand"].as_str(), item["version"].as_str())
+        else {
+            continue;
+        };
+        let name = if brand.eq_ignore_ascii_case("HeadlessChrome") {
+            "Google Chrome"
+        } else {
+            brand
+        };
+        out.push(json!({ "brand": name, "version": version }));
+        header.push(format!("{};v={}", sf_quote(name), sf_quote(version)));
+    }
+    (out, header.join(", "))
+}
+
+/// Builds one client-identity payload from Chromium's real `getHighEntropyValues` output,
+/// swapping only `"HeadlessChrome"` -> `"Google Chrome"`.
+fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option<ClientIdentity> {
     let ua = version_info["userAgent"]
         .as_str()
         .filter(|s| !s.is_empty())?
         .replace("HeadlessChrome/", "Chrome/");
-    let brands = replace_headless_brand(&hev["brands"]);
-    let full_list = replace_headless_brand(&hev["fullVersionList"]);
+    let (brands, sec_ch_ua) = replace_headless_brand(&hev["brands"]);
+    let (full_list, _) = replace_headless_brand(&hev["fullVersionList"]);
     if brands.is_empty() || full_list.is_empty() {
         return None;
     }
+    let platform = hev["platform"].as_str().unwrap_or("");
+    let mobile = hev["mobile"].as_bool().unwrap_or(false);
     let full_version = version_info["product"]
         .as_str()
         .and_then(|p| p.split('/').nth(1))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("");
-    Some(json!({
-        "userAgent": ua,
-        "userAgentMetadata": {
-            "brands": brands,
-            "fullVersionList": full_list,
-            "fullVersion": full_version,
-            "platform": hev["platform"].as_str().unwrap_or(""),
-            "platformVersion": hev["platformVersion"].as_str().unwrap_or(""),
-            "architecture": hev["architecture"].as_str().unwrap_or(""),
-            "model": hev["model"].as_str().unwrap_or(""),
-            "mobile": hev["mobile"].as_bool().unwrap_or(false),
-            "bitness": hev["bitness"].as_str().unwrap_or(""),
-            "wow64": hev["wow64"].as_bool().unwrap_or(false)
-        }
-    }))
-}
-
-/// Minimal UA-only override stripping `HeadlessChrome/` with no hardcoded brands list (`W53-P3-5`).
-pub(in crate::browser) fn fallback_ua_override(version_info: &Value) -> Option<Value> {
-    let ua = version_info["userAgent"]
-        .as_str()
-        .filter(|s| !s.is_empty())?
-        .replace("HeadlessChrome/", "Chrome/");
-    Some(json!({ "userAgent": ua }))
+    Some(ClientIdentity {
+        ua_override: json!({
+            "userAgent": ua,
+            "userAgentMetadata": {
+                "brands": brands,
+                "fullVersionList": full_list,
+                "fullVersion": full_version,
+                "platform": platform,
+                "platformVersion": hev["platformVersion"].as_str().unwrap_or(""),
+                "architecture": hev["architecture"].as_str().unwrap_or(""),
+                "model": hev["model"].as_str().unwrap_or(""),
+                "mobile": mobile,
+                "bitness": hev["bitness"].as_str().unwrap_or(""),
+                "wow64": hev["wow64"].as_bool().unwrap_or(false)
+            }
+        }),
+        worker_ch_headers: json!({
+            "Sec-CH-UA": sec_ch_ua,
+            "Sec-CH-UA-Mobile": if mobile { "?1" } else { "?0" },
+            "Sec-CH-UA-Platform": sf_quote(platform),
+        }),
+    })
 }
 
 /// Probes `navigator.userAgentData.getHighEntropyValues` on an explicit `chrome://version` target
-/// under bounded per-call timeouts (working identically on Chrome and Edge without URL-prefix
-/// scanning), closing it afterwards and falling back to a UA-only override on miss (`W53-P2-3`).
-pub(in crate::browser) fn probe_startup_identity(bus: &CdpPipeBus, version_info: &Value) -> Value {
+/// under bounded per-call timeouts (working identically on Chrome and Edge), closing it afterwards
+/// and failing closed on miss (`W53-P2-3`, `W54-P3-6`).
+pub(in crate::browser) fn probe_startup_identity(
+    bus: &CdpPipeBus,
+    version_info: &Value,
+) -> Result<ClientIdentity, String> {
     let params = json!({
         "expression": HIGH_ENTROPY_HINTS_JS,
         "awaitPromise": true,
         "returnByValue": true,
     });
-    let deadline = Instant::now() + Duration::from_millis(2500);
-    let created_tid = deadline
-        .checked_duration_since(Instant::now())
-        .and_then(|rem| {
-            bus.send_command_timeout(
-                None,
-                "Target.createTarget",
-                json!({ "url": "chrome://version" }),
-                rem,
-            )
-            .ok()
-        })
+    let budget = Duration::from_millis(2500);
+    let deadline = Instant::now() + budget;
+    let created_tid = bus
+        .send_command_timeout(
+            None,
+            "Target.createTarget",
+            json!({ "url": "chrome://version" }),
+            budget,
+        )
+        .ok()
         .and_then(|c| {
             c["targetId"]
                 .as_str()
@@ -122,10 +135,6 @@ pub(in crate::browser) fn probe_startup_identity(bus: &CdpPipeBus, version_info:
     if let Some(tid) = created_tid {
         let _ = bus.send_command_async(None, "Target.closeTarget", json!({ "targetId": tid }));
     }
-    probed.unwrap_or_else(|| {
-        tracing::warn!(
-            "Chromium client identity probe returned no high-entropy brands; using UA-only fallback"
-        );
-        fallback_ua_override(version_info).unwrap_or_else(|| json!({}))
-    })
+    probed
+        .ok_or_else(|| "Chromium client identity probe returned no high-entropy brands".to_owned())
 }

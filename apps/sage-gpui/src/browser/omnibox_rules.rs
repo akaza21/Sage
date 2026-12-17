@@ -163,13 +163,10 @@ pub(crate) fn format_suggestion_url(raw: &str) -> String {
     let Ok(parsed) = Url::parse(raw) else {
         return raw.to_owned();
     };
-    let Some(host) = parsed.host_str() else {
+    if parsed.host_str().is_none() {
         return raw.to_owned();
-    };
-    let mut out = match parsed.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
-    };
+    }
+    let mut out = format_display_url(raw, false);
     let path = parsed.path();
     if !path.is_empty() && path != "/" {
         out.push_str(path.trim_end_matches('/'));
@@ -273,36 +270,8 @@ pub fn sanitize_history_url(raw: &str) -> Option<String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
     parsed.set_fragment(None);
-    if let Some(raw_q) = parsed.query().map(str::to_owned) {
-        let mut stripped_any = false;
-        let kept: Vec<&str> = raw_q
-            .split('&')
-            .filter(|seg| {
-                let raw_key = seg.split('=').next().unwrap_or("");
-                let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
-                    .next()
-                    .map(|(k, _)| k.into_owned())
-                    .unwrap_or_else(|| raw_key.to_owned());
-                if super::viewport_hygiene::is_sensitive_param_key(&decoded_key) {
-                    stripped_any = true;
-                    false
-                } else {
-                    true
-                }
-            })
-            .collect();
-        if stripped_any {
-            if kept.is_empty() {
-                parsed.set_query(None);
-            } else {
-                let joined = kept.join("&");
-                parsed.set_query(Some(&joined));
-            }
-        }
-    }
+    super::viewport_hygiene::strip_sensitive_query(&mut parsed);
     Some(parsed.to_string())
 }
 

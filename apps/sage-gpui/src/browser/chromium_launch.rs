@@ -1,7 +1,7 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
 mod identity;
-pub(super) use identity::{fallback_ua_override, probe_startup_identity};
+pub(super) use identity::{ClientIdentity, probe_startup_identity};
 
 #[cfg(unix)]
 use std::fs::File;
@@ -314,6 +314,8 @@ pub fn build_chromium_launch_args_for_mode(
             "--proxy-server=http://127.0.0.1:9".to_owned(),
             bypass,
         ]);
+    } else {
+        args.push("--force-device-scale-factor=3".to_owned());
     }
     args.extend([
         format!("--user-data-dir={}", profile_dir.display()),

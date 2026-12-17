@@ -116,6 +116,11 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         .debug_bounds("browser-live-frame")
         .expect("live frame mounted");
     let frame_y = f32::from(frame_b.origin.y);
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
+        Some("SY:0"),
+        "W55 Live P1: titled page must display its <title> on the tab, not host/URL"
+    );
 
     // Enter annotation mode and pick #a (doc y = 200) at scroll 0.
     let pill = vcx
@@ -159,9 +164,9 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         );
     }
 
-    // OO1 + W54 wheel burst (W53-P2-1): send a 5-tick wheel burst, wait 250 ms with NO further
-    // input, and verify dynamic document.title (SY:<scrollY>) AND mark 1's drawn Y settle within
-    // ±2 px (fails on 146b95ea4 where scrollY stayed 0 and final burst frames could drop).
+    // OO1 + W54/W55 wheel burst (W53-P2-1, W54-P3-10): send a 5-tick wheel burst, verify the
+    // painted frame moves mark 1 within <= 200 ms of the final tick with NO further input, and
+    // verify dynamic document.title (SY:<scrollY>) AND mark 1's drawn Y match within ±2 px.
     for _ in 0..5 {
         vcx.simulate_event(gpui::ScrollEvent {
             position: frame_b.center(),
@@ -173,14 +178,28 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         pump(&mut vcx);
         std::thread::sleep(Duration::from_millis(25));
     }
+    let burst_end = Instant::now();
+    let mut painted_at = None;
     let burst_dl = Instant::now() + Duration::from_secs(3);
     while Instant::now() < burst_dl {
         pump(&mut vcx);
-        if read_scroll_y(&vcx).is_some_and(|sy| sy >= 100.0) {
+        if painted_at.is_none()
+            && vcx
+                .debug_bounds("browser-annotation-mark-1")
+                .is_some_and(|b| f32::from(b.origin.y) <= frame_y + 110.0)
+        {
+            painted_at = Some(burst_end.elapsed());
+        }
+        if painted_at.is_some() && read_scroll_y(&vcx).is_some_and(|sy| sy >= 100.0) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(15));
     }
+    let paint_ms = painted_at.expect("W54-P3-10: wheel burst must paint moved frame");
+    assert!(
+        paint_ms <= Duration::from_millis(200),
+        "W54-P3-10: wheel burst frame must paint within 200 ms (took {paint_ms:?})"
+    );
     std::thread::sleep(Duration::from_millis(220));
     pump(&mut vcx);
     let sy2 = read_scroll_y(&vcx).expect("OO1: scrollY recorded in document.title");
@@ -265,19 +284,21 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     std::thread::sleep(Duration::from_millis(250));
     pump(&mut vcx);
     let sy3 = read_scroll_y(&vcx).expect("OO1: scrollY after smooth ArrowDown");
-    if sy3 > sy2 + 30.0 && 420.0 - sy3 > 0.0 {
-        let m2_y3 = f32::from(
-            vcx.debug_bounds("browser-annotation-mark-2")
-                .expect("OO1: mark 2 visible after smooth scroll")
-                .origin
-                .y,
-        );
-        let expected_m2_y3 = frame_y + (420.0 - sy3);
-        assert!(
-            (m2_y3 - expected_m2_y3).abs() <= 2.0,
-            "OO1: smooth scroll mark 2 y ({m2_y3}) must match {expected_m2_y3} (sy={sy3}) ±2px"
-        );
-    }
+    assert!(
+        sy3 > sy2 + 30.0 && 420.0 - sy3 > 0.0,
+        "W54-P3-10: ArrowDown smooth scroll precondition must hold (sy2={sy2}, sy3={sy3})"
+    );
+    let m2_y3 = f32::from(
+        vcx.debug_bounds("browser-annotation-mark-2")
+            .expect("OO1: mark 2 visible after smooth scroll")
+            .origin
+            .y,
+    );
+    let expected_m2_y3 = frame_y + (420.0 - sy3);
+    assert!(
+        (m2_y3 - expected_m2_y3).abs() <= 2.0,
+        "OO1: smooth scroll mark 2 y ({m2_y3}) must match {expected_m2_y3} (sy={sy3}) ±2px"
+    );
 
     // W50-P2-2 (W51-P2-2 item 1): page-initiated navigation (NOT load_url) to /nav-replace which
     // runs history.replaceState must clear annotation marks via nav_gen.
@@ -331,9 +352,14 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
             && !bp.read_with(&vcx, |b, _| b.is_comment_mode_active()),
         "W50-P2-2: page-initiated nav followed by replaceState must clear annotation mode"
     );
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
+        Some("Replaced"),
+        "W55 Live P1: /nav-replace must show its <title> 'Replaced'"
+    );
 
-    // LL2 (W51-P3-9): navigating from titled page ("Replaced") to title-less JSON must clear the
-    // prior title in both tab_title() and browsing history (title == None).
+    // LL2 / W54-P2-2: navigating from titled page ("Replaced") to title-less JSON must clear the
+    // prior title and show only the host:port (never the full URL path) with history title == None.
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/raw-json"), w, cx);
     });
@@ -347,10 +373,11 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_ne!(
+    let expected_host = addr.to_string();
+    assert_eq!(
         bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
-        Some("Replaced"),
-        "LL2: title-less JSON must not carry over prior page title"
+        Some(expected_host.as_str()),
+        "W54-P2-2/LL2: title-less JSON tab must show host only, never prior title or path"
     );
     let hist = rt
         .browsing_history()
@@ -446,6 +473,7 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
         .center();
     vcx.simulate_click(menu_pt, Modifiers::none());
     pump(&mut vcx);
+    let mut capture_px_w = None;
     for step in 0..2 {
         let pre_ptr = bp.read_with(&vcx, |b, _| {
             b.preview_thumbnail()
@@ -459,34 +487,44 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
         vcx.simulate_click(plus, Modifiers::none());
         pump(&mut vcx);
         if step == 1 {
-            // W53-P3-7: read the VERY FIRST new Arc after SetViewport (emitted synchronously by
-            // `set_viewport`'s `capture_frame()` before the next screencast poll), so a later
-            // screencast frame cannot silently replace the captureScreenshot measurement.
+            // W54-P3-10: capture the VERY FIRST new Arc emitted synchronously by `set_viewport`'s
+            // `capture_frame()` on the static page (before any animated screencast test runs), and
+            // assert the loop did not time out.
             let zoom_dl = Instant::now() + Duration::from_secs(6);
             while Instant::now() < zoom_dl {
                 pump(&mut vcx);
-                let cur_ptr = bp.read_with(&vcx, |b, _| {
-                    b.preview_thumbnail()
-                        .map(|img| std::sync::Arc::as_ptr(&img) as usize)
+                let cur = bp.read_with(&vcx, |b, _| {
+                    b.preview_thumbnail().map(|img| {
+                        (
+                            std::sync::Arc::as_ptr(&img) as usize,
+                            u32::from(img.size(0).width),
+                        )
+                    })
                 });
-                let cur_title = bp.read_with(&vcx, |b, _| b.tab_title());
-                if cur_ptr != pre_ptr
-                    && cur_title != pre_title
-                    && cur_title.as_deref().is_some_and(|t| t.starts_with("ZS:"))
+                if let Some((cur_ptr, w)) = cur
+                    && Some(cur_ptr) != pre_ptr
                 {
+                    capture_px_w = Some(w);
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(15));
             }
+            assert!(
+                capture_px_w.is_some(),
+                "W54-P3-10: step 1 zoom 150% SetViewport capture timed out"
+            );
         } else {
             let step0_dl = Instant::now() + Duration::from_secs(4);
+            let mut step0_ok = false;
             while Instant::now() < step0_dl {
                 pump(&mut vcx);
                 if bp.read_with(&vcx, |b, _| b.tab_title() != pre_title) {
+                    step0_ok = true;
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
+            assert!(step0_ok, "W54-P3-10: step 0 zoom 125% title sync timed out");
         }
     }
     let live_frame = vcx
@@ -502,12 +540,8 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
         "OO3: zoom 150% drawn img width ({draw_w}) must fill pane ({:?})",
         live_frame.size.width
     );
-    let capture_px_w = bp
-        .read_with(&vcx, |b, _| {
-            b.preview_thumbnail()
-                .map(|img| u32::from(img.size(0).width))
-        })
-        .expect("R4: static captureScreenshot frame present at zoom 150%");
+    let capture_px_w =
+        capture_px_w.expect("R4: static captureScreenshot frame present at zoom 150%");
 
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/zoom-anim"), w, cx);
