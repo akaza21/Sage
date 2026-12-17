@@ -15,6 +15,8 @@ pub struct TabNavigation {
     pub visited_url: Option<String>,
     pub last_error: Option<&'static str>,
     pub(crate) evidence: NavigationEvidence,
+    pub(crate) last_title_written_at: Option<std::time::Instant>,
+    pub(crate) pending_history_title: Option<String>,
 }
 
 impl TabNavigation {
@@ -30,11 +32,12 @@ impl TabNavigation {
             visited_url: None,
             last_error: None,
             evidence: NavigationEvidence::default(),
+            last_title_written_at: None,
+            pending_history_title: None,
         }
     }
 
-    pub fn start(&mut self, navigation_id: u64, url: &str) -> bool {
-        let _ = url;
+    pub fn start(&mut self, navigation_id: u64) -> bool {
         if self
             .navigation_id
             .is_some_and(|current| navigation_id <= current)

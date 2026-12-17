@@ -28,6 +28,7 @@ use super::worker::WorkerCommand;
 #[derive(Debug, Clone, Default)]
 pub(super) struct PageContextHit {
     pub link_url: Option<String>,
+    pub link_text: String,
     pub selected_text: String,
 }
 
@@ -181,9 +182,14 @@ pub(super) fn render_page_context_menu(
         .child(sep());
     if hit.link_url.is_some() || has_sel {
         if let Some(href) = hit.link_url {
-            rows += 3;
+            rows += 5;
             seps += 1;
-            let (h1, h2) = (href.clone(), href.clone());
+            let (h1, h2, h3) = (href.clone(), href.clone(), href.clone());
+            let link_copy = if !hit.link_text.trim().is_empty() {
+                hit.link_text.clone()
+            } else {
+                href.clone()
+            };
             card = card
                 .child(ctx_row(
                     "browser-ctx-open-tab",
@@ -192,8 +198,11 @@ pub(super) fn render_page_context_menu(
                     &p,
                     cx,
                     move |t, _, cx| {
-                        t.state
-                            .update(cx, |s, cx| s.open_new_browser_tab(Some(h1.clone()), cx));
+                        let opener = t.browser_tab_id;
+                        t.state.update(cx, |s, cx| {
+                            let pid = s.active_project.as_ref().map(|p| p.id.clone());
+                            s.open_browser_tab_background_after(opener, pid, Some(h1.clone()), cx);
+                        });
                     },
                 ))
                 .child(ctx_row(
@@ -203,6 +212,14 @@ pub(super) fn render_page_context_menu(
                     &p,
                     cx,
                     move |t, _, cx| t.open_external(h2.clone(), cx),
+                ))
+                .child(ctx_row(
+                    "browser-ctx-save-link",
+                    "Save link as…",
+                    true,
+                    &p,
+                    cx,
+                    move |t, _, cx| t.dispatch_save_link_as(h3.clone(), cx),
                 ))
                 .child(sep())
                 .child(ctx_row(
@@ -215,7 +232,19 @@ pub(super) fn render_page_context_menu(
                         cx.write_to_clipboard(ClipboardItem::new_string(href.clone()));
                         t.toast("Link address copied.", false, cx);
                     },
-                ));
+                ))
+                .when(!has_sel, |c| {
+                    c.child(ctx_row(
+                        "browser-ctx-copy-link-text",
+                        "Copy",
+                        true,
+                        &p,
+                        cx,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link_copy.clone()));
+                        },
+                    ))
+                });
         }
         if has_sel {
             rows += 1;

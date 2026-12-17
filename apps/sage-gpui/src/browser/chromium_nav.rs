@@ -49,6 +49,11 @@ impl ChromiumSession {
                 "Navigation blocked in sandboxed preview.".into(),
             ));
         }
+        if self.screencast_active {
+            let _ =
+                self.bus
+                    .send_command_async(Some(&self.session_id), "Page.bringToFront", json!({}));
+        }
         let prev_dl = super::downloads::download_begin_seq();
         let nav = self.send_nav_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;
         if let Some(err) = nav
@@ -177,7 +182,7 @@ impl ChromiumSession {
               const el = document.elementFromPoint({x:.2}, {y:.2}); \
               const a = el && el.closest ? el.closest('a[href]') : null; \
               const sel = (window.getSelection ? String(window.getSelection()) : '').trim().slice(0, 2000); \
-              return {{ link: a ? (a.href || '') : '', sel }}; \
+              return {{ link: a ? (a.href || '') : '', linkText: a ? (a.innerText || '').trim().slice(0, 500) : '', sel }}; \
             }})()"
         );
         let Ok(val) = self.eval_isolated_or_main(&expr) else {
@@ -188,11 +193,30 @@ impl ChromiumSession {
             .map(str::trim)
             .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
             .map(str::to_owned);
+        let link_text = val["linkText"].as_str().unwrap_or("").to_owned();
         let selected_text = val["sel"].as_str().unwrap_or("").to_owned();
         Ok(super::context_menu::PageContextHit {
             link_url,
+            link_text,
             selected_text,
         })
+    }
+
+    pub(super) fn trigger_link_download(&mut self, href: &str) -> Result<(), CdpError> {
+        if self.sandbox.is_some() {
+            return Ok(());
+        }
+        let normalized = validate_and_normalize_url(href).map_err(CdpError::Command)?;
+        let encoded = serde_json::to_string(normalized.as_str())
+            .map_err(|_| CdpError::Command("Invalid download link".into()))?;
+        let expr = format!(
+            "(() => {{ const a = document.createElement('a'); a.href = {encoded}; a.download = ''; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }})()"
+        );
+        let _ = self.send_cdp(
+            "Runtime.evaluate",
+            json!({ "expression": expr, "userGesture": true }),
+        )?;
+        Ok(())
     }
 
     pub(super) fn reload(&mut self) -> Result<FrameSnapshot, CdpError> {
@@ -230,16 +254,12 @@ impl ChromiumSession {
         &mut self,
         timeout: Duration,
     ) -> Result<(String, String, bool, bool), CdpError> {
-        let hist = match self.bus.send_command_timeout(
+        let hist = self.bus.send_command_timeout(
             Some(&self.session_id),
             "Page.getNavigationHistory",
             json!({}),
             timeout,
-        ) {
-            Ok(h) => h,
-            Err(e) if e.is_transport() => return Err(e),
-            Err(_) => return Ok((String::new(), String::new(), false, false)),
-        };
+        )?;
         let idx = hist["currentIndex"].as_u64().unwrap_or(0) as usize;
         let entries = hist["entries"].as_array().map_or(&[][..], Vec::as_slice);
         let cur = entries.get(idx);
@@ -355,4 +375,46 @@ pub(super) fn decode_capped_jpeg(b64: &str) -> Result<Vec<u8>, CdpError> {
         ));
     }
     Ok(bytes)
+}
+
+/// Parses `(width, height)` from a JPEG SOF marker without decoding pixel buffers (`W55-P2-1`).
+pub(super) fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2;
+    while i + 1 < bytes.len() {
+        while i < bytes.len() && bytes[i] != 0xFF {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if matches!(marker, 0x00 | 0x01 | 0xD0..=0xD8) {
+            continue;
+        }
+        if matches!(marker, 0xD9 | 0xDA) || i + 2 > bytes.len() {
+            break;
+        }
+        let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if len < 2 || i + len > bytes.len() {
+            break;
+        }
+        if matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        ) && len >= 7
+        {
+            let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+            let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            return (w > 0 && h > 0).then_some((w, h));
+        }
+        i += len;
+    }
+    None
 }

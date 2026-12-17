@@ -140,11 +140,11 @@ impl BrowserPane {
         {
             return;
         }
+        self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
+        self.last_synced_display_scale = next.display_scale;
         if self.worker.is_none() {
             return;
         }
-        self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
-        self.last_synced_display_scale = next.display_scale;
         self.resize_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SYNC_DEBOUNCE).await;
             let _ = this.update(cx, |this, cx| {
@@ -207,9 +207,9 @@ impl BrowserPane {
         self.exit_comment_mode(cx);
         let seq = self.bump_nav_seq();
         if !self.mode.is_artifact_sandbox()
-            && let Some(clean) = super::omnibox_rules::sanitize_history_url(&url)
+            && super::omnibox_rules::sanitize_history_url(&url).is_some()
         {
-            self.nav.start(seq, &clean);
+            self.nav.start(seq);
         }
         self.nav.loading = true;
         let was_standby = std::mem::take(&mut self.standby);
@@ -305,8 +305,30 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(super) fn dispatch_click(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
-        self.send_worker(WorkerCommand::Click(x, y));
+    pub(super) fn dispatch_pointer(
+        &mut self,
+        kind: &'static str,
+        x: f64,
+        y: f64,
+        click_count: u32,
+        capture: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_worker(WorkerCommand::Pointer {
+            kind,
+            x,
+            y,
+            click_count,
+            capture,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn dispatch_save_link_as(&mut self, href: String, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
+        self.send_worker(WorkerCommand::SaveLinkAs(href));
         cx.notify();
     }
 

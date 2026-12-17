@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui::{
-    AnyElement, App, Hsla, Image, ImageFormat, ImageSource, IntoElement as _, RenderImage, Styled,
-    SvgRenderer, img, px,
+    AnyElement, App, Hsla, Image, ImageFormat, ImageSource, IntoElement as _, ParentElement as _,
+    RenderImage, Styled, SvgRenderer, div, img, px,
 };
 use gpui_component::{Icon, IconName};
 use sage_browser::{BrowsingHistory, admit_favicon_png};
@@ -211,10 +211,22 @@ pub fn render_site_favicon(url: Option<&str>, size_px: f32, fallback_color: Hsla
     if let Some(origin) = url.and_then(origin_of_url)
         && let Some((_, icon)) = lock(cache()).by_origin.get(&origin)
     {
-        return img(ImageSource::Render(Arc::clone(icon)))
+        return div()
             .size(px(size_px))
             .rounded(px(3.0))
+            .bg(gpui::white())
+            .border_1()
+            .border_color(gpui::rgba(0x0000001a))
+            .flex()
+            .items_center()
+            .justify_center()
             .flex_shrink_0()
+            .overflow_hidden()
+            .child(
+                img(ImageSource::Render(Arc::clone(icon)))
+                    .size(px((size_px - 2.0).max(10.0)))
+                    .flex_shrink_0(),
+            )
             .into_any_element();
     }
     Icon::new(IconName::Globe)

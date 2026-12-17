@@ -189,7 +189,7 @@ impl BrowserPane {
                     self.nav.finish(&tab_key, id, Some(&clean_url), &history);
                 } else if self.nav.committed_url.is_none() {
                     let id = self.nav.navigation_id.map_or(1, |n| n.saturating_add(1));
-                    self.nav.start(id, &clean_url);
+                    self.nav.start(id);
                     self.nav.finish(&tab_key, id, Some(&clean_url), &history);
                 } else if self.nav.committed_url.as_deref() != Some(clean_url.as_str()) {
                     self.nav.source_changed_with_kind(

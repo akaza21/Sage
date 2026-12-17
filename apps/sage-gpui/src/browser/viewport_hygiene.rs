@@ -25,6 +25,44 @@ pub struct PhysicalViewport {
     pub zoom: f64,
 }
 
+impl PhysicalViewport {
+    /// Derives capped physical frame dimensions from CSS viewport dimensions and device scale.
+    /// Single source of truth shared by `compute_physical_browser_viewport`, `Page.captureScreenshot`,
+    /// `Page.startScreencast`, and screencast frame validation (`W55-P2-3`).
+    pub fn from_css_and_scale(css_width: u32, css_height: u32, device_scale: f64) -> Self {
+        let css_w = css_width.max(1);
+        let css_h = css_height.max(1);
+        let dsf = if device_scale.is_finite() && device_scale > 0.0 {
+            device_scale.clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+        let raw_w = f64::from(css_w) * dsf;
+        let raw_h = f64::from(css_h) * dsf;
+        let cap = (MAX_PHYSICAL_PX / raw_w.max(raw_h)).min(1.0);
+        Self {
+            css_width: css_w,
+            css_height: css_h,
+            device_scale: dsf,
+            physical_width: (raw_w * cap)
+                .round()
+                .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32,
+            physical_height: (raw_h * cap)
+                .round()
+                .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32,
+            display_scale: dsf,
+            zoom: 1.0,
+        }
+    }
+
+    /// Returns the `Page.captureScreenshot` `clip.scale` factor honoring the 4096 physical cap.
+    pub fn clip_scale(&self) -> f64 {
+        let raw_max = (f64::from(self.css_width) * self.device_scale)
+            .max(f64::from(self.css_height) * self.device_scale);
+        (MAX_PHYSICAL_PX / raw_max.max(1.0)).min(1.0)
+    }
+}
+
 /// Computes physical-pixel-exact CDP viewport metrics for the live browser preview (`EE5`).
 pub fn compute_physical_browser_viewport(
     is_desktop: bool,
@@ -57,7 +95,6 @@ pub fn compute_physical_browser_viewport(
         preset_dims
     };
     let zoom = (f64::from(zoom_pct) / 100.0).clamp(0.5, 2.0);
-    // P3-9: keep css_dim * device_scale == physical_dim across extreme zoom (50%..200%).
     let device_scale = (dpr * zoom).clamp(0.5, 4.0);
     let css_width = (f64::from(base_w) / zoom)
         .round()
@@ -65,20 +102,10 @@ pub fn compute_physical_browser_viewport(
     let css_height = (f64::from(base_h) / zoom)
         .round()
         .clamp(MIN_VIEWPORT_PX, MAX_PHYSICAL_PX) as u32;
-    let raw_w = f64::from(css_width) * device_scale;
-    let raw_h = f64::from(css_height) * device_scale;
-    let cap = (MAX_PHYSICAL_PX / raw_w.max(raw_h)).min(1.0);
-    let physical_width = (raw_w * cap).round().max(MIN_VIEWPORT_PX) as u32;
-    let physical_height = (raw_h * cap).round().max(MIN_VIEWPORT_PX) as u32;
-    PhysicalViewport {
-        css_width,
-        css_height,
-        device_scale,
-        physical_width,
-        physical_height,
-        display_scale: dpr,
-        zoom,
-    }
+    let mut vp = PhysicalViewport::from_css_and_scale(css_width, css_height, device_scale);
+    vp.display_scale = dpr;
+    vp.zoom = zoom;
+    vp
 }
 
 /// Returns `true` when the desktop preview viewport changed enough to warrant a CDP resize.
@@ -448,6 +475,18 @@ pub fn sandbox_fetch_command(
     if is_sandbox_request_allowed(config, url, method) {
         Some(("Fetch.continueRequest", json!({ "requestId": request_id })))
     } else {
+        // W56: reply 204 No Content to blocked top-level Document navigations so Chromium cancels
+        // the navigation without replacing the active sandboxed artifact with an error page.
+        if cdp_msg
+            .pointer("/params/resourceType")
+            .and_then(Value::as_str)
+            == Some("Document")
+        {
+            return Some((
+                "Fetch.fulfillRequest",
+                json!({ "requestId": request_id, "responseCode": 204, "responseHeaders": [] }),
+            ));
+        }
         Some((
             "Fetch.failRequest",
             json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),

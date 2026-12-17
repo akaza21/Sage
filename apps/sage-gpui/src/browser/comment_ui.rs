@@ -118,7 +118,8 @@ pub(super) fn render_annotation_overlays(
         );
     }
 
-    if !pane.annotation.markers_hidden
+    if pane.comment_mode
+        && !pane.annotation.markers_hidden
         && let Some((scroll_x, scroll_y)) = ov.scroll
     {
         let (vp_w, vp_h) = (f64::from(ov.vw.max(1)), f64::from(ov.vh.max(1)));
@@ -267,10 +268,14 @@ fn render_floating_toolbar(
         }))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+            cx.stop_propagation();
+            let cleared = this.annotation.hover_css_rect.take().is_some();
             if let Some((start_pos, start_off)) = this.annotation.bar_drag_start {
                 let dx = f32::from(ev.position.x - start_pos.x);
                 let dy = f32::from(ev.position.y - start_pos.y);
                 this.annotation.bar_offset = (start_off.0 + dx, start_off.1 + dy);
+                cx.notify();
+            } else if cleared {
                 cx.notify();
             }
         }))

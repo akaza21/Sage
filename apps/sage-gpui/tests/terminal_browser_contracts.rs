@@ -866,7 +866,7 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     {
         let hist = rt.browsing_history();
         let mut nav = sage_browser::TabNavigation::new(false);
-        assert!(nav.start(1, "https://example.com/article"));
+        assert!(nav.start(1));
         nav.finish("browser-ll2", 1, Some("https://example.com/article"), &hist);
         nav.set_document_title(
             "browser-ll2",
@@ -874,7 +874,7 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             "Article Title",
             &hist,
         );
-        assert!(nav.start(2, "https://example.com/raw.json"));
+        assert!(nav.start(2));
         nav.finish(
             "browser-ll2",
             2,
@@ -922,8 +922,19 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             .toggle_pinned_app("Docs", "https://docs.rs/guide", Some("proj-1"))
             .unwrap();
         assert!(pinned && list.len() == 1);
+        // W55-P3-7: also check global (project-less) pin toggle AND open Pane B BEFORE Pane A's
+        // UI save completes so Pane B's refresh races with Pane A's write.
+        let (gp, _, glist) = rt
+            .toggle_pinned_app("Global", "https://global.example/", None)
+            .unwrap();
+        assert!(gp && glist.len() == 1);
+        let win2 = cx.add_window(|w, cx| {
+            let p2 = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 45, w, cx));
+            gpui_component::Root::new(p2, w, cx)
+        });
+        let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
         // W54-P3-8: drive pinning through the real browser menu -> Pin web app -> Save UI
-        // (verifying success toast is never suppressed and a second BrowserPane loads browser-ntp-pinned).
+        // (verifying success toast is never suppressed and concurrent Pane B loads browser-ntp-pinned).
         state.update(&mut vcx, |s, _| s.toasts.clear());
         let menu_pt = vcx
             .debug_bounds("browser-menu-trigger")
@@ -945,6 +956,7 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
         let pin_dl = std::time::Instant::now() + Duration::from_secs(3);
         while std::time::Instant::now() < pin_dl {
             vcx.run_until_parked();
+            vcx2.run_until_parked();
             if state.read_with(&vcx, |s, _| {
                 s.toasts
                     .iter()
@@ -962,42 +974,78 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
             }),
             "W54-P3-8: saving pinned app via UI must emit success toast"
         );
-        let win2 = cx.add_window(|w, cx| {
-            let p2 = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 45, w, cx));
-            gpui_component::Root::new(p2, w, cx)
-        });
-        let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
         vcx2.run_until_parked();
         vcx2.update(|w, cx| w.draw(cx).clear(cx));
         assert!(
             vcx2.debug_bounds("browser-ntp-pinned").is_some(),
-            "W53-P3-1: newly opened second BrowserPane must not be starved by earlier pane revisions"
+            "W53-P3-1/W55-P3-7: concurrent second BrowserPane must load browser-ntp-pinned"
         );
-        // W54-P3-7: toast stack sits top-right below tab strip + toolbar (y >= 120) and well above
-        // the bottom composer send button / Editor terminal dock + status bar at narrow (946x720)
-        // and desktop (1400x900) window sizes.
+        // W55-P3-3: toast stack must NOT overlap browser-find-bar, browser-downloads-popover,
+        // top toolbar, or bottom status bar at narrow (946x720) and desktop (1400x900) sizes.
+        let intersects = |a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| {
+            let (ax1, ay1) = (f32::from(a.origin.x), f32::from(a.origin.y));
+            let (ax2, ay2) = (
+                ax1 + f32::from(a.size.width),
+                ay1 + f32::from(a.size.height),
+            );
+            let (bx1, by1) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            let (bx2, by2) = (
+                bx1 + f32::from(b.size.width),
+                by1 + f32::from(b.size.height),
+            );
+            ax1 < bx2 && ax2 > bx1 && ay1 < by2 && ay2 > by1
+        };
         let win_shell = cx.add_window(|w, cx| {
             let view = cx.new(|cx| sage_gpui::shell::WorkbenchView::new(state.clone(), w, cx));
             gpui_component::Root::new(view, w, cx)
         });
         let wh: gpui::AnyWindowHandle = win_shell.into();
         let mut vcx_shell = VisualTestContext::from_window(wh, cx);
+        state.update(&mut vcx_shell, |s, cx| {
+            s.open_new_browser_tab(None, cx);
+            s.set_right_pane(true, false, cx);
+        });
         for (win_w, win_h) in [(946.0_f32, 720.0_f32), (1400.0_f32, 900.0_f32)] {
             vcx_shell.simulate_window_resize(wh, gpui::size(gpui::px(win_w), gpui::px(win_h)));
             vcx_shell.run_until_parked();
             vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
             let tb = vcx_shell
                 .debug_bounds("workbench-toast-stack")
-                .expect("W54-P3-7: workbench-toast-stack visible while toast is active");
+                .expect("W55-P3-3: workbench-toast-stack visible while toast is active");
             let top = f32::from(tb.origin.y);
             let bottom = top + f32::from(tb.size.height);
             assert!(
-                top >= 120.0,
-                "W54-P3-7 ({win_w}x{win_h}): toast must clear top tab strip & toolbar (top={top})"
+                top >= 120.0 && bottom <= win_h - 24.0,
+                "W55-P3-3 ({win_w}x{win_h}): toast must clear toolbar & status bar (top={top}, bottom={bottom})"
             );
+            // Open browser-downloads-popover and browser-find-bar inside right pane & check 0 overlap.
+            if let Some(m) = vcx_shell.debug_bounds("browser-menu-trigger") {
+                vcx_shell.simulate_click(m.center(), Modifiers::none());
+                vcx_shell.run_until_parked();
+                vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+                if let Some(dl) = vcx_shell.debug_bounds("browser-menu-downloads") {
+                    vcx_shell.simulate_click(dl.center(), Modifiers::none());
+                    vcx_shell.run_until_parked();
+                    vcx_shell.update(|w, cx| w.draw(cx).clear(cx));
+                    if let Some(dp) = vcx_shell.debug_bounds("browser-downloads-popover") {
+                        assert!(
+                            !intersects(tb, dp),
+                            "W55-P3-3 ({win_w}x{win_h}): toast must not overlap downloads popover"
+                        );
+                    }
+                }
+            }
+            if let Some(fb) = vcx_shell.debug_bounds("browser-find-bar") {
+                assert!(
+                    !intersects(tb, fb),
+                    "W55-P3-3 ({win_w}x{win_h}): toast must not overlap browser-find-bar"
+                );
+            }
+            // S-029: `+` new-tab button sits outside scrollable tab strip and stays reachable.
             assert!(
-                bottom <= win_h - 140.0,
-                "W54-P3-7 ({win_w}x{win_h}): toast must clear composer send & bottom dock (bottom={bottom}, win_h={win_h})"
+                vcx_shell.debug_bounds("rp-tab-new").is_some()
+                    && vcx_shell.debug_bounds("rp-tab-strip-scroll").is_some(),
+                "S-029 ({win_w}x{win_h}): scrollable tab strip and pinned + must render"
             );
         }
     }

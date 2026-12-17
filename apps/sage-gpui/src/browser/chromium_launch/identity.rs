@@ -16,16 +16,10 @@ const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
 #[derive(Clone)]
 pub(in crate::browser) struct ClientIdentity {
     pub ua_override: Value,
-    pub worker_ch_headers: Value,
 }
 
-fn sf_quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-fn replace_headless_brand(list: &Value) -> (Vec<Value>, String) {
+fn replace_headless_brand(list: &Value) -> Vec<Value> {
     let mut out = Vec::new();
-    let mut header = Vec::new();
     for item in list.as_array().into_iter().flatten() {
         let (Some(brand), Some(version)) = (item["brand"].as_str(), item["version"].as_str())
         else {
@@ -37,9 +31,8 @@ fn replace_headless_brand(list: &Value) -> (Vec<Value>, String) {
             brand
         };
         out.push(json!({ "brand": name, "version": version }));
-        header.push(format!("{};v={}", sf_quote(name), sf_quote(version)));
     }
-    (out, header.join(", "))
+    out
 }
 
 /// Builds one client-identity payload from Chromium's real `getHighEntropyValues` output,
@@ -49,8 +42,8 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
         .as_str()
         .filter(|s| !s.is_empty())?
         .replace("HeadlessChrome/", "Chrome/");
-    let (brands, sec_ch_ua) = replace_headless_brand(&hev["brands"]);
-    let (full_list, _) = replace_headless_brand(&hev["fullVersionList"]);
+    let brands = replace_headless_brand(&hev["brands"]);
+    let full_list = replace_headless_brand(&hev["fullVersionList"]);
     if brands.is_empty() || full_list.is_empty() {
         return None;
     }
@@ -77,11 +70,6 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
                 "bitness": hev["bitness"].as_str().unwrap_or(""),
                 "wow64": hev["wow64"].as_bool().unwrap_or(false)
             }
-        }),
-        worker_ch_headers: json!({
-            "Sec-CH-UA": sec_ch_ua,
-            "Sec-CH-UA-Mobile": if mobile { "?1" } else { "?0" },
-            "Sec-CH-UA-Platform": sf_quote(platform),
         }),
     })
 }

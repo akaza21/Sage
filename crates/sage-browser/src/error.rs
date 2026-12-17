@@ -20,16 +20,6 @@ pub enum BrowsingHistoryError {
     Database(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum DeviceAdmitError {
-    #[error("unknown device preset")]
-    UnknownPreset,
-    #[error("device size must be {min}–{max} px, or the preset's size in either orientation")]
-    InvalidSize { min: u32, max: u32 },
-    #[error("device scale must be 10–100%")]
-    InvalidScale,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PageCaptureError {
     #[error("browser page changed; retry")]

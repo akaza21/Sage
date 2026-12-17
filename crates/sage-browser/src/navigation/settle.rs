@@ -117,7 +117,7 @@ impl TabNavigation {
                 .fail_navigation(label, navigation_id, reason, browsing_history)
                 .then_some(Settled::Failed),
             Outcome::Abandoned => {
-                self.abandon_navigation(label, navigation_id, completion.source, browsing_history);
+                self.abandon_navigation(label, completion.source, browsing_history);
                 Some(Settled::Abandoned)
             }
         };
@@ -167,7 +167,6 @@ impl TabNavigation {
     fn abandon_navigation(
         &mut self,
         label: &str,
-        _navigation_id: u64,
         source: Option<&str>,
         browsing_history: &BrowsingHistory,
     ) {

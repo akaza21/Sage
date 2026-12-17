@@ -83,12 +83,17 @@ pub(super) fn render_tab_strip(
             });
         });
 
+    // S-029: horizontally scrollable tab strip with `+` pinned outside so the active tab scrolls
+    // into view and `+` stays reachable regardless of tab count.
     let mut tabs = h_flex()
+        .id("rp-tab-strip-scroll")
+        .debug_selector(|| "rp-tab-strip-scroll".into())
         .flex_1()
         .min_w_0()
         .items_center()
         .gap(px(3.0))
-        .overflow_hidden();
+        .overflow_x_scroll()
+        .track_scroll(&pane.tab_strip_scroll);
     for spec in pills {
         if spec.lens == RightPaneLens::Terminal && !term_headers.is_empty() {
             for (tab_id, label, is_active_term, _ended) in &term_headers {
@@ -105,7 +110,6 @@ pub(super) fn render_tab_strip(
             tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
         }
     }
-    tabs = tabs.child(new_btn);
 
     let active_pid = s.active_project.as_ref().map(|p| p.id.as_str());
     let hidden_audible_ids: Vec<u64> = s
@@ -126,6 +130,7 @@ pub(super) fn render_tab_strip(
         .border_b_1()
         .border_color(p.hairline)
         .child(tabs)
+        .child(new_btn)
         .when(!hidden_audible_ids.is_empty(), |bar| {
             bar.child(super::browser_tab_ui::render_hidden_project_audio_btn(
                 hidden_audible_ids.clone(),

@@ -1,12 +1,18 @@
 use crate::types::ProcessCategory;
 
 const SCRIPT_RUNTIMES: [&str; 3] = ["node", "bun", "deno"];
-const WEBVIEW_MARKERS: [&str; 5] = [
+const WEBVIEW_MARKERS: [&str; 11] = [
     "msedgewebview2",
     "webkitwebprocess",
     "webkitgpuprocess",
     "webkitnetworkprocess",
     "webview2",
+    "chrome",
+    "chromium",
+    "msedge",
+    "brave",
+    "google chrome",
+    "microsoft edge",
 ];
 const SHELLS: [&str; 11] = [
     "pwsh",
@@ -85,6 +91,17 @@ pub(crate) fn classify_process(
     let name = stem(&name);
     if let Some(category) = webview_category(name, &command) {
         return (category, None);
+    }
+    if matches!(
+        parent_category,
+        Some(
+            ProcessCategory::WebviewMain
+                | ProcessCategory::WebviewRenderer
+                | ProcessCategory::WebviewGpu
+                | ProcessCategory::WebviewUtility
+        )
+    ) {
+        return (ProcessCategory::WebviewUtility, None);
     }
     if let Some(group) = harness_group(name, &command) {
         return (ProcessCategory::Harness, Some(group.to_owned()));

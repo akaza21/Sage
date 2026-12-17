@@ -60,7 +60,8 @@ impl WorkbenchState {
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
             self.runtime.persist_active_chat_id(&pid, &chat_id);
         }
-        self.active_chat_id = Some(chat_id);
+        let prev = self.active_chat_id.replace(chat_id.clone());
+        self.sync_right_pane_tabs_for_chat(prev.as_deref(), Some(&chat_id));
         self.reload_visible_chats(cx);
         self.sync_active_selection_fields();
     }

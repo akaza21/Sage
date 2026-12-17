@@ -270,6 +270,22 @@ pub fn build_chromium_launch_args_for_mode(
     height: u32,
     artifact_sandbox_allowed_url: Option<&str>,
 ) -> Vec<String> {
+    build_chromium_launch_args_with_scale(
+        profile_dir,
+        width,
+        height,
+        artifact_sandbox_allowed_url,
+        None,
+    )
+}
+
+pub(super) fn build_chromium_launch_args_with_scale(
+    profile_dir: &Path,
+    width: u32,
+    height: u32,
+    artifact_sandbox_allowed_url: Option<&str>,
+    display_scale: Option<f64>,
+) -> Vec<String> {
     let sb = artifact_sandbox_allowed_url.is_some();
     let disabled = if sb {
         format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
@@ -314,8 +330,9 @@ pub fn build_chromium_launch_args_for_mode(
             "--proxy-server=http://127.0.0.1:9".to_owned(),
             bypass,
         ]);
-    } else {
-        args.push("--force-device-scale-factor=3".to_owned());
+    } else if let Some(scale) = display_scale.filter(|s| s.is_finite() && *s > 0.0) {
+        let clamped = (scale.clamp(1.0, 4.0) * 100.0).round() / 100.0;
+        args.push(format!("--force-device-scale-factor={clamped}"));
     }
     args.extend([
         format!("--user-data-dir={}", profile_dir.display()),
@@ -331,6 +348,7 @@ pub(super) fn spawn_headless_target(
     binary: &Path,
     width: u32,
     height: u32,
+    display_scale: Option<f64>,
     artifact_sandbox_allowed_url: Option<&str>,
     profile: Option<PreparedProfile>,
 ) -> Result<LaunchedTarget, String> {
@@ -339,11 +357,12 @@ pub(super) fn spawn_headless_target(
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
     };
-    let args = build_chromium_launch_args_for_mode(
+    let args = build_chromium_launch_args_with_scale(
         &profile_dir,
         width,
         height,
         artifact_sandbox_allowed_url,
+        display_scale,
     );
     let job_cap = if artifact_sandbox_allowed_url.is_some() {
         32

@@ -59,6 +59,8 @@ pub(super) type CacheKey = (String, String, String, u64, u8);
 pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
+    pub(super) tab_strip_scroll: gpui::ScrollHandle,
+    pub(super) last_scrolled_lens: Option<(RightPaneLens, usize)>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
     browser_hover: browser_tab_hover::BrowserHoverState,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
@@ -124,46 +126,42 @@ impl AgentRightPane {
                     this.dismiss_browser_tab_hover(cx);
                 }
             }),
-            cx.observe_in(&state, window, |this, state, window, cx| {
-                this.on_workbench_state_changed(&state, window, cx);
+            cx.observe_in(&state, window, |this, s, w, cx| {
+                this.on_workbench_state_changed(&s, w, cx);
             }),
             cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &comment_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.submit_inline_comment(window, cx);
-                    }
-                },
-            ),
+            cx.subscribe_in(&comment_input, window, |this, _, ev: &InputEvent, w, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.submit_inline_comment(w, cx);
+                }
+            }),
             cx.subscribe_in(
                 &ask_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
+                |this, _, ev: &InputEvent, w, cx| match ev {
                     InputEvent::Change => cx.notify(),
-                    InputEvent::PressEnter { .. } => this.submit_floating_ask(window, cx),
+                    InputEvent::PressEnter { .. } => this.submit_floating_ask(w, cx),
                     _ => {}
                 },
             ),
             cx.subscribe_in(
                 &new_tab_url_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    this.on_new_tab_input_event(event, window, cx);
+                |this, _, ev: &InputEvent, w, cx| {
+                    this.on_new_tab_input_event(ev, w, cx);
                 },
             ),
             file_tree::RightPaneFileTree::subscribe_filter(&file_tree.filter_input, window, cx),
             cx.subscribe_in(
                 &artifact_editor.editor_input,
                 window,
-                |this, input, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change)
+                |this, input, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change)
                         && !this.artifact_editor.suppress_editor_sync
                     {
                         this.pin_active_artifact(cx);
-                        let next = input.read(cx).value().to_string();
-                        this.artifact_editor.update_active_edited(next);
+                        this.artifact_editor
+                            .update_active_edited(input.read(cx).value().to_string());
                         cx.notify();
                     }
                 },
@@ -171,23 +169,23 @@ impl AgentRightPane {
             cx.subscribe_in(
                 &artifact_editor.comment_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.submit_artifact_comment(window, cx);
+                |this, _, ev: &InputEvent, w, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        this.submit_artifact_comment(w, cx);
                     }
                 },
             ),
             cx.subscribe_in(
                 &artifact_editor.save_path_input,
                 window,
-                |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::Change => {
-                        if this.artifact_editor.pending_overwrite_path.take().is_some() {
-                            cx.notify();
-                        }
+                |this, _, ev: &InputEvent, _, cx| match ev {
+                    InputEvent::Change
+                        if this.artifact_editor.pending_overwrite_path.take().is_some() =>
+                    {
+                        cx.notify()
                     }
                     InputEvent::PressEnter { .. } => {
-                        this.save_artifact_to_workspace_with_overwrite(false, cx);
+                        this.save_artifact_to_workspace_with_overwrite(false, cx)
                     }
                     _ => {}
                 },
@@ -196,8 +194,8 @@ impl AgentRightPane {
             cx.subscribe_in(
                 &artifact_explorer.search_input,
                 window,
-                |this, _, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
+                |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
                         this.artifact_explorer.page_limit = artifact_catalog::ARTIFACT_PAGE_SIZE;
                         cx.notify();
                     }
@@ -207,22 +205,25 @@ impl AgentRightPane {
 
         let (focus_tracker, start_on_new_tab) = {
             let s = state.read(cx);
+            let tracker = header_model::RightPaneFocusTracker::new(
+                s.right_pane_open,
+                s.right_pane_lens,
+                s.artifacts_revision,
+                s.active_chat_id.clone(),
+            );
             (
-                header_model::RightPaneFocusTracker::new(
-                    s.right_pane_open,
-                    s.right_pane_lens,
-                    s.artifacts_revision,
-                    s.active_chat_id.clone(),
-                ),
+                tracker,
                 s.right_pane_open && s.right_pane_lens == RightPaneLens::NewTab,
             )
         };
         let mut pane = Self {
             state,
             terminal_dock,
+            tab_strip_scroll: gpui::ScrollHandle::new(),
+            last_scrolled_lens: None,
             browsers: HashMap::new(),
-            browser_hover: browser_tab_hover::BrowserHoverState::default(),
-            browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
+            browser_hover: Default::default(),
+            browser_lifecycle: Default::default(),
             browser_lifecycle_task: None,
             browser_mem_sample_task: None,
             last_probed_new_tab: start_on_new_tab,
@@ -242,7 +243,7 @@ impl AgentRightPane {
             diff_task: None,
             file_tree,
             file_context_menu: None,
-            root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            root_bounds: Default::default(),
             git_task: None,
             pinned_apps_cache: Vec::new(),
             pinned_apps_project: None,
@@ -251,10 +252,10 @@ impl AgentRightPane {
             comment_input,
             ask_input,
             new_tab_url_input,
-            new_tab_search: new_tab_lists::NewTabSearchState::default(),
+            new_tab_search: Default::default(),
             selected_artifact_id: None,
             focus_tracker,
-            db_artifacts: artifact_store::DbArtifactsCache::default(),
+            db_artifacts: Default::default(),
             artifact_annotations,
             artifact_editor,
             artifact_explorer,
@@ -290,114 +291,7 @@ impl AgentRightPane {
             cx.notify();
         });
     }
-}
 
-impl Render for AgentRightPane {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_browser_tabs_lifecycle(window, cx);
-        if let Some((rid, rel)) = self
-            .state
-            .update(cx, |s, _| s.pending_right_pane_folder.take())
-        {
-            let st = self.state.clone();
-            self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
-        }
-        let (lens, expanded, palette) = {
-            let s = self.state.read(cx);
-            (s.right_pane_lens, s.right_pane_expanded, s.palette())
-        };
-        if let RightPaneLens::Browser(id) = lens
-            && !self.browsers.contains_key(&id)
-        {
-            let _ = self.mount_browser_tab(id, true, window, cx);
-        }
-        let changes = if lens == RightPaneLens::Changes {
-            changes::apply_pending_diff_focus(self, cx);
-            let list = changes::collect_changes(self.state.read(cx), self.scope);
-            self.sync_active_diff(&list, cx);
-            let split = self.effective_split(expanded);
-            self.sync_diff_prepared(split);
-            list
-        } else {
-            Vec::new()
-        };
-        if lens == RightPaneLens::Files {
-            let st = self.state.clone();
-            self.file_tree.sync_for_active_project(&st, cx);
-        }
-        if lens == RightPaneLens::NewTab {
-            self.sync_pinned_apps_async(cx);
-            self.sync_db_artifacts_async(cx);
-        }
-        if lens == RightPaneLens::Artifacts {
-            self.sync_artifacts_lens(window, cx);
-        }
-
-        let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
-        let popover = (lens == RightPaneLens::Changes)
-            .then_some(self.open_popover)
-            .flatten()
-            .map(|kind| popovers::render_popover(self, kind, changes.len(), &palette, cx));
-        let floating_ask =
-            expanded.then(|| diff_actions::render_floating_ask_pill(self, &palette, cx));
-        let fill = |el: gpui::AnyElement| {
-            div()
-                .flex_1()
-                .min_h_0()
-                .size_full()
-                .child(el)
-                .into_any_element()
-        };
-        let body = match lens {
-            RightPaneLens::Changes => {
-                changes::render_changes_view(self, &changes, expanded, &palette, cx)
-            }
-            RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
-            RightPaneLens::NewTab => {
-                new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
-            }
-            RightPaneLens::Browser(id) => self
-                .browsers
-                .get(&id)
-                .cloned()
-                .map_or_else(|| div().into_any_element(), |b| fill(b.into_any_element())),
-            RightPaneLens::Artifacts => {
-                artifact_render::render_artifacts(self, &palette, window, cx)
-            }
-            RightPaneLens::Terminal => fill(self.terminal_dock.clone().into_any_element()),
-        };
-
-        let file_ctx_menu = file_tree_view::render_files_tree_context_menu(self, window, cx);
-        let tab_preview =
-            browser_tab_hover::render_browser_tab_hover_preview(self, window, &palette, cx);
-        let body_wrap = v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .when(
-                !matches!(lens, RightPaneLens::Browser(_) | RightPaneLens::Terminal),
-                |d| d.pr(px(2.0)).pb(px(6.0)),
-            )
-            .child(body);
-        v_flex()
-            .size_full()
-            .relative()
-            .text_color(palette.text_primary)
-            .capture_any_mouse_down(
-                cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)),
-            )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)))
-            .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
-            .child(tab_strip)
-            .child(body_wrap)
-            .when_some(tab_preview, |d, card| d.child(card))
-            .when_some(popover, |d, pop| d.child(pop))
-            .when_some(floating_ask, |d, pill| d.child(pill))
-            .when_some(file_ctx_menu, |d, menu| d.child(menu))
-    }
-}
-
-impl AgentRightPane {
     pub(super) fn open_browser_url(
         &mut self,
         url: String,
@@ -412,5 +306,115 @@ impl AgentRightPane {
             self.sync_browser_tabs_lifecycle(window, cx);
         }
         cx.notify();
+    }
+}
+
+impl Render for AgentRightPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_browser_tabs_lifecycle(window, cx);
+        if let Some((rid, rel)) = self
+            .state
+            .update(cx, |s, _| s.pending_right_pane_folder.take())
+        {
+            let st = self.state.clone();
+            self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
+        }
+        let (lens, expanded, palette, tabs_len, active_tab_ix) = {
+            let s = self.state.read(cx);
+            let ix = s
+                .right_pane_tabs
+                .iter()
+                .position(|l| *l == s.right_pane_lens);
+            (
+                s.right_pane_lens,
+                s.right_pane_expanded,
+                s.palette(),
+                s.right_pane_tabs.len(),
+                ix,
+            )
+        };
+        if self.last_scrolled_lens != Some((lens, tabs_len)) {
+            self.last_scrolled_lens = Some((lens, tabs_len));
+            if let Some(ix) = active_tab_ix {
+                self.tab_strip_scroll.scroll_to_item(ix);
+            }
+        }
+        let mut changes = Vec::new();
+        match lens {
+            RightPaneLens::Browser(id) if !self.browsers.contains_key(&id) => {
+                let _ = self.mount_browser_tab(id, true, window, cx);
+            }
+            RightPaneLens::Changes => {
+                changes::apply_pending_diff_focus(self, cx);
+                changes = changes::collect_changes(self.state.read(cx), self.scope);
+                self.sync_active_diff(&changes, cx);
+                self.sync_diff_prepared(self.effective_split(expanded));
+            }
+            RightPaneLens::Files => self
+                .file_tree
+                .sync_for_active_project(&self.state.clone(), cx),
+            RightPaneLens::NewTab => {
+                self.sync_pinned_apps_async(cx);
+                self.sync_db_artifacts_async(cx);
+            }
+            RightPaneLens::Artifacts => self.sync_artifacts_lens(window, cx),
+            _ => {}
+        }
+
+        let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
+        let popover = (lens == RightPaneLens::Changes)
+            .then_some(self.open_popover)
+            .flatten()
+            .map(|kind| popovers::render_popover(self, kind, changes.len(), &palette, cx));
+        let floating_ask =
+            expanded.then(|| diff_actions::render_floating_ask_pill(self, &palette, cx));
+        let body = match lens {
+            RightPaneLens::Changes => {
+                changes::render_changes_view(self, &changes, expanded, &palette, cx)
+            }
+            RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
+            RightPaneLens::NewTab => {
+                new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
+            }
+            RightPaneLens::Browser(id) => self
+                .browsers
+                .get(&id)
+                .cloned()
+                .map_or_else(|| div().into_any_element(), |b| b.into_any_element()),
+            RightPaneLens::Artifacts => {
+                artifact_render::render_artifacts(self, &palette, window, cx)
+            }
+            RightPaneLens::Terminal => self.terminal_dock.clone().into_any_element(),
+        };
+
+        let pad_body = !matches!(lens, RightPaneLens::Browser(_) | RightPaneLens::Terminal);
+        v_flex()
+            .size_full()
+            .relative()
+            .text_color(palette.text_primary)
+            .capture_any_mouse_down(
+                cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)))
+            .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
+            .child(tab_strip)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .when(pad_body, |d| d.pr(px(2.0)).pb(px(6.0)))
+                    .child(body),
+            )
+            .when_some(
+                browser_tab_hover::render_browser_tab_hover_preview(self, window, &palette, cx),
+                |d, card| d.child(card),
+            )
+            .when_some(popover, |d, pop| d.child(pop))
+            .when_some(floating_ask, |d, pill| d.child(pill))
+            .when_some(
+                file_tree_view::render_files_tree_context_menu(self, window, cx),
+                |d, menu| d.child(menu),
+            )
     }
 }

@@ -99,6 +99,10 @@ fn render_live_frame(
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
     let draw_w = frame.draw_width.max(1.0);
     let draw_h = frame.draw_height.max(1.0);
+    let hit = FrameHitMap {
+        draw: (draw_w, draw_h),
+        vp: (vw, vh),
+    };
     let commenting = pane.comment_mode;
 
     v_flex()
@@ -128,14 +132,8 @@ fn render_live_frame(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.last_click_pos = Some(ev.position);
-                        let Some((x, y, lx, ly)) = prepare_mouse_hit(
-                            this,
-                            ev.position,
-                            (draw_w, draw_h),
-                            (vw, vh),
-                            window,
-                            cx,
-                        ) else {
+                        let Some((x, y, lx, ly)) = hit.prepare_hit(this, ev.position, window, cx)
+                        else {
                             return;
                         };
                         if this.comment_mode {
@@ -149,26 +147,32 @@ fn render_live_frame(
                         } else if ev.modifiers.control || ev.modifiers.platform {
                             this.dispatch_open_link_at(x, y, cx);
                         } else {
-                            this.dispatch_click(x, y, cx);
+                            this.pointer_selecting = true;
+                            this.last_pointer_move = None;
+                            let count = ev.click_count.max(1) as u32;
+                            this.dispatch_pointer("mousePressed", x, y, count, false, cx);
                         }
                     }),
                 )
                 .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
-                    if !this.comment_mode {
-                        return;
-                    }
-                    if let Some(bounds) = this.frame_bounds.get()
-                        && let Some((x, y)) =
-                            map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
-                    {
-                        if let Some(drag) = &mut this.comment_drag {
-                            let lx = f32::from(ev.position.x - bounds.origin.x);
-                            let ly = f32::from(ev.position.y - bounds.origin.y);
-                            drag.cur_css = (x, y);
-                            drag.cur_local = (lx, ly);
-                            cx.notify();
-                        } else {
-                            this.dispatch_comment_hover(x, y);
+                    if let Some((x, y, lx, ly)) = hit.map_pane(this, ev.position) {
+                        if this.comment_mode {
+                            if let Some(drag) = &mut this.comment_drag {
+                                drag.cur_css = (x, y);
+                                drag.cur_local = (lx, ly);
+                                cx.notify();
+                            } else {
+                                this.dispatch_comment_hover(x, y);
+                            }
+                        } else if this.pointer_selecting {
+                            let now = std::time::Instant::now();
+                            if this
+                                .last_pointer_move
+                                .is_none_or(|t| now.duration_since(t).as_millis() >= 25)
+                            {
+                                this.last_pointer_move = Some(now);
+                                this.dispatch_pointer("mouseMoved", x, y, 1, false, cx);
+                            }
                         }
                     }
                 }))
@@ -176,24 +180,26 @@ fn render_live_frame(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseUpEvent, _, cx| {
                         this.annotation.bar_drag_start = None;
-                        let Some(mut drag) = this.comment_drag.take() else {
-                            return;
-                        };
-                        if let Some(bounds) = this.frame_bounds.get()
-                            && let Some((x, y)) =
-                                map_point_to_viewport(ev.position, bounds, draw_w, draw_h, vw, vh)
+                        if let Some(mut drag) = this.comment_drag.take() {
+                            if let Some((x, y, lx, ly)) = hit.map_pane(this, ev.position) {
+                                drag.cur_css = (x, y);
+                                drag.cur_local = (lx, ly);
+                            }
+                            let (_, _, w, h) = drag.css_rect();
+                            if w >= 8.0 && h >= 8.0 {
+                                this.dispatch_comment_pick_area(drag, cx);
+                            } else {
+                                this.dispatch_comment_pick_element(
+                                    drag.cur_css.0,
+                                    drag.cur_css.1,
+                                    cx,
+                                );
+                            }
+                        } else if std::mem::take(&mut this.pointer_selecting)
+                            && let Some((x, y, _, _)) = hit.map_pane(this, ev.position)
                         {
-                            drag.cur_css = (x, y);
-                            drag.cur_local = (
-                                f32::from(ev.position.x - bounds.origin.x),
-                                f32::from(ev.position.y - bounds.origin.y),
-                            );
-                        }
-                        let (_, _, w, h) = drag.css_rect();
-                        if w >= 8.0 && h >= 8.0 {
-                            this.dispatch_comment_pick_area(drag, cx);
-                        } else {
-                            this.dispatch_comment_pick_element(drag.cur_css.0, drag.cur_css.1, cx);
+                            let count = ev.click_count.max(1) as u32;
+                            this.dispatch_pointer("mouseReleased", x, y, count, true, cx);
                         }
                     }),
                 )
@@ -202,19 +208,14 @@ fn render_live_frame(
                     cx.listener(|this, _, _, _| {
                         this.annotation.bar_drag_start = None;
                         this.comment_drag = None;
+                        this.pointer_selecting = false;
                     }),
                 )
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        if let Some((x, y, lx, ly)) = prepare_mouse_hit(
-                            this,
-                            ev.position,
-                            (draw_w, draw_h),
-                            (vw, vh),
-                            window,
-                            cx,
-                        ) {
+                        if let Some((x, y, lx, ly)) = hit.prepare_hit(this, ev.position, window, cx)
+                        {
                             cx.stop_propagation();
                             this.request_page_context_menu(x, y, (lx, ly), cx);
                         }
@@ -223,36 +224,21 @@ fn render_live_frame(
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        if let Some((x, y, _, _)) = prepare_mouse_hit(
-                            this,
-                            ev.position,
-                            (draw_w, draw_h),
-                            (vw, vh),
-                            window,
-                            cx,
-                        ) {
+                        if let Some((x, y, _, _)) = hit.prepare_hit(this, ev.position, window, cx) {
                             this.dispatch_open_link_at(x, y, cx);
                         }
                     }),
                 )
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    // S-009: let Escape bubble to BrowserPane::handle_pane_escape when annotation
+                    // mode, a browser popover, or Find is open instead of sending Esc to Chromium.
+                    if ev.keystroke.key.eq_ignore_ascii_case("escape")
+                        && (this.comment_mode || this.has_open_popover() || this.find_open)
+                    {
+                        return;
+                    }
                     let mods = ev.keystroke.modifiers;
-                    let is_control_nav = matches!(
-                        ev.keystroke.key.as_str(),
-                        "enter"
-                            | "backspace"
-                            | "tab"
-                            | "escape"
-                            | "delete"
-                            | "left"
-                            | "right"
-                            | "up"
-                            | "down"
-                            | "home"
-                            | "end"
-                            | "pageup"
-                            | "pagedown"
-                    );
+                    let is_control_nav = super::cdp_input::is_control_nav_key(&ev.keystroke.key);
                     if !is_control_nav
                         && (ev.prefer_character_input || ev.keystroke.key.is_empty())
                         && !mods.control
@@ -276,12 +262,9 @@ fn render_live_frame(
                         }
                     };
                     if dx.abs() >= 1.0 || dy.abs() >= 1.0 {
-                        let (x, y) = this
-                            .frame_bounds
-                            .get()
-                            .and_then(|b| {
-                                map_point_to_viewport(ev.position, b, draw_w, draw_h, vw, vh)
-                            })
+                        let (x, y) = hit
+                            .map_pane(this, ev.position)
+                            .map(|(x, y, _, _)| (x, y))
                             .unwrap_or((f64::from(vw) * 0.5, f64::from(vh) * 0.5));
                         this.dispatch_scroll(x, y, dx, dy, cx);
                     }
@@ -370,44 +353,44 @@ fn notify_bounds_change(
     }
 }
 
-fn prepare_mouse_hit(
-    this: &mut BrowserPane,
-    pos: Point<Pixels>,
+#[derive(Clone, Copy)]
+struct FrameHitMap {
     draw: (f32, f32),
     vp: (u32, u32),
-    window: &mut Window,
-    cx: &mut Context<BrowserPane>,
-) -> Option<(f64, f64, f32, f32)> {
-    this.menu_open = false;
-    window.focus(&this.preview_focus, cx);
-    let bounds = this.frame_bounds.get()?;
-    let (x, y) = map_point_to_viewport(pos, bounds, draw.0, draw.1, vp.0, vp.1)?;
-    Some((
-        x,
-        y,
-        f32::from(pos.x - bounds.origin.x),
-        f32::from(pos.y - bounds.origin.y),
-    ))
 }
 
-fn map_point_to_viewport(
-    pos: Point<Pixels>,
-    bounds: Bounds<Pixels>,
-    draw_w: f32,
-    draw_h: f32,
-    vw: u32,
-    vh: u32,
-) -> Option<(f64, f64)> {
-    if draw_w <= 1.0 || draw_h <= 1.0 || vw == 0 || vh == 0 {
-        return None;
+impl FrameHitMap {
+    fn map_pane(self, pane: &BrowserPane, pos: Point<Pixels>) -> Option<(f64, f64, f32, f32)> {
+        let bounds = pane.frame_bounds.get()?;
+        let (draw_w, draw_h) = self.draw;
+        let (vw, vh) = self.vp;
+        if draw_w <= 1.0 || draw_h <= 1.0 || vw == 0 || vh == 0 {
+            return None;
+        }
+        let (lx, ly) = (
+            f32::from(pos.x - bounds.origin.x),
+            f32::from(pos.y - bounds.origin.y),
+        );
+        if lx < 0.0 || lx > draw_w || ly < 0.0 || ly > draw_h {
+            return None;
+        }
+        Some((
+            f64::from(lx / draw_w) * f64::from(vw),
+            f64::from(ly / draw_h) * f64::from(vh),
+            lx,
+            ly,
+        ))
     }
-    let lx = f32::from(pos.x - bounds.origin.x);
-    let ly = f32::from(pos.y - bounds.origin.y);
-    if lx < 0.0 || lx > draw_w || ly < 0.0 || ly > draw_h {
-        return None;
+
+    fn prepare_hit(
+        self,
+        this: &mut BrowserPane,
+        pos: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<BrowserPane>,
+    ) -> Option<(f64, f64, f32, f32)> {
+        this.menu_open = false;
+        window.focus(&this.preview_focus, cx);
+        self.map_pane(this, pos)
     }
-    Some((
-        f64::from(lx / draw_w) * f64::from(vw),
-        f64::from(ly / draw_h) * f64::from(vh),
-    ))
 }

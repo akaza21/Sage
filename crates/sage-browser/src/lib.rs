@@ -1,10 +1,8 @@
-mod annotate;
 mod attachment;
 mod bounds;
 mod browsing_history;
 mod contract;
 mod developer;
-mod device;
 mod devtools;
 mod downloads;
 mod element;
@@ -33,8 +31,8 @@ pub use contract::{
 };
 pub(crate) use contract::{validate_request, validate_result};
 pub use error::{
-    AttachmentError, BrowsingHistoryError, DeviceAdmitError, DownloadError, ElementError,
-    NavigationError, PageCaptureError,
+    AttachmentError, BrowsingHistoryError, DownloadError, ElementError, NavigationError,
+    PageCaptureError,
 };
 pub use favicon::{admit_favicon_png, admitted_data_url};
 pub use pinned_error::PinnedAppCallError;
@@ -54,7 +52,6 @@ pub fn valid_page_context_tab_id(tab_id: &str) -> bool {
             .is_some_and(|number| number > 0 && tab_id == format!("browser-{number}"))
 }
 
-pub use annotate::Frame as AnnotateFrame;
 pub use attachment::control::AgentControl;
 pub use attachment::developer::command::DeveloperCommand;
 pub use attachment::popup::AgentAction;
@@ -69,27 +66,10 @@ pub use developer::{
     CdpAuditEntry, CdpAuditOutcome, DeveloperModePolicy, allowed_methods, release_params,
     releases_on_completion,
 };
-pub use device::UNAVAILABLE_REASON;
-#[cfg(any(windows, test, unix))]
-pub use device::emulation::{Left, apply_with};
-pub use device::{
-    DeviceEmulation, DeviceFailure, DeviceHeld, DeviceRequest, RESPONSIVE, TabDevice,
-    admit as admit_device, held_after as device_held_after,
-    unavailable_reason as device_unavailable_reason,
-};
 pub use devtools::capability::{DevtoolsCapability, DevtoolsPort, PageSnapshot};
-#[cfg(any(test, feature = "test-support"))]
-pub use devtools::cdp_lane;
 pub use devtools::cdp_port::evaluate::Serializer;
 pub use devtools::cdp_port::highlight::clear as clear_highlight;
-pub use devtools::cdp_port::inspect::{
-    HIDE_OUTLINE, box_bounds, box_model_params, hovered_node, inspect_params, quads_bounds,
-    shifted_outline_params,
-};
-pub use devtools::cdp_port::oopif::{content_origin, oopif_chain};
 pub use devtools::cdp_port::outcome::{dispatch_disconnected_failure, dispatch_timeout_failure};
-pub use devtools::cdp_port::page_context::{CapturedPageContext, capture_page_context};
-pub use devtools::cdp_port::select::{PickedNode, inspected_node};
 pub use devtools::cdp_port::{CdpPort, release_developer_objects};
 pub use devtools::diagnostics::DiagnosticRings;
 pub use devtools::events::{

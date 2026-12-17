@@ -57,10 +57,27 @@ impl BrowserPane {
 
     pub fn toggle_comment_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.comment_mode {
-            self.exit_comment_mode(cx);
+            self.pause_comment_mode(cx);
         } else {
             self.enter_comment_mode(false, window, cx);
         }
+    }
+
+    /// Leaves annotation picking without discarding pending marks (`S-009`, `S-010`), so
+    /// re-entering restores `"Annotating · N"` until Send, Discard, `×`, or navigation.
+    pub(super) fn pause_comment_mode(&mut self, cx: &mut Context<Self>) {
+        if !self.comment_mode
+            && self.comment_drag.is_none()
+            && self.annotation.hover_css_rect.is_none()
+        {
+            return;
+        }
+        self.comment_mode = false;
+        self.comment_drag = None;
+        self.annotation.hover_css_rect = None;
+        self.annotation.area_capture_armed = false;
+        self.annotation.bar_drag_start = None;
+        cx.notify();
     }
 
     /// Single entry point for annotation mode (`NN5`) used by the toolbar pill, `⋯ -> Take a

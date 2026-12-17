@@ -89,8 +89,7 @@ impl SessionWorker {
     /// Sends `Page.stopLoading` directly over the live CDP pipe without waiting behind an
     /// in-flight 30 s `Page.navigate` RPC on the worker thread (`P3-10`).
     pub(super) fn stop_loading_immediately(&self) {
-        let active = lock(&self.bus_slot).clone();
-        if let Some((bus, sid)) = active {
+        if let Some((bus, sid)) = lock(&self.bus_slot).clone() {
             let _ = bus.send_command_async(Some(&sid), "Page.stopLoading", serde_json::json!({}));
         }
     }
@@ -118,6 +117,8 @@ impl SessionWorker {
         ) {
             s.pending_cmds
                 .retain(|(_, c)| !matches!(c, C::CommentHover(_, _)));
+        } else if is_pointer_move(&cmd) {
+            s.pending_cmds.retain(|(_, c)| !is_pointer_move(c));
         } else if matches!(
             &cmd,
             C::SetViewport(_)
@@ -182,6 +183,24 @@ impl SessionWorker {
 
 struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, LiveBusSlot, WorkerOutbox);
 
+fn is_pointer_move(cmd: &WorkerCommand) -> bool {
+    matches!(
+        cmd,
+        WorkerCommand::Pointer {
+            kind: "mouseMoved",
+            ..
+        }
+    )
+}
+
+fn clamp_title_wait(session: &ChromiumSession, base: Duration) -> Duration {
+    session.title_poll_wait().map_or(base, |tw| base.min(tw))
+}
+
+fn extend_capped<T>(dst: &mut Vec<T>, cap: usize, src: Vec<T>) {
+    dst.extend(src.into_iter().take(cap.saturating_sub(dst.len())));
+}
+
 impl Drop for DoneGuard {
     fn drop(&mut self) {
         *lock(&self.1) = None;
@@ -237,13 +256,10 @@ fn run_worker(
     let _guard = DoneGuard(shared.clone(), bus_slot.clone(), ctx.out.clone());
     let (mode, session_res) = match launch.mode {
         StartMode::AdoptPopup(handle) => {
-            let initial_url = handle.initial_url();
+            let initial_url = handle.initial_url().unwrap_or_default();
             let res = ChromiumSession::attach_adopted(handle, launch.viewport, launch.dark_mode)
                 .map_err(LaunchError::Failed);
-            (
-                StartMode::Navigate(initial_url.unwrap_or_default()),
-                res.map(|s| (s, true)),
-            )
+            (StartMode::Navigate(initial_url), res.map(|s| (s, true)))
         }
         other => {
             let res = ChromiumSession::launch(
@@ -292,9 +308,10 @@ fn run_worker(
                 if ctx.frozen || ctx.is_sandbox {
                     s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
                 } else {
-                    let wait = Duration::from_secs(1)
+                    let audio_wait = Duration::from_secs(1)
                         .saturating_sub(last_audio_poll.elapsed())
                         .max(Duration::from_millis(50));
+                    let wait = clamp_title_wait(&session, audio_wait);
                     s = shared
                         .1
                         .wait_timeout(s, wait)
@@ -325,7 +342,8 @@ fn run_worker(
             }
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);
-            match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
+            let poll_wait = clamp_title_wait(&session, Duration::from_millis(SCREENCAST_POLL_MS));
+            match session.poll_screencast_frame(poll_wait) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
                 _ => true,
@@ -339,26 +357,24 @@ fn run_worker(
         }
         let adopted = session.drain_adopted_popups();
         if !adopted.is_empty() {
-            ctx.out.push(|b| {
-                let cap = 4usize.saturating_sub(b.adopted_popups.len());
-                b.adopted_popups.extend(adopted.into_iter().take(cap));
-            });
+            ctx.out
+                .push(|b| extend_capped(&mut b.adopted_popups, 4, adopted));
+        }
+        if !ctx.frozen
+            && let Some(meta) = session.take_nav_meta_update()
+        {
+            ctx.out.push(|b| b.nav_meta = Some(meta));
         }
         if !ctx.is_sandbox && !ctx.frozen {
             let console_evs = session.take_console_events();
             if !console_evs.is_empty() {
-                ctx.out.push(|b| {
-                    let cap = 64usize.saturating_sub(b.console_events.len());
-                    b.console_events.extend(console_evs.into_iter().take(cap));
-                });
+                ctx.out
+                    .push(|b| extend_capped(&mut b.console_events, 64, console_evs));
             }
             let cur_dl_rev = super::downloads::downloads_revision();
             if cur_dl_rev != last_dl_rev {
                 last_dl_rev = cur_dl_rev;
                 ctx.out.push(|b| b.downloads_rev = Some(cur_dl_rev));
-            }
-            if let Some(meta) = session.take_nav_meta_update() {
-                ctx.out.push(|b| b.nav_meta = Some(meta));
             }
             if let Some(loading) = session.audio.main_frame_loading.take() {
                 ctx.out.push(|b| b.main_frame_loading = Some(loading));

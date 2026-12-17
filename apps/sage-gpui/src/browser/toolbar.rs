@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
@@ -48,6 +48,7 @@ pub(super) fn render_security_icon(sec: UrlSecurityKind, size: f32, color: Hsla)
 pub(super) fn render_toolbar(
     pane: &BrowserPane,
     p: SagePalette,
+    window: &Window,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let loading = pane.nav.loading;
@@ -269,26 +270,42 @@ pub(super) fn render_toolbar(
         .children(super::downloads_ui::render_downloads_toolbar_button(
             pane, p, cx,
         ))
-        .child(
-            nav_icon_btn(
-                "browser-menu-trigger",
-                IconName::Ellipsis,
-                "More options",
-                true,
-                p,
-            )
-            .when(pane.menu_open, |d| d.bg(p.row_selected))
-            .on_click(cx.listener(|this, _, win, cx| {
-                this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                    "browser-menu",
-                    this.menu_open,
-                    win,
-                    cx,
-                );
-                this.autofill_open = false;
-                cx.notify();
-            })),
-        );
+        .child({
+            let focused = pane.menu_trigger_focus.is_focused(window);
+            div()
+                .id("browser-menu-trigger")
+                .debug_selector(|| "browser-menu-trigger".into())
+                .track_focus(&pane.menu_trigger_focus)
+                .size(px(28.0))
+                .rounded(px(6.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|h| h.bg(p.row_hover))
+                .when(pane.menu_open, |d| d.bg(p.row_selected))
+                .when(focused && !pane.menu_open, |d| {
+                    d.border_1().border_color(p.accent)
+                })
+                .when(!pane.menu_open, |d| {
+                    d.tooltip(|win, cx| Tooltip::new("More options").build(win, cx))
+                })
+                .child(
+                    Icon::new(IconName::Ellipsis)
+                        .size(px(14.0))
+                        .text_color(p.text_secondary),
+                )
+                .on_click(cx.listener(|this, _, win, cx| {
+                    this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                        "browser-menu",
+                        this.menu_open,
+                        win,
+                        cx,
+                    );
+                    this.autofill_open = false;
+                    cx.notify();
+                }))
+        });
     bar.into_any_element()
 }
 

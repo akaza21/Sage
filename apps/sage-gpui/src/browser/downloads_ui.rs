@@ -14,7 +14,7 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::downloads::{
     DownloadRowSnapshot, DownloadRowState, active_download_progress_pct,
-    browser_downloads_snapshot, has_unseen_downloads, mark_downloads_seen,
+    browser_downloads_snapshot, has_any_downloads, has_unseen_downloads, mark_downloads_seen,
 };
 use super::downloads_actions::{
     cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
@@ -40,7 +40,7 @@ pub(super) fn render_downloads_toolbar_button(
 ) -> Option<AnyElement> {
     let progress_pct = active_download_progress_pct();
     let unseen = has_unseen_downloads();
-    if progress_pct.is_none() && !unseen && !pane.downloads_open {
+    if progress_pct.is_none() && !unseen && !pane.downloads_open && !has_any_downloads() {
         return None;
     }
     Some(

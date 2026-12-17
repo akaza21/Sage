@@ -1,11 +1,12 @@
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::devtools::transport::{CdpTransport, OopifSession};
 use crate::{BrowserFailure, redact_console, safe_page_text};
 
 use super::CdpPort;
+use super::world::left;
 
 pub(crate) const MAX_EMBEDDED_FRAMES: usize = 4;
 pub(crate) const OOPIF_CAPTURE_BUDGET: Duration = Duration::from_millis(1_500);
@@ -183,6 +184,57 @@ impl<T: CdpTransport> CdpPort<T> {
         let cleaned = safe_page_text(&redact_console(raw), max_bytes, true);
         (!cleaned.is_empty()).then_some(cleaned)
     }
+
+    fn read_session(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+        max_bytes: usize,
+        deadline: Instant,
+    ) -> Result<Value, BrowserFailure> {
+        let raw = self.transport.observe_session(
+            session_id,
+            method,
+            &params.to_string(),
+            max_bytes,
+            left(deadline)?,
+        )?;
+        serde_json::from_str(&raw).map_err(|_| BrowserFailure::Unavailable)
+    }
+
+    fn oopif_world(
+        &self,
+        session_id: &str,
+        target_id: Option<&str>,
+        deadline: Instant,
+    ) -> Result<u64, BrowserFailure> {
+        let frame_id = match target_id.filter(|id| !id.is_empty()) {
+            Some(id) => id.to_owned(),
+            None => self
+                .read_session(
+                    Some(session_id),
+                    "Page.getFrameTree",
+                    json!({}),
+                    16_384,
+                    deadline,
+                )?
+                .pointer("/frameTree/frame/id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or(BrowserFailure::Unavailable)?
+                .to_owned(),
+        };
+        self.read_session(
+            Some(session_id),
+            "Page.createIsolatedWorld",
+            json!({ "frameId": frame_id, "worldName": "sage-agent", "grantUniveralAccess": false }),
+            4096,
+            deadline,
+        )?["executionContextId"]
+            .as_u64()
+            .ok_or(BrowserFailure::Unavailable)
+    }
 }
 
 pub(crate) fn format_embedded_frames(sections: &[String], max_bytes: usize) -> String {
@@ -208,5 +260,3 @@ pub(crate) fn format_embedded_frames(sections: &[String], max_bytes: usize) -> S
     }
     out
 }
-
-pub(crate) use super::super::capability::combine_snapshot_text;

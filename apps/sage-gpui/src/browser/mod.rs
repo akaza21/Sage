@@ -197,7 +197,10 @@ pub struct BrowserPane {
     pub(super) autofill_probe_task: Option<Task<()>>,
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
+    pub(super) menu_trigger_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
+    pub(super) pointer_selecting: bool,
+    pub(super) last_pointer_move: Option<std::time::Instant>,
     pub(super) ime_marked_text: Option<String>,
     pub(super) last_click_pos: Option<gpui::Point<Pixels>>,
     pub(super) nav: sage_browser::TabNavigation,
@@ -277,7 +280,7 @@ impl Render for BrowserPane {
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                         this.handle_pane_escape(ev, window, cx);
                     }))
-                    .child(toolbar::render_toolbar(self, palette, cx))
+                    .child(toolbar::render_toolbar(self, palette, window, cx))
                     .when(self.device_toolbar_open, |el| {
                         el.child(toolbar::render_device_bar(self, palette, cx))
                     })

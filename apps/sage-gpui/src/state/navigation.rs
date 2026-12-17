@@ -156,7 +156,9 @@ impl WorkbenchState {
         }
         self.ensure_nav_history_seeded();
         self.reset_per_chat_transients(&chat_id);
+        let prev = self.active_chat_id.clone();
         self.active_chat_id = Some(chat_id.clone());
+        self.sync_right_pane_tabs_for_chat(prev.as_deref(), Some(&chat_id));
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
             self.runtime.persist_active_chat_id(&pid, &chat_id);
         }

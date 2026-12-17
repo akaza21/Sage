@@ -254,6 +254,18 @@ opt-level = 3
 [profile.dev.package.jpeg-encoder]
 opt-level = 3
 
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-inflate]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
 [profile.dev.package.fdeflate]
 opt-level = 3
 
@@ -301,4 +313,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.zune-core]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.image]
 opt-level = 3

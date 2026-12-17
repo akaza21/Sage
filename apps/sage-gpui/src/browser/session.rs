@@ -27,6 +27,14 @@ impl BrowserPane {
             return;
         }
         self.visible = visible;
+        if !visible && self.url_dirty {
+            self.url_dirty = false;
+            self.url_focused = false;
+            if let Some(url) = self.current_url.clone() {
+                let show_full = self.state.read(cx).browser_prefs.show_full_url;
+                self.pending_url_sync = Some(super::omnibox::format_display_url(&url, show_full));
+            }
+        }
         if let Some(worker) = &self.worker
             && !self.standby
         {
@@ -282,8 +290,15 @@ impl BrowserPane {
                 if meta_changed {
                     self.apply_live_frame(frame, cx);
                 } else {
+                    let title_changed = self
+                        .last_live_frame
+                        .as_ref()
+                        .is_some_and(|p| p.title != frame.title);
                     self.set_last_live_frame(Some(frame.clone()), cx);
                     self.replace_surface(EngineSurface::Live(frame), cx);
+                    if title_changed {
+                        self.sync_tab_meta(cx);
+                    }
                 }
             }
         }

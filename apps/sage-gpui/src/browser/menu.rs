@@ -169,13 +169,19 @@ pub(super) fn render_browser_menu(
         .child(zoom_row)
         .child(separator(p))
         .child(
-            menu_row("browser-menu-device", "Device toolbar", false, &p).on_click(cx.listener(
-                |this, _, _, cx| {
+            menu_row("browser-menu-device", "Device toolbar", false, &p)
+                .when(pane.device_toolbar_open, |d| {
+                    d.child(
+                        Icon::new(IconName::Check)
+                            .size(px(12.5))
+                            .text_color(p.accent),
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
                     this.device_toolbar_open = !this.device_toolbar_open;
                     this.menu_open = false;
                     cx.notify();
-                },
-            )),
+                })),
         )
         .child(
             menu_row("browser-menu-screenshot", "Take a screenshot", false, &p).on_click(
@@ -190,6 +196,14 @@ pub(super) fn render_browser_menu(
             "browser-menu-passwords",
             "Passwords and autofill",
             true,
+            None,
+            &p,
+            cx,
+        ))
+        .child(settings_row(
+            "browser-menu-import-passwords",
+            "Import cookies and passwords…",
+            false,
             None,
             &p,
             cx,

@@ -67,15 +67,6 @@ impl WorkbenchState {
             && prev_project.as_deref() == next_project_id.as_deref();
         if !same_project {
             self.runtime.sync_active_project_to_acp();
-            self.right_pane_tabs
-                .retain(|lens| *lens != RightPaneLens::Files);
-            if self.right_pane_lens == RightPaneLens::Files {
-                self.right_pane_lens = self
-                    .right_pane_tabs
-                    .last()
-                    .copied()
-                    .unwrap_or(RightPaneLens::NewTab);
-            }
             self.subagent_stack.clear();
             self.return_thread = None;
             self.overview_terminals.clear();
@@ -164,6 +155,8 @@ impl WorkbenchState {
             self.active_chat_id = None;
             self.split_chats = None;
         }
+        let next_chat_id = self.active_chat_id.clone();
+        self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
         self.queue_visible_chat_loads();
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();

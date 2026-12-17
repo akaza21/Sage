@@ -134,12 +134,19 @@ pub(super) fn acquire_browser_target(
     binary: &Path,
     width: u32,
     height: u32,
+    display_scale: f64,
     artifact_sandbox_allowed_url: Option<&str>,
     persistent_profile_dir: Option<&Path>,
 ) -> Result<(BrowserTargetHandle, bool), String> {
     if artifact_sandbox_allowed_url.is_some() {
-        let target =
-            spawn_headless_target(binary, width, height, artifact_sandbox_allowed_url, None)?;
+        let target = spawn_headless_target(
+            binary,
+            width,
+            height,
+            None,
+            artifact_sandbox_allowed_url,
+            None,
+        )?;
         let session_id = attach_isolated_page(&target)?;
         if let Some(ua) = target.version_info["userAgent"]
             .as_str()
@@ -154,7 +161,7 @@ pub(super) fn acquire_browser_target(
         return Ok((BrowserTargetHandle::Isolated { target, session_id }, false));
     }
     let (host, target_id, session_id, warn) =
-        acquire_shared_host_tab(binary, width, height, persistent_profile_dir)?;
+        acquire_shared_host_tab(binary, width, height, display_scale, persistent_profile_dir)?;
     Ok((
         BrowserTargetHandle::SharedTab {
             host,

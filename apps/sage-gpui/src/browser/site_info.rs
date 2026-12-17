@@ -222,12 +222,16 @@ impl BrowserPane {
         if !ev.keystroke.key.eq_ignore_ascii_case("escape") {
             return;
         }
+        let menu_was_open = self.menu_open;
         if self.dismiss_pane_popovers(cx) {
+            if menu_was_open {
+                window.focus(&self.menu_trigger_focus, cx);
+            }
             cx.stop_propagation();
             return;
         }
         if self.comment_mode {
-            self.exit_comment_mode(cx);
+            self.pause_comment_mode(cx);
             cx.stop_propagation();
             return;
         }

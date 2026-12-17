@@ -73,6 +73,13 @@ fn is_active_entry(state: &str) -> bool {
     matches!(state, "choosingDestination" | "downloading")
 }
 
+fn registry_is_active(registry: &DownloadRegistry, id: u64) -> bool {
+    registry
+        .entries
+        .get(&id)
+        .is_some_and(|e| is_active_entry(e.state))
+}
+
 impl DownloadMeta {
     pub(super) fn is_held(&self) -> bool {
         self.awaiting_dangerous || self.awaiting_save_as
@@ -147,15 +154,10 @@ impl DownloadsInner {
     pub(super) fn protected_staging_paths(&self) -> HashSet<PathBuf> {
         self.meta
             .iter()
-            .filter_map(|(&id, m)| {
-                let active = self
-                    .registry
-                    .entries
-                    .get(&id)
-                    .is_some_and(|e| is_active_entry(e.state));
-                (active || m.publishing || m.is_held() || m.retryable)
-                    .then(|| m.staging_path.clone())
+            .filter(|&(&id, m)| {
+                registry_is_active(&self.registry, id) || m.publishing || m.is_held() || m.retryable
             })
+            .map(|(_, m)| m.staging_path.clone())
             .collect()
     }
     pub(super) fn register_child_frame_inner(&mut self, frame_id: &str, top_frame_id: &str) {
@@ -163,11 +165,8 @@ impl DownloadsInner {
             return;
         }
         self.frame_to_top.retain(|(c, _)| c != frame_id);
-        push_bounded(
-            &mut self.frame_to_top,
-            512,
-            (frame_id.to_owned(), top_frame_id.to_owned()),
-        );
+        let entry = (frame_id.to_owned(), top_frame_id.to_owned());
+        push_bounded(&mut self.frame_to_top, 512, entry);
     }
 }
 
@@ -283,11 +282,7 @@ pub(super) fn cleanup_download_staging(host_gen: u64, staging_dir: &Path) {
                 continue;
             }
             let held = m.is_held();
-            let active = registry
-                .entries
-                .get(&id)
-                .is_some_and(|e| is_active_entry(e.state));
-            if held || active {
+            if held || registry_is_active(registry, id) {
                 m.clear_pending();
                 let reason = if held { "confirmed" } else { "finished" };
                 m.error = Some(format!("Browser closed before download was {reason}."));
@@ -333,6 +328,10 @@ pub fn has_active_downloads() -> bool {
 }
 pub(super) fn has_unseen_downloads() -> bool {
     lock_downloads().unseen_finished
+}
+pub(super) fn has_any_downloads() -> bool {
+    let g = lock_downloads();
+    !g.registry.entries.is_empty() || !g.persisted.is_empty()
 }
 pub(super) fn mark_downloads_seen() {
     if std::mem::take(&mut lock_downloads().unseen_finished) {

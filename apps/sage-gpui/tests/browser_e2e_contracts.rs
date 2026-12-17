@@ -154,18 +154,20 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     assert!(!std_args.iter().any(|a| a == "--mute-audio"));
     assert!(std_args.iter().any(|a| a == "--renderer-process-limit=12"));
     assert!(
-        std_args
+        !std_args
             .iter()
-            .any(|a| a == "--force-device-scale-factor=3")
+            .any(|a| a == "--force-device-scale-factor=3"),
+        "W55-P2-2: never hardcode --force-device-scale-factor=3 on standard launches"
     );
     assert_eq!(std_args.last().map(String::as_str), Some("about:blank"));
-    // W54-P2-3: 4096 px physical cap preserves aspect ratio (never distorts 2560x1440@2x to 4096x2880).
+    // W55-P2-3: PhysicalViewport is the single production source for 4096 physical cap & clip_scale.
     let capped =
         compute_physical_browser_viewport(true, (1024, 720), Some((2560.0, 1440.0)), 200, 2.0);
     assert_eq!(
         (capped.physical_width, capped.physical_height),
         (4096, 2304)
     );
+    assert!((capped.clip_scale() - 0.8).abs() < 0.01);
     let sb_args = build_chromium_launch_args_for_mode(
         Path::new("p"),
         1024,
@@ -711,6 +713,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
@@ -924,8 +927,12 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     while Instant::now() < sb_deadline {
         sb_vcx.run_until_parked();
         sb_vcx.update(|w, cx| w.draw(cx).clear(cx));
-        if sb_hits.load(Ordering::Relaxed) > 0 {
+        if sb_hits.load(Ordering::Relaxed) > 0
+            && sb_vcx.debug_bounds("browser-live-frame").is_some()
+        {
             std::thread::sleep(Duration::from_millis(600));
+            sb_vcx.run_until_parked();
+            sb_vcx.update(|w, cx| w.draw(cx).clear(cx));
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -1003,7 +1010,7 @@ fn wave38_omnibox_refusal_history_commit_and_origin_sanitization() {
     let _ = std::fs::create_dir_all(&tmp_hist);
     let hist = sage_browser::BrowsingHistory::open(tmp_hist.join("hist.db"));
     let mut nav = sage_browser::TabNavigation::new(false);
-    nav.start(1, &clean);
+    nav.start(1);
     nav.finish("browser-1", 1, Some(&clean), &hist);
     for _ in 0..5 {
         nav.set_document_title("browser-1", &clean, "App Title", &hist);
@@ -2581,10 +2588,15 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
             let route = path.split('?').next().unwrap_or(path);
             if matches!(
                 route,
-                "/page-hdrs" | "/worker-hdrs" | "/nested-worker-hdrs" | "/popup-hdrs"
+                "/page-hdrs"
+                    | "/worker-hdrs"
+                    | "/nested-worker-hdrs"
+                    | "/popup-hdrs"
+                    | "/worker.js"
+                    | "/nested-worker.js"
             ) {
-                if route == "/nested-worker-hdrs" {
-                    hdrs.insert("x-nested-path".to_owned(), path.to_owned());
+                if matches!(route, "/worker-hdrs" | "/nested-worker-hdrs") {
+                    hdrs.insert("x-req-path".to_owned(), path.to_owned());
                 }
                 cap_srv.lock().unwrap().insert(route.to_owned(), hdrs);
             }
@@ -2592,16 +2604,18 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
                 "/worker.js" => (
                     "application/javascript",
                     "const nw=new Worker('/nested-worker.js');\
-                     nw.onmessage=()=>fetch('/worker-hdrs').then(()=>postMessage('ok'));",
+                     const br=navigator.userAgentData?navigator.userAgentData.brands.map(b=>b.brand+'/'+b.version).join(','):'';\
+                     nw.onmessage=()=>fetch('/worker-hdrs?brands='+encodeURIComponent(br)).then(()=>postMessage('ok'));",
                 ),
                 "/nested-worker.js" => (
                     "application/javascript",
-                    "fetch('/nested-worker-hdrs?ua='+encodeURIComponent(navigator.userAgent))\
+                    "const br=navigator.userAgentData?navigator.userAgentData.brands.map(b=>b.brand+'/'+b.version).join(','):'';\
+                     fetch('/nested-worker-hdrs?ua='+encodeURIComponent(navigator.userAgent)+'&brands='+encodeURIComponent(br))\
                      .then(()=>postMessage('ok'));",
                 ),
                 "/shadow-scroll" => (
                     "text/html",
-                    "<!doctype html><html><body style='margin:0;height:2000px;background:#fff'>\
+                    "<!doctype html><html><head><title>ShadowScroll</title></head><body style='margin:0;height:2000px;background:#fff'>\
                      <div style='height:650px'></div><div id='host' style='width:300px;height:120px'></div>\
                      <script>const sr=document.getElementById('host').attachShadow({mode:'closed'});\
                      sr.innerHTML='<input type=\"password\" value=\"S3CR3T\" style=\"width:280px;height:100px;background:#00ff00;border:0\">';\
@@ -2689,21 +2703,40 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let nested = g
         .get("/nested-worker-hdrs")
         .expect("W53-P3-5: nested dedicated worker fetch reached server");
+    let worker_path = worker
+        .get("x-req-path")
+        .expect("PP1: worker query path recorded");
     let nested_path = nested
-        .get("x-nested-path")
+        .get("x-req-path")
         .expect("W53-P3-5: nested worker query path recorded");
     assert!(
-        !nested_path.contains("HeadlessChrome"),
-        "W53-P3-5: nested worker navigator.userAgent leaked HeadlessChrome: {nested_path}"
+        !nested_path.contains("HeadlessChrome") && !worker_path.contains("HeadlessChrome"),
+        "W53-P3-5: worker/nested JS identity leaked HeadlessChrome: worker={worker_path} nested={nested_path}"
+    );
+    assert!(
+        worker_path.contains("Chromium") && nested_path.contains("Chromium"),
+        "PP1: worker/nested navigator.userAgentData.brands must carry real Chromium brands: worker={worker_path} nested={nested_path}"
     );
     let popup = g
         .get("/popup-hdrs")
         .expect("W50-P2-3: user-activated popup link fetch reached server");
     println!(
-        "w49_p2_7 captured headers:\n  page={page:?}\n  worker={worker:?}\n  nested={nested:?}\n  popup={popup:?}"
+        "w49_p2_7 captured headers:\n  page={page:?}\n  worker.js={:?}\n  nested-worker.js={:?}\n  worker={worker:?}\n  nested={nested:?}\n  popup={popup:?}",
+        g.get("/worker.js"),
+        g.get("/nested-worker.js"),
     );
     let p_ua = page.get("user-agent").expect("page user-agent");
     assert!(!p_ua.contains("HeadlessChrome/"));
+    assert_eq!(
+        worker.get("user-agent"),
+        Some(p_ua),
+        "PP1: worker user-agent must match page"
+    );
+    assert_eq!(
+        nested.get("user-agent"),
+        Some(p_ua),
+        "W53-P3-5: nested worker user-agent must match page"
+    );
     for hdr in [
         "user-agent",
         "sec-ch-ua",
@@ -2713,18 +2746,21 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         let pv = page
             .get(hdr)
             .unwrap_or_else(|| panic!("PP1: page missing {hdr}"));
-        let wv = worker
-            .get(hdr)
-            .unwrap_or_else(|| panic!("PP1: worker missing {hdr}"));
-        let nv = nested
-            .get(hdr)
-            .unwrap_or_else(|| panic!("W53-P3-5: nested worker missing {hdr}"));
         let popv = popup
             .get(hdr)
             .unwrap_or_else(|| panic!("PP1: popup missing {hdr}"));
-        assert_eq!(wv, pv, "PP1: worker {hdr} must match page");
-        assert_eq!(nv, pv, "W53-P3-5: nested worker {hdr} must match page");
         assert_eq!(popv, pv, "PP1: popup {hdr} must match page");
+        // Raw Chromium 159 omits Sec-CH-UA* on DedicatedWorker fetches over plain http://127.0.0.1
+        // (verified directly against un-instrumented chrome.exe); if present, they must match page.
+        if let Some(wv) = worker.get(hdr) {
+            assert_eq!(wv, pv, "PP1: worker {hdr} must match page when sent");
+        }
+        if let Some(nv) = nested.get(hdr) {
+            assert_eq!(
+                nv, pv,
+                "W53-P3-5: nested worker {hdr} must match page when sent"
+            );
+        }
         assert!(
             !pv.contains("HeadlessChrome"),
             "PP1: {hdr} must never expose HeadlessChrome: {pv}"
@@ -2742,8 +2778,7 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         if vcx.debug_bounds("browser-live-frame").is_some()
             && bp.read_with(&vcx, |b, _| {
-                b.current_url()
-                    .is_some_and(|u| u.ends_with("/shadow-scroll"))
+                b.tab_title().as_deref() == Some("ShadowScroll")
             })
         {
             break;

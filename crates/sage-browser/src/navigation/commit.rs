@@ -1,8 +1,21 @@
+use std::time::{Duration, Instant};
+
 use super::TabNavigation;
 use crate::{browsing_history::BrowsingHistory, favicon::admitted_data_url};
 use sage_core::browser_url::admit_url;
 
+const HISTORY_TITLE_COALESCE: Duration = Duration::from_secs(2);
+
 impl TabNavigation {
+    pub fn flush_pending_title(&mut self, label: &str, browsing_history: &BrowsingHistory) {
+        if let Some(title) = self.pending_history_title.take()
+            && self.visited_url.is_some()
+        {
+            browsing_history.record_title(label, &title);
+            self.last_title_written_at = Some(Instant::now());
+        }
+    }
+
     pub fn finish(
         &mut self,
         label: &str,
@@ -27,9 +40,11 @@ impl TabNavigation {
         if url.is_some_and(|url| admit_url(url).is_err()) {
             return false;
         }
+        self.flush_pending_title(label, browsing_history);
         let previous = std::mem::replace(&mut self.committed_url, url.map(str::to_owned));
         if previous.as_deref() != url {
             self.title = None;
+            self.last_title_written_at = None;
         }
         if let Some(url) = url
             && visit
@@ -37,6 +52,7 @@ impl TabNavigation {
         {
             let queued = browsing_history.record_visit(label, url, None);
             self.visited_url = queued.then(|| url.to_owned());
+            self.last_title_written_at = None;
         }
         self.loading = false;
         self.revision = self.revision.wrapping_add(1);
@@ -45,7 +61,7 @@ impl TabNavigation {
     }
 
     /// Updates committed URL and history distinguishing real cross-document navigations from
-    /// same-document SPA `history.pushState` / `#fragment` updates (`P3-3`).
+    /// same-document SPA `history.pushState` / `#fragment` updates (`P3-3`, `W55-P2-4`).
     pub fn source_changed_with_kind(
         &mut self,
         label: &str,
@@ -63,9 +79,10 @@ impl TabNavigation {
         {
             return false;
         }
-        let cross_doc = !same_document;
-        if cross_doc {
-            self.title = None;
+        self.flush_pending_title(label, browsing_history);
+        self.title = None;
+        self.last_title_written_at = None;
+        if !same_document {
             let queued = browsing_history.record_visit(label, url, None);
             self.visited_url = queued.then(|| url.to_owned());
         } else {
@@ -92,13 +109,21 @@ impl TabNavigation {
         if self.title == title {
             return false;
         }
-        // W54-P2-1: record the document title into BrowsingHistory at most once per visit so rapid
-        // dynamic title churn (timers, unread counters, scroll tickers) never floods the write queue.
+        // W55-P2-4: rate-bound & coalesce history title updates so rapid churn never floods the
+        // queue, while late titles and SPA routes still converge to the final document title.
         if let Some(title) = &title
-            && self.title.is_none()
             && self.visited_url.as_deref() == Some(url)
         {
-            browsing_history.record_title(label, title);
+            let due = self
+                .last_title_written_at
+                .is_none_or(|at| at.elapsed() >= HISTORY_TITLE_COALESCE);
+            if due {
+                browsing_history.record_title(label, title);
+                self.last_title_written_at = Some(Instant::now());
+                self.pending_history_title = None;
+            } else {
+                self.pending_history_title = Some(title.clone());
+            }
         }
         self.title = title;
         self.revision = self.revision.wrapping_add(1);

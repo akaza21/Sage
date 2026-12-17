@@ -1,5 +1,5 @@
 {
-  "total": 126,
+  "total": 125,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -149,12 +149,11 @@
       ]
     },
     "sage-browser": {
-      "count": 4,
+      "count": 3,
       "pairs": [
         "sage_browser::bounds <-> sage_browser::contract",
         "sage_browser::contract <-> sage_browser::pinned_error",
-        "sage_browser::contract <-> sage_browser::redact",
-        "sage_browser::devtools::cdp_port::oopif <-> sage_browser::devtools::cdp_port::text_selection"
+        "sage_browser::contract <-> sage_browser::redact"
       ]
     },
     "sage-core": {

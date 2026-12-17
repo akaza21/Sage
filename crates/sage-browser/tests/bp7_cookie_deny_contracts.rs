@@ -276,13 +276,13 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
     .expect("uncanceled publish_staged delivers full payload");
     assert_eq!(std::fs::read(&published).unwrap().len(), big_bytes.len());
 
-    // W54-P2-1: 100 rapid dynamic title changes on one visit update `nav.title` live while
-    // recording at most ONE history title write (initial title kept, zero queue flooding/visit loss).
-    // Fails on dcd13e536, which sent 100 `record_title` writes and overwrote history to "Tick 100".
+    // W55-P2-4: rate-bounded title coalescing flushes the FINAL title ("Tick 100") on next
+    // navigation/commit (never losing late titles or flooding writes), and SPA same-document
+    // visits reset title tracking so route B records its own title ("Video X"), not "Home".
     {
         let hist = sage_browser::BrowsingHistory::open(base.join("hist.sqlite"));
         let mut nav = sage_browser::TabNavigation::new(false);
-        assert!(nav.start(1, "https://ticker.example/page"));
+        assert!(nav.start(1));
         assert!(nav.finish("browser-1", 1, Some("https://ticker.example/page"), &hist));
         assert!(nav.set_document_title(
             "browser-1",
@@ -299,10 +299,17 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
             ));
         }
         assert_eq!(nav.title.as_deref(), Some("Tick 100"));
-        assert!(nav.start(2, "https://after.example/"));
-        assert!(nav.finish("browser-1", 2, Some("https://after.example/"), &hist));
-        assert!(nav.set_document_title("browser-1", "https://after.example/", "After", &hist));
-        assert!(nav.start(3, "https://api.example/raw.json"));
+        assert!(nav.start(2));
+        assert!(nav.finish("browser-1", 2, Some("https://spa.example/home"), &hist));
+        assert!(nav.set_document_title("browser-1", "https://spa.example/home", "Home", &hist));
+        nav.source_changed_with_kind("browser-1", "https://spa.example/watch?v=1", true, &hist);
+        assert!(nav.set_document_title(
+            "browser-1",
+            "https://spa.example/watch?v=1",
+            "Video X",
+            &hist,
+        ));
+        assert!(nav.start(3));
         assert!(nav.finish("browser-1", 3, Some("https://api.example/raw.json"), &hist));
         assert!(!nav.set_document_title("browser-1", "https://api.example/raw.json", "", &hist));
         let visits = hist.page(String::new(), None, 16).unwrap().visits;
@@ -312,14 +319,18 @@ fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
             .expect("ticker visit present");
         assert_eq!(
             ticker.title.as_deref(),
-            Some("Initial Title"),
-            "W54-P2-1: rapid title churn must not emit unbounded history title overwrites"
+            Some("Tick 100"),
+            "W55-P2-4: coalesced history title must flush the final title on navigation"
         );
-        let after = visits
+        let spa_b = visits
             .iter()
-            .find(|v| v.url == "https://after.example/")
-            .expect("visit after 100 title ticks must not be dropped");
-        assert_eq!(after.title.as_deref(), Some("After"));
+            .find(|v| v.url == "https://spa.example/watch?v=1")
+            .expect("SPA route B visit present");
+        assert_eq!(
+            spa_b.title.as_deref(),
+            Some("Video X"),
+            "W55-P2-4: SPA same-document route must record its own title, not previous page's"
+        );
         let raw_json = visits
             .iter()
             .find(|v| v.url == "https://api.example/raw.json")

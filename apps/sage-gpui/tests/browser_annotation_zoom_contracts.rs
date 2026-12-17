@@ -322,19 +322,24 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         Some("ARMED"),
         "W50-P2-2 setup: #go button click must arm the delayed navigation"
     );
-    // Re-enter comment mode and pick #b BEFORE the 3000ms page-initiated nav fires.
+    // S-010 + W50-P2-2: re-entering comment mode preserves mark 2; picking #b adds mark 3 before
+    // the 3000ms page-initiated nav fires, and /nav-replace#clean clears all marks via nav_gen.
     vcx.simulate_click(pill, Modifiers::none());
     pump(&mut vcx);
+    assert!(
+        vcx.debug_bounds("browser-annotation-mark-2").is_some(),
+        "S-010: toggling the Ask pill off and back on must preserve existing marks"
+    );
     vcx.simulate_mouse_down(pt_b, gpui::MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_up(pt_b, gpui::MouseButton::Left, Modifiers::none());
     let pre_nav_dl = Instant::now() + Duration::from_millis(2400);
-    while Instant::now() < pre_nav_dl && vcx.debug_bounds("browser-annotation-mark-1").is_none() {
+    while Instant::now() < pre_nav_dl && vcx.debug_bounds("browser-annotation-mark-3").is_none() {
         pump(&mut vcx);
         std::thread::sleep(Duration::from_millis(40));
     }
     assert!(
-        vcx.debug_bounds("browser-annotation-mark-1").is_some(),
-        "W50-P2-2 setup: mark 1 must exist before page-initiated navigation fires"
+        vcx.debug_bounds("browser-annotation-mark-3").is_some(),
+        "W50-P2-2 setup: mark 3 must exist before page-initiated navigation fires"
     );
     let nav_dl = Instant::now() + Duration::from_secs(8);
     while Instant::now() < nav_dl {
@@ -349,6 +354,8 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     }
     assert!(
         vcx.debug_bounds("browser-annotation-mark-1").is_none()
+            && vcx.debug_bounds("browser-annotation-mark-2").is_none()
+            && vcx.debug_bounds("browser-annotation-mark-3").is_none()
             && !bp.read_with(&vcx, |b, _| b.is_comment_mode_active()),
         "W50-P2-2: page-initiated nav followed by replaceState must clear annotation mode"
     );
@@ -363,17 +370,17 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/raw-json"), w, cx);
     });
+    let expected_host = addr.to_string();
     let json_dl = Instant::now() + Duration::from_secs(8);
     while Instant::now() < json_dl {
         pump(&mut vcx);
         if bp.read_with(&vcx, |b, _| {
-            b.current_url().is_some_and(|u| u.ends_with("/raw-json"))
+            b.tab_title().as_deref() == Some(expected_host.as_str())
         }) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let expected_host = addr.to_string();
     assert_eq!(
         bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
         Some(expected_host.as_str()),

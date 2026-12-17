@@ -18,13 +18,8 @@ pub(crate) mod act;
 pub(crate) mod embedded_frames;
 pub(crate) mod evaluate;
 pub(crate) mod highlight;
-pub(crate) mod inspect;
-pub(crate) mod oopif;
 pub(crate) mod outcome;
-pub(crate) mod page_context;
 pub(crate) mod screenshot;
-pub(crate) mod select;
-pub(crate) mod text_selection;
 pub(crate) mod world;
 use outcome::{navigation_failure, navigation_matches};
 

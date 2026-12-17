@@ -155,6 +155,8 @@ pub struct WorkbenchState {
     pub right_pane_follow_latest: bool,
     pub right_pane_lens: RightPaneLens,
     pub right_pane_tabs: Vec<RightPaneLens>,
+    pub(super) right_pane_tabs_by_chat:
+        HashMap<String, (Vec<RightPaneLens>, Option<RightPaneLens>)>,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
     pub editor_pending_line: Option<(ResourceRef, usize)>,
@@ -223,47 +225,41 @@ pub struct WorkbenchState {
 
 impl WorkbenchState {
     pub fn new(runtime: BackendRuntime) -> Self {
-        let appearance = runtime.settings().ui_appearance().unwrap_or_default();
-        let theme = appearance.theme;
+        let settings = runtime.settings();
+        let appearance = settings.ui_appearance().unwrap_or_default();
         let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
-        let disabled_harnesses = appearance.disabled_harnesses;
-        let transcript_display = runtime
-            .settings()
-            .transcript_display_prefs()
-            .unwrap_or_default();
+        let transcript_display = settings.transcript_display_prefs().unwrap_or_default();
         let provider_usage = runtime.provider_usage();
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
         let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
-        let editor_settings = runtime.settings().editor_settings().unwrap_or_default();
+        let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
             editor_settings.get("editor.statusBar"),
             Some(EditorValue::Bool(false))
         );
-        let rail_view = runtime.settings().agent_rail_view().unwrap_or_default();
-        let onboarding_completed = runtime.settings().onboarding_completed().unwrap_or(false);
+        let rail_view = settings.agent_rail_view().unwrap_or_default();
+        let onboarding_completed = settings.onboarding_completed().unwrap_or(false);
         let keep_in_tray = runtime.keep_in_tray();
-        let mut starred_models = HashSet::new();
-        if let Ok(stored) = runtime.settings().starred_models() {
-            for (hid, mids) in stored {
-                for mid in mids {
-                    starred_models.insert(format!("{hid}:{mid}"));
-                }
-            }
-        }
-        let mut harness_models_cache = Vec::new();
-        for h in runtime.harness_definitions() {
-            if let Ok(models) = runtime.settings().remembered_harness_models(&h.id)
-                && !models.is_empty()
-            {
-                harness_models_cache.push((h.id, models));
-            }
-        }
-
-        let browser_prefs = runtime.settings().browser_preferences().unwrap_or_default();
+        let starred_models: HashSet<String> = settings
+            .starred_models()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|(hid, mids)| mids.into_iter().map(move |mid| format!("{hid}:{mid}")))
+            .collect();
+        let harness_models_cache: Vec<_> = runtime
+            .harness_definitions()
+            .into_iter()
+            .filter_map(|h| {
+                let models = settings.remembered_harness_models(&h.id).ok()?;
+                (!models.is_empty()).then_some((h.id, models))
+            })
+            .collect();
+        let browser_prefs = settings.browser_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
+        let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
             runtime,
             window_mode: layout.window_mode,
@@ -342,6 +338,7 @@ impl WorkbenchState {
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::NewTab,
             right_pane_tabs: Vec::new(),
+            right_pane_tabs_by_chat: HashMap::new(),
             browser_tabs: Vec::new(),
             next_browser_tab_id: 1,
             editor_pending_line: None,

@@ -12,7 +12,6 @@ use super::{CdpPort, CdpTransport};
 const WORLD_NAME: &str = "sage-agent";
 const TARGET_INFO_BYTES: usize = 3 * 1_048_576;
 const FRAME_TREE_BYTES: usize = 16 * 1_048_576;
-const MAX_CHILD_FRAMES: usize = 16;
 
 #[derive(Clone, Default)]
 pub(crate) struct AgentWorld(Arc<Mutex<WorldCache>>);
@@ -170,28 +169,6 @@ impl<T: CdpTransport> CdpPort<T> {
         parse::<FrameTreeResult>(&tree).map(|tree| tree.frame_tree.frame.id)
     }
 
-    pub(crate) fn child_frame_ids(&self, deadline: Instant) -> Result<Vec<String>, BrowserFailure> {
-        let tree = self.send(
-            true,
-            "Page.getFrameTree",
-            "{}",
-            FRAME_TREE_BYTES,
-            left(deadline)?,
-        )?;
-        let tree = parse::<FrameTreeResult>(&tree)?;
-        let mut ids = Vec::new();
-        collect_child_frame_ids(&tree.frame_tree.child_frames, &mut ids);
-        Ok(ids)
-    }
-
-    pub(crate) fn create_isolated_world_for_frame(
-        &self,
-        frame_id: &str,
-        deadline: Instant,
-    ) -> Result<u64, BrowserFailure> {
-        self.create_world(frame_id, true, deadline)
-    }
-
     fn create_world(
         &self,
         frame_id: &str,
@@ -267,20 +244,6 @@ struct FrameTreeResult {
 #[serde(rename_all = "camelCase")]
 struct FrameTree {
     frame: Frame,
-    #[serde(default)]
-    child_frames: Vec<FrameTree>,
-}
-
-fn collect_child_frame_ids(children: &[FrameTree], out: &mut Vec<String>) {
-    for child in children {
-        if out.len() >= MAX_CHILD_FRAMES {
-            return;
-        }
-        if !child.frame.id.is_empty() {
-            out.push(child.frame.id.clone());
-        }
-        collect_child_frame_ids(&child.child_frames, out);
-    }
 }
 
 #[derive(Deserialize)]

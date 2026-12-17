@@ -137,6 +137,59 @@ impl WorkbenchState {
         self.open_browser_tab_after(None, project_id, url, cx)
     }
 
+    /// Saves non-browser right-pane tabs (`Files`, `Changes`, `Artifacts`, `Terminal`) for
+    /// `prev_chat_id` and restores them for `next_chat_id`, keeping browser tabs project-scoped (`S-030`).
+    pub(super) fn sync_right_pane_tabs_for_chat(
+        &mut self,
+        prev_chat_id: Option<&str>,
+        next_chat_id: Option<&str>,
+    ) {
+        if prev_chat_id == next_chat_id {
+            return;
+        }
+        if let Some(prev) = prev_chat_id {
+            let scoped: Vec<RightPaneLens> = self
+                .right_pane_tabs
+                .iter()
+                .copied()
+                .filter(|l| !matches!(l, RightPaneLens::Browser(_)))
+                .collect();
+            let active = (!matches!(self.right_pane_lens, RightPaneLens::Browser(_)))
+                .then_some(self.right_pane_lens);
+            if self.right_pane_tabs_by_chat.len() >= 64
+                && !self.right_pane_tabs_by_chat.contains_key(prev)
+                && let Some(evict) = self.right_pane_tabs_by_chat.keys().next().cloned()
+            {
+                self.right_pane_tabs_by_chat.remove(&evict);
+            }
+            self.right_pane_tabs_by_chat
+                .insert(prev.to_owned(), (scoped, active));
+        }
+        let browser_tabs: Vec<RightPaneLens> = self
+            .right_pane_tabs
+            .iter()
+            .copied()
+            .filter(|l| matches!(l, RightPaneLens::Browser(_)))
+            .collect();
+        let (restored, restored_active) = next_chat_id
+            .and_then(|cid| self.right_pane_tabs_by_chat.get(cid).cloned())
+            .unwrap_or_default();
+        self.right_pane_tabs = restored;
+        self.right_pane_tabs.extend(browser_tabs);
+        if let Some(lens) = restored_active
+            && (lens == RightPaneLens::NewTab || self.right_pane_tabs.contains(&lens))
+        {
+            self.right_pane_lens = lens;
+        } else if !matches!(self.right_pane_lens, RightPaneLens::Browser(id) if self.right_pane_tabs.contains(&RightPaneLens::Browser(id)))
+        {
+            self.right_pane_lens = self
+                .right_pane_tabs
+                .last()
+                .copied()
+                .unwrap_or(RightPaneLens::NewTab);
+        }
+    }
+
     /// Opens a browser tab optionally placed right after `after_tab_id` (`EE6`).
     pub fn open_browser_tab_after(
         &mut self,
@@ -145,7 +198,18 @@ impl WorkbenchState {
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        self.insert_browser_tab_internal(after_tab_id, project_id, url, None, cx)
+        self.insert_browser_tab_internal(after_tab_id, project_id, url, None, true, cx)
+    }
+
+    /// Opens a browser tab in the background right after `after_tab_id` without switching focus (`S-008`).
+    pub fn open_browser_tab_background_after(
+        &mut self,
+        after_tab_id: Option<u64>,
+        project_id: Option<String>,
+        url: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        self.insert_browser_tab_internal(after_tab_id, project_id, url, None, false, cx)
     }
 
     /// Adopts a live Chromium popup target as its own tab right after its opener (`EE6`).
@@ -157,7 +221,14 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let initial_url = handle.initial_url();
-        self.insert_browser_tab_internal(opener_tab_id, project_id, initial_url, Some(handle), cx)
+        self.insert_browser_tab_internal(
+            opener_tab_id,
+            project_id,
+            initial_url,
+            Some(handle),
+            true,
+            cx,
+        )
     }
 
     fn insert_browser_tab_internal(
@@ -166,6 +237,7 @@ impl WorkbenchState {
         project_id: Option<String>,
         url: Option<String>,
         popup: Option<crate::browser::AdoptedPopupHandle>,
+        activate: bool,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let count = self
@@ -222,8 +294,14 @@ impl WorkbenchState {
             }) {
                 self.right_pane_tabs
                     .insert(pos + 1, RightPaneLens::Browser(id));
+            } else if !activate && !self.right_pane_tabs.contains(&RightPaneLens::Browser(id)) {
+                self.right_pane_tabs.push(RightPaneLens::Browser(id));
             }
-            self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
+            if activate {
+                self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
+            } else {
+                cx.notify();
+            }
         } else {
             cx.notify();
         }

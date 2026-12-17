@@ -61,4 +61,21 @@ fn webview_roles() {
     assert_eq!(run("WebKitWebProcess", ""), (WebviewRenderer, None));
     assert_eq!(run("WebKitGPUProcess", ""), (WebviewGpu, None));
     assert_eq!(run("WebKitNetworkProcess", ""), (WebviewUtility, None));
+    // S-016: embedded headless Chromium / Edge processes classify under Browser (Webview*).
+    assert_eq!(
+        run("chrome.exe", "chrome.exe --headless"),
+        (WebviewMain, None)
+    );
+    assert_eq!(
+        run("chrome.exe", "chrome.exe --type=renderer"),
+        (WebviewRenderer, None)
+    );
+    assert_eq!(
+        run("msedge.exe", "msedge.exe --type=gpu-process"),
+        (WebviewGpu, None)
+    );
+    assert_eq!(
+        classify_process(12, 1, "crashpad_handler.exe", "", Some(WebviewMain), None),
+        (WebviewUtility, None)
+    );
 }

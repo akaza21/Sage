@@ -113,8 +113,16 @@ impl CdpPipeBus {
     }
 
     pub(super) fn wake_session(&self, session_id: &str) {
-        if let Some(slot) = lock(&self.sessions).get(session_id).cloned() {
+        let slot = lock(&self.sessions).get(session_id).cloned();
+        if let Some(slot) = slot {
             slot.wake();
+        }
+    }
+
+    pub(super) fn wake_session_for_target(&self, target_id: &str) {
+        let sid = lock(&self.target_sessions).get(target_id).cloned();
+        if let Some(sid) = sid {
+            self.wake_session(&sid);
         }
     }
 

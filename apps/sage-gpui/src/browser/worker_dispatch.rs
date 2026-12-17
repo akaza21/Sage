@@ -116,9 +116,23 @@ impl WorkerCtx {
                 return self.frame(seq, s.set_viewport(vp), false);
             }
             C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
-            C::Click(x, y) => {
+            C::Pointer {
+                kind,
+                x,
+                y,
+                click_count,
+                capture,
+            } => {
                 note_gesture(s);
-                return self.frame(seq, s.click_at(x, y), false);
+                match s.pointer_event(kind, x, y, click_count, capture) {
+                    Ok(Some(snap)) => return self.frame(seq, Ok(snap), false),
+                    Ok(None) => return true,
+                    Err(e) => e,
+                }
+            }
+            C::SaveLinkAs(href) => {
+                note_gesture(s);
+                return self.unit(seq, s.trigger_link_download(&href));
             }
             C::OpenLinkAt(x, y) => {
                 note_gesture(s);
@@ -136,11 +150,19 @@ impl WorkerCtx {
             }
             C::Key(spec) => {
                 note_gesture(s);
-                return self.frame(seq, dispatch_key(s, &spec), false);
+                match dispatch_key(s, &spec) {
+                    Ok(Some(snap)) => return self.frame(seq, Ok(snap), false),
+                    Ok(None) => return true,
+                    Err(e) => e,
+                }
             }
             C::InsertText(text) => {
                 note_gesture(s);
-                return self.frame(seq, insert_text(s, &text), false);
+                match insert_text(s, &text) {
+                    Ok(Some(snap)) => return self.frame(seq, Ok(snap), false),
+                    Ok(None) => return true,
+                    Err(e) => e,
+                }
             }
             C::Find { query, step } => match s.find_in_page(&query, step) {
                 Ok((res, snap)) => {

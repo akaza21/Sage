@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -23,30 +24,40 @@ const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 type PopupSenderMap = Arc<Mutex<HashMap<String, mpsc::SyncSender<(String, String)>>>>;
 type DestroyedFlagMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
+fn identity_trace(args: std::fmt::Arguments<'_>) {
+    if std::env::var_os("SAGE_BROWSER_IDENTITY_TRACE").is_some() {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), "[w56-id-trace] {args}");
+    }
+}
+
+fn close_target_async(bus: &CdpPipeBus, target_id: &str) {
+    if !target_id.is_empty() {
+        let _ =
+            bus.send_command_async(None, "Target.closeTarget", json!({ "targetId": target_id }));
+    }
+}
+
 pub(super) fn apply_client_identity(
     bus: &CdpPipeBus,
     sid: &str,
     identity: &ClientIdentity,
     is_worker: bool,
 ) {
-    if is_worker {
+    let method = if is_worker {
         let _ = bus.send_command_async(
             Some(sid),
-            "Network.setUserAgentOverride",
-            identity.ua_override.clone(),
+            "Network.enable",
+            json!({ "maxTotalBufferSize": 1_048_576, "maxResourceBufferSize": 262_144, "maxPostDataSize": 0 }),
         );
-        let _ = bus.send_command_async(
-            Some(sid),
-            "Network.setExtraHTTPHeaders",
-            json!({ "headers": identity.worker_ch_headers }),
-        );
+        "Network.setUserAgentOverride"
     } else {
-        let _ = bus.send_command_async(
-            Some(sid),
-            "Emulation.setUserAgentOverride",
-            identity.ua_override.clone(),
-        );
-    }
+        "Emulation.setUserAgentOverride"
+    };
+    let _ = bus.send_command_async(Some(sid), method, identity.ua_override.clone());
+    identity_trace(format_args!(
+        "apply_client_identity sid={sid} is_worker={is_worker} method={method}"
+    ));
 }
 
 pub(super) struct SharedBrowserHost {
@@ -59,6 +70,7 @@ pub(super) struct SharedBrowserHost {
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
     creating_count: Arc<AtomicUsize>,
+    window_max_dims: Mutex<(u32, u32)>,
     target: Mutex<LaunchedTarget>,
 }
 
@@ -137,6 +149,38 @@ impl SharedBrowserHost {
         lock(&self.destroyed_flags).remove(opener_target_id);
     }
 
+    pub(super) fn ensure_window_covers(&self, target_id: &str, min_w: u32, min_h: u32) {
+        // S-031: `--headless=new` runs a real browser window whose top tabstrip/omnibox chrome
+        // consumes ~100-140 px; pad outer window bounds so inner WebContents always covers the
+        // requested CSS viewport without Emulation letterboxing or black bands.
+        let (want_w, want_h) = (min_w.clamp(240, 4096), min_h.clamp(240, 4096));
+        let (cur_w, cur_h) = *lock(&self.window_max_dims);
+        if want_w <= cur_w && want_h <= cur_h {
+            return;
+        }
+        let (next_w, next_h) = (cur_w.max(want_w), cur_h.max(want_h));
+        let t = super::cdp_pipe::INPUT_TIMEOUT;
+        let Ok(win) = self.bus.send_command_timeout(
+            None,
+            "Browser.getWindowForTarget",
+            json!({ "targetId": target_id }),
+            t,
+        ) else {
+            return;
+        };
+        let Some(window_id) = win["windowId"].as_i64() else {
+            return;
+        };
+        let bounds = json!({ "windowId": window_id, "bounds": { "width": next_w.saturating_add(64), "height": next_h.saturating_add(180) } });
+        if self
+            .bus
+            .send_command_timeout(None, "Browser.setWindowBounds", bounds, t)
+            .is_ok()
+        {
+            *lock(&self.window_max_dims) = (next_w, next_h);
+        }
+    }
+
     pub(super) fn attach_existing_target_session(&self, target_id: &str) -> Result<String, String> {
         let session_id = self.bus.attach_target_id(target_id).inspect_err(|_| {
             self.close_page_target(target_id, None);
@@ -151,13 +195,7 @@ impl SharedBrowserHost {
         }
         self.unregister_popup_listener(target_id);
         lock(&self.known_targets).remove(target_id);
-        if !target_id.is_empty() {
-            let _ = self.bus.send_command_async(
-                None,
-                "Target.closeTarget",
-                json!({ "targetId": target_id }),
-            );
-        }
+        close_target_async(&self.bus, target_id);
     }
 
     fn install_browser_target_guard(&self) {
@@ -175,29 +213,26 @@ impl SharedBrowserHost {
                     return;
                 }
                 let method = msg["method"].as_str().unwrap_or("");
+                let ptr_str = |p: &str| msg.pointer(p).and_then(Value::as_str);
                 if method == "Target.attachedToTarget" {
-                    if let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_str)
+                    if let Some(sid) = ptr_str("/params/sessionId")
                         && let Some(bus) = bus.upgrade()
                     {
-                        let ttype = msg
-                            .pointer("/params/targetInfo/type")
-                            .and_then(Value::as_str);
+                        let ttype = ptr_str("/params/targetInfo/type");
                         let waiting = msg
                             .pointer("/params/waitingForDebugger")
                             .and_then(Value::as_bool)
                             .unwrap_or(false);
-                        tracing::debug!(
-                            target_type = ?ttype,
-                            url = msg.pointer("/params/targetInfo/url").and_then(serde_json::Value::as_str).unwrap_or(""),
-                            waiting,
-                            "CDP Target.attachedToTarget"
-                        );
+                        let url = ptr_str("/params/targetInfo/url").unwrap_or("");
+                        let parent_sid = msg["sessionId"].as_str().unwrap_or("<browser>");
+                        identity_trace(format_args!(
+                            "Target.attachedToTarget parent_sid={parent_sid} child_sid={sid} type={ttype:?} waiting={waiting} url={url}"
+                        ));
                         let is_worker =
                             matches!(ttype, Some("worker" | "shared_worker" | "service_worker"));
                         apply_client_identity(&bus, sid, &identity, is_worker);
-                        // W53-P3-5: recurse auto-attach on both iframes and workers (no `filter`,
-                        // since session-level Target.setAutoAttach rejects `filter` on non-browser
-                        // targets) so nested dedicated workers inherit client identity before running.
+                        // W53-P3-5: recurse auto-attach on iframes/workers without `filter` so
+                        // nested dedicated workers inherit client identity before running.
                         if matches!(ttype, Some("iframe" | "worker")) {
                             let _ = bus.send_command_async(
                                 Some(sid),
@@ -216,18 +251,22 @@ impl SharedBrowserHost {
                     return;
                 }
                 if method == "Target.targetDestroyed"
-                    && let Some(tid) = msg.pointer("/params/targetId").and_then(Value::as_str)
+                    && let Some(tid) = ptr_str("/params/targetId")
                 {
                     lock(&known).remove(tid);
                     lock(&senders).remove(tid);
                     if let Some(flag) = lock(&destroyed).remove(tid) {
                         flag.store(true, Ordering::Release);
                     }
+                    if let Some(bus) = bus.upgrade() {
+                        bus.wake_session_for_target(tid);
+                    }
                     return;
                 }
                 let mut known_guard = lock(&known);
                 let action =
                     classify_popup_target(&msg, &known_guard, creating.load(Ordering::Acquire) > 0);
+                let mut wake_opener = None;
                 let close_tid = match action {
                     PopupTargetAction::Adopt {
                         opener_id,
@@ -239,6 +278,7 @@ impl SharedBrowserHost {
                             .is_some_and(|tx| tx.try_send((target_id.clone(), url)).is_ok());
                         if delivered {
                             known_guard.insert(target_id);
+                            wake_opener = Some(opener_id);
                             None
                         } else {
                             Some(target_id)
@@ -248,14 +288,15 @@ impl SharedBrowserHost {
                     PopupTargetAction::Ignore => None,
                 };
                 drop(known_guard);
+                if let Some(opener_id) = wake_opener
+                    && let Some(bus) = bus.upgrade()
+                {
+                    bus.wake_session_for_target(&opener_id);
+                }
                 if let Some(tid) = close_tid
                     && let Some(bus) = bus.upgrade()
                 {
-                    let _ = bus.send_command_async(
-                        None,
-                        "Target.closeTarget",
-                        json!({ "targetId": tid }),
-                    );
+                    close_target_async(&bus, &tid);
                 }
             }));
         let _ = self.bus.send_command(
@@ -276,10 +317,7 @@ impl SharedBrowserHost {
         let _ = self.bus.send_command(
             None,
             "Target.setAutoAttach",
-            json!({
-                "autoAttach": true, "waitForDebuggerOnStart": true,
-                "flatten": true, "filter": filter,
-            }),
+            json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": filter }),
         );
     }
 
@@ -287,25 +325,20 @@ impl SharedBrowserHost {
         let Ok(res) = self.bus.send_command(None, "Target.getTargets", json!({})) else {
             return;
         };
-        let Some(infos) = res["targetInfos"].as_array() else {
-            return;
-        };
-        for info in infos {
+        for info in res["targetInfos"].as_array().into_iter().flatten() {
             if info["type"].as_str() == Some("page")
                 && let Some(tid) = info["targetId"].as_str()
                 && tid != keep_target_id
             {
-                let _ = self.bus.send_command_async(
-                    None,
-                    "Target.closeTarget",
-                    json!({ "targetId": tid }),
-                );
+                close_target_async(&self.bus, tid);
             }
         }
     }
 }
 
 static SHARED_HOST: Mutex<Weak<SharedBrowserHost>> = Mutex::new(Weak::new());
+static LAST_PROBE_FAILURE: Mutex<Option<Instant>> = Mutex::new(None);
+const PROBE_FAILURE_BACKOFF: Duration = Duration::from_secs(5);
 
 fn live_shared_host() -> Option<Arc<SharedBrowserHost>> {
     SHARED_HOST
@@ -330,12 +363,9 @@ pub fn shared_host_memory_bytes() -> u64 {
 /// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently
 /// running shared Chromium host (`BP-7`, `P3-9`). Returns `false` if no shared host is alive.
 pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool {
-    let Some(host) = lock(&SHARED_HOST).upgrade() else {
+    let Some(host) = lock(&SHARED_HOST).upgrade().filter(|h| h.is_alive()) else {
         return false;
     };
-    if !host.is_alive() {
-        return false;
-    }
     let Ok((target_id, session_id)) = host.create_page_target() else {
         return false;
     };
@@ -348,6 +378,7 @@ pub(super) fn acquire_shared_host_tab(
     binary: &Path,
     width: u32,
     height: u32,
+    display_scale: f64,
     persistent_profile_dir: Option<&Path>,
 ) -> Result<(Arc<SharedBrowserHost>, String, String, bool), String> {
     let mut slot = lock(&SHARED_HOST);
@@ -360,17 +391,26 @@ pub(super) fn acquire_shared_host_tab(
             host.terminate_and_release_lock();
         }
     }
+    if let Some(failed_at) = *lock(&LAST_PROBE_FAILURE)
+        && failed_at.elapsed() < PROBE_FAILURE_BACKOFF
+    {
+        return Err(
+            "Browser engine is recovering after a startup check; retry shortly.".to_owned(),
+        );
+    }
     let (profile, ephemeral_fallback) = match persistent_profile_dir {
         Some(dir) => prepare_browser_profile(dir)?,
         None => (prepare_ephemeral_profile()?, false),
     };
     let download_staging_dir = profile.dir.join("downloads-staging");
-    let (w, h) = (width.max(1920), height.max(1200));
-    let target = spawn_headless_target(binary, w, h, None, Some(profile))?;
+    let (w, h) = (width.clamp(240, 4096), height.clamp(240, 4096));
+    let target = spawn_headless_target(binary, w, h, Some(display_scale), None, Some(profile))?;
     let bus = Arc::clone(&target.bus);
     let version_info = target.version_info.clone();
-    // W53-P2-3 / W54-P3-6: fail closed before switching global download staging.
-    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info)?;
+    // W53-P2-3 / W54-P3-6 / W55-P3-5: fail closed with short backoff before switching staging.
+    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info)
+        .inspect(|_| *lock(&LAST_PROBE_FAILURE) = None)
+        .inspect_err(|_| *lock(&LAST_PROBE_FAILURE) = Some(Instant::now()))?;
     let download_host_gen = super::downloads::configure_download_staging(
         download_staging_dir.clone(),
         Some(Arc::downgrade(&bus)),
@@ -392,10 +432,11 @@ pub(super) fn acquire_shared_host_tab(
         download_host_gen,
         download_staging_dir,
         client_identity,
-        known_targets: Arc::new(Mutex::new(HashSet::new())),
-        popup_senders: Arc::new(Mutex::new(HashMap::new())),
-        destroyed_flags: Arc::new(Mutex::new(HashMap::new())),
-        creating_count: Arc::new(AtomicUsize::new(0)),
+        known_targets: Default::default(),
+        popup_senders: Default::default(),
+        destroyed_flags: Default::default(),
+        creating_count: Default::default(),
+        window_max_dims: Mutex::new((0, 0)),
         target: Mutex::new(target),
     });
     let (target_id, session_id) = host.create_page_target()?;

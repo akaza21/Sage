@@ -144,7 +144,7 @@ pub fn publish_staged(
     }
 }
 
-fn publish_cross_volume(
+pub(crate) fn publish_cross_volume(
     staging_path: &Path,
     folder: &Path,
     name: &str,
