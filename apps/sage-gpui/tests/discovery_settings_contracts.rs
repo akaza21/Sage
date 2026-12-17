@@ -254,7 +254,8 @@ fn settings_data_browser_and_title_model_persistence_contracts() {
         .expect("add pinned app");
     assert_eq!(apps.len(), 1);
     let app_id = apps[0].id.clone();
-    let store = PinnedAppStore::open(&profile.join(PINNED_APPS_FILE_NAME));
+    let store =
+        PinnedAppStore::open(&profile.join(PINNED_APPS_FILE_NAME)).expect("open pinned store");
     let updated = store
         .update(
             &app_id,

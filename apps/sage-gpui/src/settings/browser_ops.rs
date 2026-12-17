@@ -284,11 +284,12 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async move {
                     let path = runtime.profile_dir().join(PINNED_APPS_FILE_NAME);
-                    let store = PinnedAppStore::open(&path);
+                    let store = PinnedAppStore::open(&path).map_err(|e| e.to_string())?;
                     store.update(&app_id, patch).map_err(|e| e.to_string())?;
                     runtime.emit(BackendEvent::PinnedAppsChanged);
                     store
                         .list_for_project(project_id.as_deref())
+                        .map(|(_, apps)| apps)
                         .map_err(|e| e.to_string())
                 })
                 .await;

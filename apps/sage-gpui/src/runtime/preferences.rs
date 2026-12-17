@@ -267,13 +267,22 @@ impl BackendRuntime {
         self.active_turn_chat_ids().len()
     }
 
-    fn pinned_app_store(&self) -> PinnedAppStore {
+    fn pinned_app_store(&self) -> AppResult<PinnedAppStore> {
         PinnedAppStore::open(
             &self
                 .inner
                 .profile_dir
                 .join(sage_workbench_store::PINNED_APPS_FILE_NAME),
         )
+        .map_err(|e| AppError::InvalidRequest(e.to_string()))
+    }
+
+    pub(crate) fn accept_pinned_apps_rev(&self, rev: u64) -> bool {
+        let prev = self
+            .inner
+            .applied_pinned_apps_rev
+            .fetch_max(rev, std::sync::atomic::Ordering::AcqRel);
+        rev >= prev
     }
 
     fn build_pinned_app_record(
@@ -306,10 +315,34 @@ impl BackendRuntime {
         })
     }
 
-    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
-        self.pinned_app_store()
+    pub(crate) fn pinned_apps_with_rev(
+        &self,
+        project_id: Option<&str>,
+    ) -> AppResult<(u64, Vec<PinnedAppRecord>)> {
+        self.pinned_app_store()?
             .list_for_project(project_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))
+    }
+
+    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
+        self.pinned_apps_with_rev(project_id)
+            .map(|(_, apps)| apps)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn add_pinned_app_with_rev(
+        &self,
+        title: &str,
+        raw_url: &str,
+        project_id: Option<&str>,
+    ) -> AppResult<(u64, Vec<PinnedAppRecord>)> {
+        let record = Self::build_pinned_app_record(title, raw_url, project_id)?;
+        let res = self
+            .pinned_app_store()?
+            .insert_and_list(record, project_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        self.emit(BackendEvent::PinnedAppsChanged);
+        Ok(res)
     }
 
     pub fn add_pinned_app(
@@ -318,15 +351,23 @@ impl BackendRuntime {
         raw_url: &str,
         project_id: Option<&str>,
     ) -> AppResult<Vec<PinnedAppRecord>> {
+        self.add_pinned_app_with_rev(title, raw_url, project_id)
+            .map(|(_, apps)| apps)
+    }
+
+    pub(crate) fn toggle_pinned_app_with_rev(
+        &self,
+        title: &str,
+        raw_url: &str,
+        project_id: Option<&str>,
+    ) -> AppResult<(bool, u64, Vec<PinnedAppRecord>)> {
         let record = Self::build_pinned_app_record(title, raw_url, project_id)?;
-        let store = self.pinned_app_store();
-        store
-            .insert(record)
+        let res = self
+            .pinned_app_store()?
+            .toggle_url(record, project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         self.emit(BackendEvent::PinnedAppsChanged);
-        store
-            .list_for_project(project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))
+        Ok(res)
     }
 
     pub fn toggle_pinned_app(
@@ -335,13 +376,8 @@ impl BackendRuntime {
         raw_url: &str,
         project_id: Option<&str>,
     ) -> AppResult<(bool, Vec<PinnedAppRecord>)> {
-        let record = Self::build_pinned_app_record(title, raw_url, project_id)?;
-        let res = self
-            .pinned_app_store()
-            .toggle_url(record, project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        self.emit(BackendEvent::PinnedAppsChanged);
-        Ok(res)
+        self.toggle_pinned_app_with_rev(title, raw_url, project_id)
+            .map(|(pinned, _, apps)| (pinned, apps))
     }
 
     pub fn delete_pinned_app(
@@ -349,13 +385,14 @@ impl BackendRuntime {
         id: &str,
         project_id: Option<&str>,
     ) -> AppResult<Vec<PinnedAppRecord>> {
-        let store = self.pinned_app_store();
+        let store = self.pinned_app_store()?;
         store
             .delete(id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         self.emit(BackendEvent::PinnedAppsChanged);
         store
             .list_for_project(project_id)
+            .map(|(_, apps)| apps)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))
     }
 

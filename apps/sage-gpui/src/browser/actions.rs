@@ -140,11 +140,11 @@ impl BrowserPane {
         {
             return;
         }
-        self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
-        self.last_synced_display_scale = next.display_scale;
         if self.worker.is_none() {
             return;
         }
+        self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
+        self.last_synced_display_scale = next.display_scale;
         self.resize_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SYNC_DEBOUNCE).await;
             let _ = this.update(cx, |this, cx| {

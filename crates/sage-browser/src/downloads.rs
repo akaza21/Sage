@@ -8,7 +8,6 @@ use sage_core::browser_url::admit_url;
 pub(crate) mod folder;
 pub(crate) mod io;
 pub(crate) mod placeholder;
-pub(crate) mod reservation;
 pub(crate) mod staging;
 pub(crate) mod worker;
 

@@ -135,14 +135,18 @@ impl BrowserPane {
     ) {
         let runtime = self.state.read(cx).runtime.clone();
         self.pin_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let apps = cx
+            let outcome = cx
                 .background_executor()
-                .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
+                .spawn(async move { runtime.pinned_apps_with_rev(project_id.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_refresh_task = None;
-                this.pinned_apps = apps;
-                cx.notify();
+                if let Ok((rev, apps)) = outcome
+                    && this.state.read(cx).runtime.accept_pinned_apps_rev(rev)
+                {
+                    this.pinned_apps = apps;
+                    cx.notify();
+                }
             });
         }));
     }
@@ -209,13 +213,15 @@ impl BrowserPane {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime.toggle_pinned_app(&label, &normalized, project_id.as_deref())
+                    runtime.toggle_pinned_app_with_rev(&label, &normalized, project_id.as_deref())
                 })
                 .await;
             state.update(cx, |s, cx| {
                 match outcome {
-                    Ok((pinned, updated)) => {
-                        if let Some(b) = browser {
+                    Ok((pinned, rev, updated)) => {
+                        if s.runtime.accept_pinned_apps_rev(rev)
+                            && let Some(b) = browser
+                        {
                             let _ = b.update(cx, |pane, cx| {
                                 pane.pinned_apps = updated;
                                 cx.notify();
@@ -253,17 +259,19 @@ impl BrowserPane {
         let runtime = self.state.read(cx).runtime.clone();
         let project_id = self.pinned_project_id.clone();
         self.pin_task = Some(cx.spawn(async move |this, cx| {
-            let outcome =
-                cx.background_executor()
-                    .spawn(async move {
-                        runtime.add_pinned_app(&title, &normalized, project_id.as_deref())
-                    })
-                    .await;
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    runtime.add_pinned_app_with_rev(&title, &normalized, project_id.as_deref())
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_task = None;
                 match outcome {
-                    Ok(updated) => {
-                        this.pinned_apps = updated;
+                    Ok((rev, updated)) => {
+                        if this.state.read(cx).runtime.accept_pinned_apps_rev(rev) {
+                            this.pinned_apps = updated;
+                        }
                         this.pin_form_open = false;
                         this.pending_clear_pin_inputs = true;
                         this.state.update(cx, |s, cx| {
@@ -272,7 +280,7 @@ impl BrowserPane {
                             cx.notify();
                         });
                     }
-                    Err(err) => this.toast(format!("Could not pin app: {err}"), true, cx),
+                    Err(err) => this.toast(err.to_string(), true, cx),
                 }
                 cx.notify();
             });

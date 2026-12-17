@@ -9,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
@@ -309,6 +310,7 @@ pub(super) fn render_console_drawer(
                         .child(
                             div()
                                 .id("browser-console-close")
+                                .debug_selector(|| "browser-console-close".into())
                                 .size(px(22.0))
                                 .rounded(px(4.0))
                                 .flex()
@@ -316,6 +318,7 @@ pub(super) fn render_console_drawer(
                                 .justify_center()
                                 .cursor_pointer()
                                 .hover(|h| h.bg(p.row_hover))
+                                .tooltip(|win, cx| Tooltip::new("Close console").build(win, cx))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_console_drawer(cx);
                                 }))
@@ -334,11 +337,9 @@ pub(super) fn render_console_drawer(
 const MAX_CONSOLE_EVENT_BYTES: usize = 2048;
 
 fn push_bounded_utf8(out: &mut String, piece: &str) {
-    let rem = MAX_CONSOLE_EVENT_BYTES.saturating_sub(out.len());
-    if rem == 0 {
-        return;
-    }
-    let mut end = piece.len().min(rem);
+    let mut end = piece
+        .len()
+        .min(MAX_CONSOLE_EVENT_BYTES.saturating_sub(out.len()));
     while end > 0 && !piece.is_char_boundary(end) {
         end -= 1;
     }
@@ -359,25 +360,23 @@ pub(super) fn extract_cdp_console_event(msg: &Value) -> Option<(String, String)>
                 if text.len() >= MAX_CONSOLE_EVENT_BYTES {
                     break;
                 }
-                let owned: Option<String>;
-                let slice: Option<&str> = match arg.get("value") {
-                    Some(Value::String(s)) => Some(s.as_str()),
-                    Some(Value::Null) => Some("null"),
-                    Some(other) => {
-                        owned = Some(other.to_string());
-                        owned.as_deref()
-                    }
-                    None => arg
+                let piece: std::borrow::Cow<'_, str> = match arg.get("value") {
+                    Some(Value::String(s)) => s.as_str().into(),
+                    Some(Value::Null) => "null".into(),
+                    Some(other) => other.to_string().into(),
+                    None => match arg
                         .get("description")
+                        .or_else(|| arg.get("type"))
                         .and_then(Value::as_str)
-                        .or_else(|| arg.get("type").and_then(Value::as_str)),
+                    {
+                        Some(s) => s.into(),
+                        None => continue,
+                    },
                 };
-                if let Some(piece) = slice {
-                    if !text.is_empty() && text.len() < MAX_CONSOLE_EVENT_BYTES {
-                        text.push(' ');
-                    }
-                    push_bounded_utf8(&mut text, piece);
+                if !text.is_empty() && text.len() < MAX_CONSOLE_EVENT_BYTES {
+                    text.push(' ');
                 }
+                push_bounded_utf8(&mut text, &piece);
             }
             (!text.is_empty()).then_some((level, text))
         }

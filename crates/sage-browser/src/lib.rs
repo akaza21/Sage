@@ -103,15 +103,8 @@ pub use devtools::transport::{
 };
 pub use downloads::folder::file_types::{is_dangerous, is_dangerous_mime};
 pub use downloads::folder::{
-    Claimed as ClaimedDownloadFolder, Plan as DownloadPlan,
     admit_folder_before as admit_download_folder_before, default_downloads_dir,
-    is_unc_path as is_unc_download_path, plan_before as plan_download_before, sanitize_file_name,
-    unique_destination_before,
-};
-#[cfg(any(test, feature = "test-support"))]
-pub use downloads::folder::{
-    admit_folder as admit_download_folder, folder_of_choice, plan as plan_download,
-    unique_destination,
+    is_unc_path as is_unc_download_path, sanitize_file_name,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::io::test_deadline as download_test_deadline;
@@ -120,7 +113,6 @@ pub use downloads::io::{
     acquire as acquire_download_io, executor as download_executor,
 };
 pub use downloads::placeholder::Placeholder as DownloadPlaceholder;
-pub use downloads::reservation::Reservation;
 pub use downloads::staging::{PublishMode as DownloadPublishMode, publish_staged};
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::worker::flush as flush_downloads;

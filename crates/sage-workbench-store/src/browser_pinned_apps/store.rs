@@ -1,6 +1,9 @@
 use std::{
     path::Path,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -14,6 +17,20 @@ use super::types::{
 };
 
 const SCHEMA_VERSION: i64 = 2;
+static PINNED_STORE_REV: AtomicU64 = AtomicU64::new(1);
+
+fn bump_store_rev() -> u64 {
+    PINNED_STORE_REV.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+fn map_write_err(err: rusqlite::Error) -> PinnedAppError {
+    if let rusqlite::Error::SqliteFailure(code, _) = &err
+        && code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+    {
+        return PinnedAppError::AlreadyPinned;
+    }
+    PinnedAppError::Database(err)
+}
 
 #[derive(Clone)]
 pub struct PinnedAppStore {
@@ -21,24 +38,14 @@ pub struct PinnedAppStore {
 }
 
 impl PinnedAppStore {
-    pub fn open(path: &Path) -> Self {
-        let connection =
-            open_connection(path.to_str().unwrap_or(":memory:")).unwrap_or_else(|error| {
-                tracing::warn!("pinned browser apps store fallback to memory: {error}");
-                open_connection(":memory:").expect("in-memory sqlite")
-            });
-        Self {
+    pub fn open(path: &Path) -> Result<Self, PinnedAppError> {
+        let path_str = path.to_str().ok_or(PinnedAppError::Invalid(
+            "pinned app database path is not UTF-8",
+        ))?;
+        let connection = open_connection(path_str)?;
+        Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn in_memory() -> Self {
-        Self {
-            connection: Arc::new(Mutex::new(
-                open_connection(":memory:").expect("in-memory sqlite"),
-            )),
-        }
+        })
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Connection>, PinnedAppError> {
@@ -50,39 +57,34 @@ impl PinnedAppStore {
     pub fn list_for_project(
         &self,
         project_id: Option<&str>,
-    ) -> Result<Vec<PinnedAppRecord>, PinnedAppError> {
+    ) -> Result<(u64, Vec<PinnedAppRecord>), PinnedAppError> {
         let conn = self.lock()?;
-        list_in_conn(&conn, project_id)
+        // Capture revision before reading so any concurrent commit bumps past this value.
+        let rev = PINNED_STORE_REV.load(Ordering::Acquire);
+        Ok((rev, list_in_conn(&conn, project_id)?))
     }
 
-    pub fn get(&self, app_id: &str) -> Result<Option<PinnedAppRecord>, PinnedAppError> {
-        let conn = self.lock()?;
-        Ok(conn
-            .query_row(
-                "SELECT id,title,url,allowed_origin,icon_kind,icon_value,scope,project_id,
-                        agent_access,keep_alive,sort_order,last_active_at,created_at
-                 FROM pinned_browser_apps WHERE id = ?1",
-                params![app_id],
-                decode_row,
-            )
-            .optional()?)
-    }
-
-    pub fn insert(&self, mut record: PinnedAppRecord) -> Result<PinnedAppRecord, PinnedAppError> {
+    pub fn insert_and_list(
+        &self,
+        mut record: PinnedAppRecord,
+        project_id: Option<&str>,
+    ) -> Result<(u64, Vec<PinnedAppRecord>), PinnedAppError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         insert_in_tx(&tx, &mut record)?;
+        let list = list_in_conn(&tx, project_id)?;
+        let rev = bump_store_rev();
         tx.commit()?;
-        Ok(record)
+        Ok((rev, list))
     }
 
     /// Atomically toggles a pinned app by `(project_id, url)` inside a single write-locked
-    /// SQLite transaction (`W51-P3-3`), returning `(now_pinned, updated_list)`.
+    /// SQLite transaction (`W51-P3-3`, `W52-P3-2`), returning `(now_pinned, rev, updated_list)`.
     pub fn toggle_url(
         &self,
         mut record: PinnedAppRecord,
         project_id: Option<&str>,
-    ) -> Result<(bool, Vec<PinnedAppRecord>), PinnedAppError> {
+    ) -> Result<(bool, u64, Vec<PinnedAppRecord>), PinnedAppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let deleted = tx.execute(
@@ -97,8 +99,9 @@ impl PinnedAppStore {
             true
         };
         let list = list_in_conn(&tx, project_id)?;
+        let rev = bump_store_rev();
         tx.commit()?;
-        Ok((pinned, list))
+        Ok((pinned, rev, list))
     }
 
     pub fn update(
@@ -107,7 +110,7 @@ impl PinnedAppStore {
         patch: PinnedAppPatch,
     ) -> Result<PinnedAppRecord, PinnedAppError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut current = tx
             .query_row(
                 "SELECT id,title,url,allowed_origin,icon_kind,icon_value,scope,project_id,
@@ -180,17 +183,22 @@ impl PinnedAppStore {
                 current.agent_access.as_str(),
                 i64::from(current.keep_alive),
             ],
-        )?;
+        )
+        .map_err(map_write_err)?;
+        bump_store_rev();
         tx.commit()?;
         Ok(current)
     }
 
     pub fn delete(&self, app_id: &str) -> Result<bool, PinnedAppError> {
-        let conn = self.lock()?;
-        let changed = conn.execute(
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
             "DELETE FROM pinned_browser_apps WHERE id = ?1",
             params![app_id],
         )?;
+        bump_store_rev();
+        tx.commit()?;
         Ok(changed > 0)
     }
 }
@@ -227,13 +235,29 @@ fn open_connection(path: &str) -> rusqlite::Result<Connection> {
         )?;
     }
     if version < SCHEMA_VERSION {
-        tx.execute_batch(
+        // W52-P3-1: retain the most recently active row per (project, url), tie-breaking by rowid.
+        let deleted = tx.execute(
             "DELETE FROM pinned_browser_apps
              WHERE rowid NOT IN (
-               SELECT MIN(rowid) FROM pinned_browser_apps
-               GROUP BY COALESCE(project_id, ''), url
-             );
-             CREATE UNIQUE INDEX IF NOT EXISTS idx_pinned_apps_scope_url
+               SELECT a.rowid FROM pinned_browser_apps a
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM pinned_browser_apps b
+                 WHERE COALESCE(b.project_id, '') = COALESCE(a.project_id, '')
+                   AND b.url = a.url
+                   AND (b.last_active_at > a.last_active_at
+                        OR (b.last_active_at = a.last_active_at AND b.rowid > a.rowid))
+               )
+             )",
+            [],
+        )?;
+        if deleted > 0 {
+            tracing::info!(
+                deleted,
+                "pinned_browser_apps v2 migration deduplicated rows"
+            );
+        }
+        tx.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_pinned_apps_scope_url
                ON pinned_browser_apps(COALESCE(project_id, ''), url);",
         )?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -301,7 +325,8 @@ fn insert_in_tx(
             record.last_active_at,
             record.created_at,
         ],
-    )?;
+    )
+    .map_err(map_write_err)?;
     Ok(())
 }
 
@@ -325,78 +350,4 @@ fn decode_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PinnedAppRecord> {
         last_active_at: row.get(11)?,
         created_at: row.get(12)?,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use sage_core::time::now_millis;
-
-    use super::super::types::{canonical_origin, default_access_for_url};
-    use super::*;
-
-    fn sample(id: &str, url: &str) -> PinnedAppRecord {
-        let (parsed, origin) = canonical_origin(url).unwrap();
-        let now = now_millis();
-        PinnedAppRecord {
-            id: id.into(),
-            title: "Sample".into(),
-            url: parsed.to_string(),
-            allowed_origin: origin,
-            icon_kind: PinnedAppIconKind::Monogram,
-            icon_value: Some("SA".into()),
-            scope: PinnedAppScope::Global,
-            project_id: None,
-            agent_access: default_access_for_url(&parsed),
-            keep_alive: false,
-            sort_order: 0,
-            last_active_at: now,
-            created_at: now,
-        }
-    }
-
-    #[test]
-    fn crud_scope_filtering_and_sensitive_origin_defaults() {
-        let store = PinnedAppStore::in_memory();
-        let gh = store
-            .insert(sample("app_gh", "https://github.com/pulls"))
-            .unwrap();
-        assert_eq!(gh.agent_access, PinnedAppAccess::ReadOnly);
-
-        let google_auth = store
-            .insert(sample("app_auth", "https://accounts.google.com/signin"))
-            .unwrap();
-        assert_eq!(google_auth.agent_access, PinnedAppAccess::Off);
-
-        let mut proj = sample("app_jira", "https://acme.atlassian.net/jira");
-        proj.scope = PinnedAppScope::Project;
-        proj.project_id = Some("proj-1".into());
-        store.insert(proj).unwrap();
-
-        assert_eq!(store.list_for_project(Some("proj-1")).unwrap().len(), 3);
-        assert_eq!(store.list_for_project(Some("proj-2")).unwrap().len(), 2);
-
-        assert!(store.delete("app_auth").unwrap());
-        assert!(store.get("app_auth").unwrap().is_none());
-    }
-
-    #[test]
-    fn keep_alive_override_is_capped_at_two() {
-        let store = PinnedAppStore::in_memory();
-        for idx in 1..=3 {
-            let mut rec = sample(
-                &format!("app_{idx}"),
-                &format!("https://example-{idx}.com/"),
-            );
-            rec.keep_alive = idx <= 2;
-            store.insert(rec).unwrap();
-        }
-        let err = store.update(
-            "app_3",
-            PinnedAppPatch {
-                keep_alive: Some(true),
-                ..Default::default()
-            },
-        );
-        assert!(err.is_err());
-    }
 }

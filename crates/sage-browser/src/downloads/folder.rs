@@ -2,81 +2,14 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod file_types;
 
-use super::{
-    io::Deadline,
-    placeholder::{self, Placeholder},
-};
+use super::{io::Deadline, placeholder};
 
 use file_types::RESERVED_STEMS;
-pub(crate) use file_types::{is_dangerous, is_dangerous_mime};
 
 const MAX_NAME_BYTES: usize = 200;
 const MAX_EXTENSION_BYTES: usize = 24;
 const MAX_SUFFIX: u32 = 99;
 const FALLBACK_NAME: &str = "download";
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Plan {
-    Silent(Placeholder),
-    Ask {
-        file_name: String,
-        remember: bool,
-        directory: Option<PathBuf>,
-    },
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn plan(
-    stored: Option<&Path>,
-    suggested: &str,
-    mime: Option<&str>,
-    taken: impl Fn(&Path) -> bool,
-) -> Plan {
-    plan_before(stored, suggested, mime, taken, super::io::test_deadline())
-}
-
-pub fn plan_before(
-    stored: Option<&Path>,
-    suggested: &str,
-    mime: Option<&str>,
-    taken: impl Fn(&Path) -> bool,
-    deadline: Deadline,
-) -> Plan {
-    let file_name = sanitize_file_name(suggested);
-    let dangerous = is_dangerous(&file_name) || mime.is_some_and(is_dangerous_mime);
-    let Some(folder) = stored.and_then(|path| admit_folder_before(path, deadline)) else {
-        return Plan::Ask {
-            file_name,
-            remember: stored.is_none() || !dangerous,
-            directory: None,
-        };
-    };
-    if dangerous {
-        return Plan::Ask {
-            file_name,
-            remember: false,
-            directory: Some(folder),
-        };
-    }
-    match unique_destination_before(&folder, &file_name, taken, deadline) {
-        Some(reserved) => Plan::Silent(reserved),
-        None => Plan::Ask {
-            file_name,
-            remember: false,
-            directory: Some(folder),
-        },
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn folder_of_choice(chosen: &Path) -> Option<PathBuf> {
-    admit_folder(chosen.parent()?)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn admit_folder(path: &Path) -> Option<PathBuf> {
-    admit_folder_before(path, super::io::test_deadline())
-}
 
 pub fn is_unc_path(path: &Path) -> bool {
     let raw = path.to_string_lossy();
@@ -238,69 +171,4 @@ pub(crate) fn destination_candidates<'a>(
             && candidate.file_name().and_then(|value| value.to_str()) == Some(name.as_str()))
         .then_some(candidate)
     })
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn unique_destination(
-    folder: &Path,
-    file_name: &str,
-    taken: impl Fn(&Path) -> bool,
-) -> Option<Placeholder> {
-    unique_destination_before(folder, file_name, taken, super::io::test_deadline())
-}
-
-pub fn unique_destination_before(
-    folder: &Path,
-    file_name: &str,
-    taken: impl Fn(&Path) -> bool,
-    deadline: Deadline,
-) -> Option<Placeholder> {
-    unique_destination_with(folder, file_name, taken, deadline, placeholder::create)
-}
-
-fn unique_destination_with(
-    folder: &Path,
-    file_name: &str,
-    taken: impl Fn(&Path) -> bool,
-    deadline: Deadline,
-    mut create: impl FnMut(&Path) -> std::io::Result<Placeholder>,
-) -> Option<Placeholder> {
-    for candidate in destination_candidates(folder, file_name) {
-        deadline.check().ok()?;
-        if taken(&candidate) {
-            continue;
-        }
-        match create(&candidate) {
-            Ok(placeholder) => return Some(placeholder),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
-        }
-    }
-    None
-}
-
-#[derive(Debug, Default)]
-pub struct Claimed(Vec<String>);
-
-impl Claimed {
-    pub fn contains(&self, path: &Path) -> bool {
-        let path = path.to_string_lossy().to_lowercase();
-        self.0.contains(&path)
-    }
-}
-
-impl super::DownloadRegistry {
-    pub fn claimed(&self) -> Claimed {
-        Claimed(
-            self.destinations
-                .iter()
-                .filter(|(id, _)| {
-                    self.entries
-                        .get(id)
-                        .is_some_and(|entry| super::is_active(entry.state))
-                })
-                .map(|(_, path)| path.to_string_lossy().to_lowercase())
-                .collect(),
-        )
-    }
 }

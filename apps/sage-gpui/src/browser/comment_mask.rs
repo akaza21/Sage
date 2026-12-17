@@ -5,7 +5,9 @@ use sage_browser::{ElementRect, ElementViewport, PageElement, admit_screenshot, 
 use serde_json::Value;
 
 pub(super) const CAPTURE_SAFE_NOTICE: &str = "Couldn't capture this area safely";
-const MAX_CAPTURE_BGRA_BYTES: usize = 1_850_000;
+const MAX_CAPTURE_DIM: u32 = 1280;
+const MAX_CAPTURE_PIXELS: u64 = 1_000_000;
+const MAX_CAPTURE_BGRA_BYTES: usize = (MAX_CAPTURE_PIXELS as usize) * 4;
 
 /// Converts a picked element into a concise, human-readable label (never a raw HTML tag like `pre`).
 pub(super) fn readable_element_label(
@@ -114,6 +116,9 @@ pub(super) fn finalize_capture_png(
 ) -> Result<Vec<u8>, String> {
     if mask_rects.is_empty()
         && let Some((w, h)) = png_ihdr_dimensions(&raw_png)
+        && w <= MAX_CAPTURE_DIM
+        && h <= MAX_CAPTURE_DIM
+        && u64::from(w) * u64::from(h) <= MAX_CAPTURE_PIXELS
         && admit_screenshot(w, h, raw_png.len()).is_ok()
     {
         return Ok(raw_png);
@@ -130,20 +135,21 @@ pub(super) fn finalize_capture_png(
     if !mask_rects.is_empty() {
         mask_bgra_boxes(&mut bgra, w, h, mask_rects, css_size);
     }
-    let (ow, oh, encoded_bgra) = if bgra.len() > MAX_CAPTURE_BGRA_BYTES || w > 1920 || h > 1080 {
-        let byte_scale = ((MAX_CAPTURE_BGRA_BYTES as f64) / (bgra.len().max(1) as f64)).sqrt();
-        let dim_scale = (1920.0 / f64::from(w.max(1)))
-            .min(1080.0 / f64::from(h.max(1)))
-            .min(1.0);
-        let scale = byte_scale.min(dim_scale).min(1.0);
-        let (tw, th) = (
-            ((f64::from(w) * scale).floor() as u32).max(1),
-            ((f64::from(h) * scale).floor() as u32).max(1),
-        );
-        (tw, th, downsample_bgra(&bgra, w, h, tw, th))
-    } else {
-        (w, h, bgra)
-    };
+    let (ow, oh, encoded_bgra) =
+        if bgra.len() > MAX_CAPTURE_BGRA_BYTES || w > MAX_CAPTURE_DIM || h > MAX_CAPTURE_DIM {
+            let byte_scale = ((MAX_CAPTURE_BGRA_BYTES as f64) / (bgra.len().max(1) as f64)).sqrt();
+            let dim_scale = (f64::from(MAX_CAPTURE_DIM) / f64::from(w.max(1)))
+                .min(f64::from(MAX_CAPTURE_DIM) / f64::from(h.max(1)))
+                .min(1.0);
+            let scale = byte_scale.min(dim_scale).min(1.0);
+            let (tw, th) = (
+                ((f64::from(w) * scale).floor() as u32).max(1),
+                ((f64::from(h) * scale).floor() as u32).max(1),
+            );
+            (tw, th, downsample_bgra(&bgra, w, h, tw, th))
+        } else {
+            (w, h, bgra)
+        };
     let png = crate::mermaid::encode_bgra_png(ow, oh, &encoded_bgra)?;
     admit_screenshot(ow, oh, png.len()).map_err(|e| format!("{e:?}"))?;
     Ok(png)

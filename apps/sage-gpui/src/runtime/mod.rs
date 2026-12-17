@@ -175,6 +175,7 @@ pub(super) struct RuntimeInner {
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
     pub(crate) chat_page_load_delay_ms: std::sync::atomic::AtomicU64,
+    pub(crate) applied_pinned_apps_rev: std::sync::atomic::AtomicU64,
     pub events: broadcast::Sender<BackendEvent>,
 }
 
@@ -275,6 +276,7 @@ impl BackendRuntime {
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
             chat_page_load_delay_ms: std::sync::atomic::AtomicU64::new(0),
+            applied_pinned_apps_rev: std::sync::atomic::AtomicU64::new(0),
             events,
         });
         let weak = Arc::downgrade(&inner);
