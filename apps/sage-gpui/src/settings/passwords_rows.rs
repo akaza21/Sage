@@ -1,16 +1,17 @@
 //! Credential row and confirmation controls for the Settings -> Passwords section.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
-use super::ui::{card_section, divider, linear_card, status_badge};
+use super::ui::{card_section, divider, inline_pill, linear_card, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 pub(super) fn render_provider_card(
     view: &SettingsView,
@@ -133,23 +134,13 @@ pub(super) fn render_provider_card(
     .into_any_element()
 }
 
-fn pill() -> Div {
-    h_flex()
-        .h(px(26.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .items_center()
-        .gap(px(4.0))
-        .text_size(px(12.0))
-}
-
 pub(super) fn render_delete_all(
     view: &SettingsView,
     p: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     if !view.confirm_delete_all_passwords {
-        return pill()
+        return inline_pill()
             .id("passwords-delete-all")
             .border_1()
             .border_color(p.hairline_strong)
@@ -167,7 +158,7 @@ pub(super) fn render_delete_all(
     h_flex()
         .gap(px(6.0))
         .child(
-            pill()
+            inline_pill()
                 .id("passwords-delete-all-confirm")
                 .bg(p.danger_surface)
                 .border_1()
@@ -188,7 +179,7 @@ pub(super) fn render_delete_all(
                 .child("Confirm Delete All"),
         )
         .child(
-            pill()
+            inline_pill()
                 .id("passwords-delete-all-cancel")
                 .bg(p.row_selected)
                 .border_1()
@@ -253,20 +244,19 @@ pub(super) fn render_credential_row(
                 .gap(px(4.0))
                 .flex_shrink_0()
                 .child(
-                    pill()
+                    inline_pill()
                         .id(SharedString::from(format!("pw-copy-user-{idx}")))
                         .text_color(p.text_secondary)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.row_hover).text_color(p.text_primary))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(username.clone()));
-                            this.push_pw_toast("Copied username.", false, cx);
+                            copy_and_toast(&this.state, username.clone(), "Copied username.", cx);
                         }))
                         .child(Icon::new(IconName::User).xsmall())
                         .child("Copy user"),
                 )
                 .child(
-                    pill()
+                    inline_pill()
                         .id(SharedString::from(format!("pw-copy-pass-{idx}")))
                         .text_color(p.text_secondary)
                         .cursor_pointer()
@@ -290,7 +280,7 @@ fn render_row_delete(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     if !confirming {
-        return pill()
+        return inline_pill()
             .id(SharedString::from(format!("pw-del-{idx}")))
             .text_color(p.text_muted)
             .cursor_pointer()
@@ -305,7 +295,7 @@ fn render_row_delete(
     h_flex()
         .gap(px(4.0))
         .child(
-            pill()
+            inline_pill()
                 .id(SharedString::from(format!("pw-del-confirm-{idx}")))
                 .bg(p.danger_surface)
                 .border_1()
@@ -325,7 +315,7 @@ fn render_row_delete(
                 .child("Confirm"),
         )
         .child(
-            pill()
+            inline_pill()
                 .id(SharedString::from(format!("pw-del-cancel-{idx}")))
                 .bg(p.row_selected)
                 .border_1()

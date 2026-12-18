@@ -2,10 +2,9 @@
 //! paired with a visibility-gated 3-second auto-poll indicator.
 
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_resource_monitor::{
     ProcessCategory, ResourceAggregate, ResourceProcessSample, ResourceSnapshot,
@@ -83,23 +82,22 @@ pub(super) fn render_resources(
         "Resources",
         "Live process-tree memory, child harnesses, and workbench runtime counters.",
         palette,
-        h_flex().items_center().gap(px(8.0)).child(live_pill).child(
-            icon_action_button(
+        h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(live_pill)
+            .child(icon_action_button(
                 "refresh-resources",
                 IconName::RefreshCw,
-                view.resources_loading,
-                palette,
-                cx.listener(|this, _, _, cx| this.refresh_resources(cx)),
-            )
-            .tooltip({
-                let msg = if view.resources_loading {
+                if view.resources_loading {
                     "Measuring usage…"
                 } else {
                     "Refresh resource usage"
-                };
-                move |window, cx| Tooltip::new(msg).build(window, cx)
-            }),
-        ),
+                },
+                view.resources_loading,
+                palette,
+                cx.listener(|this, _, _, cx| this.refresh_resources(cx)),
+            )),
     );
 
     let runtime_counts = h_flex()

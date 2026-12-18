@@ -1,0 +1,209 @@
+//! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
+
+use gpui::{
+    App, ClickEvent, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+
+use crate::theme::SagePalette;
+
+/// Understated Linear-style toggle switch (`32x18`).
+pub fn switch_control(
+    id: impl Into<SharedString>,
+    on: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id.into())
+        .w(px(32.0))
+        .h(px(18.0))
+        .flex_shrink_0()
+        .rounded_full()
+        .p(px(2.5))
+        .bg(if on {
+            palette.accent
+        } else {
+            palette.hairline_strong
+        })
+        .flex()
+        .items_center()
+        .when(on, |el| el.justify_end())
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(div().size(px(13.0)).rounded_full().bg(if on {
+            palette.text_inverse
+        } else {
+            palette.text_secondary
+        }))
+}
+
+/// Hairline track that groups `segment_pill`s.
+pub fn segmented_bar(palette: SagePalette) -> Div {
+    h_flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded(px(7.0))
+        .bg(if palette.is_dark {
+            palette.card
+        } else {
+            palette.window
+        })
+        .border_1()
+        .border_color(palette.hairline)
+}
+
+/// `segment_pill` height / type scale.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SegmentSize {
+    /// `25px` / `12px` (Settings, sidebar filters).
+    Regular,
+    /// `22px` / `11px` (toolbars, viewer headers).
+    Compact,
+}
+
+/// One option of a segmented control; the label is also its accessible name.
+pub fn segment_pill(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: Option<IconName>,
+    active: bool,
+    size: SegmentSize,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    let (h, pad, text) = match size {
+        SegmentSize::Regular => (25.0, 9.0, 12.0),
+        SegmentSize::Compact => (22.0, 7.0, 11.0),
+    };
+    h_flex()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .h(px(h))
+        .px(px(pad))
+        .gap(px(5.0))
+        .items_center()
+        .rounded(px(5.0))
+        .text_size(px(text))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .when(active, |el| {
+            el.bg(palette.row_selected)
+                .text_color(palette.text_primary)
+                .font_medium()
+        })
+        .when(!active, |el| {
+            el.text_color(palette.text_muted)
+                .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        })
+        .on_click(on_click)
+        .when_some(icon, |el, icon_name| {
+            el.child(Icon::new(icon_name).size(px(13.0)))
+        })
+        .child(label)
+}
+
+/// Calm neutral Linear pill button (`bg(row_selected)` + `hairline_strong` border).
+pub fn action_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: IconName,
+    disabled: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    let fg = if disabled {
+        palette.text_disabled
+    } else {
+        palette.text_primary
+    };
+    h_flex()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .h(px(28.0))
+        .px(px(10.0))
+        .gap(px(6.0))
+        .items_center()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .rounded(px(7.0))
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .text_size(px(12.0))
+        .font_medium()
+        .text_color(fg)
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(palette.fill_soft))
+                .on_click(on_click)
+        })
+        .child(Icon::new(icon).size(px(13.0)).text_color(if disabled {
+            palette.text_disabled
+        } else {
+            palette.text_secondary
+        }))
+        .child(label)
+}
+
+/// Compact rounded status chip.
+pub fn status_badge(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
+    div()
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded_full()
+        .bg(bg)
+        .text_size(px(11.0))
+        .font_medium()
+        .text_color(fg)
+        .whitespace_nowrap()
+        .flex_shrink_0()
+        .child(label.into())
+}
+
+/// Unstyled `26px` inline pill row (icon + text) for row-level actions and states.
+pub fn inline_pill() -> Div {
+    h_flex()
+        .h(px(26.0))
+        .px(px(8.0))
+        .gap(px(4.0))
+        .rounded(px(6.0))
+        .items_center()
+        .justify_center()
+        .text_size(px(12.0))
+}
+
+/// `1px` full-width hairline.
+pub fn divider(palette: SagePalette) -> Div {
+    div().h(px(1.0)).w_full().bg(palette.hairline)
+}
+
+/// Page-level title (`22px` SemiBold) + `13px` muted subtitle with generous bottom rhythm.
+pub fn section_header(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
+    v_flex()
+        .min_w_0()
+        .gap(px(5.0))
+        .pb(px(4.0))
+        .child(
+            div()
+                .text_size(px(22.0))
+                .line_height(px(28.0))
+                .font_semibold()
+                .text_color(palette.text_primary)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(13.0))
+                .line_height(px(19.0))
+                .text_color(palette.text_muted)
+                .child(subtitle),
+        )
+}

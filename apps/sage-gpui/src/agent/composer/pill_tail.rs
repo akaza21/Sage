@@ -12,6 +12,8 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::ComposerView;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
+use crate::ui::toast;
 
 pub(super) struct PillTailProps<'a> {
     pub slot_tag: &'a str,
@@ -50,8 +52,6 @@ pub(super) fn render_composer_pill_tail(
             row.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-mic-{slot_tag}")))
-                    .role(gpui::Role::Button)
-                    .aria_label("Dictate")
                     .size(px(28.0))
                     .flex_shrink_0()
                     .rounded_full()
@@ -60,7 +60,7 @@ pub(super) fn render_composer_pill_tail(
                     .cursor_pointer()
                     .text_color(palette.text_muted)
                     .hover(move |d| d.bg(hover).text_color(text_primary))
-                    .tooltip(|window, cx| Tooltip::new("Dictate").build(window, cx))
+                    .labeled("Dictate")
                     .on_click(move |_, win, cx| {
                         mic_c.update(cx, |c, cx| c.start_voice_dictation(win, cx));
                     })
@@ -87,10 +87,7 @@ pub(super) fn render_composer_pill_tail(
                             queue_c.update(cx, |c, cx| c.send_or_queue(win, cx));
                         } else if let Some(reason) = reason_clone.as_deref() {
                             let msg = reason.to_owned();
-                            r_st.update(cx, |s, cx| {
-                                s.push_toast(msg, true);
-                                cx.notify();
-                            });
+                            toast(&r_st, msg, true, cx);
                         }
                     })
                     .child(

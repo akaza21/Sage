@@ -9,8 +9,7 @@ use gpui::{
     ParentElement as _, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::lightbox_thumbs::{
@@ -22,6 +21,7 @@ use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
 use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 struct LightboxView {
     lb: ImageLightboxState,
@@ -338,13 +338,8 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(bounds_tracker(btn_bounds))
         .child(
-            Button::new("lb-more")
-                .xsmall()
-                .ghost()
-                .compact()
-                .icon(IconName::Ellipsis)
-                .tooltip("More actions")
-                .on_click(move |_, window, cx| {
+            ghost_icon_button("lb-more", IconName::Ellipsis, "More actions").on_click(
+                move |_, window, cx| {
                     let open = PopoverDismissRegistry::should_open_on_toggle(
                         "lb-more-menu",
                         menu_open,
@@ -355,7 +350,8 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
                         t.menu_open = open;
                         cx.notify();
                     });
-                }),
+                },
+            ),
         );
 
     let (prev_st, next_st, close_st) = (state.clone(), state.clone(), state.clone());
@@ -392,27 +388,23 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
                 .text_size(px(10.5))
                 .text_color(p.text_muted)
                 .child(format!("{} / {len}", cur + 1));
+            let prev = ghost_icon_button("lb-prev", IconName::ArrowLeft, "Previous image");
+            let next = ghost_icon_button("lb-next", IconName::ArrowRight, "Next image");
             row.child(pill)
-                .child(icon_btn("lb-prev", IconName::ArrowLeft, move |cx| {
+                .child(prev.on_click(move |_, _, cx| {
                     prev_st.update(cx, |s, cx| s.step_lightbox(-1, cx));
                 }))
-                .child(icon_btn("lb-next", IconName::ArrowRight, move |cx| {
+                .child(next.on_click(move |_, _, cx| {
                     next_st.update(cx, |s, cx| s.step_lightbox(1, cx));
                 }))
         })
         .child(more_btn)
-        .child(icon_btn("lb-close", IconName::Close, move |cx| {
-            let _ = close_st.update(cx, |s, cx| s.close_lightbox(cx));
-        }))
-        .into_any_element()
-}
-
-fn icon_btn(id: &'static str, icon: IconName, on_click: impl Fn(&mut App) + 'static) -> AnyElement {
-    Button::new(id)
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(icon)
-        .on_click(move |_, _, cx| on_click(cx))
+        .child(
+            ghost_icon_button("lb-close", IconName::Close, "Close preview").on_click(
+                move |_, _, cx| {
+                    close_st.update(cx, |s, cx| s.close_lightbox(cx));
+                },
+            ),
+        )
         .into_any_element()
 }

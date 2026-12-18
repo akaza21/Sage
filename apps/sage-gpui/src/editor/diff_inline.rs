@@ -10,6 +10,7 @@ use sage_git::diff::GitDiffScope;
 use crate::theme::SagePalette;
 
 use super::diff_tab::DiffTabView;
+use crate::ui::Labeled as _;
 
 pub(super) fn render_diff_toolbar(
     view: &DiffTabView,
@@ -137,7 +138,7 @@ pub(super) fn render_diff_toolbar(
                         .xsmall()
                         .ghost()
                         .icon(IconName::RefreshCw)
-                        .tooltip("Refresh diff")
+                        .labeled("Refresh diff")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 ),
         )

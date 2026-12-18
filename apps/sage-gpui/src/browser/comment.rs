@@ -199,12 +199,17 @@ impl BrowserPane {
         match outcome {
             Ok(pick) => {
                 if self.annotation.marks.len() >= MAX_PENDING_ANNOTATIONS {
-                    self.toast("Annotation limit reached (max 8 per batch).", true, cx);
+                    crate::ui::toast(
+                        &self.state,
+                        "Annotation limit reached (max 8 per batch).",
+                        true,
+                        cx,
+                    );
                     return;
                 }
                 let ordinal = (self.annotation.marks.len() + 1) as u8;
                 if pick.screenshot_withheld {
-                    self.toast(CAPTURE_SAFE_NOTICE, false, cx);
+                    crate::ui::toast(&self.state, CAPTURE_SAFE_NOTICE, false, cx);
                 }
                 self.annotation.selected_ordinal = Some(ordinal);
                 self.annotation.marks.push(PendingAnnotation {
@@ -216,7 +221,7 @@ impl BrowserPane {
                     doc_rect: pick.doc_rect,
                 });
             }
-            Err(err) => self.toast(err, true, cx),
+            Err(err) => crate::ui::toast(&self.state, err, true, cx),
         }
         cx.notify();
     }
@@ -257,7 +262,7 @@ impl BrowserPane {
             confirmed.push(el);
         }
         if confirmed.is_empty() {
-            self.toast("Could not attach annotations.", true, cx);
+            crate::ui::toast(&self.state, "Could not attach annotations.", true, cx);
             return;
         }
         let refs: Vec<&BrowserElement> = confirmed.iter().collect();

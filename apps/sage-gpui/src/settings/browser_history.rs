@@ -16,6 +16,7 @@ use super::ui::{
 };
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
@@ -41,6 +42,7 @@ pub(super) fn render_browser_history_section(
                 .child(icon_action_button(
                     "browser-history-refresh",
                     IconName::RefreshCw,
+                    "Refresh browsing history",
                     bd.history_loading,
                     palette,
                     cx.listener(|this, _, _, cx| this.refresh_browser_history(cx)),
@@ -187,6 +189,7 @@ pub(super) fn render_browser_history_section(
                                 .child(icon_action_button(
                                     format!("browser-history-remove-{first_id}"),
                                     IconName::Close,
+                                    "Remove from history",
                                     false,
                                     palette,
                                     cx.listener(move |this, _, _, cx| {
@@ -258,7 +261,8 @@ impl SettingsView {
                         this.browser_data.history_rows = rows;
                     }
                     Err(err) => {
-                        this.push_pw_toast(format!("Failed to load history: {err}"), true, cx)
+                        let msg = format!("Failed to load history: {err}");
+                        toast(&this.state, msg, true, cx)
                     }
                 }
                 cx.notify();
@@ -285,7 +289,8 @@ impl SettingsView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(err) = res {
-                    this.push_pw_toast(format!("Failed to delete history item: {err}"), true, cx);
+                    let msg = format!("Failed to delete history item: {err}");
+                    toast(&this.state, msg, true, cx);
                     this.refresh_browser_history(cx);
                 }
             });

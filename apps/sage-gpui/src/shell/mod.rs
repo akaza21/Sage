@@ -71,6 +71,7 @@ pub use crate::browser::keys::{
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
+use crate::ui::toast;
 
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
@@ -241,10 +242,12 @@ impl WorkbenchView {
                 .await;
             if removed {
                 let _ = this.update(cx, |view, cx| {
-                    view.state.update(cx, |s, cx| {
-                        s.push_toast(crate::browser::LEGACY_PROFILE_RESET_TOAST, false);
-                        cx.notify();
-                    });
+                    toast(
+                        &view.state,
+                        crate::browser::LEGACY_PROFILE_RESET_TOAST,
+                        false,
+                        cx,
+                    );
                 });
             }
         })

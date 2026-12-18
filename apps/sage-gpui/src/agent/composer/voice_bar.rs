@@ -13,7 +13,6 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
     div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 
 pub(crate) use self::waveform::render_scrolling_waveform;
@@ -22,6 +21,7 @@ use super::ComposerView;
 use crate::agent::resolve_slot_chat_id;
 use crate::state::{DRAFT_CHAT_KEY, VoiceLiveMetrics};
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 const WAVEFORM_TICK_MS: u64 = 33;
 
@@ -239,7 +239,7 @@ pub(super) fn render_voice_dictation_footer(
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(row_selected))
-                .tooltip(|window, cx| Tooltip::new("Cancel dictation").build(window, cx))
+                .labeled("Cancel dictation")
                 .on_click(move |_, win, cx| {
                     cancel_c.update(cx, |c, cx| c.cancel_voice_dictation(win, cx));
                 })
@@ -280,7 +280,7 @@ pub(super) fn render_voice_dictation_footer(
                         .when(!stopping, |b| {
                             b.cursor_pointer().hover(move |s| s.bg(fill_active))
                         })
-                        .tooltip(|window, cx| Tooltip::new("Stop & keep text").build(window, cx))
+                        .labeled("Stop & keep text")
                         .on_click(move |_, win, cx| {
                             if !stopping {
                                 stop_c.update(cx, |c, cx| c.stop_voice_and_keep(win, cx));
@@ -308,7 +308,7 @@ pub(super) fn render_voice_dictation_footer(
                         .when(send_enabled, |b| {
                             b.cursor_pointer().hover(|s| s.opacity(0.9))
                         })
-                        .tooltip(|window, cx| Tooltip::new("Stop & send").build(window, cx))
+                        .labeled("Stop & send")
                         .on_click(move |_, win, cx| {
                             if send_enabled {
                                 send_c.update(cx, |c, cx| c.stop_voice_and_send(win, cx));

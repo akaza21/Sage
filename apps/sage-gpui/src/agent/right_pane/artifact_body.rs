@@ -25,6 +25,7 @@ use crate::theme::SagePalette;
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactComment, hash_artifact_text};
 use super::artifacts::ChatArtifact;
+use crate::ui::ghost_icon_button;
 
 /// Seam payload passed to [`render_artifact_body`] for multi-format viewer dispatch
 /// (`DiagramCanvas`/`Csv`/`Html`/`Code`/`Media`) and scope-isolated Markdown selection.
@@ -192,17 +193,13 @@ pub(super) fn render_save_bar(
         .on_click(cx.listener(|t, _, _, cx| {
             t.save_artifact_to_workspace_with_overwrite(false, cx);
         }));
-    let close = Button::new("rp-art-save-close")
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(IconName::Close)
-        .tooltip("Close save bar")
-        .on_click(cx.listener(|t, _, _, cx| {
+    let close = ghost_icon_button("rp-art-save-close", IconName::Close, "Close save bar").on_click(
+        cx.listener(|t, _, _, cx| {
             t.artifact_editor.save_form_open = false;
             t.artifact_editor.pending_overwrite_path = None;
             cx.notify();
-        }));
+        }),
+    );
     let path_row = h_flex()
         .w_full()
         .items_center()

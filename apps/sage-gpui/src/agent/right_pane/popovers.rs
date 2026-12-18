@@ -4,8 +4,7 @@ use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString,
     Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 
 use crate::popover::{
     popover_menu_row, popover_menu_row_shell, popover_surface, render_anchored_popover,
@@ -16,6 +15,7 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::header_model::ChangeScope;
+use crate::ui::ghost_icon_button;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RightPopover {
@@ -282,19 +282,6 @@ pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {
         .child(label)
 }
 
-pub(super) fn ghost_icon_btn(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    tip: &'static str,
-) -> Button {
-    Button::new(id)
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(icon)
-        .tooltip(tip)
-}
-
 pub(super) fn render_comment_refs(
     comments: &[&super::artifact_model::ArtifactComment],
     id_prefix: &'static str,
@@ -324,7 +311,7 @@ pub(super) fn render_comment_refs(
                         .child(c.quote.clone()),
                 )
             });
-        let rm = ghost_icon_btn(
+        let rm = ghost_icon_button(
             gpui::SharedString::from(format!("rp-art-rm-{id_prefix}-{cid}")),
             IconName::Close,
             "Remove comment",

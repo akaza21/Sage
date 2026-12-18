@@ -11,6 +11,7 @@ use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer::{ExplorerCrudMode, ExplorerState};
+use crate::ui::toast;
 
 impl ExplorerState {
     pub(super) fn sync_crud_input(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
@@ -141,10 +142,12 @@ impl ExplorerState {
                             }
                         });
                     }
-                    Err(err) => rail.state.update(cx, |st, cx| {
-                        st.push_toast(format!("Explorer action failed: {err}"), true);
-                        cx.notify();
-                    }),
+                    Err(err) => toast(
+                        &rail.state,
+                        format!("Explorer action failed: {err}"),
+                        true,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -188,15 +191,9 @@ impl ExplorerState {
                     Ok(()) => {
                         rail.explorer.selected_resource = None;
                         rail.explorer.refresh(&rail.state, cx);
-                        rail.state.update(cx, |st, cx| {
-                            st.push_toast(format!("Moved {label} to Trash"), false);
-                            cx.notify();
-                        });
+                        toast(&rail.state, format!("Moved {label} to Trash"), false, cx);
                     }
-                    Err(err) => rail.state.update(cx, |st, cx| {
-                        st.push_toast(format!("Trash failed: {err}"), true);
-                        cx.notify();
-                    }),
+                    Err(err) => toast(&rail.state, format!("Trash failed: {err}"), true, cx),
                 }
                 cx.notify();
             });

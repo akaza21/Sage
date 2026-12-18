@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Styled as _, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
@@ -16,6 +15,7 @@ use crate::theme::SagePalette;
 
 use super::TerminalDock;
 use super::events::TerminalEventListener;
+use crate::ui::ghost_icon_button;
 
 const MAX_FIND_MATCHES: usize = 512;
 
@@ -255,33 +255,19 @@ pub(super) fn render_find_bar(
                 .child(label),
         )
         .child(
-            Button::new("term-find-prev")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::ChevronUp)
-                .tooltip("Previous match")
+            ghost_icon_button("term-find-prev", IconName::ChevronUp, "Previous match")
                 .on_click(cx.listener(|this, _, _, cx| this.step_find_match(-1, cx))),
         )
         .child(
-            Button::new("term-find-next")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::ChevronDown)
-                .tooltip("Next match")
+            ghost_icon_button("term-find-next", IconName::ChevronDown, "Next match")
                 .on_click(cx.listener(|this, _, _, cx| this.step_find_match(1, cx))),
         )
         .child(
-            Button::new("term-find-close")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Close)
-                .tooltip("Close Find (Esc)")
-                .on_click(cx.listener(|this, _, window, cx| {
+            ghost_icon_button("term-find-close", IconName::Close, "Close Find (Esc)").on_click(
+                cx.listener(|this, _, window, cx| {
                     this.close_find(window, cx);
-                })),
+                }),
+            ),
         )
         .into_any_element()
 }

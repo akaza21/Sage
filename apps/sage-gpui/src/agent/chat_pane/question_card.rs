@@ -26,6 +26,7 @@ use super::approval_ui::{
 use crate::agent::resolve_slot_chat_id;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 impl ChatPane {
     pub(super) fn submit_pending_question_answer(
@@ -126,10 +127,7 @@ pub(super) fn submit_question_answers(
             );
         }
         Err(msg) => {
-            state.update(cx, |s, cx| {
-                s.push_toast(msg, true);
-                cx.notify();
-            });
+            toast(state, msg, true, cx);
         }
     }
 }

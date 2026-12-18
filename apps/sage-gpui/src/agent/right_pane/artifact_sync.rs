@@ -11,6 +11,7 @@ use crate::runtime::BackendRuntime;
 
 use super::artifact_catalog::{push_edited_file_artifacts, record_to_chat_artifact};
 use super::artifacts::{ChatArtifact, collect_artifacts_from_turns};
+use crate::ui::copy_and_toast;
 
 /// Walks up to `max_pages` older transcript pages off-thread, stopping early if `stop_cursor`
 /// is reached so gap scans after new turns never rescan 32 pages (`R5`/`P2-3`).
@@ -104,18 +105,8 @@ impl super::AgentRightPane {
             .draft_for(&chat_id, &art.id)
             .map(|d| d.edited.clone())
             .unwrap_or(art.markdown);
-        self.copy_text_with_toast(content, "Copied artifact to clipboard.", cx);
-    }
-
-    pub(super) fn copy_text_with_toast(
-        &mut self,
-        text: String,
-        toast: &'static str,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         self.artifact_editor.open_menu = None;
-        self.artifact_toast(toast, false, cx);
+        copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
     }
 
     /// Applies any queued `PendingArtifactFocus` (from `DiagramCanvas` `Open in Artifacts`).

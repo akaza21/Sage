@@ -18,6 +18,7 @@ use crate::popover::{
 };
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_brand_icon};
+use crate::ui::Labeled as _;
 
 pub const MAX_INLINE_SUBAGENT_CRUMBS: usize = 3;
 
@@ -126,7 +127,7 @@ pub(super) fn render_header_breadcrumb(
                 .cursor_pointer()
                 .text_color(palette.text_muted)
                 .hover(move |s| s.bg(row_hover).text_color(text_primary))
-                .tooltip(move |w, cx| Tooltip::new(chat_tip.clone()).build(w, cx))
+                .labeled(chat_tip)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
@@ -182,7 +183,7 @@ pub(super) fn render_header_breadcrumb(
                 .cursor_pointer()
                 .when(is_open, |d| d.bg(palette.row_selected))
                 .hover(move |s| s.bg(row_hover).text_color(text_primary))
-                .tooltip(|w, cx| Tooltip::new("Earlier subagents").build(w, cx))
+                .labeled("Earlier subagents")
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
@@ -312,7 +313,7 @@ pub(super) fn render_header_breadcrumb(
                     .cursor_pointer()
                     .text_color(palette.text_muted)
                     .hover(move |s| s.bg(row_hover).text_color(text_primary))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .labeled(tip)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();

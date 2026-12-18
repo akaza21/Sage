@@ -15,6 +15,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 
 use crate::state::{ArchivedUndo, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 pub(super) fn sync_toast_timers<V: 'static>(
     toast_timers: &mut HashMap<u64, Task<()>>,
@@ -70,14 +71,7 @@ pub(super) fn modal_header(
                         .child(title),
                 ),
         )
-        .child(
-            Button::new("overlay-close-btn")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Close)
-                .on_click(on_close),
-        )
+        .child(ghost_icon_button("overlay-close-btn", IconName::Close, "Close").on_click(on_close))
 }
 
 pub(super) fn modal_card(width: f32, palette: SagePalette) -> Div {
@@ -299,11 +293,7 @@ pub(super) fn render_toasts(
                             }),
                     )
                     .child(
-                        Button::new("toast-undo-archive-dismiss")
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .icon(IconName::Close)
+                        ghost_icon_button("toast-undo-archive-dismiss", IconName::Close, "Dismiss")
                             .on_click(move |_, _, cx| {
                                 dismiss_st.update(cx, |s, cx| {
                                     s.undo_archive = None;
@@ -373,14 +363,14 @@ pub(super) fn render_toasts(
                         ),
                 )
                 .child(
-                    Button::new(("toast-dismiss", id))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Close)
-                        .on_click(move |_, _, cx| {
-                            dismiss_state.update(cx, |s, cx| s.dismiss_toast(id, cx));
-                        }),
+                    ghost_icon_button(
+                        ("toast-dismiss", id),
+                        IconName::Close,
+                        "Dismiss notification",
+                    )
+                    .on_click(move |_, _, cx| {
+                        dismiss_state.update(cx, |s, cx| s.dismiss_toast(id, cx));
+                    }),
                 )
         }))
 }

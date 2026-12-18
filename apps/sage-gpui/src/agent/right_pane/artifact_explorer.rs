@@ -21,6 +21,7 @@ use super::artifact_explorer_row::render_catalog_row;
 use super::artifact_model::ARTIFACT_HEADER_HEIGHT_PX;
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
+use crate::ui::ghost_icon_button;
 
 pub(super) struct ArtifactExplorerState {
     pub(super) open: bool,
@@ -166,15 +167,9 @@ fn render_search_row(
         )
         .when(has_query, |row| {
             row.child(
-                Button::new("rp-art-search-clear")
-                    .xsmall()
-                    .ghost()
-                    .compact()
-                    .icon(IconName::Close)
-                    .tooltip("Clear search")
-                    .on_click(
-                        cx.listener(|t, _, win, cx| t.reset_artifact_explorer_filters(win, cx)),
-                    ),
+                ghost_icon_button("rp-art-search-clear", IconName::Close, "Clear search").on_click(
+                    cx.listener(|t, _, win, cx| t.reset_artifact_explorer_filters(win, cx)),
+                ),
             )
         })
         .into_any_element()

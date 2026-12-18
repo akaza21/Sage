@@ -16,6 +16,7 @@ use crate::theme::SagePalette;
 use super::rail::EditorRail;
 use super::rail_search_model::{SearchFileGroup, SearchQueryOptions, group_search_hits};
 use super::rail_search_rows::{render_file_group_header, render_match_row};
+use crate::ui::Labeled as _;
 
 pub(super) struct SearchState {
     pub(super) search_input: Entity<InputState>,
@@ -320,6 +321,7 @@ impl SearchState {
                             )
                             .child(
                                 Button::new("rail-search-go")
+                                    .labeled("Search")
                                     .small()
                                     .primary()
                                     .icon(IconName::Search)

@@ -3,7 +3,7 @@
 //! and sign-in/install commands.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
@@ -13,6 +13,7 @@ use super::SettingsView;
 use super::harness_readiness::format_unavailable_reason;
 use super::ui::{action_button, divider, meta_kv};
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_drawer(
     view: &SettingsView,
@@ -304,8 +305,8 @@ pub(super) fn render_harness_drawer(
                         false,
                         palette,
                         cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
-                            this.push_pw_toast("Copied install command.", false, cx);
+                            let cmd = copy_cmd.clone();
+                            copy_and_toast(&this.state, cmd, "Copied install command.", cx);
                         }),
                     )),
             )
@@ -394,8 +395,8 @@ fn render_version_details(
                         false,
                         palette,
                         cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
-                            this.push_pw_toast("Copied update command.", false, cx);
+                            let cmd = copy_cmd.clone();
+                            copy_and_toast(&this.state, cmd, "Copied update command.", cx);
                         }),
                     )),
             )

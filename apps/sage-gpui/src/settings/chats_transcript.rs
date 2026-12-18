@@ -8,7 +8,8 @@ use sage_workbench_store::{SubagentOpenTarget, ToolTurnDisplay, TranscriptDispla
 
 use super::SettingsView;
 use super::ui::{
-    card_section, divider, linear_card, segment_pill, segmented_bar, setting_row, switch_control,
+    SegmentSize, card_section, divider, linear_card, segment_pill, segmented_bar, setting_row,
+    switch_control,
 };
 use crate::theme::SagePalette;
 
@@ -37,6 +38,7 @@ pub(super) fn render_transcript_display_card(
                         label,
                         None,
                         prefs.tool_turn_display == mode,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             let mut next = this.transcript_display;
@@ -169,6 +171,7 @@ pub(super) fn render_threads_card(
                         label,
                         None,
                         prefs.subagent_open_target == target,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             let mut next = prefs;

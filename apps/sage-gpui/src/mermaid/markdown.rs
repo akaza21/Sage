@@ -7,15 +7,15 @@ use gpui::{
     AnyElement, Bounds, Entity, IntoElement, ParentElement, Pixels, ScrollHandle, SharedString,
     Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 
 use super::canvas::{render_mermaid_card, render_svg_card};
-use super::card::copy_toast;
 use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
 use crate::agent::chat_pane::selectable_md::{SelectableMarkdown, SelectionScope};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
 
 /// Fast zero-allocation pre-check before running `split_mermaid_blocks` (`X5`).
 pub fn may_contain_diagram(markdown: &str) -> bool {
@@ -285,11 +285,10 @@ pub fn render_markdown_with_mermaid(
     if let Some(full_text) = copy_source {
         let st_copy = state;
         let cid = SharedString::from(format!("{id_prefix}-copy-all"));
-        let btn = Button::new(cid).icon(IconName::Copy).ghost();
-        let btn = btn.xsmall().compact().tooltip("Copy response");
-        let copy = btn.on_click(move |_, _, cx| {
-            copy_toast(full_text.clone(), "Copied response", st_copy.clone(), cx);
-        });
+        let copy =
+            ghost_icon_button(cid, IconName::Copy, "Copy response").on_click(move |_, _, cx| {
+                copy_and_toast(&st_copy, full_text.clone(), "Copied response", cx);
+            });
         wrap = wrap.child(h_flex().gap(px(6.0)).items_center().child(copy));
     }
     wrap.into_any_element()

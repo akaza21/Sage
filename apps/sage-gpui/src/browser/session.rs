@@ -7,6 +7,7 @@ use super::worker::{
     SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch,
 };
 use super::{BrowserPane, DeviceViewport, EngineSurface};
+use crate::ui::toast;
 
 impl BrowserPane {
     pub(crate) fn is_live(&self) -> bool {
@@ -31,14 +32,6 @@ impl BrowserPane {
         !self.mode.is_artifact_sandbox()
             && self.is_live()
             && self.current_autofill_origin().is_some()
-    }
-
-    pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
-        let msg = message.into();
-        self.state.update(cx, |s, cx| {
-            s.push_toast(msg, is_error);
-            cx.notify();
-        });
     }
 
     pub(super) fn measured_container_px(&self) -> Option<(f32, f32)> {
@@ -156,7 +149,7 @@ impl BrowserPane {
                 self.notify_tab_unloaded(cx);
                 if !is_standby {
                     self.replace_surface(EngineSurface::Idle, cx);
-                    self.toast(err, true, cx);
+                    toast(&self.state, err, true, cx);
                 }
                 return;
             }
@@ -183,7 +176,12 @@ impl BrowserPane {
             return;
         }
         if batch.ephemeral_profile_warning {
-            self.toast(super::profile::PROFILE_LOCK_FALLBACK_TOAST, false, cx);
+            toast(
+                &self.state,
+                super::profile::PROFILE_LOCK_FALLBACK_TOAST,
+                false,
+                cx,
+            );
         }
         if let Some(audible) = batch.audible {
             let eff = audible && !self.muted;
@@ -196,7 +194,7 @@ impl BrowserPane {
             let safe_msg = super::preview_fallback::sanitize_browser_toast_error(&msg);
             if transport_dead {
                 self.teardown_session(cx);
-                self.toast(safe_msg, true, cx);
+                toast(&self.state, safe_msg, true, cx);
                 cx.notify();
                 return;
             }
@@ -214,7 +212,7 @@ impl BrowserPane {
                     self.replace_surface(next, cx);
                     self.sync_tab_meta(cx);
                 }
-                self.toast(safe_msg, true, cx);
+                toast(&self.state, safe_msg, true, cx);
             }
         }
         if let Some(seq) = batch.download_nav

@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::HarnessDefinition;
@@ -209,23 +208,18 @@ fn render_local_agents_summary_card(
                         this.state.update(cx, |s, cx| s.open_onboarding(cx));
                     }),
                 ))
-                .child(
-                    icon_action_button(
-                        "rediscover-harnesses",
-                        IconName::RefreshCw,
-                        view.rediscovering_harnesses,
-                        palette,
-                        cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
-                    )
-                    .tooltip({
-                        let msg = if view.rediscovering_harnesses {
-                            "Checking installed harnesses…"
-                        } else {
-                            "Recheck installed harnesses"
-                        };
-                        move |window, cx| Tooltip::new(msg).build(window, cx)
-                    }),
-                ),
+                .child(icon_action_button(
+                    "rediscover-harnesses",
+                    IconName::RefreshCw,
+                    if view.rediscovering_harnesses {
+                        "Checking installed harnesses…"
+                    } else {
+                        "Recheck installed harnesses"
+                    },
+                    view.rediscovering_harnesses,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
+                )),
         );
 
     linear_card(palette)

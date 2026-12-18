@@ -17,6 +17,7 @@ use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, split_path};
+use crate::ui::toast;
 
 #[derive(Default)]
 pub(super) struct NewTabSearchState {
@@ -159,7 +160,7 @@ impl AgentRightPane {
             .update(cx, |input, cx| input.set_value("", window, cx));
         match resolve_omnibox_input(&query, None, engine) {
             OmniboxDecision::Navigate(url) => self.open_browser_url(url, window, cx),
-            OmniboxDecision::Refused(msg) => self.artifact_toast(msg, true, cx),
+            OmniboxDecision::Refused(msg) => toast(&self.state, msg, true, cx),
         }
     }
 

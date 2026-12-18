@@ -24,6 +24,7 @@ use crate::settings::onboarding_theme_card::{
 use crate::settings::{CuratedTheme, OnboardingStep, is_harness_visible_in_settings};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, apply_sage_theme_preset, sync_appearance_tokens};
+use crate::ui::toast;
 
 pub(super) struct OnboardingView {
     state: Entity<WorkbenchState>,
@@ -293,10 +294,7 @@ impl OnboardingView {
                 }),
                 cx.listener(|this, _, _, cx| {
                     this.state.read(cx).runtime.cancel_voice_download();
-                    this.state.update(cx, |s, cx| {
-                        s.push_toast("Cancelling voice model download…", false);
-                        cx.notify();
-                    });
+                    toast(&this.state, "Cancelling voice model download…", false, cx);
                 }),
             ))
             .child(render_device_card(

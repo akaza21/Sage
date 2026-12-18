@@ -18,6 +18,7 @@ pub use super::omnibox_rules::{
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
     sanitize_history_url, search_url, url_security_kind,
 };
+use crate::ui::toast;
 
 /// Disposable omnibox suggestions state owned by `BrowserPane` (`BP-2`).
 #[derive(Default)]
@@ -292,7 +293,7 @@ impl BrowserPane {
         match resolve_omnibox_input(&raw, selected_suggestion.as_deref(), engine) {
             OmniboxDecision::Navigate(url) => self.load_url(url, window, cx),
             OmniboxDecision::Refused(msg) => {
-                self.toast(msg, true, cx);
+                toast(&self.state, msg, true, cx);
                 cx.notify();
             }
         }

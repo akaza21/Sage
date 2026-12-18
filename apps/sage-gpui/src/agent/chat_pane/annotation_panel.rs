@@ -14,6 +14,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use super::{AnnotationItem, truncate_quote_preview};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 /// Composes crisp structured Markdown feedback for open artifact annotations, matching Sage's
 /// pre-GPUI `artifactAnnotationContext` conventions with quoted anchors and annotation IDs.
@@ -293,13 +294,12 @@ fn render_annotation_card(
             )
         })
         .child(
-            Button::new(SharedString::from(format!("{pfx}-ann-del-{}", item.id)))
-                .xsmall()
-                .ghost()
-                .compact()
-                .icon(IconName::Delete)
-                .tooltip("Delete comment")
-                .on_click(move |_, win, cx| (del_cb)(id_del.clone(), win, cx)),
+            ghost_icon_button(
+                format!("{pfx}-ann-del-{}", item.id),
+                IconName::Delete,
+                "Delete comment",
+            )
+            .on_click(move |_, win, cx| (del_cb)(id_del.clone(), win, cx)),
         );
 
     let body_el: AnyElement = if is_editing && let Some(input) = props.edit_input {

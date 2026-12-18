@@ -16,6 +16,7 @@ use crate::theme::SagePalette;
 use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
+use crate::ui::ghost_icon_button;
 
 pub(super) fn render_other_projects_popover(
     dock: &TerminalDock,
@@ -80,16 +81,15 @@ pub(super) fn render_other_projects_popover(
                         .child(format!("{proj_name} · {shell_label}{status}")),
                 )
                 .child(
-                    Button::new(("term-other-close", tab_id))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Close)
-                        .tooltip("Close background terminal")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_tab(tab_id, cx);
-                        })),
+                    ghost_icon_button(
+                        ("term-other-close", tab_id),
+                        IconName::Close,
+                        "Close background terminal",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(tab_id, cx);
+                    })),
                 ),
         );
     }

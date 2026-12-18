@@ -16,6 +16,7 @@ use sage_workbench_store::UiTheme;
 use super::close_guard;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 pub(super) const MOD_KEY: &str = if cfg!(target_os = "macos") {
     "Cmd"
@@ -115,7 +116,6 @@ pub(super) fn chrome_icon_btn(
     tooltip: impl Into<SharedString>,
     palette: SagePalette,
 ) -> Button {
-    let tip: SharedString = tooltip.into();
     Button::new(id)
         .ghost()
         .compact()
@@ -124,8 +124,7 @@ pub(super) fn chrome_icon_btn(
         .rounded(px(7.0))
         .when(selected, |b| b.bg(palette.row_hover))
         .disabled(disabled)
-        .accessibility_label(tip.clone())
-        .tooltip(tip)
+        .labeled(tooltip)
         .child(icon.text_color(color))
 }
 

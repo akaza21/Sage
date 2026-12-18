@@ -7,8 +7,8 @@
 //!   icon, Sentence-case title, concise body, and expandable `Details` + `Copy` / `Retry` actions.
 
 use gpui::{
-    AnyElement, ClipboardItem, Entity, FontWeight, Hsla, IntoElement as _, ParentElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, Entity, FontWeight, Hsla, IntoElement as _, ParentElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -18,6 +18,7 @@ use super::chat_pane::error_format::{FormattedTurnError, TurnErrorSeverity};
 use super::widgets::{BannerActionStyle, render_banner_action_button, render_recovered_auth_row};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 pub(super) struct TurnErrorBannerProps<'a> {
     pub slot_tag: &'a str,
@@ -356,11 +357,7 @@ fn build_copy_action(
         BannerActionStyle::GhostMuted,
         palette,
         move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            st.update(cx, |s, cx| {
-                s.push_toast("Copied error details", false);
-                cx.notify();
-            });
+            copy_and_toast(&st, text.clone(), "Copied error details", cx);
         },
     )
 }

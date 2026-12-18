@@ -6,10 +6,9 @@ use gpui::{
     AnyElement, AppContext as _, Context, Div, FontWeight, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -21,6 +20,8 @@ use super::artifact_editor::{
 };
 use super::artifact_toolbar::render_comment_box;
 use super::popovers::render_comment_refs;
+use crate::ui::ghost_icon_button;
+use crate::ui::toast;
 
 pub(super) fn new_artifact_editor(
     window: &mut Window,
@@ -179,13 +180,12 @@ pub(super) fn render_comments_drawer(
                 .text_color(p.text_primary)
                 .child(format!("Comments ({})", comments.len())),
         );
-    let close = Button::new("rp-art-comments-close")
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(IconName::Close)
-        .tooltip("Close comments panel")
-        .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_comments(cx)));
+    let close = ghost_icon_button(
+        "rp-art-comments-close",
+        IconName::Close,
+        "Close comments panel",
+    )
+    .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_comments(cx)));
     let hdr = h_flex()
         .px(px(12.0))
         .py(px(6.0))
@@ -358,16 +358,13 @@ impl AgentRightPane {
             .map(|d| d.comments.len())
         else {
             if self.artifact_editor.drafts.len() >= MAX_DRAFTS {
-                self.artifact_toast(DRAFT_CAP_ERR, true, cx);
+                toast(&self.state, DRAFT_CAP_ERR, true, cx);
             }
             return;
         };
         if existing_len >= MAX_COMMENTS {
-            self.artifact_toast(
-                format!("Maximum {MAX_COMMENTS} comments per artifact."),
-                true,
-                cx,
-            );
+            let msg = format!("Maximum {MAX_COMMENTS} comments per artifact.");
+            toast(&self.state, msg, true, cx);
             return;
         }
         let next_id = self.artifact_editor.next_comment_id;

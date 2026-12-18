@@ -18,7 +18,9 @@ use super::artifact_model::{
     comment_badge_label,
 };
 use super::artifacts::ChatArtifact;
-use super::popovers::ghost_icon_btn;
+use crate::ui::Labeled as _;
+use crate::ui::ghost_icon_button;
+use crate::ui::{SegmentSize, segment_pill, segmented_bar};
 
 /// Renders the compact single-row (`40px`) Claude Artifacts header with zero wasted vertical gap.
 pub(super) fn render_artifact_header(
@@ -128,7 +130,7 @@ fn render_selector_pill(
             .text_color(p.text_secondary)
             .cursor_pointer()
             .hover(|h| h.bg(p.row_hover).text_color(p.text_primary))
-            .tooltip(move |w, cx| Tooltip::new(ver_tip).build(w, cx))
+            .labeled(ver_tip)
             .on_click(cx.listener(|t, _, win, cx| {
                 cx.stop_propagation();
                 t.toggle_artifact_menu(ArtifactMenuKind::Versions, win, cx);
@@ -160,14 +162,7 @@ fn render_mode_segment(
 ) -> Div {
     use ArtifactViewMode as M;
     let cur = pane.artifact_editor.mode;
-    let mut modes = h_flex()
-        .flex_shrink_0()
-        .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(px(7.0))
-        .bg(p.card)
-        .border_1()
-        .border_color(p.hairline);
+    let mut modes = segmented_bar(*p).flex_nowrap().flex_shrink_0();
     for &(id, target, label, visible) in &[
         ("rp-art-mode-preview", M::Preview, "Preview", true),
         ("rp-art-mode-code", M::Code, "Code", true),
@@ -176,29 +171,20 @@ fn render_mode_segment(
         if !visible {
             continue;
         }
-        let active = cur == target;
         let dot = is_dirty && target != M::Preview;
-        modes = modes.child(
-            h_flex()
-                .id(id)
-                .h(px(22.0))
-                .px(px(7.0))
-                .gap(px(4.0))
-                .rounded(px(5.0))
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .when(active, |d| d.bg(p.row_selected).text_color(p.text_primary))
-                .when(!active, |d| {
-                    d.text_color(p.text_muted).hover(|h| h.bg(p.row_hover))
-                })
-                .on_click(cx.listener(move |t, _, _, cx| t.set_artifact_mode(target, cx)))
-                .child(label)
-                .when(dot, |d| {
-                    d.child(div().size(px(5.0)).rounded_full().bg(p.accent))
-                }),
+        let click = cx.listener(move |t, _, _, cx| t.set_artifact_mode(target, cx));
+        let pill = segment_pill(
+            id,
+            label,
+            None,
+            cur == target,
+            SegmentSize::Compact,
+            *p,
+            click,
         );
+        modes = modes.child(pill.when(dot, |d| {
+            d.child(div().size(px(5.0)).rounded_full().bg(p.accent))
+        }));
     }
     modes
 }
@@ -211,36 +197,34 @@ fn render_header_controls(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let browse_btn = Button::new("rp-art-explorer-toggle")
-        .debug_selector(|| "rp-art-explorer-toggle".into())
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(AssetIcon::LayoutGrid)
-        .tooltip("Browse all artifacts in this chat")
-        .on_click(cx.listener(|t, _, _, cx| {
-            t.artifact_editor.open_menu = None;
-            t.artifact_explorer.open = true;
-            cx.notify();
-        }));
+    let browse_btn = ghost_icon_button(
+        "rp-art-explorer-toggle",
+        AssetIcon::LayoutGrid,
+        "Browse all artifacts in this chat",
+    )
+    .debug_selector(|| "rp-art-explorer-toggle".into())
+    .on_click(cx.listener(|t, _, _, cx| {
+        t.artifact_editor.open_menu = None;
+        t.artifact_explorer.open = true;
+        cx.notify();
+    }));
     let jump_btn = sel.origin_turn.as_ref().map(|(turn_id, _)| {
         let tid = turn_id.clone();
         let anchor = sel.origin_anchor.clone();
         let st = pane.state.clone();
-        Button::new("rp-art-detail-jump")
-            .debug_selector(|| "rp-art-detail-jump".into())
-            .xsmall()
-            .ghost()
-            .compact()
-            .icon(AssetIcon::MessageSquare)
-            .tooltip("Jump to message")
-            .on_click(move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    if let Some(cid) = s.active_chat_id.clone() {
-                        s.jump_to_chat_turn(cid, tid.clone(), anchor.clone(), cx);
-                    }
-                });
-            })
+        ghost_icon_button(
+            "rp-art-detail-jump",
+            AssetIcon::MessageSquare,
+            "Jump to message",
+        )
+        .debug_selector(|| "rp-art-detail-jump".into())
+        .on_click(move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                if let Some(cid) = s.active_chat_id.clone() {
+                    s.jump_to_chat_turn(cid, tid.clone(), anchor.clone(), cx);
+                }
+            });
+        })
     });
     let comments_active = pane.artifact_editor.comments_open;
     let comments_pill = h_flex()
@@ -268,15 +252,12 @@ fn render_header_controls(
             )
         });
 
-    let toc_btn = Button::new("rp-art-toc-toggle")
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(AssetIcon::ListTree)
-        .tooltip("Table of contents")
-        .on_click(
-            cx.listener(|t, _, win, cx| t.toggle_artifact_menu(ArtifactMenuKind::Toc, win, cx)),
-        );
+    let toc_btn = ghost_icon_button(
+        "rp-art-toc-toggle",
+        AssetIcon::ListTree,
+        "Table of contents",
+    )
+    .on_click(cx.listener(|t, _, win, cx| t.toggle_artifact_menu(ArtifactMenuKind::Toc, win, cx)));
     h_flex()
         .flex_shrink_0()
         .items_center()
@@ -292,11 +273,11 @@ fn render_header_controls(
         .when_some(jump_btn, |d, btn| d.child(btn))
         .when(header.show_toc_toggle, |d| d.child(toc_btn))
         .child(
-            ghost_icon_btn("rp-art-copy", IconName::Copy, "Copy artifact content")
+            ghost_icon_button("rp-art-copy", IconName::Copy, "Copy artifact content")
                 .on_click(cx.listener(|t, _, _, cx| t.copy_artifact_content(cx))),
         )
         .child(
-            ghost_icon_btn(
+            ghost_icon_button(
                 "rp-art-export-toggle",
                 IconName::HardDrive,
                 "Save artifact to workspace file or copy",
@@ -308,7 +289,7 @@ fn render_header_controls(
         .child(comments_pill)
         .when(header.show_send_to_chat, |d| {
             d.child(
-                ghost_icon_btn("rp-art-reset", IconName::Undo2, "Reset edits and comments")
+                ghost_icon_button("rp-art-reset", IconName::Undo2, "Reset edits and comments")
                     .on_click(cx.listener(|t, _, _, cx| t.reset_artifact_draft(cx))),
             )
         })

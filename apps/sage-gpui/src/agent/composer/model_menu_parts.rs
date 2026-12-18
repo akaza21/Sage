@@ -1,9 +1,9 @@
 //! Empty-state readiness actions and effort/manage footer bars for the cascading model menu.
 
 use gpui::{
-    AnyElement, ClipboardItem, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -14,6 +14,7 @@ use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,
@@ -88,11 +89,12 @@ pub(super) fn render_model_empty_state(
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                                copy_st.update(cx, |s, cx| {
-                                    s.push_toast("Copied install command.", false);
-                                    cx.notify();
-                                });
+                                copy_and_toast(
+                                    &copy_st,
+                                    cmd.clone(),
+                                    "Copied install command.",
+                                    cx,
+                                );
                             })
                             .child("Copy install"),
                     )

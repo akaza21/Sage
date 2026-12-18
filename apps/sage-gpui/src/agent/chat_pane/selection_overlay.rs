@@ -5,9 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    Styled as _, Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -28,6 +28,7 @@ use super::selectable_md::{
 };
 use crate::state::DRAFT_CHAT_KEY;
 use crate::theme::SagePalette;
+use crate::ui::{copy_and_toast, toast};
 
 pub(super) struct ChatSelectionState {
     pub(super) active_selection: Option<SelectionCapture>,
@@ -99,13 +100,6 @@ fn on_chat_id(
 }
 
 impl ChatPane {
-    fn chat_toast(&self, msg: &'static str, is_error: bool, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.push_toast(msg, is_error);
-            cx.notify();
-        });
-    }
-
     fn open_chat_annotation_composer(
         &mut self,
         capture: SelectionCapture,
@@ -150,7 +144,7 @@ impl ChatPane {
                                     pane.selection.composer = None;
                                     pane.selection.panel_collapsed = false;
                                 }
-                                Err(msg) => pane.chat_toast(msg, true, cx),
+                                Err(msg) => toast(&pane.state, msg, true, cx),
                             }
                             cx.notify();
                         });
@@ -175,7 +169,7 @@ impl ChatPane {
                 self.selection.editing_id = None;
                 cx.notify();
             }
-            Err(msg) => self.chat_toast(msg, true, cx),
+            Err(msg) => toast(&self.state, msg, true, cx),
         }
     }
 
@@ -197,7 +191,12 @@ impl ChatPane {
             self.selection.annotations.resolve(&item.id, now_ms);
         }
         self.selection.panel_collapsed = true;
-        self.chat_toast("Added transcript annotations to composer.", false, cx);
+        toast(
+            &self.state,
+            "Added transcript annotations to composer.",
+            false,
+            cx,
+        );
         cx.notify();
     }
 }
@@ -304,14 +303,13 @@ fn render_chat_selection_popover(
                 pane.selection.active_selection = None;
                 ActiveSelectionScope::clear_scope(scope, cx);
                 quote_selection_to_active_composer(&pane.state, &q_a, None, cx);
-                pane.chat_toast("Quoted selection in composer.", false, cx);
+                toast(&pane.state, "Quoted selection in composer.", false, cx);
                 cx.notify();
             }),
             on_copy: on_chat(&ent, move |pane, _, cx| {
                 pane.selection.active_selection = None;
                 ActiveSelectionScope::clear_scope(scope, cx);
-                cx.write_to_clipboard(ClipboardItem::new_string(q_cp.clone()));
-                pane.chat_toast("Copied selection.", false, cx);
+                copy_and_toast(&pane.state, q_cp.clone(), "Copied selection.", cx);
                 cx.notify();
             }),
         },

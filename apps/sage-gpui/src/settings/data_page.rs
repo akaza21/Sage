@@ -4,8 +4,7 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_workbench_store::{DataCleanupStore, StaleChatStore, stale_scope};
@@ -13,10 +12,11 @@ use sage_workbench_store::{DataCleanupStore, StaleChatStore, stale_scope};
 use super::SettingsView;
 use super::data_ops::render_archived_chats_card;
 use super::ui::{
-    action_button, card_row, card_section, divider, linear_card, meta_kv, section_header,
-    segment_pill, segmented_bar, setting_row, subsection_header_with_right,
+    SegmentSize, action_button, card_row, card_section, divider, linear_card, meta_kv,
+    section_header, segment_pill, segmented_bar, setting_row, subsection_header_with_right,
 };
 use crate::theme::SagePalette;
+use crate::ui::{copy_and_toast, toast};
 
 const STALE_CUTOFF_OPTIONS: &[(i64, &str)] = &[(30, "30 days"), (90, "90 days"), (180, "180 days")];
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -77,8 +77,12 @@ pub(super) fn render_data(
                         false,
                         palette,
                         cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_dir.clone()));
-                            this.push_pw_toast("Copied profile directory path.", false, cx);
+                            copy_and_toast(
+                                &this.state,
+                                copy_dir.clone(),
+                                "Copied profile directory path.",
+                                cx,
+                            );
                         }),
                     ),
                     palette,
@@ -121,6 +125,7 @@ fn render_stale_cleanup_card(
                             *label,
                             None,
                             days == d_val,
+                            SegmentSize::Regular,
                             palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.stale_cutoff_days = d_val;
@@ -233,7 +238,8 @@ impl SettingsView {
                 match res {
                     Ok(count) => this.stale_preview_count = Some(count),
                     Err(err) => {
-                        this.push_pw_toast(format!("Stale chat check failed: {err}"), true, cx)
+                        let msg = format!("Stale chat check failed: {err}");
+                        toast(&this.state, msg, true, cx)
                     }
                 }
                 cx.notify();
@@ -279,16 +285,13 @@ impl SettingsView {
                             s.reload_bootstrap();
                             cx.notify();
                         });
-                        this.push_pw_toast(
-                            format!(
-                                "Deleted {deleted} old chat{}.",
-                                if deleted == 1 { "" } else { "s" }
-                            ),
-                            false,
-                            cx,
+                        let msg = format!(
+                            "Deleted {deleted} old chat{}.",
+                            if deleted == 1 { "" } else { "s" }
                         );
+                        toast(&this.state, msg, false, cx);
                     }
-                    Err(err) => this.push_pw_toast(format!("Cleanup failed: {err}"), true, cx),
+                    Err(err) => toast(&this.state, format!("Cleanup failed: {err}"), true, cx),
                 }
                 cx.notify();
             });

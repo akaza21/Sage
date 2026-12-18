@@ -17,6 +17,7 @@ use super::artifact_model::{
 };
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
+use crate::ui::toast;
 
 pub(super) struct HeaderMenuCtx<'a> {
     pub menu: ArtifactMenuKind,
@@ -287,7 +288,7 @@ fn render_toc_menu(current: &str, p: &SagePalette, cx: &Context<AgentRightPane>)
                     .py(px(4.0))
                     .on_click(cx.listener(move |t, _, _, cx| {
                         t.close_artifact_menus(cx);
-                        t.artifact_toast(format!("Section L{ln}: {text}"), false, cx);
+                        toast(&t.state, format!("Section L{ln}: {text}"), false, cx);
                     }))
                     .child(title)
                     .child(badge),

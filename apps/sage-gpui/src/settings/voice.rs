@@ -11,11 +11,12 @@ use sage_voice::{VoicePaths, current_ort_runtime_spec, total_disk_bytes};
 
 use super::SettingsView;
 use super::ui::{
-    action_button, card_row, card_section, divider, format_mb, icon_action_button, linear_card,
-    meta_kv, section_header, segment_pill, segmented_bar, setting_row, status_badge,
+    SegmentSize, action_button, card_row, card_section, divider, format_mb, icon_action_button,
+    linear_card, meta_kv, section_header, segment_pill, segmented_bar, setting_row, status_badge,
     subsection_header_with_right, utilization_bar,
 };
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 const IDLE_UNLOAD_OPTIONS: &[(Option<u32>, &str)] = &[
     (Some(0), "Immediate"),
@@ -244,6 +245,7 @@ pub(super) fn render_voice(
                             .child(icon_action_button(
                                 "voice-refresh",
                                 IconName::RefreshCw,
+                                "Refresh voice models",
                                 view.voice_loading,
                                 palette,
                                 cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
@@ -263,6 +265,7 @@ pub(super) fn render_voice(
                     "System Default",
                     None,
                     prefs.input_device_id.is_none(),
+                    SegmentSize::Regular,
                     palette,
                     cx.listener(|this, _, _, cx| this.select_voice_input_device(None, cx)),
                 ))
@@ -284,6 +287,7 @@ pub(super) fn render_voice(
                                 label,
                                 None,
                                 active,
+                                SegmentSize::Regular,
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     this.select_voice_input_device(Some(id.clone()), cx);
@@ -305,6 +309,7 @@ pub(super) fn render_voice(
                         *label,
                         None,
                         prefs.idle_unload_secs == target,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.set_voice_idle_unload(target, cx);
@@ -358,7 +363,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save voice settings: {err}"), true, cx);
+                let msg = format!("Failed to save voice settings: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }
@@ -376,7 +382,10 @@ impl SettingsView {
                 self.voice_prefs = saved;
                 cx.notify();
             }
-            Err(err) => self.push_pw_toast(format!("Failed to save microphone: {err}"), true, cx),
+            Err(err) => {
+                let msg = format!("Failed to save microphone: {err}");
+                toast(&self.state, msg, true, cx)
+            }
         }
     }
 
@@ -391,23 +400,23 @@ impl SettingsView {
             r
         });
         if let Err(err) = res {
-            self.push_pw_toast(err, true, cx);
+            toast(&self.state, err, true, cx);
         }
     }
 
     pub(super) fn cancel_voice_download(&mut self, cx: &mut Context<Self>) {
         self.state.read(cx).runtime.cancel_voice_download();
-        self.push_pw_toast("Cancelling voice model download…", false, cx);
+        toast(&self.state, "Cancelling voice model download…", false, cx);
     }
 
     pub(super) fn delete_voice_models(&mut self, cx: &mut Context<Self>) {
         let rt = self.state.read(cx).runtime.clone();
         match rt.delete_voice_models() {
             Ok(()) => {
-                self.push_pw_toast("Deleted local voice models.", false, cx);
+                toast(&self.state, "Deleted local voice models.", false, cx);
                 self.refresh_voice_status(cx);
             }
-            Err(err) => self.push_pw_toast(err, true, cx),
+            Err(err) => toast(&self.state, err, true, cx),
         }
     }
 }

@@ -8,8 +8,7 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement as _, Styled,
     StyledImage as _, Window, div, img, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
@@ -20,6 +19,7 @@ use super::native_picker::remember_attached_image_name;
 use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::state::{ComposerAttachment, ComposerContextChip, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 pub(super) fn prompt_and_load_attachment(
     state: Entity<WorkbenchState>,
@@ -252,15 +252,14 @@ pub(super) fn render_attachments_row(
         }
         row = row.child(
             chip.child(
-                Button::new(SharedString::from(format!("rm-att-{slot_tag}-{}", att.id)))
-                    .icon(IconName::Close)
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .tooltip("Remove attachment")
-                    .on_click(move |_, _, cx| {
-                        st.update(cx, |s, cx| s.remove_attachment(&key, &aid, cx));
-                    }),
+                ghost_icon_button(
+                    format!("rm-att-{slot_tag}-{}", att.id),
+                    IconName::Close,
+                    "Remove attachment",
+                )
+                .on_click(move |_, _, cx| {
+                    st.update(cx, |s, cx| s.remove_attachment(&key, &aid, cx));
+                }),
             ),
         );
     }
@@ -327,19 +326,15 @@ pub(super) fn render_chips_row(
                         .child(chip.label.clone()),
                 )
                 .child(
-                    Button::new(SharedString::from(format!(
-                        "rm-chip-{slot_tag}-{}",
-                        chip.id
-                    )))
-                    .icon(IconName::Close)
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .tooltip(if has_details {
-                        "Remove annotations attachment"
-                    } else {
-                        "Remove context"
-                    })
+                    ghost_icon_button(
+                        format!("rm-chip-{slot_tag}-{}", chip.id),
+                        IconName::Close,
+                        if has_details {
+                            "Remove annotations attachment"
+                        } else {
+                            "Remove context"
+                        },
+                    )
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         st.update(cx, |s, cx| s.remove_context_chip(&key, &cid, cx));

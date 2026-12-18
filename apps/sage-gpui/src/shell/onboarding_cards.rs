@@ -1,7 +1,7 @@
 //! Pure leaf harness readiness rows for the 3-step Setup Wizard inside a unified Linear card.
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Entity, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -15,6 +15,7 @@ pub(super) use crate::settings::onboarding_ui::{
 };
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_brand_icon};
+use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_row(
     harness: &HarnessDefinition,
@@ -211,11 +212,12 @@ pub(super) fn render_harness_row(
                             false,
                             palette,
                             move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                                copy_st.update(cx, |s, cx| {
-                                    s.push_toast("Copied install command.", false);
-                                    cx.notify();
-                                });
+                                copy_and_toast(
+                                    &copy_st,
+                                    cmd.clone(),
+                                    "Copied install command.",
+                                    cx,
+                                );
                             },
                         ))
                     })

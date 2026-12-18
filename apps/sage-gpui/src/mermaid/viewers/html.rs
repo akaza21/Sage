@@ -1,14 +1,12 @@
 //! Lazy sandboxed HTML artifact viewer (`Preview | Source`) with zero idle RAM.
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, ViewElement, Window, div,
-    prelude::*, px,
+    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, ViewElement, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::code::render_code_viewer;
 pub use super::html_sandbox::{
@@ -19,6 +17,9 @@ use super::html_sandbox::{extract_html_title, extract_text_preview};
 use crate::browser::BrowserPane;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
+use crate::ui::{SegmentSize, segment_pill, segmented_bar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum HtmlMode {
@@ -94,13 +95,8 @@ impl RenderOnce for HtmlViewerView {
                             .child("HTML"),
                     )
                     .child(
-                        h_flex()
-                            .p(px(2.0))
-                            .gap(px(2.0))
-                            .rounded(px(6.0))
-                            .bg(p.card)
-                            .border_1()
-                            .border_color(p.hairline)
+                        segmented_bar(p)
+                            .flex_nowrap()
                             .child(html_mode_pill(
                                 format!("{id}-html-prev"),
                                 "Preview",
@@ -140,17 +136,12 @@ impl RenderOnce for HtmlViewerView {
                         )
                     })
                     .child(
-                        Button::new(SharedString::from(format!("{id}-html-copy")))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Copy)
-                            .tooltip("Copy HTML")
+                        ghost_icon_button(format!("{id}-html-copy"), IconName::Copy, "Copy HTML")
                             .on_click(move |_, _, cx| {
-                                copy_toast(
+                                copy_and_toast(
+                                    &copy_wb,
                                     copy_src.clone(),
                                     "Copied HTML source",
-                                    copy_wb.clone(),
                                     cx,
                                 );
                             }),
@@ -277,8 +268,7 @@ impl RenderOnce for HtmlViewerView {
                                         Err(err) => hs_launch.update(cx, |s, cx| {
                                             s.live_error = Some(err);
                                             cx.notify();
-                                        }),
-                                    }
+                                        })}
                                 }),
                         )
                         .child(
@@ -311,20 +301,14 @@ fn html_mode_pill(
     hs: Entity<HtmlViewerState>,
     p: SagePalette,
 ) -> AnyElement {
-    h_flex()
-        .id(SharedString::from(id))
-        .h(px(20.0))
-        .px(px(7.0))
-        .items_center()
-        .rounded(px(4.0))
-        .cursor_pointer()
-        .text_size(px(11.0))
-        .text_color(if active { p.text_primary } else { p.text_muted })
-        .when(active, |d| {
-            d.bg(p.row_selected).font_weight(FontWeight::MEDIUM)
-        })
-        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
-        .on_click(move |_, _, cx| {
+    segment_pill(
+        id,
+        label,
+        None,
+        active,
+        SegmentSize::Compact,
+        p,
+        move |_, _, cx| {
             hs.update(cx, |s, cx| {
                 s.mode = target;
                 if target == HtmlMode::Source {
@@ -332,9 +316,9 @@ fn html_mode_pill(
                 }
                 cx.notify();
             });
-        })
-        .child(label)
-        .into_any_element()
+        },
+    )
+    .into_any_element()
 }
 
 /// Renders a lazy zero-idle-RAM sandboxed HTML artifact viewer (`Preview | Source`).

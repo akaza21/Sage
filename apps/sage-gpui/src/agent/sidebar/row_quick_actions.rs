@@ -10,7 +10,6 @@ use gpui::{
     KeyDownEvent, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -19,6 +18,7 @@ use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::menus::{ChatActionTarget, ChatOp, run_chat_op};
+use crate::ui::Labeled as _;
 
 /// Guard window (`JJ5`) to ignore an accidental second click on a sliding row's tick right after
 /// the previous row moved out on Done/Reopen.
@@ -104,7 +104,7 @@ fn quick_action_shell(
         .text_color(palette.text_muted)
         .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
         .when_some(focus, |d, fh| d.track_focus(&fh).tab_index(0))
-        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .labeled(tip)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {

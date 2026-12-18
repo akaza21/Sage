@@ -3,8 +3,8 @@
 //! `Configure >` controls, inline command strip, and expandable `Configure` drawer.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Hsla, IntoElement, ParentElement, SharedString, Styled,
-    div, prelude::FluentBuilder, px,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
@@ -21,6 +21,7 @@ use super::ui::{
     action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
 };
 use crate::theme::{SagePalette, harness_brand_icon};
+use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_row(
     view: &SettingsView,
@@ -258,12 +259,10 @@ pub(super) fn render_harness_row(
                                         false,
                                         palette,
                                         cx.listener(move |this, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_and_toast(
+                                                &this.state,
                                                 cmd.clone(),
-                                            ));
-                                            this.push_pw_toast(
                                                 "Copied install command.",
-                                                false,
                                                 cx,
                                             );
                                         }),

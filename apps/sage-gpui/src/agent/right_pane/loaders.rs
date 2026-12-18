@@ -1,8 +1,7 @@
 //! Background async loaders for scoped diffs, pinned apps, and Git status.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Stateful, Styled, div, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
 };
 use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::repository::FileChange;
@@ -17,26 +16,6 @@ use super::{AgentRightPane, CacheKey, MAX_DIFF_LINES};
 pub(super) fn split_path(path: &str) -> (&str, &str) {
     path.rsplit_once('/')
         .map_or((path, ""), |(dir, file)| (file, dir))
-}
-
-pub(super) fn icon_btn(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    sz: f32,
-    fg: Hsla,
-    hover_bg: Hsla,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size(px(28.0))
-        .flex_shrink_0()
-        .rounded(px(7.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |h| h.bg(hover_bg))
-        .child(Icon::new(icon).size(px(sz)).text_color(fg))
 }
 
 pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) -> Div {
@@ -279,19 +258,6 @@ impl AgentRightPane {
 
     pub(super) fn is_git_refreshing(&self) -> bool {
         self.git_task.is_some()
-    }
-
-    pub(super) fn artifact_toast(
-        &self,
-        msg: impl Into<String>,
-        is_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let msg = msg.into();
-        self.state.update(cx, |s, cx| {
-            s.push_toast(msg, is_error);
-            cx.notify();
-        });
     }
 
     pub(super) fn open_browser_url(

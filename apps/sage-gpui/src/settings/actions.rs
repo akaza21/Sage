@@ -8,6 +8,7 @@ use sage_workbench_store::NewChatDefaults;
 use super::SettingsView;
 use super::nav::SettingsSection;
 use crate::state::{ActiveOverlay, EditorTabKind, WorkbenchState};
+use crate::ui::toast;
 
 pub(super) type HarnessSignatureKey = (
     String,
@@ -311,7 +312,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save update setting: {err}"), true, cx);
+                let msg = format!("Failed to save update setting: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }
@@ -325,7 +327,12 @@ impl SettingsView {
             .read(cx)
             .runtime
             .spawn_refresh_harnesses_and_caches();
-        self.push_pw_toast("Refreshing harness discovery and caches…", false, cx);
+        toast(
+            &self.state,
+            "Refreshing harness discovery and caches…",
+            false,
+            cx,
+        );
         self.sync_resources_auto_poll(cx);
         cx.notify();
     }
@@ -386,7 +393,8 @@ impl SettingsView {
                         effort,
                     })
                 {
-                    this.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
+                    let msg = format!("Failed to save default model: {err}");
+                    toast(&this.state, msg, true, cx);
                 }
                 cx.notify();
             });

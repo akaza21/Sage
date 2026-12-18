@@ -1,9 +1,8 @@
 //! Per-root Source Control header, drawers, and root section layout.
 
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
@@ -28,6 +27,7 @@ use super::rail_git_tree::{
     ScmViewMode, filter_change_refs, format_scm_header_title, is_root_truncated,
     resolve_scm_view_mode, truncated_group_flags,
 };
+use crate::ui::ghost_icon_button;
 
 impl GitRailState {
     pub(super) fn render(
@@ -225,34 +225,32 @@ fn render_root_section(
                 .when(!stage_all_res.is_empty(), |row| {
                     let res = stage_all_res.clone();
                     row.child(
-                        Button::new(("scm-stage-all-hdr", root_idx))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .disabled(git.busy || root.truncated)
-                            .icon(IconName::Plus)
-                            .tooltip("Stage All Changes")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.git_batch_mutate(
-                                    &this.state,
-                                    rid_stage.clone(),
-                                    res.clone(),
-                                    GitFileMutationAction::Stage,
-                                    cx,
-                                );
-                            })),
+                        ghost_icon_button(
+                            ("scm-stage-all-hdr", root_idx),
+                            IconName::Plus,
+                            "Stage All Changes",
+                        )
+                        .disabled(git.busy || root.truncated)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.git.git_batch_mutate(
+                                &this.state,
+                                rid_stage.clone(),
+                                res.clone(),
+                                GitFileMutationAction::Stage,
+                                cx,
+                            );
+                        })),
                     )
                 })
                 .child(
-                    Button::new(("scm-more", root_idx))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .icon(IconName::Ellipsis)
-                        .tooltip("More Git Actions (Pull, Fetch, Push, Discard All, Commits)")
-                        .on_click(cx.listener(move |this, _, win, cx| {
-                            this.git.toggle_more_menu(rid_more.clone(), win, cx);
-                        })),
+                    ghost_icon_button(
+                        ("scm-more", root_idx),
+                        IconName::Ellipsis,
+                        "More Git Actions (Pull, Fetch, Push, Discard All, Commits)",
+                    )
+                    .on_click(cx.listener(move |this, _, win, cx| {
+                        this.git.toggle_more_menu(rid_more.clone(), win, cx);
+                    })),
                 ),
         );
 

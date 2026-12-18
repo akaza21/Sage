@@ -19,8 +19,8 @@ use super::chats_transcript::{render_threads_card, render_transcript_display_car
 use super::harness_card::brand_dot_color;
 use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
 use super::ui::{
-    card_row, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
-    setting_row, switch_control,
+    SegmentSize, card_row, card_section, divider, linear_card, section_header, segment_pill,
+    segmented_bar, setting_row, switch_control,
 };
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::{SagePalette, harness_brand_icon};
@@ -353,6 +353,7 @@ fn render_new_chat_defaults_card(
                         "Default",
                         None,
                         configured_effort.is_none(),
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.select_default_effort(None, cx);
@@ -366,6 +367,7 @@ fn render_new_chat_defaults_card(
                             lvl.clone(),
                             None,
                             active,
+                            SegmentSize::Regular,
                             palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.select_default_effort(Some(value.clone()), cx);

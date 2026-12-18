@@ -15,6 +15,7 @@ use crate::state::{EditorOriginChat, EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::EditorView;
+use crate::ui::ghost_icon_button;
 
 const EDITOR_TAB_CTX_MENU_ID: &str = "editor-file-tab-ctx";
 
@@ -181,16 +182,18 @@ pub(super) fn render_tab_strip(
                     })
                     .when(show_close, |slot| {
                         slot.child(
-                            Button::new(("editor-tab-close", idx))
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .size(px(20.0))
-                                .rounded(px(4.0))
-                                .icon(IconName::Close)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            ghost_icon_button(
+                                ("editor-tab-close", idx),
+                                IconName::Close,
+                                "Close tab",
+                            )
+                            .size(px(20.0))
+                            .rounded(px(4.0))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.request_close_tab(id_close.clone(), cx);
-                                })),
+                                },
+                            )),
                         )
                     }),
             )

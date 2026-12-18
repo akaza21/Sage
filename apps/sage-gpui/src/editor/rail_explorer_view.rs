@@ -1,9 +1,8 @@
 //! Explorer rail view rendering: header actions, multi-root sections, and file tree.
 
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
@@ -11,6 +10,7 @@ use crate::theme::SagePalette;
 use super::rail::{EditorRail, active_tab_resource};
 use super::rail_explorer::ExplorerState;
 use super::rail_rows::{TreeRow, notice_text, render_no_folder_empty_state, render_tree_row};
+use crate::ui::ghost_icon_button;
 
 impl ExplorerState {
     pub(super) fn render(
@@ -59,49 +59,38 @@ impl ExplorerState {
                     .gap_0p5()
                     .when(has_user_project, |bar| {
                         bar.child(
-                            Button::new("exp-new-file")
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Plus)
-                                .tooltip("New File")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            ghost_icon_button("exp-new-file", IconName::Plus, "New File").on_click(
+                                cx.listener(|this, _, _, cx| {
                                     this.explorer.start_new_file(&this.state, cx);
-                                })),
+                                }),
+                            ),
                         )
                         .child(
-                            Button::new("exp-new-folder")
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Folder)
-                                .tooltip("New Folder")
+                            ghost_icon_button("exp-new-folder", IconName::Folder, "New Folder")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.explorer.start_new_folder(&this.state, cx);
                                 })),
                         )
                         .child(
-                            Button::new("exp-collapse-all")
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::ChevronUp)
-                                .tooltip("Collapse All Folders")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.explorer.collapse_all(cx);
-                                })),
+                            ghost_icon_button(
+                                "exp-collapse-all",
+                                IconName::ChevronUp,
+                                "Collapse All Folders",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.explorer.collapse_all(cx);
+                            })),
                         )
                     })
                     .child(
-                        Button::new("rail-explorer-refresh")
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::RefreshCw)
-                            .tooltip("Refresh files")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.explorer.refresh(&this.state, cx);
-                            })),
+                        ghost_icon_button(
+                            "rail-explorer-refresh",
+                            IconName::RefreshCw,
+                            "Refresh files",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.explorer.refresh(&this.state, cx);
+                        })),
                     ),
             );
 

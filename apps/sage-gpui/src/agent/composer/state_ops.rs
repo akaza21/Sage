@@ -18,6 +18,7 @@ use super::queued::{
 use super::{ComposerPopover, ComposerView, MAX_PER_CHAT_DRAFTS, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
 use crate::runtime::SlashCommandEntry;
+use crate::ui::toast;
 
 impl ComposerView {
     /// Persists the live textarea text for `self.active_chat_key` into shared `WorkbenchState`
@@ -332,13 +333,12 @@ impl ComposerView {
                     };
                     self.replace_draft("", win, cx);
                     if busy {
-                        self.state.update(cx, |s, cx| {
-                            s.push_toast(
-                                "Wait for the current turn to finish before changing access mode.",
-                                false,
-                            );
-                            cx.notify();
-                        });
+                        toast(
+                            &self.state,
+                            "Wait for the current turn to finish before changing access mode.",
+                            false,
+                            cx,
+                        );
                         self.close_popover(win, cx);
                     } else {
                         self.active_popover = Some(ComposerPopover::Access);

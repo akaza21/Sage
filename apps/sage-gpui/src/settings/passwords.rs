@@ -2,10 +2,9 @@
 //! zero-exposure local encrypted password vault management in Linear card grammar.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, PathPromptOptions, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_browser::{CredentialSummary, PasswordsOverview};
 
@@ -17,6 +16,7 @@ use super::ui::{
 };
 use crate::loading::render_list_skeleton;
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 impl SettingsView {
     fn import_passwords_csv(&mut self, cx: &mut Context<Self>) {
@@ -62,19 +62,16 @@ impl SettingsView {
                     Ok((c, skipped)) => {
                         this.passwords_can_delete_csv = true;
                         this.passwords_error = None;
-                        this.push_pw_toast(
-                            format!(
-                                "Imported +{} added, {} updated, {} skipped",
-                                c.added, c.updated, skipped
-                            ),
-                            false,
-                            cx,
+                        let msg = format!(
+                            "Imported +{} added, {} updated, {} skipped",
+                            c.added, c.updated, skipped
                         );
+                        toast(&this.state, msg, false, cx);
                         this.refresh_passwords_overview(cx);
                     }
                     Err(err) => {
                         this.passwords_error = Some(err.clone());
-                        this.push_pw_toast(err, true, cx);
+                        toast(&this.state, err, true, cx);
                         cx.notify();
                     }
                 }
@@ -94,7 +91,8 @@ impl SettingsView {
         #[cfg(not(windows))]
         {
             let _ = (id, window);
-            self.push_pw_toast(
+            toast(
+                &self.state,
                 "Saved password copy is available only on Windows.",
                 true,
                 cx,
@@ -105,7 +103,7 @@ impl SettingsView {
             let hwnd = match window_hwnd(window) {
                 Ok(h) => h,
                 Err(err) => {
-                    self.push_pw_toast(err, true, cx);
+                    toast(&self.state, err, true, cx);
                     return;
                 }
             };
@@ -137,18 +135,19 @@ impl SettingsView {
                             match sage_browser::copy_concealed_for_hwnd(hwnd, secret, &pending) {
                                 Ok(generation) => {
                                     runtime.schedule_password_clipboard_clear(generation);
-                                    this.push_pw_toast(
+                                    toast(
+                                        &this.state,
                                         "Password copied (clears in 30s).",
                                         false,
                                         cx,
                                     );
                                 }
                                 Err(err) => {
-                                    this.push_pw_toast(format!("Copy failed: {err}"), true, cx);
+                                    toast(&this.state, format!("Copy failed: {err}"), true, cx);
                                 }
                             }
                         }
-                        Err(err) => this.push_pw_toast(err, true, cx),
+                        Err(err) => toast(&this.state, err, true, cx),
                     }
                     cx.notify();
                 });
@@ -184,18 +183,15 @@ pub(super) fn render_passwords(
             icon_action_button(
                 "refresh-passwords",
                 IconName::RefreshCw,
-                view.passwords_loading,
-                palette,
-                cx.listener(|this, _, _, cx| this.refresh_passwords_section(cx)),
-            )
-            .tooltip({
-                let msg = if view.passwords_loading {
+                if view.passwords_loading {
                     "Refreshing saved passwords…"
                 } else {
                     "Refresh saved passwords"
-                };
-                move |window, cx| Tooltip::new(msg).build(window, cx)
-            }),
+                },
+                view.passwords_loading,
+                palette,
+                cx.listener(|this, _, _, cx| this.refresh_passwords_section(cx)),
+            ),
         ))
         .child(render_provider_card(view, local_supported, palette, cx))
         .child(render_vault_card(view, local_supported, palette, &mono, cx))

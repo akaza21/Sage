@@ -15,6 +15,7 @@ use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
+use crate::ui::ghost_icon_button;
 
 pub(super) fn render_toolbar(
     view: &CodeTabView,
@@ -66,13 +67,12 @@ pub(super) fn render_toolbar(
                 .gap_1()
                 .flex_shrink_0()
                 .child(
-                    Button::new(("code-find", eid))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .icon(IconName::Search)
-                        .tooltip("Find & Replace (Ctrl+F)")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_find(cx))),
+                    ghost_icon_button(
+                        ("code-find", eid),
+                        IconName::Search,
+                        "Find & Replace (Ctrl+F)",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_find(cx))),
                 )
                 .child(
                     Button::new(("code-goto", eid))

@@ -1,0 +1,195 @@
+//! PR-05 `W57-P2-8` rendered accessibility contract (`harness = false`).
+//!
+//! Rendered Agent mode (with its right-pane lenses), Editor mode, and every Settings modal
+//! section expose `0` AccessKit `Role::Button` nodes without a name. The test boots the real GPUI Windows application loop
+//! with a real `BackendRuntime` + `WorkbenchView` (zero mocks) and sends the UI Automation root
+//! `WM_GETOBJECT` a screen reader sends, so AccessKit is genuinely activated and every frame's
+//! accessibility tree is captured. GPUI's headless test platform never activates AccessKit.
+
+#[cfg(not(windows))]
+fn main() {}
+
+#[cfg(windows)]
+use sage_gpui::state::WorkbenchState;
+
+#[cfg(windows)]
+fn main() {
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_gpui::{runtime::BackendRuntime, shell::WorkbenchView};
+    use std::time::Duration;
+
+    let base = std::env::temp_dir().join(format!("sage-pr05-a11y-{}", uuid::Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(repo.join("README.md"), "# fixture\n").unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat = rt.create_chat(&proj.id).unwrap();
+
+    gpui_platform::application()
+        .with_assets(sage_gpui::theme_icons::SageAssets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            sage_gpui::shell::register_keybindings(cx);
+            let state = cx.new(|cx| {
+                let mut s = WorkbenchState::new(rt.clone());
+                s.overlay = None;
+                s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                s.active_project = Some(proj);
+                s.select_chat(chat, cx);
+                s
+            });
+            let st = state.clone();
+            let bounds = Bounds::new(point(px(-4000.0), px(-4000.0)), size(px(1440.0), px(900.0)));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                focus: false,
+                ..Default::default()
+            };
+            let win = cx
+                .open_window(options, move |w, cx| {
+                    let view = cx.new(|cx| WorkbenchView::new(st, w, cx));
+                    cx.new(|cx| gpui_component::Root::new(view, w, cx))
+                })
+                .unwrap();
+            cx.spawn(async move |cx| {
+                let mut unnamed = Vec::new();
+                for (surface, enter) in surfaces() {
+                    state.update(cx, enter);
+                    let mut json = String::new();
+                    for _ in 0..6 {
+                        win.update(cx, |_, w, _| {
+                            activate_accesskit(w);
+                            w.refresh();
+                            json = w.debug_a11y_tree_json().unwrap_or_default();
+                        })
+                        .unwrap();
+                        cx.background_executor()
+                            .timer(Duration::from_millis(250))
+                            .await;
+                    }
+                    unnamed.extend(unnamed_buttons(&surface, &json));
+                }
+                if unnamed.is_empty() {
+                    report("ui_a11y_contracts: 0 unnamed Role::Button nodes on every surface");
+                    std::process::exit(0);
+                }
+                report(&format!(
+                    "unnamed Role::Button nodes:\n{}",
+                    unnamed.join("\n")
+                ));
+                std::process::exit(1);
+            })
+            .detach();
+        });
+}
+
+#[cfg(windows)]
+type Enter = fn(&mut WorkbenchState, &mut gpui::Context<WorkbenchState>);
+
+/// Agent mode (+ each right-pane lens), Editor mode, then the Settings modal on every section.
+#[cfg(windows)]
+fn surfaces() -> Vec<(String, Enter)> {
+    use sage_domain::chat::WorkbenchWindowMode as M;
+    use sage_gpui::state::{RightPaneLens as L, SettingsSection as S};
+    let mut out: Vec<(String, Enter)> = vec![
+        ("agent".into(), |_, _| {}),
+        ("agent/changes".into(), |s, cx| {
+            s.open_right_pane_lens(L::Changes, cx)
+        }),
+        ("agent/files".into(), |s, cx| {
+            s.open_right_pane_lens(L::Files, cx)
+        }),
+        ("agent/artifacts".into(), |s, cx| {
+            s.open_right_pane_lens(L::Artifacts, cx)
+        }),
+        ("editor".into(), |s, cx| s.set_window_mode(M::Editor, cx)),
+    ];
+    let sections: [(&str, Enter); 10] = [
+        ("Appearance", |s, cx| {
+            s.open_settings_section(S::Appearance, cx)
+        }),
+        ("Shortcuts", |s, cx| {
+            s.open_settings_section(S::Shortcuts, cx)
+        }),
+        ("Resources", |s, cx| {
+            s.open_settings_section(S::Resources, cx)
+        }),
+        ("Data", |s, cx| s.open_settings_section(S::Data, cx)),
+        ("Harnesses", |s, cx| {
+            s.open_settings_section(S::Harnesses, cx)
+        }),
+        ("Chats", |s, cx| s.open_settings_section(S::Chats, cx)),
+        ("Voice", |s, cx| s.open_settings_section(S::Voice, cx)),
+        ("Browser", |s, cx| s.open_settings_section(S::Browser, cx)),
+        ("Passwords", |s, cx| {
+            s.open_settings_section(S::Passwords, cx)
+        }),
+        ("Editor", |s, cx| s.open_settings_section(S::Editor, cx)),
+    ];
+    out.push(("agent/return".into(), |s, cx| {
+        s.set_window_mode(M::Agent, cx)
+    }));
+    out.extend(sections.map(|(n, f)| (format!("settings/{n}"), f)));
+    out
+}
+
+#[cfg(windows)]
+fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
+    let tree: serde_json::Value = serde_json::from_str(json)
+        .unwrap_or_else(|e| panic!("{surface}: AccessKit tree must be captured ({e})"));
+    let nodes = tree["nodes"].as_object().expect("nodes");
+    let buttons = nodes
+        .values()
+        .filter(|n| n["aria"]["role"] == "Button")
+        .count();
+    report(&format!(
+        "{surface}: {} AccessKit nodes, {buttons} buttons",
+        nodes.len()
+    ));
+    if buttons == 0 {
+        return vec![format!(
+            "{surface}: AccessKit tree has no buttons (not rendered?)"
+        )];
+    }
+    nodes
+        .values()
+        .filter(|n| n["aria"]["role"] == "Button")
+        .filter(|n| {
+            n["aria"]["label"]
+                .as_str()
+                .is_none_or(|l| l.trim().is_empty())
+        })
+        .map(|n| format!("{surface}: {} @ {}", n["element_id"], n["source_location"]))
+        .collect()
+}
+
+/// Test-harness output (harness = false has no libtest capture).
+#[cfg(windows)]
+fn report(line: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// Sends the UI Automation root `WM_GETOBJECT`, which activates GPUI's AccessKit adapter.
+#[cfg(windows)]
+fn activate_accesskit(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Accessibility::UiaRootObjectId;
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
+    let RawWindowHandle::Win32(h) = HasWindowHandle::window_handle(window).unwrap().as_raw() else {
+        panic!("Win32 window expected");
+    };
+    // SAFETY: `h.hwnd` is this live GPUI window's handle; WM_GETOBJECT only queries it.
+    unsafe {
+        SendMessageW(
+            HWND(h.hwnd.get() as *mut _),
+            WM_GETOBJECT,
+            Some(WPARAM(0)),
+            Some(LPARAM(UiaRootObjectId as isize)),
+        );
+    }
+}

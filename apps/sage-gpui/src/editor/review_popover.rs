@@ -18,6 +18,8 @@ use super::review_parts::{
     compose_with_chips, render_chip_strip, render_pill, resolve_chat_title,
     resolve_latest_turn_summary, set_popover_mode,
 };
+use crate::ui::Labeled as _;
+use crate::ui::ghost_icon_button;
 
 pub(super) struct ReviewPopover {
     state: Entity<WorkbenchState>,
@@ -155,36 +157,25 @@ impl Render for ReviewPopover {
                     .gap_0p5()
                     .flex_shrink_0()
                     .child(
-                        Button::new("rev-pop-swap")
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(if is_docked {
+                        ghost_icon_button(
+                            "rev-pop-swap",
+                            if is_docked {
                                 IconName::WindowRestore
                             } else {
                                 IconName::PanelRight
-                            })
-                            .tooltip(if is_docked { "Float" } else { "Dock right" })
-                            .on_click(move |_, _, cx| set_popover_mode(&st_swap, swap_mode, cx)),
+                            },
+                            if is_docked { "Float" } else { "Dock right" },
+                        )
+                        .on_click(move |_, _, cx| set_popover_mode(&st_swap, swap_mode, cx)),
                     )
                     .child(
-                        Button::new("rev-pop-pill")
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Minimize)
-                            .tooltip("Minimize to pill")
+                        ghost_icon_button("rev-pop-pill", IconName::Minimize, "Minimize to pill")
                             .on_click(move |_, _, cx| {
                                 set_popover_mode(&st_pill, EditorChatPopoverMode::Pill, cx);
                             }),
                     )
                     .child(
-                        Button::new("rev-pop-close")
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Close)
-                            .tooltip("Hide review chat")
+                        ghost_icon_button("rev-pop-close", IconName::Close, "Hide review chat")
                             .on_click(move |_, _, cx| {
                                 set_popover_mode(&st_close, EditorChatPopoverMode::Closed, cx);
                             }),
@@ -244,7 +235,7 @@ impl Render for ReviewPopover {
                             .small()
                             .primary()
                             .icon(IconName::ArrowUp)
-                            .tooltip("Send follow-up")
+                            .labeled("Send follow-up")
                             .on_click(cx.listener(|this, _, win, cx| {
                                 this.send_followup(win, cx);
                             })),

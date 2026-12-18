@@ -6,7 +6,7 @@ use std::time::Instant;
 use alacritty_terminal::Term;
 use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
-use gpui::{ClipboardItem, Context, Task};
+use gpui::{Context, Task};
 use sage_workbench_store::EditorValue;
 
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
@@ -20,6 +20,8 @@ use super::pty::{
 };
 use super::registry::{CompleteSpawnOutcome, TerminalCapacityError};
 use super::{TerminalDock, TerminalStatus};
+use crate::ui::copy_and_toast;
+use crate::ui::toast;
 
 pub(super) struct TerminalTab {
     pub(super) default_label: String,
@@ -97,10 +99,7 @@ impl TerminalDock {
                 }
                 let msg = cap.message().to_owned();
                 self.status = Some(TerminalStatus::Error(msg.clone()));
-                self.state.update(cx, |state, cx| {
-                    state.push_toast(msg, false);
-                    cx.notify();
-                });
+                toast(&self.state, msg, false, cx);
                 cx.notify();
                 return;
             }
@@ -282,11 +281,12 @@ impl TerminalDock {
                                 now,
                             ) {
                                 this.last_osc52_write = Some(now);
-                                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                                this.state.update(cx, |s, cx| {
-                                    s.push_toast("Terminal copied to clipboard", false);
-                                    cx.notify();
-                                });
+                                copy_and_toast(
+                                    &this.state,
+                                    text,
+                                    "Terminal copied to clipboard",
+                                    cx,
+                                );
                             }
                         }
                         if got_bytes && is_active && this.find_open {

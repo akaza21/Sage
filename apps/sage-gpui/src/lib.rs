@@ -10,6 +10,7 @@
 //! - `terminal`: Pure-Rust `alacritty_terminal` + `sage-terminal` PTY dock
 //! - `browser`: Cross-platform Preview & Pinned Web Apps pane (`sage-browser`)
 //! - `settings`: Unified Settings (Appearance, Harnesses, Voice, Resources, Browser)
+//! - `ui`: Shared controls, accessible icon buttons, and the toast helper
 
 pub mod agent;
 pub mod back_button;
@@ -29,3 +30,4 @@ pub mod state;
 pub mod terminal;
 pub mod theme;
 pub mod theme_icons;
+pub mod ui;

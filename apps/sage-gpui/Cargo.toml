@@ -61,6 +61,10 @@ windows.workspace = true
 [target.'cfg(windows)'.build-dependencies]
 embed-resource.workspace = true
 
+[[test]]
+name = "ui_a11y_contracts"
+harness = false
+
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
 

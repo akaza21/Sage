@@ -3,8 +3,8 @@
 //! horizontal scroll, line copy/selection, contextual Git actions, and inline comments.
 
 use gpui::{
-    ClipboardItem, Context, Entity, KeyDownEvent, ListAlignment, ListState, Subscription, Task,
-    Window, prelude::*, px,
+    Context, Entity, KeyDownEvent, ListAlignment, ListState, Subscription, Task, Window,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, v_flex};
@@ -18,6 +18,8 @@ use super::diff_inline::render_diff_toolbar;
 use super::diff_model::PreparedDiff;
 use super::diff_render::{MAX_DIFF_LINES, render_diff_content};
 use super::tab_strip::open_tab_for_project;
+use crate::ui::copy_and_toast;
+use crate::ui::toast;
 
 pub(super) struct DiffTabView {
     pub(super) state: Entity<WorkbenchState>,
@@ -174,11 +176,7 @@ impl DiffTabView {
             return;
         };
         if let Some(text) = self.prepared.as_ref().and_then(|p| p.row_raw_text(idx)) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.state.update(cx, |st, cx| {
-                st.push_toast("Copied diff line to clipboard.", false);
-                cx.notify();
-            });
+            copy_and_toast(&self.state, text, "Copied diff line to clipboard.", cx);
         }
     }
 
@@ -335,10 +333,7 @@ impl DiffTabView {
                         }
                         view.rebuild_prepared();
                     }
-                    Err(err) => view.state.update(cx, |st, cx| {
-                        st.push_toast(format!("Git action failed: {err}"), true);
-                        cx.notify();
-                    }),
+                    Err(err) => toast(&view.state, format!("Git action failed: {err}"), true, cx),
                 }
                 cx.notify();
             });

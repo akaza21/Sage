@@ -12,6 +12,7 @@ use super::AgentRightPane;
 pub(super) use super::artifact_model::{
     ArtifactComment, ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
 };
+use crate::ui::toast;
 
 pub(super) const MAX_COMMENTS: usize = 32;
 pub(super) const MAX_DRAFTS: usize = 16;
@@ -359,7 +360,7 @@ impl AgentRightPane {
                 Err(msg) => {
                     if self.artifact_editor.draft_cap_warned_key.as_ref() != Some(&key) {
                         self.artifact_editor.draft_cap_warned_key = Some(key);
-                        self.artifact_toast(msg, true, cx);
+                        toast(&self.state, msg, true, cx);
                     }
                 }
             }

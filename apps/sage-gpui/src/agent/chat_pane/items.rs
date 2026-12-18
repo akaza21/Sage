@@ -3,17 +3,19 @@
 //! working Markdown blocks, Find match badges, and info pills.
 
 use gpui::{
-    AnyElement, ClipboardItem, Div, Entity, IntoElement, ParentElement, ScrollHandle, SharedString,
-    Styled, div, prelude::*, px,
+    AnyElement, Div, Entity, IntoElement, ParentElement, ScrollHandle, SharedString, Styled, div,
+    prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::button::Button;
+use gpui_component::{IconName, h_flex, v_flex};
 
 use super::format::format_relative_clock;
 use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
 use super::turn_actions::{TurnMessageActions, fork_turn_button, retry_turn_button};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct FindHighlight<'a> {
@@ -41,19 +43,10 @@ pub(super) fn copy_button(
     text: String,
     st: Entity<WorkbenchState>,
 ) -> Button {
-    Button::new(SharedString::from(id))
-        .icon(IconName::Copy)
-        .ghost()
-        .xsmall()
-        .compact()
-        .tooltip(tip)
+    ghost_icon_button(SharedString::from(id), IconName::Copy, tip)
         .tooltip_placement(gpui_component::Placement::Bottom)
         .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            st.update(cx, |s, cx| {
-                s.push_toast(toast, false);
-                cx.notify();
-            });
+            copy_and_toast(&st, text.clone(), toast, cx);
         })
 }
 

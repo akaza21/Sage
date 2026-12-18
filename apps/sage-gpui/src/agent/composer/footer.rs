@@ -6,7 +6,6 @@ use gpui::{
     Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -14,6 +13,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use super::pill::access_mode_icon;
 use super::{ComposerPopover, ComposerView};
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 /// Resolved footer geometry for wide single-pane vs compact/split composer docks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -147,7 +147,7 @@ pub(super) fn render_composer_footer(
                 .border_color(border_for(ComposerPopover::Device))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .tooltip(move |w, cx| Tooltip::new(dev_tip.clone()).build(w, cx))
+                .labeled(dev_tip)
                 .on_click(move |_, win, cx| {
                     dev_c.update(cx, |c, cx| {
                         c.toggle_popover(ComposerPopover::Device, win, cx);
@@ -189,7 +189,7 @@ pub(super) fn render_composer_footer(
                 .border_color(border_for(ComposerPopover::Project))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .tooltip(move |w, cx| Tooltip::new(proj_tip.clone()).build(w, cx))
+                .labeled(proj_tip)
                 .on_click(move |_, win, cx| {
                     proj_c.update(cx, |c, cx| {
                         c.toggle_popover(ComposerPopover::Project, win, cx);
@@ -240,7 +240,7 @@ pub(super) fn render_composer_footer(
                         .border_color(border_for(ComposerPopover::Branch))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .tooltip(move |w, cx| Tooltip::new(br_tip.clone()).build(w, cx))
+                        .labeled(br_tip)
                         .on_click(move |_, win, cx| {
                             branch_c.update(cx, |c, cx| {
                                 c.toggle_popover(ComposerPopover::Branch, win, cx);

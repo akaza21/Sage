@@ -2,7 +2,7 @@
 //! explicit setup-issue banner, sign-in command strip, and install command strip.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -11,6 +11,7 @@ use sage_domain::harness::HarnessDefinition;
 use super::SettingsView;
 use super::ui::{action_button, status_badge};
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 pub(super) struct InlineStripProps {
     pub display_path: Option<String>,
@@ -93,8 +94,12 @@ pub(super) fn render_inline_strip(
                         false,
                         palette,
                         cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_path.clone()));
-                            this.push_pw_toast("Copied binary path.", false, cx);
+                            copy_and_toast(
+                                &this.state,
+                                copy_path.clone(),
+                                "Copied binary path.",
+                                cx,
+                            );
                         }),
                     )),
             )
@@ -171,10 +176,12 @@ pub(super) fn render_inline_strip(
                                 false,
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copy_and_toast(
+                                        &this.state,
                                         copy_cmd.clone(),
-                                    ));
-                                    this.push_pw_toast("Copied sign-in command.", false, cx);
+                                        "Copied sign-in command.",
+                                        cx,
+                                    );
                                 }),
                             )),
                     ),
@@ -210,8 +217,12 @@ pub(super) fn render_inline_strip(
                         false,
                         palette,
                         cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
-                            this.push_pw_toast("Copied install command.", false, cx);
+                            copy_and_toast(
+                                &this.state,
+                                copy_cmd.clone(),
+                                "Copied install command.",
+                                cx,
+                            );
                         }),
                     )),
             )

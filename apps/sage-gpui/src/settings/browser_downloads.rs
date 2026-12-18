@@ -15,6 +15,7 @@ use super::SettingsView;
 use super::ui::{action_button, card_section, divider, linear_card, setting_row, switch_control};
 use crate::native_dialog::acquire_native_dialog_guard;
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 pub(super) fn render_browser_downloads_section(
     view: &SettingsView,
@@ -123,7 +124,8 @@ impl SettingsView {
             };
             let _ = this.update(cx, |this, cx| {
                 if is_unc_download_path(&path) {
-                    this.push_pw_toast(
+                    toast(
+                        &this.state,
                         "Network or UNC download folders are not allowed.".to_owned(),
                         true,
                         cx,
@@ -132,7 +134,8 @@ impl SettingsView {
                 }
                 let deadline = DownloadDeadline::after(Duration::from_secs(3));
                 let Some(admitted) = admit_download_folder_before(&path, deadline) else {
-                    this.push_pw_toast(
+                    toast(
+                        &this.state,
                         "Selected folder is not writable or not allowed.".to_owned(),
                         true,
                         cx,

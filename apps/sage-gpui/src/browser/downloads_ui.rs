@@ -20,6 +20,7 @@ use super::downloads_actions::{
     cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
     open_download, remove_download, retry_download, show_download_in_folder,
 };
+use crate::ui::toast;
 
 impl BrowserPane {
     /// Reliably opens the Downloads popover from `⋯ -> Downloads` (`M2`/`KK19`), clearing any
@@ -232,7 +233,7 @@ fn run_dl_res(id: u64, f: fn(u64) -> Result<(), String>, cx: &mut Context<Browse
         let res = cx.background_executor().spawn(async move { f(id) }).await;
         let _ = pane.update(cx, |this, cx| {
             if let Err(err) = res {
-                this.toast(err, true, cx);
+                toast(&this.state, err, true, cx);
             }
             cx.notify();
         });

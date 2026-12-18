@@ -2,12 +2,11 @@
 //! plus crisp section labels and project rows for Inbox project groups and `Projects` tab.
 
 use gpui::{
-    App, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::ProjectListItem;
 use sage_workbench_store::SidebarEnrichment;
@@ -17,6 +16,8 @@ use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::menus::SidebarPopover;
+use crate::ui::ghost_icon_button;
+use crate::ui::icon_button;
 
 pub(super) fn section_label(
     id: &'static str,
@@ -76,24 +77,6 @@ pub(super) fn section_label(
         })
 }
 
-fn hdr_icon_btn(
-    id: &'static str,
-    icon: Icon,
-    color: Hsla,
-    tip: &'static str,
-    _palette: SagePalette,
-) -> Button {
-    Button::new(id)
-        .ghost()
-        .compact()
-        .p_0()
-        .size(px(28.0))
-        .rounded(px(7.0))
-        .accessibility_label(tip)
-        .tooltip(tip)
-        .child(icon.text_color(color))
-}
-
 impl AgentSidebar {
     /// Clean `44px` aligned sidebar header (`Inbox` + `Filter / Display` + `Search` + `New chat`).
     pub(super) fn render_header(
@@ -145,17 +128,18 @@ impl AgentSidebar {
                             cx.stop_propagation();
                         })
                         .child(
-                            hdr_icon_btn(
+                            icon_button(
                                 "sb-inbox-filter-btn",
-                                Icon::new(IconName::Settings2).size(px(16.0)),
-                                if filter_open || filter_active {
-                                    palette.text_primary
-                                } else {
-                                    palette.text_muted
-                                },
+                                Icon::new(IconName::Settings2).size(px(16.0)).text_color(
+                                    if filter_open || filter_active {
+                                        palette.text_primary
+                                    } else {
+                                        palette.text_muted
+                                    },
+                                ),
                                 "Filter & display options",
-                                palette,
                             )
+                            .hover(move |h| h.bg(palette.row_hover))
                             .when(filter_open, |b| b.bg(palette.row_selected))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let open =
@@ -185,13 +169,14 @@ impl AgentSidebar {
                 )
             })
             .child(
-                hdr_icon_btn(
+                icon_button(
                     "sb-search-btn",
-                    Icon::new(IconName::Search).size(px(16.0)),
-                    palette.text_muted,
+                    Icon::new(IconName::Search)
+                        .size(px(16.0))
+                        .text_color(palette.text_muted),
                     "Search chats (Ctrl+K)",
-                    palette,
                 )
+                .hover(move |h| h.bg(palette.row_hover))
                 .on_click(move |_, _, cx| {
                     search_st.update(cx, |s, cx| {
                         s.overlay = Some(ActiveOverlay::ChatSearch);
@@ -201,24 +186,26 @@ impl AgentSidebar {
             )
             .when(tab == SidebarRailTab::Projects, |row| {
                 row.child(
-                    hdr_icon_btn(
+                    icon_button(
                         "sb-hdr-add-proj",
-                        Icon::new(AssetIcon::FolderPlus).size(px(16.0)),
-                        palette.text_muted,
+                        Icon::new(AssetIcon::FolderPlus)
+                            .size(px(16.0))
+                            .text_color(palette.text_muted),
                         "Open project folder",
-                        palette,
                     )
+                    .hover(move |h| h.bg(palette.row_hover))
                     .on_click(cx.listener(|this, _, _, cx| this.open_project_folder(cx))),
                 )
             })
             .child(
-                hdr_icon_btn(
+                icon_button(
                     "sb-new-chat-btn",
-                    Icon::new(AssetIcon::SquarePen).size(px(16.0)),
-                    palette.text_secondary,
+                    Icon::new(AssetIcon::SquarePen)
+                        .size(px(16.0))
+                        .text_color(palette.text_secondary),
                     "New chat (Ctrl+N)",
-                    palette,
                 )
+                .hover(move |h| h.bg(palette.row_hover))
                 .on_click(move |_, _, cx| {
                     new_st.update(cx, |s, cx| s.create_projectless_new_chat(cx));
                 }),
@@ -344,16 +331,12 @@ impl AgentSidebar {
                                 )
                                 .child(crate::popover::bounds_tracker(proj_bounds.clone()))
                                 .child(
-                                    Button::new(SharedString::from(format!(
-                                        "sb-pmenu-{}",
-                                        project.id
-                                    )))
-                                    .ghost()
-                                    .xsmall()
-                                    .compact()
+                                    ghost_icon_button(
+                                        format!("sb-pmenu-{}", project.id),
+                                        Icon::new(IconName::Ellipsis).size(px(13.0)),
+                                        "Project actions",
+                                    )
                                     .size(px(22.0))
-                                    .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
-                                    .tooltip("Project actions")
                                     .on_click(cx.listener(
                                         move |this, ev: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
@@ -370,16 +353,17 @@ impl AgentSidebar {
                                 ),
                         )
                         .child(
-                            Button::new(SharedString::from(format!("sb-pnew-{}", project.id)))
-                                .ghost()
-                                .xsmall()
-                                .compact()
-                                .size(px(22.0))
-                                .icon(Icon::new(IconName::Plus).size(px(13.0)))
-                                .tooltip("New chat in project")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            ghost_icon_button(
+                                format!("sb-pnew-{}", project.id),
+                                Icon::new(IconName::Plus).size(px(13.0)),
+                                "New chat in project",
+                            )
+                            .size(px(22.0))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.new_chat_in_project(Some(pid_new.clone()), cx);
-                                })),
+                                },
+                            )),
                         ),
                 )
             })

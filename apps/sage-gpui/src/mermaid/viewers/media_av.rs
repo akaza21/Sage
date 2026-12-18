@@ -12,10 +12,12 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use url::Url;
 
-use super::super::card::copy_toast;
 use crate::editor::image_tab::format_byte_size;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
+use crate::ui::toast;
 
 /// Formats duration in seconds as `MM:SS` or `HH:MM:SS`.
 pub fn format_media_duration(secs: f32) -> String {
@@ -251,28 +253,29 @@ fn render_media_card(
                                     .label("Play / Open")
                                     .on_click(move |_, _, cx| {
                                         cx.open_url(&url);
-                                        wb_open.update(cx, |s, cx| {
-                                            s.push_toast("Opened media in system player.", false);
-                                            cx.notify();
-                                        });
+                                        toast(
+                                            &wb_open,
+                                            "Opened media in system player.",
+                                            false,
+                                            cx,
+                                        );
                                     }),
                             )
                         })
                         .child(
-                            Button::new(SharedString::from(format!("{id}-media-copy")))
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Copy)
-                                .tooltip("Copy reference")
-                                .on_click(move |_, _, cx| {
-                                    copy_toast(
-                                        copy_ref.clone(),
-                                        "Copied media reference",
-                                        wb_copy.clone(),
-                                        cx,
-                                    );
-                                }),
+                            ghost_icon_button(
+                                format!("{id}-media-copy"),
+                                IconName::Copy,
+                                "Copy reference",
+                            )
+                            .on_click(move |_, _, cx| {
+                                copy_and_toast(
+                                    &wb_copy,
+                                    copy_ref.clone(),
+                                    "Copied media reference",
+                                    cx,
+                                );
+                            }),
                         ),
                 ),
         )

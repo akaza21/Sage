@@ -12,10 +12,11 @@ use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
 use super::SettingsView;
 use super::harness_readiness::default_selector_harnesses;
 use super::ui::{
-    card_row, card_section, divider, linear_card, segment_pill, segmented_bar, setting_row,
-    status_badge, switch_control,
+    SegmentSize, card_row, card_section, divider, linear_card, segment_pill, segmented_bar,
+    setting_row, status_badge, switch_control,
 };
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 pub(super) fn render_default_model_row(
     model: &ModelOption,
@@ -146,6 +147,7 @@ pub(super) fn render_title_settings_card(
                                     h.name.clone(),
                                     None,
                                     selected,
+                                    SegmentSize::Regular,
                                     palette,
                                     cx.listener(move |this, _, _, cx| {
                                         this.select_title_model_harness(target_hid.clone(), cx);
@@ -162,6 +164,7 @@ pub(super) fn render_title_settings_card(
                                 "Auto (fast model)",
                                 None,
                                 saved_override.is_none(),
+                                SegmentSize::Regular,
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     this.set_title_model_override(hid_for_auto.clone(), None, cx);
@@ -175,6 +178,7 @@ pub(super) fn render_title_settings_card(
                                     format!("{custom_id} (saved)"),
                                     None,
                                     true,
+                                    SegmentSize::Regular,
                                     palette,
                                     cx.listener(move |this, _, _, cx| {
                                         this.set_title_model_override(
@@ -194,6 +198,7 @@ pub(super) fn render_title_settings_card(
                                     m.name.clone(),
                                     None,
                                     active,
+                                    SegmentSize::Regular,
                                     palette,
                                     cx.listener(move |this, _, _, cx| {
                                         this.set_title_model_override(
@@ -236,6 +241,7 @@ pub(super) fn render_notifications_and_artifacts_card(
                     "Background turns",
                     None,
                     notif == NotificationPreference::BackgroundTurns,
+                    SegmentSize::Regular,
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.set_notification_pref(NotificationPreference::BackgroundTurns, cx);
@@ -246,6 +252,7 @@ pub(super) fn render_notifications_and_artifacts_card(
                     "Off",
                     None,
                     notif == NotificationPreference::Off,
+                    SegmentSize::Regular,
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.set_notification_pref(NotificationPreference::Off, cx);
@@ -321,7 +328,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save title model: {err}"), true, cx);
+                let msg = format!("Failed to save title model: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }
@@ -338,11 +346,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(
-                    format!("Failed to save notification setting: {err}"),
-                    true,
-                    cx,
-                );
+                let msg = format!("Failed to save notification setting: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }
@@ -359,7 +364,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save artifact setting: {err}"), true, cx);
+                let msg = format!("Failed to save artifact setting: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }

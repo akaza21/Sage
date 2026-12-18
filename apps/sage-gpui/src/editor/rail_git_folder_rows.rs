@@ -14,6 +14,7 @@ use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_rows::{ChangeGroupKind, render_change_row};
 use super::rail_git_tree::{ScmFolderNode, build_nested_folder_tree, effective_folder_collapsed};
+use crate::ui::ghost_icon_button;
 
 struct FolderTreeCtx<'a> {
     git: &'a GitRailState,
@@ -285,34 +286,28 @@ fn render_folder_row(
         ChangeGroupKind::Staged => {
             let rid_act = root_id.to_owned();
             actions = actions.child(
-                Button::new(SharedString::from(format!("{id_prefix}-unstage")))
-                    .xsmall()
-                    .ghost()
-                    .compact()
-                    .disabled(git.busy)
-                    .icon(IconName::Minus)
-                    .tooltip("Unstage Folder")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.git_batch_mutate(
-                            &this.state,
-                            rid_act.clone(),
-                            all_resources.clone(),
-                            GitFileMutationAction::Unstage,
-                            cx,
-                        );
-                    })),
+                ghost_icon_button(
+                    format!("{id_prefix}-unstage"),
+                    IconName::Minus,
+                    "Unstage Folder",
+                )
+                .disabled(git.busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.git.git_batch_mutate(
+                        &this.state,
+                        rid_act.clone(),
+                        all_resources.clone(),
+                        GitFileMutationAction::Unstage,
+                        cx,
+                    );
+                })),
             );
         }
         ChangeGroupKind::UnstagedTracked => {
             let rid_act = root_id.to_owned();
             actions = actions.child(
-                Button::new(SharedString::from(format!("{id_prefix}-stage")))
-                    .xsmall()
-                    .ghost()
-                    .compact()
+                ghost_icon_button(format!("{id_prefix}-stage"), IconName::Plus, "Stage Folder")
                     .disabled(git.busy)
-                    .icon(IconName::Plus)
-                    .tooltip("Stage Folder")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.git_batch_mutate(
                             &this.state,
@@ -326,17 +321,16 @@ fn render_folder_row(
             if !safe_discard_resources.is_empty() {
                 let fk = folder_key.clone();
                 actions = actions.child(
-                    Button::new(SharedString::from(format!("{id_prefix}-disc")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .icon(IconName::Undo2)
-                        .tooltip("Discard Folder Changes")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.confirm_discard_folder = Some(fk.clone());
-                            cx.notify();
-                        })),
+                    ghost_icon_button(
+                        format!("{id_prefix}-disc"),
+                        IconName::Undo2,
+                        "Discard Folder Changes",
+                    )
+                    .disabled(git.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.confirm_discard_folder = Some(fk.clone());
+                        cx.notify();
+                    })),
                 );
             }
         }
@@ -345,13 +339,8 @@ fn render_folder_row(
             let fk = folder_key.clone();
             actions = actions
                 .child(
-                    Button::new(SharedString::from(format!("{id_prefix}-stage")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
+                    ghost_icon_button(format!("{id_prefix}-stage"), IconName::Plus, "Stage Folder")
                         .disabled(git.busy)
-                        .icon(IconName::Plus)
-                        .tooltip("Stage Folder")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.git.git_batch_mutate(
                                 &this.state,
@@ -363,17 +352,16 @@ fn render_folder_row(
                         })),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("{id_prefix}-trash")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .icon(IconName::Delete)
-                        .tooltip("Trash Folder Files")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.confirm_discard_folder = Some(fk.clone());
-                            cx.notify();
-                        })),
+                    ghost_icon_button(
+                        format!("{id_prefix}-trash"),
+                        IconName::Delete,
+                        "Trash Folder Files",
+                    )
+                    .disabled(git.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.confirm_discard_folder = Some(fk.clone());
+                        cx.notify();
+                    })),
                 );
         }
         ChangeGroupKind::Conflicts => {}

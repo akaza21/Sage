@@ -11,6 +11,7 @@ use super::preview_fallback::BrowserNavError;
 use super::viewport_hygiene::desktop_viewport_needs_sync;
 use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
+use crate::ui::toast;
 
 const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
@@ -76,7 +77,12 @@ impl BrowserPane {
             }
         };
         if !self.mode.allows_navigation_to(&normalized) {
-            self.toast("Navigation blocked in sandboxed preview.", true, cx);
+            toast(
+                &self.state,
+                "Navigation blocked in sandboxed preview.",
+                true,
+                cx,
+            );
             return;
         }
         let show_full = self.state.read(cx).browser_prefs.show_full_url;
@@ -176,7 +182,7 @@ impl BrowserPane {
         self.menu_open = false;
         match fetch::validate_and_normalize_url(&raw) {
             Ok(parsed) => cx.open_url(parsed.as_str()),
-            Err(err) => self.toast(err, true, cx),
+            Err(err) => toast(&self.state, err, true, cx),
         }
         cx.notify();
     }

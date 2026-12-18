@@ -9,8 +9,8 @@ use sage_workbench_store::{ConversationWidth, SidebarEnrichment, UiDensity};
 use super::SettingsView;
 use super::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
 use super::ui::{
-    action_button, card_row, card_section, divider, linear_card, section_header, segment_pill,
-    segmented_bar, setting_row, switch_control,
+    SegmentSize, action_button, card_row, card_section, divider, linear_card, section_header,
+    segment_pill, segmented_bar, setting_row, switch_control,
 };
 use crate::theme::SagePalette;
 
@@ -75,6 +75,7 @@ pub(super) fn render_appearance(
                     format!("{sz}px"),
                     None,
                     app.font_size == sz,
+                    SegmentSize::Regular,
                     palette,
                     cx.listener(move |this, _, win, cx| this.set_ui_font_size(sz, win, cx)),
                 )
@@ -92,6 +93,7 @@ pub(super) fn render_appearance(
                         label,
                         None,
                         app.density == density,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, win, cx| {
                             this.set_ui_density(density, win, cx);
@@ -112,6 +114,7 @@ pub(super) fn render_appearance(
                         label,
                         None,
                         app.conversation_width == width,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.set_conversation_width(width, cx);

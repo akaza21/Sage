@@ -6,14 +6,15 @@ use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Placement, Sizable as _, h_flex};
+use gpui_component::button::Button;
+use gpui_component::{Disableable as _, IconName, Placement, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::{RewindCapability, RewindTargets};
 
 use super::ChatPane;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 /// Inputs used to derive valid per-turn message actions strictly from declared capability.
 #[derive(Debug, Clone, Copy)]
@@ -148,13 +149,7 @@ impl ChatPane {
 }
 
 fn action_icon_btn(id: String, icon: impl Into<gpui_component::Icon>, tip: &'static str) -> Button {
-    Button::new(SharedString::from(id))
-        .icon(icon)
-        .ghost()
-        .xsmall()
-        .compact()
-        .tooltip(tip)
-        .tooltip_placement(Placement::Bottom)
+    ghost_icon_button(SharedString::from(id), icon, tip).tooltip_placement(Placement::Bottom)
 }
 
 /// Shared Retry button (`O4`, `P1-2`): rewinds in place on the latest turn only, otherwise resends.
@@ -398,18 +393,14 @@ pub(super) fn rewind_turn_control(
             row.child(choice_pill("files", "Restore files".to_owned(), true))
         })
         .child(
-            Button::new(SharedString::from(format!("{id}-cancel")))
-                .icon(IconName::Close)
-                .ghost()
-                .xsmall()
-                .compact()
-                .tooltip("Cancel rewind")
-                .on_click(move |_, _, cx| {
+            ghost_icon_button(format!("{id}-cancel"), IconName::Close, "Cancel rewind").on_click(
+                move |_, _, cx| {
                     cancel_pane.update(cx, |p, cx| {
                         p.rewind_menu_turn_id = None;
                         cx.notify();
                     });
-                }),
+                },
+            ),
         )
         .into_any_element()
 }

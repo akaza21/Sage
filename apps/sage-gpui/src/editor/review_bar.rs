@@ -12,6 +12,7 @@ use sage_ui_model::{
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 pub(super) fn render_review_bar(
     state: &Entity<WorkbenchState>,
@@ -119,7 +120,7 @@ pub(super) fn render_review_bar(
                             .xsmall()
                             .ghost()
                             .icon(IconName::ChevronLeft)
-                            .tooltip("Previous file")
+                            .labeled("Previous file")
                             .disabled(prev_res.is_none())
                             .on_click(move |_, _, cx| {
                                 if let Some(res) = prev_res.clone() {
@@ -139,7 +140,7 @@ pub(super) fn render_review_bar(
                             .xsmall()
                             .ghost()
                             .icon(IconName::ChevronRight)
-                            .tooltip("Next file")
+                            .labeled("Next file")
                             .disabled(next_res.is_none())
                             .on_click(move |_, _, cx| {
                                 if let Some(res) = next_res.clone() {

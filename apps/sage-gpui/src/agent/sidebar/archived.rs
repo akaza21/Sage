@@ -16,6 +16,7 @@ use crate::theme::SagePalette;
 
 use super::actions::{delete_archived_chat_confirmed, restore_archived_chat};
 use super::{AgentSidebar, MAX_RAIL_CHATS};
+use crate::ui::ghost_icon_button;
 
 pub(super) fn render_archived_view(
     state: &Entity<WorkbenchState>,
@@ -185,12 +186,7 @@ fn render_archived_row(
                         ),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("rst-{cid}")))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Undo2)
-                        .tooltip("Restore chat")
+                    ghost_icon_button(format!("rst-{cid}"), IconName::Undo2, "Restore chat")
                         .on_click(move |_, window, cx| {
                             restore_archived_chat(&rst_st, &rst_p, &rst_c, cx);
                             rst_sb.update(cx, |this, cx| {
@@ -199,13 +195,8 @@ fn render_archived_row(
                         }),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("del-{cid}")))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Delete)
+                    ghost_icon_button(format!("del-{cid}"), IconName::Delete, "Delete permanently")
                         .text_color(palette.danger)
-                        .tooltip("Delete permanently")
                         .on_click(move |_, window, cx| {
                             ask_sb.update(cx, |this, cx| {
                                 this.set_confirm_delete_chat(

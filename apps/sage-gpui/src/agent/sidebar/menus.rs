@@ -2,7 +2,7 @@
 //! `Sidebar enrichment` submenus, Project actions, and Headerless per-provider Usage popovers).
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Entity, Hsla, IntoElement, ParentElement as _,
+    AnyElement, App, ClickEvent, Entity, Hsla, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName};
@@ -25,6 +25,7 @@ use super::chat_menu::{ChatMenuCtx, render_chat_menu};
 use super::filter_popover::{FilterPopoverProps, render_inbox_filter_popover};
 use super::project_menu::render_project_menu;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
+use crate::ui::copy_and_toast;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChatSubmenu {
@@ -310,11 +311,7 @@ pub(super) fn run_chat_op(
         ChatOp::Pin => toggle_pin_chat(state, &target.project_id, &target.chat_id, cx),
         ChatOp::Done => state.update(cx, |s, cx| s.toggle_done_chat(&target.chat_id, cx)),
         ChatOp::CopyTitle => {
-            cx.write_to_clipboard(ClipboardItem::new_string(target.title.clone()));
-            state.update(cx, |s, cx| {
-                s.push_toast("Copied chat title", false);
-                cx.notify();
-            });
+            copy_and_toast(state, target.title.clone(), "Copied chat title", cx);
         }
         ChatOp::Move | ChatOp::Enrichment => {
             close = false;

@@ -19,6 +19,7 @@ use crate::theme::SagePalette;
 
 use super::file_tree::{FlatTreeRow, RightPaneFileTree};
 use super::{AgentRightPane, split_path};
+use crate::ui::ghost_icon_button;
 
 const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
 
@@ -104,18 +105,17 @@ impl RightPaneFileTree {
                     ),
             )
             .child(
-                Button::new("rp-tree-refresh")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::RefreshCw)
-                    .tooltip("Refresh workspace tree")
-                    .on_click(move |_, _, cx| {
-                        ent_ref.update(cx, |this, cx| {
-                            let st = this.state.clone();
-                            this.file_tree.refresh(&st, cx);
-                        });
-                    }),
+                ghost_icon_button(
+                    "rp-tree-refresh",
+                    IconName::RefreshCw,
+                    "Refresh workspace tree",
+                )
+                .on_click(move |_, _, cx| {
+                    ent_ref.update(cx, |this, cx| {
+                        let st = this.state.clone();
+                        this.file_tree.refresh(&st, cx);
+                    });
+                }),
             );
 
         let body = if !has_project {

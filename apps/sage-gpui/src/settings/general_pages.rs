@@ -6,8 +6,8 @@ use sage_workbench_store::EditorValue;
 
 use super::SettingsView;
 use super::ui::{
-    card_section, divider, linear_card, section_header, segment_pill, segmented_bar, setting_row,
-    switch_control,
+    SegmentSize, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
+    setting_row, switch_control,
 };
 use crate::theme::SagePalette;
 
@@ -340,6 +340,7 @@ fn editor_int_row(
                 format!("{val}{suffix}"),
                 None,
                 current == val,
+                SegmentSize::Regular,
                 palette,
                 cx.listener(move |this, _, _, cx| this.set_editor_int(key, val, cx)),
             )
@@ -370,6 +371,7 @@ fn editor_choice_row(
                 label,
                 None,
                 current == val,
+                SegmentSize::Regular,
                 palette,
                 cx.listener(move |this, _, _, cx| this.set_editor_text(key, val, cx)),
             )

@@ -8,10 +8,11 @@ use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use super::SettingsView;
 use super::ui::{
-    action_button, card_row, divider, linear_card, segment_pill, status_badge,
+    SegmentSize, action_button, card_row, divider, linear_card, segment_pill, status_badge,
     subsection_header_with_right,
 };
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 const ARCHIVED_PAGE_SIZE: usize = 50;
 
@@ -94,6 +95,7 @@ pub(super) fn render_archived_chats_card(
                         label,
                         None,
                         active,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.archived_scope = id.clone();
@@ -364,9 +366,9 @@ impl SettingsView {
                             s.reload_bootstrap();
                             cx.notify();
                         });
-                        this.push_pw_toast(ok_msg, false, cx);
+                        toast(&this.state, ok_msg, false, cx);
                     }
-                    Err(err) => this.push_pw_toast(format!("{err_prefix}: {err}"), true, cx),
+                    Err(err) => toast(&this.state, format!("{err_prefix}: {err}"), true, cx),
                 }
                 cx.notify();
             });

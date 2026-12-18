@@ -11,7 +11,6 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::super::normalize::compute_diagram_display_layout;
 use super::super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
@@ -22,6 +21,8 @@ use crate::agent::chat_pane::decode_data_url_image;
 use crate::editor::image_tab::{format_byte_size, render_checkerboard_backdrop};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
 
 #[derive(Default)]
 struct ImageGridState {
@@ -151,20 +152,19 @@ impl RenderOnce for ImageViewerView {
                             }),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("{id}-img-copy")))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Copy)
-                            .tooltip("Copy image reference")
-                            .on_click(move |_, _, cx| {
-                                copy_toast(
-                                    copy_text.clone(),
-                                    "Copied image reference",
-                                    copy_wb.clone(),
-                                    cx,
-                                );
-                            }),
+                        ghost_icon_button(
+                            format!("{id}-img-copy"),
+                            IconName::Copy,
+                            "Copy image reference",
+                        )
+                        .on_click(move |_, _, cx| {
+                            copy_and_toast(
+                                &copy_wb,
+                                copy_text.clone(),
+                                "Copied image reference",
+                                cx,
+                            );
+                        }),
                     )
                     .when_some(exp_img, |r, im| {
                         r.child(
@@ -191,16 +191,15 @@ impl RenderOnce for ImageViewerView {
                     })
                     .when_some(lb_item, |r, it| {
                         r.child(
-                            Button::new(SharedString::from(format!("{id}-img-lb")))
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Maximize)
-                                .tooltip("Expand in Lightbox")
-                                .on_click(move |_, _, cx| {
-                                    let item = it.clone();
-                                    lb_wb.update(cx, |s, cx| s.open_lightbox(vec![item], 0, cx));
-                                }),
+                            ghost_icon_button(
+                                format!("{id}-img-lb"),
+                                IconName::Maximize,
+                                "Expand in Lightbox",
+                            )
+                            .on_click(move |_, _, cx| {
+                                let item = it.clone();
+                                lb_wb.update(cx, |s, cx| s.open_lightbox(vec![item], 0, cx));
+                            }),
                         )
                     }),
             );

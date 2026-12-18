@@ -21,6 +21,7 @@ use super::downloads_ops::complete_save_as_download;
 use super::viewport_hygiene::{ArtifactSandboxConfig, BrowserPaneMode};
 use super::warm_start::{DeviceViewport, EngineSurface};
 use super::{BROWSER_URL_PLACEHOLDER, BrowserPane, ntp, omnibox};
+use crate::ui::toast;
 
 impl BrowserPane {
     pub fn new_for_tab(
@@ -337,7 +338,7 @@ impl BrowserPane {
                     match picked {
                         Some(path) => {
                             if let Err(err) = complete_save_as_download(id, &path) {
-                                pane.toast(err, true, cx);
+                                toast(&pane.state, err, true, cx);
                             }
                         }
                         None => {

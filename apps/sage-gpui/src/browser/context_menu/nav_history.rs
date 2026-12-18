@@ -5,13 +5,13 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
-use gpui_component::tooltip::Tooltip;
 
 use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::super::BrowserPane;
 use super::super::worker::WorkerCommand;
+use crate::ui::icon_button;
 
 pub(in crate::browser) fn nav_icon_btn(
     id: &'static str,
@@ -25,20 +25,10 @@ pub(in crate::browser) fn nav_icon_btn(
     } else {
         p.text_disabled
     };
-    div()
-        .id(id)
+    icon_button(id, icon.into().size(px(14.0)).text_color(fg), tip)
         .debug_selector(move || id.into())
-        .role(gpui::Role::Button)
-        .aria_label(tip)
-        .size(px(28.0))
-        .flex_shrink_0()
-        .rounded(px(7.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
-        .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
-        .child(icon.into().size(px(14.0)).text_color(fg))
+        .when(!enabled, |d| d.cursor_default())
+        .when(enabled, |d| d.hover(|h| h.bg(p.row_hover)))
 }
 
 pub(in crate::browser) fn dismiss_menu_popover(

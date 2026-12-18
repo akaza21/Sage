@@ -13,6 +13,7 @@ use crate::theme::SagePalette;
 pub(super) use super::context_menu::nav_icon_btn;
 use super::omnibox::{UrlSecurityKind, url_security_kind};
 use super::{BrowserPane, DeviceViewport};
+use crate::ui::Labeled as _;
 
 pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
     if matches!(pane.surface, super::EngineSurface::Error(_))
@@ -176,7 +177,7 @@ pub(super) fn render_toolbar(
                             .rounded(px(4.0))
                             .cursor_pointer()
                             .hover(|h| h.bg(p.row_hover))
-                            .tooltip(|win, cx| Tooltip::new("Site information").build(win, cx))
+                            .labeled("Site information")
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.url_focused = false;

@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
-use gpui::{App, ClipboardItem, Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 
 use crate::state::WorkbenchState;
 
 use super::BrowserPane;
 use super::fetch;
 use super::worker::WorkerCommand;
+use crate::ui::{copy_and_toast, toast};
 
 const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -108,11 +109,10 @@ impl BrowserPane {
         self.menu_open = false;
         let url = self.active_url_or_input(cx);
         if url.is_empty() {
-            self.toast("No URL to copy.", true, cx);
+            toast(&self.state, "No URL to copy.", true, cx);
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(url));
-        self.toast("URL copied to clipboard.", false, cx);
+        copy_and_toast(&self.state, url, "URL copied to clipboard.", cx);
     }
 
     pub(super) fn sync_pinned_apps(&mut self, cx: &mut Context<Self>) {
@@ -167,7 +167,8 @@ impl BrowserPane {
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "Failed to load pinned web apps");
-                        this.toast(format!("Could not load pinned apps: {err}"), true, cx);
+                        let msg = format!("Could not load pinned apps: {err}");
+                        toast(&this.state, msg, true, cx);
                     }
                 }
             });
@@ -208,10 +209,7 @@ impl BrowserPane {
         let normalized = match fetch::validate_and_normalize_url(&url) {
             Ok(u) => u.to_string(),
             Err(err) => {
-                state.update(cx, |s, cx| {
-                    s.push_toast(err, true);
-                    cx.notify();
-                });
+                toast(&state, err, true, cx);
                 return;
             }
         };
@@ -270,7 +268,7 @@ impl BrowserPane {
         let normalized = match fetch::validate_and_normalize_url(&raw_url) {
             Ok(url) => url.to_string(),
             Err(err) => {
-                self.toast(err, true, cx);
+                toast(&self.state, err, true, cx);
                 return;
             }
         };
@@ -297,7 +295,7 @@ impl BrowserPane {
                             cx.notify();
                         });
                     }
-                    Err(err) => this.toast(err.to_string(), true, cx),
+                    Err(err) => toast(&this.state, err.to_string(), true, cx),
                 }
                 cx.notify();
             });

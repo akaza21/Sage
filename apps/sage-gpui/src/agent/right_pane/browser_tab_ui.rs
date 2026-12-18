@@ -5,14 +5,14 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable as _};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
+use crate::ui::Labeled as _;
+use crate::ui::ghost_icon_button;
 
 fn tab_mini_icon_btn(
     id: impl Into<SharedString>,
@@ -26,8 +26,6 @@ fn tab_mini_icon_btn(
     div()
         .id(id.into())
         .when_some(dbg, |d, sel| d.debug_selector(move || sel.clone()))
-        .role(gpui::Role::Button)
-        .aria_label(tip)
         .size(px(16.0))
         .rounded(px(4.0))
         .flex()
@@ -38,7 +36,7 @@ fn tab_mini_icon_btn(
             d.invisible().group_hover(group, |s| s.visible())
         })
         .hover(|h| h.bg(p.fill_soft))
-        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
+        .labeled(tip)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             on_click(cx);
@@ -72,23 +70,21 @@ pub(super) fn render_hidden_project_audio_btn(
     ent_mute: Entity<AgentRightPane>,
     p: &SagePalette,
 ) -> AnyElement {
-    Button::new("rp-hidden-project-audio")
-        .debug_selector(|| "rp-hidden-project-audio".into())
-        .ghost()
-        .xsmall()
-        .compact()
-        .icon(AssetIcon::Volume2)
-        .accessibility_label("Mute audio in another project")
-        .tooltip("Audio playing in another project — click to mute")
-        .text_color(p.accent)
-        .on_click(move |_, _, cx| {
-            ent_mute.update(cx, |pane, cx| {
-                for tid in &ids {
-                    pane.toggle_browser_tab_mute(*tid, cx);
-                }
-            });
-        })
-        .into_any_element()
+    ghost_icon_button(
+        "rp-hidden-project-audio",
+        AssetIcon::Volume2,
+        "Audio playing in another project — click to mute",
+    )
+    .debug_selector(|| "rp-hidden-project-audio".into())
+    .text_color(p.accent)
+    .on_click(move |_, _, cx| {
+        ent_mute.update(cx, |pane, cx| {
+            for tid in &ids {
+                pane.toggle_browser_tab_mute(*tid, cx);
+            }
+        });
+    })
+    .into_any_element()
 }
 
 pub(super) fn render_browser_audio_btn(

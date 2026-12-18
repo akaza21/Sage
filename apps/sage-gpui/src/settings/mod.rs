@@ -35,7 +35,6 @@ mod resources;
 mod sections;
 mod shortcuts;
 mod ui;
-mod ui_controls;
 mod ui_metrics;
 mod voice;
 

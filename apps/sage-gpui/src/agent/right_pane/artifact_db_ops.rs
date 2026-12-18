@@ -11,6 +11,7 @@ use crate::state::{RightPaneLens, WorkbenchState};
 use super::AgentRightPane;
 use super::artifacts::suggest_artifact_path;
 use super::header_model::resolve_artifact_update_focus;
+use crate::ui::toast;
 
 impl AgentRightPane {
     pub(super) fn on_workbench_state_changed(
@@ -126,7 +127,8 @@ impl AgentRightPane {
             let _ = this.update(cx, |pane, cx| {
                 pane.artifact_annotations.persist_task = None;
                 if let Err(err) = res {
-                    pane.artifact_toast(format!("Failed to persist comment: {err}"), true, cx);
+                    let msg = format!("Failed to persist comment: {err}");
+                    toast(&pane.state, msg, true, cx);
                 }
             });
         }));

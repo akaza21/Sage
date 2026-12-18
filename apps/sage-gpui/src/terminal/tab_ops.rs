@@ -10,6 +10,7 @@ use crate::state::RightPaneLens;
 
 use super::TerminalDock;
 use super::registry::TerminalCapacityError;
+use crate::ui::toast;
 
 impl TerminalDock {
     pub(crate) fn auto_start_session_for_active_project(
@@ -175,10 +176,7 @@ impl TerminalDock {
     }
 
     pub(super) fn notify_input_buffer_full(&self, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            state.push_toast("Terminal input buffer full", true);
-            cx.notify();
-        });
+        toast(&self.state, "Terminal input buffer full", true, cx);
     }
 
     pub(super) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {

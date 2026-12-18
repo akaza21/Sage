@@ -24,6 +24,7 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::viewport_hygiene::sanitize_url_for_prompt;
 use super::worker::WorkerCommand;
+use crate::ui::copy_and_toast;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct PageContextHit {
@@ -223,8 +224,7 @@ pub(super) fn render_page_context_menu(
                     &p,
                     cx,
                     move |t, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(href.clone()));
-                        t.toast("Link address copied.", false, cx);
+                        copy_and_toast(&t.state, href.clone(), "Link address copied.", cx);
                     },
                 ));
         }

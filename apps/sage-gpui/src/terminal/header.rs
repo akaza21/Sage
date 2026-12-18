@@ -97,6 +97,7 @@ use crate::theme::SagePalette;
 
 use super::TerminalDock;
 use super::registry::TerminalCapacityError;
+use crate::ui::ghost_icon_button;
 
 pub(super) const HEADER_HEIGHT: f32 = 36.0;
 
@@ -127,18 +128,17 @@ pub(super) fn render_header(
             cx,
         ))
         .child(
-            Button::new("term-close-dock")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Close)
-                .tooltip("Close Terminal (Ctrl+`)")
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |s, cx| {
-                        s.terminal_open = false;
-                        cx.notify();
-                    });
-                }),
+            ghost_icon_button(
+                "term-close-dock",
+                IconName::Close,
+                "Close Terminal (Ctrl+`)",
+            )
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| {
+                    s.terminal_open = false;
+                    cx.notify();
+                });
+            }),
         )
 }
 
@@ -284,13 +284,8 @@ fn render_tab_strip(
                 )
         }))
         .child(
-            Button::new("term-new-session")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Plus)
+            ghost_icon_button("term-new-session", IconName::Plus, add_tooltip)
                 .disabled(!can_click_add)
-                .tooltip(add_tooltip)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.spawn_session(None, true, cx);
                     window.focus(&this.focus_handle, cx);

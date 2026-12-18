@@ -18,7 +18,8 @@ use super::diff_view::render_diff_panel;
 use super::file_list::render_file_list;
 use super::header_model::ChangeScope;
 use super::popovers::RightPopover;
-use super::{AgentRightPane, empty_state, icon_btn};
+use super::{AgentRightPane, empty_state};
+use crate::ui::icon_button;
 
 /// Collects file changes for `scope`.
 ///
@@ -235,6 +236,7 @@ fn render_changes_toolbar(
         .child(step_file_btn(
             "rp-prev-file",
             IconName::ChevronUp,
+            "Previous file",
             count.saturating_sub(1),
             count,
             p,
@@ -243,6 +245,7 @@ fn render_changes_toolbar(
         .child(step_file_btn(
             "rp-next-file",
             IconName::ChevronDown,
+            "Next file",
             1,
             count,
             p,
@@ -263,17 +266,17 @@ fn render_changes_toolbar(
             open_btn
         })
         .child(
-            icon_btn(
+            icon_button(
                 "rp-view-opts-btn",
-                IconName::Settings2,
-                14.0,
-                if vo_open {
-                    p.text_primary
-                } else {
-                    p.text_secondary
-                },
-                p.row_hover,
+                Icon::new(IconName::Settings2).size(px(14.0)),
+                "View options",
             )
+            .text_color(if vo_open {
+                p.text_primary
+            } else {
+                p.text_secondary
+            })
+            .hover(|h| h.bg(p.row_hover))
             .when(vo_open, |d| d.bg(p.fill_soft))
             .on_click(move |_, win, cx| {
                 e_vo.update(cx, |t, cx| {
@@ -292,13 +295,16 @@ fn render_changes_toolbar(
 fn step_file_btn(
     id: &'static str,
     icon: IconName,
+    label: &'static str,
     delta: usize,
     count: usize,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> Stateful<Div> {
     let ent = cx.entity();
-    icon_btn(id, icon, 12.0, p.text_secondary, p.row_hover).on_click(move |_, _, cx| {
+    let icon = Icon::new(icon).size(px(12.0));
+    let btn = icon_button(id, icon, label).text_color(p.text_secondary);
+    btn.hover(|h| h.bg(p.row_hover)).on_click(move |_, _, cx| {
         if count > 0 {
             ent.update(cx, |t, cx| {
                 t.selected_change_idx = (t.selected_change_idx + delta) % count;

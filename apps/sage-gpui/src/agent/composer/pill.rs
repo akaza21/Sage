@@ -9,7 +9,6 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -27,6 +26,7 @@ use crate::state::{
     WorkbenchState, classify_clipboard_paste,
 };
 use crate::theme::{SagePalette, harness_brand_icon};
+use crate::ui::Labeled as _;
 
 pub(super) struct PillProps<'a> {
     pub slot_tag: &'a str,
@@ -331,9 +331,7 @@ pub(super) fn render_composer_pill(
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(ctx_tip.clone()).build(window, cx)
-                            })
+                            .labeled(ctx_tip)
                             .on_click(move |_, win, cx| {
                                 ctx_c.update(cx, |c, cx| {
                                     c.toggle_popover(ComposerPopover::Context, win, cx);

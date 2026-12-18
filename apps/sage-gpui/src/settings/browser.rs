@@ -21,6 +21,7 @@ use super::ui::{
     switch_control,
 };
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 pub(super) fn render_browser(
     view: &SettingsView,
@@ -144,6 +145,7 @@ pub(super) fn render_browser(
             icon_action_button(
                 "refresh-pinned-apps",
                 IconName::RefreshCw,
+                "Refresh pinned web apps",
                 view.pinned_apps_loading,
                 palette,
                 cx.listener(|this, _, _, cx| {
@@ -349,7 +351,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save browser setting: {err}"), true, cx)
+                let msg = format!("Failed to save browser setting: {err}");
+                toast(&self.state, msg, true, cx)
             }
         }
     }

@@ -1,6 +1,6 @@
 //! Inline Branch Switcher / Creator and More Git Actions (Pull, Fetch, Push, Discard All, Recent Commits).
 
-use gpui::{AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -15,6 +15,7 @@ use super::git_rules::{
 };
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
+use crate::ui::copy_and_toast;
 
 pub(super) fn render_branch_drawer(
     git: &GitRailState,
@@ -276,11 +277,7 @@ pub(super) fn render_more_drawer(
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.row_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(full_sha.clone()));
-                            this.state.update(cx, |st, cx| {
-                                st.push_toast("Copied commit SHA.", false);
-                                cx.notify();
-                            });
+                            copy_and_toast(&this.state, full_sha.clone(), "Copied commit SHA.", cx);
                         }))
                         .child(
                             div()

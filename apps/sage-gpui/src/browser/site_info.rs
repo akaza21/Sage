@@ -15,6 +15,7 @@ use super::BrowserPane;
 use super::clear_data::{clear_site_data_for_origin, origin_of_url};
 use super::omnibox::UrlSecurityKind;
 use super::toolbar::{current_security_kind, render_security_icon};
+use crate::ui::toast;
 
 pub(super) fn render_site_info_popover(
     pane: &BrowserPane,
@@ -274,9 +275,10 @@ impl BrowserPane {
                         if reload_after {
                             pane.reload_page(window, cx);
                         }
-                        pane.toast(format!("Cleared site data for {origin}"), false, cx);
+                        let msg = format!("Cleared site data for {origin}");
+                        toast(&pane.state, msg, false, cx);
                     }
-                    Err(err) => pane.toast(err, true, cx),
+                    Err(err) => toast(&pane.state, err, true, cx),
                 }
                 cx.notify();
             });

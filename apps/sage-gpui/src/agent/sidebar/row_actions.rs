@@ -7,7 +7,6 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, deferred, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -19,6 +18,7 @@ use super::hover_popover::pr_state_style;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 pub(super) struct RowStatusMark {
     pub failed: bool,
@@ -223,26 +223,17 @@ impl AgentSidebar {
                     .child(Input::new(&self.rename_input).xsmall()),
             )
             .child(
-                Button::new("sb-ren-ok")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Check)
+                ghost_icon_button("sb-ren-ok", IconName::Check, "Save")
                     .text_color(palette.success)
-                    .tooltip("Save")
                     .on_click(cx.listener(|this, _, _, cx| this.commit_rename(cx))),
             )
             .child(
-                Button::new("sb-ren-no")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Close)
-                    .tooltip("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                ghost_icon_button("sb-ren-no", IconName::Close, "Cancel").on_click(cx.listener(
+                    |this, _, _, cx| {
                         this.renaming_chat = None;
                         cx.notify();
-                    })),
+                    },
+                )),
             )
             .into_any_element()
     }

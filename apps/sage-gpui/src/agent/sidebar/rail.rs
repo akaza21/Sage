@@ -27,6 +27,7 @@ use crate::theme::{
 use super::AgentSidebar;
 use super::menus::SidebarPopover;
 use super::usage_popover::build_provider_quota_view;
+use crate::ui::Labeled as _;
 
 enum RailIcon {
     Asset(AssetIcon),
@@ -84,7 +85,7 @@ fn rail_btn(
         .size(px(32.0))
         .rounded(px(8.0))
         .when(active, |b| b.bg(palette.row_selected))
-        .tooltip(tip)
+        .labeled(tip)
         .child(icon.text_color(color))
 }
 
@@ -187,7 +188,7 @@ pub(super) fn render_icon_rail(
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text_secondary)
-                .tooltip(tip)
+                .labeled(tip)
                 .child(initial)
                 .on_click(move |_, _, cx| {
                     let target = app_url.clone();

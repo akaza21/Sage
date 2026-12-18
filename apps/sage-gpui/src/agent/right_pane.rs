@@ -48,7 +48,7 @@ use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 use self::header_model::ChangeScope;
-use self::loaders::{empty_state, icon_btn, notice_row, split_path};
+use self::loaders::{empty_state, notice_row, split_path};
 use self::popovers::RightPopover;
 use super::chat_pane::ChatPane;
 

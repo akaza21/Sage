@@ -11,13 +11,15 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::super::markdown::render_markdown_with_mermaid;
 use super::super::split_mermaid_blocks;
 use crate::popover::{PopoverDismissRegistry, popover_surface, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
+use crate::ui::toast;
 
 pub const MAX_TOC_HEADINGS: usize = 200;
 
@@ -220,19 +222,9 @@ impl RenderOnce for MarkdownViewerView {
                     .items_center()
                     .when_some(toc_btn, |r, b| r.child(b))
                     .child(
-                        Button::new(SharedString::from(format!("{id}-md-copy")))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Copy)
-                            .tooltip("Copy Markdown")
+                        ghost_icon_button(format!("{id}-md-copy"), IconName::Copy, "Copy Markdown")
                             .on_click(move |_, _, cx| {
-                                copy_toast(
-                                    copy_src.clone(),
-                                    "Copied Markdown",
-                                    copy_wb.clone(),
-                                    cx,
-                                );
+                                copy_and_toast(&copy_wb, copy_src.clone(), "Copied Markdown", cx);
                             }),
                     )
                     .child(
@@ -283,10 +275,7 @@ impl RenderOnce for MarkdownViewerView {
                                 s.toc_open = false;
                                 cx.notify();
                             });
-                            st_row.update(cx, |s, cx| {
-                                s.push_toast(format!("Section L{h_line}: {h_text}"), false);
-                                cx.notify();
-                            });
+                            toast(&st_row, format!("Section L{h_line}: {h_text}"), false, cx);
                         })
                         .child(
                             div()
@@ -325,17 +314,17 @@ impl RenderOnce for MarkdownViewerView {
                                 .child("Table of Contents"),
                         )
                         .child(
-                            Button::new(SharedString::from(format!("{id}-toc-close")))
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .on_click(move |_, _, cx| {
-                                    ms_close.update(cx, |s, cx| {
-                                        s.toc_open = false;
-                                        cx.notify();
-                                    });
-                                }),
+                            ghost_icon_button(
+                                format!("{id}-toc-close"),
+                                IconName::Close,
+                                "Close table of contents",
+                            )
+                            .on_click(move |_, _, cx| {
+                                ms_close.update(cx, |s, cx| {
+                                    s.toc_open = false;
+                                    cx.notify();
+                                });
+                            }),
                         ),
                 )
                 .child(list)

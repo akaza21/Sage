@@ -8,26 +8,37 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
-
-use crate::state::{RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
+use gpui_component::button::Button;
+use gpui_component::{Icon, IconName, h_flex};
+use sage_domain::harness::HarnessBrand;
 
 use super::AgentRightPane;
 use super::header_model::{
     RightPaneTabSpec, build_right_pane_tabs, icon_for_lens, right_pane_toolbar_tooltips,
 };
+use crate::state::{RightPaneLens, WorkbenchState};
+use crate::theme::SagePalette;
+use crate::ui::{Labeled as _, ghost_icon_button};
 
 fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .compact()
-        .icon(icon)
-        .accessibility_label(tip)
-        .tooltip(tip)
-        .tooltip_show_delay(std::time::Duration::from_millis(180))
+    ghost_icon_button(id, icon, tip).tooltip_show_delay(std::time::Duration::from_millis(180))
+}
+
+/// Subagent tab brand (its own, else the parent chat's harness) and `"<role> (<harness>)"` name.
+fn subagent_tab_meta(s: &WorkbenchState, id: u64) -> (Option<HarnessBrand>, String) {
+    let Some(v) = s.right_pane_subagents.get(id) else {
+        return (None, "Subagent".to_owned());
+    };
+    let find = |hid: Option<&str>| hid.and_then(|hid| s.harnesses.iter().find(|h| h.id == hid));
+    let parent_hid = s.chat_selections.get(&v.parent_chat_id);
+    let parent = find(parent_hid.and_then(|c| c.harness_id.as_deref()));
+    let own = find(v.harness_id.as_deref());
+    let brand = v.brand.or_else(|| parent.and_then(|h| h.brand));
+    let name = match own.or(parent) {
+        Some(h) => format!("{} ({})", v.role_label, h.name),
+        None => v.role_label.clone(),
+    };
+    (brand, name)
 }
 
 pub(super) fn render_tab_strip(
@@ -262,11 +273,18 @@ fn render_tab_pill(
         _ => format!("rp-tab-{lens:?}"),
     };
     let group_name = SharedString::from(format!("grp-{tag}"));
-    let leading_icon = match browser_meta.as_ref() {
-        Some((bid, _, _, loading, url)) => {
+    let subagent = match lens {
+        RightPaneLens::Subagent(id) => Some(subagent_tab_meta(pane.state.read(cx), id)),
+        _ => None,
+    };
+    let leading_icon = match (browser_meta.as_ref(), subagent.as_ref()) {
+        (Some((bid, _, _, loading, url)), _) => {
             crate::browser::render_browser_tab_icon(*bid, *loading, true, url.as_deref(), fg, p)
         }
-        None => Icon::new(icon_for_lens(lens))
+        (None, Some(&(brand, _))) => {
+            crate::theme::harness_brand_icon(brand, 13.0, crate::agent::brand_color(brand, p))
+        }
+        (None, None) => Icon::new(icon_for_lens(lens))
             .size(px(13.0))
             .text_color(fg)
             .into_any_element(),
@@ -276,6 +294,7 @@ fn render_tab_pill(
     let tab_bounds =
         hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
     tab_pill_shell(&tag, group_name.clone(), on, p)
+        .when_some(subagent, |d, (_, name)| d.labeled(name))
         .relative()
         .when_some(tab_bounds, |d, cell| {
             d.child(crate::popover::bounds_tracker(cell))

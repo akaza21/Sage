@@ -4,6 +4,7 @@ use gpui::{Context, PathPromptOptions, Window};
 use sage_workbench_store::CustomAcpAgentDraft;
 
 use super::SettingsView;
+use crate::ui::toast;
 
 impl SettingsView {
     pub(super) fn toggle_harness_config(
@@ -216,7 +217,12 @@ impl SettingsView {
         match runtime.save_harness_override(harness_id, binary_path, config_dir) {
             Ok(saved) => {
                 self.harness_overrides = saved;
-                self.push_pw_toast("Saved harness override; re-running discovery…", false, cx);
+                toast(
+                    &self.state,
+                    "Saved harness override; re-running discovery…",
+                    false,
+                    cx,
+                );
             }
             Err(err) => {
                 if is_config_dir {
@@ -224,7 +230,8 @@ impl SettingsView {
                 } else {
                     self.harness_verify_result = Some(Err(err.to_string()));
                 }
-                self.push_pw_toast(format!("Failed to save override: {err}"), true, cx);
+                let msg = format!("Failed to save override: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
         cx.notify();
@@ -339,10 +346,11 @@ impl SettingsView {
                         }
                         view.custom_acp_args_input
                             .update(cx, |i, cx| i.set_value("", window, cx));
-                        view.push_pw_toast("Saved custom ACP agent.", false, cx);
+                        toast(&view.state, "Saved custom ACP agent.", false, cx);
                     }
                     Err(err) => {
-                        view.push_pw_toast(format!("Custom ACP agent error: {err}"), true, cx);
+                        let msg = format!("Custom ACP agent error: {err}");
+                        toast(&view.state, msg, true, cx);
                     }
                 }
                 cx.notify();
@@ -369,9 +377,9 @@ impl SettingsView {
                 match result {
                     Ok(agents) => {
                         view.custom_acp_agents = agents;
-                        view.push_pw_toast("Removed custom ACP agent.", false, cx);
+                        toast(&view.state, "Removed custom ACP agent.", false, cx);
                     }
-                    Err(err) => view.push_pw_toast(format!("Remove failed: {err}"), true, cx),
+                    Err(err) => toast(&view.state, format!("Remove failed: {err}"), true, cx),
                 }
                 cx.notify();
             });

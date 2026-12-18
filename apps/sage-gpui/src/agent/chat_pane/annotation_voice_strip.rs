@@ -6,7 +6,6 @@ use gpui::{
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
 use crate::agent::composer::{
@@ -14,6 +13,7 @@ use crate::agent::composer::{
 };
 use crate::state::{AnnotationVoiceSnapshot, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 /// Compact neutral scrolling-waveform strip rendered inside the Annotation Composer while
 /// `VoiceTarget::Annotation` is active.
@@ -111,7 +111,7 @@ pub fn render_annotation_voice_strip(
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(row_selected))
-                        .tooltip(|window, cx| Tooltip::new("Cancel dictation").build(window, cx))
+                        .labeled("Cancel dictation")
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             cancel_st.update(cx, |s, cx| s.cancel_annotation_voice_dictation(cx));
@@ -140,7 +140,7 @@ pub fn render_annotation_voice_strip(
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(fill_active))
-                        .tooltip(|window, cx| Tooltip::new("Stop & keep text").build(window, cx))
+                        .labeled("Stop & keep text")
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             done_st.update(cx, |s, cx| s.stop_annotation_voice_dictation(cx));

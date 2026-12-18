@@ -11,7 +11,6 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 pub use super::csv_parse::{
     CsvSort, CsvTable, MAX_CSV_BYTES, MAX_CSV_COLS, MAX_CSV_ROWS, SortDirection, parse_csv,
@@ -19,6 +18,8 @@ pub use super::csv_parse::{
 };
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
 
 struct CsvViewerState {
     sort: Option<CsvSort>,
@@ -134,19 +135,9 @@ impl RenderOnce for CsvViewerView {
                             .child(Input::new(&filter_input).xsmall().cleanable(true)),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("{id}-csv-copy")))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Copy)
-                            .tooltip("Copy table")
+                        ghost_icon_button(format!("{id}-csv-copy"), IconName::Copy, "Copy table")
                             .on_click(move |_, _, cx| {
-                                copy_toast(
-                                    copy_src.clone(),
-                                    "Copied CSV data",
-                                    copy_wb.clone(),
-                                    cx,
-                                );
+                                copy_and_toast(&copy_wb, copy_src.clone(), "Copied CSV data", cx);
                             }),
                     )
                     .child(

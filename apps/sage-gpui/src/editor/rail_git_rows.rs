@@ -14,6 +14,7 @@ use crate::theme::SagePalette;
 use super::git_rules::is_safe_discard;
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::{GitRailState, discard_key};
+use crate::ui::ghost_icon_button;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChangeGroupKind {
@@ -242,13 +243,8 @@ fn render_row_actions(
         }
         ChangeGroupKind::Staged => {
             actions = actions.child(
-                Button::new(SharedString::from(format!("{id_prefix}-unstage")))
-                    .xsmall()
-                    .ghost()
-                    .compact()
+                ghost_icon_button(format!("{id_prefix}-unstage"), IconName::Minus, "Unstage")
                     .disabled(git.busy)
-                    .icon(IconName::Minus)
-                    .tooltip("Unstage")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.git_mutate(
                             &this.state,
@@ -261,13 +257,8 @@ fn render_row_actions(
         }
         ChangeGroupKind::UnstagedTracked => {
             actions = actions.child(
-                Button::new(SharedString::from(format!("{id_prefix}-stage")))
-                    .xsmall()
-                    .ghost()
-                    .compact()
+                ghost_icon_button(format!("{id_prefix}-stage"), IconName::Plus, "Stage")
                     .disabled(git.busy)
-                    .icon(IconName::Plus)
-                    .tooltip("Stage")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.git_mutate(
                             &this.state,
@@ -280,13 +271,8 @@ fn render_row_actions(
             if is_safe_discard(ch) {
                 let k = key.to_owned();
                 actions = actions.child(
-                    Button::new(SharedString::from(format!("{id_prefix}-disc")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
+                    ghost_icon_button(format!("{id_prefix}-disc"), IconName::Undo2, "Discard")
                         .disabled(git.busy)
-                        .icon(IconName::Undo2)
-                        .tooltip("Discard")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.git.confirm_discard = Some(k.clone());
                             cx.notify();
@@ -298,47 +284,41 @@ fn render_row_actions(
             let k = key.to_owned();
             actions = actions
                 .child(
-                    Button::new(SharedString::from(format!("{id_prefix}-stage")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .icon(IconName::Plus)
-                        .tooltip("Stage Untracked")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.git_mutate(
-                                &this.state,
-                                res_act.clone(),
-                                GitFileMutationAction::Stage,
-                                cx,
-                            );
-                        })),
+                    ghost_icon_button(
+                        format!("{id_prefix}-stage"),
+                        IconName::Plus,
+                        "Stage Untracked",
+                    )
+                    .disabled(git.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.git_mutate(
+                            &this.state,
+                            res_act.clone(),
+                            GitFileMutationAction::Stage,
+                            cx,
+                        );
+                    })),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("{id_prefix}-trash")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .icon(IconName::Delete)
-                        .tooltip("Move to Trash")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.confirm_discard = Some(k.clone());
-                            cx.notify();
-                        })),
+                    ghost_icon_button(
+                        format!("{id_prefix}-trash"),
+                        IconName::Delete,
+                        "Move to Trash",
+                    )
+                    .disabled(git.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.confirm_discard = Some(k.clone());
+                        cx.notify();
+                    })),
                 );
         }
     }
     actions.child(
-        Button::new(SharedString::from(format!("{id_prefix}-file")))
-            .xsmall()
-            .ghost()
-            .compact()
-            .icon(IconName::FileText)
-            .tooltip("Open File")
-            .on_click(cx.listener(move |this, _, _, cx| {
+        ghost_icon_button(format!("{id_prefix}-file"), IconName::FileText, "Open File").on_click(
+            cx.listener(move |this, _, _, cx| {
                 let r = res_file.clone();
                 this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
-            })),
+            }),
+        ),
     )
 }

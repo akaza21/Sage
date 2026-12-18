@@ -13,10 +13,10 @@ use gpui::{
     MouseButton, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 pub const BACK_BUTTON_HEIGHT_PX: f32 = 28.0;
 pub const BACK_BUTTON_ICON_PX: f32 = 14.0;
@@ -172,7 +172,7 @@ impl RenderOnce for BackButton {
                     })
             })
             .when(disabled, |el| el.cursor_default())
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .labeled(tip)
             .child(
                 div()
                     .debug_selector(move || icon_sel.to_string())

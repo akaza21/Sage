@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::IconName;
 
 use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode, format_pill};
-use super::card::{DiagramEntryState, copy_toast};
+use super::card::DiagramEntryState;
 use super::export::{
     export_diagram_png, export_diagram_png_from_source, export_diagram_svg, export_raw_bytes,
 };
@@ -22,6 +22,7 @@ use crate::popover::{
 };
 use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 const MENU_WIDTH_PX: f32 = 224.0;
 
@@ -196,7 +197,7 @@ pub(crate) fn render_diagram_actions_menu(
     )
     .on_click(move |_, _, cx| {
         copy_close(cx);
-        copy_toast(copy_payload.clone(), copy_msg, copy_wb.clone(), cx);
+        copy_and_toast(&copy_wb, copy_payload.clone(), copy_msg, cx);
     });
 
     let download_row = match spec.download {

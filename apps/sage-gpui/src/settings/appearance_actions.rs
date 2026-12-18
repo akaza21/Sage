@@ -12,6 +12,7 @@ use super::SettingsView;
 use super::actions::harness_signature;
 use super::curated_themes::CuratedTheme;
 use crate::theme::{apply_sage_theme_preset, sync_appearance_tokens};
+use crate::ui::toast;
 
 impl SettingsView {
     pub(super) fn apply_curated_theme(
@@ -47,7 +48,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save theme: {err}"), true, cx);
+                let msg = format!("Failed to save theme: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }
@@ -95,7 +97,8 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(format!("Failed to save appearance: {err}"), true, cx);
+                let msg = format!("Failed to save appearance: {err}");
+                toast(&self.state, msg, true, cx);
             }
         }
     }
@@ -158,11 +161,12 @@ impl SettingsView {
                 } else {
                     format!("Hidden {harness_id} from quick selector.")
                 };
-                self.push_pw_toast(msg, false, cx);
+                toast(&self.state, msg, false, cx);
                 cx.notify();
             }
             Err(err) => {
-                self.push_pw_toast(
+                toast(
+                    &self.state,
                     format!("Failed to update harness visibility: {err}"),
                     true,
                     cx,
@@ -205,7 +209,12 @@ impl SettingsView {
                 });
                 cx.notify();
             }
-            Err(err) => self.push_pw_toast(format!("Editor setting failed: {err}"), true, cx),
+            Err(err) => toast(
+                &self.state,
+                format!("Editor setting failed: {err}"),
+                true,
+                cx,
+            ),
         }
     }
 
@@ -218,9 +227,12 @@ impl SettingsView {
                 self.title_prefs = saved;
                 cx.notify();
             }
-            Err(err) => {
-                self.push_pw_toast(format!("Failed to save title setting: {err}"), true, cx)
-            }
+            Err(err) => toast(
+                &self.state,
+                format!("Failed to save title setting: {err}"),
+                true,
+                cx,
+            ),
         }
     }
 
@@ -234,7 +246,12 @@ impl SettingsView {
             s.persist_layout();
             cx.notify();
         });
-        self.push_pw_toast("Workbench layout reset to defaults.", false, cx);
+        toast(
+            &self.state,
+            "Workbench layout reset to defaults.",
+            false,
+            cx,
+        );
     }
 
     pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
@@ -265,7 +282,8 @@ impl SettingsView {
             )
         };
         if matches!(state_str.as_str(), "notInstalled" | "unavailable") {
-            self.push_pw_toast(
+            toast(
+                &self.state,
                 "Install or configure this harness before setting it as default.",
                 true,
                 cx,
@@ -335,7 +353,8 @@ impl SettingsView {
                 effort,
             })
         {
-            self.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
+            let msg = format!("Failed to save default model: {err}");
+            toast(&self.state, msg, true, cx);
         }
         cx.notify();
     }
@@ -358,7 +377,8 @@ impl SettingsView {
                 effort,
             })
         {
-            self.push_pw_toast(format!("Failed to save default effort: {err}"), true, cx);
+            let msg = format!("Failed to save default effort: {err}");
+            toast(&self.state, msg, true, cx);
         }
         cx.notify();
     }

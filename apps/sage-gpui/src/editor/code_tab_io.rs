@@ -10,6 +10,7 @@ use crate::state::EditorTabKind;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::code_tab_bar::{compute_gutter_decorations, file_basename};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
+use crate::ui::toast;
 
 const CONFLICT_OPEN_MSG: &str =
     "File changed on disk while local edits were buffered. Overwrite or Reload from disk.";
@@ -214,10 +215,12 @@ impl CodeTabView {
             Ok((saved, _)) if saved.outcome == "conflict" => {
                 self.conflict_disk = Some(saved.document.disk);
                 self.conflict_message = Some(CONFLICT_SAVE_MSG.into());
-                self.state.update(cx, |st, cx| {
-                    st.push_toast("Save conflict: file modified externally on disk.", true);
-                    cx.notify();
-                });
+                toast(
+                    &self.state,
+                    "Save conflict: file modified externally on disk.",
+                    true,
+                    cx,
+                );
             }
             Ok((saved, status)) => {
                 let saved_text = saved.document.buffer.content;
@@ -262,10 +265,7 @@ impl CodeTabView {
                     self.refresh_git_gutter(cx);
                 }
             }
-            Err(err) => self.state.update(cx, |st, cx| {
-                st.push_toast(format!("Save failed: {err}"), true);
-                cx.notify();
-            }),
+            Err(err) => toast(&self.state, format!("Save failed: {err}"), true, cx),
         }
     }
 
@@ -299,10 +299,7 @@ impl CodeTabView {
                             view.refresh_git_gutter(cx);
                         }
                     }
-                    Err(err) => view.state.update(cx, |st, cx| {
-                        st.push_toast(format!("Discard failed: {err}"), true);
-                        cx.notify();
-                    }),
+                    Err(err) => toast(&view.state, format!("Discard failed: {err}"), true, cx),
                 }
                 if close_after {
                     let tab_id = view.tab_id.clone();

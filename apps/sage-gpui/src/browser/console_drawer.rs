@@ -9,7 +9,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
@@ -21,6 +20,7 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession};
 use super::worker::WorkerCommand;
+use crate::ui::Labeled as _;
 
 const MAX_PENDING_CONSOLE_BATCH: usize = 64;
 
@@ -318,7 +318,7 @@ pub(super) fn render_console_drawer(
                                 .justify_center()
                                 .cursor_pointer()
                                 .hover(|h| h.bg(p.row_hover))
-                                .tooltip(|win, cx| Tooltip::new("Close console").build(win, cx))
+                                .labeled("Close console")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_console_drawer(cx);
                                 }))

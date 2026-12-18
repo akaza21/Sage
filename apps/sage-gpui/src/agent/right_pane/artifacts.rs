@@ -19,6 +19,7 @@ use super::artifact_model::{
     ArtifactOrigin, SaveOutcome, compose_revision_prompt, suggest_artifact_path_for,
     validate_relative_artifact_path, write_artifact_file,
 };
+use crate::ui::toast;
 
 #[derive(Debug, Clone)]
 pub struct ChatArtifact {
@@ -231,7 +232,12 @@ impl AgentRightPane {
             (Some(rev), false) => rev,
             (None, true) => ann_feedback,
             (None, false) => {
-                self.artifact_toast("Make an edit or add a comment before sending.", false, cx);
+                toast(
+                    &self.state,
+                    "Make an edit or add a comment before sending.",
+                    false,
+                    cx,
+                );
                 return;
             }
         };
@@ -260,7 +266,12 @@ impl AgentRightPane {
         });
         if !sent {
             send_annotations_feedback_to_active_composer(&self.state, prompt, cx);
-            self.artifact_toast("Added artifact feedback to chat composer.", false, cx);
+            toast(
+                &self.state,
+                "Added artifact feedback to chat composer.",
+                false,
+                cx,
+            );
         }
         let now_ms = now_millis();
         let mut db_updates = Vec::with_capacity(open_anns.len());
@@ -304,7 +315,7 @@ impl AgentRightPane {
         let rel_path = match validate_relative_artifact_path(&raw_path) {
             Ok(p) => p,
             Err(msg) => {
-                self.artifact_toast(msg, true, cx);
+                toast(&self.state, msg, true, cx);
                 return;
             }
         };
@@ -324,7 +335,12 @@ impl AgentRightPane {
             )
         };
         let Some(project_id) = project_id else {
-            self.artifact_toast("Open a project folder before saving.", true, cx);
+            toast(
+                &self.state,
+                "Open a project folder before saving.",
+                true,
+                cx,
+            );
             return;
         };
         let (expected_pid, rel_display) = (project_id.clone(), rel_path.clone());
@@ -366,7 +382,7 @@ impl AgentRightPane {
                             cx.notify();
                         });
                     }
-                    Err(err) => pane.artifact_toast(format!("Save failed: {err}"), true, cx),
+                    Err(err) => toast(&pane.state, format!("Save failed: {err}"), true, cx),
                 }
                 cx.notify();
             });
@@ -388,7 +404,7 @@ impl AgentRightPane {
         self.artifact_editor.commenting_target = None;
         self.artifact_editor.commenting_quote = None;
         self.artifact_editor.comments_open = false;
-        self.artifact_toast("Reset artifact to agent output.", false, cx);
+        toast(&self.state, "Reset artifact to agent output.", false, cx);
         cx.notify();
     }
 }

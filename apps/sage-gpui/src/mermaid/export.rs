@@ -12,6 +12,7 @@ use crate::native_dialog::{
     prompt_save_path_with_filter,
 };
 use crate::state::WorkbenchState;
+use crate::ui::toast;
 
 const MAX_EXPORT_EDGE: u32 = 8192;
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -285,10 +286,7 @@ fn default_export_dir(state: &Entity<WorkbenchState>, cx: &App) -> PathBuf {
 }
 
 fn push_toast(state: &Entity<WorkbenchState>, msg: String, is_error: bool, cx: &mut App) {
-    state.update(cx, |s, cx| {
-        s.push_toast(msg, is_error);
-        cx.notify();
-    });
+    toast(state, msg, is_error, cx);
 }
 
 fn wrap_zlib_stored(raw: &[u8]) -> Vec<u8> {

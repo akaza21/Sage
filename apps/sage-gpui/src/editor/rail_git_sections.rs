@@ -19,6 +19,7 @@ use super::rail_git::GitRailState;
 use super::rail_git_folder_rows::render_tree_group_body;
 use super::rail_git_rows::{ChangeGroupKind, render_change_row};
 use super::rail_git_tree::{ScmViewMode, format_group_count};
+use crate::ui::ghost_icon_button;
 
 pub(super) fn render_commit_and_transport(
     git: &GitRailState,
@@ -336,17 +337,16 @@ pub(super) fn render_group(
                 .flex_shrink_0()
                 .when(has_safe_discard, |row| {
                     row.child(
-                        Button::new(SharedString::from(format!("scm-g-disc-{root_idx}")))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .disabled(git.busy)
-                            .icon(IconName::Undo2)
-                            .tooltip("Discard All Changes")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.confirm_discard_all_root = Some(rid_disc.clone());
-                                cx.notify();
-                            })),
+                        ghost_icon_button(
+                            format!("scm-g-disc-{root_idx}"),
+                            IconName::Undo2,
+                            "Discard All Changes",
+                        )
+                        .disabled(git.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.git.confirm_discard_all_root = Some(rid_disc.clone());
+                            cx.notify();
+                        })),
                     )
                 })
                 .when(kind != ChangeGroupKind::Conflicts, |row| {
@@ -361,24 +361,17 @@ pub(super) fn render_group(
                         (IconName::Plus, "Stage All", GitFileMutationAction::Stage)
                     };
                     row.child(
-                        Button::new(SharedString::from(format!(
-                            "scm-g-act-{root_idx}-{group_key}"
-                        )))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .icon(icon)
-                        .tooltip(tip)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.git_batch_mutate(
-                                &this.state,
-                                rid_batch.clone(),
-                                batch_resources.clone(),
-                                act,
-                                cx,
-                            );
-                        })),
+                        ghost_icon_button(format!("scm-g-act-{root_idx}-{group_key}"), icon, tip)
+                            .disabled(git.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.git_batch_mutate(
+                                    &this.state,
+                                    rid_batch.clone(),
+                                    batch_resources.clone(),
+                                    act,
+                                    cx,
+                                );
+                            })),
                     )
                 }),
         );

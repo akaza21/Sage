@@ -18,6 +18,7 @@ use super::normalize::HOVER_GUTTER_H;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 const INLINE_CANVAS_H: f32 = 380.0;
 const ARTIFACT_CANVAS_H: f32 = 480.0;
@@ -140,12 +141,7 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(bounds_tracker(more_bounds))
         .child(
-            Button::new(SharedString::from(format!("{id}-more")))
-                .xsmall()
-                .ghost()
-                .compact()
-                .icon(IconName::Ellipsis)
-                .tooltip("Diagram options")
+            ghost_icon_button(format!("{id}-more"), IconName::Ellipsis, "Diagram options")
                 .on_click(move |_, window, cx| {
                     let currently_open = cs_more.read(cx).menu_open;
                     let open = PopoverDismissRegistry::should_open_on_toggle(
@@ -185,12 +181,7 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         div()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                Button::new(SharedString::from(format!("{id}-exp")))
-                    .xsmall()
-                    .ghost()
-                    .compact()
-                    .icon(IconName::Maximize)
-                    .tooltip("Expand diagram")
+                ghost_icon_button(format!("{id}-exp"), IconName::Maximize, "Expand diagram")
                     .on_click(move |_, _, cx| {
                         cs_e.update(cx, |s, _| s.menu_open = false);
                         let it = item.clone();

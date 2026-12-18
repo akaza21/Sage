@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use gpui::{App, ClipboardItem, Entity, RenderImage};
+use gpui::{App, Entity, RenderImage};
 
 pub(super) use super::raster::{CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline};
 use crate::state::WorkbenchState;
@@ -403,17 +403,4 @@ pub(super) fn cached_diagram(
         .detach();
     }
     result
-}
-
-pub(crate) fn copy_toast(
-    text: String,
-    toast: &'static str,
-    st: Entity<WorkbenchState>,
-    cx: &mut App,
-) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    st.update(cx, |s, cx| {
-        s.push_toast(toast, false);
-        cx.notify();
-    });
 }

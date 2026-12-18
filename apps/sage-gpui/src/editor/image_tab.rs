@@ -15,6 +15,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::code_tab_bar::file_basename;
+use crate::ui::{SegmentSize, segment_pill, segmented_bar};
 
 pub(crate) fn image_format_for_path(path: &str) -> Option<ImageFormat> {
     let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
@@ -327,8 +328,7 @@ impl ImageTabView {
             _ => String::new(),
         };
         let btn = |lbl, on, f: fn(&mut Self, &mut Context<Self>)| pill(lbl, on, p, cx, f);
-        let pills = h_flex().p(px(2.0)).gap(px(2.0)).rounded(px(6.0));
-        let pills = pills.bg(p.card).border_1().border_color(p.hairline);
+        let pills = segmented_bar(p).flex_nowrap();
         let p_fit = btn("Fit", self.zoom.is_none(), |t, cx| t.set_zoom(None, cx));
         let p_100 = btn("100%", is_100, |t, cx| t.set_zoom(Some(1.0), cx));
         let p_200 = btn("200%", is_200, |t, cx| t.set_zoom(Some(2.0), cx));
@@ -415,11 +415,7 @@ fn pill(
     cx: &Context<ImageTabView>,
     on_click: fn(&mut ImageTabView, &mut Context<ImageTabView>),
 ) -> gpui::Stateful<gpui::Div> {
-    let d = h_flex().id((label, cx.entity_id())).h(px(22.0)).px_2();
-    let d = d.rounded(px(5.0)).cursor_pointer().text_xs();
-    let d = d.text_color(if active { p.text_primary } else { p.text_muted });
-    let d = d.when(active, |d| d.bg(p.row_selected).font_medium());
-    let d = d.when(!active, |d| d.hover(|h| h.bg(p.row_hover)));
+    let id = format!("img-{label}-{}", cx.entity_id());
     let click = cx.listener(move |t, _, _, cx| on_click(t, cx));
-    d.on_click(click).child(label)
+    segment_pill(id, label, None, active, SegmentSize::Compact, p, click)
 }

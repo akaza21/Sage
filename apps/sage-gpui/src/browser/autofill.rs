@@ -14,6 +14,7 @@ use super::worker::WorkerCommand;
 use crate::popover::popover_surface;
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 impl BrowserPane {
     pub(super) fn current_autofill_origin(&self) -> Option<String> {
@@ -156,7 +157,7 @@ impl BrowserPane {
                 Err(err) => {
                     let _ = this.update(cx, |this, cx| {
                         this.autofill_task = None;
-                        this.toast(err, true, cx);
+                        toast(&this.state, err, true, cx);
                         cx.notify();
                     });
                     return;
@@ -171,12 +172,17 @@ impl BrowserPane {
             let submitted = this.update(cx, |this, cx| {
                 if this.current_autofill_origin().as_deref() != Some(expected_origin.as_str()) {
                     this.autofill_task = None;
-                    this.toast("Page origin changed; autofill cancelled.", true, cx);
+                    toast(
+                        &this.state,
+                        "Page origin changed; autofill cancelled.",
+                        true,
+                        cx,
+                    );
                     return false;
                 }
                 let Some(worker) = &this.worker else {
                     this.autofill_task = None;
-                    this.toast("Live browser engine is not running.", true, cx);
+                    toast(&this.state, "Live browser engine is not running.", true, cx);
                     return false;
                 };
                 worker.submit_command(
@@ -203,13 +209,21 @@ impl BrowserPane {
                         } else {
                             format!("Autofilled password for {display_user}")
                         };
-                        this.toast(msg, false, cx);
+                        toast(&this.state, msg, false, cx);
                     }
-                    Ok(Ok(_)) => {
-                        this.toast("No visible password input found on this page.", true, cx)
-                    }
-                    Ok(Err(err)) => this.toast(err, true, cx),
-                    Err(_) => this.toast("Autofill was interrupted before completing.", true, cx),
+                    Ok(Ok(_)) => toast(
+                        &this.state,
+                        "No visible password input found on this page.",
+                        true,
+                        cx,
+                    ),
+                    Ok(Err(err)) => toast(&this.state, err, true, cx),
+                    Err(_) => toast(
+                        &this.state,
+                        "Autofill was interrupted before completing.",
+                        true,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });

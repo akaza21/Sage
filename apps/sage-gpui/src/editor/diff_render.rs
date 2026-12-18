@@ -1,6 +1,6 @@
 //! Virtualized Unified & Split diff row renderers consuming precomputed `PreparedDiff`.
 
-use gpui::{AnyElement, ClipboardItem, Context, Div, SharedString, div, list, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, div, list, prelude::*, px};
 use gpui_component::h_flex;
 use sage_git::diff::GitDiffScope;
 
@@ -9,6 +9,7 @@ use crate::theme::SagePalette;
 use super::diff_inline::{empty_notice, render_inline_comment_box, render_prepared_spans};
 use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
 use super::diff_tab::DiffTabView;
+use crate::ui::copy_and_toast;
 
 pub(super) const MAX_DIFF_LINES: usize = 2_000;
 
@@ -352,11 +353,7 @@ fn copy_line_chip(
         .cursor_pointer()
         .flex_shrink_0()
         .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-            this.state.update(cx, |st, cx| {
-                st.push_toast("Copied diff line.", false);
-                cx.notify();
-            });
+            copy_and_toast(&this.state, text.to_string(), "Copied diff line.", cx);
         }))
         .child("Copy")
         .into_any_element()

@@ -11,6 +11,7 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_f
 use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
+use crate::ui::ghost_icon_button;
 
 const MAX_FIND_MATCHES: usize = 5_000;
 
@@ -231,29 +232,25 @@ pub(super) fn render_floating_find(
                         )
                     })
                     .child(
-                        Button::new(("code-find-prev", eid))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .disabled(!has_matches)
-                            .icon(IconName::ChevronLeft)
-                            .on_click(cx.listener(|t, _, w, cx| t.step_match(false, w, cx))),
+                        ghost_icon_button(
+                            ("code-find-prev", eid),
+                            IconName::ChevronLeft,
+                            "Previous match",
+                        )
+                        .disabled(!has_matches)
+                        .on_click(cx.listener(|t, _, w, cx| t.step_match(false, w, cx))),
                     )
                     .child(
-                        Button::new(("code-find-next", eid))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .disabled(!has_matches)
-                            .icon(IconName::ChevronRight)
-                            .on_click(cx.listener(|t, _, w, cx| t.step_match(true, w, cx))),
+                        ghost_icon_button(
+                            ("code-find-next", eid),
+                            IconName::ChevronRight,
+                            "Next match",
+                        )
+                        .disabled(!has_matches)
+                        .on_click(cx.listener(|t, _, w, cx| t.step_match(true, w, cx))),
                     )
                     .child(
-                        Button::new(("code-find-close", eid))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Close)
+                        ghost_icon_button(("code-find-close", eid), IconName::Close, "Close find")
                             .on_click(cx.listener(|t, _, _, cx| t.close_overlays(cx))),
                     ),
             )
@@ -295,12 +292,12 @@ pub(super) fn render_floating_find(
                     )
                     .when(!view.find_open, |r| {
                         r.child(
-                            Button::new(("code-goto-close", eid))
-                                .xsmall()
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .on_click(cx.listener(|t, _, _, cx| t.close_overlays(cx))),
+                            ghost_icon_button(
+                                ("code-goto-close", eid),
+                                IconName::Close,
+                                "Close go to line",
+                            )
+                            .on_click(cx.listener(|t, _, _, cx| t.close_overlays(cx))),
                         )
                     }),
             )

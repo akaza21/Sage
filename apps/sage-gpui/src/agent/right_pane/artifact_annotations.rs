@@ -27,6 +27,7 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifacts::ChatArtifact;
+use crate::ui::{copy_and_toast, toast};
 
 pub(super) struct ArtifactAnnotationsState {
     pub(super) store: AnnotationStore,
@@ -183,13 +184,14 @@ impl AgentRightPane {
                     pane.artifact_editor.active_selection = None;
                     ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
                     quote_selection_to_active_composer(&pane.state, &q_a, Some(&t_a), cx);
-                    pane.artifact_toast("Quoted selection in composer.", false, cx);
+                    toast(&pane.state, "Quoted selection in composer.", false, cx);
                     cx.notify();
                 }),
                 on_copy: on_pane(&ent, move |pane, _, cx| {
                     pane.artifact_editor.active_selection = None;
                     ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
-                    pane.copy_text_with_toast(q_cp.clone(), "Copied selection.", cx);
+                    pane.artifact_editor.open_menu = None;
+                    copy_and_toast(&pane.state, q_cp.clone(), "Copied selection.", cx);
                 }),
             },
         )
@@ -275,7 +277,7 @@ impl AgentRightPane {
         }) {
             Ok(item) => item,
             Err(msg) => {
-                self.artifact_toast(msg, true, cx);
+                toast(&self.state, msg, true, cx);
                 return;
             }
         };
@@ -298,7 +300,7 @@ impl AgentRightPane {
                 self.artifact_annotations.editing_id = None;
                 cx.notify();
             }
-            Err(msg) => self.artifact_toast(msg, true, cx),
+            Err(msg) => toast(&self.state, msg, true, cx),
         }
     }
 

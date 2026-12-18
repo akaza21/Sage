@@ -12,13 +12,14 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 
-use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::super::highlight::{
     HighlightedLine, highlight_code_lines, normalize_code_language, render_highlighted_code_list,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
 
 struct CachedCodeState {
     key: (u64, String, bool),
@@ -135,14 +136,9 @@ impl RenderOnce for CodeViewerView {
                     .items_center()
                     .flex_shrink_0()
                     .child(
-                        Button::new(SharedString::from(format!("{id}-code-copy")))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Copy)
-                            .tooltip("Copy code")
+                        ghost_icon_button(format!("{id}-code-copy"), IconName::Copy, "Copy code")
                             .on_click(move |_, _, cx| {
-                                copy_toast(copy_src.clone(), "Copied code", copy_wb.clone(), cx);
+                                copy_and_toast(&copy_wb, copy_src.clone(), "Copied code", cx);
                             }),
                     )
                     .child(

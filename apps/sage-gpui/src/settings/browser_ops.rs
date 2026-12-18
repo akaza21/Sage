@@ -2,7 +2,7 @@
 //! delete confirmation controls, and preview runtime card for `settings/browser.rs`.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -12,9 +12,10 @@ use sage_workbench_store::{
 };
 
 use super::SettingsView;
-use super::ui::{card_row, segment_pill, segmented_bar, switch_control};
+use super::ui::{SegmentSize, card_row, inline_pill, segment_pill, segmented_bar, switch_control};
 use crate::runtime::BackendEvent;
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
 pub(super) fn two_line_skeleton_row(
     id_prefix: &'static str,
@@ -98,6 +99,7 @@ pub(super) fn render_pinned_app_editor(
                     "Global",
                     None,
                     app.scope == PinnedAppScope::Global,
+                    SegmentSize::Regular,
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         this.update_pinned_app_patch(
@@ -117,6 +119,7 @@ pub(super) fn render_pinned_app_editor(
                         "Project",
                         None,
                         app.scope == PinnedAppScope::Project,
+                        SegmentSize::Regular,
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.update_pinned_app_patch(
@@ -150,6 +153,7 @@ pub(super) fn render_pinned_app_editor(
                             label,
                             None,
                             app.agent_access == access,
+                            SegmentSize::Regular,
                             palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.update_pinned_app_patch(
@@ -186,16 +190,6 @@ pub(super) fn render_pinned_app_editor(
             .into_any_element(),
         ))
         .into_any_element()
-}
-
-fn inline_pill() -> Div {
-    h_flex()
-        .h(px(26.0))
-        .px_2()
-        .rounded(px(6.0))
-        .items_center()
-        .justify_center()
-        .text_size(px(12.0))
 }
 
 pub(super) fn render_delete_controls(
@@ -300,10 +294,11 @@ impl SettingsView {
                 match result {
                     Ok(apps) => {
                         this.pinned_apps = apps;
-                        this.push_pw_toast("Updated pinned web app.", false, cx);
+                        toast(&this.state, "Updated pinned web app.", false, cx);
                     }
                     Err(err) => {
-                        this.push_pw_toast(format!("Failed to update pinned app: {err}"), true, cx);
+                        let msg = format!("Failed to update pinned app: {err}");
+                        toast(&this.state, msg, true, cx);
                     }
                 }
                 cx.notify();

@@ -3,8 +3,6 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::WorkspaceEntry;
@@ -15,6 +13,8 @@ use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::rail::EditorRail;
+use crate::ui::Labeled as _;
+use crate::ui::ghost_icon_button;
 
 pub(super) struct TreeRow {
     pub(super) entry: WorkspaceEntry,
@@ -62,7 +62,7 @@ pub(super) fn section_header(
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(palette.row_hover))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .labeled(tip)
                 .child(
                     Icon::new(AssetIcon::RefreshCw)
                         .size(px(14.0))
@@ -204,29 +204,21 @@ pub(super) fn render_tree_row(
         )
         .when(is_selected && !is_dir, |this| {
             this.child(
-                Button::new(("exp-ren", idx))
-                    .xsmall()
-                    .ghost()
-                    .compact()
-                    .icon(IconName::Settings2)
-                    .tooltip("Rename file")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                ghost_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file").on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.explorer
                             .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
-                    })),
+                    }),
+                ),
             )
         })
         .when(is_selected, |this| {
             this.child(
-                Button::new(("exp-trash", idx))
-                    .xsmall()
-                    .ghost()
-                    .compact()
-                    .icon(IconName::Delete)
-                    .tooltip("Move to Trash")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                ghost_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash").on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.explorer.request_trash(res_trash.clone(), is_dir, cx);
-                    })),
+                    }),
+                ),
             )
         })
         .into_any_element()

@@ -1,13 +1,13 @@
 //! Pill view, context-chip strip, and turn summary helpers for `ReviewPopover`.
 
 use gpui::{AnyElement, App, Entity, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use sage_acp_store::{ItemContent, TextRole};
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 
 use crate::state::{ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 pub(super) struct TurnSummary {
     pub(super) prompt: Option<String>,
@@ -55,14 +55,11 @@ pub(super) fn render_pill(
                 ),
         )
         .child(
-            Button::new("rev-pill-close")
-                .xsmall()
-                .ghost()
-                .compact()
-                .icon(IconName::Close)
-                .on_click(move |_, _, cx| {
+            ghost_icon_button("rev-pill-close", IconName::Close, "Close review").on_click(
+                move |_, _, cx| {
                     set_popover_mode(&st_close, EditorChatPopoverMode::Closed, cx);
-                }),
+                },
+            ),
         )
         .into_any_element()
 }
@@ -102,16 +99,16 @@ pub(super) fn render_chip_strip(
                             .child(chip.label),
                     )
                     .child(
-                        Button::new(("rev-chip-rm", i))
-                            .xsmall()
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Close)
-                            .on_click(move |_, _, cx| {
-                                st_rm.update(cx, |s, cx| {
-                                    s.remove_context_chip(&cid, &chip_id, cx);
-                                });
-                            }),
+                        ghost_icon_button(
+                            ("rev-chip-rm", i),
+                            IconName::Close,
+                            "Remove file from review",
+                        )
+                        .on_click(move |_, _, cx| {
+                            st_rm.update(cx, |s, cx| {
+                                s.remove_context_chip(&cid, &chip_id, cx);
+                            });
+                        }),
                     )
             }))
             .into_any_element(),

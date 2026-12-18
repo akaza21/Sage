@@ -3,6 +3,7 @@
 use gpui::{Context, Window};
 
 use super::ComposerView;
+use crate::ui::toast;
 
 impl ComposerView {
     pub(super) fn open_branch_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -36,10 +37,8 @@ impl ComposerView {
                 match res {
                     Ok(list) => c.branch_list = Some(list),
                     Err(err) => {
-                        c.state.update(cx, |s, cx| {
-                            s.push_toast(format!("Failed to list branches: {err}"), true);
-                            cx.notify();
-                        });
+                        let msg = format!("Failed to list branches: {err}");
+                        toast(&c.state, msg, true, cx);
                     }
                 }
                 cx.notify();

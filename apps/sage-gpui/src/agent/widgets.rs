@@ -6,14 +6,15 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div, prelude::*,
     px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::button::Button;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 /// Quiet muted inline row replacing a stale `AuthRequired` card once that harness has signed in
 /// again (`O3`), with zero Sign-in or Open Settings action buttons.
@@ -58,14 +59,8 @@ pub(crate) fn open_in_editor_button(
 ) -> Button {
     let id = id.into();
     let dbg = id.to_string();
-    Button::new(id)
+    ghost_icon_button(id, IconName::FileText, "Open in Editor")
         .debug_selector(move || dbg.clone())
-        .icon(IconName::FileText)
-        .ghost()
-        .xsmall()
-        .compact()
-        .accessibility_label("Open in Editor")
-        .tooltip("Open in Editor")
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let res = resource.clone();

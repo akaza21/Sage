@@ -1,46 +1,20 @@
 //! Shared Linear-grade card, header, row, and search layout primitives for `SettingsView`.
 
 use gpui::{
-    Div, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px,
+    App, ClickEvent, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
-pub(super) use super::ui_controls::{
-    action_button, chevron_button, icon_action_button, meta_kv, segment_pill, segmented_bar,
-    status_badge, subtle_action_button, switch_control,
-};
 pub(super) use super::ui_metrics::{
     card_surface, format_mb, linear_card, metric_tile, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
-
-/// Page-level title (`22px` SemiBold) + `13px` muted subtitle with generous bottom rhythm.
-pub(super) fn section_header(
-    title: &'static str,
-    subtitle: &'static str,
-    palette: SagePalette,
-) -> Div {
-    v_flex()
-        .min_w_0()
-        .gap(px(5.0))
-        .pb(px(4.0))
-        .child(
-            div()
-                .text_size(px(22.0))
-                .line_height(px(28.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(19.0))
-                .text_color(palette.text_muted)
-                .child(subtitle),
-        )
-}
+pub(super) use crate::ui::{
+    SegmentSize, action_button, divider, icon_button, inline_pill, section_header, segment_pill,
+    segmented_bar, status_badge, switch_control,
+};
 
 /// Wrapping page header with right-aligned action controls that never clip at narrow widths.
 pub(super) fn page_header_with_actions(
@@ -154,10 +128,6 @@ pub(super) fn card_row() -> Div {
     v_flex().w_full().min_w_0().px(px(16.0)).py(px(py))
 }
 
-pub(super) fn divider(palette: SagePalette) -> Div {
-    div().h(px(1.0)).w_full().bg(palette.hairline)
-}
-
 /// Standard Linear setting row (`13px` Medium title, `12px` muted description, right-aligned control).
 pub(super) fn setting_row(
     label: &'static str,
@@ -224,5 +194,135 @@ pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Di
                     .bordered(false)
                     .cleanable(true),
             ),
+        )
+}
+
+/// Calm text-only action button (used for `"Make default"` so it never looks like a checked badge).
+pub(super) fn subtle_action_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .id(id.into())
+        .h(px(26.0))
+        .px(px(9.0))
+        .items_center()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .rounded(px(6.0))
+        .bg(if palette.is_dark {
+            palette.card
+        } else {
+            palette.window
+        })
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .text_size(px(11.5))
+        .font_medium()
+        .text_color(palette.text_secondary)
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .on_click(on_click)
+        .child(label.into())
+}
+
+/// Bordered Settings icon control (e.g. refresh) on the shared accessible `ui::icon_button`.
+pub(super) fn icon_action_button(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button(id.into(), Icon::new(icon).size(px(13.5)), label)
+        .bg(palette.card)
+        .border_1()
+        .border_color(palette.hairline)
+        .text_color(if disabled {
+            palette.text_disabled
+        } else {
+            palette.text_muted
+        })
+        .when(disabled, |el| el.cursor_default())
+        .when(!disabled, |el| {
+            el.hover(move |s| {
+                s.bg(palette.row_hover)
+                    .border_color(palette.hairline_strong)
+                    .text_color(palette.text_primary)
+            })
+            .on_click(on_click)
+        })
+}
+
+/// Subtle right-aligned value/action + trailing chevron (`>` / `v`) Linear disclosure button.
+pub(super) fn chevron_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    expanded: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .id(id.into())
+        .h(px(26.0))
+        .px(px(8.0))
+        .gap(px(4.0))
+        .items_center()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .rounded(px(6.0))
+        .text_size(px(12.0))
+        .font_medium()
+        .text_color(if expanded {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        })
+        .when(expanded, |el| el.bg(palette.row_selected))
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .on_click(on_click)
+        .child(label.into())
+        .child(
+            Icon::new(if expanded {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(px(13.0))
+            .text_color(palette.text_muted),
+        )
+}
+
+pub(super) fn meta_kv(
+    label: &'static str,
+    value: impl Into<SharedString>,
+    palette: SagePalette,
+    mono: &SharedString,
+) -> Div {
+    h_flex()
+        .items_center()
+        .gap_3()
+        .min_w_0()
+        .child(
+            div()
+                .w(px(116.0))
+                .flex_shrink_0()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.0))
+                .font_family(mono.clone())
+                .text_color(palette.text_secondary)
+                .truncate()
+                .child(value.into()),
         )
 }

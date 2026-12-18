@@ -3,8 +3,8 @@
 //! exact update command with Copy, `"Re-check"`, and `"Settings"` drawer link.
 
 use gpui::{
-    AnyElement, ClipboardItem, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -12,6 +12,8 @@ use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::copy_and_toast;
+use crate::ui::ghost_icon_button;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutdatedHarnessPrompt {
@@ -100,11 +102,7 @@ pub(super) fn render_outdated_harness_banner(
                 .xsmall()
                 .compact()
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
-                    copy_st.update(cx, |s, cx| {
-                        s.push_toast("Copied update command", false);
-                        cx.notify();
-                    });
+                    copy_and_toast(&copy_st, copy_cmd.clone(), "Copied update command", cx);
                 }),
             )
     });
@@ -224,18 +222,18 @@ pub(super) fn render_send_error_banner(
                 .child(error),
         )
         .child(
-            Button::new(SharedString::from(format!("comp-send-err-x-{slot_tag}")))
-                .icon(IconName::Close)
-                .ghost()
-                .xsmall()
-                .compact()
-                .on_click(move |_, _, cx| {
-                    let key = dismiss_key.clone();
-                    dismiss_st.update(cx, |s, cx| {
-                        s.last_send_errors.remove(&key);
-                        cx.notify();
-                    });
-                }),
+            ghost_icon_button(
+                format!("comp-send-err-x-{slot_tag}"),
+                IconName::Close,
+                "Dismiss error",
+            )
+            .on_click(move |_, _, cx| {
+                let key = dismiss_key.clone();
+                dismiss_st.update(cx, |s, cx| {
+                    s.last_send_errors.remove(&key);
+                    cx.notify();
+                });
+            }),
         )
         .into_any_element()
 }
@@ -273,15 +271,14 @@ pub(super) fn render_access_notice_banner(
                 .child(msg),
         )
         .child(
-            Button::new(SharedString::from(format!("comp-acc-notice-x-{slot_tag}")))
-                .icon(IconName::Close)
-                .accessibility_label("Dismiss notice")
-                .ghost()
-                .xsmall()
-                .compact()
-                .on_click(move |_, _, cx| {
-                    dismiss_c.update(cx, |c, cx| c.dismiss_access_change_notice(cx));
-                }),
+            ghost_icon_button(
+                format!("comp-acc-notice-x-{slot_tag}"),
+                IconName::Close,
+                "Dismiss notice",
+            )
+            .on_click(move |_, _, cx| {
+                dismiss_c.update(cx, |c, cx| c.dismiss_access_change_notice(cx));
+            }),
         )
         .into_any_element()
 }

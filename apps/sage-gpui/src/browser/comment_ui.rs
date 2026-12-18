@@ -6,7 +6,6 @@ use gpui::{
     MouseMoveEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder as _, px, rgb, rgba,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -14,6 +13,7 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
+use crate::ui::Labeled as _;
 
 const OUTLINE_BLUE: u32 = 0x3b82f6;
 const SEND_BLUE: u32 = 0x2563eb;
@@ -46,7 +46,7 @@ pub(super) fn render_ask_harness_pill(
                 .border_color(p.hairline_strong)
                 .hover(|h| h.bg(p.row_hover))
         })
-        .tooltip(move |win, cx| Tooltip::new(ask_tip.clone()).build(win, cx))
+        .labeled(ask_tip)
         .on_click(cx.listener(|this, _, window, cx| {
             this.toggle_comment_mode(window, cx);
         }))
@@ -204,8 +204,6 @@ fn bar_icon_btn(
     div()
         .id(id)
         .debug_selector(move || id.into())
-        .role(gpui::Role::Button)
-        .aria_label(tip)
         .size(px(26.0))
         .rounded(px(6.0))
         .flex()
@@ -215,7 +213,7 @@ fn bar_icon_btn(
         .when(enabled, |d| {
             d.cursor_pointer().hover(|h| h.bg(rgba(0xffffff1a)))
         })
-        .tooltip(move |win, cx| Tooltip::new(tip).build(win, cx))
+        .labeled(tip)
         .child(icon.size(px(13.5)).text_color(color.into()))
 }
 
@@ -296,7 +294,7 @@ fn render_floating_toolbar(
                 .px(px(3.0))
                 .py(px(4.0))
                 .cursor_grab()
-                .tooltip(|win, cx| Tooltip::new("Move toolbar").build(win, cx))
+                .labeled("Move toolbar")
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -396,7 +394,7 @@ fn render_floating_toolbar(
                 } else {
                     muted.into()
                 })
-                .tooltip(move |win, cx| Tooltip::new(send_tip.clone()).build(win, cx))
+                .labeled(send_tip)
                 .when(count > 0, |d| {
                     d.cursor_pointer()
                         .on_click(cx.listener(|this, _, window, cx| {

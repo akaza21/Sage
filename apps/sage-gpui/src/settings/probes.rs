@@ -8,6 +8,7 @@ use super::SettingsView;
 use super::actions::{harness_signature, should_poll_resources};
 use super::voice::VoiceRuntimeStatus;
 use crate::runtime::{BackendRuntime, ExternalVaultProvider, probe_external_vault_clis};
+use crate::ui::toast;
 
 /// Automatic background telemetry refresh cadence while Settings -> Resources is visible.
 pub const RESOURCES_AUTO_POLL_INTERVAL_SECS: u64 = 3;
@@ -168,10 +169,8 @@ impl SettingsView {
                     Ok((_, apps)) => this.pinned_apps = apps,
                     Err(err) => {
                         tracing::warn!(error = %err, "Failed to load pinned web apps");
-                        this.state.update(cx, |s, cx| {
-                            s.push_toast(format!("Could not load pinned apps: {err}"), true);
-                            cx.notify();
-                        });
+                        let msg = format!("Could not load pinned apps: {err}");
+                        toast(&this.state, msg, true, cx);
                     }
                 }
                 this.pinned_apps_loaded = true;
@@ -207,16 +206,11 @@ impl SettingsView {
                 match result {
                     Ok(apps) => {
                         this.pinned_apps = apps;
-                        this.state.update(cx, |s, cx| {
-                            s.push_toast("Removed pinned web app.", false);
-                            cx.notify();
-                        });
+                        toast(&this.state, "Removed pinned web app.", false, cx);
                     }
                     Err(err) => {
-                        this.state.update(cx, |s, cx| {
-                            s.push_toast(format!("Failed to delete pinned app: {err}"), true);
-                            cx.notify();
-                        });
+                        let msg = format!("Failed to delete pinned app: {err}");
+                        toast(&this.state, msg, true, cx);
                     }
                 }
                 cx.notify();
@@ -339,7 +333,8 @@ impl SettingsView {
                 .iter()
                 .any(|s| s.provider == provider && s.available)
         {
-            self.push_pw_toast(
+            toast(
+                &self.state,
                 format!(
                     "{} CLI was not detected on PATH. Install it before relying on external autofill.",
                     provider.label()
@@ -350,12 +345,11 @@ impl SettingsView {
         }
         self.vault_provider = provider;
         match self.state.read(cx).runtime.set_vault_provider(provider) {
-            Ok(()) => self.push_pw_toast(
-                format!("Autofill provider: {}", provider.label()),
-                false,
-                cx,
-            ),
-            Err(err) => self.push_pw_toast(err, true, cx),
+            Ok(()) => {
+                let msg = format!("Autofill provider: {}", provider.label());
+                toast(&self.state, msg, false, cx)
+            }
+            Err(err) => toast(&self.state, err, true, cx),
         }
         cx.notify();
     }
@@ -389,7 +383,7 @@ impl SettingsView {
                         if clear_csv {
                             this.passwords_can_delete_csv = false;
                         }
-                        this.push_pw_toast(ok_msg, false, cx);
+                        toast(&this.state, ok_msg, false, cx);
                         if refresh {
                             this.refresh_passwords_overview(cx);
                         } else {
@@ -400,24 +394,11 @@ impl SettingsView {
                         if clear_csv {
                             this.passwords_can_delete_csv = false;
                         }
-                        this.push_pw_toast(err, true, cx);
+                        toast(&this.state, err, true, cx);
                         cx.notify();
                     }
                 }
             });
         }));
-    }
-
-    pub(super) fn push_pw_toast(
-        &self,
-        msg: impl Into<String>,
-        is_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let text = msg.into();
-        self.state.update(cx, |s, cx| {
-            s.push_toast(text, is_error);
-            cx.notify();
-        });
     }
 }

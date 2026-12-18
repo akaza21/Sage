@@ -13,6 +13,7 @@ use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
 use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::state::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS};
+use crate::ui::toast;
 use sage_workbench_store::ProjectRegistryStore as _;
 
 impl ComposerView {
@@ -274,13 +275,12 @@ impl ComposerView {
                         resolve_slot_chat_id(s, self.slot).is_some_and(|cid| s.is_chat_busy(&cid))
                     };
                     if active_turn {
-                        self.state.update(cx, |s, cx| {
-                            s.push_toast(
-                                "Wait for the current turn to finish before changing access mode.",
-                                false,
-                            );
-                            cx.notify();
-                        });
+                        toast(
+                            &self.state,
+                            "Wait for the current turn to finish before changing access mode.",
+                            false,
+                            cx,
+                        );
                     } else {
                         self.replace_draft("", win, cx);
                         self.toggle_popover(ComposerPopover::Access, win, cx);

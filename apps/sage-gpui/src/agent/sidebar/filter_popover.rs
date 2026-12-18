@@ -2,9 +2,8 @@
 //! Persists grouping, sorting, filtering, and row metadata toggles to SQLite.
 
 use gpui::{
-    App, ClickEvent, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Div, Entity, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
@@ -13,6 +12,7 @@ use sage_workbench_store::SidebarEnrichment;
 use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::{SegmentSize, segment_pill, segmented_bar};
 
 use super::project_menu::{sep, switch_row};
 
@@ -33,37 +33,6 @@ fn section_caption(label: &'static str, palette: SagePalette) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.text_dim)
         .child(label)
-}
-
-fn seg_btn(
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .h(px(25.0))
-        .px(px(6.0))
-        .rounded(px(6.0))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_size(px(11.5))
-        .when(active, |d| {
-            d.bg(palette.row_selected)
-                .text_color(palette.text_primary)
-                .font_weight(FontWeight::MEDIUM)
-        })
-        .when(!active, |d| {
-            d.text_color(palette.text_muted)
-                .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_secondary))
-        })
-        .on_click(on_click)
-        .child(div().truncate().child(label))
 }
 
 pub(super) fn render_inbox_filter_popover(
@@ -108,14 +77,7 @@ pub(super) fn render_inbox_filter_popover(
         );
     }
 
-    let mut group_bar = h_flex()
-        .mx(px(4.0))
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(8.0))
-        .bg(palette.composer)
-        .border_1()
-        .border_color(palette.hairline);
+    let mut group_bar = segmented_bar(palette).mx(px(4.0)).flex_nowrap();
     for (id, label, key) in [
         ("if-grp-status", "Status", SidebarEnrichment::GROUP_STATUS),
         (
@@ -126,27 +88,27 @@ pub(super) fn render_inbox_filter_popover(
         ("if-grp-none", "None", SidebarEnrichment::GROUP_NONE),
     ] {
         let st = state.clone();
-        group_bar = group_bar.child(seg_btn(
-            id,
-            label,
-            group_key == key,
-            palette,
-            move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    s.set_inbox_display_option(Some(key), None, None, None, cx)
-                });
-            },
-        ));
+        group_bar = group_bar.child(
+            segment_pill(
+                id,
+                label,
+                None,
+                group_key == key,
+                SegmentSize::Regular,
+                palette,
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.set_inbox_display_option(Some(key), None, None, None, cx)
+                    });
+                },
+            )
+            .flex_1()
+            .min_w_0()
+            .justify_center(),
+        );
     }
 
-    let mut sort_bar = h_flex()
-        .mx(px(4.0))
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(8.0))
-        .bg(palette.composer)
-        .border_1()
-        .border_color(palette.hairline);
+    let mut sort_bar = segmented_bar(palette).mx(px(4.0)).flex_nowrap();
     for (id, label, key) in [
         (
             "if-sort-activity",
@@ -160,17 +122,24 @@ pub(super) fn render_inbox_filter_popover(
         ),
     ] {
         let st = state.clone();
-        sort_bar = sort_bar.child(seg_btn(
-            id,
-            label,
-            sort_key == key,
-            palette,
-            move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    s.set_inbox_display_option(None, Some(key), None, None, cx)
-                });
-            },
-        ));
+        sort_bar = sort_bar.child(
+            segment_pill(
+                id,
+                label,
+                None,
+                sort_key == key,
+                SegmentSize::Regular,
+                palette,
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.set_inbox_display_option(None, Some(key), None, None, cx)
+                    });
+                },
+            )
+            .flex_1()
+            .min_w_0()
+            .justify_center(),
+        );
     }
 
     let mk_filter_row = |pairs: [(&'static str, &'static str, &'static str); 2]| {
