@@ -109,7 +109,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup show active-toolchain
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
         with:
           tool: cargo-deny@0.20.2
       - name: Audit Rust dependencies and licenses
