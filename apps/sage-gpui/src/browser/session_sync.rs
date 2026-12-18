@@ -6,7 +6,7 @@ use super::worker::WorkerCommand;
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
 
 impl BrowserPane {
-    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.visible == visible {
             return;
         }

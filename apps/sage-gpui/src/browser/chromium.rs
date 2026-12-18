@@ -324,8 +324,8 @@ impl ChromiumSession {
             host.ensure_window_covers(
                 tid,
                 &self.session_id,
-                self.viewport_width,
-                self.viewport_height,
+                (self.viewport_width, self.viewport_height),
+                self.device_scale,
             );
             if self.sandbox.is_none() {
                 let ua = host.client_identity().ua_override_for(self.mobile).clone();

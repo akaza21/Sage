@@ -662,3 +662,213 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, repeated narrow/wide
+/// pane resizes plus theme toggles keep the host window the page reports (`outerWidth/Height`)
+/// large enough for its emulated surface (`inner x devicePixelRatio`), deliver a fresh screencast
+/// frame per resize that covers the whole viewport (fixed bottom + right marker strips), and raise
+/// no "took too long" toast. Before the fix the window was sized in CSS px, so Chromium clipped the
+/// 1.5x render and the pane froze on an upscaled top-left crop.
+#[gpui::test]
+fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui::TestAppContext) {
+    use sage_gpui::theme::DarkThemePreset;
+    use sage_workbench_store::UiTheme;
+    let _serial = serial_shared_host();
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let addr = serve_loopback(|path| {
+        let body = match path {
+            "/tab-a" => "<!doctype html><title>TabA</title><body>a</body>",
+            "/tab-b" => "<!doctype html><title>TabB</title><body>b</body>",
+            _ => {
+                "<!doctype html><html><head><title>M</title><style>\
+                  body{margin:0;background:#fff;font:16px sans-serif}\
+                  #b{position:fixed;left:0;right:0;bottom:0;height:40px;background:rgb(0,200,0)}\
+                  #r{position:fixed;top:0;right:0;bottom:40px;width:40px;background:rgb(200,0,200)}\
+                  </style></head><body>static<div id='b'></div><div id='r'></div><script>\
+                  const t=()=>{document.title=['M',devicePixelRatio,outerWidth,outerHeight,innerWidth,innerHeight].join(':');};\
+                  t();addEventListener('resize',t);setInterval(t,100);</script></body></html>"
+            }
+        };
+        ("text/html", body)
+    });
+    let dir = std::env::temp_dir().join(format!("sage-d1-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let mut slot = None;
+    let win = cx.add_window(|w, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 61, w, cx));
+        slot = Some(bp.clone());
+        Root::new(bp, w, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let bp = slot.unwrap();
+    let pump = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let wait = |vcx: &mut VisualTestContext,
+                secs: u64,
+                mut done: Box<dyn FnMut(&mut VisualTestContext) -> bool + '_>| {
+        let dl = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < dl {
+            pump(vcx);
+            if done(vcx) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
+    // Host scale 1.0, so the emulated surface in host DIPs is `inner x devicePixelRatio`.
+    vcx.simulate_scale_factor_change(1.0);
+    vcx.simulate_resize(gpui::size(gpui::px(850.0), gpui::px(900.0)));
+    pump(&mut vcx);
+    // Two background tabs share the host window, as in the right pane.
+    let mut others = Vec::new();
+    for (i, (path, title)) in [("tab-a", "TabA"), ("tab-b", "TabB")]
+        .into_iter()
+        .enumerate()
+    {
+        let o = vcx.update(|w, cx| {
+            cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 62 + i as u64, w, cx))
+        });
+        o.update_in(&mut vcx, |b, w, cx| {
+            b.load_url(format!("http://{addr}/{path}"), w, cx)
+        });
+        let loaded = wait(
+            &mut vcx,
+            20,
+            Box::new(|v| o.read_with(v, |b, _| b.tab_title().as_deref() == Some(title))),
+        );
+        assert!(loaded, "background tab {title} must load");
+        o.update(&mut vcx, |b, cx| b.set_visible(false, cx));
+        others.push(o);
+    }
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/marker"), w, cx)
+    });
+    // Title `M:dpr:outerW:outerH:innerW:innerH`.
+    let metrics = |v: &VisualTestContext| -> Option<Vec<f64>> {
+        let t = bp.read_with(v, |b, _| b.tab_title())?;
+        let m: Vec<f64> = t
+            .strip_prefix("M:")?
+            .split(':')
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        (m.len() == 5).then_some(m)
+    };
+    let dpr_is =
+        |v: &VisualTestContext, dpr: f64| metrics(v).is_some_and(|m| (m[0] - dpr).abs() < 0.01);
+    assert!(
+        wait(&mut vcx, 20, Box::new(|v| dpr_is(v, 1.0))),
+        "marker page must load at 100%"
+    );
+    let menu_pt = vcx
+        .debug_bounds("browser-menu-trigger")
+        .expect("menu trigger")
+        .center();
+    vcx.simulate_click(menu_pt, Modifiers::none());
+    pump(&mut vcx);
+    for dpr in [1.25, 1.5] {
+        let plus = vcx
+            .debug_bounds("browser-zoom-in")
+            .expect("zoom in")
+            .center();
+        vcx.simulate_click(plus, Modifiers::none());
+        assert!(
+            wait(&mut vcx, 10, Box::new(|v| dpr_is(v, dpr))),
+            "zoom step must reach dpr {dpr}"
+        );
+    }
+    vcx.simulate_keystrokes("escape");
+    pump(&mut vcx);
+
+    // BGRA sample: the fixed strips must sit at the frame's bottom and right edges.
+    let near = |px: &[u8], rgb: [u8; 3]| {
+        px[2].abs_diff(rgb[0]) < 48 && px[1].abs_diff(rgb[1]) < 48 && px[0].abs_diff(rgb[2]) < 48
+    };
+    let frame = |v: &VisualTestContext| {
+        bp.read_with(v, |b, _| {
+            b.preview_thumbnail().map(|img| {
+                let (w, h) = (
+                    u32::from(img.size(0).width) as usize,
+                    u32::from(img.size(0).height) as usize,
+                );
+                let px = |x: usize, y: usize| {
+                    img.as_bytes(0)
+                        .map(|d| d[(y * w + x) * 4..(y * w + x) * 4 + 4].to_vec())
+                        .unwrap_or_default()
+                };
+                let full = near(&px(w * 3 / 10, h - 1 - h / 100), [0, 200, 0])
+                    && near(&px(w - 1 - w / 100, h / 2), [200, 0, 200]);
+                (std::sync::Arc::as_ptr(&img) as usize, w, h, full)
+            })
+        })
+    };
+    let captures = |v: &VisualTestContext| bp.read_with(v, |b, _| b.screenshot_capture_count());
+    let mut dark = true;
+    for cycle in 0..3 {
+        for width in [300.0f32, 850.0] {
+            let (caps_before, inner_before, pre) = (
+                captures(&vcx),
+                metrics(&vcx).map(|m| m[3]),
+                frame(&vcx).map(|f| f.0),
+            );
+            vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
+            pump(&mut vcx);
+            vcx.executor().advance_clock(Duration::from_millis(150));
+            let resized = wait(
+                &mut vcx,
+                8,
+                Box::new(|v| captures(v) > caps_before && metrics(v).map(|m| m[3]) != inner_before),
+            );
+            assert!(
+                resized,
+                "cycle {cycle} width {width}: SetViewport must apply without timing out"
+            );
+            let covers = |m: &[f64]| m[1] >= (m[3] * m[0]).floor() && m[2] >= (m[4] * m[0]).floor();
+            let covered = wait(
+                &mut vcx,
+                4,
+                Box::new(|v| metrics(v).is_some_and(|m| covers(&m))),
+            );
+            assert!(
+                covered,
+                "cycle {cycle} width {width}: host window must cover the emulated surface; M:dpr:outerW:outerH:innerW:innerH = {:?}",
+                metrics(&vcx)
+            );
+            // A static page gets one screencast frame per viewport change, after the capture: the
+            // settled frame must be new, match the drawn pane's aspect and cover the full viewport.
+            std::thread::sleep(Duration::from_millis(500));
+            pump(&mut vcx);
+            let drawn = vcx
+                .debug_bounds("browser-live-img")
+                .map(|b| f32::from(b.size.width) / f32::from(b.size.height));
+            let last = frame(&vcx).map(|f| (f.0 != pre.unwrap_or(0), f.1, f.2, f.3));
+            let ok = last.zip(drawn).is_some_and(|((new, w, h, full), d)| {
+                new && full && ((w as f32 / h as f32) / d - 1.0).abs() < 0.05
+            });
+            assert!(
+                ok,
+                "cycle {cycle} width {width}: settled frame must be fresh and show both markers at the pane aspect; frame (new, w, h, full) = {last:?}, drawn aspect = {drawn:?}"
+            );
+            let toasts: Vec<String> = state.read_with(&vcx, |s, _| {
+                s.toasts.iter().map(|t| t.message.clone()).collect()
+            });
+            assert!(
+                toasts.is_empty(),
+                "cycle {cycle} width {width}: no browser toast expected, got {toasts:?}"
+            );
+        }
+        dark = !dark;
+        let theme = if dark { UiTheme::Dark } else { UiTheme::Light };
+        state.update(&mut vcx, |s, cx| {
+            s.set_theme_and_preset(theme, DarkThemePreset::Original, None, cx)
+        });
+        pump(&mut vcx);
+    }
+    drop(others);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -112,7 +112,8 @@ pub(super) fn detach_session_async(bus: &CdpPipeBus, sid: &str) {
 
 /// W56-P2-2: measures real Chromium window chrome overhead once per `window_id` from
 /// `Browser.getWindowForTarget` minus `Page.getLayoutMetrics`, then resizes (growing or
-/// shrinking) outer bounds to exact `(css_w + chrome_w, css_h + chrome_h)`.
+/// shrinking) outer bounds to exact `(dip_w + chrome_w, dip_h + chrome_h)`, where `dip_*` is the
+/// window content size in host DIPs that covers the tab's emulated viewport (`PR03-LIVE-D1`).
 #[expect(
     clippy::too_many_arguments,
     reason = "leaf helper avoiding module cycle"
@@ -124,10 +125,10 @@ pub(super) fn ensure_window_covers(
     warned: &AtomicBool,
     target_id: &str,
     session_id: &str,
-    css_w: u32,
-    css_h: u32,
+    dip_w: u32,
+    dip_h: u32,
 ) {
-    let (want_w, want_h) = (css_w.clamp(240, 4096), css_h.clamp(240, 4096));
+    let (want_w, want_h) = (dip_w.clamp(240, 4096), dip_h.clamp(240, 4096));
     let t = super::cdp_pipe::INPUT_TIMEOUT;
     let win = match bus.send_command_timeout(
         None,
