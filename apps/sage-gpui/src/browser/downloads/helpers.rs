@@ -4,14 +4,21 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use sage_browser::{DownloadDeadline, admit_download_folder_before, default_downloads_dir};
+use sage_browser::{
+    DownloadDeadline, admit_download_folder_before, default_downloads_dir, is_unc_download_path,
+};
 
 use super::{bump_revision, lock_downloads};
 
+/// An unavailable configured folder falls back to the default Downloads folder, but a configured
+/// network/UNC folder fails closed instead of silently publishing elsewhere (`BP-8`).
 pub(in crate::browser) fn admit_or_default_download_folder(
     configured: Option<&Path>,
     deadline: DownloadDeadline,
 ) -> Option<PathBuf> {
+    if configured.is_some_and(is_unc_download_path) {
+        return None;
+    }
     configured
         .and_then(|d| admit_download_folder_before(d, deadline))
         .or_else(|| {

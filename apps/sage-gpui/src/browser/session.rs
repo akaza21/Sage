@@ -21,6 +21,11 @@ impl BrowserPane {
     pub fn current_url(&self) -> Option<&str> {
         self.current_url.as_deref()
     }
+    /// `Page.captureScreenshot` RPCs issued by this pane's engine sessions (`W57-P2-2`).
+    pub fn screenshot_capture_count(&self) -> u64 {
+        self.capture_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
 
     pub fn can_autofill(&self) -> bool {
         !self.mode.is_artifact_sandbox()
@@ -142,6 +147,7 @@ impl BrowserPane {
             sandbox: self.mode.sandbox_config().cloned(),
             persistent_profile_dir,
             svg: cx.svg_renderer(),
+            capture_count: std::sync::Arc::clone(&self.capture_count),
         };
         let (worker, rx) = match SessionWorker::spawn(launch) {
             Ok(pair) => pair,

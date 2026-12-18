@@ -51,7 +51,6 @@ mod worker;
 mod worker_dispatch;
 
 pub use cdp_wire::extract_top_level_cdp_id;
-pub use chromium::screenshot_capture_count;
 pub use chromium_launch::build_chromium_launch_args_for_mode;
 pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
@@ -102,7 +101,9 @@ pub use profile::{
     cleanup_legacy_sibling_browser_profile, cleanup_legacy_sibling_browser_profile_checked,
     prepare_browser_profile,
 };
-pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes};
+pub use shared_host::{
+    shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,
+};
 pub(crate) use target_handle::AdoptedPopupHandle;
 pub use viewport_hygiene::{
     ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, PhysicalViewport,
@@ -175,6 +176,8 @@ pub struct BrowserPane {
     pub(super) display_scale: f64,
     pub(super) last_synced_desktop_vp: Option<(u32, u32)>,
     pub(super) last_synced_display_scale: f64,
+    /// `Page.captureScreenshot` RPCs issued by this pane's engine sessions (`W57-P2-2`).
+    pub(super) capture_count: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) last_dark_mode: bool,
     pub(super) pending_url_sync: Option<String>,
     pub(super) pending_clear_pin_inputs: bool,

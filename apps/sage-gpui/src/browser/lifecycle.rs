@@ -1,7 +1,8 @@
 //! Single lifecycle owner for standard in-app browser tabs (`BP-0`, `d2`).
 //!
 //! No visible tab limit: tabs stay `Awake` only while `Visible` or `PlayingAudio` (unmuted),
-//! freeze via `Page.setWebLifecycleState { state: "frozen" }` after `freeze_after` (2 s), and
+//! freeze (screencast stopped, worker parked; never a CDP lifecycle freeze, `PR03-LIVE-D1`) after
+//! `freeze_after` (2 s), and
 //! unload via LRU past `max_frozen_tabs` (8), `unload_after_frozen` (30 min), or `max_memory_bytes`
 //! (1.5 GiB). Every state transition flows through `BrowserTabLifecycle`.
 

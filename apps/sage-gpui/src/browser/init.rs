@@ -174,6 +174,7 @@ impl BrowserPane {
             display_scale: scale,
             last_synced_desktop_vp: None,
             last_synced_display_scale: scale,
+            capture_count: Default::default(),
             last_dark_mode,
             pending_url_sync: None,
             pending_clear_pin_inputs: false,
