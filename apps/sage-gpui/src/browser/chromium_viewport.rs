@@ -111,16 +111,16 @@ impl ChromiumSession {
         (next != prev).then_some(next)
     }
 
-    pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), CdpError> {
-        let state = if frozen {
+    /// Parks a hidden tab (stops its screencast; the worker then idles without polling) or wakes
+    /// it (drains events queued meanwhile). PR03-LIVE-D1: never `Page.setWebLifecycleState`. A
+    /// CDP `frozen` -> `active` round trip leaves the page's task queues frozen (no timers, resize
+    /// or wheel handling), so the woken pane froze on an upscaled compositor-only frame.
+    pub(super) fn set_frozen(&mut self, frozen: bool) {
+        if frozen {
             let _ = self.stop_screencast();
-            "frozen"
         } else {
             self.drain_and_process_events();
-            "active"
-        };
-        let _ = self.send_cdp("Page.setWebLifecycleState", json!({ "state": state }));
-        Ok(())
+        }
     }
 
     pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {

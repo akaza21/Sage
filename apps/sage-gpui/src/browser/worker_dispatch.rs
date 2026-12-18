@@ -255,7 +255,8 @@ impl WorkerCtx {
                 } else {
                     (self.screencast_failures, self.screencast_retry_at) = (0, None);
                 }
-                return self.unit(seq, s.set_frozen(next_frozen));
+                s.set_frozen(next_frozen);
+                return true;
             }
             C::SetMuted(muted) => {
                 if muted {

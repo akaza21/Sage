@@ -663,12 +663,12 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, repeated narrow/wide
-/// pane resizes plus theme toggles keep the host window the page reports (`outerWidth/Height`)
-/// large enough for its emulated surface (`inner x devicePixelRatio`), deliver a fresh screencast
-/// frame per resize that covers the whole viewport (fixed bottom + right marker strips), and raise
-/// no "took too long" toast. Before the fix the window was sized in CSS px, so Chromium clipped the
-/// 1.5x render and the pane froze on an upscaled top-left crop.
+/// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, four narrow/wide resize
+/// cycles, each after a Settings round trip (hide, lifecycle freeze of every hidden tab, theme
+/// flip, show + wake), keep the page live: its resize handler re-lays it out, the settled frame
+/// matches the pane and shows the fixed bottom + right marker strips, a wheel scroll moves it, and
+/// no "took too long" toast appears. Before the fix the freeze was a CDP `Page.setWebLifecycleState`
+/// round trip that left the woken page's task queues frozen, so the pane froze on an upscaled crop.
 #[gpui::test]
 fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui::TestAppContext) {
     use sage_gpui::theme::DarkThemePreset;
@@ -682,12 +682,12 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
             "/tab-b" => "<!doctype html><title>TabB</title><body>b</body>",
             _ => {
                 "<!doctype html><html><head><title>M</title><style>\
-                  body{margin:0;background:#fff;font:16px sans-serif}\
+                  html{scrollbar-width:none}body{margin:0;background:#fff;font:16px sans-serif}\
                   #b{position:fixed;left:0;right:0;bottom:0;height:40px;background:rgb(0,200,0)}\
                   #r{position:fixed;top:0;right:0;bottom:40px;width:40px;background:rgb(200,0,200)}\
-                  </style></head><body>static<div id='b'></div><div id='r'></div><script>\
-                  const t=()=>{document.title=['M',devicePixelRatio,outerWidth,outerHeight,innerWidth,innerHeight].join(':');};\
-                  t();addEventListener('resize',t);setInterval(t,100);</script></body></html>"
+                  </style></head><body style='height:4000px'>static<div id='b'></div><div id='r'></div><script>\
+                  const t=()=>{document.title=['M',devicePixelRatio,innerWidth,Math.round(scrollY)].join(':');};\
+                  t();addEventListener('resize',t);addEventListener('scroll',t);setInterval(t,100);</script></body></html>"
             }
         };
         ("text/html", body)
@@ -749,7 +749,7 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/marker"), w, cx)
     });
-    // Title `M:dpr:outerW:outerH:innerW:innerH`.
+    // Title `M:dpr:innerW:scrollY`.
     let metrics = |v: &VisualTestContext| -> Option<Vec<f64>> {
         let t = bp.read_with(v, |b, _| b.tab_title())?;
         let m: Vec<f64> = t
@@ -757,7 +757,7 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
             .split(':')
             .filter_map(|n| n.parse().ok())
             .collect();
-        (m.len() == 5).then_some(m)
+        (m.len() == 3).then_some(m)
     };
     let dpr_is =
         |v: &VisualTestContext, dpr: f64| metrics(v).is_some_and(|m| (m[0] - dpr).abs() < 0.01);
@@ -803,71 +803,107 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
                 };
                 let full = near(&px(w * 3 / 10, h - 1 - h / 100), [0, 200, 0])
                     && near(&px(w - 1 - w / 100, h / 2), [200, 0, 200]);
-                (std::sync::Arc::as_ptr(&img) as usize, w, h, full)
+                (w, h, full)
             })
         })
     };
     let captures = |v: &VisualTestContext| bp.read_with(v, |b, _| b.screenshot_capture_count());
+    let toasts = |v: &VisualTestContext| -> Vec<String> {
+        state.read_with(v, |s, _| {
+            s.toasts.iter().map(|t| t.message.clone()).collect()
+        })
+    };
     let mut dark = true;
-    for cycle in 0..3 {
+    for cycle in 0..4 {
+        if cycle > 0 {
+            // Settings round trip, as the right pane runs it: the overlay hides the tab, the
+            // lifecycle freezes every hidden tab after 2 s, the theme flips while they are frozen,
+            // and closing the overlay shows the tab again and then wakes it.
+            bp.update(&mut vcx, |b, cx| b.set_visible(false, cx));
+            pump(&mut vcx);
+            std::thread::sleep(Duration::from_millis(2100));
+            for p in others.iter().chain([&bp]) {
+                p.update(&mut vcx, |b, cx| b.set_frozen(true, cx));
+            }
+            pump(&mut vcx);
+            dark = !dark;
+            let theme = if dark { UiTheme::Dark } else { UiTheme::Light };
+            state.update(&mut vcx, |s, cx| {
+                s.set_theme_and_preset(theme, DarkThemePreset::Original, None, cx)
+            });
+            pump(&mut vcx);
+            std::thread::sleep(Duration::from_millis(1000));
+            bp.update(&mut vcx, |b, cx| {
+                b.set_visible(true, cx);
+                b.set_frozen(false, cx);
+            });
+            pump(&mut vcx);
+            std::thread::sleep(Duration::from_millis(500));
+            pump(&mut vcx);
+        }
         for width in [300.0f32, 850.0] {
-            let (caps_before, inner_before, pre) = (
-                captures(&vcx),
-                metrics(&vcx).map(|m| m[3]),
-                frame(&vcx).map(|f| f.0),
-            );
+            let (caps_before, inner_before) = (captures(&vcx), metrics(&vcx).map(|m| m[1]));
             vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
             pump(&mut vcx);
             vcx.executor().advance_clock(Duration::from_millis(150));
+            // The page's own resize handler must run: a wedged page keeps its old `innerWidth`.
             let resized = wait(
                 &mut vcx,
                 8,
-                Box::new(|v| captures(v) > caps_before && metrics(v).map(|m| m[3]) != inner_before),
+                Box::new(|v| captures(v) > caps_before && metrics(v).map(|m| m[1]) != inner_before),
             );
             assert!(
                 resized,
-                "cycle {cycle} width {width}: SetViewport must apply without timing out"
-            );
-            let covers = |m: &[f64]| m[1] >= (m[3] * m[0]).floor() && m[2] >= (m[4] * m[0]).floor();
-            let covered = wait(
-                &mut vcx,
-                4,
-                Box::new(|v| metrics(v).is_some_and(|m| covers(&m))),
-            );
-            assert!(
-                covered,
-                "cycle {cycle} width {width}: host window must cover the emulated surface; M:dpr:outerW:outerH:innerW:innerH = {:?}",
+                "cycle {cycle} width {width}: the page must re-layout to the new pane; metrics = {:?}",
                 metrics(&vcx)
             );
-            // A static page gets one screencast frame per viewport change, after the capture: the
-            // settled frame must be new, match the drawn pane's aspect and cover the full viewport.
+            // The settled frame must match the drawn pane's aspect and show both fixed strips; a
+            // stale frame from the previous width fails the aspect, an upscaled crop the strips.
             std::thread::sleep(Duration::from_millis(500));
             pump(&mut vcx);
             let drawn = vcx
                 .debug_bounds("browser-live-img")
                 .map(|b| f32::from(b.size.width) / f32::from(b.size.height));
-            let last = frame(&vcx).map(|f| (f.0 != pre.unwrap_or(0), f.1, f.2, f.3));
-            let ok = last.zip(drawn).is_some_and(|((new, w, h, full), d)| {
-                new && full && ((w as f32 / h as f32) / d - 1.0).abs() < 0.05
+            let last = frame(&vcx);
+            let ok = last.zip(drawn).is_some_and(|((w, h, full), d)| {
+                full && ((w as f32 / h as f32) / d - 1.0).abs() < 0.05
             });
             assert!(
                 ok,
-                "cycle {cycle} width {width}: settled frame must be fresh and show both markers at the pane aspect; frame (new, w, h, full) = {last:?}, drawn aspect = {drawn:?}"
+                "cycle {cycle} width {width}: settled frame must show both markers at the pane aspect; frame (w, h, full) = {last:?}, drawn aspect = {drawn:?}"
             );
-            let toasts: Vec<String> = state.read_with(&vcx, |s, _| {
-                s.toasts.iter().map(|t| t.message.clone()).collect()
-            });
+            // A wheel scroll on the narrow pane must reach the page and paint, never time out.
+            if width < 400.0 {
+                let sy0 = metrics(&vcx).map(|m| m[2]);
+                let at = vcx
+                    .debug_bounds("browser-live-img")
+                    .expect("live img")
+                    .center();
+                vcx.simulate_event(gpui::ScrollEvent {
+                    position: at,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-120.0))),
+                    modifiers: Modifiers::none(),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    ..Default::default()
+                });
+                let scrolled = wait(
+                    &mut vcx,
+                    6,
+                    Box::new(|v| metrics(v).map(|m| m[2]) > sy0 && frame(v).is_some_and(|f| f.2)),
+                );
+                assert!(
+                    scrolled,
+                    "cycle {cycle}: wheel scroll must move the page and paint a full frame; metrics = {:?}, toasts = {:?}",
+                    metrics(&vcx),
+                    toasts(&vcx)
+                );
+            }
             assert!(
-                toasts.is_empty(),
-                "cycle {cycle} width {width}: no browser toast expected, got {toasts:?}"
+                toasts(&vcx).is_empty(),
+                "cycle {cycle} width {width}: no browser toast expected, got {:?}",
+                toasts(&vcx)
             );
         }
-        dark = !dark;
-        let theme = if dark { UiTheme::Dark } else { UiTheme::Light };
-        state.update(&mut vcx, |s, cx| {
-            s.set_theme_and_preset(theme, DarkThemePreset::Original, None, cx)
-        });
-        pump(&mut vcx);
     }
     drop(others);
     let _ = std::fs::remove_dir_all(&dir);

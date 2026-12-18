@@ -45,7 +45,7 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(crate) fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+    pub fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
         if self.frozen == frozen {
             return;
         }

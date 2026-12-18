@@ -42,8 +42,6 @@ pub(super) struct SharedBrowserHost {
     window_chrome_overhead: Mutex<HashMap<i64, (u32, u32)>>,
     window_dims: Mutex<HashMap<i64, (u32, u32)>>,
     window_resize_warned: AtomicBool,
-    /// The `--force-device-scale-factor` the shared window rasterizes at (`PR03-LIVE-D1`).
-    host_scale: f64,
     target: Mutex<LaunchedTarget>,
 }
 
@@ -126,18 +124,13 @@ impl SharedBrowserHost {
         lock(&self.destroyed_flags).remove(opener_target_id);
     }
 
-    /// PR03-LIVE-D1: the compositor surface is window DIPs at `host_scale`, so a tab emulating
-    /// `device_scale` above it (zoom > 100%) needs `css x device_scale / host_scale` DIPs; a
-    /// window sized to bare CSS clips the emulated render and screencast frames come back cropped.
     pub(super) fn ensure_window_covers(
         &self,
         target_id: &str,
         session_id: &str,
-        (css_w, css_h): (u32, u32),
-        device_scale: f64,
+        css_w: u32,
+        css_h: u32,
     ) {
-        let ratio = (device_scale / self.host_scale).max(1.0);
-        let cover = |css: u32| (f64::from(css) * ratio).ceil().min(4096.0) as u32;
         super::shared_host_ops::ensure_window_covers(
             &self.bus,
             &self.window_chrome_overhead,
@@ -145,8 +138,8 @@ impl SharedBrowserHost {
             &self.window_resize_warned,
             target_id,
             session_id,
-            cover(css_w),
-            cover(css_h),
+            css_w,
+            css_h,
         );
     }
 
@@ -430,7 +423,6 @@ pub(super) fn acquire_shared_host_tab(
         window_chrome_overhead: Default::default(),
         window_dims: Default::default(),
         window_resize_warned: AtomicBool::new(false),
-        host_scale: display_scale.clamp(1.0, 4.0),
         target: Mutex::new(target),
     });
     let (target_id, session_id) = host.create_page_target()?;
