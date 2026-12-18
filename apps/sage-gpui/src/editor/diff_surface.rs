@@ -2,11 +2,14 @@
 //! plus the single inline-comment box and submission path used by Editor Diff tabs and the
 //! Agent right-pane Changes diff.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, ListAlignment, ListState,
-    Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
@@ -36,8 +39,8 @@ impl CommentDestination {
 
     fn hint(self, line_no: u32) -> String {
         match self {
-            Self::ReviewChat => format!("Attaches to review chat with line {line_no}"),
-            Self::ActiveChat => format!("Goes to the agent with line {line_no}"),
+            Self::ReviewChat => format!("Line {line_no} · review"),
+            Self::ActiveChat => format!("Line {line_no} · agent"),
         }
     }
 
@@ -81,6 +84,9 @@ pub fn attach_line_comment(
 }
 
 pub(crate) struct DiffSurface {
+    /// Visible width of the hosting diff viewport, measured each prepaint so the inline comment
+    /// box stays inside the pane even when long lines widen the scrollable content.
+    pub(crate) viewport_w: Rc<Cell<f32>>,
     pub(crate) prepared: Option<PreparedDiff>,
     pub(crate) list_state: ListState,
     pub(crate) selected_row: Option<usize>,
@@ -96,6 +102,7 @@ impl DiffSurface {
         cx: &mut Context<V>,
     ) -> Self {
         Self {
+            viewport_w: Rc::default(),
             prepared: None,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             selected_row: None,
@@ -158,6 +165,23 @@ pub(crate) trait DiffHost: 'static + Sized {
     fn comment_path(&self, cx: &App) -> String;
 }
 
+/// Submits the host's inline line comment when Enter is pressed in its input.
+pub(crate) fn comment_enter_subscription<V: DiffHost>(
+    surface: &DiffSurface,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Subscription {
+    cx.subscribe_in(
+        &surface.comment_input,
+        window,
+        |this, _, ev: &InputEvent, w, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                submit_inline_comment(this, w, cx);
+            }
+        },
+    )
+}
+
 pub(crate) fn submit_inline_comment<V: DiffHost>(
     host: &mut V,
     window: &mut Window,
@@ -190,6 +214,13 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
     line_no: u32,
     p: SagePalette,
 ) -> AnyElement {
+    // Bound the card to the visible pane (PR06-LIVE-P2): a narrow pane drops the gutter indent
+    // and the fixed width keeps long typed text from pushing `Comment` past the pane edge.
+    let vw = Some(host.diff_surface().viewport_w.get())
+        .filter(|w| *w > 0.0)
+        .unwrap_or(540.0);
+    let indent = if vw < 380.0 { 8.0 } else { 44.0 };
+    let box_w = (vw - indent - 12.0).clamp(200.0, 480.0);
     let eid = ent.entity_id();
     let (e_cancel, e_send) = (ent.clone(), ent.clone());
     let button = |id: &'static str, label: &'static str| {
@@ -205,9 +236,11 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
             .child(label)
     };
     v_flex()
-        .mx(px(12.0))
         .my(px(6.0))
-        .ml(px(44.0))
+        .ml(px(indent))
+        .w(px(box_w))
+        .max_w(px(box_w))
+        .overflow_hidden()
         .rounded(px(10.0))
         .bg(p.composer)
         .border_1()
@@ -237,6 +270,8 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                 )
                 .child(
                     button("diff-comment-cancel", "Cancel")
+                        .role(gpui::Role::Button)
+                        .aria_label("Cancel line comment")
                         .flex_shrink_0()
                         .text_color(p.text_secondary)
                         .hover(move |s| s.bg(p.row_hover))
@@ -250,6 +285,8 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                 .child(
                     button("diff-comment-submit", "Comment")
                         .debug_selector(|| "diff-comment-submit".into())
+                        .role(gpui::Role::Button)
+                        .aria_label("Submit line comment")
                         .flex_shrink_0()
                         .px(px(12.0))
                         .bg(p.accent)

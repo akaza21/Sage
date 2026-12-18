@@ -9,6 +9,9 @@
 //! 3. `PreparedDiff::from_texts` maps Artifact rows onto exact `(side, line)` comment targets, and
 //!    the shared inline comment box (Editor Diff tab) and `attach_line_comment` (both hosts)
 //!    attach a `Comment · <file>:<line>` chip whose payload is `<path>:<line>\n<body>`.
+//! 4. At a narrow `946x1040` window the Agent right-pane Changes diff keeps the inline comment
+//!    box's `Comment` button inside the viewport while long lines and long typed text widen the
+//!    content (`PR06-LIVE-P2`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -191,11 +194,12 @@ fn dir_tree_cache_expands_prunes_deleted_folders_and_resets_on_project_switch(
     let _ = fs::remove_dir_all(fx.base);
 }
 
-struct ShellHost(Entity<WorkbenchView>);
+struct ShellHost(Entity<WorkbenchView>, (f32, f32));
 
 impl gpui::Render for ShellHost {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().w(px(1280.0)).h(px(800.0)).child(self.0.clone())
+        let (w, h) = self.1;
+        div().w(px(w)).h(px(h)).child(self.0.clone())
     }
 }
 
@@ -218,9 +222,19 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
 }
 
 fn mount<'a>(fx: &Fixture, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+    mount_sized(fx, cx, (1280.0, 800.0))
+}
+
+fn mount_sized<'a>(
+    fx: &Fixture,
+    cx: &'a mut TestAppContext,
+    size: (f32, f32),
+) -> &'a mut VisualTestContext {
     let state = fx.state.clone();
-    let (_host, vcx) =
-        cx.add_window_view(move |w, cx| ShellHost(cx.new(|cx| WorkbenchView::new(state, w, cx))));
+    let (_host, vcx) = cx.add_window_view(move |w, cx| {
+        ShellHost(cx.new(|cx| WorkbenchView::new(state, w, cx)), size)
+    });
+    vcx.simulate_resize(gpui::size(px(size.0), px(size.1)));
     draw_settle(vcx);
     vcx
 }
@@ -377,5 +391,46 @@ fn artifact_comment_targets_and_unified_inline_comment_submission(cx: &mut TestA
         "the shared inline comment box must attach the commented diff line"
     );
     assert!(vcx.debug_bounds("diff-comment-submit").is_none());
+    let _ = fs::remove_dir_all(&fx.base);
+}
+
+#[gpui::test]
+fn narrow_agent_right_pane_inline_comment_box_stays_inside_viewport(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    fx.state.update(cx, |s, _| s.sidebar_collapsed = false);
+    let long_line = format!("pub fn b() {{ let s = \"{}\"; }}\n", "x".repeat(320));
+    fs::write(
+        fx.repo_a.join("src/lib.rs"),
+        format!("pub fn a() {{}}\n{long_line}"),
+    )
+    .unwrap();
+    let root = fx.proj_a.roots[0].id.clone();
+    let vcx = mount_sized(&fx, cx, (946.0, 1040.0));
+    fx.state.update(vcx, |s, cx| {
+        s.set_overview_open(false, cx);
+        s.refresh_active_repositories_if_needed(cx);
+    });
+    draw_settle(vcx);
+    fx.state.update(vcx, |s, cx| {
+        s.open_diff_in_right_pane(
+            ResourceRef {
+                root_id: root,
+                relative_path: "src/lib.rs".into(),
+            },
+            cx,
+        );
+    });
+    draw_settle(vcx);
+    click(vcx, "diff-cmt-1");
+    vcx.simulate_keystrokes(&["w"; 120].join(" "));
+    draw_settle(vcx);
+    let submit = vcx
+        .debug_bounds("diff-comment-submit")
+        .expect("the inline comment box must render `Comment` at 946px");
+    let gutter = vcx.debug_bounds("diff-cmt-1").unwrap();
+    assert!(
+        f32::from(submit.right()) < 946.0 && submit.left() > gutter.right(),
+        "`Comment` must stay inside the right pane at 946px, got {submit:?} (gutter {gutter:?})"
+    );
     let _ = fs::remove_dir_all(&fx.base);
 }

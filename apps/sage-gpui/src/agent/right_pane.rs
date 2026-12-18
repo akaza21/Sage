@@ -43,7 +43,7 @@ use sage_domain::editor::FileDiff;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
-use crate::editor::diff_surface::{DiffSurface, submit_inline_comment};
+use crate::editor::diff_surface::{DiffSurface, comment_enter_subscription};
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -129,15 +129,7 @@ impl AgentRightPane {
                 this.on_workbench_state_changed(&s, w, cx);
             }),
             cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &diff_surface.comment_input,
-                window,
-                |this, _, ev: &InputEvent, w, cx| {
-                    if matches!(ev, InputEvent::PressEnter { .. }) {
-                        submit_inline_comment(this, w, cx);
-                    }
-                },
-            ),
+            comment_enter_subscription(&diff_surface, window, cx),
             cx.subscribe_in(
                 &ask_input,
                 window,

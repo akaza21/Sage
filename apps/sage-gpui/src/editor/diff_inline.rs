@@ -23,21 +23,42 @@ pub(super) fn render_diff_toolbar(
         .map_or((0, 0), |p| (p.additions, p.deletions));
     let eid = cx.entity_id();
     let scope_btn = |tag: &'static str, lbl: &'static str, target: Option<GitDiffScope>| {
-        let active = super::diff_tab::same_diff_scope(view.scope, target);
+        let active = view.scope == target;
         let btn = Button::new((tag, eid))
             .xsmall()
             .label(lbl)
             .on_click(cx.listener(move |this, _, _, cx| this.set_scope(target, cx)));
         if active { btn.secondary() } else { btn.ghost() }
     };
-    let unified_btn = Button::new(("diff-unified", eid))
-        .xsmall()
-        .label("Unified")
-        .on_click(cx.listener(|this, _, _, cx| this.set_split_mode(false, cx)));
-    let split_btn = Button::new(("diff-split", eid))
-        .xsmall()
-        .label("Split")
-        .on_click(cx.listener(|this, _, _, cx| this.set_split_mode(true, cx)));
+    let mode_btn = |tag: &'static str, lbl: &'static str, split: bool| {
+        let btn = Button::new((tag, eid))
+            .xsmall()
+            .label(lbl)
+            .on_click(cx.listener(move |this, _, _, cx| this.set_split_mode(split, cx)));
+        if view.split_mode == split {
+            btn.secondary()
+        } else {
+            btn.ghost()
+        }
+    };
+    let git_btn = |tag: &'static str, lbl: &'static str, tip: &'static str, stage: bool| {
+        Button::new((tag, eid))
+            .xsmall()
+            .ghost()
+            .disabled(view.busy)
+            .tooltip(if view.busy {
+                "Updating git status…"
+            } else {
+                tip
+            })
+            .icon(if stage {
+                IconName::Plus
+            } else {
+                IconName::Minus
+            })
+            .label(lbl)
+            .on_click(cx.listener(move |this, _, _, cx| this.mutate_git(stage, cx)))
+    };
 
     h_flex()
         .h(px(36.0))
@@ -87,44 +108,10 @@ pub(super) fn render_diff_toolbar(
                     Some(GitDiffScope::Unstaged),
                 ))
                 .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline))
-                .child(if !view.split_mode {
-                    unified_btn.secondary()
-                } else {
-                    unified_btn.ghost()
-                })
-                .child(if view.split_mode {
-                    split_btn.secondary()
-                } else {
-                    split_btn.ghost()
-                })
-                .child(
-                    Button::new(("diff-stage", eid))
-                        .xsmall()
-                        .ghost()
-                        .disabled(view.busy)
-                        .tooltip(if view.busy {
-                            "Updating git status…"
-                        } else {
-                            "Stage file"
-                        })
-                        .icon(IconName::Plus)
-                        .label("Stage")
-                        .on_click(cx.listener(|this, _, _, cx| this.mutate_git(true, cx))),
-                )
-                .child(
-                    Button::new(("diff-unstage", eid))
-                        .xsmall()
-                        .ghost()
-                        .disabled(view.busy)
-                        .tooltip(if view.busy {
-                            "Updating git status…"
-                        } else {
-                            "Unstage file"
-                        })
-                        .icon(IconName::Minus)
-                        .label("Unstage")
-                        .on_click(cx.listener(|this, _, _, cx| this.mutate_git(false, cx))),
-                )
+                .child(mode_btn("diff-unified", "Unified", false))
+                .child(mode_btn("diff-split", "Split", true))
+                .child(git_btn("diff-stage", "Stage", "Stage file", true))
+                .child(git_btn("diff-unstage", "Unstage", "Unstage file", false))
                 .child(
                     Button::new(("diff-open-file", eid))
                         .xsmall()
@@ -189,10 +176,5 @@ pub(crate) fn render_prepared_spans(
 }
 
 fn emphasis_bg(base: Hsla) -> Hsla {
-    Hsla {
-        h: base.h,
-        s: base.s,
-        l: base.l,
-        a: 0.28,
-    }
+    Hsla { a: 0.28, ..base }
 }

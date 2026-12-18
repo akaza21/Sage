@@ -2,8 +2,8 @@
 //! over the hosting view so Editor Diff tabs and Agent right-pane diffs render identically
 //! (line-number columns, hover `+` comment gutter, selected-row Copy chip, inline comment box).
 
-use gpui::{AnyElement, Div, Entity, Hsla, SharedString, div, list, prelude::*, px};
-use gpui_component::h_flex;
+use gpui::{AnyElement, Div, Entity, Hsla, SharedString, canvas, div, list, prelude::*, px};
+use gpui_component::{h_flex, v_flex};
 use sage_domain::editor::FileDiff;
 
 use crate::theme::SagePalette;
@@ -103,20 +103,35 @@ fn render_diff_list<V: DiffHost>(
         render_diff_row(ent.read(cx), &ent, ix, palette, &mono)
     })
     .size_full();
-    crate::mermaid::highlight::axis_locked_hscroll_box(
-        chrome.hscroll_id,
-        crate::mermaid::highlight::HScrollHeight::Fill,
-        chrome.bg,
-        0.0,
-        None,
-        div()
-            .min_w(px(min_content_w))
-            .w_full()
-            .h_full()
-            .pb(px(chrome.bottom_pad))
-            .child(virtual_list)
-            .into_any_element(),
-    )
+    let viewport_w = surface.viewport_w.clone();
+    let measure = canvas(
+        move |b, window, _| {
+            if (viewport_w.replace(b.size.width.into()) - f32::from(b.size.width)).abs() > 0.5 {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    );
+    v_flex()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(crate::mermaid::highlight::axis_locked_hscroll_box(
+            chrome.hscroll_id,
+            crate::mermaid::highlight::HScrollHeight::Fill,
+            chrome.bg,
+            0.0,
+            None,
+            div()
+                .min_w(px(min_content_w))
+                .w_full()
+                .h_full()
+                .pb(px(chrome.bottom_pad))
+                .child(virtual_list)
+                .into_any_element(),
+        ))
+        .child(measure.absolute().inset_0())
+        .into_any_element()
 }
 
 fn render_diff_row<V: DiffHost>(

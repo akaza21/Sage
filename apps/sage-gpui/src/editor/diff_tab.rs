@@ -3,7 +3,6 @@
 //! horizontal scroll, line copy/selection, contextual Git actions, and inline comments.
 
 use gpui::{App, Context, Entity, KeyDownEvent, Subscription, Task, Window, prelude::*};
-use gpui_component::input::InputEvent;
 use gpui_component::{ActiveTheme as _, v_flex};
 use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
@@ -14,7 +13,7 @@ use crate::state::WorkbenchState;
 use super::diff_inline::render_diff_toolbar;
 use super::diff_model::PreparedDiff;
 use super::diff_render::{DiffListChrome, render_diff_body};
-use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, submit_inline_comment};
+use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
 use super::tab_strip::open_tab_for_project;
 use crate::ui::copy_and_toast;
 use crate::ui::toast;
@@ -39,13 +38,10 @@ pub(super) struct DiffTabView {
     _subs: Vec<Subscription>,
 }
 
-pub(super) fn same_diff_scope(a: Option<GitDiffScope>, b: Option<GitDiffScope>) -> bool {
-    matches!(
-        (a, b),
-        (None, None)
-            | (Some(GitDiffScope::Staged), Some(GitDiffScope::Staged))
-            | (Some(GitDiffScope::Unstaged), Some(GitDiffScope::Unstaged))
-    )
+/// Git / save revisions and theme signature that trigger a reload or repaint.
+fn revisions(st: &WorkbenchState) -> (u64, u64, (u8, u8)) {
+    let theme = (st.theme as u8, st.dark_preset as u8);
+    (st.git_revision, st.editor_save_revision, theme)
 }
 
 impl DiffTabView {
@@ -59,32 +55,10 @@ impl DiffTabView {
         cx: &mut Context<Self>,
     ) -> Self {
         let surface = DiffSurface::new("Add a line comment for agent…", window, cx);
-        let comment_sub = cx.subscribe_in(
-            &surface.comment_input,
-            window,
-            |this, _, ev: &InputEvent, win, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    submit_inline_comment(this, win, cx);
-                }
-            },
-        );
-        let (git_rev, save_rev, theme_sig) = {
-            let st = state.read(cx);
-            (
-                st.git_revision,
-                st.editor_save_revision,
-                (st.theme as u8, st.dark_preset as u8),
-            )
-        };
+        let comment_sub = comment_enter_subscription(&surface, window, cx);
+        let (git_rev, save_rev, theme_sig) = revisions(state.read(cx));
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (next_git, next_save, next_theme) = {
-                let st = state.read(cx);
-                (
-                    st.git_revision,
-                    st.editor_save_revision,
-                    (st.theme as u8, st.dark_preset as u8),
-                )
-            };
+            let (next_git, next_save, next_theme) = revisions(state.read(cx));
             if next_git != this.last_git_rev || next_save != this.last_save_rev {
                 this.last_git_rev = next_git;
                 this.last_save_rev = next_save;
@@ -116,7 +90,7 @@ impl DiffTabView {
     }
 
     pub(super) fn set_scope(&mut self, scope: Option<GitDiffScope>, cx: &mut Context<Self>) {
-        if !same_diff_scope(self.scope, scope) {
+        if self.scope != scope {
             self.scope = scope;
             self.surface.reset_interaction();
             self.reload(cx);

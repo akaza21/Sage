@@ -15,7 +15,7 @@ use sage_workspace::{Workspace, open_workspace_text_file};
 const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GitDiffScope {
     Staged,
