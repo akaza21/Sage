@@ -15,7 +15,14 @@
   diffs, in-app browser Preview, terminal tabs scoped to the chat’s project
   (Editor mode keeps the bottom terminal dock), Changes, Files tree, and
   Artifacts; file content opens in Editor mode with a Back-to-chat control
-  (owner decision 2026-12-15). There is no Explorer /
+  (owner decision 2026-12-15). The right pane also admits closable read-only
+  Subagent tabs for that chat's subagents, the default target for subagent
+  rows (`Settings -> Chats -> Threads` can route them to the center
+  breadcrumb view instead; owner decision 2026-12-18). The Overview panel is
+  persistent and non-modal: it opens on launch by default, never occupies
+  the modal overlay or intercepts input outside its bounds, and closes only
+  from its `X`, the titlebar toggle, or `Ctrl+Alt+O` (owner decision
+  2026-12-18). There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor: Explorer, Search, Git, Outline (and Problems
   once a diagnostics backend is admitted) live on the left tool rail; the center

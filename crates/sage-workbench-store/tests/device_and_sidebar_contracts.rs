@@ -311,28 +311,40 @@ fn device_name_sanitization_and_store_persistence_contract() {
         updated_prefs
     );
 
-    // BB22: retain_overview_chats deletes orphaned rows from BOTH agent_overview_state and chat_pull_requests.
-    reopened2
-        .set_agent_overview_open("chat-keep", true)
-        .expect("set keep");
-    reopened2
-        .set_agent_overview_open("chat-gone", true)
-        .expect("set gone");
+    // BB22: retain_overview_chats deletes orphaned Overview pull-request rows.
+    let pr = sage_workbench_store::ChatPullRequest {
+        number: 7,
+        repo: "sage/app".into(),
+        url: "https://github.com/sage/app/pull/7".into(),
+        title: None,
+        state: sage_workbench_store::PullRequestState::Open,
+        head_ref: None,
+        base_ref: None,
+        author: None,
+        body_preview: None,
+        fetched_at_ms: None,
+    };
+    for chat in ["chat-keep", "chat-gone"] {
+        reopened2
+            .upsert_chat_pull_request(chat, &pr)
+            .expect("seed pr");
+    }
     reopened2
         .retain_overview_chats(|cid| Ok(cid == "chat-keep"))
         .expect("retain_overview_chats");
     assert_eq!(
         reopened2
-            .agent_overview_open("chat-keep")
-            .expect("keep state"),
-        Some(true)
+            .list_chat_pull_requests("chat-keep")
+            .unwrap()
+            .len(),
+        1
     );
-    assert_eq!(
+    assert!(
         reopened2
-            .agent_overview_open("chat-gone")
-            .expect("gone state"),
-        None,
-        "BB22: orphaned agent_overview_state row must be deleted by retain_overview_chats"
+            .list_chat_pull_requests("chat-gone")
+            .unwrap()
+            .is_empty(),
+        "BB22: orphaned chat_pull_requests rows must be deleted by retain_overview_chats"
     );
 
     let _ = fs::remove_dir_all(dir);

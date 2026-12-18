@@ -189,7 +189,7 @@ pub(super) fn render_subagents_section(
                         .on_click(move |_, _, cx| {
                             if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
                                 st.update(cx, |s, cx| {
-                                    s.open_subagent_transcript(
+                                    s.open_subagent(
                                         crate::state::SubagentTranscriptRequest {
                                             parent_chat_id: p,
                                             item_id: iid.clone(),

@@ -114,12 +114,6 @@ impl WorkbenchState {
         }));
     }
 
-    /// Closes the Overview popover when dismissed by the user.
-    pub fn dismiss_overview_for_active_turn(&mut self, cx: &mut Context<Self>) {
-        self.overlay = None;
-        cx.notify();
-    }
-
     /// Triggers a native session Goal mutation (`Pause` / `Clear`) for the active chat.
     pub fn mutate_active_goal(
         &mut self,
@@ -335,7 +329,6 @@ impl WorkbenchState {
                 title,
             });
         }
-        self.overlay = None;
         self.select_chat_in_project(target_project_id, target_chat_id, cx);
     }
 

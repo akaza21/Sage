@@ -490,11 +490,11 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(s.right_pane_tabs.is_empty());
         assert_eq!(s.right_pane_lens, RightPaneLens::NewTab);
 
-        // Switching from Agent to Editor clears non-modal Overview drawer.
-        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-        s.overlay = Some(ActiveOverlay::Overview);
+        // Overview is non-modal (never an `overlay`) and its toggle only opens in Agent mode.
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
-        assert_eq!(s.overlay, None);
+        s.set_overview_open(false, cx);
+        s.toggle_overview(cx);
+        assert!(!s.overview_open && s.overlay.is_none());
     });
 
     let _ = fs::remove_dir_all(&profile);
@@ -754,18 +754,12 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     window
         .update(&mut vcx, |_, window, cx| window.focus(&term_focus, cx))
         .expect("focus terminal");
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::Overview);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.set_overview_open(true, cx));
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
         .expect("user clicks composer while Overview open");
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = None;
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.set_overview_open(false, cx));
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| {
@@ -865,12 +859,10 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     window
         .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
         .expect("refocus composer");
+    state.update(&mut vcx, |s, cx| s.set_overview_open(false, cx));
     vcx.simulate_keystrokes("/ o v e r v i e w enter");
     vcx.run_until_parked();
-    assert_eq!(
-        state.read_with(&vcx, |s, _| s.overlay),
-        Some(ActiveOverlay::Overview)
-    );
+    assert!(state.read_with(&vcx, |s, _| s.overview_open && s.overlay.is_none()));
     assert_eq!(
         state.read_with(&vcx, |s, _| s.toasts.len()),
         toast_count_before_enter,
@@ -3186,8 +3178,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .is_err()
     );
     state.update(cx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::Overview);
-        s.dismiss_overview_for_active_turn(cx);
+        s.set_overview_open(false, cx);
         s.close_lightbox(cx);
         s.open_right_pane_lens(RightPaneLens::Changes, cx);
         s.set_right_pane(false, false, cx);

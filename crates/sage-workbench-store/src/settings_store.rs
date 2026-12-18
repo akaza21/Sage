@@ -8,6 +8,7 @@ use sage_db::error::SqliteResultExt;
 
 pub(crate) mod access;
 pub(crate) mod agent_chat_split;
+pub(crate) mod agent_panel_preferences;
 pub(crate) mod agent_rail_view;
 pub(crate) mod artifact_preferences;
 pub(crate) mod browser_preferences;
@@ -26,7 +27,6 @@ mod harness_update_check;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
-pub(crate) mod overview_section_preferences;
 mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
@@ -108,6 +108,7 @@ impl SettingsStore {
             browser_tabs::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;
             agent_rail_view::migrate(&migration)?;
+            agent_panel_preferences::migrate(&migration)?;
             artifact_preferences::migrate(&migration)?;
             harness_update_check::migrate(&migration)?;
             harness_model_listings::migrate(&migration)?;
@@ -123,17 +124,19 @@ impl SettingsStore {
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
             window_placement::migrate(&migration)?;
-            overview_section_preferences::migrate(&migration)?;
             chat_pull_requests::migrate(&migration)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
             onboarding::migrate(&migration)?;
-            // P3-6: drop retired browser developer-mode and CDP audit tables.
+            // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the
+            // never-wired Overview section prefs and per-chat open state (now `agent_panel_preferences`).
             migration
                 .execute_batch(
                     "DROP TABLE IF EXISTS browser_developer_mode;
-                     DROP TABLE IF EXISTS browser_cdp_audit;",
+                     DROP TABLE IF EXISTS browser_cdp_audit;
+                     DROP TABLE IF EXISTS overview_section_preferences;
+                     DROP TABLE IF EXISTS agent_overview_state;",
                 )
                 .db()?;
             migration.commit().db()?;

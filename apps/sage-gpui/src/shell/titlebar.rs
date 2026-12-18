@@ -170,7 +170,7 @@ fn render_right(
 ) -> impl IntoElement {
     let mode = snap.window_mode;
     let is_agent = mode == WorkbenchWindowMode::Agent;
-    let ov_open = snap.overlay == Some(ActiveOverlay::Overview);
+    let ov_open = snap.overview_open;
     let ov_count = overview_count(snap);
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
@@ -203,14 +203,7 @@ fn render_right(
                             palette,
                         )
                         .on_click(move |_, _, cx| {
-                            ov_st.update(cx, |s, cx| {
-                                if s.overlay == Some(ActiveOverlay::Overview) {
-                                    s.dismiss_overview_for_active_turn(cx);
-                                } else {
-                                    s.overlay = Some(ActiveOverlay::Overview);
-                                    cx.notify();
-                                }
-                            });
+                            ov_st.update(cx, |s, cx| s.toggle_overview(cx));
                         }),
                     )
                     .when(ov_count > 0, |wrap| {

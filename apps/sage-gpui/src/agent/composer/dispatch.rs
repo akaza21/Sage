@@ -235,10 +235,7 @@ pub(super) fn execute_slash_action(
             s.clear_composer_extras(&key, cx);
         }
         SlashAction::Changes => s.open_right_pane_lens(RightPaneLens::Changes, cx),
-        SlashAction::Overview => {
-            s.overlay = Some(ActiveOverlay::Overview);
-            cx.notify();
-        }
+        SlashAction::Overview => s.set_overview_open(true, cx),
         SlashAction::Files => {
             s.overlay = Some(ActiveOverlay::QuickOpen);
             cx.notify();

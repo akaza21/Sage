@@ -1,6 +1,7 @@
 //! Central GPUI `WorkbenchState` entity enforcing all `AGENTS.md` product invariants
 //! and owning bounded `sage-ui-refresh` workbench state.
 
+mod agent_panels;
 mod async_refresh;
 mod browser_tab_writer;
 mod browser_tabs;
@@ -43,8 +44,9 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
-    AgentRailOrdering, AgentRailOrganize, ChatPullRequest, DevicePreferences, EditorSettings,
-    EditorValue, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
+    AgentPanelPreferences, AgentRailOrdering, AgentRailOrganize, ChatPullRequest,
+    DevicePreferences, EditorSettings, EditorValue, SidebarEnrichment, TranscriptDisplayPrefs,
+    UiTheme,
 };
 
 use self::types::OverviewArtifactsState;
@@ -102,6 +104,9 @@ pub struct WorkbenchState {
     pub chat_pull_requests: HashMap<String, Vec<ChatPullRequest>>,
     pub(super) in_flight_pr_urls: HashMap<String, HashSet<String>>,
     pub subagent_stack: Vec<SubagentTranscriptView>,
+    pub right_pane_subagents: RightPaneSubagents,
+    pub overview_open: bool,
+    pub agent_panel_prefs: AgentPanelPreferences,
     pub editor_origin: Option<EditorOriginChat>,
     pub lightbox: Option<ImageLightboxState>,
     pub return_thread: Option<ReferencedThreadReturn>,
@@ -257,6 +262,7 @@ impl WorkbenchState {
             })
             .collect();
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
+        let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
         let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
@@ -273,6 +279,9 @@ impl WorkbenchState {
             chat_pull_requests: HashMap::new(),
             in_flight_pr_urls: HashMap::new(),
             subagent_stack: Vec::new(),
+            right_pane_subagents: RightPaneSubagents::default(),
+            overview_open: agent_panel_prefs.overview_default_open,
+            agent_panel_prefs,
             editor_origin: None,
             lightbox: None,
             return_thread: None,
@@ -401,13 +410,5 @@ impl WorkbenchState {
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();
         this
-    }
-
-    pub(crate) fn request_composer_focus(&mut self) {
-        self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
-    }
-
-    pub fn all_chat_containers(&self) -> impl Iterator<Item = &ProjectListItem> {
-        self.projects.iter().chain(self.unscoped_chats.iter())
     }
 }

@@ -210,19 +210,6 @@ impl OverlayHost {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        if overlay == ActiveOverlay::Overview {
-            // In Agent mode, `ChatPane` anchors Overview strictly below its 44px header inside
-            // the active chat pane boundary so it never overlaps the header or right pane.
-            if self.state.read(cx).window_mode == WorkbenchWindowMode::Agent {
-                return div().into_any_element();
-            }
-            return super::overview::render_overview_scrim(
-                &self.state,
-                palette,
-                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-                cx,
-            );
-        }
         let backdrop_state = self.state.clone();
         let card = match overlay {
             ActiveOverlay::QuickOpen => {
@@ -260,7 +247,6 @@ impl OverlayHost {
                 super::close_guard::render_confirm_quit_modal(&self.state, active, palette)
                     .into_any_element()
             }
-            ActiveOverlay::Overview => unreachable!(),
         };
 
         let centered = matches!(

@@ -73,10 +73,6 @@ impl WorkbenchView {
                 s.complete_onboarding(cx);
                 return true;
             }
-            if s.overlay == Some(ActiveOverlay::Overview) {
-                s.dismiss_overview_for_active_turn(cx);
-                return true;
-            }
             if s.overlay.take().is_some() {
                 cx.notify();
                 return true;
@@ -133,14 +129,7 @@ impl WorkbenchView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |s, cx| {
-            if s.overlay == Some(ActiveOverlay::Overview) {
-                s.dismiss_overview_for_active_turn(cx);
-            } else if s.window_mode == WorkbenchWindowMode::Agent {
-                s.overlay = Some(ActiveOverlay::Overview);
-                cx.notify();
-            }
-        });
+        self.state.update(cx, |s, cx| s.toggle_overview(cx));
     }
 
     pub(super) fn on_toggle_right_pane(
@@ -303,9 +292,7 @@ impl WorkbenchView {
             self.last_overlay.is_some() && overlay.is_some() && self.last_overlay != overlay;
         let non_input_overlay = matches!(
             overlay,
-            Some(
-                ActiveOverlay::SettingsModal | ActiveOverlay::Overview | ActiveOverlay::ConfirmQuit
-            )
+            Some(ActiveOverlay::SettingsModal | ActiveOverlay::ConfirmQuit)
         );
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
@@ -323,23 +310,16 @@ impl WorkbenchView {
             }
         } else if overlay_closed {
             let saved = self.saved_focus.take();
-            let was_overview = self.last_overlay == Some(ActiveOverlay::Overview);
-            let restore_allowed = !was_overview
-                || window
-                    .focused(cx)
-                    .is_none_or(|cur| cur == self.focus_handle);
-            if restore_allowed {
-                let saved_is_closed_terminal = !terminal_open
-                    && saved
-                        .as_ref()
-                        .is_some_and(|h| self.terminal_dock.read(cx).is_focus_handle(h));
-                let target = if saved_is_closed_terminal {
-                    self.focus_handle.clone()
-                } else {
-                    saved.unwrap_or_else(|| self.focus_handle.clone())
-                };
-                window.focus(&target, cx);
-            }
+            let saved_is_closed_terminal = !terminal_open
+                && saved
+                    .as_ref()
+                    .is_some_and(|h| self.terminal_dock.read(cx).is_focus_handle(h));
+            let target = if saved_is_closed_terminal {
+                self.focus_handle.clone()
+            } else {
+                saved.unwrap_or_else(|| self.focus_handle.clone())
+            };
+            window.focus(&target, cx);
         } else if (overlay_opened || overlay_swapped) && non_input_overlay {
             window.focus(&self.focus_handle, cx);
         } else if terminal_closed {

@@ -180,10 +180,7 @@ impl WorkbenchState {
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
         if mode != WorkbenchWindowMode::Agent
-            && matches!(
-                self.overlay,
-                Some(super::ActiveOverlay::Overview | super::ActiveOverlay::SettingsModal)
-            )
+            && self.overlay == Some(super::ActiveOverlay::SettingsModal)
         {
             self.overlay = None;
         }
@@ -316,6 +313,9 @@ impl WorkbenchState {
 
     pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
         self.right_pane_tabs.retain(|t| *t != lens);
+        if let super::RightPaneLens::Subagent(id) = lens {
+            self.right_pane_subagents.tabs.retain(|(tid, _)| *tid != id);
+        }
         if let super::RightPaneLens::Browser(id) = lens {
             self.browser_tabs.retain(|t| t.id != id);
             self.pending_browser_navs.retain(|(tid, _)| *tid != id);

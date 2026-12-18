@@ -13,7 +13,7 @@ use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
 use super::pane_ops;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
-use crate::state::{ActiveOverlay, ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
+use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
 
@@ -114,7 +114,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 is_projectless,
                 project_label,
                 harness_label,
-                state.overlay == Some(ActiveOverlay::Overview) && args.owns_overview,
+                state.overview_open && args.owns_overview,
             )
         };
         let sub_stack_len = sub_stack.len();

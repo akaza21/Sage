@@ -22,6 +22,34 @@ use crate::theme::SagePalette;
 
 const SUBAGENT_TOP_LOAD_PX: f32 = 160.0;
 
+/// Renders the active right-pane Subagent tab (`ChatSlot::RightSubagent`) through the same
+/// read-only transcript view as the center breadcrumb stack, with its own scroll and paging cache.
+pub(super) fn render_right_pane_subagent(
+    pane_ref: &ChatPane,
+    pane: &Entity<ChatPane>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (view, palette) = {
+        let s = pane_ref.state.read(cx);
+        let view = match s.right_pane_lens {
+            crate::state::RightPaneLens::Subagent(id) => s.right_pane_subagents.get(id).cloned(),
+            _ => None,
+        };
+        (view, s.palette())
+    };
+    let body = view.map_or_else(
+        || div().into_any_element(),
+        |v| render_subagent_transcript_view(pane_ref, &v, pane, &palette, window, cx),
+    );
+    v_flex()
+        .id("right-pane-subagent")
+        .debug_selector(|| "right-pane-subagent".into())
+        .size_full()
+        .child(body)
+        .into_any_element()
+}
+
 /// Renders the full read-only subagent conversation transcript inside `ChatPane` (`F2`, `U1`, `U3`),
 /// using the exact same `render_turn` pipeline as a normal chat (no composer, no in-body chrome).
 pub(super) fn render_subagent_transcript_view(

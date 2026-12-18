@@ -50,6 +50,7 @@ use crate::terminal::TerminalDock;
 use self::header_model::ChangeScope;
 use self::loaders::{empty_state, icon_btn, notice_row, split_path};
 use self::popovers::RightPopover;
+use super::chat_pane::ChatPane;
 
 pub(super) const MAX_DIFF_LINES: usize = 800;
 
@@ -99,6 +100,8 @@ pub(super) struct AgentRightPane {
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
+    /// Lazily mounted read-only host for Subagent tabs; dropped once no Subagent tab remains.
+    subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -259,6 +262,7 @@ impl AgentRightPane {
             artifact_annotations,
             artifact_editor,
             artifact_explorer,
+            subagent_pane: None,
             _subscriptions: subscriptions,
         };
         if start_on_new_tab {
@@ -326,6 +330,9 @@ impl Render for AgentRightPane {
             RightPaneLens::Artifacts => self.sync_artifacts_lens(window, cx),
             _ => {}
         }
+        if self.state.read(cx).right_pane_subagents.tabs.is_empty() {
+            self.subagent_pane = None;
+        }
 
         let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
         let popover = (lens == RightPaneLens::Changes)
@@ -351,6 +358,13 @@ impl Render for AgentRightPane {
                 artifact_render::render_artifacts(self, &palette, window, cx)
             }
             RightPaneLens::Terminal => self.terminal_dock.clone().into_any_element(),
+            RightPaneLens::Subagent(_) => {
+                let (st, slot) = (self.state.clone(), super::ChatSlot::RightSubagent);
+                (self.subagent_pane)
+                    .get_or_insert_with(|| cx.new(|cx| ChatPane::new(st, slot, window, cx)))
+                    .clone()
+                    .into_any_element()
+            }
         };
 
         let pad_body = !matches!(lens, RightPaneLens::Browser(_) | RightPaneLens::Terminal);

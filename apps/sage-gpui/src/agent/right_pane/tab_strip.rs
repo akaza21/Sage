@@ -44,12 +44,19 @@ pub(super) fn render_tab_strip(
         .iter()
         .map(|meta| (meta.id, pane.browser_label_for_tab(meta, cx)))
         .collect();
-    let pills = build_right_pane_tabs(
+    let mut pills = build_right_pane_tabs(
         &s.right_pane_tabs,
         active,
         &browser_titles,
         pane.focus_tracker.unread_artifacts,
     );
+    for pill in &mut pills {
+        if let RightPaneLens::Subagent(id) = pill.lens
+            && let Some(view) = s.right_pane_subagents.get(id)
+        {
+            pill.label.clone_from(&view.role_label);
+        }
+    }
 
     // S-143: Follow-latest only affects Changes diff auto-selection; hide on other tabs.
     let show_follow = active == RightPaneLens::Changes;
@@ -251,6 +258,7 @@ fn render_tab_pill(
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = match lens {
         RightPaneLens::Browser(id) => format!("rp-tab-browser-{id}"),
+        RightPaneLens::Subagent(id) => format!("rp-tab-subagent-{id}"),
         _ => format!("rp-tab-{lens:?}"),
     };
     let group_name = SharedString::from(format!("grp-{tag}"));

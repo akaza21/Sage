@@ -91,7 +91,7 @@ pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
-use self::pending_turn::{handle_pane_focus_click, render_chat_overview_overlay};
+use self::pending_turn::{handle_pane_focus_click, layout_with_overview};
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, RenderLifecycleSync, render_loaded_chat_body, render_return_thread_banner,
@@ -101,7 +101,7 @@ use self::shimmer::shimmer_phase_now;
 pub use self::subagent_project::{
     ProjectedChildTranscript, SUBAGENT_PAGE_TURNS, project_child_transcript_chunks,
 };
-use self::subagent_view::render_subagent_transcript_view;
+use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
 pub use self::user_bubble_body::{
@@ -161,6 +161,7 @@ pub(super) struct ChatPane {
     pub(super) pending_shimmer_task: Option<Task<()>>,
     pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
+    pub(super) overview_docked_right: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     selection: selection_overlay::ChatSelectionState,
@@ -260,6 +261,7 @@ impl ChatPane {
             pending_shimmer_task: None,
             chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
+            overview_docked_right: false,
             rewind_menu_turn_id: None,
             pending_jump_anchor: None,
             selection,
@@ -271,6 +273,9 @@ impl ChatPane {
 impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = cx.entity();
+        if self.slot == ChatSlot::RightSubagent {
+            return render_right_pane_subagent(self, &pane, window, cx);
+        }
         let slot_tag = self.slot.tag();
         let find_query = self.find_debounced_query.clone();
 
@@ -357,9 +362,8 @@ impl Render for ChatPane {
                 cx,
             )
         };
-        let overview_el = snap
-            .owns_overview
-            .then(|| render_chat_overview_overlay(&self.state, slot_tag, viewport_h, palette, cx));
+        let overview_dims = pending_turn::resolve_overview_dock(self, snap.owns_overview, pane_w)
+            .map(|docked_right| (docked_right, viewport_h));
         let (focus_st, focus_cid, focus_comp) =
             (self.state.clone(), chat_id.clone(), self.composer.clone());
         v_flex()
@@ -396,19 +400,14 @@ impl Render for ChatPane {
                     &pane,
                 ))
             })
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .relative()
-                    .overflow_hidden()
-                    .child(
-                        self.resize_anchor
-                            .render_width_probe(pane.clone(), self.scroll_handle.clone()),
-                    )
-                    .child(body)
-                    .when_some(overview_el, |d, ov| d.child(ov)),
-            )
+            .child(layout_with_overview(
+                self,
+                &pane,
+                body,
+                overview_dims,
+                palette,
+                cx,
+            ))
+            .into_any_element()
     }
 }

@@ -61,7 +61,7 @@ pub use self::keybindings::{
     ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 use self::overlays::OverlayHost;
-pub(crate) use self::overview::render_overview_popover;
+pub(crate) use self::overview::{OVERVIEW_PANEL_W, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
@@ -162,7 +162,7 @@ impl WorkbenchView {
                     snap.lightbox.is_some(),
                     snap.window_mode,
                     snap.active_project.as_ref().map(|p| p.id.clone()),
-                    (snap.overlay == Some(ActiveOverlay::Overview))
+                    (snap.overview_open && snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
                     snap.projection_revision,
@@ -192,9 +192,8 @@ impl WorkbenchView {
                 state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
             }
 
-            if overlay == Some(ActiveOverlay::Overview)
-                && (this.last_overlay != Some(ActiveOverlay::Overview)
-                    || this.last_overview_chat_id != overview_chat
+            if overview_chat.is_some()
+                && (this.last_overview_chat_id != overview_chat
                     || this.last_overview_proj_rev != proj_rev)
             {
                 overview_actions::refresh_overview_terminals(&state, cx);

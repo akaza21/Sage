@@ -253,14 +253,7 @@ pub(super) fn execute_command(
             });
         }
         CommandId::ToggleOverview => {
-            state.update(cx, |s, cx| {
-                if s.overlay == Some(ActiveOverlay::Overview) {
-                    s.dismiss_overview_for_active_turn(cx);
-                } else if s.window_mode == WorkbenchWindowMode::Agent {
-                    s.overlay = Some(ActiveOverlay::Overview);
-                    cx.notify();
-                }
-            });
+            state.update(cx, |s, cx| s.toggle_overview(cx));
         }
         CommandId::ToggleTerminal => {
             state.update(cx, |s, cx| s.toggle_terminal(cx));

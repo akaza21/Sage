@@ -103,6 +103,7 @@ fn tab_spec_for_lens(
             .to_owned(),
         RightPaneLens::Artifacts => "Artifacts".to_owned(),
         RightPaneLens::Terminal => "Terminal".to_owned(),
+        RightPaneLens::Subagent(_) => "Subagent".to_owned(),
         RightPaneLens::NewTab => return None,
     };
     let has_unread_badge = lens == RightPaneLens::Artifacts && unread_artifacts && !active;
@@ -223,6 +224,7 @@ pub(super) fn icon_for_lens(lens: RightPaneLens) -> gpui_component::IconName {
         RightPaneLens::Browser(_) => IconName::Globe,
         RightPaneLens::Artifacts => IconName::LayoutDashboard,
         RightPaneLens::Terminal => IconName::SquareTerminal,
+        RightPaneLens::Subagent(_) => IconName::Bot,
         RightPaneLens::NewTab => IconName::Plus,
     }
 }

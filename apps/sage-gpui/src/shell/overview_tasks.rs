@@ -241,7 +241,6 @@ pub(super) fn render_surfaces(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     chg_st.update(cx, |s, cx| {
-                        s.dismiss_overview_for_active_turn(cx);
                         s.open_right_pane_lens(RightPaneLens::Changes, cx);
                     });
                 })
@@ -302,7 +301,6 @@ pub(super) fn render_surfaces(
                 .on_click(move |_, _, cx| {
                     let (_, files_target) = overview_files_surface_action(changed_count);
                     files_st.update(cx, |s, cx| {
-                        s.dismiss_overview_for_active_turn(cx);
                         s.open_right_pane_lens(files_target, cx);
                     });
                 })
@@ -337,7 +335,6 @@ pub(super) fn render_surfaces(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     term_st.update(cx, |s, cx| {
-                        s.dismiss_overview_for_active_turn(cx);
                         s.open_terminal_surface(cx);
                     });
                 })

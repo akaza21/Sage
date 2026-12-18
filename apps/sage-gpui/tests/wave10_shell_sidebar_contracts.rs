@@ -2,7 +2,7 @@
 //!
 //! Contracts locked in:
 //! 1. S-65: `BackendEvent::ProjectionChanged` for a running turn with Plan updates never
-//!    auto-opens `ActiveOverlay::Overview`; Overview only opens on explicit user action.
+//!    auto-opens Overview; Overview only opens on explicit user action.
 //! 2. S-68: User-cancelled turns (`TurnState::Cancelled` / `RailSessionStatus::Idle`) are never
 //!    unread or `NeedsAttention`, and `InboxBucketStabilizer` pins row buckets while hovered
 //!    and regroups cleanly on hover exit.
@@ -34,7 +34,7 @@ use sage_gpui::agent::{
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::close_guard::{LaunchWindowAction, decide_launch_window_action};
-use sage_gpui::state::{ActiveOverlay, WorkbenchState};
+use sage_gpui::state::WorkbenchState;
 use sage_ui_model::{
     ChatRailStatusViewModel, RailAttention, RailSessionStatus, project_chat_rail_status,
 };
@@ -268,7 +268,7 @@ fn s65_plan_projection_updates_never_auto_open_overview(cx: &mut TestAppContext)
     state.update(cx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.select_chat(chat_id.clone(), cx);
-        s.overlay = None;
+        s.set_overview_open(false, cx);
     });
 
     let now = 1_700_000_000_000_i64;
@@ -387,8 +387,8 @@ fn s65_plan_projection_updates_never_auto_open_overview(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     state.read_with(cx, |s, _| {
-        assert_eq!(
-            s.overlay, None,
+        assert!(
+            !s.overview_open && s.overlay.is_none(),
             "Plan updates during a running turn must never auto-open Overview"
         );
         let loaded = s.chat_pages.get(&chat_id).expect("chat page loaded");
@@ -401,12 +401,13 @@ fn s65_plan_projection_updates_never_auto_open_overview(cx: &mut TestAppContext)
         );
     });
 
-    // Explicit open and dismiss still works.
+    // Explicit toggle open and close still works.
     state.update(cx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::Overview);
-        s.dismiss_overview_for_active_turn(cx);
+        s.toggle_overview(cx);
+        assert!(s.overview_open);
+        s.toggle_overview(cx);
     });
-    assert_eq!(state.read_with(cx, |s, _| s.overlay), None);
+    assert!(!state.read_with(cx, |s, _| s.overview_open));
 
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);

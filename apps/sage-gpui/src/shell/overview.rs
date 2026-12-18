@@ -1,4 +1,4 @@
-//! Floating rounded dismissible `Overview` popover (`Ctrl+Alt+O`, closed by default).
+//! Persistent non-modal `Overview` panel (`Ctrl+Alt+O`; open on launch per `Settings -> Chats`).
 //!
 //! Dynamically driven by real thread state:
 //! 1. Agent-owned vertical `Tasks` stepper pinned at top (no manual `Steer plan` button)
@@ -12,9 +12,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -38,38 +37,15 @@ use super::overview_sections::{
 };
 use super::overview_tasks::{render_surfaces, render_tasks_stepper};
 
-pub(super) fn render_overview_scrim(
-    state: &Entity<WorkbenchState>,
-    palette: SagePalette,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let dismiss_st = state.clone();
-    div()
-        .id("overview-scrim")
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            dismiss_st.update(cx, |s, cx| s.dismiss_overview_for_active_turn(cx));
-        })
-        .child(
-            div()
-                .id("overview-popover-host")
-                .absolute()
-                .top(px(46.0))
-                .right(px(12.0))
-                .max_h(relative(0.84))
-                .occlude()
-                .child(render_overview_popover(state, palette, 520.0, on_close, cx)),
-        )
-        .into_any_element()
-}
+/// Width of the Overview card when docked beside the transcript.
+pub(crate) const OVERVIEW_PANEL_W: f32 = 320.0;
 
-pub(crate) fn render_overview_popover(
+/// Renders the persistent, non-modal Overview card. Only the card's own bounds take pointer
+/// and scroll input; it closes solely through its `X`, the titlebar toggle, or `Ctrl+Alt+O`.
+pub(crate) fn render_overview_panel(
     state: &Entity<WorkbenchState>,
     palette: SagePalette,
-    max_h_px: f32,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    top_max_h: Option<f32>,
     cx: &App,
 ) -> impl IntoElement {
     let snap = state.read(cx);
@@ -265,17 +241,21 @@ pub(crate) fn render_overview_popover(
     let goal_view = extract_overview_goal(active_chat);
     let hover = palette.row_hover;
 
+    let close_st = state.clone();
     v_flex()
-        .w(px(336.0))
-        .max_w(relative(0.92))
-        .max_h(px(max_h_px))
+        .id("overview-panel")
+        .debug_selector(|| "overview-panel".into())
+        .map(|d| match top_max_h {
+            None => d.w(px(OVERVIEW_PANEL_W)).max_h_full(),
+            Some(max_h) => d.w_full().max_h(px(max_h)),
+        })
+        .flex_shrink_0()
+        .occlude()
         .rounded(px(12.0))
         .bg(palette.popover)
         .border_1()
         .border_color(palette.hairline_strong)
-        .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             h_flex()
                 .h(px(36.0))
@@ -316,13 +296,16 @@ pub(crate) fn render_overview_popover(
                 .child(
                     h_flex()
                         .id("overview-close-btn")
+                        .debug_selector(|| "overview-close-btn".into())
                         .size(px(24.0))
                         .rounded(px(6.0))
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_click(on_close)
+                        .on_click(move |_, _, cx| {
+                            close_st.update(cx, |s, cx| s.set_overview_open(false, cx));
+                        })
                         .child(
                             Icon::new(IconName::Close)
                                 .size(px(12.0))

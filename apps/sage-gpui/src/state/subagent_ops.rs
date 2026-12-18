@@ -21,6 +21,22 @@ pub struct SubagentTranscriptRequest {
     pub brand: Option<HarnessBrand>,
 }
 
+/// Backend coordinates for one async child-transcript read.
+pub(super) struct ChildLoad {
+    project_id: String,
+    chat_id: String,
+    session_id: String,
+    epoch: RuntimeEpoch,
+    item_id: String,
+    child_thread_id: String,
+}
+
+/// Where a loaded child transcript lands: the center breadcrumb stack or a right-pane tab.
+pub(super) enum SubagentFrameSlot {
+    Stack(String),
+    RightPane(u64),
+}
+
 impl WorkbenchState {
     /// Returns the subagent breadcrumb stack belonging to `chat_id` (empty if none or another chat).
     pub fn subagent_stack_for_chat(&self, chat_id: &str) -> &[SubagentTranscriptView] {
@@ -35,13 +51,57 @@ impl WorkbenchState {
         }
     }
 
-    /// Opens a read-only subagent child transcript view and loads its turns from `AcpService` (`F2`).
+    /// Opens a read-only subagent child transcript in the center pane's breadcrumb stack (`F2`).
     /// Pushes onto `subagent_stack` when already inside the same parent chat (nested subagents).
     pub fn open_subagent_transcript(
         &mut self,
         req: SubagentTranscriptRequest,
         cx: &mut Context<Self>,
     ) {
+        let same_parent_stack = self
+            .subagent_stack
+            .first()
+            .is_some_and(|root| root.parent_chat_id == req.parent_chat_id);
+        if same_parent_stack {
+            if let Some(existing_idx) = self
+                .subagent_stack
+                .iter()
+                .position(|v| v.child_thread_id == req.child_thread_id)
+            {
+                self.subagent_stack.truncate(existing_idx + 1);
+                cx.notify();
+                return;
+            }
+            if self.subagent_stack.len() >= MAX_SUBAGENT_DEPTH {
+                self.push_toast("Maximum nested subagent depth reached.", true);
+                cx.notify();
+                return;
+            }
+        }
+        let saved_scroll = if same_parent_stack {
+            None
+        } else {
+            ChatScrollMemory::last_for_chat(&req.parent_chat_id, cx)
+        };
+        let slot = SubagentFrameSlot::Stack(req.child_thread_id.clone());
+        let (frame, load) = self.build_subagent_frame(req, saved_scroll);
+        if same_parent_stack {
+            self.subagent_stack.push(frame);
+        } else {
+            self.subagent_stack = vec![frame];
+        }
+        cx.notify();
+        if let Some(load) = load {
+            self.spawn_child_transcript_load(load, slot, cx);
+        }
+    }
+
+    /// Builds a loading subagent frame plus the backend lookup needed to fetch its transcript.
+    pub(super) fn build_subagent_frame(
+        &self,
+        req: SubagentTranscriptRequest,
+        saved_scroll: Option<SavedChatScroll>,
+    ) -> (SubagentTranscriptView, Option<ChildLoad>) {
         let SubagentTranscriptRequest {
             parent_chat_id,
             item_id,
@@ -105,33 +165,6 @@ impl WorkbenchState {
                     .and_then(|h| h.brand)
             })
             .or(brand);
-
-        let same_parent_stack = self
-            .subagent_stack
-            .first()
-            .is_some_and(|root| root.parent_chat_id == parent_chat_id);
-        if same_parent_stack {
-            if let Some(existing_idx) = self
-                .subagent_stack
-                .iter()
-                .position(|v| v.child_thread_id == child_thread_id)
-            {
-                self.subagent_stack.truncate(existing_idx + 1);
-                self.overlay = None;
-                cx.notify();
-                return;
-            }
-            if self.subagent_stack.len() >= MAX_SUBAGENT_DEPTH {
-                self.push_toast("Maximum nested subagent depth reached.", true);
-                cx.notify();
-                return;
-            }
-        }
-        let saved_scroll = if same_parent_stack {
-            None
-        } else {
-            ChatScrollMemory::last_for_chat(&parent_chat_id, cx)
-        };
         let frame = SubagentTranscriptView {
             parent_chat_id: parent_chat_id.clone(),
             child_thread_id: child_thread_id.clone(),
@@ -147,39 +180,59 @@ impl WorkbenchState {
             snapshot: None,
             snapshot_rev: 0,
         };
-        if same_parent_stack {
-            self.subagent_stack.push(frame);
-        } else {
-            self.subagent_stack = vec![frame];
-        }
-        self.overlay = None;
-        cx.notify();
+        let load = lookup.map(|(project_id, session_id, epoch, _)| ChildLoad {
+            project_id,
+            chat_id: parent_chat_id,
+            session_id,
+            epoch,
+            item_id,
+            child_thread_id,
+        });
+        (frame, load)
+    }
 
-        let Some((project_id, session_id, epoch, _)) = lookup else {
-            return;
-        };
+    fn subagent_frame_mut(
+        &mut self,
+        slot: &SubagentFrameSlot,
+    ) -> Option<&mut SubagentTranscriptView> {
+        match slot {
+            SubagentFrameSlot::Stack(child) => self
+                .subagent_stack
+                .iter_mut()
+                .find(|v| &v.child_thread_id == child),
+            SubagentFrameSlot::RightPane(id) => self
+                .right_pane_subagents
+                .tabs
+                .iter_mut()
+                .find(|(tid, _)| tid == id)
+                .map(|(_, v)| v),
+        }
+    }
+
+    /// Reads the child transcript off-thread and applies it to the frame at `slot` (if still open).
+    pub(super) fn spawn_child_transcript_load(
+        &self,
+        load: ChildLoad,
+        slot: SubagentFrameSlot,
+        cx: &mut Context<Self>,
+    ) {
         let rt = self.runtime.clone();
-        let target_child = child_thread_id.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     rt.read_child_transcript(&crate::runtime::ChildTranscriptRequest {
-                        project_id: &project_id,
-                        chat_id: &parent_chat_id,
-                        session_id: &session_id,
-                        runtime_epoch: epoch,
-                        item_id: &item_id,
-                        child_thread_id: &child_thread_id,
+                        project_id: &load.project_id,
+                        chat_id: &load.chat_id,
+                        session_id: &load.session_id,
+                        runtime_epoch: load.epoch,
+                        item_id: &load.item_id,
+                        child_thread_id: &load.child_thread_id,
                     })
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                let Some(view) = state
-                    .subagent_stack
-                    .iter_mut()
-                    .find(|v| v.child_thread_id == target_child)
-                else {
+                let Some(view) = state.subagent_frame_mut(&slot) else {
                     return;
                 };
                 view.loading = false;

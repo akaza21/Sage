@@ -13,6 +13,16 @@ pub const DONE_TRAY_DEFAULT_HEIGHT: f32 = 148.0;
 pub const DONE_TRAY_MAX_HEIGHT: f32 = 340.0;
 
 impl WorkbenchState {
+    pub(crate) fn request_composer_focus(&mut self) {
+        self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
+    }
+
+    pub fn all_chat_containers(
+        &self,
+    ) -> impl Iterator<Item = &sage_domain::project::ProjectListItem> {
+        self.projects.iter().chain(self.unscoped_chats.iter())
+    }
+
     /// Active finalized palette respecting both `UiTheme` and `DarkThemePreset`.
     pub fn palette(&self) -> SagePalette {
         SagePalette::for_theme_and_preset(self.theme, self.dark_preset)

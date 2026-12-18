@@ -15,7 +15,7 @@ use super::SettingsView;
 use super::chats_titles::{
     render_default_model_row, render_notifications_and_artifacts_card, render_title_settings_card,
 };
-use super::chats_transcript::render_transcript_display_card;
+use super::chats_transcript::{render_threads_card, render_transcript_display_card};
 use super::harness_card::brand_dot_color;
 use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
 use super::ui::{
@@ -147,6 +147,7 @@ pub(super) fn render_chats(
             ))
         })
         .child(render_transcript_display_card(view, palette, cx))
+        .child(render_threads_card(view, palette, cx))
         .child(render_title_settings_card(
             view,
             &harnesses,

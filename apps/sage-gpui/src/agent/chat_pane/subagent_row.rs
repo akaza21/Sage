@@ -57,7 +57,7 @@ pub(super) fn render_subagent_row(
                 .on_click(move |_, _, cx| {
                     if let (Some(parent), Some(child)) = (pid.clone(), cid.clone()) {
                         st.update(cx, |s, cx| {
-                            s.open_subagent_transcript(
+                            s.open_subagent(
                                 SubagentTranscriptRequest {
                                     parent_chat_id: parent,
                                     item_id: iid.clone(),

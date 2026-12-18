@@ -15,6 +15,7 @@ pub const MAX_CONTEXT_CHIPS: usize = 8;
 pub const MAX_DONE_CHATS: usize = 200;
 pub const MAX_CHAT_SELECTIONS: usize = 64;
 pub const MAX_SUBAGENT_DEPTH: usize = 16;
+pub const MAX_RIGHT_PANE_SUBAGENTS: usize = 8;
 
 /// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +169,8 @@ pub enum RightPaneLens {
     Artifacts,
     Terminal,
     NewTab,
+    /// Read-only subagent transcript tab keyed into `WorkbenchState::right_pane_subagents`.
+    Subagent(u64),
 }
 
 /// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
@@ -258,7 +261,6 @@ pub enum ActiveOverlay {
     CommandPalette,
     ChatSearch,
     SettingsModal,
-    Overview,
     Onboarding,
     ConfirmQuit,
 }
@@ -300,6 +302,20 @@ pub struct SubagentTranscriptView {
     pub error: Option<String>,
     pub snapshot: Option<sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot>,
     pub snapshot_rev: u64,
+}
+
+/// Bounded registry of right-pane Subagent tabs (`RightPaneLens::Subagent(id)`), owned per
+/// parent chat and evicted oldest-first beyond `MAX_RIGHT_PANE_SUBAGENTS`.
+#[derive(Debug, Clone, Default)]
+pub struct RightPaneSubagents {
+    pub tabs: Vec<(u64, SubagentTranscriptView)>,
+    pub next_id: u64,
+}
+
+impl RightPaneSubagents {
+    pub fn get(&self, id: u64) -> Option<&SubagentTranscriptView> {
+        self.tabs.iter().find(|(tid, _)| *tid == id).map(|(_, v)| v)
+    }
 }
 
 /// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).

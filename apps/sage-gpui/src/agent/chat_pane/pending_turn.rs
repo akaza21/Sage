@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement as _, Styled, div, hsla,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled, div, hsla, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
@@ -189,46 +189,72 @@ pub(super) fn render_session_notices_strip(
     strip.into_any_element()
 }
 
-pub(super) fn render_chat_overview_overlay(
-    state: &Entity<WorkbenchState>,
-    slot_tag: &str,
-    viewport_h: f32,
+/// Transcript column width below which Overview docks above the chat instead of beside it.
+const OVERVIEW_MIN_CHAT_W: f32 = 480.0;
+
+/// Docks Overview beside the chat when the measured pane width (column plus the side panel if
+/// docked last frame) fits both, so placement never oscillates or trusts a stale estimate.
+pub(super) fn resolve_overview_dock(
+    pane: &mut ChatPane,
+    owns: bool,
+    estimate_w: f32,
+) -> Option<bool> {
+    let side_w = crate::shell::OVERVIEW_PANEL_W + 8.0;
+    let full_w = pane
+        .resize_anchor
+        .measured_width_px()
+        .map_or(estimate_w, |w| {
+            if pane.overview_docked_right {
+                w + side_w
+            } else {
+                w
+            }
+        });
+    pane.overview_docked_right = owns && full_w >= side_w + OVERVIEW_MIN_CHAT_W;
+    owns.then_some(pane.overview_docked_right)
+}
+
+/// Lays the chat column out beside (wide panes) or beneath (narrow panes) the persistent
+/// Overview panel. There is no scrim: neither region overlaps or intercepts the other's input.
+pub(super) fn layout_with_overview(
+    pane_ref: &ChatPane,
+    pane: &Entity<ChatPane>,
+    body: AnyElement,
+    overview: Option<(bool, f32)>,
     palette: SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let scrim_st = state.clone();
-    let close_st = state.clone();
-    let max_h_px = (viewport_h - 104.0).clamp(220.0, 560.0);
-    let pop = crate::shell::render_overview_popover(
-        state,
-        palette,
-        max_h_px,
-        move |_, _, cx| {
-            close_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
-        },
-        cx,
-    );
-    let scrim_bg = hsla(0.0, 0.0, 0.0, if palette.is_dark { 0.16 } else { 0.06 });
-    div()
-        .id(SharedString::from(format!("overview-scrim-{slot_tag}")))
-        .absolute()
-        .inset_0()
+    let probe = pane_ref
+        .resize_anchor
+        .render_width_probe(pane.clone(), pane_ref.scroll_handle.clone());
+    let column = v_flex()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .w_full()
+        .relative()
         .overflow_hidden()
-        .bg(scrim_bg)
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            scrim_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
-        })
-        .child(
-            div()
-                .id(SharedString::from(format!("overview-host-{slot_tag}")))
-                .absolute()
-                .top(px(8.0))
-                .right(px(12.0))
-                .max_w(relative(0.94))
-                .occlude()
-                .child(pop),
-        )
+        .child(probe)
+        .child(body);
+    let Some((docked_right, viewport_h)) = overview else {
+        return column.into_any_element();
+    };
+    let top_max_h = (!docked_right).then(|| (viewport_h * 0.36).clamp(160.0, 340.0));
+    let panel = crate::shell::render_overview_panel(&pane_ref.state, palette, top_max_h, cx);
+    let host = if docked_right {
+        let side = div().h_full().flex_shrink_0().py(px(8.0)).pr(px(8.0));
+        h_flex()
+            .items_stretch()
+            .child(column)
+            .child(side.child(panel))
+    } else {
+        let top = div().w_full().flex_shrink_0().px(px(10.0)).pt(px(8.0));
+        v_flex().child(top.child(panel)).child(column)
+    };
+    host.flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
         .into_any_element()
 }
 
@@ -326,10 +352,7 @@ pub(super) fn render_compact_plan_proceed(
                 .text_size(px(11.5))
                 .text_color(palette.text_muted)
                 .on_click(move |_, _, cx| {
-                    ov_st.update(cx, |s, cx| {
-                        s.overlay = Some(crate::state::ActiveOverlay::Overview);
-                        cx.notify();
-                    });
+                    ov_st.update(cx, |s, cx| s.set_overview_open(true, cx));
                 })
                 .child("View tasks"),
         )

@@ -1,9 +1,10 @@
 //! Transcript Display preferences card for `Settings -> Chats`:
 //! tool turn collapse mode (`Collapsed` / `Grouped` / `Expanded`), auto-collapse completed
-//! tool runs, reasoning block visibility/auto-expand, and conversation outline rail.
+//! tool runs, reasoning block visibility/auto-expand, and conversation outline rail; plus the
+//! Threads card (Overview open on launch, subagent open target).
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, prelude::FluentBuilder};
-use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
+use sage_workbench_store::{SubagentOpenTarget, ToolTurnDisplay, TranscriptDisplayPrefs};
 
 use super::SettingsView;
 use super::ui::{
@@ -122,6 +123,66 @@ pub(super) fn render_transcript_display_card(
     card_section(
         "Transcript Display",
         Some("Choose how tool runs, reasoning blocks, and navigation rails appear in chats."),
+        card,
+        palette,
+    )
+    .into_any_element()
+}
+
+const SUBAGENT_TARGETS: &[(SubagentOpenTarget, &str, &str)] = &[
+    (SubagentOpenTarget::RightPane, "Right pane", "right-pane"),
+    (SubagentOpenTarget::Center, "Center", "center"),
+];
+
+pub(super) fn render_threads_card(
+    view: &SettingsView,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let prefs = view.state.read(cx).agent_panel_prefs;
+    let card = linear_card(palette)
+        .child(setting_row(
+            "Keep Overview Open on Launch",
+            "Show the Overview panel beside the chat when Sage starts. Close it with its X, the titlebar toggle, or Ctrl+Alt+O.",
+            palette,
+            switch_control(
+                "threads-overview-default-open",
+                prefs.overview_default_open,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    let mut next = prefs;
+                    next.overview_default_open = !prefs.overview_default_open;
+                    this.state.update(cx, |s, cx| s.set_agent_panel_prefs(next, cx));
+                    cx.notify();
+                }),
+            ),
+        ))
+        .child(divider(palette))
+        .child(setting_row(
+            "Open Subagents In",
+            "Right pane opens a closable Subagent tab beside the chat; Center replaces the chat with the subagent breadcrumb view.",
+            palette,
+            segmented_bar(palette).children(SUBAGENT_TARGETS.iter().copied().map(
+                |(target, label, slug)| {
+                    segment_pill(
+                        format!("threads-subagent-target-{slug}"),
+                        label,
+                        None,
+                        prefs.subagent_open_target == target,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            let mut next = prefs;
+                            next.subagent_open_target = target;
+                            this.state.update(cx, |s, cx| s.set_agent_panel_prefs(next, cx));
+                            cx.notify();
+                        }),
+                    )
+                },
+            )),
+        ));
+    card_section(
+        "Threads",
+        Some("Choose how Overview and subagent transcripts open next to Agent chats."),
         card,
         palette,
     )

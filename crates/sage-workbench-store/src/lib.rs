@@ -111,6 +111,7 @@ pub use session_events::SessionEventStore;
 pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;
 pub use settings_store::SettingsStore;
 pub use settings_store::access::SessionAccessModes;
+pub use settings_store::agent_panel_preferences::{AgentPanelPreferences, SubagentOpenTarget};
 pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
 pub use settings_store::artifact_preferences::ArtifactPreferences;
 pub use settings_store::browser_preferences::{BrowserPreferences, SearchEngine};
@@ -127,7 +128,6 @@ pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
-pub use settings_store::overview_section_preferences::OverviewSectionPreferences;
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

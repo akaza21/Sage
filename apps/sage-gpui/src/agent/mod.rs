@@ -70,6 +70,8 @@ const AGENT_CENTER_MIN_PX: f32 = 320.0;
 pub(super) enum ChatSlot {
     Primary,
     Secondary,
+    /// Read-only host for the active right-pane Subagent tab (never owns a chat or composer).
+    RightSubagent,
 }
 
 impl ChatSlot {
@@ -77,6 +79,7 @@ impl ChatSlot {
         match self {
             Self::Primary => "primary",
             Self::Secondary => "secondary",
+            Self::RightSubagent => "subagent",
         }
     }
 }
@@ -86,7 +89,7 @@ pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Op
         (Some(split), ChatSlot::Primary) => Some(split.primary_chat_id.clone()),
         (Some(split), ChatSlot::Secondary) => Some(split.secondary_chat_id.clone()),
         (None, ChatSlot::Primary) => state.active_chat_id.clone(),
-        (None, ChatSlot::Secondary) => None,
+        (_, ChatSlot::RightSubagent) | (None, ChatSlot::Secondary) => None,
     }
 }
 

@@ -31,14 +31,15 @@ use gpui_component::text::TextViewState;
 pub enum ChatScopeSlot {
     Primary,
     Secondary,
+    Subagent,
 }
 
 impl ChatScopeSlot {
     pub fn from_tag(tag: &str) -> Self {
-        if tag == "secondary" {
-            Self::Secondary
-        } else {
-            Self::Primary
+        match tag {
+            "secondary" => Self::Secondary,
+            "subagent" => Self::Subagent,
+            _ => Self::Primary,
         }
     }
 }

@@ -950,6 +950,8 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
         s.active_chat_id = Some(cid_a.clone());
         s.sidebar_collapsed = true;
+        // Pixel-anchored resize contract: keep the transcript viewport free of the Overview dock.
+        s.overview_open = false;
         s.chat_pages.insert(
             cid_a.clone(),
             LoadedChat {
@@ -2441,8 +2443,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     // BB7: read-only background terminals (e.g. `tail -f`, `Get-Content -Wait`) are NOT filtered
     // by UI heuristics; the Codex binding excludes active foreground processIds instead.
     state.update(vcx, |s, cx| {
-        s.overlay = Some(sage_gpui::state::ActiveOverlay::Overview);
-        cx.notify();
+        s.set_overview_open(true, cx);
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     state.update(vcx, |s, cx| {
@@ -2460,8 +2461,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         "BB7: read-only background terminal (tail -f) must remain visible in Overview"
     );
     state.update(vcx, |s, cx| {
-        s.overlay = None;
-        cx.notify();
+        s.set_overview_open(false, cx);
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(

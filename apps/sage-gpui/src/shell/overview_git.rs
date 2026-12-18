@@ -66,7 +66,6 @@ pub(super) fn render_artifacts_section(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
-                        s.dismiss_overview_for_active_turn(cx);
                         s.open_right_pane_lens(target_lens, cx);
                     });
                 })
@@ -270,7 +269,6 @@ pub(super) fn render_git_github_section(
                 .on_click(move |_, _, cx| {
                     let target = url.clone();
                     st.update(cx, |s, cx| {
-                        s.dismiss_overview_for_active_turn(cx);
                         s.open_or_focus_browser_url(target, cx);
                     });
                 })
