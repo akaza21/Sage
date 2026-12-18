@@ -278,6 +278,7 @@ fn run_worker(
             return;
         }
     };
+    session.capture_count = launch.capture_count;
     *lock(&bus_slot) = Some((Arc::clone(&session.bus), session.session_id.clone()));
     if session.ephemeral_profile_fallback {
         ctx.out.push(|b| b.ephemeral_profile_warning = true);

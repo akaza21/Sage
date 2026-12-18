@@ -357,26 +357,16 @@ impl ChromiumSession {
         let Ok(bytes) = decode_capped_jpeg(b64) else {
             return Ok(None);
         };
-        // W56-P2-1 / W56-P3-5: validate decoded JPEG dimensions against `PhysicalViewport`
-        // (so 50% zoom frames are never dropped against raw CSS width). When zoomed > 100%,
-        // Chromium's screencast emits host-DSF pixels (`css * host_dsf`); rate-limit hi-res
-        // settle upgrades to at most once every 2.5s instead of per frame.
+        // W56-P3-5: drop truncated frames by validating decoded JPEG dimensions against
+        // `PhysicalViewport` (so 50% zoom frames are never dropped against raw CSS width).
+        // W57-P2-2 scope cut: above 100% zoom Chromium screencasts at host DSF (`css * host_dsf`),
+        // never the emulated `DPR x zoom`, and every `captureScreenshot` echoes 2-3 screencast
+        // frames, so no capture runs from this frame path; zoom/resize settle captures stay in
+        // `set_viewport`.
         if let Some((jw, jh)) = jpeg_dimensions(&bytes) {
             let phys = self.physical_viewport();
-            let min_w = (phys.physical_width / 2).max(160);
-            let min_h = (phys.physical_height / 2).max(120);
-            if jw < min_w || jh < min_h {
+            if jw < (phys.physical_width / 2).max(160) || jh < (phys.physical_height / 2).max(120) {
                 return Ok(None);
-            }
-            let target_w = (f64::from(phys.physical_width) * 0.95) as u32;
-            let upgrade_due = self
-                .last_zoom_upgrade_at
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(2500));
-            if self.zoom > 1.001 && jw < target_w && upgrade_due {
-                self.last_zoom_upgrade_at = Some(Instant::now());
-                return self
-                    .capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT)
-                    .map(Some);
             }
         }
         Ok(Some(self.build_frame_snapshot(bytes, scroll)))

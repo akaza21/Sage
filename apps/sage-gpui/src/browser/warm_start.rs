@@ -3,6 +3,8 @@
 //! `BrowserTabLifecycle`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use gpui::SvgRenderer;
 
@@ -43,6 +45,8 @@ pub(super) struct WorkerLaunch {
     pub sandbox: Option<ArtifactSandboxConfig>,
     pub persistent_profile_dir: Option<PathBuf>,
     pub svg: SvgRenderer,
+    /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
+    pub capture_count: Arc<AtomicU64>,
 }
 
 pub(super) enum WorkerCommand {

@@ -22,13 +22,6 @@ use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
 
-static SCREENSHOT_CAPTURE_COUNT: AtomicU64 = AtomicU64::new(0);
-
-/// Total `Page.captureScreenshot` RPCs issued across live browser sessions (`W56-P2-1`).
-pub fn screenshot_capture_count() -> u64 {
-    SCREENSHOT_CAPTURE_COUNT.load(Ordering::Relaxed)
-}
-
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
     pub image_bytes: Vec<u8>,
@@ -60,7 +53,8 @@ pub(super) struct ChromiumSession {
     pub(super) mobile: bool,
     pub(super) dark_mode: bool,
     pub(super) screencast_active: bool,
-    pub(super) last_zoom_upgrade_at: Option<Instant>,
+    /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
+    pub(super) capture_count: Arc<AtomicU64>,
     pub(super) last_title_poll: Option<Instant>,
     pub(super) last_title: String,
     pub(super) last_url: String,
@@ -126,7 +120,7 @@ impl ChromiumSession {
             mobile: vp.mobile,
             dark_mode,
             screencast_active: false,
-            last_zoom_upgrade_at: None,
+            capture_count: Arc::default(),
             last_title_poll: None,
             last_title: String::new(),
             last_url: String::new(),
@@ -267,7 +261,7 @@ impl ChromiumSession {
             |m| json!({ "format": "jpeg", "quality": 90, "clip": { "x": m.page_x, "y": m.page_y, "width": vw, "height": vh, "scale": cap_scale } }),
         );
         let sid = Some(self.session_id.as_str());
-        SCREENSHOT_CAPTURE_COUNT.fetch_add(1, Ordering::Relaxed);
+        self.capture_count.fetch_add(1, Ordering::Relaxed);
         let shot = self
             .bus
             .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)?;
@@ -285,11 +279,7 @@ impl ChromiumSession {
     }
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
-        // W56 (PP2): ensure this visible tab is the active WebContents in the shared headless
-        // Chromium host so popups / background tabs cannot occlude its compositor and stall wheel input.
-        let _ = self
-            .bus
-            .send_command_async(Some(&self.session_id), "Page.bringToFront", json!({}));
+        self.ensure_front(true);
         let vp = self.physical_viewport();
         let params = json!({
             "format": "jpeg", "quality": 90,
@@ -306,6 +296,20 @@ impl ChromiumSession {
         Ok(())
     }
 
+    /// W56 (PP2): keeps this visible tab the active WebContents of the shared headless window, so a
+    /// popup, probe or other tab cannot occlude its compositor and stall input, captures or picks.
+    /// `force` = false only reclaims a foreground lost to a new or closed page target.
+    pub(super) fn ensure_front(&self, force: bool) {
+        if let Some((host, _)) = &self.popup_host {
+            host.bring_to_front(&self.session_id, force);
+        } else if force {
+            let sid = Some(self.session_id.as_str());
+            let _ = self
+                .bus
+                .send_command_async(sid, "Page.bringToFront", json!({}));
+        }
+    }
+
     pub(super) fn stop_screencast(&mut self) -> Result<(), CdpError> {
         self.audio.pending_screencast = None;
         if !self.screencast_active {
@@ -316,7 +320,6 @@ impl ChromiumSession {
     }
 
     pub(super) fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
-        self.last_zoom_upgrade_at = None;
         if let Some((host, tid)) = &self.popup_host {
             host.ensure_window_covers(
                 tid,

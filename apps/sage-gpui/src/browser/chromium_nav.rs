@@ -39,7 +39,6 @@ impl ChromiumSession {
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<NavOutcome, CdpError> {
-        self.last_zoom_upgrade_at = None;
         let normalized = validate_and_normalize_url(url).map_err(CdpError::Command)?;
         if self
             .sandbox
@@ -51,9 +50,7 @@ impl ChromiumSession {
             ));
         }
         if self.screencast_active {
-            let _ =
-                self.bus
-                    .send_command_async(Some(&self.session_id), "Page.bringToFront", json!({}));
+            self.ensure_front(true);
         }
         let prev_dl = super::downloads::download_begin_seq();
         let nav = self.send_nav_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;

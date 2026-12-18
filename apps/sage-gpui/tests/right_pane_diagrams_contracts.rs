@@ -1051,18 +1051,11 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         s.right_pane_open = true;
         cx.notify();
     });
-    let t1 = state.update(cx, |s, cx| {
-        s.open_new_browser_tab(Some("https://one.example/".into()), cx)
-            .unwrap()
-    });
-    let t2 = state.update(cx, |s, cx| {
-        s.open_new_browser_tab(Some("https://two.example/".into()), cx)
-            .unwrap()
-    });
-    let t3 = state.update(cx, |s, cx| {
-        s.open_new_browser_tab(Some("https://three.example/".into()), cx)
-            .unwrap()
-    });
+    let t1 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let t2 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let t3 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    // URL-less tabs with patched titles: this deterministic GPUI test (no parking) must never
+    // launch a real Chromium worker, whose outbox wakes GPUI from the `sage-browser-cdp` thread.
     state.update(cx, |s, cx| {
         for (id, title) in [(t1, "One"), (t2, "Two"), (t3, "Three")] {
             s.apply_browser_tab_patch(

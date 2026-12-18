@@ -19,12 +19,35 @@ use sage_gpui::browser::{
     format_display_url, is_sandbox_request_allowed, load_recent_origins, looks_like_url,
     prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
     resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
-    shared_host_is_alive, shared_host_memory_bytes, url_security_kind,
+    shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,
+    url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
 use sage_workbench_store::{BrowserPreferences, SearchEngine};
 use serde_json::json;
+
+/// Live-browser contracts here assert process-global state: the one shared Chromium host (its RSS,
+/// profile files, cookie store and visible window), plus the downloads registry and staging dir.
+/// Parallel test threads would mutate it under each other, which never happens inside one app.
+/// Hold this guard for the whole test; it starts once the previous holder's shared host exited
+/// (or finished a launch begun by a tab dropped mid-launch).
+static BROWSER_GLOBALS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial_browser_globals() -> std::sync::MutexGuard<'static, ()> {
+    let guard = BROWSER_GLOBALS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shared_host_is_alive_or_launching() {
+        assert!(
+            Instant::now() < deadline,
+            "previous browser test leaked a live shared Chromium host"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    guard
+}
 
 #[test]
 fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
@@ -378,6 +401,7 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
 fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _serial = serial_browser_globals();
     cx.update(gpui_component::init);
     let base = std::env::temp_dir().join(format!("sage-bp1-{}", uuid::Uuid::new_v4()));
     let profile = base.join("profile");
@@ -395,12 +419,7 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     let proj_b = runtime.create_project(&repo_b).unwrap().project.unwrap();
 
     // 1. Per-project tab isolation + chat-link URL dedupe (including scheme-less P3-13) + L6 active restore.
-    let state = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(runtime.clone()))
-    };
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     let (tab_a1, tab_a_dup) = state.update(cx, |s, cx| {
         s.active_project = Some(proj_a.clone());
         let t1 = s
@@ -516,12 +535,7 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     assert!(query_history_suggestions(&hist, "site").len() <= MAX_OMNIBOX_SUGGESTIONS);
     assert_eq!(load_recent_origins(&hist).len(), MAX_NTP_RECENT_ORIGINS);
 
-    let restarted = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(runtime.clone()))
-    };
+    let restarted = cx.new(|_| WorkbenchState::new(runtime.clone()));
     restarted.update(cx, |s, _| {
         s.active_project = Some(proj_a.clone());
         s.right_pane_lens = RightPaneLens::NewTab;
@@ -676,6 +690,7 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
 
 #[gpui::test]
 fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_browser_globals();
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{
@@ -770,12 +785,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     std::fs::create_dir_all(&profile).unwrap();
     let runtime = BackendRuntime::open_in(profile).expect("open runtime");
     let bprof = runtime.browser_profile_dir();
-    let state = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(runtime))
-    };
+    let state = cx.new(|_| WorkbenchState::new(runtime));
     let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
 
     let (pane_ent, win) = {
@@ -1108,6 +1118,7 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
 
 #[gpui::test]
 fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_browser_globals();
     use sage_gpui::browser::{
         ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data, origin_of_url,
     };
@@ -1209,12 +1220,7 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     assert!(!clean_toast.contains("CDP") && !clean_toast.contains("pipe timeout"));
 
     // 3. Real BrowserPane address-bar site-info popover opens on security icon click and closes on Escape.
-    let state = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(rt.clone()))
-    };
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
     let (bp_ent, bp_win) = {
         let mut holder = None;
@@ -1263,13 +1269,16 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
         s.open_settings_section(SettingsSection::Browser, cx);
     });
     let st_win = state.clone();
-    let (_sv, sv_vcx) = cx.add_window_view(move |window, cx| {
+    // `add_window_view` leaks its context until app quit, which keeps this test's browser tab and
+    // shared Chromium host alive past the test; an owned context releases them at test end.
+    let sv_win = cx.add_window(move |window, cx| {
         gpui_component::Root::new(
             cx.new(|cx| SettingsView::new(st_win, window, cx)),
             window,
             cx,
         )
     });
+    let sv_vcx = &mut VisualTestContext::from_window(sv_win.into(), cx);
     let wh = sv_vcx.update(|w, _| w.window_handle());
     sv_vcx.simulate_window_resize(wh, gpui::size(gpui::px(1100.0), gpui::px(900.0)));
     for _ in 0..4 {
@@ -1309,6 +1318,7 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_browser_globals();
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use gpui_component::ActiveTheme as _;
     use sage_gpui::loading::{DelayedPhase, DelayedStatus, stepped_skeleton_opacity};
@@ -1369,12 +1379,7 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
     let profile = base.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
     let rt = BackendRuntime::open_in(profile).expect("runtime");
-    let state = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(rt.clone()))
-    };
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
 
     // EE6: popup tab inserts directly next to opener while keeping opener tab intact.
     let t1 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
@@ -1551,15 +1556,11 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-static BP8_DOWNLOADS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[gpui::test]
 fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     cx: &mut gpui::TestAppContext,
 ) {
-    let _dl_guard = BP8_DOWNLOADS_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = serial_browser_globals();
     use gpui::{AppContext as _, VisualTestContext};
     use gpui_component::Root;
     use sage_gpui::browser::{
@@ -1579,10 +1580,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     let _ = take_download_toasts();
 
     let base = std::env::temp_dir().join(format!("sage-bp8-dl-{}", uuid::Uuid::new_v4()));
-    let staging =
-        std::env::temp_dir().join(format!("sage-downloads-staging-{}", std::process::id()));
     let dest_dir = base.join("Downloads");
-    std::fs::create_dir_all(&staging).unwrap();
     std::fs::create_dir_all(&dest_dir).unwrap();
     let wait_row = |name: &str, want: DownloadRowState| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1607,6 +1605,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
     let profile = base.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
     let rt = BackendRuntime::open_in(profile).unwrap();
+    let staging = rt.browser_profile_dir().join("downloads-staging");
     let prefs = rt
         .settings()
         .set_browser_preferences(BrowserPreferences {
@@ -1751,6 +1750,17 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         "KK10: Enter after Escape must not re-submit file:///C:/revert"
     );
 
+    // Synthetic CDP download events resolve staged files in the live host's staging dir, which the
+    // host launched by `load_url` above configures when its launch completes.
+    let host_deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !shared_host_is_alive() {
+        assert!(
+            std::time::Instant::now() < host_deadline,
+            "BP-8 setup: load_url must launch the shared host that owns download staging"
+        );
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     // 1. Safe download with traversal name lands sanitized in dest_dir; pre-created file is never
     // overwritten (P2-1 move_without_replacing via crate worker).
     std::fs::write(dest_dir.join("preexisting.txt"), "keep-me").unwrap();
@@ -2010,9 +2020,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
 
 #[gpui::test]
 fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
-    let _dl_guard = BP8_DOWNLOADS_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = serial_browser_globals();
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
     use std::sync::{
@@ -2220,17 +2228,26 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     let exe_id = exe_id.expect("BP-8 E2E: real Chromium /dl.exe must hold in staging");
     assert!(!dest_dir.join("evil.exe").exists());
     assert!(discard_dangerous_download(exe_id));
+    // KK2 regression: clearing the last finished row unmounts the toolbar button even though the
+    // completed /dl was never seen in the popover.
+    let _ = clear_finished_downloads();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-downloads-trigger").is_none(),
+        "KK2: an unseen marker with no rows left must not pin the downloads button ({:?})",
+        browser_downloads_snapshot()
+    );
 
     drop(bp);
     drop(vcx);
     stop.store(true, Ordering::Relaxed);
     let _ = srv.join();
-    let _ = clear_finished_downloads();
     let _ = std::fs::remove_dir_all(&base);
 }
 
 #[gpui::test]
 fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_browser_globals();
     use gpui::{AppContext as _, VisualTestContext};
     use gpui_component::Root;
     use sage_browser::admit_screenshot;
@@ -2332,12 +2349,7 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     let dir = std::env::temp_dir().join(format!("sage-bp9-10-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-    let state = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(rt.clone()))
-    };
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     let mut bp_slot: Option<gpui::Entity<BrowserPane>> = None;
     let bp_win = cx.add_window(|window, cx| {
         let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 1, window, cx));
@@ -2553,6 +2565,7 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_browser_globals();
     use gpui::{AppContext as _, VisualTestContext};
     use gpui_component::Root;
     use sage_gpui::browser::BrowserPane;
@@ -2569,94 +2582,94 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test server");
     let addr = listener.local_addr().unwrap();
     let _srv = std::thread::spawn(move || {
+        // Chrome preconnects sockets it may never use; one thread per connection keeps an idle
+        // preconnect from blocking every later request behind its `read`.
         for stream in listener.incoming().flatten().take(64) {
-            let mut s = stream;
-            let mut buf = [0u8; 4096];
-            let Ok(n) = s.read(&mut buf) else { continue };
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let path = req
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .unwrap_or("/");
-            let mut hdrs = HashMap::new();
-            for line in req.lines().skip(1) {
-                if let Some((k, v)) = line.split_once(':') {
-                    hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+            let cap_srv = Arc::clone(&cap_srv);
+            std::thread::spawn(move || {
+                let mut s = stream;
+                let mut buf = [0u8; 4096];
+                let Ok(n) = s.read(&mut buf) else { return };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let mut hdrs = HashMap::new();
+                for line in req.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+                    }
                 }
-            }
-            let route = path.split('?').next().unwrap_or(path);
-            if matches!(
-                route,
-                "/page-hdrs"
-                    | "/worker-hdrs"
-                    | "/nested-worker-hdrs"
-                    | "/popup-hdrs"
-                    | "/worker.js"
-                    | "/nested-worker.js"
-            ) {
-                if matches!(route, "/worker-hdrs" | "/nested-worker-hdrs") {
-                    hdrs.insert("x-req-path".to_owned(), path.to_owned());
+                let route = path.split('?').next().unwrap_or(path);
+                if matches!(
+                    route,
+                    "/page-hdrs"
+                        | "/worker-hdrs"
+                        | "/nested-worker-hdrs"
+                        | "/popup-hdrs"
+                        | "/worker.js"
+                        | "/nested-worker.js"
+                ) {
+                    if matches!(route, "/worker-hdrs" | "/nested-worker-hdrs") {
+                        hdrs.insert("x-req-path".to_owned(), path.to_owned());
+                    }
+                    cap_srv.lock().unwrap().insert(route.to_owned(), hdrs);
                 }
-                cap_srv.lock().unwrap().insert(route.to_owned(), hdrs);
-            }
-            let (ct, body) = match route {
-                "/worker.js" => (
-                    "application/javascript",
-                    "const nw=new Worker('/nested-worker.js');\
+                let (ct, body) = match route {
+                    "/worker.js" => (
+                        "application/javascript",
+                        "const nw=new Worker('/nested-worker.js');\
                      const br=navigator.userAgentData?navigator.userAgentData.brands.map(b=>b.brand+'/'+b.version).join(','):'';\
                      nw.onmessage=()=>fetch('/worker-hdrs?brands='+encodeURIComponent(br)).then(()=>postMessage('ok'));",
-                ),
-                "/nested-worker.js" => (
-                    "application/javascript",
-                    "const br=navigator.userAgentData?navigator.userAgentData.brands.map(b=>b.brand+'/'+b.version).join(','):'';\
+                    ),
+                    "/nested-worker.js" => (
+                        "application/javascript",
+                        "const br=navigator.userAgentData?navigator.userAgentData.brands.map(b=>b.brand+'/'+b.version).join(','):'';\
                      fetch('/nested-worker-hdrs?ua='+encodeURIComponent(navigator.userAgent)+'&brands='+encodeURIComponent(br))\
                      .then(()=>postMessage('ok'));",
-                ),
-                "/shadow-scroll" => (
-                    "text/html",
-                    "<!doctype html><html><head><title>ShadowScroll</title></head><body style='margin:0;height:2000px;background:#fff'>\
+                    ),
+                    "/shadow-scroll" => (
+                        "text/html",
+                        "<!doctype html><html><head><title>ShadowScroll</title></head><body style='margin:0;height:2000px;background:#fff'>\
                      <div style='height:650px'></div><div id='host' style='width:300px;height:120px'></div>\
                      <script>const sr=document.getElementById('host').attachShadow({mode:'closed'});\
                      sr.innerHTML='<input type=\"password\" value=\"S3CR3T\" style=\"width:280px;height:100px;background:#00ff00;border:0\">';\
                      window.scrollTo(0,600);</script></body></html>",
-                ),
-                "/wheel-stall" => (
-                    "text/html",
-                    "<!doctype html><html><head><title>W0</title></head>\
+                    ),
+                    "/wheel-stall" => (
+                        "text/html",
+                        "<!doctype html><html><head><title>W0</title></head>\
                      <body style='margin:0;height:2400px;background:#fff'>\
                      <script>let stalled=false;\
                      window.addEventListener('wheel',()=>{if(!stalled){stalled=true;\
                      const end=performance.now()+3600;while(performance.now()<end){}}},{passive:false});\
                      window.addEventListener('scroll',()=>{document.title='W'+Math.round(window.scrollY)});\
                      </script></body></html>",
-                ),
-                "/" => (
-                    "text/html",
-                    "<!doctype html><html><head><title>IDTest</title></head><body style='margin:0'>\
+                    ),
+                    "/" => (
+                        "text/html",
+                        "<!doctype html><html><head><title>IDTest</title></head><body style='margin:0'>\
                      <a id='pop' target='_blank' href='/popup-hdrs' style='display:block;width:300px;height:120px;background:#eee'>open</a>\
                      <script>fetch('/page-hdrs');const w=new Worker('/worker.js');\
                      w.onmessage=()=>{document.title='ID_DONE'};</script></body></html>",
-                ),
-                _ => ("text/plain", "ok"),
-            };
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(resp.as_bytes());
+                    ),
+                    _ => ("text/plain", "ok"),
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+            });
         }
     });
 
     let dir = std::env::temp_dir().join(format!("sage-w49-p27-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-    let state = {
-        let _dl = BP8_DOWNLOADS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.new(|_| WorkbenchState::new(rt))
-    };
+    let state = cx.new(|_| WorkbenchState::new(rt));
     let mut slot = None;
     let win = cx.add_window(|w, cx| {
         let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 91, w, cx));
@@ -2750,20 +2763,14 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         let popv = popup
             .get(hdr)
             .unwrap_or_else(|| panic!("PP1: popup missing {hdr}"));
-        let wv = worker
-            .get(hdr)
-            .unwrap_or_else(|| panic!("PP1: worker missing {hdr}"));
-        let nv = nested
-            .get(hdr)
-            .unwrap_or_else(|| panic!("W53-P3-5: nested worker missing {hdr}"));
         assert_eq!(popv, pv, "PP1: popup {hdr} must match page");
-        assert_eq!(wv, pv, "PP1: worker {hdr} must match page");
-        assert_eq!(nv, pv, "W53-P3-5: nested worker {hdr} must match page");
         assert!(
             !pv.contains("HeadlessChrome"),
             "PP1: {hdr} must never expose HeadlessChrome: {pv}"
         );
     }
+    assert_worker_hints_never_contradict_page(page, worker, nested);
+    let desktop_ua = p_ua.clone();
     drop(g);
     // Scope Cut 1 / P2-5: scrolled page with a closed-shadow-root password field must attach a
     // PNG whose password pixels are solid-masked (#18181b), never leaking raw #00ff00 pixels.
@@ -2934,5 +2941,98 @@ fn w49_p2_7_worker_and_page_share_identical_client_identity(cx: &mut gpui::TestA
         "PP2: 5-tick burst after timeout must advance (y1={y1}, y2={y2}) AND repaint quickly (repainted={repainted}, elapsed={:?})",
         burst_t0.elapsed()
     );
+
+    // W57-P2-1: switching the tab to Mobile flips dedicated and nested worker identity with the
+    // page (workers inherit the page override; Sage no longer pins desktop identity on them).
+    for sel in [
+        "browser-menu-trigger",
+        "browser-menu-device",
+        "browser-vp-mobile",
+    ] {
+        let b = vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("W57-P2-1: {sel} bounds"));
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let frame_px_w = |vcx: &VisualTestContext| {
+        bp.read_with(vcx, |b, _| {
+            b.preview_thumbnail()
+                .map(|img| u32::from(img.size(0).width))
+        })
+    };
+    let vp_dl = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while std::time::Instant::now() < vp_dl && frame_px_w(&vcx).is_none_or(|w| w > 4 * 390) {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        frame_px_w(&vcx).is_some_and(|w| w <= 4 * 390),
+        "W57-P2-1 setup: Mobile 390 CSS px viewport must be applied (frame px w={:?})",
+        frame_px_w(&vcx)
+    );
+    captured.lock().unwrap().clear();
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{host_addr}/"), w, cx);
+    });
+    let mobile_dl = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < mobile_dl {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let g = captured.lock().unwrap();
+        if ["/page-hdrs", "/worker-hdrs", "/nested-worker-hdrs"]
+            .iter()
+            .all(|k| g.contains_key(*k))
+        {
+            break;
+        }
+        drop(g);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    let g = captured.lock().unwrap();
+    let (m_page, m_worker, m_nested) = (
+        g.get("/page-hdrs").expect("W57-P2-1: mobile page fetch"),
+        g.get("/worker-hdrs")
+            .expect("W57-P2-1: mobile worker fetch"),
+        g.get("/nested-worker-hdrs")
+            .expect("W57-P2-1: mobile nested worker fetch"),
+    );
+    let m_ua = m_page.get("user-agent").expect("mobile page user-agent");
+    assert!(
+        m_ua.contains("Android") && m_ua.contains("Mobile Safari/") && *m_ua != desktop_ua,
+        "W57-P2-1: Mobile mode must flip the page UA (got {m_ua})"
+    );
+    assert_eq!(
+        m_page.get("sec-ch-ua-mobile").map(String::as_str),
+        Some("?1")
+    );
+    assert_eq!(
+        (m_worker.get("user-agent"), m_nested.get("user-agent")),
+        (Some(m_ua), Some(m_ua)),
+        "W57-P2-1: Mobile mode must flip dedicated and nested worker UA with the page"
+    );
+    assert_worker_hints_never_contradict_page(m_page, m_worker, m_nested);
+    drop(g);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// W57-P2-1: worker client-hint headers are never hand-injected. Stock Chrome sends none from
+/// dedicated workers; any that Chromium does send must match the owning page.
+fn assert_worker_hints_never_contradict_page(
+    page: &std::collections::HashMap<String, String>,
+    worker: &std::collections::HashMap<String, String>,
+    nested: &std::collections::HashMap<String, String>,
+) {
+    for hdr in ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"] {
+        for (who, hdrs) in [("worker", worker), ("nested worker", nested)] {
+            assert!(
+                hdrs.get(hdr).is_none_or(|v| Some(v) == page.get(hdr)),
+                "W57-P2-1: {who} {hdr} {:?} contradicts page {:?}",
+                hdrs.get(hdr),
+                page.get(hdr)
+            );
+        }
+    }
 }

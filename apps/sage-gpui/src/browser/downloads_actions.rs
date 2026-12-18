@@ -185,7 +185,7 @@ pub fn remove_download(id: u64) -> bool {
 }
 
 pub fn clear_finished_downloads() -> usize {
-    let (count, stale, store) = {
+    let (count, unseen_dropped, stale, store) = {
         let mut g = lock_downloads();
         let removed = g.registry.clear_finished();
         let mut stale = Vec::new();
@@ -197,7 +197,11 @@ pub fn clear_finished_downloads() -> usize {
         }
         let persisted_n = g.persisted.len();
         g.persisted.clear();
-        (removed.len() + persisted_n, stale, g.history_store.clone())
+        // An unseen marker with no row left would pin an empty Downloads button (KK2).
+        let unseen_dropped =
+            g.registry.entries.is_empty() && std::mem::take(&mut g.unseen_finished);
+        let count = removed.len() + persisted_n;
+        (count, unseen_dropped, stale, g.history_store.clone())
     };
     if !stale.is_empty() || store.is_some() {
         let _ = submit_download(move || {
@@ -209,7 +213,7 @@ pub fn clear_finished_downloads() -> usize {
             }
         });
     }
-    if count > 0 {
+    if count > 0 || unseen_dropped {
         bump_revision();
     }
     count

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::sync::{Arc, Mutex, TryLockError, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -19,7 +19,9 @@ use super::chromium_launch::{ClientIdentity, LaunchedTarget, spawn_headless_targ
 use super::popup_target::{PopupTargetAction, classify_popup_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 pub(super) use super::shared_host_ops::apply_client_identity;
-use super::shared_host_ops::{close_target_async, identity_trace};
+use super::shared_host_ops::{
+    PageSessions, close_target_async, detach_session_async, identity_trace,
+};
 
 const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 
@@ -36,6 +38,7 @@ pub(super) struct SharedBrowserHost {
     popup_senders: PopupSenderMap,
     destroyed_flags: DestroyedFlagMap,
     creating_count: Arc<AtomicUsize>,
+    page_sessions: Arc<Mutex<PageSessions>>,
     window_chrome_overhead: Mutex<HashMap<i64, (u32, u32)>>,
     window_dims: Mutex<HashMap<i64, (u32, u32)>>,
     window_resize_warned: AtomicBool,
@@ -144,8 +147,13 @@ impl SharedBrowserHost {
         let session_id = self.bus.attach_target_id(target_id).inspect_err(|_| {
             self.close_page_target(target_id, None);
         })?;
-        apply_client_identity(&self.bus, &session_id, &self.client_identity, false);
+        apply_client_identity(&self.bus, &session_id, &self.client_identity, None);
+        lock(&self.page_sessions).claim(&self.bus, target_id, &session_id);
         Ok(session_id)
+    }
+
+    pub(super) fn bring_to_front(&self, session_id: &str, force: bool) {
+        lock(&self.page_sessions).bring_to_front(&self.bus, session_id, force);
     }
 
     pub(super) fn close_page_target(&self, target_id: &str, session_id: Option<&str>) {
@@ -166,6 +174,7 @@ impl SharedBrowserHost {
         let senders = Arc::clone(&self.popup_senders);
         let destroyed = Arc::clone(&self.destroyed_flags);
         let creating = Arc::clone(&self.creating_count);
+        let pages = Arc::clone(&self.page_sessions);
         self.bus
             .set_browser_event_handler(Box::new(move |msg: Value| {
                 if super::downloads_ops::handle_cdp_download_event(&msg) {
@@ -187,9 +196,13 @@ impl SharedBrowserHost {
                         identity_trace(format_args!(
                             "Target.attachedToTarget parent_sid={parent_sid} child_sid={sid} type={ttype:?} waiting={waiting} url={url}"
                         ));
-                        let is_worker =
-                            matches!(ttype, Some("worker" | "shared_worker" | "service_worker"));
-                        apply_client_identity(&bus, sid, &identity, is_worker);
+                        let tid = ptr_str("/params/targetInfo/targetId").unwrap_or("");
+                        let duplicate = ttype == Some("page") && lock(&pages).note_attached(tid, sid);
+                        if duplicate {
+                            detach_session_async(&bus, sid);
+                            return;
+                        }
+                        apply_client_identity(&bus, sid, &identity, ttype);
                         // W53-P3-5: recurse auto-attach on iframes/workers without `filter` so
                         // nested dedicated workers inherit client identity before running.
                         if matches!(ttype, Some("iframe" | "worker")) {
@@ -213,6 +226,7 @@ impl SharedBrowserHost {
                     && let Some(tid) = ptr_str("/params/targetId")
                 {
                     lock(&known).remove(tid);
+                    lock(&pages).forget(tid);
                     lock(&senders).remove(tid);
                     if let Some(flag) = lock(&destroyed).remove(tid) {
                         flag.store(true, Ordering::Release);
@@ -313,6 +327,16 @@ pub fn shared_host_is_alive() -> bool {
     live_shared_host().is_some()
 }
 
+/// Returns `true` while the shared host runs or a launch holds its slot. A tab dropped mid-launch
+/// still publishes a host when its launch completes, which `shared_host_is_alive` cannot see.
+pub fn shared_host_is_alive_or_launching() -> bool {
+    match SHARED_HOST.try_lock() {
+        Ok(slot) => slot.upgrade().is_some_and(|h| h.is_alive()),
+        Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Poisoned(p)) => p.into_inner().upgrade().is_some_and(|h| h.is_alive()),
+    }
+}
+
 /// Returns real resident memory (bytes) of the shared Chromium process tree (`W6`/`P2-4`),
 /// or `0` when the shared host is not running or is currently launching/restarting.
 pub fn shared_host_memory_bytes() -> u64 {
@@ -395,6 +419,7 @@ pub(super) fn acquire_shared_host_tab(
         popup_senders: Default::default(),
         destroyed_flags: Default::default(),
         creating_count: Default::default(),
+        page_sessions: Default::default(),
         window_chrome_overhead: Default::default(),
         window_dims: Default::default(),
         window_resize_warned: AtomicBool::new(false),

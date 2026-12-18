@@ -24,6 +24,7 @@ pub(super) struct WorkerCtx {
 
 impl WorkerCtx {
     pub(super) fn ensure_screencast(&mut self, s: &mut ChromiumSession) {
+        s.ensure_front(false);
         if s.screencast_active
             || self.screencast_failures >= 2
             || self.screencast_retry_at.is_some_and(|t| Instant::now() < t)
@@ -58,7 +59,14 @@ impl WorkerCtx {
         is_navigation: bool,
     ) -> bool {
         match res.map(|snap| LiveFrame::decode(snap, &self.svg)) {
-            Ok(Ok(frame)) => self.ok(|b| b.frame = Some((seq, frame))),
+            // The batch holds one frame. A screencast tick (seq 0) must never overwrite a pending
+            // navigation/command frame: the pane drops seq-0 frames until that frame made the
+            // surface live, so a static page would stay blank until its next repaint.
+            Ok(Ok(frame)) => self.ok(|b| {
+                if seq != 0 || b.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
+                    b.frame = Some((seq, frame));
+                }
+            }),
             Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
             Err(err) => self.err(seq, err, is_navigation),
         }

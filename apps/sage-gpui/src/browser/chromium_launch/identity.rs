@@ -17,7 +17,6 @@ const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
 pub(in crate::browser) struct ClientIdentity {
     pub ua_override: Value,
     pub mobile_ua_override: Value,
-    pub worker_extra_headers: Value,
 }
 
 impl ClientIdentity {
@@ -47,10 +46,6 @@ fn derive_mobile_ua(desktop_ua: &str) -> String {
     } else {
         swapped.replace("Safari/", "Mobile Safari/")
     }
-}
-
-fn quote_sf_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn replace_headless_brand(list: &Value) -> Vec<Value> {
@@ -90,25 +85,6 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("");
-    let sec_ch_ua = brands
-        .iter()
-        .filter_map(|b| {
-            Some(format!(
-                "{};v={}",
-                quote_sf_string(b["brand"].as_str()?),
-                quote_sf_string(b["version"].as_str()?)
-            ))
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let worker_extra_headers = json!({
-        "headers": {
-            "User-Agent": ua,
-            "Sec-CH-UA": sec_ch_ua,
-            "Sec-CH-UA-Mobile": if mobile { "?1" } else { "?0" },
-            "Sec-CH-UA-Platform": quote_sf_string(platform),
-        }
-    });
     let mobile_ua = derive_mobile_ua(&ua);
     let mobile_ua_override = json!({
         "userAgent": mobile_ua,
@@ -142,7 +118,6 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
             }
         }),
         mobile_ua_override,
-        worker_extra_headers,
     })
 }
 

@@ -13,51 +13,84 @@ use sage_gpui::browser::BrowserPane;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 
+/// Both contracts drive a visible tab in the one process-wide shared Chromium host. Two
+/// concurrently visible test tabs share its headless window, so each `Page.bringToFront`
+/// backgrounds the other and stalls its compositor (never the case in the app, which shows one
+/// visible standard tab). Hold this guard for the whole test.
+static SHARED_HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial_shared_host() -> std::sync::MutexGuard<'static, ()> {
+    let guard = SHARED_HOST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sage_gpui::browser::shared_host_is_alive_or_launching() {
+        assert!(
+            Instant::now() < deadline,
+            "previous browser test leaked a live shared Chromium host"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    guard
+}
+
+/// Serves `route(path) -> (content type, body)` on loopback, one thread per connection: Chrome
+/// preconnects sockets it may never use, and a serial `read` on one would stall every request.
+fn serve_loopback(route: fn(&str) -> (&'static str, &'static str)) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().take(64).flatten() {
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let Ok(n) = s.read(&mut buf) else { return };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                let (ct, body) = route(path);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+            });
+        }
+    });
+    addr
+}
+
 /// Real-Chromium GPUI end-to-end contract test. Run outside the sandbox with:
 /// `cargo test -p sage-gpui --test browser_annotation_zoom_contracts w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_clear -- --nocapture`
 #[gpui::test]
 fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_clear(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _serial = serial_shared_host();
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let addr = listener.local_addr().unwrap();
-    let _srv = std::thread::spawn(move || {
-        for stream in listener.incoming().take(64).flatten() {
-            let mut s = stream;
-            let mut buf = [0u8; 4096];
-            let Ok(n) = s.read(&mut buf) else { continue };
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let path = req
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .unwrap_or("/");
-            let (ct, body) = match path {
-                "/nav-replace" => (
-                    "text/html",
-                    "<!doctype html><html><head><title>Replaced</title></head><body>\
+    let addr = serve_loopback(|path| match path {
+        "/nav-replace" => (
+            "text/html",
+            "<!doctype html><html><head><title>Replaced</title></head><body>\
                      <script>history.replaceState(null,'','/nav-replace#clean');</script>\
                      <h1>Done</h1></body></html>",
-                ),
-                "/raw-json" => ("application/json", r#"{"ok":true}"#),
-                "/zoom-static" => (
-                    "text/html",
-                    "<!doctype html><html><head><title>ZoomStatic</title></head>\
+        ),
+        "/raw-json" => ("application/json", r#"{"ok":true}"#),
+        "/zoom-static" => (
+            "text/html",
+            "<!doctype html><html><head><title>ZoomStatic</title></head>\
                      <body style='margin:0;background:#fff;font-size:16px'>Static</body></html>",
-                ),
-                "/zoom-anim" => (
-                    "text/html",
-                    "<!doctype html><html><head><title>ZoomAnim</title></head>\
+        ),
+        "/zoom-anim" => (
+            "text/html",
+            "<!doctype html><html><head><title>ZoomAnim</title></head>\
                      <body style='margin:0;background:#fff;font-size:16px'>\
                      <div id='c'>0</div>\
                      <script>let n=0;setInterval(()=>{n++;document.getElementById('c').textContent=String(n);},80);</script>\
                      </body></html>",
-                ),
-                _ => (
-                    "text/html",
-                    "<!doctype html><html style='scroll-behavior:smooth'><head><title>SY:0</title></head>\
+        ),
+        _ => (
+            "text/html",
+            "<!doctype html><html style='scroll-behavior:smooth'><head><title>SY:0</title></head>\
                      <body style='margin:0;height:2400px;background:#fff'>\
                      <button id='go' onclick=\"document.title='ARMED';setTimeout(()=>location='/nav-replace',3000)\" \
                       style='position:fixed;top:0;left:0;width:36px;height:36px;border:0;background:#eee'>go</button>\
@@ -68,14 +101,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                      <div style='position:fixed;bottom:0;left:0;right:0;height:150px;background:#2244aa'>BottomBand</div>\
                      <script>window.addEventListener('scroll',()=>{document.title='SY:'+Math.round(window.scrollY);});</script>\
                      </body></html>",
-                ),
-            };
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(resp.as_bytes());
-        }
+        ),
     });
 
     let dir = std::env::temp_dir().join(format!("sage-w51-a-{}", uuid::Uuid::new_v4()));
@@ -112,9 +138,18 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         }
         std::thread::sleep(Duration::from_millis(60));
     }
-    let frame_b = vcx
-        .debug_bounds("browser-live-frame")
-        .expect("live frame mounted");
+    let frame_b = vcx.debug_bounds("browser-live-frame").unwrap_or_else(|| {
+        panic!(
+            "live frame mounted (url={:?} title={:?} toasts={:?})",
+            bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+            bp.read_with(&vcx, |b, _| b.tab_title()),
+            state.read_with(&vcx, |s, _| s
+                .toasts
+                .iter()
+                .map(|t| t.message.clone())
+                .collect::<Vec<_>>())
+        )
+    });
     let frame_y = f32::from(frame_b.origin.y);
     assert_eq!(
         bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
@@ -341,23 +376,35 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         vcx.debug_bounds("browser-annotation-mark-3").is_some(),
         "W50-P2-2 setup: mark 3 must exist before page-initiated navigation fires"
     );
+    // The address bar can show the replaced URL (`nav_meta`) one batch before the new
+    // document's first frame, whose nav generation is what clears the marks; wait for both.
+    let annotations_cleared = |vcx: &mut VisualTestContext| {
+        [
+            "browser-annotation-mark-1",
+            "browser-annotation-mark-2",
+            "browser-annotation-mark-3",
+        ]
+        .into_iter()
+        .all(|mark| vcx.debug_bounds(mark).is_none())
+            && !bp.read_with(vcx, |b, _| b.is_comment_mode_active())
+    };
     let nav_dl = Instant::now() + Duration::from_secs(8);
     while Instant::now() < nav_dl {
         pump(&mut vcx);
         if bp.read_with(&vcx, |b, _| {
             b.current_url()
                 .is_some_and(|u| u.ends_with("/nav-replace#clean"))
-        }) {
+        }) && annotations_cleared(&mut vcx)
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        vcx.debug_bounds("browser-annotation-mark-1").is_none()
-            && vcx.debug_bounds("browser-annotation-mark-2").is_none()
-            && vcx.debug_bounds("browser-annotation-mark-3").is_none()
-            && !bp.read_with(&vcx, |b, _| b.is_comment_mode_active()),
-        "W50-P2-2: page-initiated nav followed by replaceState must clear annotation mode"
+        annotations_cleared(&mut vcx),
+        "W50-P2-2: page-initiated nav followed by replaceState must clear annotation mode \
+         (url={:?})",
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned))
     );
     assert_eq!(
         bp.read_with(&vcx, |b, _| b.tab_title()).as_deref(),
@@ -403,45 +450,30 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// W52-P2-5: Separate zoom-150% sharpness check comparing static captureScreenshot vs animated
-/// Page.screencastFrame pixel widths (verified by distinct `Arc<RenderImage>` pointer).
+/// W52-P2-5 / W57-P2-2: zoom 150%: the first new frame after the zoom settles is the sharp
+/// `SetViewport` capture (DPR x zoom pixels); animated `Page.screencastFrame`s then stream at
+/// Chromium's host-DSF resolution with no `captureScreenshot` on the frame path (scope cut).
 /// Run outside the sandbox with:
 /// `cargo test -p sage-gpui --test browser_annotation_zoom_contracts r4_zoom_150_sharpness_capture_vs_screencast -- --nocapture`
 #[gpui::test]
 fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_shared_host();
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let addr = listener.local_addr().unwrap();
-    let _srv = std::thread::spawn(move || {
-        for stream in listener.incoming().take(32).flatten() {
-            let mut s = stream;
-            let mut buf = [0u8; 4096];
-            let Ok(n) = s.read(&mut buf) else { continue };
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let path = req
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .unwrap_or("/");
-            let body = if path == "/zoom-anim" {
-                "<!doctype html><html><head><title>ZoomAnim</title></head>\
+    let addr = serve_loopback(|path| {
+        let body = if path == "/zoom-anim" {
+            "<!doctype html><html><head><title>ZoomAnim</title></head>\
                  <body style='margin:0;background:#fff;font-size:16px'>\
                  <div id='c'>0</div>\
                  <script>let n=0;setInterval(()=>{n++;document.getElementById('c').textContent=String(n);},80);</script>\
                  </body></html>"
-            } else {
-                "<!doctype html><html><head><title>ZoomStatic</title></head>\
+        } else {
+            "<!doctype html><html><head><title>ZoomStatic</title></head>\
                  <body style='margin:0;background:#fff;font-size:16px'>Static\
                  <script>const sync=()=>{document.title='ZS:'+Math.round(window.innerWidth)+':'+window.devicePixelRatio;};sync();window.addEventListener('resize',sync);</script>\
                  </body></html>"
-            };
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(resp.as_bytes());
-        }
+        };
+        ("text/html", body)
     });
 
     let dir = std::env::temp_dir().join(format!("sage-w53-r4-{}", uuid::Uuid::new_v4()));
@@ -567,10 +599,11 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
                 .map(|img| std::sync::Arc::as_ptr(&img) as usize)
         })
         .expect("R4: initial ZoomAnim frame present");
-    let captures_before = sage_gpui::browser::screenshot_capture_count();
+    let captures = |vcx: &VisualTestContext| bp.read_with(vcx, |b, _| b.screenshot_capture_count());
+    let captures_before = captures(&vcx);
     let sc_start = Instant::now();
     let sc_dl = sc_start + Duration::from_secs(4);
-    let mut screencast_px_w = None;
+    let mut screencast_min_w: Option<u32> = None;
     let mut distinct_frames = 0u32;
     let mut last_ptr = initial_ptr;
     while Instant::now() < sc_dl {
@@ -586,32 +619,45 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
         {
             last_ptr = ptr;
             distinct_frames += 1;
-            screencast_px_w = Some(screencast_px_w.unwrap_or(0).max(w));
+            screencast_min_w = Some(screencast_min_w.map_or(w, |m| m.min(w)));
         }
-        if sc_start.elapsed() >= Duration::from_secs(2) && screencast_px_w.is_some() {
+        if sc_start.elapsed() >= Duration::from_secs(2) && screencast_min_w.is_some() {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let captures_during_2s =
-        sage_gpui::browser::screenshot_capture_count().saturating_sub(captures_before);
-    let screencast_px_w =
-        screencast_px_w.expect("R4: animated page must push a distinct screencast frame");
+    let captures_during_2s = captures(&vcx).saturating_sub(captures_before);
+    let screencast_min_w =
+        screencast_min_w.expect("R4: animated page must push a distinct screencast frame");
     let min_px_w = (0.95 * draw_w * win_scale) as u32;
+    let host_dsf_min_w = (0.95 * (draw_w / 1.5) * win_scale) as u32;
     println!(
-        "R4 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} capture_px_w={capture_px_w} screencast_px_w={screencast_px_w} distinct_frames={distinct_frames} captures_2s={captures_during_2s}"
-    );
-    assert!(
-        captures_during_2s <= 1,
-        "W56-P2-1: 2s animated screencast at 150% zoom must trigger at most 1 captureScreenshot, got {captures_during_2s} over {distinct_frames} frames"
+        "R4 zoom=150% draw_w={draw_w} scale={win_scale} min_px_w={min_px_w} host_dsf_min_w={host_dsf_min_w} capture_px_w={capture_px_w} screencast_min_w={screencast_min_w} distinct_frames={distinct_frames} captures_2s={captures_during_2s}"
     );
     assert!(
         capture_px_w >= min_px_w,
-        "R4: capture frame width {capture_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
+        "R4: first frame after zoom settles {capture_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
     );
     assert!(
-        screencast_px_w >= min_px_w,
-        "R4: screencast frame width {screencast_px_w} < 0.95 * {draw_w} * {win_scale} ({min_px_w})"
+        distinct_frames >= 5,
+        "W57-P2-2: animated page must stream screencast frames at 150% zoom (got {distinct_frames})"
+    );
+    assert_eq!(
+        captures_during_2s, 0,
+        "W57-P2-2: streaming screencast frames must never run captureScreenshot ({distinct_frames} frames)"
+    );
+    assert!(
+        screencast_min_w >= host_dsf_min_w,
+        "W57-P2-2: every screencast frame must be at least host-DSF resolution: {screencast_min_w} < {host_dsf_min_w}"
+    );
+    let img_after = vcx
+        .debug_bounds("browser-live-img")
+        .expect("OO3: live img bounds after screencast frames");
+    assert!(
+        (f32::from(img_after.size.width) - f32::from(live_frame.size.width)).abs() <= 8.0,
+        "OO3: zoom 150% screencast frames must still fill the pane ({:?} vs {:?})",
+        img_after.size.width,
+        live_frame.size.width
     );
 
     let _ = std::fs::remove_dir_all(&dir);
