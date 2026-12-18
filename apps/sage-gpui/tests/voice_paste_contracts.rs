@@ -11,6 +11,9 @@
 //! 3. `Ctrl+V` / `Paste` clipboard classification & live Composer paste: text and rich text+image
 //!    never swallowed, image-only attaches thumbnail chip without binary garbage, and unsupported
 //!    image formats emit a clear error toast instead of failing silently.
+//! 4. The real `--voice-worker` keeps a microphone dictation session alive through WASAPI
+//!    data-discontinuity glitches: it streams audio levels and ends only when told to stop
+//!    (regression: every cpal `Xrun` ended the session as "Microphone disconnected").
 
 use std::fs;
 use std::path::PathBuf;
@@ -898,4 +901,69 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
+}
+
+/// Drives the compiled `sage-gpui --voice-worker` over its real stdio protocol against the host's
+/// default microphone. Hosts with no capture device (CI) have nothing to capture and return early.
+#[test]
+fn voice_worker_session_survives_capture_glitches_until_stopped() {
+    use sage_voice::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
+    use std::process::{Command, Stdio};
+
+    if sage_voice::list_input_devices()
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return;
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
+        .arg(VOICE_WORKER_ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn voice worker");
+    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let reader = std::thread::spawn(move || {
+        let mut events = Vec::new();
+        while let Ok(Some(ev)) = read_frame::<WorkerEvent>(&mut stdout) {
+            let ended = matches!(ev, WorkerEvent::SessionEnded { .. });
+            events.push(ev);
+            if ended {
+                break;
+            }
+        }
+        events
+    });
+    let session_id = || "contract-session".to_owned();
+    let start = WorkerCommand::StartSession {
+        session_id: session_id(),
+        device_id: None,
+    };
+    write_frame(&mut stdin, &start).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let stop = WorkerCommand::StopSession {
+        session_id: session_id(),
+        flush: false,
+    };
+    // A worker that already ended the session may have closed stdin; the events decide.
+    let _ = write_frame(&mut stdin, &stop);
+    let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
+    let events = reader.join().unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+
+    let count = |f: fn(&WorkerEvent) -> bool| events.iter().filter(|e| f(e)).count();
+    let errors = count(|e| matches!(e, WorkerEvent::Error { .. }));
+    assert_eq!(errors, 0, "capture must not fail: {events:?}");
+    let levels = count(|e| matches!(e, WorkerEvent::AudioLevel { .. }));
+    assert!(
+        levels >= 20,
+        "expected ~30 Hz audio levels for 2.5 s, got {levels}"
+    );
+    assert!(
+        matches!(events.last(), Some(WorkerEvent::SessionEnded { reason, .. }) if reason == "cancelled"),
+        "session must end only on Stop, got {:?}",
+        events.last()
+    );
 }

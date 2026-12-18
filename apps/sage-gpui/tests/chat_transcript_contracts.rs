@@ -23,6 +23,8 @@
 //! 10. User bubble fenced code blocks strip ` ``` ` delimiters, handle clamped unclosed fences,
 //!     and preserve Find occurrence counts across segments (S-70); split composer footer drops
 //!     `"Work in"` and tightens pill spacing.
+//! 11. A Thought whose summary is empty or redacted renders as a static row with no disclosure
+//!     chevron or click target, while a Thought with a summary keeps its expand/collapse toggle.
 
 use gpui::{AbsoluteLength, AppContext as _, DefiniteLength, Overflow, TestAppContext, px};
 use gpui_component::ActiveTheme as _;
@@ -3283,6 +3285,132 @@ rl.on('line', (line) => {{
             count_rpc("thread/fork"),
             forks_before_auth,
             "P2-6: signed-out resume error must NEVER trigger lazy re-fork"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, VisualTestContext};
+    use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+
+    let base = std::env::temp_dir().join(format!("sage-thought-{}", Uuid::new_v4()));
+    let (profile, ws) = (base.join("profile"), base.join("ws"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&ws).unwrap().project.unwrap();
+    let cid = rt.create_chat(&proj.id).unwrap();
+    let mut page = rt.load_chat_page(&proj.id, &cid).unwrap();
+    let sid = SageAgentSessionId::parse("sess-thought").unwrap();
+    let tid = SageTurnId::parse("t-thought").unwrap();
+    let thought = |id: &str, ordinal: u64, summary: &str| ItemProjection {
+        id: SageItemId::parse(id).unwrap(),
+        project_id: SageProjectId::parse(&proj.id).unwrap(),
+        chat_id: SageChatId::parse(&cid).unwrap(),
+        session_id: sid.clone(),
+        turn_id: tid.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: ItemLifecycle::Completed,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1_000,
+        updated_at: 4_000,
+        terminal_at: Some(4_000),
+        tool_state: None,
+        content: ItemContent::ThoughtSummary {
+            summary: SafeText::new("thought", summary).unwrap(),
+            duration_ms: Some(3_000),
+            estimated_tokens: None,
+        },
+    };
+    page.turns = BoundedVec::new(
+        "turns",
+        vec![TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid.clone(),
+            session_id: sid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            state: TurnState::Running,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at: 4_000,
+            terminal_at: None,
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new(
+                "items",
+                vec![
+                    thought("i-th-empty", 1, " \n \n "),
+                    thought("i-th-full", 2, "Weighing the two options."),
+                ],
+            )
+            .unwrap(),
+            activities: BoundedVec::default(),
+            browser_operations: BoundedVec::default(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        }],
+    )
+    .unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let state = cx.new(|_| {
+        let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.active_chat_id = Some(cid.clone());
+        s.sidebar_collapsed = true;
+        s.transcript_display.tool_turn_display = sage_workbench_store::ToolTurnDisplay::Grouped;
+        s.transcript_display.auto_expand_reasoning = false;
+        s.transcript_display.collapse_completed_tool_turns = false;
+        s.chat_pages
+            .insert(cid.clone(), LoadedChat { page, cache, view });
+        s
+    });
+    let st_win = state.clone();
+    let (_host, vcx) =
+        cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+    };
+    settle(vcx);
+
+    // (row, chevron, body, toggles): only a Thought with a summary is a disclosure.
+    for (row, chev, body, toggles) in [
+        (
+            "primary-t-i-th-empty",
+            "primary-t-i-th-empty-chevron",
+            "thought-md-primary-i-th-empty-body",
+            false,
+        ),
+        (
+            "primary-t-i-th-full",
+            "primary-t-i-th-full-chevron",
+            "thought-md-primary-i-th-full-body",
+            true,
+        ),
+    ] {
+        let at = vcx.debug_bounds(row).expect(row).center();
+        assert_eq!(vcx.debug_bounds(chev).is_some(), toggles, "{chev}");
+        assert!(vcx.debug_bounds(body).is_none(), "{body} starts collapsed");
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+        assert_eq!(
+            vcx.debug_bounds(body).is_some(),
+            toggles,
+            "{body} after click"
         );
     }
     let _ = std::fs::remove_dir_all(&base);

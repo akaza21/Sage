@@ -1,8 +1,8 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream, StreamConfig};
+use cpal::{ErrorKind, SampleFormat, Stream, StreamConfig};
 
 use crate::error::VoiceError;
 use crate::protocol::VoiceInputDevice;
@@ -12,6 +12,31 @@ use crate::ring_buffer::{
 };
 
 pub(crate) const MAX_INPUT_DEVICES: usize = 32;
+
+/// Classifies a cpal stream-callback error: `None` for recoverable glitches the stream keeps
+/// running through (WASAPI reports every `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` as `Xrun`),
+/// or the fatal [`VoiceError`] that must end the dictation session.
+pub fn capture_stream_error(err: &cpal::Error) -> Option<VoiceError> {
+    match err.kind() {
+        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => None,
+        _ => Some(match capture_device_error(err) {
+            VoiceError::OpenStream(detail) => VoiceError::CaptureStream(detail),
+            mapped => mapped,
+        }),
+    }
+}
+
+/// Maps a cpal device/stream error to an actionable [`VoiceError`].
+fn capture_device_error(err: &cpal::Error) -> VoiceError {
+    match err.kind() {
+        ErrorKind::PermissionDenied => VoiceError::MicrophonePermissionDenied,
+        ErrorKind::DeviceBusy => VoiceError::MicrophoneBusy,
+        ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => {
+            VoiceError::MicrophoneDisconnected
+        }
+        _ => VoiceError::OpenStream(err.to_string()),
+    }
+}
 
 pub fn list_input_devices() -> Result<Vec<VoiceInputDevice>, VoiceError> {
     let host = cpal::default_host();
@@ -74,7 +99,7 @@ pub(crate) struct AudioCapture {
     consumer: AudioRingConsumer,
     rms_bits: Arc<AtomicU32>,
     peak_rms_bits: Arc<AtomicU32>,
-    stream_failed: Arc<AtomicBool>,
+    fatal_error: Arc<OnceLock<String>>,
 }
 
 impl AudioCapture {
@@ -90,7 +115,7 @@ impl AudioCapture {
         let (producer, consumer) = audio_ring(MAX_AUDIO_RING_SAMPLES);
         let rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let peak_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
-        let stream_failed = Arc::new(AtomicBool::new(false));
+        let fatal_error = Arc::new(OnceLock::new());
         let stream = build_stream(
             &device,
             config,
@@ -100,17 +125,20 @@ impl AudioCapture {
             producer,
             Arc::clone(&rms_bits),
             Arc::clone(&peak_rms_bits),
-            Arc::clone(&stream_failed),
+            Arc::clone(&fatal_error),
         )?;
         stream
             .play()
-            .map_err(|err| VoiceError::StartCapture(err.to_string()))?;
+            .map_err(|err| match capture_device_error(&err) {
+                VoiceError::OpenStream(detail) => VoiceError::StartCapture(detail),
+                mapped => mapped,
+            })?;
         Ok(Self {
             _stream: stream,
             consumer,
             rms_bits,
             peak_rms_bits,
-            stream_failed,
+            fatal_error,
         })
     }
 
@@ -129,8 +157,9 @@ impl AudioCapture {
         }
     }
 
-    pub(crate) fn has_failed(&self) -> bool {
-        self.stream_failed.load(Ordering::Relaxed)
+    /// Returns the actionable message of the first fatal stream error, if capture has stopped.
+    pub(crate) fn fatal_error(&self) -> Option<&str> {
+        self.fatal_error.get().map(String::as_str)
     }
 }
 
@@ -172,12 +201,14 @@ fn build_stream(
     producer: AudioRingProducer,
     rms_bits: Arc<AtomicU32>,
     peak_rms_bits: Arc<AtomicU32>,
-    stream_failed: Arc<AtomicBool>,
+    fatal_error: Arc<OnceLock<String>>,
 ) -> Result<Stream, VoiceError> {
-    let err_flag = Arc::clone(&stream_failed);
-    let err_fn = move |err: cpal::Error| {
-        tracing::warn!(?err, "microphone input stream error");
-        err_flag.store(true, Ordering::Relaxed);
+    let err_fn = move |err: cpal::Error| match capture_stream_error(&err) {
+        None => tracing::debug!(?err, "recoverable microphone stream glitch"),
+        Some(fatal) => {
+            tracing::warn!(?err, "microphone input stream error");
+            let _ = fatal_error.set(fatal.to_string());
+        }
     };
     let mut resampler = StreamResampler::new(sample_rate, channels);
     let mut scratch_in: Vec<f32> = Vec::with_capacity(4096);
@@ -234,5 +265,5 @@ fn build_stream(
             return Err(VoiceError::UnsupportedSampleFormat(format!("{other:?}")));
         }
     };
-    stream.map_err(|err| VoiceError::OpenStream(err.to_string()))
+    stream.map_err(|err| capture_device_error(&err))
 }

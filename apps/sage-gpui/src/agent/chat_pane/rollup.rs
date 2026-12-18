@@ -1,4 +1,5 @@
 //! Collapsible timed Thought (`Brain` + `Thinking/Thought for Xs`) and unified tool Rollup blocks.
+//! A Thought with an empty or redacted summary renders as a static row with no disclosure.
 
 use std::collections::HashMap;
 
@@ -57,12 +58,15 @@ pub(super) fn render_thought(
         (false, Some(d)) => format!("Thought for {d}"),
         (false, None) => "Thought".to_owned(),
     };
+    let normalized_summary = normalize_thought_summary(summary);
+    let expandable = !normalized_summary.is_empty();
     let header = disclosure_header(
         DisclosureProps {
             key,
             icon: Some(AssetIcon::Brain),
             label: label.into(),
             open,
+            expandable,
             live,
             shimmer_phase,
             palette,
@@ -72,7 +76,6 @@ pub(super) fn render_thought(
             toggle_disclosure(&mut this.thought_overrides, k, default_open);
         },
     );
-    let normalized_summary = normalize_thought_summary(summary);
     let preview_line = live
         .then(|| {
             normalized_summary
@@ -92,20 +95,26 @@ pub(super) fn render_thought(
         .min_w_0()
         .gap(px(4.0))
         .child(header)
-        .when(open && !normalized_summary.is_empty(), |d| {
+        .when(open && expandable, |d| {
+            let body_selector = format!("{md_id}-body");
             d.child(
-                h_flex().w_full().min_w_0().pl(px(10.5)).child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .pl(px(13.5))
-                        .border_l_1()
-                        .border_color(palette.hairline_strong)
-                        .text_size(px(12.5))
-                        .line_height(px(18.5))
-                        .text_color(palette.text_muted)
-                        .child(TextView::markdown(md_id, normalized_summary).selectable(true)),
-                ),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .pl(px(10.5))
+                    .debug_selector(move || body_selector)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .pl(px(13.5))
+                            .border_l_1()
+                            .border_color(palette.hairline_strong)
+                            .text_size(px(12.5))
+                            .line_height(px(18.5))
+                            .text_color(palette.text_muted)
+                            .child(TextView::markdown(md_id, normalized_summary).selectable(true)),
+                    ),
             )
         })
         .when(!open, |d| {
@@ -184,6 +193,8 @@ struct DisclosureProps<'a> {
     icon: Option<AssetIcon>,
     label: SharedString,
     open: bool,
+    /// `false` renders a static row: no chevron, hover, or click target.
+    expandable: bool,
     live: bool,
     shimmer_phase: f32,
     palette: &'a SagePalette,
@@ -199,11 +210,12 @@ fn disclosure_header(
         icon,
         label,
         open,
+        expandable,
         live,
         shimmer_phase,
         palette,
     } = props;
-    let tkey = key.clone();
+    let (tkey, chev_selector) = (key.clone(), format!("{key}-chevron"));
     let hover = palette.row_hover;
     let chev = if open {
         IconName::ChevronDown
@@ -216,19 +228,22 @@ fn disclosure_header(
         palette.accent
     };
     h_flex()
-        .id(SharedString::from(key))
+        .id(SharedString::from(key.clone()))
+        .debug_selector(move || key.clone())
         .h(px(26.0))
         .px(px(4.0))
         .gap(px(7.0))
         .items_center()
         .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| {
-            ent.update(cx, |this, cx| {
-                toggle(this, &tkey);
-                cx.notify();
-            });
+        .when(expandable, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    ent.update(cx, |this, cx| {
+                        toggle(this, &tkey);
+                        cx.notify();
+                    });
+                })
         })
         .when_some(icon, |d, ic| {
             d.child(Icon::new(ic).size(px(14.0)).text_color(if live {
@@ -249,7 +264,13 @@ fn disclosure_header(
                     glow,
                 )),
         )
-        .child(Icon::new(chev).size(px(11.0)).text_color(palette.text_dim))
+        .when(expandable, |d| {
+            d.child(
+                div()
+                    .debug_selector(move || chev_selector)
+                    .child(Icon::new(chev).size(px(11.0)).text_color(palette.text_dim)),
+            )
+        })
         .into_any_element()
 }
 

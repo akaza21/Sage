@@ -307,6 +307,7 @@ impl AgentRightPane {
     pub(super) fn render_artifact_annotations_panel(
         &self,
         sel: &ChatArtifact,
+        empty_hint: &str,
         p: &SagePalette,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -374,6 +375,7 @@ impl AgentRightPane {
                 collapsed: false,
                 show_resolved: self.artifact_annotations.show_resolved,
                 annotations: &items,
+                empty_hint,
                 editing_id: self.artifact_annotations.editing_id.as_deref(),
                 edit_input: Some(&self.artifact_annotations.edit_input),
             },

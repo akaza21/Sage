@@ -12,6 +12,9 @@
 //!    10 s) without dropping audio, and `Stop` (`flush()`) flushes trailing speech into `Final`.
 //! 4. Perceptual RMS scaling maps typical voice levels (`0.02..=0.10`) into visible waveform
 //!    amplitude (`0.35..=0.95`) while silence (`< 0.004`) maps strictly to `0.0`.
+//! 5. Capture stream errors: recoverable glitches (WASAPI data-discontinuity `Xrun`, default
+//!    device reroute, realtime denial) never end a dictation session, while permission, busy,
+//!    and disconnect errors end it with an actionable message.
 
 use std::f32::consts::PI;
 
@@ -19,7 +22,7 @@ use sage_voice::{
     FORCED_SPLIT_SAMPLES, HANGOVER_FRAMES, LocalAgreementStabilizer, MAX_UTTERANCE_SAMPLES,
     PARTIAL_CADENCE_SAMPLES, PRE_LOAD_MAX_SAMPLES, PRE_ROLL_SAMPLES, PreLoadBuffer, SAMPLE_RATE,
     SegmentAction, SpeechSegmenter, StreamResampler, VAD_FRAME_SAMPLES, WorkerEvent,
-    scale_rms_to_waveform_level,
+    capture_stream_error, scale_rms_to_waveform_level,
 };
 
 /// Generates deterministic pitch-modulated harmonic vocal-tract audio that triggers
@@ -436,4 +439,35 @@ fn perceptual_rms_curve_gates_silence_and_fills_visible_waveform_range() {
 
     assert!(scale_rms_to_waveform_level(0.15) >= 0.95);
     assert!(scale_rms_to_waveform_level(1.0) <= 1.0);
+}
+
+#[test]
+fn capture_stream_glitches_keep_session_alive_and_fatal_errors_are_actionable() {
+    use cpal::ErrorKind;
+    for (kind, needle) in [
+        (ErrorKind::Xrun, None),
+        (ErrorKind::DeviceChanged, None),
+        (ErrorKind::RealtimeDenied, None),
+        (
+            ErrorKind::PermissionDenied,
+            Some("Privacy & security > Microphone"),
+        ),
+        (ErrorKind::DeviceBusy, Some("in use by another app")),
+        (
+            ErrorKind::DeviceNotAvailable,
+            Some("Microphone disconnected"),
+        ),
+        (
+            ErrorKind::BackendError,
+            Some("Microphone audio stream failed"),
+        ),
+    ] {
+        let got = capture_stream_error(&cpal::Error::new(kind)).map(|e| e.to_string());
+        assert_eq!(got.is_some(), needle.is_some(), "{kind:?}: {got:?}");
+        let matches = got
+            .as_deref()
+            .zip(needle)
+            .is_none_or(|(m, n)| m.contains(n));
+        assert!(matches, "{kind:?}: {got:?}");
+    }
 }

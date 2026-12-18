@@ -1,7 +1,9 @@
 //! GPUI rendering for Claude Artifacts / ChatGPT Canvas surface:
 //! single-row 40px header, scope-isolated Preview with multi-format viewer dispatch,
-//! highlight-to-annotate popover + voice composer, Comments panel, and Code/Diff views.
+//! edge-to-edge live HTML sandbox, highlight-to-annotate popover + voice composer,
+//! Comments panel, and Code/Diff views.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{
@@ -14,13 +16,17 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::agent::chat_pane::annotations::SELECT_TEXT_COMMENT_HINT;
 use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, scope_container,
 };
+use crate::mermaid::viewers::{ArtifactViewerKind, HtmlLivePreview, render_html_preview};
 use crate::popover::bounds_tracker;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
-use super::artifact_body::{ArtifactBodyHooks, render_artifact_body, render_save_bar};
+use super::artifact_body::{
+    ArtifactBodyHooks, render_artifact_body, render_save_bar, resolve_viewer_kind,
+};
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
@@ -41,6 +47,7 @@ pub(super) fn render_artifacts(
     pane.artifact_explorer.flush_pending_clear(window, cx);
     let artifacts = pane.resolved_artifacts(pane.state.read(cx));
     if artifacts.is_empty() {
+        pane.html_live = None;
         return empty_state(
             IconName::LayoutDashboard,
             "Plans, diagrams, documents, and media artifacts will appear here.",
@@ -62,6 +69,7 @@ pub(super) fn render_artifacts(
                 .find(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
         });
     let (Some(sel), false) = (previewable_sel, pane.artifact_explorer.open) else {
+        pane.html_live = None;
         return render_artifact_explorer(pane, &artifacts, previewable_sel.is_some(), p, cx);
     };
     let chat_id = pane
@@ -94,6 +102,14 @@ pub(super) fn render_artifacts(
         } else {
             pane.artifact_editor.mode
         };
+    let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
+    let is_html = viewer_kind == ArtifactViewerKind::Html;
+    let html_target = (is_html && effective_mode == ArtifactViewMode::Preview).then(|| {
+        let mut h = DefaultHasher::new();
+        (&chat_id, &sel.id, current).hash(&mut h);
+        (h.finish(), current)
+    });
+    sync_html_live(&mut pane.html_live, html_target, &pane.state, window, cx);
 
     let header = render_artifact_header(pane, sel, &header_model, is_dirty, p, cx);
     let save_bar = pane
@@ -127,6 +143,14 @@ pub(super) fn render_artifacts(
         )
     });
     let body = match effective_mode {
+        ArtifactViewMode::Preview if is_html => {
+            let live = match &pane.html_live {
+                Some((_, Ok(preview))) => Ok(preview),
+                Some((_, Err(reason))) => Err(reason.as_str()),
+                None => Err("Sandboxed preview is not running."),
+            };
+            render_html_preview(&format!("rp-art-v-{}", sel.id), live, p)
+        }
         ArtifactViewMode::Preview => {
             render_preview_mode(pane, sel, active_version, current, comments, p, cx)
         }
@@ -136,7 +160,12 @@ pub(super) fn render_artifacts(
         }
     };
     let comments_drawer = pane.artifact_editor.comments_open.then(|| {
-        let ann_panel = pane.render_artifact_annotations_panel(sel, p, cx);
+        let empty_hint = if viewer_kind == ArtifactViewerKind::Markdown {
+            SELECT_TEXT_COMMENT_HINT
+        } else {
+            "Use Code \u{2192} Line comments to comment on specific lines."
+        };
+        let ann_panel = pane.render_artifact_annotations_panel(sel, empty_hint, p, cx);
         if comments.is_empty() {
             ann_panel
         } else {
@@ -165,6 +194,29 @@ pub(super) fn render_artifacts(
         .when_some(voice_composer, |d, comp| d.child(comp))
         .child(body_stack)
         .into_any_element()
+}
+
+type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
+
+/// Keeps the pane-owned live HTML sandbox in step with `target` (`(content key, source)`):
+/// drops it when no HTML artifact is in Preview, and stops the previous server and browser
+/// before serving a different artifact, chat, or revision so stale HTML is never shown.
+fn sync_html_live(
+    slot: &mut HtmlLiveSlot,
+    target: Option<(u64, &str)>,
+    state: &gpui::Entity<crate::state::WorkbenchState>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    match target {
+        None => *slot = None,
+        Some((key, _)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {}
+        Some((key, source)) => {
+            *slot = None;
+            let live = HtmlLivePreview::start(source, state.clone(), window, cx);
+            *slot = Some((key, live));
+        }
+    }
 }
 
 fn render_preview_mode(

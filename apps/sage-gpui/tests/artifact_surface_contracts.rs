@@ -9,6 +9,9 @@
 //!    strictly hidden (`None`) at 0 staged annotations and 0 edits, shown with count at >0.
 //! 3. Markdown TOC extraction, selection-anchored revision prompt formatting, and safe workspace
 //!    artifact file persistence (no silent overwrite, traversal, drive letters, or `.git` writes).
+//! 4. HTML artifact Preview auto-starts one full-height live sandbox (no launch card, no inner
+//!    `Preview | Source` bar), restarts it for another artifact, and stops its server when the
+//!    artifact leaves view (Code mode, another right-pane tab, Editor mode).
 
 use std::cell::RefCell;
 use std::fs;
@@ -1009,5 +1012,124 @@ fn ar1_document_allowlist_and_chronological_multi_page_merge_contracts() {
     assert_eq!(merged[0].origin_anchor.as_deref(), Some("item-p2-01-mmd-0"));
     assert_eq!(merged[1].title, "README.md");
     assert_eq!(merged[1].origin_turn, Some(("turn-p1-02".into(), 2)));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mut TestAppContext) {
+    use gpui::Entity;
+    use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
+    use sage_domain::chat::WorkbenchWindowMode as Mode;
+    use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::shell::WorkbenchView;
+    use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+
+    fn settle(vcx: &mut VisualTestContext) {
+        for _ in 0..4 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    }
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-html-live-{}", uuid::Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&proj.id).unwrap();
+    for (i, id) in ["html-a", "html-b"].into_iter().enumerate() {
+        rt.upsert_chat_artifact(&CreateArtifactInput {
+            id: id.into(),
+            project_id: proj.id.clone(),
+            chat_id: chat_id.clone(),
+            turn_id: None,
+            title: format!("Page {id}"),
+            kind: ArtifactKind::Html,
+            language: None,
+            summary: String::new(),
+            content: format!("<html><body><h1>{id}</h1></body></html>"),
+            actionable: false,
+            now_ms: 1000 + i as i64,
+        })
+        .unwrap();
+    }
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Mode::Agent;
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.sidebar_collapsed = true;
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Artifacts;
+        s.right_pane_tabs = vec![RightPaneLens::Artifacts, RightPaneLens::Files];
+        s
+    });
+    let st_win = state.clone();
+    let (_view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st_win, w, cx));
+    let wh = vcx.update(|w, _| w.window_handle());
+    vcx.simulate_window_resize(wh, gpui::size(px(1280.0), px(720.0)));
+    settle(vcx);
+    focus(vcx, &state, "html-a");
+
+    let live_a = vcx
+        .debug_bounds("rp-art-v-html-a-html-live")
+        .expect("live sandbox auto-starts");
+    assert!(
+        f32::from(live_a.size.height) > 520.0,
+        "fills pane height: {live_a:?}"
+    );
+    assert!(
+        vcx.debug_bounds("rp-art-v-html-a-html-launch").is_none(),
+        "no launch card"
+    );
+    assert_eq!(EphemeralHtmlServer::live_count(), 1);
+
+    type Step = fn(&mut VisualTestContext, &Entity<WorkbenchState>);
+    fn focus(v: &mut VisualTestContext, s: &Entity<WorkbenchState>, id: &str) {
+        let target = Some(PendingArtifactFocus::Id(id.to_owned()));
+        s.update(v, |s, cx| s.open_artifact_in_right_pane(target, cx));
+    }
+    fn click(v: &mut VisualTestContext, sel: &'static str) {
+        let at = v.debug_bounds(sel).expect(sel).center();
+        v.simulate_click(at, Modifiers::default());
+    }
+    fn lens(v: &mut VisualTestContext, s: &Entity<WorkbenchState>, lens: RightPaneLens) {
+        s.update(v, |s, cx| s.open_right_pane_lens(lens, cx));
+    }
+    // (step, live servers after it): leaving the artifact frees the sandbox; returning restarts it.
+    let steps: [(&str, Step, usize); 6] = [
+        ("Switch artifact", |v, s| focus(v, s, "html-b"), 1),
+        ("Code mode", |v, _| click(v, "rp-art-mode-code"), 0),
+        ("Preview mode", |v, _| click(v, "rp-art-mode-preview"), 1),
+        ("Files tab", |v, s| lens(v, s, RightPaneLens::Files), 0),
+        (
+            "Artifacts tab",
+            |v, s| lens(v, s, RightPaneLens::Artifacts),
+            1,
+        ),
+        (
+            "Editor mode",
+            |v, s| s.update(v, |s, cx| s.set_window_mode(Mode::Editor, cx)),
+            0,
+        ),
+    ];
+    for (name, step, live) in steps {
+        step(vcx, &state);
+        settle(vcx);
+        assert_eq!(EphemeralHtmlServer::live_count(), live, "after {name}");
+        let b_live = vcx.debug_bounds("rp-art-v-html-b-html-live").is_some();
+        assert_eq!(b_live, live == 1, "after {name}");
+        assert!(
+            vcx.debug_bounds("rp-art-v-html-a-html-live").is_none(),
+            "stale sandbox"
+        );
+    }
     let _ = fs::remove_dir_all(&base);
 }

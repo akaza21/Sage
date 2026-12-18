@@ -44,6 +44,7 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
 use crate::editor::diff_surface::{DiffSurface, comment_enter_subscription};
+use crate::mermaid::viewers::HtmlLivePreview;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -97,6 +98,9 @@ pub(super) struct AgentRightPane {
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
+    /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
+    /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
+    html_live: Option<(u64, Result<HtmlLivePreview, String>)>,
     /// Lazily mounted read-only host for Subagent tabs; dropped once no Subagent tab remains.
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
@@ -251,6 +255,7 @@ impl AgentRightPane {
             artifact_annotations,
             artifact_editor,
             artifact_explorer,
+            html_live: None,
             subagent_pane: None,
             _subscriptions: subscriptions,
         };
@@ -319,6 +324,9 @@ impl Render for AgentRightPane {
             }
             RightPaneLens::Artifacts => self.sync_artifacts_lens(window, cx),
             _ => {}
+        }
+        if lens != RightPaneLens::Artifacts {
+            self.html_live = None;
         }
         if self.state.read(cx).right_pane_subagents.tabs.is_empty() {
             self.subagent_pane = None;

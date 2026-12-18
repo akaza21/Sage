@@ -1,9 +1,9 @@
-//! Sandboxed HTML validation, CSP injection, text extraction, and ephemeral loopback server.
+//! Sandboxed HTML validation, CSP injection, and ephemeral loopback server.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use uuid::Uuid;
@@ -129,57 +129,7 @@ fn find_head_open_end(raw: &str) -> Option<usize> {
     None
 }
 
-pub(super) fn extract_html_title(raw: &str) -> Option<String> {
-    let lower = raw.to_ascii_lowercase();
-    let start = lower.find("<title>")? + "<title>".len();
-    let end = lower[start..].find("</title>")? + start;
-    let title = raw[start..end].trim();
-    (!title.is_empty()).then(|| title.chars().take(80).collect())
-}
-
-pub(super) fn extract_text_preview(raw: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    let mut in_ignored = false;
-    let mut tag_buf = String::new();
-    for ch in raw.chars() {
-        if ch == '<' {
-            in_tag = true;
-            tag_buf.clear();
-            continue;
-        }
-        if ch == '>' && in_tag {
-            in_tag = false;
-            let t = tag_buf.trim().to_ascii_lowercase();
-            if t.starts_with("script") || t.starts_with("style") {
-                in_ignored = true;
-            } else if t.starts_with("/script") || t.starts_with("/style") {
-                in_ignored = false;
-            } else if !out.ends_with(' ') && !out.is_empty() {
-                out.push(' ');
-            }
-            continue;
-        }
-        if in_tag {
-            if tag_buf.len() < 16 {
-                tag_buf.push(ch);
-            }
-        } else if !in_ignored {
-            if ch.is_whitespace() {
-                if !out.ends_with(' ') && !out.is_empty() {
-                    out.push(' ');
-                }
-            } else {
-                out.push(ch);
-            }
-            if out.len() >= 420 {
-                out.push('…');
-                break;
-            }
-        }
-    }
-    out.trim().to_owned()
-}
+static LIVE_SERVERS: AtomicUsize = AtomicUsize::new(0);
 
 pub struct EphemeralHtmlServer {
     pub url: String,
@@ -190,10 +140,16 @@ pub struct EphemeralHtmlServer {
 impl Drop for EphemeralHtmlServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        LIVE_SERVERS.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
 impl EphemeralHtmlServer {
+    /// Number of preview servers currently alive in this process (zero when no HTML is previewed).
+    pub fn live_count() -> usize {
+        LIVE_SERVERS.load(Ordering::Relaxed)
+    }
+
     pub fn start(sanitized_doc: String) -> Result<Self, String> {
         let listener =
             TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Loopback bind failed: {e}"))?;
@@ -234,6 +190,7 @@ impl EphemeralHtmlServer {
                 }
             })
             .map_err(|e| format!("Preview server thread failed: {e}"))?;
+        LIVE_SERVERS.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             url: format!("http://127.0.0.1:{port}{expected_path}"),
             auth_token,

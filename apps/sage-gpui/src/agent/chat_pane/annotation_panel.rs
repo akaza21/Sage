@@ -96,6 +96,8 @@ pub struct AnnotationPanelProps<'a> {
     pub collapsed: bool,
     pub show_resolved: bool,
     pub annotations: &'a [AnnotationItem],
+    /// Empty-state guidance; must name a way to comment that the host surface actually offers.
+    pub empty_hint: &'a str,
     pub editing_id: Option<&'a str>,
     pub edit_input: Option<&'a Entity<InputState>>,
 }
@@ -122,16 +124,8 @@ pub fn render_annotation_panel(
     p: &SagePalette,
     cb: AnnotationPanelCallbacks,
 ) -> AnyElement {
-    let open: Vec<&AnnotationItem> = props
-        .annotations
-        .iter()
-        .filter(|a| !a.is_resolved())
-        .collect();
-    let resolved: Vec<&AnnotationItem> = props
-        .annotations
-        .iter()
-        .filter(|a| a.is_resolved())
-        .collect();
+    let (resolved, open): (Vec<&AnnotationItem>, Vec<&AnnotationItem>) =
+        props.annotations.iter().partition(|a| a.is_resolved());
     let (open_n, resolved_n, pfx) = (open.len(), resolved.len(), props.id_prefix);
     let (toggle_cb, send_cb, hover) = (
         Rc::clone(&cb.on_toggle_collapse),
@@ -214,7 +208,7 @@ pub fn render_annotation_panel(
                 .py(px(8.0))
                 .text_size(px(12.0))
                 .text_color(p.text_muted)
-                .child("Highlight text to add a comment or dictate feedback."),
+                .child(props.empty_hint.to_owned()),
         );
     } else {
         for item in open {

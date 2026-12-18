@@ -30,6 +30,8 @@ pub use self::popover::{
     clamp_selection_popover, render_selection_popover,
 };
 
+/// Comments empty-state hint for surfaces whose content supports highlight-to-comment.
+pub const SELECT_TEXT_COMMENT_HINT: &str = "Highlight text to add a comment or dictate feedback.";
 pub const MAX_ANNOTATIONS_PER_TARGET: usize = 64;
 pub const MAX_ANNOTATION_QUOTE_BYTES: usize = 1024;
 pub const MAX_ANNOTATION_ANCHOR_BYTES: usize = 256;

@@ -13,7 +13,7 @@ mod stabilizer;
 mod worker;
 mod worker_loader;
 
-pub use capture::list_input_devices;
+pub use capture::{capture_stream_error, list_input_devices};
 pub use download::{VoiceDownloadProgress, delete_all_artifacts, download_all_artifacts};
 pub use error::VoiceError;
 pub use manifest::{

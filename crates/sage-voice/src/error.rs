@@ -16,6 +16,16 @@ pub enum VoiceError {
     UnsupportedSampleFormat(String),
     #[error("Could not open microphone stream: {0}")]
     OpenStream(String),
+    #[error(
+        "Microphone access is blocked. Allow apps to use the microphone in your system privacy settings (Windows: Settings > Privacy & security > Microphone), then try again."
+    )]
+    MicrophonePermissionDenied,
+    #[error("Microphone is in use by another app. Close it or choose another input device.")]
+    MicrophoneBusy,
+    #[error("Microphone disconnected or audio stream interrupted.")]
+    MicrophoneDisconnected,
+    #[error("Microphone audio stream failed: {0}")]
+    CaptureStream(String),
     #[error("Failed to load ONNX Runtime library: {0}")]
     LoadOrtLibrary(String),
     #[error("Failed to initialize ONNX Runtime environment: {0}")]

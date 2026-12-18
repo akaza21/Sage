@@ -3,6 +3,7 @@
 
 use gpui::{Context, Entity, Window};
 use sage_core::artifacts::CreateAnnotationInput;
+use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::chat_pane::annotations::AnnotationItem;
 use crate::runtime::BackendRuntime;
@@ -69,6 +70,12 @@ impl AgentRightPane {
             }
         } else if cur_open && cur_lens == RightPaneLens::Artifacts {
             self.focus_tracker.unread_artifacts = false;
+        }
+        let agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
+        if !(agent_mode && cur_open && cur_lens == RightPaneLens::Artifacts)
+            || cur_chat != prev_chat
+        {
+            self.html_live = None;
         }
         self.focus_tracker.last_open = cur_open;
         self.focus_tracker.last_lens = cur_lens;

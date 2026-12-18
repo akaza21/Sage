@@ -20,8 +20,9 @@ pub use csv::{
     CsvSort, CsvTable, SortDirection, parse_csv, render_csv_viewer, sort_and_filter_rows,
 };
 pub use html::{
-    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
-    build_sandboxed_html_data_url, inject_sandbox_csp, render_html_viewer, validate_html_artifact,
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, SANDBOX_HTTP_CSP,
+    SANDBOX_META_CSP, build_sandboxed_html_data_url, inject_sandbox_csp, render_html_preview,
+    validate_html_artifact,
 };
 pub use markdown::{TocHeading, extract_markdown_toc, render_markdown_viewer};
 pub use media::{
@@ -75,6 +76,7 @@ impl ArtifactViewerKind {
 }
 
 /// Typed input dispatched by `render_artifact_viewer` with zero idle resource allocation.
+/// HTML is not here: its live sandbox is owned by the host pane (see [`HtmlLivePreview`]).
 #[derive(Debug, Clone)]
 pub enum ArtifactViewerInput<'a> {
     Mermaid {
@@ -84,9 +86,6 @@ pub enum ArtifactViewerInput<'a> {
         source: &'a str,
     },
     Markdown {
-        source: &'a str,
-    },
-    Html {
         source: &'a str,
     },
     Csv {
@@ -127,7 +126,6 @@ impl ArtifactViewerInput<'_> {
             Self::Mermaid { .. } => ArtifactViewerKind::Mermaid,
             Self::Svg { .. } => ArtifactViewerKind::Svg,
             Self::Markdown { .. } => ArtifactViewerKind::Markdown,
-            Self::Html { .. } => ArtifactViewerKind::Html,
             Self::Csv { .. } => ArtifactViewerKind::Csv,
             Self::Code { .. } => ArtifactViewerKind::Code,
             Self::Image { .. } => ArtifactViewerKind::Image,
@@ -189,9 +187,6 @@ pub fn render_artifact_viewer(
         }
         ArtifactViewerInput::Markdown { source } => {
             render_markdown_viewer(opts.id, opts.title, source, state, p)
-        }
-        ArtifactViewerInput::Html { source } => {
-            render_html_viewer(opts.id, opts.title, source, state, p)
         }
         ArtifactViewerInput::Csv { source, delimiter } => {
             render_csv_viewer(opts.id, opts.title, source, delimiter, state, p)

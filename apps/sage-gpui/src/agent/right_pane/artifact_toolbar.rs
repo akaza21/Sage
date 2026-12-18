@@ -181,7 +181,8 @@ fn render_mode_segment(
             SegmentSize::Compact,
             *p,
             click,
-        );
+        )
+        .debug_selector(move || id.to_owned());
         modes = modes.child(pill.when(dot, |d| {
             d.child(div().size(px(5.0)).rounded_full().bg(p.accent))
         }));

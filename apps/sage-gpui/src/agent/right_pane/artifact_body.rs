@@ -1,6 +1,7 @@
 //! Core Artifact Preview body dispatcher: routes non-Markdown artifacts (`Mermaid`, `Svg`, `Csv`,
-//! `Code`, `Html`, `Image`, `Audio`, `Video`) to `mermaid::viewers::render_artifact_viewer`,
-//! keeping Markdown Preview on scope-isolated `SelectableMarkdown`.
+//! `Code`, `Image`, `Audio`, `Video`) to `mermaid::viewers::render_artifact_viewer`,
+//! keeping Markdown Preview on scope-isolated `SelectableMarkdown`. HTML Preview is the pane-owned
+//! live sandbox rendered by `artifact_render`.
 
 use gpui::{
     AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
@@ -36,7 +37,7 @@ pub(crate) struct ArtifactBodyHooks<'a> {
     pub annotations_state: &'a [ArtifactComment],
 }
 
-fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind {
+pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind {
     match kind {
         "Mermaid" => ArtifactViewerKind::Mermaid,
         "SVG" => ArtifactViewerKind::Svg,
@@ -68,7 +69,6 @@ pub(crate) fn render_artifact_body(
         let input = match viewer_kind {
             ArtifactViewerKind::Mermaid => ArtifactViewerInput::Mermaid { source: current },
             ArtifactViewerKind::Svg => ArtifactViewerInput::Svg { source: current },
-            ArtifactViewerKind::Html => ArtifactViewerInput::Html { source: current },
             ArtifactViewerKind::Csv => ArtifactViewerInput::Csv {
                 source: current,
                 delimiter: sel.lang.eq_ignore_ascii_case("tsv").then_some('\t'),
@@ -99,7 +99,9 @@ pub(crate) fn render_artifact_body(
                 byte_len: Some(current.len()),
                 source_url: (!trimmed.is_empty()).then_some(trimmed),
             },
-            ArtifactViewerKind::Markdown => unreachable!(),
+            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html => {
+                unreachable!("Markdown and HTML previews render outside the viewer registry")
+            }
         };
         render_artifact_viewer(input, opts, state, p)
     } else {

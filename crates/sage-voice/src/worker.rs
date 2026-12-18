@@ -207,11 +207,11 @@ fn run_worker_loop() -> Result<(), VoiceError> {
 
         let mut ended_reason: Option<(String, &'static str)> = None;
         if let Some(active) = session.as_mut() {
-            if active.capture.has_failed() {
+            if let Some(message) = active.capture.fatal_error() {
                 let id = active.session_id.clone();
                 emit(&WorkerEvent::Error {
                     session_id: Some(id.clone()),
-                    message: "Microphone disconnected or audio stream interrupted.".into(),
+                    message: message.to_owned(),
                 })?;
                 ended_reason = Some((id, "error"));
             } else {
