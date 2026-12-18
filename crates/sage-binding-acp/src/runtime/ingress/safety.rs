@@ -233,7 +233,10 @@ impl StandardAcpRuntime {
                             ) || side_effect)
                                 && !has_written_approval)
                     }
-                    Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
+                    Some(
+                        sage_acp_protocol::access_mode::SessionAccessMode::Ask
+                        | sage_acp_protocol::access_mode::SessionAccessMode::Plan,
+                    ) => {
                         unapproved_bound_request
                             || ((matches!(
                                 category,
@@ -244,18 +247,6 @@ impl StandardAcpRuntime {
                                     | ToolCategory::Execute
                             ) || side_effect)
                                 && !has_written_approval)
-                    }
-                    Some(sage_acp_protocol::access_mode::SessionAccessMode::Plan) => {
-                        unapproved_bound_request
-                            || matches!(
-                                category,
-                                ToolCategory::Edit
-                                    | ToolCategory::Create
-                                    | ToolCategory::Execute
-                                    | ToolCategory::Delete
-                                    | ToolCategory::Move
-                            )
-                            || side_effect
                     }
                     Some(
                         sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly

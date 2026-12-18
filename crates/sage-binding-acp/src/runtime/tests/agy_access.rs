@@ -488,3 +488,97 @@ fn plan_mode_runs_read_only_list_and_search_tools_unasked() {
         }
     }
 }
+
+/// Contract (`PR04-LIVE-P2`): in Antigravity Plan mode, once the user explicitly approves a
+/// prompted non-read tool (`AllowOnce`), its completion must not trip `planSafetyViolation`
+/// or wedge the session for follow-up turns.
+#[test]
+fn plan_mode_allows_user_approved_execute_without_safety_violation() {
+    use sage_acp_protocol::{
+        contract::SageServerRequestId,
+        intent::NormalizedPayload,
+        lifecycle::{ToolState, TurnState},
+        permissions::PermissionDecision,
+    };
+    let mut fix = agy_runtime("plan-approved-exec", false, false);
+    open_agy_session(&mut fix);
+    begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "m-plan-exec");
+    let call = json!({
+        "toolCallId": "tc-plan-exec-1",
+        "title": "Get-ChildItem -Directory crates",
+        "name": "run_command",
+        "kind": "execute",
+        "rawInput": { "command": "Get-ChildItem -Directory crates" }
+    });
+    let ask_batch = ingest_tool_and_permission(&mut fix, 205, call);
+    let req_id = ask_batch
+        .events()
+        .iter()
+        .find_map(|e| match e {
+            AdapterEvent::PermissionRequest {
+                external_request_id,
+                ..
+            } => Some(external_request_id.clone()),
+            _ => None,
+        })
+        .expect("Plan mode must prompt user for execute tool");
+    let allow = fix
+        .runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse(req_id.as_str()).unwrap(),
+            decision: PermissionDecision::AllowOnce,
+        })
+        .expect("resolve permission");
+    let reply = written(&mut fix.runtime, allow);
+    assert_eq!(reply["result"]["outcome"]["optionId"], "allow-1");
+
+    let done = fix
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-plan-exec-1",
+                        "title": "Get-ChildItem -Directory crates",
+                        "kind": "execute",
+                        "status": "completed"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("approved execute completion");
+    assert!(
+        !done
+            .events()
+            .iter()
+            .any(|e| matches!(e, AdapterEvent::Error(NormalizedPayload::Error { .. }))),
+        "approved execute in Plan mode must not emit safety error: {:?}",
+        done.events()
+    );
+    assert!(
+        !done.events().iter().any(|e| matches!(
+            e,
+            AdapterEvent::Turn {
+                state: TurnState::Failed,
+                ..
+            }
+        )),
+        "approved execute in Plan mode must not fail the turn"
+    );
+    assert!(
+        done.egress().is_empty(),
+        "approved execute in Plan mode must not emit cancel"
+    );
+    assert!(done.events().iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            tool_state: Some(ToolState::Completed),
+            ..
+        }
+    )));
+}
