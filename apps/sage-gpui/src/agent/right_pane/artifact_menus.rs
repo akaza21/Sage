@@ -1,8 +1,10 @@
-//! Floating Claude Artifacts header popovers (Selector, Versions, TOC, Export) and Save-to-File bar.
+//! Floating Claude Artifacts header popovers: Selector, Versions, TOC, and the `Copy ⌄` actions
+//! menu (Save to workspace, Export file, Jump to message, Table of contents, Browse all).
 
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
+    prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName};
@@ -25,6 +27,7 @@ pub(super) struct HeaderMenuCtx<'a> {
     pub selected: &'a ChatArtifact,
     pub current: &'a str,
     pub chat_id: &'a str,
+    pub show_toc: bool,
 }
 
 pub(super) fn artifact_menu_popover_id(menu: ArtifactMenuKind) -> String {
@@ -43,7 +46,7 @@ pub(super) fn render_header_menu_overlay(
         }
         ArtifactMenuKind::Versions => render_versions_menu(pane, ctx.selected, p, cx),
         ArtifactMenuKind::Toc => render_toc_menu(ctx.current, p, cx),
-        ArtifactMenuKind::Export => render_export_menu(p, cx),
+        ArtifactMenuKind::Export => render_export_menu(pane, ctx, p, cx),
     };
     let align_left = matches!(
         ctx.menu,
@@ -298,40 +301,88 @@ fn render_toc_menu(current: &str, p: &SagePalette, cx: &Context<AgentRightPane>)
     card.into_any_element()
 }
 
-fn render_export_menu(p: &SagePalette, cx: &Context<AgentRightPane>) -> AnyElement {
-    let save_row = menu_row("rp-art-export-save-ws", false, p)
-        .on_click(cx.listener(|t, _, _, cx| t.open_artifact_save_form(cx)))
-        .child(
-            Icon::new(AssetIcon::Folder)
-                .size(px(13.0))
-                .text_color(p.text_muted),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.text_primary)
-                .child("Save to workspace file…"),
+/// `Copy ⌄` menu: every secondary header action, so the header itself stays uncluttered.
+fn render_export_menu(
+    pane: &AgentRightPane,
+    ctx: &HeaderMenuCtx<'_>,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let row = |id: &'static str, icon: Icon, label: &'static str| {
+        menu_row(id, false, p)
+            .debug_selector(move || id.into())
+            .role(Role::Button)
+            .aria_label(label)
+            .child(icon.size(px(13.0)).text_color(p.text_muted))
+            .child(div().text_xs().text_color(p.text_primary).child(label))
+    };
+    let jump = ctx.selected.origin_turn.as_ref().map(|(turn_id, _)| {
+        let (tid, anchor, st) = (
+            turn_id.clone(),
+            ctx.selected.origin_anchor.clone(),
+            pane.state.clone(),
         );
-    let copy_row = menu_row("rp-art-export-copy", false, p)
-        .on_click(cx.listener(|t, _, _, cx| t.copy_artifact_content(cx)))
-        .child(
-            Icon::new(IconName::Copy)
-                .size(px(13.0))
-                .text_color(p.text_muted),
+        row(
+            "rp-art-export-jump",
+            Icon::new(AssetIcon::CornerUpLeft),
+            "Jump to message",
         )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.text_primary)
-                .child("Copy artifact content"),
-        );
+        .on_click(cx.listener(move |t, _, _, cx| {
+            t.artifact_editor.open_menu = None;
+            st.update(cx, |s, cx| {
+                if let Some(cid) = s.active_chat_id.clone() {
+                    s.jump_to_chat_turn(cid, tid.clone(), anchor.clone(), cx);
+                }
+            });
+        }))
+    });
     popover_surface(p)
-        .w(px(214.0))
+        .w(px(220.0))
         .max_h(px(280.0))
         .p(px(4.0))
         .gap(px(2.0))
         .id("rp-art-export-menu")
-        .child(save_row)
-        .child(copy_row)
+        .child(
+            row(
+                "rp-art-export-save-ws",
+                Icon::new(AssetIcon::Folder),
+                "Save to workspace\u{2026}",
+            )
+            .on_click(cx.listener(|t, _, _, cx| t.open_artifact_save_form(cx))),
+        )
+        .child(
+            row(
+                "rp-art-export-file",
+                Icon::new(AssetIcon::Download),
+                "Export file\u{2026}",
+            )
+            .on_click(cx.listener(|t, _, win, cx| t.export_artifact_file(win, cx))),
+        )
+        .when_some(jump, |d, jump| d.child(jump))
+        .when(ctx.show_toc, |d| {
+            d.child(
+                row(
+                    "rp-art-export-toc",
+                    Icon::new(AssetIcon::ListTree),
+                    "Table of contents",
+                )
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.artifact_editor.open_menu = Some(ArtifactMenuKind::Toc);
+                    cx.notify();
+                })),
+            )
+        })
+        .child(
+            row(
+                "rp-art-export-catalog",
+                Icon::new(AssetIcon::LayoutGrid),
+                "Browse all artifacts",
+            )
+            .on_click(cx.listener(|t, _, _, cx| {
+                t.artifact_editor.open_menu = None;
+                t.artifact_explorer.open = true;
+                cx.notify();
+            })),
+        )
         .into_any_element()
 }

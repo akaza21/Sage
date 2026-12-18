@@ -2,10 +2,13 @@
 //!
 //! Owns the bounded `AnnotationStore` state machine (`Open`/`Resolved`, `Edit`, `Delete`),
 //! viewport-clamped selection popover (`popover`), voice-enabled comment composer (`composer`),
-//! and collapsible Comments drawer + structured Markdown feedback formatter (`panel`).
+//! persistent inline highlight marks (`marks`), and collapsible Comments drawer + structured
+//! Markdown feedback formatter (`panel`).
 
 #[path = "annotation_composer.rs"]
 pub mod composer;
+#[path = "annotation_marks.rs"]
+pub mod marks;
 #[path = "annotation_panel.rs"]
 pub mod panel;
 #[path = "annotation_popover.rs"]

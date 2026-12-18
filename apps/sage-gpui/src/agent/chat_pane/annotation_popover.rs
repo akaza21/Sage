@@ -74,8 +74,10 @@ pub fn render_selection_popover(
     let ask_cb = Rc::clone(&callbacks.on_ask_sage);
     let copy_cb = Rc::clone(&callbacks.on_copy);
 
+    let comment_id = format!("{id_prefix}-sel-comment");
     let comment_btn = h_flex()
-        .id(SharedString::from(format!("{id_prefix}-sel-comment")))
+        .id(SharedString::from(comment_id.clone()))
+        .debug_selector(move || comment_id)
         .h(px(28.0))
         .px(px(9.0))
         .gap(px(5.0))

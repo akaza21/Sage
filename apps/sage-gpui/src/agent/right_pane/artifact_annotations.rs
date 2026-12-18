@@ -1,24 +1,21 @@
-//! Highlight-to-Annotate popover, voice-enabled `AnnotationComposerView`, and `Comments` panel
-//! wired cleanly to `AnnotationStore` + off-thread `artifacts.db` persistence for `AgentRightPane`.
+//! Highlight-to-Annotate popover and voice-enabled `AnnotationComposerView` wired cleanly to
+//! `AnnotationStore` + off-thread `artifacts.db` persistence for `AgentRightPane`. The Comments
+//! drawer and inline highlight marks live in `artifact_comments`.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, Styled as _, Task, WeakEntity, Window,
-    div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Task, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
 use sage_core::artifacts::ArtifactAnnotation;
 use sage_core::time::now_millis;
 
 use crate::agent::chat_pane::annotations::{
-    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationItem, AnnotationPanelCallbacks,
-    AnnotationPanelProps, AnnotationStatus, AnnotationStore, NewAnnotation,
-    SelectionPopoverCallbacks, SelectionSource, TextSelectionAnchor,
-    quote_selection_to_active_composer, render_annotation_panel, render_selection_popover,
+    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationItem, AnnotationStore,
+    NewAnnotation, SelectionPopoverCallbacks, SelectionSource, TextSelectionAnchor,
+    quote_selection_to_active_composer, render_selection_popover,
 };
 use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, SelectionCapture, SelectionScope,
@@ -37,6 +34,9 @@ pub(super) struct ArtifactAnnotationsState {
     pub(super) show_resolved: bool,
     pub(super) preview_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) persist_task: Option<Task<()>>,
+    /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
+    pub(super) focused_id: Option<String>,
+    pub(super) focus_nonce: usize,
 }
 
 impl ArtifactAnnotationsState {
@@ -51,6 +51,8 @@ impl ArtifactAnnotationsState {
             show_resolved: false,
             preview_bounds: Rc::new(Cell::new(Bounds::default())),
             persist_task: None,
+            focused_id: None,
+            focus_nonce: 0,
         }
     }
 
@@ -63,6 +65,7 @@ impl ArtifactAnnotationsState {
         self.composer = None;
         self.editing_id = None;
         self.show_resolved = false;
+        self.focused_id = None;
     }
 
     pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
@@ -100,10 +103,10 @@ fn local_anchor(capture: &SelectionCapture, bounds: Bounds<Pixels>) -> (f32, f32
     }
 }
 
-type PaneActionCb = Rc<dyn Fn(&mut Window, &mut App)>;
-type PaneIdActionCb = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub(super) type PaneActionCb = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(super) type PaneIdActionCb = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-fn on_pane(
+pub(super) fn on_pane(
     ent: &WeakEntity<AgentRightPane>,
     f: impl Fn(&mut AgentRightPane, &mut Window, &mut Context<AgentRightPane>) + 'static,
 ) -> PaneActionCb {
@@ -113,7 +116,7 @@ fn on_pane(
     })
 }
 
-fn on_pane_id(
+pub(super) fn on_pane_id(
     ent: &WeakEntity<AgentRightPane>,
     f: impl Fn(&mut AgentRightPane, String, &mut Window, &mut Context<AgentRightPane>) + 'static,
 ) -> PaneIdActionCb {
@@ -286,109 +289,5 @@ impl AgentRightPane {
             self.persist_add_annotation_async(&added, active_version, cx);
         }
         cx.notify();
-    }
-
-    fn save_edit_artifact_annotation(&mut self, id: String, cx: &mut Context<Self>) {
-        let text = self
-            .artifact_annotations
-            .edit_input
-            .read(cx)
-            .value()
-            .to_string();
-        match self.artifact_annotations.store.edit_comment(&id, text) {
-            Ok(_) => {
-                self.artifact_annotations.editing_id = None;
-                cx.notify();
-            }
-            Err(msg) => toast(&self.state, msg, true, cx),
-        }
-    }
-
-    pub(super) fn render_artifact_annotations_panel(
-        &self,
-        sel: &ChatArtifact,
-        empty_hint: &str,
-        p: &SagePalette,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let items = self.artifact_annotations.items_for(&sel.id);
-        let (aid_r, aid_d, from_db) = (sel.id.clone(), sel.id.clone(), sel.from_db);
-        let ent = cx.entity().downgrade();
-        let cb = AnnotationPanelCallbacks {
-            on_toggle_collapse: on_pane(&ent, |t, _, cx| t.toggle_artifact_comments(cx)),
-            on_toggle_show_resolved: on_pane(&ent, |t, _, cx| {
-                t.artifact_annotations.show_resolved = !t.artifact_annotations.show_resolved;
-                cx.notify();
-            }),
-            on_toggle_resolve: on_pane_id(&ent, move |t, id, _, cx| {
-                if let Some(st) = t
-                    .artifact_annotations
-                    .store
-                    .toggle_resolved(&id, now_millis())
-                {
-                    if from_db {
-                        t.persist_resolve_annotations_async(
-                            aid_r.clone(),
-                            vec![(id, st == AnnotationStatus::Resolved)],
-                            cx,
-                        );
-                    }
-                    cx.notify();
-                }
-            }),
-            on_start_edit: on_pane_id(&ent, |t, id, win, cx| {
-                if let Some(body) = t
-                    .artifact_annotations
-                    .store
-                    .get(&id)
-                    .map(|i| i.comment.clone())
-                {
-                    t.artifact_annotations.editing_id = Some(id);
-                    t.artifact_annotations.edit_input.update(cx, |inp, cx| {
-                        inp.set_value(body, win, cx);
-                        inp.focus(win, cx);
-                    });
-                    cx.notify();
-                }
-            }),
-            on_save_edit: on_pane_id(&ent, |t, id, _, cx| t.save_edit_artifact_annotation(id, cx)),
-            on_cancel_edit: on_pane(&ent, |t, _, cx| {
-                t.artifact_annotations.editing_id = None;
-                cx.notify();
-            }),
-            on_delete: on_pane_id(&ent, move |t, id, _, cx| {
-                if t.artifact_annotations.store.delete(&id) {
-                    if t.artifact_annotations.editing_id.as_deref() == Some(id.as_str()) {
-                        t.artifact_annotations.editing_id = None;
-                    }
-                    if from_db {
-                        t.persist_delete_annotation_async(aid_d.clone(), id, cx);
-                    }
-                    cx.notify();
-                }
-            }),
-            on_send_to_chat: on_pane(&ent, |t, _, cx| t.send_artifact_feedback_to_chat(cx)),
-        };
-        let panel = render_annotation_panel(
-            &AnnotationPanelProps {
-                id_prefix: "rp-art",
-                collapsed: false,
-                show_resolved: self.artifact_annotations.show_resolved,
-                annotations: &items,
-                empty_hint,
-                editing_id: self.artifact_annotations.editing_id.as_deref(),
-                edit_input: Some(&self.artifact_annotations.edit_input),
-            },
-            p,
-            cb,
-        );
-        div()
-            .id("rp-art-annotations-panel-wrap")
-            .flex_shrink_0()
-            .max_h(px(280.0))
-            .overflow_y_scrollbar()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(panel)
-            .into_any_element()
     }
 }

@@ -380,6 +380,7 @@ fn render_chat_notes_panel(
             empty_hint: super::annotations::SELECT_TEXT_COMMENT_HINT,
             editing_id: pane_ref.selection.editing_id.as_deref(),
             edit_input: Some(&pane_ref.selection.edit_input),
+            focused_id: None,
         },
         p,
         cb,

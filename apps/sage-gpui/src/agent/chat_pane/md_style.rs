@@ -1,6 +1,7 @@
 //! Shared Markdown `TextViewStyle` (horizontal-scroll code blocks & tables, compact copy-pill
 //! clearance, box-drawing monospace fallbacks), retained `TextViewState` lifecycle with zero
-//! per-frame rehashing (`S-74`), and line-accurate `ScrollHandle` reveal for `SelectableMarkdown`.
+//! per-frame rehashing (`S-74`), and line-accurate `ScrollHandle` reveal helpers for
+//! `SelectableMarkdown` (whose `TextView` builder lives in `md_view`).
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
@@ -8,16 +9,12 @@ use gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
     Subscription, Window, div, hsla, prelude::FluentBuilder as _, px,
 };
-use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
+use gpui_component::text::{RangeHighlight, RenderedText, TextViewState, TextViewStyle};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
 
 use super::find_registry::{RenderedFindRegistry, find_case_insensitive_ranges};
-use super::md_links::{
-    MarkdownLinkTarget, handle_markdown_link_click, render_table_scroll_footer, resolve_cached_link,
-};
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selection_scope::SelectionScope;
-use crate::state::WorkbenchState;
 
 #[cfg(windows)]
 pub(super) const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
@@ -388,51 +385,4 @@ pub(super) fn sync_retained_markdown(
         sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, should_reveal, cx);
     }
     tv_state
-}
-
-/// Builds a configured `TextView` element with Sage's shared code-block/table styling,
-/// safe link resolution/routing (`S-117`), horizontal-scroll table cue (`S-123`), and
-/// optional line-accurate reveal scrolling into an enclosing `ScrollHandle`.
-pub(super) fn build_markdown_text_view(
-    tv_state: &Entity<TextViewState>,
-    scope: SelectionScope,
-    selectable: bool,
-    reveal_scroll: Option<ScrollHandle>,
-    state: Option<Entity<WorkbenchState>>,
-) -> AnyElement {
-    let link_state = state.clone();
-    let click_state = state;
-    TextView::new(tv_state)
-        .selectable(selectable)
-        .style(chat_text_view_style())
-        .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
-        .table_actions(|table, _, cx| render_table_scroll_footer(table, cx))
-        .when_some(link_state, |tv, st| {
-            tv.link(move |link, cx| {
-                if resolve_cached_link(link.url.as_str(), &st, cx) == MarkdownLinkTarget::Dead {
-                    None
-                } else {
-                    Some(link.clone())
-                }
-            })
-        })
-        .when_some(click_state, |tv, st| {
-            tv.on_link_click(move |url, _, _, cx| {
-                handle_markdown_link_click(url.as_str(), &st, cx);
-            })
-        })
-        .when_some(reveal_scroll, |tv, handle| {
-            tv.on_reveal(move |line_bounds, window, cx| {
-                if !super::resize_anchor::handle_markdown_reveal(
-                    scope,
-                    &handle,
-                    line_bounds,
-                    window,
-                    cx,
-                ) {
-                    scroll_handle_reveal_bounds(scope, &handle, line_bounds, window, cx);
-                }
-            })
-        })
-        .into_any_element()
 }

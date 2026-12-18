@@ -1,7 +1,7 @@
 //! Core Artifact Preview body dispatcher: routes non-Markdown artifacts (`Mermaid`, `Svg`, `Csv`,
 //! `Code`, `Image`, `Audio`, `Video`) to `mermaid::viewers::render_artifact_viewer`,
-//! keeping Markdown Preview on scope-isolated `SelectableMarkdown`. HTML Preview is the pane-owned
-//! live sandbox rendered by `artifact_render`.
+//! keeping Markdown Preview on scope-isolated `SelectableMarkdown` with persistent annotation
+//! highlight marks. HTML Preview is the pane-owned live sandbox rendered by `artifact_render`.
 
 use gpui::{
     AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
@@ -12,7 +12,7 @@ use gpui_component::input::Input;
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::agent::chat_pane::selectable_md::{
-    SelectableMarkdown, SelectionCapture, SelectionCaptureCallback, SelectionScope,
+    AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope,
 };
 use crate::mermaid::viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
@@ -24,17 +24,17 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactComment, hash_artifact_text};
+use super::artifact_model::hash_artifact_text;
 use super::artifacts::ChatArtifact;
 use crate::ui::ghost_icon_button;
 
 /// Seam payload passed to [`render_artifact_body`] for multi-format viewer dispatch
-/// (`DiagramCanvas`/`Csv`/`Html`/`Code`/`Media`) and scope-isolated Markdown selection.
+/// (`DiagramCanvas`/`Csv`/`Html`/`Code`/`Media`), scope-isolated Markdown selection, and the
+/// open annotations painted as persistent Markdown highlight marks.
 pub(crate) struct ArtifactBodyHooks<'a> {
     pub artifact: &'a ChatArtifact,
     pub content: &'a str,
-    pub selection_state: Option<&'a SelectionCapture>,
-    pub annotations_state: &'a [ArtifactComment],
+    pub annotation_marks: AnnotationMarks,
 }
 
 pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind {
@@ -60,7 +60,6 @@ pub(crate) fn render_artifact_body(
     p: &SagePalette,
 ) -> AnyElement {
     let (sel, current) = (hooks.artifact, hooks.content);
-    let _annotation_count = hooks.annotations_state.len();
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
     let content_el = if viewer_kind != ArtifactViewerKind::Markdown {
         let opts =
@@ -105,7 +104,7 @@ pub(crate) fn render_artifact_body(
         };
         render_artifact_viewer(input, opts, state, p)
     } else {
-        render_markdown_artifact_body(sel, current, state, on_selection, p)
+        render_markdown_artifact_body(hooks, state, on_selection, p)
     };
     let Some(summary) = sel.summary.as_deref().filter(|s| !s.trim().is_empty()) else {
         return content_el;
@@ -127,12 +126,12 @@ pub(crate) fn render_artifact_body(
 }
 
 fn render_markdown_artifact_body(
-    sel: &ChatArtifact,
-    current: &str,
+    hooks: &ArtifactBodyHooks<'_>,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
 ) -> AnyElement {
+    let (sel, current) = (hooks.artifact, hooks.content);
     let hash = hash_artifact_text(current);
     let segs = (current.contains("```") || current.contains("<svg"))
         .then(|| split_mermaid_blocks(current))
@@ -148,6 +147,7 @@ fn render_markdown_artifact_body(
                     SelectionScope::ArtifactPane,
                 )
                 .on_selection_change(on_selection.clone())
+                .annotation_marks(hooks.annotation_marks.clone())
                 .into_any_element(),
                 MarkdownSegment::Mermaid(src) => render_diagram_canvas(
                     format!("{id}-m{idx}"),
@@ -176,6 +176,7 @@ fn render_markdown_artifact_body(
             SelectionScope::ArtifactPane,
         )
         .on_selection_change(on_selection)
+        .annotation_marks(hooks.annotation_marks.clone())
         .into_any_element()
     }
 }

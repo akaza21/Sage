@@ -96,17 +96,49 @@ pub fn extract_older_turn_artifacts(
 }
 
 impl super::AgentRightPane {
-    pub(super) fn copy_artifact_content(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
-            return;
-        };
+    /// The active artifact's title, language, and current (draft-edited) content.
+    fn active_artifact_content(
+        &self,
+        cx: &gpui::Context<Self>,
+    ) -> Option<(String, String, String)> {
+        let (chat_id, art) = self.resolve_active_artifact(cx)?;
         let content = self
             .artifact_editor
             .draft_for(&chat_id, &art.id)
             .map(|d| d.edited.clone())
             .unwrap_or(art.markdown);
+        Some((art.title, art.lang, content))
+    }
+
+    pub(super) fn copy_artifact_content(&mut self, cx: &mut gpui::Context<Self>) {
         self.artifact_editor.open_menu = None;
-        copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
+        if let Some((_, _, content)) = self.active_artifact_content(cx) {
+            copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
+        }
+    }
+
+    /// Saves the active artifact anywhere on disk through the native Save dialog.
+    pub(super) fn export_artifact_file(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.artifact_editor.open_menu = None;
+        let Some((title, lang, content)) = self.active_artifact_content(cx) else {
+            return;
+        };
+        let path = super::artifact_model::suggest_artifact_path_for(&title, &lang);
+        let name = path.rsplit('/').next().unwrap_or("artifact.md");
+        let state = self.state.clone();
+        crate::mermaid::export::export_raw_bytes(
+            content.into(),
+            name,
+            "artifact",
+            state,
+            window,
+            cx,
+        );
+        cx.notify();
     }
 
     /// Applies any queued `PendingArtifactFocus` (from `DiagramCanvas` `Open in Artifacts`).

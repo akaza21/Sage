@@ -3,6 +3,7 @@
 mod artifact_annotations;
 mod artifact_body;
 pub(super) mod artifact_catalog;
+mod artifact_comments;
 mod artifact_db_ops;
 mod artifact_diff;
 mod artifact_editor;

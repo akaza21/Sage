@@ -11,7 +11,12 @@
 //!    artifact file persistence (no silent overwrite, traversal, drive letters, or `.git` writes).
 //! 4. HTML artifact Preview auto-starts one full-height live sandbox (no launch card, no inner
 //!    `Preview | Source` bar), restarts it for another artifact, and stops its server when the
-//!    artifact leaves view (Code mode, another right-pane tab, Editor mode).
+//!    artifact leaves view (Code mode, another right-pane tab, Editor mode). A finished selection
+//!    inside the sandbox offers Comment, `Ctrl+C` copies it, Comment persists an annotation quoting
+//!    it, and teardown leaves 0 live servers and 0 Sage Chromium processes.
+//! 5. Saved Markdown annotations render persistent marks: quotes in plain prose become hoverable
+//!    `sage-annotation:` links (code, links, and multi-line quotes stay highlight-only), hovering
+//!    shows the comment card, and clicking opens the Comments drawer focused on that comment.
 
 use std::cell::RefCell;
 use std::fs;
@@ -28,7 +33,8 @@ use sage_gpui::agent::artifact_surface::{
     validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, ChatScopeSlot, SelectableMarkdown, SelectionCapture, SelectionScope,
+    ActiveSelectionScope, AnnotationMark, ChatScopeSlot, SelectableMarkdown, SelectionCapture,
+    SelectionScope, annotation_mark_ranges, link_annotation_marks, mark_index_from_url,
     scope_container,
 };
 
@@ -676,10 +682,16 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
     });
     settle(vcx);
 
-    // Open Explorable Catalog via header toggle and verify groups + explicit Load N more paging.
+    // PR-06c: the Catalog lives in the header's `Copy ⌄` menu; open the Explorable Catalog from
+    // there and verify groups + explicit Load N more paging.
+    let menu_b = vcx
+        .debug_bounds("rp-art-export-toggle")
+        .expect("Copy split chevron");
+    vcx.simulate_click(menu_b.center(), Modifiers::default());
+    settle(vcx);
     let browse_b = vcx
-        .debug_bounds("rp-art-explorer-toggle")
-        .expect("AR1: explorer toggle");
+        .debug_bounds("rp-art-export-catalog")
+        .expect("AR1: catalog row in the Copy menu");
     vcx.simulate_click(browse_b.center(), Modifiers::default());
     settle(vcx);
     assert!(vcx.debug_bounds("rp-art-explorer").is_some());
@@ -1044,6 +1056,7 @@ fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mu
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat_id = rt.create_chat(&proj.id).unwrap();
+    let user_select_all = "user-select:all;font:40px sans-serif;margin:0;padding:40px 16px";
     for (i, id) in ["html-a", "html-b"].into_iter().enumerate() {
         rt.upsert_chat_artifact(&CreateArtifactInput {
             id: id.into(),
@@ -1054,7 +1067,9 @@ fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mu
             kind: ArtifactKind::Html,
             language: None,
             summary: String::new(),
-            content: format!("<html><body><h1>{id}</h1></body></html>"),
+            content: format!(
+                "<html><body style='margin:0'><p style='{user_select_all}'>{id} revenue grew</p></body></html>"
+            ),
             actionable: false,
             now_ms: 1000 + i as i64,
         })
@@ -1090,6 +1105,61 @@ fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mu
         "no launch card"
     );
     assert_eq!(EphemeralHtmlServer::live_count(), 1);
+
+    // PR-06c: a click selects the `user-select: all` paragraph; the finished sandbox selection
+    // opens Comment / Ask / Copy, Ctrl+C copies it, and Comment persists an annotation quoting it.
+    let quote = "html-a revenue grew";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while vcx.debug_bounds("rp-art-sel-comment").is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sandbox selection popover"
+        );
+        if let Some(frame) = vcx.debug_bounds("browser-live-frame") {
+            vcx.simulate_click(
+                frame.origin + point(px(60.0), px(60.0)),
+                Modifiers::default(),
+            );
+        }
+        for _ in 0..4 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            settle(vcx);
+        }
+    }
+    vcx.simulate_keystrokes("ctrl-c");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while vcx.read_from_clipboard().and_then(|c| c.text()).as_deref() != Some(quote) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Ctrl+C copies the sandbox selection"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        settle(vcx);
+    }
+    click(vcx, "rp-art-sel-comment");
+    settle(vcx);
+    vcx.simulate_input("Cite the source");
+    vcx.simulate_keystrokes("enter");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        settle(vcx);
+        let saved = rt
+            .read_artifact_with_versions(&proj.id, &chat_id, "html-a", None)
+            .unwrap()
+            .annotations;
+        if let [note] = saved.as_slice() {
+            assert_eq!(
+                (note.quote.as_str(), note.comment.as_str()),
+                (quote, "Cite the source")
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "annotation persisted: {saved:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 
     type Step = fn(&mut VisualTestContext, &Entity<WorkbenchState>);
     fn focus(v: &mut VisualTestContext, s: &Entity<WorkbenchState>, id: &str) {
@@ -1131,5 +1201,161 @@ fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mu
             "stale sandbox"
         );
     }
+    // 0 orphan sandbox Chromium processes once the artifact leaves view.
+    let monitor = sage_resource_monitor::ResourceMonitor::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let chromium = monitor
+            .sample()
+            .processes
+            .into_iter()
+            .filter(|p| p.command.contains("--remote-debugging-pipe"))
+            .count();
+        if chromium == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{chromium} orphan Chromium"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut TestAppContext) {
+    use sage_core::artifacts::{ArtifactKind, CreateAnnotationInput, CreateArtifactInput};
+    use sage_domain::chat::WorkbenchWindowMode as Mode;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::shell::WorkbenchView;
+    use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+
+    let mark = |quote: &str| AnnotationMark {
+        id: "a1".into(),
+        quote: quote.into(),
+        comment: "Confirm with QA".into(),
+        meta: "You · Open".into(),
+    };
+    // (source, quote, linked source): only plain-prose occurrences become hoverable links.
+    let cases = [
+        (
+            "Ship it Friday.",
+            "it Friday",
+            Some("Ship [it Friday](sage-annotation:0)."),
+        ),
+        (
+            "`it Friday` then it Friday",
+            "it Friday",
+            Some("`it Friday` then [it Friday](sage-annotation:0)"),
+        ),
+        ("```\nit Friday\n```", "it Friday", None),
+        ("See [it Friday](https://x.dev).", "it Friday", None),
+        ("Ship **it** Friday", "it Friday", None),
+        ("one\ntwo", "one\ntwo", None),
+    ];
+    for (source, quote, linked) in cases {
+        let out = link_annotation_marks(source, &[mark(quote)]);
+        assert_eq!(out, linked.unwrap_or(source), "{source:?}");
+    }
+    // Highlight-only quotes still mark the rendered text; overlapping marks never double-paint.
+    let rendered = "Ship it Friday and launch";
+    let marks = [
+        mark("it Friday"),
+        mark("Friday and"),
+        mark("launch"),
+        mark("absent"),
+    ];
+    assert_eq!(
+        annotation_mark_ranges(rendered, &marks),
+        vec![5..14, 19..25]
+    );
+    assert_eq!(mark_index_from_url("sage-annotation:3"), Some(3));
+    assert_eq!(mark_index_from_url("https://sage-annotation:3"), None);
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-marks-{}", uuid::Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&proj.id).unwrap();
+    let quote = "Ship the Friday launch checklist";
+    rt.upsert_chat_artifact(&CreateArtifactInput {
+        id: "plan".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        turn_id: None,
+        title: "Launch plan".into(),
+        kind: ArtifactKind::Markdown,
+        language: None,
+        summary: String::new(),
+        content: format!("{quote} today.\n\nSecond paragraph."),
+        actionable: false,
+        now_ms: 1000,
+    })
+    .unwrap();
+    rt.add_artifact_annotation(&CreateAnnotationInput {
+        id: "note-1".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        artifact_id: "plan".into(),
+        version: Some(1),
+        quote: quote.into(),
+        anchor: "Selection · v1".into(),
+        comment: "Confirm the date with QA".into(),
+        now_ms: 1001,
+    })
+    .unwrap();
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Mode::Agent;
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.sidebar_collapsed = true;
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Artifacts;
+        s.right_pane_tabs = vec![RightPaneLens::Artifacts];
+        s
+    });
+    let st_win = state.clone();
+    let (_view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st_win, w, cx));
+    let wh = vcx.update(|w, _| w.window_handle());
+    vcx.simulate_window_resize(wh, gpui::size(px(1280.0), px(720.0)));
+    let target = Some(PendingArtifactFocus::Id("plan".into()));
+    state.update(vcx, |s, cx| s.open_artifact_in_right_pane(target, cx));
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    };
+    settle(vcx);
+
+    // The quote's first line sits at the preview's top-left padding (14px, 22px lines).
+    let preview = vcx.debug_bounds("rp-artifact-preview").expect("preview");
+    let on_mark = preview.origin + point(px(14.0 + 40.0), px(14.0 + 11.0));
+    vcx.simulate_mouse_move(on_mark, None, Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("annotation-mark-tooltip").is_some(),
+        "hovering the mark shows its comment card"
+    );
+    assert!(vcx.debug_bounds("rp-art-comments-drawer").is_none());
+    vcx.simulate_click(on_mark, Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("rp-art-comments-drawer").is_some(),
+        "clicking a mark opens the Comments drawer"
+    );
+    assert!(
+        vcx.debug_bounds("ann-focused-card").is_some(),
+        "and focuses that comment"
+    );
     let _ = fs::remove_dir_all(&base);
 }

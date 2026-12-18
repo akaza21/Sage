@@ -1,4 +1,6 @@
-//! Single-row 40px Claude Artifacts header, inline comment composer, and staged comment cards.
+//! Single-row 40px Claude Artifacts header (kind icon + title switcher + version pill on the left;
+//! mode switch, `Copy ⌄` split control, and Comments toggle on the right, every control labeled
+//! for tooltips and UI Automation), plus the inline comment composer.
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -6,8 +8,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
@@ -18,9 +19,7 @@ use super::artifact_model::{
     comment_badge_label,
 };
 use super::artifacts::ChatArtifact;
-use crate::ui::Labeled as _;
-use crate::ui::ghost_icon_button;
-use crate::ui::{SegmentSize, segment_pill, segmented_bar};
+use crate::ui::{Labeled as _, SegmentSize, ghost_icon_button, segment_pill, segmented_bar};
 
 /// Renders the compact single-row (`40px`) Claude Artifacts header with zero wasted vertical gap.
 pub(super) fn render_artifact_header(
@@ -44,7 +43,7 @@ pub(super) fn render_artifact_header(
         .border_color(p.hairline)
         .bg(p.subcard)
         .child(render_selector_pill(pane, sel, header, p, cx))
-        .child(render_header_controls(pane, sel, header, is_dirty, p, cx))
+        .child(render_header_controls(pane, header, is_dirty, p, cx))
         .into_any_element()
 }
 
@@ -76,9 +75,7 @@ fn render_selector_pill(
                     t.toggle_artifact_menu(ArtifactMenuKind::Selector, win, cx);
                 }))
         })
-        .when_some(switcher_tip, |d, tip| {
-            d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-        })
+        .when_some(switcher_tip, |d, tip| d.labeled(tip))
         .child(
             Icon::new(artifact_kind_icon(sel.kind, sel.lang.as_str()))
                 .size(px(13.5))
@@ -190,60 +187,71 @@ fn render_mode_segment(
     modes
 }
 
+/// Pane width (px) below which header buttons render icon-only.
+const COMPACT_HEADER_WIDTH: f32 = 560.0;
+
+/// Right cluster: `Preview | Code (| Diff)`, the `Copy ⌄` split control (Save / Export / Jump to
+/// message / Outline / Catalog live in its menu), the Comments toggle, and staged-feedback actions.
 fn render_header_controls(
     pane: &AgentRightPane,
-    sel: &ChatArtifact,
     header: &ArtifactHeaderModel,
     is_dirty: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let browse_btn = ghost_icon_button(
-        "rp-art-explorer-toggle",
-        AssetIcon::LayoutGrid,
-        "Browse all artifacts in this chat",
-    )
-    .debug_selector(|| "rp-art-explorer-toggle".into())
-    .on_click(cx.listener(|t, _, _, cx| {
-        t.artifact_editor.open_menu = None;
-        t.artifact_explorer.open = true;
-        cx.notify();
-    }));
-    let jump_btn = sel.origin_turn.as_ref().map(|(turn_id, _)| {
-        let tid = turn_id.clone();
-        let anchor = sel.origin_anchor.clone();
-        let st = pane.state.clone();
-        ghost_icon_button(
-            "rp-art-detail-jump",
-            AssetIcon::MessageSquare,
-            "Jump to message",
+    let menu_open = pane.artifact_editor.open_menu == Some(ArtifactMenuKind::Export);
+    // Narrow panes drop the Copy / Send captions (names and tooltips stay) so the title keeps room.
+    let pane_w = pane.artifact_annotations.preview_bounds.get().size.width;
+    let compact = pane_w > px(0.0) && pane_w < px(COMPACT_HEADER_WIDTH);
+    let copy_split = h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(p.hairline)
+        .child(
+            Button::new("rp-art-copy")
+                .xsmall()
+                .ghost()
+                .icon(IconName::Copy)
+                .when(!compact, |b| b.label("Copy"))
+                .labeled("Copy artifact content")
+                .on_click(cx.listener(|t, _, _, cx| t.copy_artifact_content(cx))),
         )
-        .debug_selector(|| "rp-art-detail-jump".into())
-        .on_click(move |_, _, cx| {
-            st.update(cx, |s, cx| {
-                if let Some(cid) = s.active_chat_id.clone() {
-                    s.jump_to_chat_turn(cid, tid.clone(), anchor.clone(), cx);
-                }
-            });
-        })
-    });
+        .child(div().w(px(1.0)).h(px(14.0)).bg(p.hairline))
+        .child(
+            ghost_icon_button(
+                "rp-art-export-toggle",
+                IconName::ChevronDown,
+                "Save, export, and more",
+            )
+            .selected(menu_open)
+            .debug_selector(|| "rp-art-export-toggle".into())
+            .on_click(cx.listener(|t, _, win, cx| {
+                t.toggle_artifact_menu(ArtifactMenuKind::Export, win, cx)
+            })),
+        );
     let comments_active = pane.artifact_editor.comments_open;
-    let comments_pill = h_flex()
+    let comments_toggle = h_flex()
         .id("rp-art-comments-toggle")
+        .debug_selector(|| "rp-art-comments-toggle".into())
         .h(px(24.0))
         .px(px(6.0))
         .gap(px(4.0))
         .rounded(px(6.0))
         .items_center()
+        .flex_shrink_0()
         .cursor_pointer()
         .when(comments_active, |d| {
             d.bg(p.accent_surface).text_color(p.accent_text)
         })
         .when(!comments_active, |d| {
-            d.text_color(p.text_muted).hover(|h| h.bg(p.row_hover))
+            d.text_color(p.text_muted)
+                .hover(|h| h.bg(p.row_hover).text_color(p.text_primary))
         })
+        .labeled("Comments")
         .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_comments(cx)))
-        .child(Icon::new(AssetIcon::MessageSquare).size(px(12.5)))
+        .child(Icon::new(AssetIcon::MessageSquareText).size(px(13.0)))
         .when(header.comments_count > 0, |d| {
             d.child(
                 div()
@@ -252,17 +260,10 @@ fn render_header_controls(
                     .child(header.comments_count.to_string()),
             )
         });
-
-    let toc_btn = ghost_icon_button(
-        "rp-art-toc-toggle",
-        AssetIcon::ListTree,
-        "Table of contents",
-    )
-    .on_click(cx.listener(|t, _, win, cx| t.toggle_artifact_menu(ArtifactMenuKind::Toc, win, cx)));
     h_flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .child(render_mode_segment(
             pane,
             header.show_diff_tab,
@@ -270,24 +271,8 @@ fn render_header_controls(
             p,
             cx,
         ))
-        .child(browse_btn)
-        .when_some(jump_btn, |d, btn| d.child(btn))
-        .when(header.show_toc_toggle, |d| d.child(toc_btn))
-        .child(
-            ghost_icon_button("rp-art-copy", IconName::Copy, "Copy artifact content")
-                .on_click(cx.listener(|t, _, _, cx| t.copy_artifact_content(cx))),
-        )
-        .child(
-            ghost_icon_button(
-                "rp-art-export-toggle",
-                IconName::HardDrive,
-                "Save artifact to workspace file or copy",
-            )
-            .on_click(cx.listener(|t, _, win, cx| {
-                t.toggle_artifact_menu(ArtifactMenuKind::Export, win, cx)
-            })),
-        )
-        .child(comments_pill)
+        .child(copy_split)
+        .child(comments_toggle)
         .when(header.show_send_to_chat, |d| {
             d.child(
                 ghost_icon_button("rp-art-reset", IconName::Undo2, "Reset edits and comments")
@@ -300,8 +285,11 @@ fn render_header_controls(
                     .xsmall()
                     .primary()
                     .icon(IconName::ArrowUp)
-                    .label(label)
-                    .tooltip("Send staged comments and edits to active chat")
+                    .when(!compact, |b| {
+                        b.label(label.clone())
+                            .tooltip("Send staged comments and edits to active chat")
+                    })
+                    .when(compact, |b| b.labeled(label))
                     .on_click(cx.listener(|t, _, _, cx| t.send_artifact_feedback_to_chat(cx))),
             )
         })

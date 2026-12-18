@@ -1,7 +1,7 @@
 //! GPUI rendering for Claude Artifacts / ChatGPT Canvas surface:
 //! single-row 40px header, scope-isolated Preview with multi-format viewer dispatch,
-//! edge-to-edge live HTML sandbox, highlight-to-annotate popover + voice composer,
-//! Comments panel, and Code/Diff views.
+//! edge-to-edge live HTML sandbox, highlight-to-annotate popover (Markdown text and HTML sandbox
+//! selections) + voice composer, Comments panel, and Code/Diff views.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -18,8 +18,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::annotations::SELECT_TEXT_COMMENT_HINT;
 use crate::agent::chat_pane::selectable_md::{
-    SelectionCaptureCallback, SelectionScope, scope_container,
+    SelectionCapture, SelectionCaptureCallback, SelectionScope, scope_container,
 };
+use crate::browser::SandboxSelectionHandler;
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlLivePreview, render_html_preview};
 use crate::popover::bounds_tracker;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -109,7 +110,15 @@ pub(super) fn render_artifacts(
         (&chat_id, &sel.id, current).hash(&mut h);
         (h.finish(), current)
     });
-    sync_html_live(&mut pane.html_live, html_target, &pane.state, window, cx);
+    let ent = cx.entity().downgrade();
+    sync_html_live(
+        &mut pane.html_live,
+        html_target,
+        &pane.state,
+        ent,
+        window,
+        cx,
+    );
 
     let header = render_artifact_header(pane, sel, &header_model, is_dirty, p, cx);
     let save_bar = pane
@@ -137,6 +146,7 @@ pub(super) fn render_artifacts(
                 selected: sel,
                 current,
                 chat_id: &chat_id,
+                show_toc: header_model.show_toc_toggle,
             },
             p,
             cx,
@@ -149,18 +159,20 @@ pub(super) fn render_artifacts(
                 Some((_, Err(reason))) => Err(reason.as_str()),
                 None => Err("Sandboxed preview is not running."),
             };
-            render_html_preview(&format!("rp-art-v-{}", sel.id), live, p)
+            let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p);
+            with_selection_layer(pane, sel, active_version, html, p, cx)
         }
-        ArtifactViewMode::Preview => {
-            render_preview_mode(pane, sel, active_version, current, comments, p, cx)
-        }
+        ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
         ArtifactViewMode::Code => render_code_mode(pane, current, is_dirty, comments, p, cx),
         ArtifactViewMode::Diff => {
             render_diff_mode(pane, original, current, is_dirty, comments, p, cx)
         }
     };
     let comments_drawer = pane.artifact_editor.comments_open.then(|| {
-        let empty_hint = if viewer_kind == ArtifactViewerKind::Markdown {
+        let empty_hint = if matches!(
+            viewer_kind,
+            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html
+        ) {
             SELECT_TEXT_COMMENT_HINT
         } else {
             "Use Code \u{2192} Line comments to comment on specific lines."
@@ -201,10 +213,12 @@ type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
 /// Keeps the pane-owned live HTML sandbox in step with `target` (`(content key, source)`):
 /// drops it when no HTML artifact is in Preview, and stops the previous server and browser
 /// before serving a different artifact, chat, or revision so stale HTML is never shown.
+/// Finished page selections become the pane's `ArtifactPane` selection (annotate popover).
 fn sync_html_live(
     slot: &mut HtmlLiveSlot,
     target: Option<(u64, &str)>,
     state: &gpui::Entity<crate::state::WorkbenchState>,
+    pane: gpui::WeakEntity<AgentRightPane>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
@@ -213,10 +227,51 @@ fn sync_html_live(
         Some((key, _)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {}
         Some((key, source)) => {
             *slot = None;
-            let live = HtmlLivePreview::start(source, state.clone(), window, cx);
+            let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
+                let _ = pane.update(cx, |pane, cx| {
+                    pane.artifact_editor.active_selection = sel.map(|s| SelectionCapture {
+                        selected_text: s.text,
+                        anchor_position: s.anchor,
+                        scope: SelectionScope::ArtifactPane,
+                        source_range: None,
+                    });
+                    cx.notify();
+                });
+            });
+            let live = HtmlLivePreview::start(source, state.clone(), on_selection, window, cx);
             *slot = Some((key, live));
         }
     }
+}
+
+/// Stacks a Preview body over its bounds tracker with the highlight-to-annotate popover for the
+/// pane's live selection (Markdown text or HTML sandbox page).
+fn with_selection_layer(
+    pane: &AgentRightPane,
+    sel: &ChatArtifact,
+    active_version: u32,
+    body: AnyElement,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let popover = pane
+        .artifact_annotations
+        .composer
+        .is_none()
+        .then_some(pane.artifact_editor.active_selection.as_ref())
+        .flatten()
+        .filter(|cap| cap.scope == SelectionScope::ArtifactPane && !cap.selected_text.is_empty())
+        .map(|cap| pane.render_artifact_selection_popover(cap, sel, active_version, p, cx));
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .child(bounds_tracker(
+            pane.artifact_annotations.preview_bounds.clone(),
+        ))
+        .child(body)
+        .when_some(popover, |d, pop| d.child(pop))
+        .into_any_element()
 }
 
 fn render_preview_mode(
@@ -224,7 +279,6 @@ fn render_preview_mode(
     sel: &ChatArtifact,
     active_version: u32,
     current: &str,
-    comments: &[ArtifactComment],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -238,19 +292,11 @@ fn render_preview_mode(
     let hooks = ArtifactBodyHooks {
         artifact: sel,
         content: current,
-        selection_state: pane.artifact_editor.active_selection.as_ref(),
-        annotations_state: comments,
+        annotation_marks: pane.artifact_annotation_marks(&sel.id, cx),
     };
-    let popover = pane
-        .artifact_annotations
-        .composer
-        .is_none()
-        .then_some(hooks.selection_state)
-        .flatten()
-        .filter(|cap| cap.scope == SelectionScope::ArtifactPane && !cap.selected_text.is_empty())
-        .map(|cap| pane.render_artifact_selection_popover(cap, sel, active_version, p, cx));
     let scroller = v_flex()
         .id("rp-artifact-preview")
+        .debug_selector(|| "rp-artifact-preview".into())
         .size_full()
         .p(px(14.0))
         .gap(px(12.0))
@@ -271,16 +317,7 @@ fn render_preview_mode(
     )
     .size_full()
     .child(scroller);
-    div()
-        .flex_1()
-        .min_h_0()
-        .relative()
-        .child(bounds_tracker(
-            pane.artifact_annotations.preview_bounds.clone(),
-        ))
-        .child(scoped)
-        .when_some(popover, |d, pop| d.child(pop))
-        .into_any_element()
+    with_selection_layer(pane, sel, active_version, scoped.into_any_element(), p, cx)
 }
 
 fn render_code_mode(

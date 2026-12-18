@@ -1,6 +1,7 @@
 //! Live sandboxed HTML artifact preview: an ephemeral loopback server plus a locked-down
 //! `BrowserPane`. The host pane owns it while the artifact is in Preview and drops it on leave,
-//! which stops the server and releases the sandbox browser (zero idle RAM).
+//! which stops the server and releases the sandbox browser (zero idle RAM). Finished page text
+//! selections reach the host through `on_selection` for Copy / Comment / Ask (`PR-06c`).
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, Window, div,
@@ -12,7 +13,7 @@ pub use super::html_sandbox::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, MAX_HTML_BYTES, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
     build_sandboxed_html_data_url, inject_sandbox_csp, validate_html_artifact,
 };
-use crate::browser::BrowserPane;
+use crate::browser::{BrowserPane, SandboxSelectionHandler};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -24,10 +25,12 @@ pub struct HtmlLivePreview {
 
 impl HtmlLivePreview {
     /// Validates `source`, serves it with the sandbox CSP on loopback, and loads it in a fresh
-    /// artifact-sandbox `BrowserPane` (no autofill, navigation, or outbound requests).
+    /// artifact-sandbox `BrowserPane` (no autofill, navigation, or outbound requests) that reports
+    /// finished text selections to `on_selection`.
     pub fn start(
         source: &str,
         state: Entity<WorkbenchState>,
+        on_selection: SandboxSelectionHandler,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self, String> {
@@ -36,7 +39,10 @@ impl HtmlLivePreview {
         let (url, token) = (server.url.clone(), server.auth_token.clone());
         let browser =
             cx.new(|cx| BrowserPane::new_artifact_sandbox(state, url.clone(), token, window, cx));
-        browser.update(cx, |b, cx| b.load_url(url, window, cx));
+        browser.update(cx, |b, cx| {
+            b.set_sandbox_selection_handler(on_selection);
+            b.load_url(url, window, cx);
+        });
         Ok(Self {
             browser,
             _server: server,

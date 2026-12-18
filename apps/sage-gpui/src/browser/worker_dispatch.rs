@@ -172,6 +172,11 @@ impl WorkerCtx {
                     Err(e) => e,
                 }
             }
+            C::ReadSelection(intent) => match s.read_sandbox_selection() {
+                Ok(text) => return self.ok(|b| b.sandbox_selection = Some((intent, text))),
+                Err(e) if e.is_transport() => e,
+                Err(_) => return true,
+            },
             C::Find { query, step } => match s.find_in_page(&query, step) {
                 Ok((res, snap)) => {
                     // JJ2: decode frame first and push match count + updated frame atomically in

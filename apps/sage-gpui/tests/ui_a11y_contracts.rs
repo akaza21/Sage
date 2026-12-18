@@ -5,6 +5,9 @@
 //! with a real `BackendRuntime` + `WorkbenchView` (zero mocks) and sends the UI Automation root
 //! `WM_GETOBJECT` a screen reader sends, so AccessKit is genuinely activated and every frame's
 //! accessibility tree is captured. GPUI's headless test platform never activates AccessKit.
+//! PR-06c: the Artifacts lens renders a real artifact header whose Comments toggle, `Copy ⌄`
+//! split control, and mode switch are distinctly named, with Jump to message moved into the
+//! Copy menu (no duplicate `MessageSquare` control in the header).
 
 #[cfg(not(windows))]
 fn main() {}
@@ -27,6 +30,20 @@ fn main() {
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&proj.id).unwrap();
+    rt.upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
+        id: "plan".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat.clone(),
+        turn_id: None,
+        title: "Plan".into(),
+        kind: sage_core::artifacts::ArtifactKind::Markdown,
+        language: None,
+        summary: String::new(),
+        content: "# Plan\n\nShip it.".into(),
+        actionable: false,
+        now_ms: 1,
+    })
+    .unwrap();
 
     gpui_platform::application()
         .with_assets(sage_gpui::theme_icons::SageAssets)
@@ -154,16 +171,42 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
             "{surface}: AccessKit tree has no buttons (not rendered?)"
         )];
     }
-    nodes
+    let labels: Vec<&str> = nodes
         .values()
         .filter(|n| n["aria"]["role"] == "Button")
-        .filter(|n| {
-            n["aria"]["label"]
-                .as_str()
-                .is_none_or(|l| l.trim().is_empty())
-        })
-        .map(|n| format!("{surface}: {} @ {}", n["element_id"], n["source_location"]))
-        .collect()
+        .filter_map(|n| n["aria"]["label"].as_str())
+        .collect();
+    let header = [
+        "Comments",
+        "Copy artifact content",
+        "Save, export, and more",
+    ];
+    let mut missing: Vec<String> = Vec::new();
+    if surface == "agent/artifacts" {
+        missing.extend(
+            header
+                .iter()
+                .filter(|l| labels.iter().filter(|n| *n == *l).count() != 1)
+                .map(|l| format!("{surface}: exactly one {l:?} header button")),
+        );
+        if labels.contains(&"Jump to message") {
+            missing.push(format!(
+                "{surface}: Jump to message belongs in the Copy menu"
+            ));
+        }
+    }
+    missing.extend(
+        nodes
+            .values()
+            .filter(|n| n["aria"]["role"] == "Button")
+            .filter(|n| {
+                n["aria"]["label"]
+                    .as_str()
+                    .is_none_or(|l| l.trim().is_empty())
+            })
+            .map(|n| format!("{surface}: {} @ {}", n["element_id"], n["source_location"])),
+    );
+    missing
 }
 
 /// Test-harness output (harness = false has no libtest capture).

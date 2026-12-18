@@ -50,6 +50,7 @@ pub enum ArtifactMenuKind {
     Selector,
     Versions,
     Toc,
+    /// The `Copy ⌄` split control's actions menu (save, export, jump, outline, catalog).
     Export,
 }
 

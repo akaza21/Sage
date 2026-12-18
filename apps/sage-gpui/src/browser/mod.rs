@@ -38,6 +38,7 @@ mod popup_target;
 mod preview;
 mod preview_fallback;
 mod profile;
+mod sandbox_selection;
 mod session;
 mod session_sync;
 mod shared_host;
@@ -100,6 +101,9 @@ pub use profile::{
     LEGACY_PROFILE_RESET_TOAST, PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile,
     cleanup_legacy_sibling_browser_profile, cleanup_legacy_sibling_browser_profile_checked,
     prepare_browser_profile,
+};
+pub use sandbox_selection::{
+    MAX_SANDBOX_SELECTION_CHARS, SandboxSelection, SandboxSelectionHandler, clamp_sandbox_selection,
 };
 pub use shared_host::{
     shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,
@@ -222,6 +226,7 @@ pub struct BrowserPane {
     omnibox: omnibox::OmniboxState,
     ntp: ntp::NtpState,
     pub(super) mode: BrowserPaneMode,
+    sandbox_selection: Option<SandboxSelectionHandler>,
     pub(super) browser_tab_id: Option<u64>,
     _subscriptions: Vec<Subscription>,
 }

@@ -100,6 +100,8 @@ pub struct AnnotationPanelProps<'a> {
     pub empty_hint: &'a str,
     pub editing_id: Option<&'a str>,
     pub edit_input: Option<&'a Entity<InputState>>,
+    /// Comment focused from its inline highlight mark (accent border).
+    pub focused_id: Option<&'a str>,
 }
 
 pub type PanelActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -253,6 +255,7 @@ fn render_annotation_card(
 ) -> AnyElement {
     let (pfx, resolved) = (props.id_prefix, item.is_resolved());
     let is_editing = props.editing_id == Some(item.id.as_str());
+    let focused = props.focused_id == Some(item.id.as_str());
     let quote_preview = truncate_quote_preview(&item.quote, 120);
     let (id_res, id_edit, id_save, id_del) = (
         item.id.clone(),
@@ -379,7 +382,12 @@ fn render_annotation_card(
         .rounded(px(9.0))
         .bg(p.subcard)
         .border_1()
-        .border_color(if resolved {
+        .when(focused, |card| {
+            card.debug_selector(|| "ann-focused-card".into())
+        })
+        .border_color(if focused {
+            p.accent
+        } else if resolved {
             p.hairline
         } else {
             p.hairline_strong

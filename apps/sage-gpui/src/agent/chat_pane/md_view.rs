@@ -1,13 +1,25 @@
 //! `SelectableMarkdown` GPUI `RenderOnce` element backed by a retained `TextViewState`
-//! scoped to `ActiveSelectionScope` and `RenderedFindRegistry`.
+//! scoped to `ActiveSelectionScope` and `RenderedFindRegistry`, with optional persistent
+//! annotation marks (`annotations::marks`).
 
 use gpui::{
-    App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
-    SharedString, Styled as _, Window,
+    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
+    SharedString, Styled as _, Window, prelude::FluentBuilder as _,
 };
+use gpui_component::text::{TextView, TextViewState};
 
+use super::annotations::marks::{
+    AnnotationMarks, link_annotation_marks, mark_index_from_url, mark_tooltip,
+    sync_annotation_mark_highlights,
+};
 use super::find_registry::RenderedFindRegistry;
-use super::md_style::{FindSyncSpec, build_markdown_text_view, sync_retained_markdown};
+use super::md_links::{
+    MarkdownLinkTarget, handle_markdown_link_click, render_table_scroll_footer, resolve_cached_link,
+};
+use super::md_style::{
+    FindSyncSpec, chat_text_view_style, render_code_block_corner, scroll_handle_reveal_bounds,
+    sync_retained_markdown,
+};
 use super::selection_scope::{
     ActiveSelectionScope, SelectionCaptureCallback, SelectionScope, scope_container,
 };
@@ -27,6 +39,7 @@ pub struct SelectableMarkdown {
     find_item: Option<(SharedString, usize)>,
     reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
+    marks: Option<AnnotationMarks>,
 }
 
 impl SelectableMarkdown {
@@ -47,6 +60,7 @@ impl SelectableMarkdown {
             find_item: None,
             reveal_scroll: None,
             on_selection_change: None,
+            marks: None,
         }
     }
 
@@ -89,15 +103,26 @@ impl SelectableMarkdown {
         self.on_selection_change = Some(callback);
         self
     }
+
+    /// Paints persistent highlight marks over each annotation quote; hovering a mark shows its
+    /// comment and clicking it calls `marks.on_click` with the annotation id.
+    pub fn annotation_marks(mut self, marks: AnnotationMarks) -> Self {
+        self.marks = Some(marks);
+        self
+    }
 }
 
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _ = ActiveSelectionScope::ensure(cx);
         let has_find_query = self.find_query.is_some();
+        let text = match &self.marks {
+            Some(m) if !m.marks.is_empty() => link_annotation_marks(&self.text, &m.marks).into(),
+            _ => self.text,
+        };
         let tv_state = sync_retained_markdown(
             &self.id,
-            self.text,
+            text,
             self.scope,
             self.preserve_soft_breaks,
             FindSyncSpec {
@@ -118,6 +143,9 @@ impl RenderOnce for SelectableMarkdown {
                 cx,
             );
         }
+        if let Some(m) = &self.marks {
+            sync_annotation_mark_highlights(&self.id, &tv_state, &m.marks, window, cx);
+        }
         ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), cx);
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         scope_container(self.id, self.scope, self.on_selection_change)
@@ -128,6 +156,66 @@ impl RenderOnce for SelectableMarkdown {
                 selectable,
                 self.reveal_scroll,
                 self.state,
+                self.marks,
             ))
     }
+}
+
+/// Builds a configured `TextView` element with Sage's shared code-block/table styling,
+/// safe link resolution/routing (`S-117`), horizontal-scroll table cue (`S-123`), optional
+/// line-accurate reveal scrolling into an enclosing `ScrollHandle`, and annotation mark links
+/// (hover card + click-to-focus) when `marks` is set.
+fn build_markdown_text_view(
+    tv_state: &Entity<TextViewState>,
+    scope: SelectionScope,
+    selectable: bool,
+    reveal_scroll: Option<ScrollHandle>,
+    state: Option<Entity<WorkbenchState>>,
+    marks: Option<AnnotationMarks>,
+) -> AnyElement {
+    let link_state = state.clone();
+    let tip_marks = marks.as_ref().map(|m| m.marks.clone());
+    let routes_clicks = state.is_some() || marks.is_some();
+    TextView::new(tv_state)
+        .selectable(selectable)
+        .style(chat_text_view_style())
+        .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
+        .table_actions(|table, _, cx| render_table_scroll_footer(table, cx))
+        .when_some(link_state, |tv, st| {
+            tv.link(move |link, cx| {
+                let dead = mark_index_from_url(&link.url).is_none()
+                    && resolve_cached_link(link.url.as_str(), &st, cx) == MarkdownLinkTarget::Dead;
+                (!dead).then(|| link.clone())
+            })
+        })
+        .when(routes_clicks, |tv| {
+            tv.on_link_click(move |url, _, window, cx| {
+                let mark = marks.as_ref().and_then(|m| {
+                    let idx = mark_index_from_url(url)?;
+                    Some((m.marks.get(idx)?.id.clone(), m.on_click.clone()))
+                });
+                match (mark, &state) {
+                    (Some((id, on_click)), _) => on_click(&id, window, cx),
+                    (None, Some(st)) => handle_markdown_link_click(url.as_str(), st, cx),
+                    (None, None) => cx.open_url(url),
+                }
+            })
+        })
+        .when_some(tip_marks, |tv, marks| {
+            tv.link_tooltip(move |url, window, cx| mark_tooltip(url, &marks, window, cx))
+        })
+        .when_some(reveal_scroll, |tv, handle| {
+            tv.on_reveal(move |line_bounds, window, cx| {
+                if !super::resize_anchor::handle_markdown_reveal(
+                    scope,
+                    &handle,
+                    line_bounds,
+                    window,
+                    cx,
+                ) {
+                    scroll_handle_reveal_bounds(scope, &handle, line_bounds, window, cx);
+                }
+            })
+        })
+        .into_any_element()
 }

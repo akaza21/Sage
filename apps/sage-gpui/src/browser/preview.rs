@@ -11,6 +11,7 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use crate::theme::SagePalette;
 
 use super::preview_fallback::render_browser_error_page;
+use super::warm_start::SelectionIntent;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
 pub(super) fn render_preview_surface(
@@ -203,6 +204,7 @@ fn render_live_frame(
                                 let count = ev.click_count.max(1) as u32;
                                 this.dispatch_pointer("mouseReleased", x, y, count, true, cx);
                             }
+                            this.request_sandbox_selection(SelectionIntent::Annotate(ev.position));
                         }
                     }),
                 )

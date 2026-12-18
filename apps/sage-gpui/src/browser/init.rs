@@ -220,6 +220,7 @@ impl BrowserPane {
             omnibox: omnibox::OmniboxState::default(),
             ntp: ntp::NtpState::new(mode.is_artifact_sandbox()),
             mode,
+            sandbox_selection: None,
             browser_tab_id,
             _subscriptions: vec![
                 url_sub,

@@ -49,6 +49,15 @@ pub(super) struct WorkerLaunch {
     pub capture_count: Arc<AtomicU64>,
 }
 
+/// Why the host asked for the page selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SelectionIntent {
+    /// `Ctrl+C` / `Cmd+C`: copy the selection to the OS clipboard.
+    Copy,
+    /// Pointer release at this window position: offer the annotate popover there.
+    Annotate(gpui::Point<gpui::Pixels>),
+}
+
 pub(super) enum WorkerCommand {
     Navigate(String),
     CaptureFrame,
@@ -78,6 +87,7 @@ pub(super) enum WorkerCommand {
     OpenLinkAt(f64, f64),
     Key(KeyInputSpec),
     InsertText(String),
+    ReadSelection(SelectionIntent),
     Find {
         query: String,
         step: i32,
@@ -167,6 +177,7 @@ pub(super) struct WorkerBatch {
     pub comment_pick: Option<(u64, Result<super::comment::CommentPickResult, String>)>,
     pub nav_history: Option<super::context_menu::NavHistoryMenu>,
     pub page_context_hit: Option<((f32, f32), super::context_menu::PageContextHit)>,
+    pub sandbox_selection: Option<(SelectionIntent, String)>,
     pub console_events: Vec<(String, String)>,
     pub downloads_rev: Option<u64>,
     pub new_tab_urls: Vec<String>,

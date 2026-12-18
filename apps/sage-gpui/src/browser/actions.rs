@@ -377,6 +377,9 @@ impl BrowserPane {
         {
             return false;
         }
+        if self.intercept_sandbox_copy(ev) {
+            return true;
+        }
         let m = &ev.keystroke.modifiers;
         let primary = if cfg!(target_os = "macos") {
             m.platform && !m.control

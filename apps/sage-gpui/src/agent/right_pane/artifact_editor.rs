@@ -260,6 +260,7 @@ impl AgentRightPane {
 
     pub(super) fn toggle_artifact_comments(&mut self, cx: &mut Context<Self>) {
         self.artifact_editor.comments_open = !self.artifact_editor.comments_open;
+        self.artifact_annotations.focused_id = None;
         self.artifact_editor.open_menu = None;
         cx.notify();
     }
