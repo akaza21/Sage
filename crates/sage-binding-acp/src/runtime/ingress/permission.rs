@@ -123,7 +123,13 @@ impl StandardAcpRuntime {
                     }
                 }
                 SessionAccessMode::Ask | SessionAccessMode::Plan => {
-                    if builtin_mcp == Some(super::builtin_mcp::BuiltinSageMcpKind::BrowserOrAgents)
+                    let plan_inspection = access_mode == SessionAccessMode::Plan
+                        && !compacted
+                        && allow_once_option_id.is_some()
+                        && is_read_only_inspection_permission(&value);
+                    if plan_inspection
+                        || builtin_mcp
+                            == Some(super::builtin_mcp::BuiltinSageMcpKind::BrowserOrAgents)
                     {
                         PermissionReply::AllowOnce
                     } else {

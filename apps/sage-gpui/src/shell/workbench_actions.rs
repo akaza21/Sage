@@ -1,6 +1,6 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{Context, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -8,6 +8,35 @@ use super::keybindings::{
     DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar, ToggleWindowMode,
 };
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
+
+/// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
+/// unless a Sage-owned native dialog (such as a PNG/SVG save prompt) caused the blur (`T3`).
+pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
+    crate::popover::PopoverDismissRegistry::dismiss_all(cx);
+    if crate::native_dialog::active_native_dialog_count() == 0 {
+        state.update(cx, |s, cx| {
+            let _ = s.close_lightbox(cx);
+        });
+    }
+}
+
+/// On window focus, runs the metadata-only harness binary check and quietly says which harness
+/// updated; running chats keep their session until restarted (`H4`).
+pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
+    let updated = state.read(cx).runtime.recheck_harness_binaries();
+    if updated.is_empty() {
+        return;
+    }
+    state.update(cx, |s, cx| {
+        for name in updated {
+            s.push_toast(
+                format!("{name} updated · restart a chat's session to use it"),
+                false,
+            );
+        }
+        cx.notify();
+    });
+}
 
 pub(super) fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
     s.terminal_open

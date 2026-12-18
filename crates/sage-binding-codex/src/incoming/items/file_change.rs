@@ -14,7 +14,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     IngressError, ItemNormalization, ResourceMapper, ToolPresentationInput, content,
-    lenient_tool_state, terminal_lifecycle, text, tool_with_summary_status, unsupported,
+    lenient_tool_state, terminal_lifecycle, text, tool_with_summary_status,
 };
 
 mod patch;
@@ -77,15 +77,27 @@ pub(in crate::incoming) fn normalize<M: ResourceMapper + ?Sized>(
         .get("changes")
         .and_then(Value::as_array)
         .ok_or(IngressError::Malformed)?;
-    if changes.len() != 1 {
-        return Ok((
-            (
-                unsupported("fileChange", "File change spans multiple resources")?,
-                None,
-                Some(ItemLifecycle::Unsupported),
-            ),
-            None,
-        ));
+    if changes.len() > 1 {
+        // One Edit row naming every file, never an Unsupported pill (`H5`).
+        let locations = changes
+            .iter()
+            .take(MAX_FILES_PER_CHANGE)
+            .map(|raw| {
+                let change = raw.as_object().ok_or(IngressError::Malformed)?;
+                Ok(describe_one(change, mapper)?.1.resource)
+            })
+            .collect::<Result<Vec<_>, IngressError>>()?;
+        let tool = tool_with_summary_status(ToolPresentationInput {
+            category: ToolCategory::Edit,
+            label: &format!("Edited {} files", changes.len()),
+            tool_state: lenient_tool_state(item, ItemLifecycle::Completed),
+            input_summary: None,
+            output_summary: None,
+            locations: BoundedVec::new("editLocations", locations).map_err(content)?,
+            command_activity: CommandActivity::Ordinary,
+            execution: ToolExecution::default(),
+        })?;
+        return Ok((tool, None));
     }
     let mut entries = normalize_all(item, mapper, retain_pair)?;
     let first = entries.remove(0);

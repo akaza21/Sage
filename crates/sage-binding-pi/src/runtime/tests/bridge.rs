@@ -1,5 +1,6 @@
 use super::*;
 use crate::bridge::Refusal;
+use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_protocol::{access_mode::SessionAccessMode, permissions::PermissionDecision};
 #[test]
 fn pi_bridge_journey_asked_allowed_and_single_use_write_emits_saved_pair() {
@@ -7,7 +8,13 @@ fn pi_bridge_journey_asked_allowed_and_single_use_write_emits_saved_pair() {
     let batch = j.prepare("write", json!({"path":"a.txt","content":"new content"}));
     assert!(matches!(
         batch.events(),
-        [AdapterEvent::PermissionRequest { .. }]
+        [
+            AdapterEvent::Item {
+                tool_state: Some(ToolState::WaitingForApproval),
+                ..
+            },
+            AdapterEvent::PermissionRequest { .. }
+        ]
     ));
     assert!(!j.root.join("a.txt").exists());
     j.allow();
@@ -36,7 +43,13 @@ fn pi_bridge_300kib_edit_writes_and_degrades_to_summary_only_without_teardown() 
     let batch = j.prepare("write", json!({"path":"big.txt","content": big}));
     assert!(matches!(
         batch.events(),
-        [AdapterEvent::PermissionRequest { .. }]
+        [
+            AdapterEvent::Item {
+                tool_state: Some(ToolState::WaitingForApproval),
+                ..
+            },
+            AdapterEvent::PermissionRequest { .. }
+        ]
     ));
     j.allow();
     let batch = j.dialog("commit-big", "sage.pi.commit.v1", "tool-1");
@@ -467,7 +480,13 @@ fn pi_bridge_expired_prompt_is_withdrawn_durably_and_frees_the_turn() {
     );
     assert!(matches!(
         next.events(),
-        [AdapterEvent::PermissionRequest { .. }]
+        [
+            AdapterEvent::Item {
+                tool_state: Some(ToolState::WaitingForApproval),
+                ..
+            },
+            AdapterEvent::PermissionRequest { .. }
+        ]
     ));
     assert!(!j.root.join("a.txt").exists());
 }
@@ -491,7 +510,14 @@ fn pi_bridge_approval_recorded_before_expiry_still_commits() {
 fn pi_bridge_journey_shell_command_asks_and_its_approval_frees_the_slot() {
     let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
     let batch = j.prepare("bash", json!({"command":"cargo test"}));
-    let [AdapterEvent::PermissionRequest { payload, .. }] = batch.events() else {
+    let [
+        AdapterEvent::Item {
+            tool_state: Some(ToolState::WaitingForApproval),
+            ..
+        },
+        AdapterEvent::PermissionRequest { payload, .. },
+    ] = batch.events()
+    else {
         panic!("a command did not ask: {:?}", batch.events());
     };
     let NormalizedPayload::PermissionRequest {
@@ -523,10 +549,21 @@ fn pi_bridge_journey_shell_command_asks_and_its_approval_frees_the_slot() {
         request(&replay.egress()[0])["value"],
         Refusal::Replayed.message()
     );
-    let next = j.prepare_as("tool-2", "prepare-3", "bash", json!({"command":"ls"}));
+    let next = j.prepare_as(
+        "tool-2",
+        "prepare-3",
+        "bash",
+        json!({"command":"cargo build"}),
+    );
     assert!(matches!(
         next.events(),
-        [AdapterEvent::PermissionRequest { .. }]
+        [
+            AdapterEvent::Item {
+                tool_state: Some(ToolState::WaitingForApproval),
+                ..
+            },
+            AdapterEvent::PermissionRequest { .. }
+        ]
     ));
 }
 
@@ -646,4 +683,65 @@ fn pi_1_5_tools_preserve_search_patterns_commands_extension_tools_and_exit_codes
         panic!("expected bash ToolCall end");
     };
     assert_eq!(execution.exit_code, Some(101));
+}
+
+/// Contracts (`L-S7`..`L-S9`): in Workspace edits a command the shared classifier proves
+/// read-only is approved unasked with no card change; any other command first re-emits its row
+/// as `WaitingForApproval`, then asks; a failed command keeps Pi's text-only exit code.
+#[test]
+fn pi_workspace_edits_runs_read_only_commands_unasked_and_gates_the_rest() {
+    let gated = |batch: &AdapterBatch| {
+        matches!(
+            batch.events(),
+            [
+                AdapterEvent::Item {
+                    tool_state: Some(ToolState::WaitingForApproval),
+                    ..
+                },
+                AdapterEvent::PermissionRequest { .. }
+            ]
+        )
+    };
+    for (command, unasked) in [
+        ("git status", true),
+        ("rg TODO src", true),
+        ("ls -la", true),
+        ("cargo test", false),
+        ("rm -rf target", false),
+        ("ls; rm x", false),
+        ("cat a.txt > b.txt", false),
+    ] {
+        let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+        let batch = j.prepare("bash", json!({ "command": command }));
+        if unasked {
+            assert!(batch.events().is_empty(), "{command}: {:?}", batch.events());
+            assert_eq!(
+                request(&batch.egress()[0])["value"],
+                "approved",
+                "{command}"
+            );
+        } else {
+            assert!(gated(&batch), "{command}: {:?}", batch.events());
+        }
+    }
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("bash", json!({ "command": "cargo build" }));
+    j.allow();
+    let text = "error[E0425]: cannot find value `x`\n\nCommand exited with code 101";
+    let ended = feed(
+        &mut j.runtime,
+        json!({"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": "bash",
+            "isError": true, "result": {"content": [{"type": "text", "text": text}], "details": {}}}),
+        "bash end",
+    );
+    let (NormalizedPayload::ToolCall { execution, .. }, lifecycle) = sole_item(&ended) else {
+        panic!("expected a failed bash ToolCall: {:?}", ended.events());
+    };
+    assert_eq!(
+        (*lifecycle, execution.exit_code),
+        (
+            sage_acp_protocol::lifecycle::ItemLifecycle::Failed,
+            Some(101)
+        )
+    );
 }

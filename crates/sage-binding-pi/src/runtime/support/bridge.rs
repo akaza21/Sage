@@ -134,11 +134,19 @@ impl PiRuntime {
             if bridge.used.len() >= 32 {
                 return refused(Refusal::WriteLimit);
             }
+            // Proven read-only by the shared fail-closed classifier: Workspace edits runs it unasked.
+            let unasked = bridge.mode == SessionAccessMode::WorkspaceWrite
+                && (request.args["command"].as_str())
+                    .is_some_and(|command| !sage_acp_core::shell_command_may_mutate(command));
             let prepared = match files::prepare(&bridge.workspace, request) {
                 Ok(prepared) => prepared,
                 Err(refusal) => return refused(refusal),
             };
             bridge.used.insert(prepared.tool_id().to_owned());
+            if unasked && matches!(prepared, files::Prepared::Shell(_)) {
+                let approved = reply(id, "approved", EgressToken::protocol_notification())?;
+                return AdapterBatch::new(Vec::new(), vec![approved]);
+            }
             bridge.pending = Some(Pending {
                 request_id: id.into(),
                 prepared,
@@ -165,11 +173,8 @@ impl PiRuntime {
                 self.deny = None;
                 return refused(Refusal::TooLarge);
             }
-            let mut events = vec![event];
-            if let Some(tool) = self.extension_tool_started()? {
-                events.insert(0, tool);
-            }
-            return AdapterBatch::new(events, Vec::new());
+            let events = self.gated_tool_item()?.into_iter().chain([event]);
+            return AdapterBatch::new(events.collect(), Vec::new());
         }
         if title == "sage.pi.withdraw.v1" {
             return self.withdraw_bridge_edit(id, body);

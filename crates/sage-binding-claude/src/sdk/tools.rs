@@ -153,7 +153,7 @@ impl ToolSpec {
                 input_detail = text("query")
                     .filter(|q| !q.trim().is_empty())
                     .map(str::to_owned);
-                (ToolCategory::Other, titled("Tool search", text("query")))
+                (ToolCategory::Search, titled("Tool search", text("query")))
             }
             "WebFetch" | "web_fetch" => {
                 let url = text("url").filter(|u| !u.trim().is_empty());

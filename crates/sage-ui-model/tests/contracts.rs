@@ -4,7 +4,8 @@
 //! 1. `project_access_mode` truncates candidates to `MAX_ACCESS_MODES` and surfaces loud downgrades.
 //! 2. `reduce_agent_chat_split` enforces max-2 persistent pairs, clamps `30..=70`, mirrors swap, rejects stale close, and returns survivor.
 //! 3. `project_chat_rail_status` derives rail status, attention, live flag, and label.
-//! 4. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64), and atomic `apply_delta` validation.
+//! 4. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64),
+//!    one row per `SwitchMode` (`H5`), and atomic `apply_delta` validation.
 //! 5. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
 //! 6. `reduce_editor_review` deduplicates and caps files at 300, picks fallback `active_path`, and restores `last_expanded_popover_mode` on toggle.
 //! 7. `ItemContent::UserPrompt` projects initial prompts into `prompt_item_ids`, mid-turn steers into `working_item_ids`, and never blocks `final_answer_id`.
@@ -375,6 +376,27 @@ fn chat_turn_composer_and_editor_review_contracts() {
             MAX_TOOL_ROLLUP_ITEMS
         )
     );
+
+    // H5: consecutive mode switches stay separate mode-change rows, never one folded group.
+    let mode = |id: &str, ord: u64, label: &str| {
+        let switch = TP::SwitchMode {
+            label: lbl(label),
+            mode_id: None,
+            mode_label: None,
+            plan_markdown: None,
+        };
+        tool(id, ord, L::Completed, TS::Completed, switch)
+    };
+    let modes = vec![
+        mode("m1", 1, "Enter plan mode"),
+        mode("m2", 2, "Ready to code?"),
+    ];
+    let rollups = &project_chat_page(&page(T::Completed, modes)).turns[0].tool_rollups;
+    let rows: Vec<_> = rollups
+        .iter()
+        .map(|r| (r.label.as_str(), r.item_ids.len()))
+        .collect();
+    assert_eq!(rows, [("Enter plan mode", 1), ("Ready to code?", 1)]);
 
     let mut p = page(T::Running, vec![asst("txt", 1, L::Streaming, "hi ")]);
     let mut cache = ChatViewModelCache::new();

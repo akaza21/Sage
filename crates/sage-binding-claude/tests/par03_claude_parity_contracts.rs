@@ -4,7 +4,7 @@
 //! 1. Scrubbed captured Claude turn normalizes PowerShell `exit_code == Some(0)`, `Write` -> `Create`
 //!    and `FileChangeDiff`, `WebSearch` `sources >= 5`, `WebFetch` `url`, `Agent` -> `Collaboration`
 //!    with child `Read`, non-dropped `ThoughtSummary` (`estimated_tokens` and `duration_ms`),
-//!    `ToolSearch` -> `Other`, and MCP `display_title`.
+//!    `ToolSearch` -> `Search`, and MCP `display_title`.
 //! 2. `ExitPlanMode` `plan_markdown`, `system:compact_boundary` -> `CompactionNotice`,
 //!    `text_editor_code_execution` `locations`, `.claude/plans/*` preserving `ToolCategory::Think`,
 //!    and `WebSearch` `Links: [...]` fallback.
@@ -202,10 +202,10 @@ fn par03_captured_claude_turn_parity_contracts() {
         "Z5: completed Claude encrypted thinking must carry estimated_tokens=204 and omit fabricated receipt-time duration_ms"
     );
 
-    // 7. ToolSearch -> Other.
+    // 7. ToolSearch -> Search (H5).
     assert_eq!(
         tool_call(&events, "toolu_toolsearch", false).map(|t| t.0),
-        Some(ToolCategory::Other)
+        Some(ToolCategory::Search)
     );
 
     // 8. MCP display_title from tool_use_meta.

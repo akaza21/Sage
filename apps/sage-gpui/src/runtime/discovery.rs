@@ -68,6 +68,26 @@ impl BackendRuntime {
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::Background);
     }
 
+    /// Window-focus drift check (`H4`): compares each discovered harness binary's
+    /// `path + size + mtime` and runs no subprocess while nothing changed. A changed binary is
+    /// rediscovered in the background, which re-admits a drifted Antigravity or Pi before the next
+    /// prompt; the changed harnesses' names come back for a quiet "updated" notice.
+    pub fn recheck_harness_binaries(&self) -> Vec<String> {
+        let changed = self.inner.harnesses.changed_harness_binaries();
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        self.spawn_harness_discovery();
+        let definitions = self.harness_definitions();
+        let name = |id: &str| {
+            definitions
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.name.clone())
+        };
+        changed.into_iter().filter_map(name).collect()
+    }
+
     /// Runs non-blocking 2-phase CLI harness discovery on a background thread.
     pub fn spawn_harness_discovery(&self) {
         let rt = self.clone();

@@ -70,6 +70,7 @@ pub use crate::browser::keys::{
 };
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
+pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
 
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
@@ -97,17 +98,6 @@ pub struct WorkbenchView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
-/// unless a Sage-owned native dialog (such as a PNG/SVG save prompt) caused the blur (`T3`).
-pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut gpui::App) {
-    crate::popover::PopoverDismissRegistry::dismiss_all(cx);
-    if crate::native_dialog::active_native_dialog_count() == 0 {
-        state.update(cx, |s, cx| {
-            let _ = s.close_lightbox(cx);
-        });
-    }
-}
-
 impl WorkbenchView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial = state.read(cx);
@@ -131,7 +121,9 @@ impl WorkbenchView {
         let activation_sub = cx.observe_window_activation(window, move |_, window, cx| {
             let active = window.is_window_active();
             sage_acp_core::visibility::set_window_minimized(!active);
-            if !active {
+            if active {
+                handle_window_focus(&blur_state, cx);
+            } else {
                 handle_window_blur(&blur_state, cx);
             }
         });

@@ -478,6 +478,16 @@ fn workbench_transcript_display_and_composer_disabled_harnesses_contract(cx: &mu
         !transcript_display_prefs::resolve_disclosure(&overrides, "s1", def_open),
         "explicit user click must collapse an Expanded-mode shell card"
     );
+    // L-S9: a failed shell card surfaces its first error line, never the exit-code trailer.
+    for (output, line) in [
+        (
+            "\n  error[E0425]: x\nmore\nCommand exited with code 101",
+            Some("error[E0425]: x"),
+        ),
+        ("\nCommand exited with code 1\n", None),
+    ] {
+        assert_eq!(transcript_display_prefs::shell_error_line(output), line);
+    }
 
     // Verify Composer harness bar filters out user-disabled harnesses.
     let defs = vec![

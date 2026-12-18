@@ -13,10 +13,10 @@ use crate::bridge::files::Prepared;
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
 
 impl PiRuntime {
-    pub(super) fn extension_tool_started(
-        &mut self,
-    ) -> Result<Option<AdapterEvent>, AdapterRuntimeError> {
-        let Some(Prepared::Extension(extension)) = self
+    /// Re-emits the gated tool's row as `WaitingForApproval` while Sage holds it for the
+    /// user's decision, so the card never reads "Running" before anything runs (`L-S8`).
+    pub(super) fn gated_tool_item(&mut self) -> Result<Option<AdapterEvent>, AdapterRuntimeError> {
+        let Some(prepared) = self
             .bridge
             .as_ref()
             .and_then(|bridge| bridge.pending.as_ref())
@@ -24,20 +24,26 @@ impl PiRuntime {
         else {
             return Ok(None);
         };
-        let tool_id = extension.tool_id.clone();
-        let label = extension.label.clone();
+        let tool_id = prepared.tool_id().to_owned();
+        let extension_label = match prepared {
+            Prepared::Extension(extension) => Some(extension.label.clone()),
+            Prepared::Edit(_) | Prepared::Shell(_) => None,
+        };
         let mut payload = self
             .active_turn
             .as_ref()
             .and_then(|turn| turn.tools.get(&tool_id))
             .cloned()
             .ok_or(AdapterRuntimeError::Operation)?;
-        if let NormalizedPayload::ToolCall {
-            category,
-            label: shown,
-            locations,
-            ..
-        } = &mut payload
+        if let (
+            Some(label),
+            NormalizedPayload::ToolCall {
+                category,
+                label: shown,
+                locations,
+                ..
+            },
+        ) = (extension_label, &mut payload)
         {
             if *category != ToolCategory::Mcp {
                 *category = ToolCategory::Extension;
@@ -49,7 +55,7 @@ impl PiRuntime {
         self.item(
             external("piItemId", tool_id)?,
             ItemLifecycle::Streaming,
-            Some(ToolState::InProgress),
+            Some(ToolState::WaitingForApproval),
             payload,
         )
         .map(Some)

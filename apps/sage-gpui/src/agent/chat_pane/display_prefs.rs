@@ -112,7 +112,20 @@ pub(super) fn family_icon(family: ToolFamily) -> AssetIcon {
     }
 }
 
+/// First line of a failed command's output worth showing under its collapsed card: skips blank
+/// lines and the bare `Command exited with code N` trailer the status chip already shows (`L-S9`).
+pub fn shell_error_line(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("Command exited with code "))
+}
+
 pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
+    let gated = |it: &&ItemProjection| it.tool_state == Some(ToolState::WaitingForApproval);
+    if group.items.iter().any(gated) {
+        return "Waiting for approval".into();
+    }
     if live {
         return match group.family {
             ToolFamily::Edited => format!("Editing {} files…", group.items.len()),

@@ -9,8 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
 use super::ChatPane;
-use super::display_prefs::is_tool_live;
-use super::display_prefs::toggle_disclosure;
+use super::display_prefs::{is_tool_live, shell_error_line, toggle_disclosure};
 use super::format::{
     format_shell_header_line, is_mcp_tool_label, strip_leading_shell_prompt, strip_mcp_prefix,
 };
@@ -82,6 +81,7 @@ pub(super) fn render_shell_row(
     let live = is_tool_live(tool_state);
     let failed = exit_code.is_some_and(|c| c != 0) || tool_state == Some(ToolState::Failed);
     let (dot_color, status_label) = shell_status(exit_code, tool_state, palette);
+    let error_line = shell_error_line(&body).filter(|_| failed && !shell_expanded);
     let hover = palette.row_hover;
     let key = format!("{slot_tag}-sh-{item_id}");
     let (toggle_pane, toggle_key) = (pane.clone(), key.clone());
@@ -216,6 +216,20 @@ pub(super) fn render_shell_row(
         .min_w_0()
         .gap(px(3.0))
         .child(header)
+        .when_some(error_line, |d, line| {
+            let dbg = format!("shell-error-line-{item_id}");
+            d.child(
+                div()
+                    .debug_selector(move || dbg)
+                    .pl(px(25.5))
+                    .pr(px(6.0))
+                    .truncate()
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(px(11.5))
+                    .text_color(palette.danger.opacity(0.85))
+                    .child(line.to_owned()),
+            )
+        })
         .when(has_drawer_content && shell_expanded, |d| {
             d.child(render_tool_io_drawer(
                 drawer_input,
@@ -238,7 +252,9 @@ fn shell_status(
         (None, Some(ToolState::Completed)) => (palette.success, String::new()),
         (None, Some(ToolState::InProgress | ToolState::Pending)) => (palette.accent, String::new()),
         (None, Some(ToolState::Failed)) => (palette.danger.opacity(0.75), "failed".to_owned()),
-        (None, Some(ToolState::WaitingForApproval)) => (palette.warning, "approval".to_owned()),
+        (None, Some(ToolState::WaitingForApproval)) => {
+            (palette.warning, "Waiting for approval".to_owned())
+        }
         _ => (palette.text_muted, String::new()),
     }
 }

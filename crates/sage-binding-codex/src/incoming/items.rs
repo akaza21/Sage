@@ -15,7 +15,7 @@ use super::{
     IngressError, ResourceMapper,
     support::{
         command_cwd, command_exit_code, content, safe_text, sanitize,
-        sanitized_command_line_with_roots, sanitized_command_output, text, unsupported,
+        sanitized_command_line_with_roots, sanitized_command_output, text,
     },
 };
 

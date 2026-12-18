@@ -104,7 +104,8 @@ impl PiTranslator {
             (true, false) => ToolOutcome::Failed,
         };
         let output = tool_text(value.get("result"))?;
-        let exit_code = tool_exit_code(value.get("result"));
+        let exit_code = tool_exit_code(value.get("result"))
+            .or_else(|| output.as_deref().and_then(bash_exit_trailer));
         let images = tool_images(value.get("result"))?;
         let turn = self.live_turn()?;
         let state = match turn.tools.lookup_mut(&id) {
@@ -294,4 +295,10 @@ pub(super) fn tool_exit_code(result: Option<&Value>) -> Option<i32> {
         .or_else(|| result.pointer("/details/exit_code"))
         .and_then(Value::as_i64)
         .and_then(|code| i32::try_from(code).ok())
+}
+
+/// Pi's bash reports a non-zero exit only as its text's last line, `Command exited with code N`.
+fn bash_exit_trailer(text: &str) -> Option<i32> {
+    let (_, code) = text.trim_end().rsplit_once("Command exited with code ")?;
+    code.parse().ok()
 }

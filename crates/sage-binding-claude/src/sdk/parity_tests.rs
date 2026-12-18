@@ -271,7 +271,7 @@ fn newer_claude_tools_project_structured_categories_and_titles() {
             (ToolCategory::SwitchMode, "Exit worktree (keep)".into()),
             (ToolCategory::Extension, "Run skill review".into()),
             (
-                ToolCategory::Other,
+                ToolCategory::Search,
                 "Tool search select:ExitPlanMode".into()
             ),
         ],

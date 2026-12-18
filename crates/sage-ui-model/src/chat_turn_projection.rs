@@ -378,8 +378,10 @@ fn tool_family_and_key(p: &ToolPresentation) -> (ToolRollupFamily, RowGroupKey, 
     }
 }
 
+/// A mode change is its own row, never folded into a tool group (`H5`).
 fn joinable(p: &ToolPresentation) -> bool {
-    !matches!(p, ToolPresentation::Subagent { .. }) && presentation_label(p) != COMPACTED_LABEL
+    use ToolPresentation::{Subagent, SwitchMode};
+    !matches!(p, Subagent { .. } | SwitchMode { .. }) && presentation_label(p) != COMPACTED_LABEL
 }
 
 fn build_tool_rollups(working_items: &[&ItemProjection], turn_ended: bool) -> Vec<ToolRollupView> {

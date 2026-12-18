@@ -3,7 +3,8 @@
 //! Contracts locked in:
 //! 1. `mcpToolCall`, `dynamicToolCall`, `webSearch` (`queries`/`pattern`), `functionCallOutput`
 //!    (`namespace`), and `fileChange` (deleted -> `ToolCategory::Delete`) preserve names,
-//!    arguments, and outputs without falling back to empty generic labels.
+//!    arguments, and outputs without falling back to empty generic labels; a multi-file
+//!    `fileChange` is one `Edit` row naming each file (`H5`).
 //! 2. Additive Codex v0.177.3 informational notifications absorb cleanly as `IgnoredLate`.
 
 use sage_acp_core::NoResources;
@@ -12,7 +13,32 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_binding_codex::normalize_transcript_item;
-use serde_json::json;
+use serde_json::{Value, json};
+
+fn multi_file_change() -> Value {
+    json!({"type": "fileChange", "id": "fc-multi", "status": "completed", "changes": [
+        {"path": "/repo/src/a.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+        {"path": "/repo/src/b.rs", "kind": {"type": "add"}, "diff": "fn b() {}\n"}
+    ]})
+}
+
+/// `H5`: a multi-file Codex change is one Edit row listing every file, never `Unsupported`.
+#[test]
+fn codex_multi_file_change_is_one_edit_row_naming_each_file() {
+    let item = multi_file_change();
+    let (payload, _, lifecycle) = normalize_transcript_item(
+        item.as_object().expect("item object"),
+        ItemLifecycle::Completed,
+        &NoResources,
+    )
+    .expect("normalize")
+    .expect("some payload");
+    assert_ne!(lifecycle, Some(ItemLifecycle::Unsupported));
+    let NormalizedPayload::ToolCall { locations, .. } = payload else {
+        panic!("expected an Edit ToolCall, got {payload:?}");
+    };
+    assert_eq!(locations.as_slice().len(), 2);
+}
 
 #[test]
 fn codex_0_177_items_preserve_categories_labels_arguments_and_outputs() {
@@ -88,6 +114,14 @@ fn codex_0_177_items_preserve_categories_labels_arguments_and_outputs() {
             "plugin/query_db",
             None,
             Some("ok"),
+            Some(ToolState::Completed),
+        ),
+        (
+            multi_file_change(),
+            ToolCategory::Edit,
+            "Edited 2 files",
+            None,
+            None,
             Some(ToolState::Completed),
         ),
     ];

@@ -453,3 +453,38 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
         assert_eq!(batch.egress().len(), 1, "{tag}: must emit cancel");
     }
 }
+
+/// Contract (`L-S10`): Antigravity's Plan mode advertises, and answers itself, read-only
+/// list/search/read permission requests; commands, edits and other modes still ask.
+#[test]
+fn plan_mode_runs_read_only_list_and_search_tools_unasked() {
+    use SessionAccessMode::{Ask, Plan};
+    let plan = sage_acp_core::native_access_modes(crate::ANTIGRAVITY_BINDING_ID)
+        .iter()
+        .find(|mode| mode.id == Plan)
+        .expect("Antigravity offers Plan");
+    assert!(plan.description.contains("read-only list and search tools"));
+    for (mode, kind, name, unasked) in [
+        (Plan, "search", "grep_search", true),
+        (Plan, "read", "list_dir", true),
+        (Plan, "execute", "run_command", false),
+        (Plan, "edit", "write_to_file", false),
+        (Ask, "search", "grep_search", false),
+    ] {
+        let mut fix = agy_runtime(&format!("plan-{mode:?}-{name}"), false, false);
+        open_agy_session(&mut fix);
+        begin_turn_in_mode(&mut fix, mode, "m-plan");
+        let call = json!({"toolCallId": "tc-plan-1", "title": name, "name": name, "kind": kind,
+            "rawInput": {}});
+        let batch = ingest_tool_and_permission(&mut fix, 201, call);
+        let asked = batch
+            .events()
+            .iter()
+            .any(|e| matches!(e, AdapterEvent::PermissionRequest { .. }));
+        assert_eq!(asked, !unasked, "{mode:?} {name}");
+        if unasked {
+            let reply = wire(&batch.egress()[0]);
+            assert_eq!(reply["result"]["outcome"]["optionId"], "allow-1", "{name}");
+        }
+    }
+}

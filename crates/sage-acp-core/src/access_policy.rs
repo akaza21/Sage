@@ -45,7 +45,7 @@ pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
     NativeAccessMode {
         id: SessionAccessMode::Plan,
         label: "Plan",
-        description: "Plan without modifying workspace files.",
+        description: "Plan without modifying workspace files; read-only list and search tools run without asking.",
         session_mode: "plan",
     },
     NativeAccessMode {
@@ -175,7 +175,7 @@ pub fn admitted_modes(
                 (
                     WorkspaceWrite,
                     "Workspace edits",
-                    "Ask before each verified workspace edit; shell commands are denied.",
+                    "Ask before each verified workspace edit or shell command; read-only commands run without asking.",
                 ),
             ],
             // Say why edits are off instead of quietly offering less.
