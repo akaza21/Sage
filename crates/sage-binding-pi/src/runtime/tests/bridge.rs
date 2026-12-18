@@ -724,24 +724,52 @@ fn pi_workspace_edits_runs_read_only_commands_unasked_and_gates_the_rest() {
             assert!(gated(&batch), "{command}: {:?}", batch.events());
         }
     }
-    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
-    j.prepare("bash", json!({ "command": "cargo build" }));
-    j.allow();
-    let text = "error[E0425]: cannot find value `x`\n\nCommand exited with code 101";
-    let ended = feed(
-        &mut j.runtime,
-        json!({"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": "bash",
-            "isError": true, "result": {"content": [{"type": "text", "text": text}], "details": {}}}),
-        "bash end",
-    );
-    let (NormalizedPayload::ToolCall { execution, .. }, lifecycle) = sole_item(&ended) else {
-        panic!("expected a failed bash ToolCall: {:?}", ended.events());
-    };
-    assert_eq!(
-        (*lifecycle, execution.exit_code),
+    use sage_acp_protocol::lifecycle::ItemLifecycle::{Completed, Failed};
+    for (tool, is_error, text, expected) in [
         (
-            sage_acp_protocol::lifecycle::ItemLifecycle::Failed,
-            Some(101)
-        )
-    );
+            "bash",
+            true,
+            "error: failed\nCommand exited with code 101\n",
+            (Failed, Some(101)),
+        ),
+        (
+            "bash",
+            false,
+            "log\nCommand exited with code 1",
+            (Completed, None),
+        ),
+        (
+            "read",
+            true,
+            "x\nCommand exited with code 7",
+            (Failed, None),
+        ),
+        (
+            "bash",
+            true,
+            "note: Command exited with code 9",
+            (Failed, None),
+        ),
+    ] {
+        let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+        let args = if tool == "bash" {
+            json!({ "command": "cargo build" })
+        } else {
+            json!({ "path": "a.txt" })
+        };
+        if gated(&j.prepare(tool, args)) {
+            j.allow();
+        }
+        let ended = feed(
+            &mut j.runtime,
+            json!({"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": tool,
+                "isError": is_error,
+                "result": {"content": [{"type": "text", "text": text}], "details": {}}}),
+            "tool end",
+        );
+        let (NormalizedPayload::ToolCall { execution, .. }, lifecycle) = sole_item(&ended) else {
+            panic!("{text:?}: expected a ToolCall end: {:?}", ended.events());
+        };
+        assert_eq!((*lifecycle, execution.exit_code), expected, "{text:?}");
+    }
 }
