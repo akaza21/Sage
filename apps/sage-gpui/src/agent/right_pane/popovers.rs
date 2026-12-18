@@ -91,7 +91,7 @@ fn render_scope_popover(
                         t.scope = scope;
                         t.selected_change_idx = 0;
                         t.clear_diff_cache();
-                        t.comment_line = None;
+                        t.diff_surface.reset_interaction();
                         t.open_popover = None;
                         let needs_git =
                             matches!(scope, ChangeScope::Unstaged | ChangeScope::Staged)
@@ -155,7 +155,7 @@ fn render_view_opts_popover(
             check_row("rp-vo-unified", "Unified", !split, p).on_click(move |_, _, cx| {
                 e_uni.update(cx, |t, cx| {
                     t.split_diff_override = Some(false);
-                    t.comment_line = None;
+                    t.diff_surface.reset_interaction();
                     t.open_popover = None;
                     cx.notify();
                 });
@@ -165,7 +165,7 @@ fn render_view_opts_popover(
             check_row("rp-vo-split", "Split", split, p).on_click(move |_, _, cx| {
                 e_spl.update(cx, |t, cx| {
                     t.split_diff_override = Some(true);
-                    t.comment_line = None;
+                    t.diff_surface.reset_interaction();
                     t.open_popover = None;
                     cx.notify();
                 });

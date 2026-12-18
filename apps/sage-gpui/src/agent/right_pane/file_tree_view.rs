@@ -1,8 +1,8 @@
 //! Right-side filterable workspace tree renderer (`F2`) for Agent Mode right pane.
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -12,13 +12,14 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 
+use crate::editor::dir_tree::TreeRow;
 use crate::file_actions::{FileContextMenuTarget, render_file_context_menu};
 use crate::file_icons::render_file_icon;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
-use super::file_tree::{FlatTreeRow, RightPaneFileTree};
-use super::{AgentRightPane, split_path};
+use super::file_tree::RightPaneFileTree;
+use super::{AgentRightPane, notice_row, split_path};
 use crate::ui::ghost_icon_button;
 
 const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
@@ -120,11 +121,11 @@ impl RightPaneFileTree {
 
         let body = if !has_project {
             super::loaders::render_no_project_files_empty(pane.state.clone(), p)
-        } else if let Some(err) = &self.error {
-            tree_notice(err, p)
+        } else if let Some(err) = self.tree.error() {
+            notice_row(err, p)
         } else if !query.is_empty() {
             self.render_filtered_results(pane, &query, p, cx)
-        } else if self.loading && self.dir_cache.is_empty() {
+        } else if self.tree.is_loading() && self.tree.is_empty() {
             div()
                 .px(px(12.0))
                 .py(px(10.0))
@@ -139,10 +140,10 @@ impl RightPaneFileTree {
             let mut hit_cap = false;
             let mut rows = Vec::new();
             for root in &roots {
-                self.collect_rows(&root.id, "", 0, &mut rows, &mut hit_cap);
+                self.tree.collect_rows(&root.id, &mut rows, &mut hit_cap);
             }
             if rows.is_empty() {
-                tree_notice("This folder is empty.", p)
+                notice_row("This folder is empty.", p)
             } else {
                 let mut list = v_flex()
                     .id("rp-file-tree-scroll")
@@ -156,7 +157,7 @@ impl RightPaneFileTree {
                     list = list.child(render_tree_item(idx, row, pane, p, cx));
                 }
                 if hit_cap {
-                    list = list.child(tree_notice(
+                    list = list.child(notice_row(
                         &format!("Showing first {MAX_EXPLORER_ENTRIES} entries."),
                         p,
                     ));
@@ -211,7 +212,7 @@ impl RightPaneFileTree {
                 .into_any_element();
         }
         if self.index_loading && self.flat_index.is_empty() {
-            return tree_notice("Filtering files…", p);
+            return notice_row("Filtering files…", p);
         }
         let matches: Vec<&WorkspaceEntry> = self
             .flat_index
@@ -220,7 +221,7 @@ impl RightPaneFileTree {
             .take(MAX_EXPLORER_ENTRIES)
             .collect();
         if matches.is_empty() {
-            return tree_notice("No matching files.", p);
+            return notice_row("No matching files.", p);
         }
         let mut list = v_flex()
             .id("rp-file-tree-filter-scroll")
@@ -230,31 +231,13 @@ impl RightPaneFileTree {
             .pb(px(10.0))
             .gap(px(1.0))
             .overflow_y_scrollbar();
-        let hover = p.row_hover;
         for (idx, entry) in matches.into_iter().enumerate() {
-            let res = entry.resource.clone();
-            let res_ctx = res.clone();
-            let is_dir_ctx = entry.kind == "directory";
-            let st = pane.state.clone();
-            let ent_ctx = cx.entity();
             let (name, dir) = split_path(&entry.resource.relative_path);
             list = list.child(
-                h_flex()
-                    .id(SharedString::from(format!("rp-tree-flt-{idx}")))
+                tree_item_shell(("rp-tree-flt", idx), entry, pane, p, cx)
                     .h(px(28.0))
                     .px(px(6.0))
                     .gap(px(6.0))
-                    .rounded(px(6.0))
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
-                        open_tree_context_menu(&ent_ctx, res_ctx.clone(), is_dir_ctx, ev, cx);
-                    })
-                    .on_click(move |_, _, cx| {
-                        let r = res.clone();
-                        st.update(cx, |s, cx| s.open_file_in_editor(r, cx));
-                    })
                     .child(render_file_icon(&entry.resource.relative_path, 13.0, p))
                     .child(
                         div()
@@ -281,34 +264,24 @@ impl RightPaneFileTree {
     }
 }
 
-fn render_tree_item(
-    idx: usize,
-    row: FlatTreeRow,
+/// Shared clickable row shell: folders toggle in the tree, files open in Editor mode, and a
+/// right-click opens the shared file context menu.
+fn tree_item_shell(
+    id: (&'static str, usize),
+    entry: &WorkspaceEntry,
     pane: &AgentRightPane,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let is_dir = row.entry.kind == "directory";
-    let res = row.entry.resource.clone();
-    let st = pane.state.clone();
-    let ent = cx.entity();
-    let hover = p.row_hover;
-    let color = if row.entry.ignored {
-        p.text_dim
-    } else {
-        p.text_secondary
-    };
-
+) -> Stateful<Div> {
+    let is_dir = entry.kind == "directory";
+    let res = entry.resource.clone();
+    let (st, ent) = (pane.state.clone(), cx.entity());
+    let (res_ctx, ent_ctx) = (res.clone(), ent.clone());
     let rel_for_dbg = res.relative_path.clone();
-    let res_ctx = res.clone();
-    let ent_ctx = ent.clone();
+    let hover = p.row_hover;
     h_flex()
-        .id(("rp-tree-row", idx))
+        .id(id)
         .debug_selector(move || format!("rp-tree-entry-{rel_for_dbg}"))
-        .h(px(26.0))
-        .pl(px(6.0 + (row.depth as f32) * 14.0))
-        .pr(px(6.0))
-        .gap(px(5.0))
         .rounded(px(6.0))
         .items_center()
         .cursor_pointer()
@@ -317,32 +290,49 @@ fn render_tree_item(
             open_tree_context_menu(&ent_ctx, res_ctx.clone(), is_dir, ev, cx);
         })
         .on_click(move |_, _, cx| {
+            let r = res.clone();
             if is_dir {
-                let rid = res.root_id.clone();
-                let rel = res.relative_path.clone();
                 ent.update(cx, |this, cx| {
                     let s = this.state.clone();
-                    this.file_tree.toggle_dir(&s, rid, rel, cx);
+                    this.file_tree
+                        .toggle_dir(&s, r.root_id, r.relative_path, cx);
                 });
             } else {
-                let r = res.clone();
                 st.update(cx, |s, cx| s.open_file_in_editor(r, cx));
             }
         })
-        .when(is_dir, |d| {
-            d.child(
-                Icon::new(if row.expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(11.0))
-                .flex_shrink_0()
-                .text_color(p.text_muted),
-            )
-        })
-        .when(!is_dir, |d| {
-            d.child(render_file_icon(&row.entry.resource.relative_path, 13.0, p))
+}
+
+fn render_tree_item(
+    idx: usize,
+    row: TreeRow,
+    pane: &AgentRightPane,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let is_dir = row.entry.kind == "directory";
+    let color = if row.entry.ignored {
+        p.text_dim
+    } else {
+        p.text_secondary
+    };
+    tree_item_shell(("rp-tree-row", idx), &row.entry, pane, p, cx)
+        .h(px(26.0))
+        .pl(px(6.0 + (row.depth as f32) * 14.0))
+        .pr(px(6.0))
+        .gap(px(5.0))
+        .child(if is_dir {
+            Icon::new(if row.expanded {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(px(11.0))
+            .flex_shrink_0()
+            .text_color(p.text_muted)
+            .into_any_element()
+        } else {
+            render_file_icon(&row.entry.resource.relative_path, 13.0, p)
         })
         .child(
             div()
@@ -381,14 +371,4 @@ fn open_tree_context_menu(
             cx.notify();
         }
     });
-}
-
-fn tree_notice(msg: &str, p: &SagePalette) -> AnyElement {
-    div()
-        .px(px(12.0))
-        .py(px(10.0))
-        .text_size(px(11.5))
-        .text_color(p.text_muted)
-        .child(msg.to_owned())
-        .into_any_element()
 }

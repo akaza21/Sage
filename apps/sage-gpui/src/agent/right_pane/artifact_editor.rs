@@ -1,10 +1,9 @@
-//! Harness-agnostic editable artifact draft state, bounded diff rows, UI state ops, and sync.
+//! Harness-agnostic editable artifact draft state, UI state ops, and sync.
 
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{Context, Entity, Task, Window};
 use gpui_component::input::{InputState, TextareaState};
-use similar::{ChangeTag, TextDiff};
 
 use crate::agent::chat_pane::selectable_md::SelectionCapture;
 
@@ -37,34 +36,6 @@ impl ArtifactDraft {
 
     pub(super) fn has_feedback(&self) -> bool {
         self.is_dirty() || !self.comments.is_empty()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DiffRowKind {
-    Context,
-    Added,
-    Removed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct DiffRow {
-    pub(super) kind: DiffRowKind,
-    pub(super) old_line: Option<usize>,
-    pub(super) new_line: Option<usize>,
-    pub(super) text: String,
-}
-
-impl DiffRow {
-    pub(super) fn comment_target(&self) -> (CommentSide, usize) {
-        if self.kind == DiffRowKind::Removed {
-            (CommentSide::Old, self.old_line.unwrap_or(1))
-        } else {
-            (
-                CommentSide::New,
-                self.new_line.or(self.old_line).unwrap_or(1),
-            )
-        }
     }
 }
 
@@ -196,24 +167,6 @@ pub(super) fn evict_oldest_clean_draft(
         }
     }
     Ok(())
-}
-
-/// Computes a bounded line-by-line unified diff between original agent output and user edits.
-pub(super) fn build_unified_diff(original: &str, edited: &str) -> Vec<DiffRow> {
-    TextDiff::from_lines(original, edited)
-        .iter_all_changes()
-        .take(MAX_DIFF_DISPLAY_LINES)
-        .map(|change| DiffRow {
-            kind: match change.tag() {
-                ChangeTag::Equal => DiffRowKind::Context,
-                ChangeTag::Insert => DiffRowKind::Added,
-                ChangeTag::Delete => DiffRowKind::Removed,
-            },
-            old_line: change.old_index().map(|i| i + 1),
-            new_line: change.new_index().map(|i| i + 1),
-            text: change.value().trim_end_matches(['\r', '\n']).to_owned(),
-        })
-        .collect()
 }
 
 pub(super) fn extract_comment_quote(

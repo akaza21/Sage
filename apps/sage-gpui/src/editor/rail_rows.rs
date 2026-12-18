@@ -5,22 +5,16 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
+use super::dir_tree::TreeRow;
 use super::rail::EditorRail;
 use crate::ui::Labeled as _;
 use crate::ui::ghost_icon_button;
-
-pub(super) struct TreeRow {
-    pub(super) entry: WorkspaceEntry,
-    pub(super) depth: usize,
-    pub(super) expanded: bool,
-}
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
@@ -162,8 +156,10 @@ pub(super) fn render_tree_row(
     } else {
         render_file_icon(&row.entry.resource.relative_path, 13.0, &palette)
     };
+    let rel_for_dbg = row.entry.resource.relative_path.clone();
     h_flex()
         .id(("explorer-row", idx))
+        .debug_selector(move || format!("explorer-entry-{rel_for_dbg}"))
         .h(px(26.0))
         .mx(px(4.0))
         .pl(px(6.0 + (row.depth as f32) * 14.0))

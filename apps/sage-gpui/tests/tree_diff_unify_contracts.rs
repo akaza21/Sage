@@ -1,0 +1,381 @@
+//! PR-06 contracts for the shared directory tree cache and the unified diff renderer.
+//!
+//! Contracts locked in:
+//! 1. `DirTreeCache` lists a real workspace (skipping `node_modules` / root `target`), expands and
+//!    collapses folders, re-expanding refreshes the visible expanded subtree, a refresh prunes
+//!    folders deleted on disk, and a project reset drops every row of the previous project.
+//! 2. The Agent Files tree and the Editor Explorer both run that lifecycle in the rendered app:
+//!    expand, prune a deleted folder on re-expand, and reset on project switch.
+//! 3. `PreparedDiff::from_texts` maps Artifact rows onto exact `(side, line)` comment targets, and
+//!    the shared inline comment box (Editor Diff tab) and `attach_line_comment` (both hosts)
+//!    attach a `Comment · <file>:<line>` chip whose payload is `<path>:<line>\n<body>`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use gpui::{
+    AppContext as _, Entity, IntoElement, Modifiers, ParentElement as _, Styled as _,
+    TestAppContext, VisualTestContext, div, px,
+};
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::project::ProjectSummary;
+use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::diff_model::{DiffSide, PreparedDiff};
+use sage_gpui::editor::diff_surface::{CommentDestination, attach_line_comment};
+use sage_gpui::editor::dir_tree::{DirTreeCache, RootErrorPolicy};
+use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{RightPaneLens, WorkbenchState};
+use uuid::Uuid;
+
+struct Fixture {
+    base: PathBuf,
+    repo_a: PathBuf,
+    proj_a: ProjectSummary,
+    proj_b: ProjectSummary,
+    state: Entity<WorkbenchState>,
+}
+
+fn fixture(cx: &mut TestAppContext, mode: WorkbenchWindowMode) -> Fixture {
+    cx.background_executor.allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let base = std::env::temp_dir().join(format!("sage-pr06-{}", Uuid::new_v4()));
+    let (repo_a, repo_b) = (base.join("repo-a"), base.join("repo-b"));
+    for dir in ["src/nested", "node_modules/pkg", "target/debug"] {
+        fs::create_dir_all(repo_a.join(dir)).unwrap();
+    }
+    fs::create_dir_all(&repo_b).unwrap();
+    fs::write(repo_a.join("README.md"), "# a\n").unwrap();
+    fs::write(repo_a.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+    fs::write(repo_a.join("src/nested/deep.rs"), "fn deep() {}\n").unwrap();
+    fs::write(repo_b.join("b_only.txt"), "b\n").unwrap();
+    git(&repo_a, &["init", "-b", "main"]);
+    git(&repo_a, &["config", "user.name", "Sage Contract"]);
+    git(&repo_a, &["config", "user.email", "contracts@sage.local"]);
+    git(&repo_a, &["add", "README.md", "src"]);
+    git(&repo_a, &["commit", "-m", "seed"]);
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let proj_b = rt.create_project(&repo_b).unwrap().project.unwrap();
+    let proj_a = rt.create_project(&repo_a).unwrap().project.unwrap();
+    let chat = rt.create_chat(&proj_a.id).unwrap();
+    let active = proj_a.clone();
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt);
+        s.window_mode = mode;
+        s.active_project = Some(active);
+        s.active_chat_id = Some(chat);
+        s.sidebar_collapsed = mode == WorkbenchWindowMode::Agent;
+        s
+    });
+    Fixture {
+        base,
+        repo_a,
+        proj_a,
+        proj_b,
+        state,
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .expect("spawn git");
+    assert!(out.status.success(), "git {args:?} failed");
+}
+
+struct TreeHost {
+    tree: DirTreeCache,
+}
+
+impl gpui::Render for TreeHost {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+fn host_tree(host: &mut TreeHost) -> &mut DirTreeCache {
+    &mut host.tree
+}
+
+fn visible_paths(host: &Entity<TreeHost>, root_id: &str, cx: &mut TestAppContext) -> Vec<String> {
+    host.read_with(cx, |h, _| {
+        let (mut rows, mut capped) = (Vec::new(), false);
+        h.tree.collect_rows(root_id, &mut rows, &mut capped);
+        let mut paths: Vec<String> = rows
+            .into_iter()
+            .map(|r| r.entry.resource.relative_path)
+            .collect();
+        paths.sort();
+        paths
+    })
+}
+
+#[gpui::test]
+fn dir_tree_cache_expands_prunes_deleted_folders_and_resets_on_project_switch(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    let (root_a, pid_a) = (fx.proj_a.roots[0].id.clone(), fx.proj_a.id.clone());
+    let runtime = fx.state.read_with(cx, |s, _| s.runtime.clone());
+    let host = cx.new(|_| TreeHost {
+        tree: DirTreeCache::new(RootErrorPolicy::ClearOnAnyListing),
+    });
+    let state = fx.state.clone();
+    host.update(cx, |h, cx| {
+        h.tree.reset(Some(pid_a.clone()));
+        h.tree.load_roots(&state, &[], host_tree, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        visible_paths(&host, &root_a, cx),
+        ["README.md", "src"],
+        "root listing skips node_modules and root target"
+    );
+
+    let toggle = |rel: &str, cx: &mut TestAppContext| {
+        let target = Some((pid_a.clone(), runtime.clone()));
+        let key = (root_a.clone(), rel.to_owned());
+        host.update(cx, |h, cx| h.tree.toggle_dir(key, target, host_tree, cx));
+        cx.run_until_parked();
+    };
+    toggle("src", cx);
+    toggle("src/nested", cx);
+    assert_eq!(
+        visible_paths(&host, &root_a, cx),
+        [
+            "README.md",
+            "src",
+            "src/lib.rs",
+            "src/nested",
+            "src/nested/deep.rs"
+        ]
+    );
+    toggle("src", cx);
+    assert_eq!(visible_paths(&host, &root_a, cx), ["README.md", "src"]);
+    assert!(host.read_with(cx, |h, _| h.tree.is_expanded(&root_a, "src/nested")));
+
+    // Re-expanding refreshes the visible expanded subtree; a refresh prunes deleted folders.
+    fs::write(fx.repo_a.join("src/nested/new.rs"), "\n").unwrap();
+    toggle("src", cx);
+    assert!(visible_paths(&host, &root_a, cx).contains(&"src/nested/new.rs".to_owned()));
+    fs::remove_dir_all(fx.repo_a.join("src/nested")).unwrap();
+    host.update(cx, |h, cx| h.tree.load_roots(&state, &[], host_tree, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        visible_paths(&host, &root_a, cx),
+        ["README.md", "src", "src/lib.rs"]
+    );
+    assert!(!host.read_with(cx, |h, _| h.tree.is_expanded(&root_a, "src/nested")));
+
+    // Project switch: reset drops project A rows; the reload lists only project B.
+    let proj_b = fx.proj_b.clone();
+    fx.state
+        .update(cx, |s, _| s.active_project = Some(proj_b.clone()));
+    host.update(cx, |h, cx| {
+        h.tree.reset(Some(proj_b.id.clone()));
+        h.tree.load_roots(&state, &[], host_tree, cx);
+    });
+    assert!(host.read_with(cx, |h, _| h.tree.is_empty()));
+    cx.run_until_parked();
+    assert!(visible_paths(&host, &root_a, cx).is_empty());
+    assert_eq!(
+        visible_paths(&host, &proj_b.roots[0].id, cx),
+        ["b_only.txt"]
+    );
+    let _ = fs::remove_dir_all(fx.base);
+}
+
+struct ShellHost(Entity<WorkbenchView>);
+
+impl gpui::Render for ShellHost {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().w(px(1280.0)).h(px(800.0)).child(self.0.clone())
+    }
+}
+
+fn draw_settle(vcx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        vcx.run_until_parked();
+    }
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let b = vcx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("expected `{selector}` to render"));
+    vcx.simulate_click(b.center(), Modifiers::default());
+    draw_settle(vcx);
+}
+
+fn mount<'a>(fx: &Fixture, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+    let state = fx.state.clone();
+    let (_host, vcx) =
+        cx.add_window_view(move |w, cx| ShellHost(cx.new(|cx| WorkbenchView::new(state, w, cx))));
+    draw_settle(vcx);
+    vcx
+}
+
+#[gpui::test]
+fn agent_files_tree_and_editor_explorer_share_tree_lifecycle(cx: &mut TestAppContext) {
+    for (mode, prefix) in [
+        (WorkbenchWindowMode::Agent, "rp-tree-entry-"),
+        (WorkbenchWindowMode::Editor, "explorer-entry-"),
+    ] {
+        let fx = fixture(cx, mode);
+        let vcx = mount(&fx, cx);
+        if mode == WorkbenchWindowMode::Agent {
+            fx.state.update(vcx, |s, cx| {
+                s.open_right_pane_lens(RightPaneLens::Files, cx)
+            });
+            draw_settle(vcx);
+        }
+        let sel = |rel: &str| -> &'static str { Box::leak(format!("{prefix}{rel}").into()) };
+        click(vcx, sel("src"));
+        click(vcx, sel("src/nested"));
+        assert!(
+            vcx.debug_bounds(sel("src/nested/deep.rs")).is_some(),
+            "{mode:?}: expanding folders must list nested files"
+        );
+        assert!(vcx.debug_bounds(sel("node_modules")).is_none());
+
+        fs::remove_dir_all(fx.repo_a.join("src/nested")).unwrap();
+        click(vcx, sel("src"));
+        click(vcx, sel("src"));
+        assert!(
+            vcx.debug_bounds(sel("src/lib.rs")).is_some()
+                && vcx.debug_bounds(sel("src/nested")).is_none(),
+            "{mode:?}: re-expanding must prune a folder deleted on disk"
+        );
+
+        let proj_b = fx.proj_b.clone();
+        fx.state.update(vcx, |s, cx| {
+            s.active_project = Some(proj_b);
+            cx.notify();
+        });
+        draw_settle(vcx);
+        assert!(
+            vcx.debug_bounds(sel("b_only.txt")).is_some() && vcx.debug_bounds(sel("src")).is_none(),
+            "{mode:?}: project switch must reset the tree to the new project"
+        );
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+}
+
+#[gpui::test]
+fn artifact_comment_targets_and_unified_inline_comment_submission(cx: &mut TestAppContext) {
+    // Removed lines anchor to the old side; context and added lines to the new side.
+    let prepared = PreparedDiff::from_texts("a\nb\nc\nd\n", "a\nB\nc\nd\ne\n", 600);
+    let targets: Vec<_> = prepared
+        .rows
+        .iter()
+        .filter_map(|r| r.comment_target())
+        .collect();
+    use DiffSide::{New, Old};
+    assert_eq!(
+        targets,
+        [(New, 1), (Old, 2), (New, 2), (New, 3), (New, 4), (New, 5)]
+    );
+    assert_eq!((prepared.additions, prepared.deletions), (2, 1));
+    let identical = PreparedDiff::from_texts("x\ny\n", "x\ny\n", 600);
+    let code: Vec<_> = identical
+        .rows
+        .iter()
+        .filter_map(|r| r.comment_target())
+        .collect();
+    assert_eq!(code, [(New, 1), (New, 2)]);
+    let capped = PreparedDiff::from_texts("", &"l\n".repeat(5), 3);
+    assert_eq!(
+        capped
+            .rows
+            .iter()
+            .filter_map(|r| r.comment_target())
+            .count(),
+        3
+    );
+
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let chat = fx
+        .state
+        .read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
+    let chips = |cx: &mut TestAppContext| -> Vec<(String, String)> {
+        fx.state.read_with(cx, |s, _| {
+            s.context_chips_for(&chat)
+                .iter()
+                .map(|c| (c.label.clone(), c.payload.clone()))
+                .collect()
+        })
+    };
+
+    // Shared submission path used by the Agent right pane (ActiveChat) and empty-body guard.
+    let state = fx.state.clone();
+    let attached = cx.update(|cx| {
+        let empty = attach_line_comment(
+            &state,
+            "src/lib.rs",
+            3,
+            "  ",
+            CommentDestination::ActiveChat,
+            cx,
+        );
+        let ok = attach_line_comment(
+            &state,
+            "src/lib.rs",
+            3,
+            "tighten this",
+            CommentDestination::ActiveChat,
+            cx,
+        );
+        (empty, ok)
+    });
+    assert_eq!(attached, (false, true));
+    assert_eq!(
+        chips(cx),
+        [(
+            "Comment · lib.rs:3".to_owned(),
+            "src/lib.rs:3\ntighten this".to_owned()
+        )]
+    );
+
+    // Rendered Editor Diff tab: gutter `+` opens the shared box; Comment attaches the chip.
+    fs::write(
+        fx.repo_a.join("src/lib.rs"),
+        "pub fn a() {}\npub fn b() {}\n",
+    )
+    .unwrap();
+    let root = fx.proj_a.roots[0].id.clone();
+    let vcx = mount(&fx, cx);
+    fx.state.update(vcx, |s, cx| {
+        s.open_diff_tab(
+            ResourceRef {
+                root_id: root,
+                relative_path: "src/lib.rs".into(),
+            },
+            cx,
+        );
+    });
+    draw_settle(vcx);
+    click(vcx, "diff-cmt-1");
+    vcx.simulate_keystrokes("n i c e");
+    draw_settle(vcx);
+    click(vcx, "diff-comment-submit");
+    assert_eq!(
+        chips(vcx).last(),
+        Some(&(
+            "Comment · lib.rs:2".to_owned(),
+            "src/lib.rs:2\nnice".to_owned()
+        )),
+        "the shared inline comment box must attach the commented diff line"
+    );
+    assert!(vcx.debug_bounds("diff-comment-submit").is_none());
+    let _ = fs::remove_dir_all(&fx.base);
+}

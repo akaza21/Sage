@@ -1,0 +1,264 @@
+//! Shared diff surface state (prepared rows, virtual list, selected row, inline line comment)
+//! plus the single inline-comment box and submission path used by Editor Diff tabs and the
+//! Agent right-pane Changes diff.
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, ListAlignment, ListState,
+    Window, div, prelude::*, px,
+};
+use gpui_component::input::{Input, InputState};
+use gpui_component::{Sizable as _, h_flex, v_flex};
+
+use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::theme::SagePalette;
+
+use super::diff_model::PreparedDiff;
+
+/// Which chat composer receives a diff line comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentDestination {
+    /// The Editor review session's chat, falling back to the active chat.
+    ReviewChat,
+    /// The active Agent chat.
+    ActiveChat,
+}
+
+impl CommentDestination {
+    fn chat_key(self, st: &WorkbenchState) -> String {
+        let review = match self {
+            Self::ReviewChat => st.editor_review.session.as_ref().map(|r| r.chat_id.clone()),
+            Self::ActiveChat => None,
+        };
+        review
+            .or_else(|| st.active_chat_id.clone())
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned())
+    }
+
+    fn hint(self, line_no: u32) -> String {
+        match self {
+            Self::ReviewChat => format!("Attaches to review chat with line {line_no}"),
+            Self::ActiveChat => format!("Goes to the agent with line {line_no}"),
+        }
+    }
+
+    fn toast_target(self) -> &'static str {
+        match self {
+            Self::ReviewChat => "review chat",
+            Self::ActiveChat => "composer",
+        }
+    }
+}
+
+/// Attaches `body` for `rel_path:line_no` as a composer context chip labelled
+/// `Comment · <file>:<line>`; returns whether the chip was attached.
+pub fn attach_line_comment(
+    state: &Entity<WorkbenchState>,
+    rel_path: &str,
+    line_no: u32,
+    body: &str,
+    dest: CommentDestination,
+    cx: &mut App,
+) -> bool {
+    let body = body.trim();
+    if body.is_empty() {
+        return false;
+    }
+    let base = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    let label = format!("Comment · {base}:{line_no}");
+    let payload = format!("{rel_path}:{line_no}\n{body}");
+    state.update(cx, |st, cx| {
+        let chat_key = dest.chat_key(st);
+        let ok = st.push_context_chip(&chat_key, label.clone(), payload, cx);
+        if ok {
+            st.push_toast(
+                format!("Attached {label} to {}.", dest.toast_target()),
+                false,
+            );
+            cx.notify();
+        }
+        ok
+    })
+}
+
+pub(crate) struct DiffSurface {
+    pub(crate) prepared: Option<PreparedDiff>,
+    pub(crate) list_state: ListState,
+    pub(crate) selected_row: Option<usize>,
+    pub(crate) comment_line: Option<(usize, u32)>,
+    pub(crate) comment_input: Entity<InputState>,
+    focus_comment_pending: bool,
+}
+
+impl DiffSurface {
+    pub(crate) fn new<V: 'static>(
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Self {
+        Self {
+            prepared: None,
+            list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
+            selected_row: None,
+            comment_line: None,
+            comment_input: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
+            focus_comment_pending: false,
+        }
+    }
+
+    pub(crate) fn set_prepared(&mut self, prepared: Option<PreparedDiff>) {
+        self.prepared = prepared;
+        self.sync_list_len();
+    }
+
+    pub(crate) fn sync_list_len(&mut self) {
+        let len = self
+            .prepared
+            .as_ref()
+            .map_or(0, |p| p.virtual_len(self.comment_line));
+        self.list_state.reset(len);
+    }
+
+    pub(crate) fn toggle_comment(&mut self, row_key: usize, line_no: u32) {
+        if self.comment_line == Some((row_key, line_no)) {
+            self.comment_line = None;
+        } else {
+            self.comment_line = Some((row_key, line_no));
+            self.focus_comment_pending = true;
+        }
+        self.sync_list_len();
+    }
+
+    pub(crate) fn clear_comment(&mut self) {
+        if self.comment_line.take().is_some() {
+            self.sync_list_len();
+        }
+    }
+
+    /// Drops the selected row and open comment (scope / layout / file switches).
+    pub(crate) fn reset_interaction(&mut self) {
+        self.selected_row = None;
+        self.clear_comment();
+    }
+
+    pub(crate) fn focus_pending_comment(&mut self, window: &mut Window, cx: &mut App) {
+        if std::mem::take(&mut self.focus_comment_pending) {
+            self.comment_input
+                .update(cx, |inp, cx| inp.focus(window, cx));
+        }
+    }
+}
+
+/// A view hosting a [`DiffSurface`] rendered by the shared diff row renderers.
+pub(crate) trait DiffHost: 'static + Sized {
+    fn diff_surface(&self) -> &DiffSurface;
+    fn diff_surface_mut(&mut self) -> &mut DiffSurface;
+    fn workbench(&self) -> &Entity<WorkbenchState>;
+    fn comment_destination(&self) -> CommentDestination;
+    /// Workspace-relative path line comments refer to.
+    fn comment_path(&self, cx: &App) -> String;
+}
+
+pub(crate) fn submit_inline_comment<V: DiffHost>(
+    host: &mut V,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let Some((_, line_no)) = host.diff_surface().comment_line else {
+        return;
+    };
+    let body = host
+        .diff_surface()
+        .comment_input
+        .read(cx)
+        .value()
+        .to_string();
+    let rel = host.comment_path(cx);
+    let state = host.workbench().clone();
+    if attach_line_comment(&state, &rel, line_no, &body, host.comment_destination(), cx) {
+        let surface = host.diff_surface_mut();
+        surface
+            .comment_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        surface.clear_comment();
+        cx.notify();
+    }
+}
+
+pub(crate) fn render_inline_comment_box<V: DiffHost>(
+    host: &V,
+    ent: &Entity<V>,
+    line_no: u32,
+    p: SagePalette,
+) -> AnyElement {
+    let eid = ent.entity_id();
+    let (e_cancel, e_send) = (ent.clone(), ent.clone());
+    let button = |id: &'static str, label: &'static str| {
+        div()
+            .id((id, eid))
+            .h(px(26.0))
+            .px(px(10.0))
+            .rounded(px(7.0))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_xs()
+            .child(label)
+    };
+    v_flex()
+        .mx(px(12.0))
+        .my(px(6.0))
+        .ml(px(44.0))
+        .rounded(px(10.0))
+        .bg(p.composer)
+        .border_1()
+        .border_color(p.accent)
+        .child(
+            div().px(px(10.0)).pt(px(8.0)).pb(px(4.0)).child(
+                Input::new(&host.diff_surface().comment_input)
+                    .small()
+                    .appearance(false),
+            ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .pb(px(8.0))
+                .pt(px(2.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted)
+                        .child(host.comment_destination().hint(line_no)),
+                )
+                .child(
+                    button("diff-comment-cancel", "Cancel")
+                        .flex_shrink_0()
+                        .text_color(p.text_secondary)
+                        .hover(move |s| s.bg(p.row_hover))
+                        .on_click(move |_, _, cx| {
+                            e_cancel.update(cx, |v, cx| {
+                                v.diff_surface_mut().clear_comment();
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    button("diff-comment-submit", "Comment")
+                        .debug_selector(|| "diff-comment-submit".into())
+                        .flex_shrink_0()
+                        .px(px(12.0))
+                        .bg(p.accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_inverse)
+                        .on_click(move |_, w, cx| {
+                            e_send.update(cx, |v, cx| submit_inline_comment(v, w, cx));
+                        }),
+                ),
+        )
+        .into_any_element()
+}

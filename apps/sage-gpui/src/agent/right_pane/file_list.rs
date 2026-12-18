@@ -51,7 +51,7 @@ pub(super) fn render_file_list(
                 .on_click(move |_, _, cx| {
                     ent.update(cx, |t, cx| {
                         t.selected_change_idx = idx;
-                        t.comment_line = None;
+                        t.diff_surface.reset_interaction();
                         cx.notify();
                     });
                 })

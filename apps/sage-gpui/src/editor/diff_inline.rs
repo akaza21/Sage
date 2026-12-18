@@ -1,10 +1,9 @@
-//! Diff toolbar (with `All | Staged | Unstaged` scope toggle), precomputed span renderer,
-//! inline line comment box, and notices for `DiffTabView`.
+//! Diff toolbar (with `All | Staged | Unstaged` scope toggle), precomputed span renderer, and
+//! notices for `DiffTabView`.
 
-use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use sage_git::diff::GitDiffScope;
 
 use crate::theme::SagePalette;
@@ -18,6 +17,7 @@ pub(super) fn render_diff_toolbar(
     cx: &mut Context<DiffTabView>,
 ) -> AnyElement {
     let (adds, dels) = view
+        .surface
         .prepared
         .as_ref()
         .map_or((0, 0), |p| (p.additions, p.deletions));
@@ -158,35 +158,6 @@ pub(super) fn stat_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyElement {
-    let (bg, border, fg) = if is_error {
-        (palette.danger_surface, palette.danger, palette.text_primary)
-    } else {
-        (palette.subcard, palette.hairline, palette.text_secondary)
-    };
-    div()
-        .flex_1()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p_6()
-        .bg(palette.card)
-        .child(
-            div()
-                .px_4()
-                .py_3()
-                .rounded(px(8.0))
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .text_sm()
-                .text_color(fg)
-                .child(message),
-        )
-        .into_any_element()
-}
-
 /// Renders precomputed word-diff spans without `.truncate()`, allowing full horizontal scroll.
 pub(crate) fn render_prepared_spans(
     spans: &[(bool, SharedString)],
@@ -224,77 +195,4 @@ fn emphasis_bg(base: Hsla) -> Hsla {
         l: base.l,
         a: 0.28,
     }
-}
-
-pub(super) fn render_inline_comment_box(
-    view: &DiffTabView,
-    line_no: u32,
-    palette: SagePalette,
-    cx: &mut Context<DiffTabView>,
-) -> AnyElement {
-    let eid = cx.entity_id();
-    v_flex()
-        .mx(px(12.0))
-        .my(px(6.0))
-        .ml(px(44.0))
-        .rounded(px(10.0))
-        .bg(palette.composer)
-        .border_1()
-        .border_color(palette.accent)
-        .child(
-            div()
-                .px(px(10.0))
-                .pt(px(8.0))
-                .pb(px(4.0))
-                .child(Input::new(&view.comment_input).small().appearance(false)),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .pb(px(8.0))
-                .pt(px(2.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_muted)
-                        .child(format!("Attaches to review chat with line {line_no}")),
-                )
-                .child(
-                    div()
-                        .id(("diff-comment-cancel", eid))
-                        .h(px(26.0))
-                        .px(px(10.0))
-                        .rounded(px(7.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .hover(move |s| s.bg(palette.row_hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx)))
-                        .child("Cancel"),
-                )
-                .child(
-                    div()
-                        .id(("diff-comment-submit", eid))
-                        .h(px(26.0))
-                        .px(px(12.0))
-                        .rounded(px(7.0))
-                        .bg(palette.accent)
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_inverse)
-                        .on_click(cx.listener(|this, _, win, cx| {
-                            this.submit_inline_comment(win, cx);
-                        }))
-                        .child("Comment"),
-                ),
-        )
-        .into_any_element()
 }

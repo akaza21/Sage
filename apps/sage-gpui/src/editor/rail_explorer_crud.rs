@@ -126,7 +126,7 @@ impl ExplorerState {
             let _ = this.update(cx, |rail, cx| {
                 rail.explorer.crud_busy = false;
                 rail.explorer.crud_task = None;
-                if rail.explorer.loaded_project_id.as_deref() != Some(expected_pid.as_str()) {
+                if rail.explorer.tree.project_id() != Some(expected_pid.as_str()) {
                     return;
                 }
                 match outcome {
@@ -184,7 +184,7 @@ impl ExplorerState {
             let _ = this.update(cx, |rail, cx| {
                 rail.explorer.crud_busy = false;
                 rail.explorer.crud_task = None;
-                if rail.explorer.loaded_project_id.as_deref() != Some(expected_pid.as_str()) {
+                if rail.explorer.tree.project_id() != Some(expected_pid.as_str()) {
                     return;
                 }
                 match outcome {

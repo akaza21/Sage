@@ -308,7 +308,7 @@ fn step_file_btn(
         if count > 0 {
             ent.update(cx, |t, cx| {
                 t.selected_change_idx = (t.selected_change_idx + delta) % count;
-                t.comment_line = None;
+                t.diff_surface.reset_interaction();
                 cx.notify();
             });
         }

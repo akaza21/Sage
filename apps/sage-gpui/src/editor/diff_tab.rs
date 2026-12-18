@@ -2,24 +2,24 @@
 //! `WorkbenchState` live observation, precomputed Unified & Split word-emphasis rows,
 //! horizontal scroll, line copy/selection, contextual Git actions, and inline comments.
 
-use gpui::{
-    Context, Entity, KeyDownEvent, ListAlignment, ListState, Subscription, Task, Window,
-    prelude::*, px,
-};
-use gpui_component::input::{InputEvent, InputState};
+use gpui::{App, Context, Entity, KeyDownEvent, Subscription, Task, Window, prelude::*};
+use gpui_component::input::InputEvent;
 use gpui_component::{ActiveTheme as _, v_flex};
 use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::WorkbenchState;
 
 use super::diff_inline::render_diff_toolbar;
 use super::diff_model::PreparedDiff;
-use super::diff_render::{MAX_DIFF_LINES, render_diff_content};
+use super::diff_render::{DiffListChrome, render_diff_body};
+use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, submit_inline_comment};
 use super::tab_strip::open_tab_for_project;
 use crate::ui::copy_and_toast;
 use crate::ui::toast;
+
+const MAX_DIFF_LINES: usize = 2_000;
 
 pub(super) struct DiffTabView {
     pub(super) state: Entity<WorkbenchState>,
@@ -27,17 +27,10 @@ pub(super) struct DiffTabView {
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
     pub(super) scope: Option<GitDiffScope>,
-    pub(super) diff: Option<FileDiff>,
-    pub(super) prepared: Option<PreparedDiff>,
-    pub(super) list_state: ListState,
-    pub(super) selected_row: Option<usize>,
-    pub(super) load_error: Option<String>,
-    pub(super) loading: bool,
+    diff: Option<Result<FileDiff, String>>,
+    pub(super) surface: DiffSurface,
     pub(super) busy: bool,
     pub(super) split_mode: bool,
-    pub(super) comment_line: Option<(usize, u32)>,
-    pub(super) comment_input: Entity<InputState>,
-    focus_comment_pending: bool,
     last_git_rev: u64,
     last_save_rev: u64,
     last_theme_sig: (u8, u8),
@@ -65,14 +58,13 @@ impl DiffTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let comment_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add a line comment for agent…"));
+        let surface = DiffSurface::new("Add a line comment for agent…", window, cx);
         let comment_sub = cx.subscribe_in(
-            &comment_input,
+            &surface.comment_input,
             window,
             |this, _, ev: &InputEvent, win, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.submit_inline_comment(win, cx);
+                    submit_inline_comment(this, win, cx);
                 }
             },
         );
@@ -109,16 +101,9 @@ impl DiffTabView {
             resource,
             scope: initial_scope,
             diff: None,
-            prepared: None,
-            list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
-            selected_row: None,
-            load_error: None,
-            loading: true,
+            surface,
             busy: false,
             split_mode: false,
-            comment_line: None,
-            comment_input,
-            focus_comment_pending: false,
             last_git_rev: git_rev,
             last_save_rev: save_rev,
             last_theme_sig: theme_sig,
@@ -133,8 +118,7 @@ impl DiffTabView {
     pub(super) fn set_scope(&mut self, scope: Option<GitDiffScope>, cx: &mut Context<Self>) {
         if !same_diff_scope(self.scope, scope) {
             self.scope = scope;
-            self.comment_line = None;
-            self.selected_row = None;
+            self.surface.reset_interaction();
             self.reload(cx);
         }
     }
@@ -142,99 +126,31 @@ impl DiffTabView {
     pub(super) fn set_split_mode(&mut self, split: bool, cx: &mut Context<Self>) {
         if self.split_mode != split {
             self.split_mode = split;
-            self.comment_line = None;
-            self.selected_row = None;
+            self.surface.reset_interaction();
             self.rebuild_prepared();
             cx.notify();
         }
     }
 
     pub(super) fn rebuild_prepared(&mut self) {
-        self.prepared = self
+        let prepared = self
             .diff
             .as_ref()
+            .and_then(|r| r.as_ref().ok())
             .filter(|d| !d.binary && !d.hunks.is_empty())
             .map(|d| PreparedDiff::build(d, self.split_mode, MAX_DIFF_LINES));
-        self.sync_list_len();
+        self.surface.set_prepared(prepared);
     }
 
-    fn sync_list_len(&mut self) {
-        let len = self
-            .prepared
-            .as_ref()
-            .map_or(0, |p| p.virtual_len(self.comment_line));
-        self.list_state.reset(len);
-    }
-
-    pub(super) fn select_row(&mut self, row_idx: usize, cx: &mut Context<Self>) {
-        self.selected_row = Some(row_idx);
-        cx.notify();
-    }
-
-    pub(super) fn copy_selected_row(&self, cx: &mut Context<Self>) {
-        let Some(idx) = self.selected_row else {
-            return;
-        };
-        if let Some(text) = self.prepared.as_ref().and_then(|p| p.row_raw_text(idx)) {
-            copy_and_toast(&self.state, text, "Copied diff line to clipboard.", cx);
-        }
-    }
-
-    pub(super) fn toggle_comment_line(
-        &mut self,
-        row_key: usize,
-        line_no: u32,
-        cx: &mut Context<Self>,
-    ) {
-        if self.comment_line == Some((row_key, line_no)) {
-            self.comment_line = None;
-        } else {
-            self.comment_line = Some((row_key, line_no));
-            self.focus_comment_pending = true;
-        }
-        self.sync_list_len();
-        cx.notify();
-    }
-
-    pub(super) fn cancel_comment(&mut self, cx: &mut Context<Self>) {
-        self.comment_line = None;
-        self.sync_list_len();
-        cx.notify();
-    }
-
-    pub(super) fn submit_inline_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, line_no)) = self.comment_line else {
-            return;
-        };
-        let body = self.comment_input.read(cx).value().trim().to_owned();
-        if body.is_empty() {
-            return;
-        }
-        let rel = &self.resource.relative_path;
-        let base = rel.rsplit('/').next().unwrap_or(rel);
-        let label = format!("Comment · {base}:{line_no}");
-        let payload = format!("{rel}:{line_no}\n{body}");
-        let attached = self.state.update(cx, |st, cx| {
-            let chat_key = st
-                .editor_review
-                .session
+    fn copy_selected_row(&self, cx: &mut Context<Self>) {
+        let text = self.surface.selected_row.and_then(|idx| {
+            self.surface
+                .prepared
                 .as_ref()
-                .map(|rev| rev.chat_id.clone())
-                .or_else(|| st.active_chat_id.clone())
-                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-            let ok = st.push_context_chip(&chat_key, label.clone(), payload, cx);
-            if ok {
-                st.push_toast(format!("Attached {label} to review chat."), false);
-                cx.notify();
-            }
-            ok
+                .and_then(|p| p.row_raw_text(idx))
         });
-        if attached {
-            self.comment_input
-                .update(cx, |inp, cx| inp.set_value("", window, cx));
-            self.comment_line = None;
-            self.sync_list_len();
-            cx.notify();
+        if let Some(text) = text {
+            copy_and_toast(&self.state, text, "Copied diff line to clipboard.", cx);
         }
     }
 
@@ -243,7 +159,6 @@ impl DiffTabView {
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
         let scope = self.scope;
-        self.loading = true;
         self.diff_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -254,18 +169,8 @@ impl DiffTabView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.loading = false;
                 view.diff_task = None;
-                match result {
-                    Ok(diff) => {
-                        view.diff = Some(diff);
-                        view.load_error = None;
-                    }
-                    Err(err) => {
-                        view.diff = None;
-                        view.load_error = Some(err);
-                    }
-                }
+                view.diff = Some(result);
                 view.rebuild_prepared();
                 cx.notify();
             });
@@ -321,16 +226,7 @@ impl DiffTabView {
                             st.push_toast(format!("{action} {rel}"), false);
                             cx.notify();
                         });
-                        match diff_res {
-                            Ok(diff) => {
-                                view.diff = Some(diff);
-                                view.load_error = None;
-                            }
-                            Err(err) => {
-                                view.diff = None;
-                                view.load_error = Some(err);
-                            }
-                        }
+                        view.diff = Some(diff_res);
                         view.rebuild_prepared();
                     }
                     Err(err) => toast(&view.state, format!("Git action failed: {err}"), true, cx),
@@ -352,17 +248,53 @@ impl DiffTabView {
     }
 }
 
+impl DiffHost for DiffTabView {
+    fn diff_surface(&self) -> &DiffSurface {
+        &self.surface
+    }
+
+    fn diff_surface_mut(&mut self) -> &mut DiffSurface {
+        &mut self.surface
+    }
+
+    fn workbench(&self) -> &Entity<WorkbenchState> {
+        &self.state
+    }
+
+    fn comment_destination(&self) -> CommentDestination {
+        CommentDestination::ReviewChat
+    }
+
+    fn comment_path(&self, _: &App) -> String {
+        self.resource.relative_path.clone()
+    }
+}
+
 impl Render for DiffTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.focus_comment_pending {
-            self.focus_comment_pending = false;
-            self.comment_input
-                .update(cx, |inp, cx| inp.focus(window, cx));
-        }
+        self.surface.focus_pending_comment(window, cx);
         let palette = self.state.read(cx).palette();
         let mono_font = cx.theme().mono_font_family.clone();
 
-        let content = render_diff_content(self, palette, &mono_font, cx);
+        let empty_msg = match self.scope {
+            Some(GitDiffScope::Staged) => "No staged diff hunks for this file.",
+            Some(GitDiffScope::Unstaged) => "No unstaged diff hunks for this file.",
+            None => "No working-tree diff hunks for this file.",
+        };
+        let chrome = DiffListChrome {
+            hscroll_id: format!("diff-hscroll-{}", self.tab_id).into(),
+            bg: Some(palette.card),
+            bottom_pad: 0.0,
+        };
+        let content = render_diff_body(
+            self,
+            cx.entity(),
+            self.diff.as_ref(),
+            empty_msg,
+            chrome,
+            palette,
+            mono_font,
+        );
 
         v_flex()
             .size_full()

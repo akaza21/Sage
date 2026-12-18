@@ -55,44 +55,26 @@ fn scope_to_git(scope: ChangeScope) -> (Option<GitDiffScope>, u8) {
 impl AgentRightPane {
     pub(super) fn clear_diff_cache(&mut self) {
         self.diff_cache = None;
-        self.diff_prepared = None;
-        self.diff_list_state.reset(0);
+        self.diff_surface.set_prepared(None);
         self.diff_requested_key = None;
         self.diff_loading = false;
         self.diff_task = None;
     }
 
     pub(super) fn sync_diff_prepared(&mut self, split: bool) {
-        let needs_rebuild = match (&self.diff_cache, &self.diff_prepared) {
-            (Some((_, Ok(d))), _) if d.binary || d.hunks.is_empty() => {
-                self.diff_prepared = None;
-                self.diff_list_state.reset(0);
-                false
-            }
-            (Some((_, Ok(_))), Some((prev_split, _))) => *prev_split != split,
-            (Some((_, Ok(_))), None) => true,
-            _ => {
-                if self.diff_prepared.is_some() {
-                    self.diff_prepared = None;
-                    self.diff_list_state.reset(0);
-                }
-                false
-            }
+        let diff = match &self.diff_cache {
+            Some((_, Ok(d))) if !d.binary && !d.hunks.is_empty() => Some(d),
+            _ => None,
         };
-        if needs_rebuild && let Some((_, Ok(diff))) = &self.diff_cache {
-            let prep = PreparedDiff::build(diff, split, MAX_DIFF_LINES);
-            let len = prep.virtual_len(self.comment_line);
-            self.diff_prepared = Some((split, prep));
-            self.diff_list_state.reset(len);
+        let prepared = self.diff_surface.prepared.as_ref();
+        match diff {
+            Some(d) if prepared.is_none_or(|p| p.split != split) => {
+                let prep = PreparedDiff::build(d, split, MAX_DIFF_LINES);
+                self.diff_surface.set_prepared(Some(prep));
+            }
+            None if prepared.is_some() => self.diff_surface.set_prepared(None),
+            _ => {}
         }
-    }
-
-    pub(super) fn sync_diff_list_len(&mut self) {
-        let len = self
-            .diff_prepared
-            .as_ref()
-            .map_or(0, |(_, p)| p.virtual_len(self.comment_line));
-        self.diff_list_state.reset(len);
     }
 
     pub(super) fn sync_pinned_apps_async(&mut self, cx: &mut Context<Self>) {
@@ -173,8 +155,7 @@ impl AgentRightPane {
             .is_some_and(|(k, _)| same_target_file(k, &key))
         {
             self.diff_cache = None;
-            self.diff_prepared = None;
-            self.diff_list_state.reset(0);
+            self.diff_surface.set_prepared(None);
         }
 
         self.diff_requested_key = Some(key.clone());
@@ -191,7 +172,7 @@ impl AgentRightPane {
             let _ = this.update(cx, |pane, cx| {
                 if pane.diff_requested_key.as_ref() == Some(&key) {
                     pane.diff_cache = Some((key, result));
-                    pane.diff_prepared = None;
+                    pane.diff_surface.prepared = None;
                     pane.diff_loading = false;
                     pane.diff_task = None;
                     cx.notify();

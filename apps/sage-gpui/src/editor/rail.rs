@@ -133,7 +133,7 @@ impl EditorRail {
         self.last_mode = mode;
         self.last_git_rev = git_rev;
 
-        if pid != self.explorer.loaded_project_id {
+        if pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
             self.outline.clear();
             self.git.reset_ephemeral();

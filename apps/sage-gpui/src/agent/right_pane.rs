@@ -34,8 +34,8 @@ mod tab_strip;
 use std::collections::HashMap;
 
 use gpui::{
-    Context, Entity, IntoElement, ListAlignment, ListState, ParentElement, Render, Styled,
-    Subscription, Task, Window, div, prelude::*, px,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -43,7 +43,7 @@ use sage_domain::editor::FileDiff;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
-use crate::editor::diff_model::PreparedDiff;
+use crate::editor::diff_surface::{DiffSurface, submit_inline_comment};
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -77,8 +77,7 @@ pub(super) struct AgentRightPane {
     pub(super) selected_change_idx: usize,
     pub(super) last_change_count: usize,
     pub(super) diff_cache: Option<(CacheKey, Result<FileDiff, String>)>,
-    pub(super) diff_prepared: Option<(bool, PreparedDiff)>,
-    pub(super) diff_list_state: ListState,
+    pub(super) diff_surface: DiffSurface,
     pub(super) diff_requested_key: Option<CacheKey>,
     pub(super) diff_loading: bool,
     pub(super) diff_task: Option<Task<()>>,
@@ -89,8 +88,6 @@ pub(super) struct AgentRightPane {
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
     pub(super) pinned_apps_project: Option<Option<String>>,
     pub(super) pinned_apps_task: Option<Task<()>>,
-    pub(super) comment_line: Option<(usize, u32)>,
-    pub(super) comment_input: Entity<InputState>,
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
     new_tab_search: new_tab_lists::NewTabSearchState,
@@ -112,8 +109,7 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let comment_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment for the agent…"));
+        let diff_surface = DiffSurface::new("Add a comment for the agent…", window, cx);
         let ask_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
         let new_tab_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search files or enter a URL"));
@@ -133,11 +129,15 @@ impl AgentRightPane {
                 this.on_workbench_state_changed(&s, w, cx);
             }),
             cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&comment_input, window, |this, _, ev: &InputEvent, w, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.submit_inline_comment(w, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &diff_surface.comment_input,
+                window,
+                |this, _, ev: &InputEvent, w, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        submit_inline_comment(this, w, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &ask_input,
                 window,
@@ -239,8 +239,7 @@ impl AgentRightPane {
             selected_change_idx: 0,
             last_change_count: 0,
             diff_cache: None,
-            diff_prepared: None,
-            diff_list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
+            diff_surface,
             diff_requested_key: None,
             diff_loading: false,
             diff_task: None,
@@ -251,8 +250,6 @@ impl AgentRightPane {
             pinned_apps_cache: Vec::new(),
             pinned_apps_project: None,
             pinned_apps_task: None,
-            comment_line: None,
-            comment_input,
             ask_input,
             new_tab_url_input,
             new_tab_search: Default::default(),
@@ -275,6 +272,7 @@ impl AgentRightPane {
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_browser_tabs_lifecycle(window, cx);
+        self.diff_surface.focus_pending_comment(window, cx);
         if let Some((rid, rel)) = self
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())

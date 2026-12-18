@@ -7,9 +7,10 @@ use gpui_component::{IconName, h_flex, v_flex};
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
+use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, active_tab_resource};
 use super::rail_explorer::ExplorerState;
-use super::rail_rows::{TreeRow, notice_text, render_no_folder_empty_state, render_tree_row};
+use super::rail_rows::{notice_text, render_no_folder_empty_state, render_tree_row};
 use crate::ui::ghost_icon_button;
 
 impl ExplorerState {
@@ -35,7 +36,7 @@ impl ExplorerState {
         let mut sections: Vec<(String, Vec<TreeRow>)> = Vec::new();
         for root in &roots {
             let mut rows = Vec::new();
-            self.collect_tree_rows(&root.id, "", 0, &mut rows, &mut hit_cap);
+            self.tree.collect_rows(&root.id, &mut rows, &mut hit_cap);
             sections.push((root.name.clone(), rows));
         }
         let total_rows: usize = sections.iter().map(|(_, r)| r.len()).sum();
@@ -95,9 +96,9 @@ impl ExplorerState {
             );
 
         let crud_banner = self.render_crud_banner(palette, cx);
-        let body = if let Some(err) = &self.explorer_error {
-            notice_text(err.clone(), palette.danger)
-        } else if self.loading && total_rows == 0 {
+        let body = if let Some(err) = self.tree.error() {
+            notice_text(err.to_owned(), palette.danger)
+        } else if self.tree.is_loading() && total_rows == 0 {
             div()
                 .p_3()
                 .child(crate::loading::render_list_skeleton(

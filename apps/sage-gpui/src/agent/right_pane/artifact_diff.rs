@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputState, TextareaState};
@@ -11,12 +11,14 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::editor::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
+use crate::editor::diff_render::{unified_line_cells, unified_row_bg};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::AgentRightPane;
 use super::artifact_editor::{
-    ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR, DiffRow,
-    DiffRowKind, MAX_COMMENTS, MAX_DRAFTS, build_unified_diff, extract_comment_quote,
+    ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR,
+    MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, MAX_DRAFTS, extract_comment_quote,
 };
 use super::artifact_toolbar::render_comment_box;
 use super::popovers::render_comment_refs;
@@ -71,12 +73,8 @@ pub(super) fn render_diff_mode(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let rows = build_unified_diff(original, current);
-    let added = rows.iter().filter(|r| r.kind == DiffRowKind::Added).count();
-    let removed = rows
-        .iter()
-        .filter(|r| r.kind == DiffRowKind::Removed)
-        .count();
+    let prepared = PreparedDiff::from_texts(original, current, MAX_DIFF_DISPLAY_LINES);
+    let (added, removed) = (prepared.additions, prepared.deletions);
     let banner = h_flex()
         .flex_shrink_0()
         .items_center()
@@ -115,9 +113,9 @@ pub(super) fn render_diff_mode(
                     .child(render_comment_refs(&general, "diff-gen", p, cx)),
             )
         })
-        .child(render_gutter_rows(
+        .child(render_artifact_rows(
             pane,
-            &rows,
+            &prepared,
             comments,
             true,
             "rp-art-diff-row",
@@ -140,16 +138,16 @@ pub(super) fn render_code_comment_gutter(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let rows = build_unified_diff(current, current);
+    let prepared = PreparedDiff::from_texts(current, current, MAX_DIFF_DISPLAY_LINES);
     v_flex()
         .id("rp-art-code-gutter-scroll")
         .flex_1()
         .min_h_0()
         .py(px(4.0))
         .overflow_y_scrollbar()
-        .child(render_gutter_rows(
+        .child(render_artifact_rows(
             pane,
-            &rows,
+            &prepared,
             comments,
             false,
             "rp-art-code-ln",
@@ -224,9 +222,9 @@ pub(super) fn render_comments_drawer(
         .into_any_element()
 }
 
-fn render_gutter_rows(
+fn render_artifact_rows(
     pane: &AgentRightPane,
-    rows: &[DiffRow],
+    prepared: &PreparedDiff,
     comments: &[ArtifactComment],
     dual_gutter: bool,
     row_id: &'static str,
@@ -235,13 +233,21 @@ fn render_gutter_rows(
 ) -> AnyElement {
     let mut stack = v_flex().w_full();
     let mut rendered_box = false;
-    for (idx, row) in rows.iter().enumerate() {
-        let (side, ln) = row.comment_target();
-        let (bg, sign, sfg) = match row.kind {
-            DiffRowKind::Added => (Some(p.diff_add_bg), "+", p.success),
-            DiffRowKind::Removed => (Some(p.diff_del_bg), "-", p.danger),
-            DiffRowKind::Context => (None, " ", p.text_dim),
+    for (idx, row) in prepared.rows.iter().enumerate() {
+        let Some((side, ln)) = artifact_comment_target(row) else {
+            if let PreparedDiffRow::Banner { message } = row {
+                stack = stack.child(
+                    div()
+                        .px(px(12.0))
+                        .py(px(3.0))
+                        .text_xs()
+                        .text_color(p.warning)
+                        .child(message.clone()),
+                );
+            }
+            continue;
         };
+        let bg = unified_row_bg(row, *p);
         let active_box =
             !rendered_box && pane.artifact_editor.commenting_target == Some((side, ln));
         let line_notes: Vec<&ArtifactComment> = comments
@@ -253,40 +259,16 @@ fn render_gutter_rows(
                 .id((row_id, idx))
                 .w_full()
                 .px(px(8.0))
+                .overflow_hidden()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.5))
+                .text_xs()
                 .line_height(px(20.0))
                 .cursor_pointer()
                 .when_some(bg, |d, c| d.bg(c))
                 .when(active_box && bg.is_none(), |d| d.bg(p.accent_surface))
                 .hover(|h| h.bg(p.row_hover))
                 .on_click(cx.listener(move |t, _, _, cx| t.start_artifact_comment(side, ln, cx)))
-                .when(dual_gutter, |d| d.child(line_num_span(row.old_line, p)))
-                .child(line_num_span(
-                    if dual_gutter {
-                        row.new_line
-                    } else {
-                        row.new_line.or(row.old_line)
-                    },
-                    p,
-                ))
-                .when(dual_gutter, |d| {
-                    d.child(
-                        div()
-                            .w(px(14.0))
-                            .flex_shrink_0()
-                            .text_color(sfg)
-                            .child(sign),
-                    )
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(p.text_body)
-                        .child(row.text.clone()),
-                ),
+                .children(unified_line_cells(row, dual_gutter, *p)),
         );
         if active_box {
             rendered_box = true;
@@ -304,14 +286,14 @@ fn render_gutter_rows(
     stack.into_any_element()
 }
 
-fn line_num_span(num: Option<usize>, p: &SagePalette) -> Div {
-    div()
-        .w(px(28.0))
-        .pr(px(6.0))
-        .flex_shrink_0()
-        .text_right()
-        .text_color(p.text_dim)
-        .child(num.map_or_else(String::new, |n| n.to_string()))
+/// Maps a prepared unified row onto the persisted Artifact `(side, line)` comment target.
+fn artifact_comment_target(row: &PreparedDiffRow) -> Option<(CommentSide, usize)> {
+    let (side, line) = row.comment_target()?;
+    let side = match side {
+        DiffSide::Old => CommentSide::Old,
+        DiffSide::New => CommentSide::New,
+    };
+    Some((side, line as usize))
 }
 
 impl AgentRightPane {

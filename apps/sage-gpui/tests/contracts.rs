@@ -2128,7 +2128,7 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     // 8. Breadth-first Explorer refresh skips hidden subdirs under collapsed parents, enforces cap,
     //    and re-expanding a collapsed folder includes its visible expanded subtree.
     use sage_domain::project::WorkspaceEntry;
-    use sage_gpui::editor::{select_visible_refresh_dirs, select_visible_refresh_subtree};
+    use sage_gpui::editor::select_visible_refresh_subtree;
     use std::collections::{HashMap, HashSet};
     let mk_dir = |rel: &str| WorkspaceEntry {
         resource: ResourceRef {
@@ -2158,7 +2158,8 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     ]
     .into_iter()
     .collect();
-    let selected = select_visible_refresh_dirs(&["r1".into()], &expanded, &cache, 2);
+    let selected =
+        select_visible_refresh_subtree(&[("r1".into(), "".into())], &expanded, &cache, 2);
     assert_eq!(
         selected,
         vec![

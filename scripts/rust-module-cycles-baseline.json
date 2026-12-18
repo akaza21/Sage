@@ -1,5 +1,5 @@
 {
-  "total": 115,
+  "total": 114,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -169,14 +169,13 @@
       ]
     },
     "sage-gpui": {
-      "count": 12,
+      "count": 11,
       "pairs": [
         "sage_gpui::agent::sidebar::chat_menu <-> sage_gpui::agent::sidebar::menus",
         "sage_gpui::agent::sidebar::menus <-> sage_gpui::agent::sidebar::project_menu",
         "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_bar",
         "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_find",
         "sage_gpui::editor::diff_inline <-> sage_gpui::editor::diff_tab",
-        "sage_gpui::editor::diff_render <-> sage_gpui::editor::diff_tab",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_explorer",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_git",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_outline",
