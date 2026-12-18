@@ -24,14 +24,53 @@ pub(super) fn validate_patterns(includes: &[String], excludes: &[String]) -> App
     Ok(())
 }
 
+/// A pattern admits a file when it matches the file's path or one of its
+/// folders, so `apps` and `apps/**` both reach everything under `apps/`.
 pub(super) fn path_is_admitted(path: &str, includes: &[String], excludes: &[String]) -> bool {
     (includes.is_empty()
         || includes
             .iter()
-            .any(|pattern| path_glob_matches(pattern, path)))
+            .any(|pattern| matches_path_or_folder(pattern, path)))
         && !excludes
             .iter()
-            .any(|pattern| path_glob_matches(pattern, path))
+            .any(|pattern| matches_path_or_folder(pattern, path))
+}
+
+fn matches_path_or_folder(pattern: &str, path: &str) -> bool {
+    let mut ends = path.match_indices('/').map(|(end, _)| end);
+    path_glob_matches(pattern, path) || ends.any(|end| path_glob_matches(pattern, &path[..end]))
+}
+
+/// Splits the Search panel's comma-separated `files to include` and `files to
+/// exclude` fields into `(includes, excludes)` globs. `!pattern` moves a
+/// pattern to the other list, and a pattern without `/` matches at any depth
+/// (`*.rs` becomes `**/*.rs`).
+pub fn search_globs(include_field: &str, exclude_field: &str) -> (Vec<String>, Vec<String>) {
+    let (mut includes, mut excludes) = (Vec::new(), Vec::new());
+    for (field, is_exclude_field) in [(include_field, false), (exclude_field, true)] {
+        for raw in field.split(',').map(str::trim) {
+            let (negated, raw) = raw
+                .strip_prefix('!')
+                .map_or((false, raw), |rest| (true, rest.trim()));
+            let raw = raw.replace('\\', "/");
+            let pattern = raw.trim_start_matches("./").trim_matches('/');
+            if pattern.is_empty() {
+                continue;
+            }
+            let pattern = if pattern.contains('/') || pattern.starts_with("**") {
+                pattern.to_owned()
+            } else {
+                format!("**/{pattern}")
+            };
+            if negated != is_exclude_field {
+                &mut excludes
+            } else {
+                &mut includes
+            }
+            .push(pattern);
+        }
+    }
+    (includes, excludes)
 }
 
 fn invalid_filter(reason: &str) -> AppError {

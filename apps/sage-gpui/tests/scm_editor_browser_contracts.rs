@@ -206,8 +206,13 @@ fn multi_root_commit_targets_root_two_and_search_respects_gitignore() {
     );
 
     // Multi-root search must find `visible.txt` in root #2 and skip `.gitignore`d `secret.txt`.
-    let hits = runtime
-        .search_workspace_with_options(&project.id, "NEEDLE_TOKEN", true, true, false)
+    let options = sage_workspace::search::WorkspaceSearchOptions {
+        case_sensitive: true,
+        whole_word: true,
+        ..Default::default()
+    };
+    let (hits, _) = runtime
+        .search_workspace(&project.id, "NEEDLE_TOKEN", &options, &Default::default())
         .expect("multi-root search");
     assert!(
         hits.iter()

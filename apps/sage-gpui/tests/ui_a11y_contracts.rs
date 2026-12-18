@@ -123,6 +123,10 @@ fn surfaces() -> Vec<(String, Enter)> {
             s.open_right_pane_lens(L::Artifacts, cx)
         }),
         ("editor".into(), |s, cx| s.set_window_mode(M::Editor, cx)),
+        ("editor/search".into(), |s, cx| {
+            s.editor_rail_tab = sage_gpui::state::EditorRailTab::Search;
+            cx.notify();
+        }),
     ];
     let sections: [(&str, Enter); 10] = [
         ("Appearance", |s, cx| {

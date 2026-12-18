@@ -66,8 +66,13 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
         .expect("read file");
     assert!(text.content.contains("marker"));
 
-    let hits = runtime
-        .search_workspace(&project.id, "marker")
+    let (hits, _) = runtime
+        .search_workspace(
+            &project.id,
+            "marker",
+            &Default::default(),
+            &Default::default(),
+        )
         .expect("search workspace");
     assert!(!hits.is_empty());
     assert!(hits.len() <= MAX_SEARCH_MATCHES);

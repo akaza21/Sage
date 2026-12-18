@@ -15,7 +15,7 @@ use sage_workspace::path_index::{
     self, IndexInputs,
     query::{Outcome, QuickOpenQuery},
 };
-use sage_workspace::search::{WorkspaceSearchOptions, search_workspaces};
+use sage_workspace::search::{SearchControl, WorkspaceSearchOptions, search_workspaces};
 
 use super::{BackendRuntime, SearchHit};
 
@@ -23,63 +23,18 @@ const MAX_QUICK_OPEN_FILES: usize = 5_000;
 static QUICK_OPEN_GEN: AtomicU64 = AtomicU64::new(1);
 
 impl BackendRuntime {
-    /// Bounded multi-root workspace search respecting `.gitignore` (default case-insensitive).
-    pub fn search_workspace(&self, project_id: &str, query: &str) -> AppResult<Vec<SearchHit>> {
-        self.search_workspace_with_options(project_id, query, false, false, false)
-    }
-
-    /// Multi-root `.gitignore`-aware search supporting case-sensitive, whole-word, and regex modes.
-    pub fn search_workspace_with_options(
+    /// Editor Search over every project root through `sage_workspace`'s parallel engine:
+    /// `(hits, truncated)`, at most `MAX_SEARCH_MATCHES`. `control` streams the live
+    /// match count and cancels a superseded search.
+    pub fn search_workspace(
         &self,
         project_id: &str,
         query: &str,
-        case_sensitive: bool,
-        whole_word: bool,
-        use_regex: bool,
-    ) -> AppResult<Vec<SearchHit>> {
-        self.search_workspace_with_options_bounded(
-            project_id,
-            query,
-            case_sensitive,
-            whole_word,
-            use_regex,
-        )
-        .map(|(hits, _)| hits)
-    }
-
-    /// Multi-root `.gitignore`-aware search backed by `sage_workspace`'s parallel `SearchEngine`.
-    pub fn search_workspace_with_options_bounded(
-        &self,
-        project_id: &str,
-        query: &str,
-        case_sensitive: bool,
-        whole_word: bool,
-        use_regex: bool,
+        options: &WorkspaceSearchOptions,
+        control: &SearchControl,
     ) -> AppResult<(Vec<SearchHit>, bool)> {
-        if query.trim().is_empty() {
-            return Ok((Vec::new(), false));
-        }
         let workspaces = self.project_workspaces(project_id)?;
-        let (hits, truncated) = search_workspaces(
-            project_id,
-            workspaces,
-            query,
-            WorkspaceSearchOptions {
-                case_sensitive,
-                whole_word,
-                use_regex,
-            },
-        )?;
-        Ok((
-            hits.into_iter()
-                .map(|hit| SearchHit {
-                    resource: hit.resource,
-                    line_number: hit.line_number,
-                    preview: hit.preview,
-                })
-                .collect(),
-            truncated,
-        ))
+        search_workspaces(project_id, workspaces, query, options, control)
     }
 
     /// Lists project files via `sage_workspace::path_index` respecting `.gitignore` and caps.

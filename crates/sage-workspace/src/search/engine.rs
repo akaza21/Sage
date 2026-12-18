@@ -10,6 +10,7 @@ use sage_core::error::{AppError, AppResult};
 use crate::{file_walk::walk_over_cap, path_glob::PathGlobs};
 
 use super::{
+    control::SearchControl,
     engine_continue::ContinuationSeek,
     file_scan::ScanQuery,
     literal_match::search_query,
@@ -24,6 +25,7 @@ use super::{
 pub(crate) struct SearchEngine {
     pub(super) limits: SearchLimits,
     pub(super) global_excludes: Option<PathBuf>,
+    pub(super) control: SearchControl,
     /// Threads a root's search may use, the walk's included.
     pub(super) threads: usize,
     /// Tests make time run out after this many checks, so a time limit
@@ -110,6 +112,7 @@ impl SearchEngine {
         Self {
             limits,
             global_excludes: None,
+            control: SearchControl::default(),
             threads: super::file_prefetch::search_threads(),
             #[cfg(test)]
             time_checks_left: None,
@@ -253,6 +256,10 @@ impl SearchEngine {
     }
 
     pub(super) fn limit_reached(&self, budget: &mut SearchBudget, result_count: usize) -> bool {
+        self.control.note_matches(result_count);
+        if self.control.is_cancelled() {
+            return true;
+        }
         if result_count >= self.limits.max_results {
             push_reason(&mut budget.reasons, SearchLimitReason::Results);
             return true;

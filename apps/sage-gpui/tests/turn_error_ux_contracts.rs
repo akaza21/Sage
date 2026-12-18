@@ -665,8 +665,13 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     let rt = sage_gpui::runtime::BackendRuntime::open_in(profile).expect("open runtime");
     let snap = rt.create_project(&ws).expect("create project");
     let proj_id = snap.project.as_ref().expect("active project").id.clone();
-    let hits = rt
-        .search_workspace(&proj_id, "needletoken")
+    let (hits, _) = rt
+        .search_workspace(
+            &proj_id,
+            "needletoken",
+            &Default::default(),
+            &Default::default(),
+        )
         .expect("search");
     let paths: Vec<_> = hits
         .iter()

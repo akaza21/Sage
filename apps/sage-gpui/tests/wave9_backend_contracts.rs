@@ -5,8 +5,6 @@
 //!    is active immediately makes `resolve_harness_turn_access` resolve `ReadOnly` (both via
 //!    `BackendRuntime::set_chat_access_mode` and via direct `SettingsStore::set_chat_access`).
 //! 2. S-61: `BackendRuntime::load_chat_page_with_cursor` loads chat pages with an explicit cursor.
-//! 3. Search walk truncation: `search_workspace_with_options_bounded` propagates `truncated: bool`
-//!    cleanly (false below cap, true once `MAX_SEARCH_MATCHES` is hit).
 
 use std::fs;
 use std::path::PathBuf;
@@ -15,7 +13,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{StartSessionCommand, start_session};
-use sage_gpui::runtime::{BackendRuntime, MAX_SEARCH_MATCHES};
+use sage_gpui::runtime::BackendRuntime;
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -101,21 +99,6 @@ fn lowering_chat_access_mode_immediately_governs_harness_started_turns_and_curso
         rt.resolve_harness_turn_access(&owner),
         Some((SessionAccessMode::Ask, Some("default")))
     );
-
-    // Search truncation propagation contract: small repo -> false; exceeding MAX_SEARCH_MATCHES -> true.
-    let (hits, truncated) = rt
-        .search_workspace_with_options_bounded(&project_id, "needle", false, false, false)
-        .expect("bounded search");
-    assert_eq!(hits.len(), 1);
-    assert!(!truncated);
-
-    let many_lines = "overflow-needle\n".repeat(MAX_SEARCH_MATCHES + 10);
-    fs::write(repo.join("many.txt"), many_lines).unwrap();
-    let (capped_hits, capped_truncated) = rt
-        .search_workspace_with_options_bounded(&project_id, "overflow-needle", false, false, false)
-        .expect("capped bounded search");
-    assert_eq!(capped_hits.len(), MAX_SEARCH_MATCHES);
-    assert!(capped_truncated);
 
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);

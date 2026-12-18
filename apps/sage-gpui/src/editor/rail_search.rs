@@ -1,162 +1,212 @@
 //! Async bounded multi-root workspace search panel with Case / Whole-Word / Regex toggles,
-//! collapsible filename-first file groups, right-aligned line numbers, and match highlights.
+//! VS Code-style include/exclude details, a debounced search-as-you-type that cancels the
+//! superseded search, a live `Searching… N matches` count, and filename-first file groups.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
-use gpui::{AnyElement, Context, Entity, FontWeight, Task, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, Subscription, Task, Window, div, prelude::*, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use sage_workspace::search::SearchControl;
 
 use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::rail::EditorRail;
+use super::rail_search_filters::{SearchFilters, input_shell, status_label};
 use super::rail_search_model::{SearchFileGroup, SearchQueryOptions, group_search_hits};
 use super::rail_search_rows::{render_file_group_header, render_match_row};
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, ghost_icon_button};
+
+/// Typing pause before a search-as-you-type run starts.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
+/// How often the live match count repaints while a search runs.
+const PROGRESS_TICK: Duration = Duration::from_millis(100);
+
+type Cx<'a> = Context<'a, EditorRail>;
+type State = Entity<WorkbenchState>;
 
 pub(super) struct SearchState {
     pub(super) search_input: Entity<InputState>,
-    case_sensitive: bool,
-    whole_word: bool,
-    use_regex: bool,
+    pub(super) filters: SearchFilters,
+    /// Match Case, Match Whole Word, Use Regular Expression.
+    flags: [bool; 3],
     active_query: Option<SearchQueryOptions>,
-    hits: Vec<SearchHit>,
+    hit_count: usize,
     groups: Vec<SearchFileGroup>,
     collapsed_files: HashSet<String>,
     truncated: bool,
+    capped: bool,
     ran: bool,
     loading: bool,
     error: Option<String>,
     seq: u64,
+    control: SearchControl,
     search_task: Option<Task<()>>,
+    progress_task: Option<Task<()>>,
+    _subs: Vec<Subscription>,
 }
 
 impl SearchState {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
+    pub(super) fn new(window: &mut Window, cx: &mut Cx) -> Self {
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search workspace…"));
+        let filters = SearchFilters::new(window, cx);
+        let inputs = [
+            &search_input,
+            &filters.include_input,
+            &filters.exclude_input,
+        ];
+        let subs = inputs.map(|input| {
+            cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::PressEnter { .. } => this.search.run_search(&this.state, cx),
+                InputEvent::Change => this.search.schedule_search(&this.state, cx),
+                _ => {}
+            })
+        });
         Self {
             search_input,
-            case_sensitive: false,
-            whole_word: false,
-            use_regex: false,
+            filters,
+            flags: [false; 3],
             active_query: None,
-            hits: Vec::new(),
+            hit_count: 0,
             groups: Vec::new(),
             collapsed_files: HashSet::new(),
             truncated: false,
+            capped: false,
             ran: false,
             loading: false,
             error: None,
             seq: 0,
+            control: SearchControl::default(),
             search_task: None,
+            progress_task: None,
+            _subs: subs.into(),
         }
     }
 
-    pub(super) fn focus_input(&self, window: &mut Window, cx: &mut Context<EditorRail>) {
+    pub(super) fn focus_input(&self, window: &mut Window, cx: &mut Cx) {
         self.search_input
             .update(cx, |inp, cx| inp.focus(window, cx));
     }
 
-    pub(super) fn clear(&mut self) {
-        self.active_query = None;
-        self.hits.clear();
-        self.groups.clear();
-        self.collapsed_files.clear();
-        self.truncated = false;
-        self.ran = false;
-        self.loading = false;
-        self.error = None;
+    /// Cancels the running or pending search so its result can never land.
+    fn supersede(&mut self) -> u64 {
+        self.control.cancel();
         self.search_task = None;
+        self.progress_task = None;
         self.seq = self.seq.wrapping_add(1);
+        self.seq
     }
 
-    pub(super) fn toggle_file_collapsed(&mut self, key: String, cx: &mut Context<EditorRail>) {
+    pub(super) fn clear(&mut self) {
+        self.supersede();
+        self.active_query = None;
+        self.set_results(Vec::new(), [false, false], None);
+        self.collapsed_files.clear();
+        (self.ran, self.loading) = (false, false);
+    }
+
+    fn set_results(&mut self, hits: Vec<SearchHit>, flags: [bool; 2], err: Option<String>) {
+        self.hit_count = hits.len();
+        self.groups = group_search_hits(&hits);
+        [self.truncated, self.capped] = flags;
+        self.error = err;
+    }
+
+    pub(super) fn toggle_file_collapsed(&mut self, key: String, cx: &mut Cx) {
         if !self.collapsed_files.remove(&key) {
             self.collapsed_files.insert(key);
         }
         cx.notify();
     }
 
-    pub(super) fn run_search(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let query = self.search_input.read(cx).value().trim().to_owned();
-        if query.is_empty() {
+    fn query(&self, cx: &Cx) -> String {
+        self.search_input.read(cx).value().trim().to_owned()
+    }
+
+    /// Search-as-you-type: runs after a short pause, cancelling the superseded search now.
+    fn schedule_search(&mut self, state: &State, cx: &mut Cx) {
+        if self.query(cx).is_empty() {
             self.clear();
-            cx.notify();
-            return;
+            return cx.notify();
         }
-        let (pid, runtime) = {
-            let st = state.read(cx);
-            (
-                st.active_project.as_ref().map(|p| p.id.clone()),
-                st.runtime.clone(),
-            )
-        };
-        let Some(pid) = pid else {
+        let (seq, state) = (self.supersede(), state.clone());
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+            let _ = this.update(cx, |rail, cx| {
+                if rail.search.seq == seq {
+                    rail.search.run_search(&state, cx);
+                }
+            });
+        }));
+    }
+
+    pub(super) fn rerun_if_ran(&mut self, state: &State, cx: &mut Cx) {
+        if self.ran {
+            return self.run_search(state, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn run_search(&mut self, state: &State, cx: &mut Cx) {
+        let query = self.query(cx);
+        let st = state.read(cx);
+        let runtime = st.runtime.clone();
+        let pid = st.active_project.as_ref().map(|p| p.id.clone());
+        let Some(pid) = pid.filter(|_| !query.is_empty()) else {
             self.clear();
-            cx.notify();
-            return;
+            return cx.notify();
         };
-        let (case_sensitive, whole_word, use_regex) =
-            (self.case_sensitive, self.whole_word, self.use_regex);
+        let options = self.filters.options(self.flags, cx);
+        let [case_sensitive, whole_word, use_regex] = self.flags;
         let captured_query = SearchQueryOptions {
             query: query.clone(),
             case_sensitive,
             whole_word,
             use_regex,
         };
-        self.seq = self.seq.wrapping_add(1);
-        let req_seq = self.seq;
-        self.ran = true;
-        self.loading = true;
-        self.error = None;
-        self.truncated = false;
+        let req_seq = self.supersede();
+        let control = SearchControl::default();
+        self.control = control.clone();
+        (self.ran, self.loading, self.error) = (true, true, None);
         self.collapsed_files.clear();
+        self.progress_task = Some(cx.spawn(async move |this, cx| {
+            while this.update(cx, |_, cx| cx.notify()).is_ok() {
+                cx.background_executor().timer(PROGRESS_TICK).await;
+            }
+        }));
         self.search_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     runtime
-                        .search_workspace_with_options_bounded(
-                            &pid,
-                            &query,
-                            case_sensitive,
-                            whole_word,
-                            use_regex,
-                        )
+                        .search_workspace(&pid, &query, &options, &control)
                         .map_err(|err| err.to_string())
                 })
                 .await;
             let _ = this.update(cx, |rail, cx| {
-                if rail.search.seq != req_seq {
+                let search = &mut rail.search;
+                if search.seq != req_seq {
                     return;
                 }
-                rail.search.loading = false;
-                rail.search.search_task = None;
+                (search.loading, search.search_task, search.progress_task) = (false, None, None);
                 match result {
-                    Ok((mut hits, engine_truncated)) => {
-                        let truncated = engine_truncated || hits.len() >= MAX_SEARCH_MATCHES;
-                        hits.truncate(MAX_SEARCH_MATCHES);
-                        rail.search.groups = group_search_hits(&hits);
-                        rail.search.hits = hits;
-                        rail.search.active_query = Some(captured_query);
-                        rail.search.truncated = truncated;
-                        rail.search.error = None;
+                    Ok((hits, truncated)) => {
+                        let capped =
+                            truncated && search.control.matches_found() >= MAX_SEARCH_MATCHES;
+                        search.set_results(hits, [truncated, capped], None);
+                        search.active_query = Some(captured_query);
                     }
                     Err(err) => {
-                        rail.search.active_query = None;
-                        rail.search.hits.clear();
-                        rail.search.groups.clear();
-                        rail.search.truncated = false;
-                        rail.search.error = Some(err);
+                        search.active_query = None;
+                        search.set_results(Vec::new(), [false, false], Some(err));
                     }
                 }
                 cx.notify();
@@ -165,62 +215,18 @@ impl SearchState {
         cx.notify();
     }
 
-    fn toggle_option(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        which: u8,
-        cx: &mut Context<EditorRail>,
-    ) {
-        match which {
-            0 => self.case_sensitive = !self.case_sensitive,
-            1 => self.whole_word = !self.whole_word,
-            _ => self.use_regex = !self.use_regex,
-        }
-        if self.ran {
-            self.run_search(state, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    pub(super) fn render(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> AnyElement {
+    pub(super) fn render(&self, palette: SagePalette, cx: &mut Cx) -> AnyElement {
         let mono = cx.theme().mono_font_family.clone();
-        let file_count = self.groups.len();
-        let status_label = if self.loading {
-            "Searching…".to_owned()
-        } else if let Some(err) = &self.error {
-            err.clone()
-        } else if self.ran {
-            let file_noun = if file_count == 1 { "file" } else { "files" };
-            let match_noun = if self.hits.len() == 1 {
-                "match"
-            } else {
-                "matches"
-            };
-            if self.truncated {
-                let note = if self.hits.len() >= MAX_SEARCH_MATCHES {
-                    format!("capped at {MAX_SEARCH_MATCHES}")
-                } else {
-                    "partial".to_owned()
-                };
-                format!(
-                    "{}+ {match_noun} in {file_count} {file_noun} ({note})",
-                    self.hits.len()
-                )
-            } else if self.hits.is_empty() {
-                "No matches found".to_owned()
-            } else {
-                format!(
-                    "{} {match_noun} in {file_count} {file_noun}",
-                    self.hits.len()
-                )
-            }
-        } else {
-            "Search files across all roots (.gitignore respected)".to_owned()
-        };
+        let status = status_label(
+            self.loading.then(|| self.control.matches_found()),
+            self.error.as_deref(),
+            self.ran,
+            [self.hit_count, self.groups.len()],
+            [self.truncated, self.capped],
+        );
         let status_color = if self.error.is_some() {
             palette.danger
-        } else if self.truncated {
+        } else if self.truncated && !self.loading {
             palette.warning
         } else {
             palette.text_muted
@@ -248,18 +254,38 @@ impl SearchState {
             }
         }
 
-        let toggle_btn =
-            |id: &'static str, lbl: &'static str, tip: &'static str, on: bool, idx: u8| {
+        let toggles = [
+            ("srch-case", "Aa", "Match Case"),
+            ("srch-word", "ab", "Match Whole Word"),
+            ("srch-re", ".*", "Use Regular Expression"),
+        ];
+        let toggles = toggles
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (id, text, label))| {
+                let on = self.flags[idx];
                 let btn = Button::new(id)
                     .xsmall()
                     .compact()
-                    .label(lbl)
-                    .tooltip(tip)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.search.toggle_option(&this.state, idx, cx);
-                    }));
-                if on { btn.primary() } else { btn.ghost() }
-            };
+                    .label(text)
+                    .labeled(label)
+                    .toggled(on);
+                if on { btn.primary() } else { btn.ghost() }.on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.search.flags[idx] = !this.search.flags[idx];
+                        this.search.rerun_if_ran(&this.state, cx);
+                    },
+                ))
+            });
+        let details_open = self.filters.details_open;
+        let details_btn =
+            ghost_icon_button("srch-details", IconName::Ellipsis, "Toggle Search Details")
+                .selected(details_open)
+                .toggled(details_open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.search.filters.details_open = !this.search.filters.details_open;
+                    cx.notify();
+                }));
 
         v_flex()
             .flex_1()
@@ -289,36 +315,12 @@ impl SearchState {
                         h_flex()
                             .gap_1p5()
                             .items_center()
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(34.0))
-                                    .px(px(10.0))
-                                    .gap(px(8.0))
-                                    .items_center()
-                                    .rounded(px(8.0))
-                                    .bg(palette.composer)
-                                    .border_1()
-                                    .border_color(palette.hairline_strong)
-                                    .child(
-                                        Icon::new(IconName::Search)
-                                            .size(px(14.0))
-                                            .flex_shrink_0()
-                                            .text_color(palette.text_muted),
-                                    )
-                                    .child(
-                                        div().flex_1().min_w_0().child(
-                                            Input::new(&self.search_input)
-                                                .small()
-                                                .appearance(false)
-                                                .bordered(false)
-                                                .cleanable(true)
-                                                .text_size(px(13.0))
-                                                .p_0(),
-                                        ),
-                                    ),
-                            )
+                            .child(input_shell(
+                                &self.search_input,
+                                Some(IconName::Search),
+                                [34.0, 13.0],
+                                palette,
+                            ))
                             .child(
                                 Button::new("rail-search-go")
                                     .labeled("Search")
@@ -333,28 +335,14 @@ impl SearchState {
                     .child(
                         h_flex()
                             .gap_1()
-                            .child(toggle_btn(
-                                "srch-case",
-                                "Aa",
-                                "Match Case",
-                                self.case_sensitive,
-                                0,
-                            ))
-                            .child(toggle_btn(
-                                "srch-word",
-                                "ab",
-                                "Match Whole Word",
-                                self.whole_word,
-                                1,
-                            ))
-                            .child(toggle_btn(
-                                "srch-re",
-                                ".*",
-                                "Use Regular Expression",
-                                self.use_regex,
-                                2,
-                            )),
-                    ),
+                            .items_center()
+                            .children(toggles)
+                            .child(div().flex_1())
+                            .child(details_btn),
+                    )
+                    .when(details_open, |el| {
+                        el.child(self.filters.render_details(palette, cx))
+                    }),
             )
             .child(
                 div()
@@ -362,7 +350,7 @@ impl SearchState {
                     .py_1()
                     .text_xs()
                     .text_color(status_color)
-                    .child(status_label),
+                    .child(status),
             )
             .child(
                 v_flex()
@@ -371,20 +359,6 @@ impl SearchState {
                     .pb_2()
                     .when(self.loading, |this| this.opacity(0.45))
                     .children(rows)
-                    .when(self.truncated, |this| {
-                        this.child(
-                            div()
-                                .px_3()
-                                .py_2()
-                                .text_xs()
-                                .text_color(palette.warning)
-                                .child(if self.hits.len() >= MAX_SEARCH_MATCHES {
-                                    format!("Results truncated at {MAX_SEARCH_MATCHES} matches.")
-                                } else {
-                                    "Search stopped early at scan limit.".to_owned()
-                                }),
-                        )
-                    })
                     .overflow_y_scrollbar()
                     .id("rail-search-scroll"),
             )

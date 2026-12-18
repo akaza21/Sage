@@ -26,16 +26,11 @@ use super::BackendRuntime;
 
 /// Hard UI list caps from `AGENTS.md`.
 pub const MAX_EXPLORER_ENTRIES: usize = 500;
-pub const MAX_SEARCH_MATCHES: usize = 500;
+pub const MAX_SEARCH_MATCHES: usize = sage_workspace::search::types::MAX_SEARCH_RESULTS;
 pub const MAX_GIT_CHANGES: usize = 300;
 
 /// Single workspace search match (bounded by `MAX_SEARCH_MATCHES`).
-#[derive(Debug, Clone)]
-pub struct SearchHit {
-    pub resource: ResourceRef,
-    pub line_number: usize,
-    pub preview: String,
-}
+pub use sage_workspace::search::WorkspaceSearchHit as SearchHit;
 
 /// Zero-overhead adapter implementing `sage_editor::EditorPersistence` over `Database`.
 struct DbEditorStore<'a>(&'a Database);

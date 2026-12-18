@@ -33,6 +33,7 @@ pub mod rail_git_tree;
 mod rail_outline;
 mod rail_rows;
 mod rail_search;
+mod rail_search_filters;
 pub mod rail_search_model;
 mod rail_search_rows;
 mod review_bar;

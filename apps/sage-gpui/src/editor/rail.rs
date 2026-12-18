@@ -52,15 +52,6 @@ impl EditorRail {
         let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
         let git = GitRailState::new(window, cx);
-        let search_sub = cx.subscribe_in(
-            &search.search_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.search.run_search(&this.state, cx);
-                }
-            },
-        );
         let explorer_crud_sub = cx.subscribe_in(
             &explorer.crud_input,
             window,
@@ -102,7 +93,7 @@ impl EditorRail {
             last_git_rev: initial_git_rev,
             was_search_visible: false,
             hovered_rail_tip: None,
-            _subs: vec![search_sub, explorer_crud_sub, branch_sub, state_sub],
+            _subs: vec![explorer_crud_sub, branch_sub, state_sub],
         };
         this.sync_project_and_outline(cx);
         this
