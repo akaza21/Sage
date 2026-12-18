@@ -25,6 +25,12 @@ impl ChromiumSession {
         self.display_scale = vp.display_scale.clamp(1.0, 4.0);
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
+        // PR03-LIVE-D1: settle with the screencast stopped (no capture echoes), then restart it at
+        // the new max size and drop its forced redraw and repeats (`is_settle_echo`). Above 100%
+        // zoom screencast frames are at host DSF (`W57-P2-2`), so they painted a 1/1.5 frame over
+        // the sharp settle capture and left a static page upscaled.
+        let streaming = self.screencast_active;
+        let _ = self.stop_screencast();
         self.apply_device_metrics()?;
         if mobile_changed
             && self.sandbox.is_none()
@@ -38,7 +44,9 @@ impl ChromiumSession {
             thread::sleep(Duration::from_millis(80));
         }
         let snap = self.capture_frame()?;
-        self.restart_screencast_if_active();
+        if streaming && self.start_screencast().is_ok() {
+            self.settle_echo = Some(None);
+        }
         Ok(snap)
     }
 

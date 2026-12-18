@@ -665,10 +665,11 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
 
 /// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, four narrow/wide resize
 /// cycles, each after a Settings round trip (hide, lifecycle freeze of every hidden tab, theme
-/// flip, show + wake), keep the page live: its resize handler re-lays it out, the settled frame
-/// matches the pane and shows the fixed bottom + right marker strips, a wheel scroll moves it, and
-/// no "took too long" toast appears. Before the fix the freeze was a CDP `Page.setWebLifecycleState`
-/// round trip that left the woken page's task queues frozen, so the pane froze on an upscaled crop.
+/// flip, show + wake, then an immediate resize), keep the page live: its resize handler re-lays it
+/// out, the settled frame matches the pane and shows the fixed bottom + right marker strips, a wheel
+/// scroll moves it by its full delta, and no "took too long" toast appears. Before the fix a CDP
+/// `Page.setWebLifecycleState` round trip left the woken page's task queues frozen, so the pane
+/// froze on an upscaled crop.
 #[gpui::test]
 fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui::TestAppContext) {
     use sage_gpui::theme::DarkThemePreset;
@@ -838,8 +839,6 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
                 b.set_frozen(false, cx);
             });
             pump(&mut vcx);
-            std::thread::sleep(Duration::from_millis(500));
-            pump(&mut vcx);
         }
         for width in [300.0f32, 850.0] {
             let (caps_before, inner_before) = (captures(&vcx), metrics(&vcx).map(|m| m[1]));
@@ -872,9 +871,10 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
                 ok,
                 "cycle {cycle} width {width}: settled frame must show both markers at the pane aspect; frame (w, h, full) = {last:?}, drawn aspect = {drawn:?}"
             );
-            // A wheel scroll on the narrow pane must reach the page and paint, never time out.
+            // A wheel scroll on the narrow pane must move the page by its full delta (so its smooth
+            // scroll has finished before the next resize) and paint, never time out.
             if width < 400.0 {
-                let sy0 = metrics(&vcx).map(|m| m[2]);
+                let sy0 = metrics(&vcx).map(|m| m[2] + 120.0);
                 let at = vcx
                     .debug_bounds("browser-live-img")
                     .expect("live img")
@@ -889,11 +889,14 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
                 let scrolled = wait(
                     &mut vcx,
                     6,
-                    Box::new(|v| metrics(v).map(|m| m[2]) > sy0 && frame(v).is_some_and(|f| f.2)),
+                    Box::new(|v| {
+                        metrics(v).zip(sy0).is_some_and(|(m, s)| m[2] >= s)
+                            && frame(v).is_some_and(|f| f.2)
+                    }),
                 );
                 assert!(
                     scrolled,
-                    "cycle {cycle}: wheel scroll must move the page and paint a full frame; metrics = {:?}, toasts = {:?}",
+                    "cycle {cycle}: wheel scroll must move the page by 120 px and paint a full frame; metrics = {:?}, toasts = {:?}",
                     metrics(&vcx),
                     toasts(&vcx)
                 );

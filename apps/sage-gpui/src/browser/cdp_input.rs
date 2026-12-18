@@ -317,6 +317,9 @@ impl ChromiumSession {
     ) -> Result<Option<FrameSnapshot>, CdpError> {
         let deadline = Instant::now() + wait;
         let mut latest = self.audio.pending_screencast.take();
+        if latest.as_ref().is_some_and(|m| self.is_settle_echo(m)) {
+            latest = None;
+        }
         for _ in 0..16 {
             let rem = latest.as_ref().map_or_else(
                 || deadline.saturating_duration_since(Instant::now()),
@@ -337,7 +340,9 @@ impl ChromiumSession {
                 continue;
             }
             super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
-            latest = Some(msg);
+            if !self.is_settle_echo(&msg) {
+                latest = Some(msg);
+            }
         }
         let Some(msg) = latest else { return Ok(None) };
         let scroll = msg.pointer("/params/metadata").and_then(|m| {

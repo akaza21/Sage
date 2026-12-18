@@ -53,6 +53,9 @@ pub(super) struct ChromiumSession {
     pub(super) mobile: bool,
     pub(super) dark_mode: bool,
     pub(super) screencast_active: bool,
+    /// PR03-LIVE-D1 settle echo: `Some(None)` right after a settle capture restarted the screencast,
+    /// then `Some(hash)` of its forced redraw; frames repeating it are dropped until the page changes.
+    pub(super) settle_echo: Option<Option<u64>>,
     /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
     pub(super) capture_count: Arc<AtomicU64>,
     pub(super) last_title_poll: Option<Instant>,
@@ -120,6 +123,7 @@ impl ChromiumSession {
             mobile: vp.mobile,
             dark_mode,
             screencast_active: false,
+            settle_echo: None,
             capture_count: Arc::default(),
             last_title_poll: None,
             last_title: String::new(),
@@ -311,12 +315,43 @@ impl ChromiumSession {
     }
 
     pub(super) fn stop_screencast(&mut self) -> Result<(), CdpError> {
-        self.audio.pending_screencast = None;
+        (self.audio.pending_screencast, self.settle_echo) = (None, None);
         if !self.screencast_active {
             return Ok(());
         }
         self.screencast_active = false;
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
+    }
+
+    /// True for a screencast frame that only repeats the page the last settle capture showed: the
+    /// forced redraw of the restarted screencast and its duplicates (same pixels, scroll and size).
+    /// Above 100% zoom they are host-DSF (`W57-P2-2`) and would paint an upscaled copy over the
+    /// sharp capture.
+    pub(super) fn is_settle_echo(&mut self, msg: &Value) -> bool {
+        use std::hash::{Hash, Hasher};
+        let Some(echo) = self.settle_echo else {
+            return false;
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        msg.pointer("/params/data")
+            .and_then(Value::as_str)
+            .hash(&mut h);
+        for key in [
+            "scrollOffsetX",
+            "scrollOffsetY",
+            "deviceWidth",
+            "deviceHeight",
+            "offsetTop",
+        ] {
+            let v = msg
+                .pointer("/params/metadata")
+                .and_then(|m| m[key].as_f64());
+            v.map(f64::to_bits).hash(&mut h);
+        }
+        let hash = h.finish();
+        let repeat = echo.is_none_or(|first| first == hash);
+        self.settle_echo = repeat.then_some(Some(hash));
+        repeat
     }
 
     pub(super) fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
