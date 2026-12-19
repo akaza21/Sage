@@ -67,9 +67,15 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
         pids.contains(&proc.pid()),
         "PipedProcess::member_pids must include root Chromium PID ({pids:?})"
     );
-    let out = std::process::Command::new("netstat")
+    let mut netstat = std::process::Command::new("netstat");
+    netstat
         .args(["-ano", "-p", "TCP"])
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let out = sage_process::spawn::spawn_std(&mut netstat)
+        .expect("Y12: netstat must spawn under PIPE_SPAWN_LOCK")
+        .wait_with_output()
         .expect("Y12: netstat must run to prove zero listening CDP ports");
     assert!(out.status.success(), "netstat exited non-zero");
     let table = String::from_utf8_lossy(&out.stdout);
@@ -97,6 +103,19 @@ fn read_eof_within(mut file: std::fs::File, timeout: std::time::Duration) -> boo
         let _ = tx.send(ok);
     });
     rx.recv_timeout(timeout).unwrap_or(false)
+}
+
+fn wait_for_piped_exit(proc: &mut sage_process::pipe_spawn::PipedProcess) {
+    proc.terminate();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while proc.is_alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        !proc.is_alive(),
+        "piped child pid={} must exit before measuring fd 4 EOF",
+        proc.pid()
+    );
 }
 
 fn run_fd34_race(
@@ -153,10 +172,10 @@ fn run_fd34_race(
         let (mut proc, to_child, from_child) =
             spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
         drop(to_child);
+        wait_for_piped_exit(&mut proc);
         if !read_eof_within(from_child, timeout) {
             leaks += 1;
         }
-        proc.terminate();
         if !use_lock && leaks > 0 {
             break;
         }
