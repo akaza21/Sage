@@ -3194,9 +3194,17 @@ rl.on('line', (line) => {{
             .count()
     };
 
+    struct ShutdownRuntime(BackendRuntime);
+    impl Drop for ShutdownRuntime {
+        fn drop(&mut self) {
+            self.0.shutdown_background_workers();
+        }
+    }
+
     // Phase 1: send turn on parent, fork child1 and child2, then drop runtime (full restart).
     let (proj_id, child1_id, child2_id) = {
         let rt = open_rt();
+        let _shutdown = ShutdownRuntime(rt.clone());
         let proj = rt.create_project(&repo).unwrap().project.unwrap();
         let parent_id = rt.create_chat(&proj.id).unwrap();
         rt.send_prompt_async(SendPromptRequest {
@@ -3225,6 +3233,7 @@ rl.on('line', (line) => {{
     let forks_before_not_found = count_rpc("thread/fork");
     {
         let rt = open_rt();
+        let _shutdown = ShutdownRuntime(rt.clone());
         rt.send_prompt_async(SendPromptRequest {
             project_id: proj_id.clone(),
             chat_id: child1_id.clone(),
@@ -3253,6 +3262,7 @@ rl.on('line', (line) => {{
     let forks_before_auth = count_rpc("thread/fork");
     {
         let rt = open_rt();
+        let _shutdown = ShutdownRuntime(rt.clone());
         let mut rx = rt.subscribe();
         rt.send_prompt_async(SendPromptRequest {
             project_id: proj_id.clone(),
