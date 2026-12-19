@@ -101,8 +101,18 @@ impl ExplorerState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
+        let renamed_from = match &mode {
+            ExplorerCrudMode::Rename(src) => Some(src.clone()),
+            _ => None,
+        };
+        if let Some(src) = &renamed_from
+            && refuse_if_dirty(state, &pid, src, "renaming", cx)
+        {
+            return;
+        }
         self.crud_busy = true;
         let expected_pid = pid.clone();
+        let is_folder = matches!(mode, ExplorerCrudMode::NewFolder(_));
         self.crud_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -110,17 +120,15 @@ impl ExplorerState {
                     match mode {
                         ExplorerCrudMode::NewFile(parent) => runtime
                             .create_workspace_file(&pid, &parent, &basename)
-                            .map(|res| (Some(res), format!("Created {basename}")))
-                            .map_err(|e| e.to_string()),
+                            .map(|res| (res, format!("Created {basename}"))),
                         ExplorerCrudMode::NewFolder(parent) => runtime
                             .create_workspace_folder(&pid, &parent, &basename)
-                            .map(|_| (None, format!("Created folder {basename}")))
-                            .map_err(|e| e.to_string()),
+                            .map(|res| (res, format!("Created folder {basename}"))),
                         ExplorerCrudMode::Rename(src) => runtime
                             .rename_workspace_file(&pid, &src, &basename)
-                            .map(|res| (Some(res), format!("Renamed to {basename}")))
-                            .map_err(|e| e.to_string()),
+                            .map(|res| (res, format!("Renamed to {basename}"))),
                     }
+                    .map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |rail, cx| {
@@ -130,17 +138,19 @@ impl ExplorerState {
                     return;
                 }
                 match outcome {
-                    Ok((open_res, msg)) => {
+                    Ok((res, msg)) => {
                         rail.explorer.crud_mode = None;
-                        rail.explorer.refresh(&rail.state, cx);
+                        rail.explorer.reveal(&rail.state, &res, cx);
                         rail.state.update(cx, |st, cx| {
                             st.push_toast(msg, false);
-                            if let Some(res) = open_res {
-                                st.open_file_tab(res, cx);
-                            } else {
-                                cx.notify();
+                            if let Some(src) = renamed_from {
+                                st.close_resource_tabs(&expected_pid, &src, cx);
+                            }
+                            if !is_folder {
+                                st.open_file_tab(res.clone(), cx);
                             }
                         });
+                        rail.explorer.selected_resource = Some(res);
                     }
                     Err(err) => toast(
                         &rail.state,
@@ -169,7 +179,11 @@ impl ExplorerState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
+        if refuse_if_dirty(state, &pid, &res, "moving it to Trash", cx) {
+            return;
+        }
         self.crud_busy = true;
+        let trashed = res.clone();
         let expected_pid = pid.clone();
         let label = res.relative_path.clone();
         self.crud_task = Some(cx.spawn(async move |this, cx| {
@@ -191,6 +205,9 @@ impl ExplorerState {
                     Ok(()) => {
                         rail.explorer.selected_resource = None;
                         rail.explorer.refresh(&rail.state, cx);
+                        rail.state.update(cx, |st, cx| {
+                            st.close_resource_tabs(&expected_pid, &trashed, cx);
+                        });
                         toast(&rail.state, format!("Moved {label} to Trash"), false, cx);
                     }
                     Err(err) => toast(&rail.state, format!("Trash failed: {err}"), true, cx),
@@ -318,4 +335,20 @@ fn dir_display(res: &ResourceRef) -> &str {
     } else {
         &res.relative_path
     }
+}
+
+/// Refuses an Explorer rename or trash of a file whose open tab holds unsaved edits.
+fn refuse_if_dirty(
+    state: &Entity<WorkbenchState>,
+    project_id: &str,
+    res: &ResourceRef,
+    action: &str,
+    cx: &mut Context<EditorRail>,
+) -> bool {
+    let dirty = state.read(cx).has_dirty_editor_tab(project_id, res);
+    if dirty {
+        let msg = format!("Save or close {} before {action}.", res.relative_path);
+        toast(state, msg, true, cx);
+    }
+    dirty
 }

@@ -27,7 +27,7 @@ use super::BackendRuntime;
 /// Hard UI list caps from `AGENTS.md`.
 pub const MAX_EXPLORER_ENTRIES: usize = 500;
 pub const MAX_SEARCH_MATCHES: usize = sage_workspace::search::types::MAX_SEARCH_RESULTS;
-pub const MAX_GIT_CHANGES: usize = 300;
+pub const MAX_GIT_CHANGES: usize = sage_git::MAX_STATUS_CHANGES;
 
 /// Single workspace search match (bounded by `MAX_SEARCH_MATCHES`).
 pub use sage_workspace::search::WorkspaceSearchHit as SearchHit;

@@ -242,7 +242,6 @@ pub enum EditorTabKind {
     Diff {
         project_id: String,
         resource: ResourceRef,
-        title_suffix: String,
     },
     Settings,
 }

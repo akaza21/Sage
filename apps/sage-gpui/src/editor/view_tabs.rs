@@ -10,6 +10,7 @@ use super::EditorView;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path};
+use super::rail_search_model::SearchJumpTarget;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
 
 impl EditorView {
@@ -20,6 +21,29 @@ impl EditorView {
         self.state.update(cx, |st, cx| {
             st.active_editor_tab_id = Some(tab_id);
             cx.notify();
+        });
+    }
+
+    /// Outline jump: moves the File tab's cursor to `line`; from a Diff tab (no cursor), opens
+    /// the resource's File tab at `line`.
+    pub(super) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        let st = self.state.read(cx);
+        let active = st.active_editor_tab_id.as_deref();
+        let diff_target = st
+            .editor_tabs
+            .iter()
+            .find(|t| Some(t.id.as_str()) == active && matches!(t.kind, EditorTabKind::Diff { .. }))
+            .and_then(|t| t.kind.project_resource())
+            .map(|(pid, res)| (pid.to_owned(), res.clone()));
+        let Some((project_id, resource)) = diff_target else {
+            self.pending_jump = Some(SearchJumpTarget { line, query: None });
+            cx.notify();
+            return;
+        };
+        self.state.update(cx, |st, cx| {
+            if st.open_file_tab_for_project(project_id, resource.clone(), cx) {
+                st.editor_pending_line = Some((resource, line));
+            }
         });
     }
 

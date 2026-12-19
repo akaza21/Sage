@@ -1,0 +1,143 @@
+//! PR-08 Editor contracts on real `BackendRuntime` projects and real shells:
+//! 1. Leaving Editor retires an idle Editor-spawned dock shell and returning wakes one; a shell
+//!    with user input and an Agent right-pane shell both survive the round trip.
+//! 2. The Explorer reveals the active Diff resource; an Outline jump from it opens the File tab.
+
+use std::fs;
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
+use sage_domain::resource::ResourceRef;
+use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::state::{EditorRailTab, PendingTerminalCommand, RightPaneLens, WorkbenchState};
+use sage_gpui::{shell::WorkbenchView, terminal::TerminalDock};
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+}
+
+fn runtime(cx: &mut TestAppContext, tag: &str) -> (std::path::PathBuf, BackendRuntime) {
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-pr08-{tag}-{}", uuid::Uuid::new_v4()));
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    (base, rt)
+}
+
+#[gpui::test]
+fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "dock");
+    let [a, b] = ["a", "b"].map(|d| {
+        fs::create_dir_all(base.join(d)).unwrap();
+        rt.create_project(&base.join(d)).unwrap().project.unwrap()
+    });
+    let projects = rt.bootstrap().unwrap().projects;
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.projects, s.active_project, s.window_mode) = (projects, Some(a), Editor);
+        s.terminal_open = true;
+        s
+    });
+    let window = cx.add_window(|w, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), w, cx));
+        gpui_component::Root::new(dock, w, cx)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    let step = |vcx: &mut VisualTestContext, m: Option<_>, want: usize, why: &str| {
+        if let Some(m) = m {
+            state.update(vcx, |s, cx| s.set_window_mode(m, cx));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.terminals().active_session_count().unwrap() != want {
+            assert!(Instant::now() < deadline, "{why}: expected {want} shells");
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        settle(vcx);
+    };
+    step(vcx, None, 1, "editor auto-starts a shell");
+    step(vcx, Some(Agent), 0, "idle editor shell sleeps on leave");
+    step(vcx, Some(Editor), 1, "returning to editor wakes a shell");
+    state.update(vcx, |s, cx| {
+        let (command, hint) = ("echo kept".into(), "".into());
+        s.pending_terminal_command = Some(PendingTerminalCommand { command, hint });
+        cx.notify();
+    });
+    step(vcx, Some(Agent), 1, "a used shell survives leaving editor");
+    state.update(vcx, |s, cx| {
+        (s.active_project, s.right_pane_open) = (Some(b), true);
+        s.open_right_pane_lens(RightPaneLens::Terminal, cx);
+    });
+    step(vcx, None, 2, "agent right pane spawns its own shell");
+    state.update(vcx, |s, cx| {
+        s.close_right_pane_tab(RightPaneLens::Terminal, cx)
+    });
+    step(vcx, Some(Editor), 2, "editor reuses the agent shell");
+    step(
+        vcx,
+        Some(Agent),
+        2,
+        "agent shell outlives an editor round trip",
+    );
+    let _ = rt.terminals().shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn explorer_follows_active_diff_and_outline_jump_from_diff_opens_file(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "editor");
+    fs::create_dir_all(base.join("repo/src/nested")).unwrap();
+    fs::write(
+        base.join("repo/src/nested/deep.rs"),
+        "fn a() {}\nfn b() {}\n",
+    )
+    .unwrap();
+    let proj = rt
+        .create_project(&base.join("repo"))
+        .unwrap()
+        .project
+        .unwrap();
+    let (pid, root) = (proj.id.clone(), proj.roots[0].id.clone());
+    let path = "src/nested/deep.rs".to_owned();
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt);
+        (s.active_project, s.window_mode, s.sidebar_collapsed) = (Some(proj), Editor, false);
+        s
+    });
+    let st = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    let (root_id, relative_path) = (root.clone(), path.clone());
+    let res = ResourceRef {
+        root_id,
+        relative_path,
+    };
+    state.update(vcx, |s, cx| s.open_diff_tab(res, cx));
+    settle(vcx);
+    let row = vcx.debug_bounds("explorer-entry-src/nested/deep.rs");
+    assert!(row.is_some(), "explorer reveals the active diff's folder");
+
+    state.update(vcx, |s, cx| {
+        s.editor_rail_tab = EditorRailTab::Outline;
+        cx.notify();
+    });
+    settle(vcx);
+    let sym = vcx
+        .debug_bounds("outline-sym-L2")
+        .expect("outline lists fn b");
+    vcx.simulate_click(sym.center(), Modifiers::default());
+    settle(vcx);
+    state.read_with(vcx, |s, _| {
+        let file_tab = format!("file:{pid}:{root}:{path}");
+        assert_eq!(s.active_editor_tab_id, Some(file_tab));
+        assert!(
+            s.editor_pending_line.is_none(),
+            "File tab consumed the jump line"
+        );
+    });
+    let _ = fs::remove_dir_all(&base);
+}

@@ -8,6 +8,7 @@ use sage_ui_model::{
     EnterEditorReviewPayload, reduce_editor_review,
 };
 
+use super::editor_resource_ops::editor_tab_id;
 use super::{
     ActiveOverlay, ChatScrollMemory, EditorOriginChat, EditorTab, EditorTabKind, MAX_EDITOR_TABS,
     SavedChatScroll, WorkbenchState,
@@ -50,21 +51,12 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
-        let id = format!(
-            "file:{project_id}:{}:{}",
-            resource.root_id, resource.relative_path
-        );
+        let (id, title) = editor_tab_id("file", &project_id, &resource);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
                 return false;
             }
-            let title = resource
-                .relative_path
-                .rsplit('/')
-                .next()
-                .unwrap_or(&resource.relative_path)
-                .to_owned();
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
                 title,
@@ -75,6 +67,11 @@ impl WorkbenchState {
                 },
             });
         }
+        self.activate_resource_tab(id, cx);
+        true
+    }
+
+    fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
         if self.window_mode == WorkbenchWindowMode::Editor {
             self.ensure_nav_history_seeded();
@@ -83,7 +80,6 @@ impl WorkbenchState {
         } else {
             self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
         }
-        true
     }
 
     pub fn open_diff_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -101,39 +97,22 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        let id = format!(
-            "diff:{project_id}:{}:{}",
-            resource.root_id, resource.relative_path
-        );
+        let (id, name) = editor_tab_id("diff", &project_id, &resource);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
                 return;
             }
-            let name = resource
-                .relative_path
-                .rsplit('/')
-                .next()
-                .unwrap_or(&resource.relative_path)
-                .to_owned();
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
                 title: format!("{name} (Diff)"),
                 kind: EditorTabKind::Diff {
                     project_id,
                     resource,
-                    title_suffix: "Diff".into(),
                 },
             });
         }
-        self.active_editor_tab_id = Some(id);
-        if self.window_mode == WorkbenchWindowMode::Editor {
-            self.ensure_nav_history_seeded();
-            self.record_current_nav_entry();
-            cx.notify();
-        } else {
-            self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
-        }
+        self.activate_resource_tab(id, cx);
     }
 
     /// Opens Settings: modal in Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).
@@ -322,10 +301,10 @@ impl WorkbenchState {
     }
 
     pub fn prune_project_editor_state(&mut self, project_id: &str) {
-        self.editor_tabs.retain(|tab| match &tab.kind {
-            EditorTabKind::File { project_id: p, .. }
-            | EditorTabKind::Diff { project_id: p, .. } => p != project_id,
-            EditorTabKind::Settings => true,
+        self.editor_tabs.retain(|tab| {
+            tab.kind
+                .project_resource()
+                .is_none_or(|(p, _)| p != project_id)
         });
         if self
             .active_editor_tab_id

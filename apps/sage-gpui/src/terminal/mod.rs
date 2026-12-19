@@ -16,6 +16,7 @@ pub mod registry;
 mod render;
 pub mod selection;
 mod session;
+mod sleep;
 mod tab_ops;
 pub mod vt_keys;
 
@@ -112,6 +113,9 @@ pub struct TerminalDock {
     pub(super) other_projects_menu_open: bool,
     pub(super) auto_started_projects: HashSet<String>,
     pub(super) ime_marked_text: Option<String>,
+    /// Editor-spawned tabs with no user input yet; retired when leaving Editor mode.
+    pub(super) sleepable_tabs: HashSet<usize>,
+    last_mode: WorkbenchWindowMode,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -223,7 +227,12 @@ impl TerminalDock {
                     this.run_command(pending.command, cx);
                 }
             }
-            let is_agent = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
+            let mode = state.read(cx).window_mode;
+            let is_agent = mode == WorkbenchWindowMode::Agent;
+            if is_agent && this.last_mode == WorkbenchWindowMode::Editor {
+                this.leave_editor_mode(visible);
+            }
+            this.last_mode = mode;
             let can_auto_start = active_pid.is_some() || !is_agent;
             if visible && (!this.was_visible || project_switched) {
                 let focus_after = !project_switched;
@@ -245,7 +254,7 @@ impl TerminalDock {
             cx.notify();
         });
 
-        let (was_visible, initial_is_agent, initial_pid, initial_roots) = {
+        let (was_visible, initial_mode, initial_pid, initial_roots) = {
             let snap = state.read(cx);
             let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
             let pid = active_proj.map(|p| p.id.clone());
@@ -257,11 +266,12 @@ impl TerminalDock {
             });
             (
                 is_terminal_visible_in_ui(snap),
-                snap.window_mode == WorkbenchWindowMode::Agent,
+                snap.window_mode,
                 pid,
                 roots,
             )
         };
+        let initial_is_agent = initial_mode == WorkbenchWindowMode::Agent;
         if was_visible && (initial_pid.is_some() || !initial_is_agent) {
             let init_weak = cx.weak_entity();
             cx.defer(move |cx| {
@@ -306,6 +316,8 @@ impl TerminalDock {
             other_projects_menu_open: false,
             auto_started_projects: HashSet::new(),
             ime_marked_text: None,
+            sleepable_tabs: HashSet::new(),
+            last_mode: initial_mode,
             was_visible,
             _subscriptions: vec![
                 key_sub, focus_sub, blur_sub, state_sub, find_sub, rename_sub,

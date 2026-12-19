@@ -11,7 +11,7 @@ use sage_git::diff::GitDiffScope;
 use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
-use super::{BackendRuntime, MAX_GIT_CHANGES};
+use super::BackendRuntime;
 
 impl BackendRuntime {
     pub fn git_status(&self, project_id: &str) -> AppResult<ProjectRepositoryStatus> {
@@ -26,13 +26,7 @@ impl BackendRuntime {
                 )
             })
             .collect();
-        let mut status = self.inner.tokio.block_on(sage_git::project_status(pairs));
-        for root in &mut status.roots {
-            if root.changes.len() > MAX_GIT_CHANGES {
-                root.changes.truncate(MAX_GIT_CHANGES);
-            }
-        }
-        Ok(status)
+        Ok(self.inner.tokio.block_on(sage_git::project_status(pairs)))
     }
 
     pub fn git_file_diff(&self, project_id: &str, resource: &ResourceRef) -> AppResult<FileDiff> {

@@ -89,6 +89,7 @@ impl TerminalDock {
         if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
             self.reap_oldest_exited_background_session(&active_key);
         }
+        let idle = queued_command.is_none();
         let pending = match self.registry.begin_spawn(&scope, queued_command) {
             Ok(pending) => pending,
             Err(cap) => {
@@ -105,7 +106,7 @@ impl TerminalDock {
             }
         };
         let tab_id = pending.tab_id;
-        let (runtime, shell_override) = {
+        let (runtime, shell_override, mode) = {
             let snap = self.state.read(cx);
             let shell = snap
                 .editor_settings
@@ -114,8 +115,11 @@ impl TerminalDock {
                     EditorValue::Text(s) => Some((*s).to_owned()),
                     _ => None,
                 });
-            (snap.runtime.clone(), shell)
+            (snap.runtime.clone(), shell, snap.window_mode)
         };
+        if idle && mode == sage_domain::chat::WorkbenchWindowMode::Editor {
+            self.note_editor_spawn(tab_id);
+        }
         self.status = Some(TerminalStatus::Starting);
         cx.notify();
 
@@ -234,10 +238,12 @@ impl TerminalDock {
                         let is_visible = is_terminal_visible_in_ui(this.state.read(cx));
                         let mut pending_clipboard: Option<String> = None;
                         let mut got_bytes = false;
+                        let header_dirty;
                         {
                             let Some(tab) = this.sessions.get_mut(&tab_id) else {
                                 return false;
                             };
+                            let header = (tab.display_label(), tab.bell_active, tab.ended);
                             match chunk {
                                 PtyChunk::Bytes(bytes) => {
                                     got_bytes = true;
@@ -270,6 +276,8 @@ impl TerminalDock {
                                     this.registry.mark_ended(tab_id);
                                 }
                             }
+                            header_dirty =
+                                header != (tab.display_label(), tab.bell_active, tab.ended);
                         }
                         if let Some(text) = pending_clipboard {
                             let now = Instant::now();
@@ -292,7 +300,9 @@ impl TerminalDock {
                         if got_bytes && is_active && this.find_open {
                             this.schedule_find_refresh(cx);
                         }
-                        cx.notify();
+                        if is_visible || header_dirty {
+                            cx.notify();
+                        }
                         true
                     })
                     .unwrap_or(false);

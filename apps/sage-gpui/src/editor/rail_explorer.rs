@@ -98,6 +98,19 @@ impl ExplorerState {
         cx.notify();
     }
 
+    /// Expands every ancestor folder of `res` and reloads the tree so `res` is listed.
+    pub(super) fn reveal(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        res: &ResourceRef,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let parent = res.relative_path.rsplit_once('/').map_or("", |(p, _)| p);
+        let required = self.tree.expand_path(&res.root_id, parent);
+        self.tree.load_roots(state, &required, explorer_tree, cx);
+        cx.notify();
+    }
+
     pub(super) fn toggle_dir(
         &mut self,
         state: &Entity<WorkbenchState>,

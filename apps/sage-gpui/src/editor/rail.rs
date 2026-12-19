@@ -9,7 +9,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
-use crate::state::{EditorRailTab, EditorTabKind, WorkbenchState};
+use crate::state::{EditorRailTab, WorkbenchState};
 
 use super::rail_activity::{
     ACTIVITY_RAIL_WIDTH_PX, ActivityRailCallbacks, RailTooltipAnchor, render_activity_rail,
@@ -36,6 +36,8 @@ pub(super) struct EditorRail {
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     last_git_rev: u64,
+    /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
+    revealed_resource: Option<ResourceRef>,
     was_search_visible: bool,
     pub(super) hovered_rail_tip: Option<(RailTooltipAnchor, &'static str)>,
     _subs: Vec<Subscription>,
@@ -91,6 +93,7 @@ impl EditorRail {
             live_width: None,
             last_mode: initial_mode,
             last_git_rev: initial_git_rev,
+            revealed_resource: None,
             was_search_visible: false,
             hovered_rail_tip: None,
             _subs: vec![explorer_crud_sub, branch_sub, state_sub],
@@ -107,30 +110,38 @@ impl EditorRail {
     }
 
     fn sync_project_and_outline(&mut self, cx: &mut Context<Self>) {
-        let (pid, mode, git_rev) = {
+        let (pid, mode, git_rev, active) = {
             let st = self.state.read(cx);
             (
                 st.active_project.as_ref().map(|p| p.id.clone()),
                 st.window_mode,
                 st.git_revision,
+                active_tab_resource(st),
             )
         };
-        let entered_editor =
-            mode == WorkbenchWindowMode::Editor && self.last_mode != WorkbenchWindowMode::Editor;
+        let in_editor = mode == WorkbenchWindowMode::Editor;
+        let entered_editor = in_editor && self.last_mode != WorkbenchWindowMode::Editor;
         let repo_changed = git_rev != self.last_git_rev;
         if mode != self.last_mode {
             self.hovered_rail_tip = None;
         }
         self.last_mode = mode;
         self.last_git_rev = git_rev;
+        let reveal = in_editor && active.is_some() && active != self.revealed_resource;
+        if in_editor {
+            self.revealed_resource = active;
+        }
 
         if pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
             self.outline.clear();
             self.git.reset_ephemeral();
             self.explorer.reset_for_project(&self.state, pid, cx);
-        } else if mode == WorkbenchWindowMode::Editor && (entered_editor || repo_changed) {
+        } else if in_editor && (entered_editor || repo_changed) && !reveal {
             self.explorer.refresh(&self.state, cx);
+        }
+        if reveal && let Some(res) = self.revealed_resource.clone() {
+            self.explorer.reveal(&self.state, &res, cx);
         }
         self.outline.refresh_if_needed(&self.state, false, cx);
     }
@@ -268,19 +279,9 @@ pub(super) fn project_and_runtime(
 
 pub(super) fn active_tab_project_resource(st: &WorkbenchState) -> Option<(String, ResourceRef)> {
     let active_id = st.active_editor_tab_id.as_deref()?;
-    match &st.editor_tabs.iter().find(|t| t.id == active_id)?.kind {
-        EditorTabKind::File {
-            project_id,
-            resource,
-            ..
-        }
-        | EditorTabKind::Diff {
-            project_id,
-            resource,
-            ..
-        } => Some((project_id.clone(), resource.clone())),
-        EditorTabKind::Settings => None,
-    }
+    let tab = st.editor_tabs.iter().find(|t| t.id == active_id)?;
+    let (pid, resource) = tab.kind.project_resource()?;
+    Some((pid.to_owned(), resource.clone()))
 }
 
 pub(super) fn active_tab_resource(st: &WorkbenchState) -> Option<ResourceRef> {

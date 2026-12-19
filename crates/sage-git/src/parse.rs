@@ -4,7 +4,8 @@ use sage_core::error::{AppError, AppResult};
 
 use sage_domain::{repository::FileChange, resource::ResourceRef};
 
-const MAX_CHANGES: usize = 300;
+/// Status change cap: per root, and across every root of a project (`AGENTS.md` Git changes 300).
+pub const MAX_CHANGES: usize = 300;
 
 pub(crate) struct ParsedStatus {
     pub(crate) branch: Option<String>,

@@ -6,7 +6,7 @@ use crate::{
     RepositoryBoundary,
     change_stamp::change_stamp,
     ensure_success,
-    parse::{ParsedStatus, merge_numstat, parse_status},
+    parse::{MAX_CHANGES, ParsedStatus, merge_numstat, parse_status},
     repository_boundary, repository_diff_base, run_git,
     status_cache::{self, CachedRefMetadata},
 };
@@ -290,7 +290,18 @@ pub async fn project_status(
             ),
         });
     }
-    let roots = results.into_iter().flatten().collect::<Vec<_>>();
+    let mut roots = results.into_iter().flatten().collect::<Vec<_>>();
+    // One change budget for the whole project: later roots get what earlier roots left, and a
+    // root cut by the budget reports truncation so the UI shows its cap notice.
+    let mut budget = MAX_CHANGES;
+    for root in &mut roots {
+        if root.changes.len() > budget {
+            root.changes.truncate(budget);
+            root.truncated = true;
+            root.changes_overflowed = true;
+        }
+        budget -= root.changes.len();
+    }
     ProjectRepositoryStatus {
         truncated: roots.iter().any(|root| root.truncated),
         roots,

@@ -192,7 +192,7 @@ impl TerminalDock {
             return;
         }
         self.pending_focus = true;
-        if let Some(tab) = self.active_tab_mut().filter(|t| !t.ended) {
+        if let Some(tab) = self.input_tab_mut().filter(|t| !t.ended) {
             let mut payload = trimmed.as_bytes().to_vec();
             payload.push(b'\r');
             if tab.term.grid().display_offset() > 0 {

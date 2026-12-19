@@ -12,6 +12,7 @@ pub mod composer;
 mod composer_chips;
 mod dispatch;
 mod draft_ops;
+mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;

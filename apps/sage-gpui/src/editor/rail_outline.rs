@@ -140,6 +140,7 @@ impl OutlineState {
                 let line = sym.line;
                 h_flex()
                     .id(("outline-sym", idx))
+                    .debug_selector(move || format!("outline-sym-L{line}"))
                     .h(px(24.0))
                     .mx(px(4.0))
                     .px_2()

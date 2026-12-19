@@ -1,4 +1,4 @@
-//! Editor Mode root view (`EditorView` / `EditorMode`).
+//! Editor Mode root view (`EditorView`).
 //!
 //! Eliminates `WorkbenchState::notify()` drag & cursor fan-out by holding local
 //! `drag_rail_width` during splitter drags (committing once on drop) and subscribing
@@ -74,8 +74,6 @@ use self::status_bar::render_status_bar;
 pub use self::status_bar::welcome_modified_files;
 use self::tab_strip::{render_close_confirm_banner, render_tab_context_menu, render_tab_strip};
 
-pub type EditorMode = EditorView;
-
 const DEFAULT_EDITOR_TERMINAL_HEIGHT: f32 = 240.0;
 const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
 
@@ -117,13 +115,7 @@ impl EditorView {
             cx.notify();
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
-            EditorRailEvent::JumpToLine(line) => {
-                this.pending_jump = Some(SearchJumpTarget {
-                    line: *line,
-                    query: None,
-                });
-                cx.notify();
-            }
+            EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
             EditorRailEvent::JumpToMatch(target) => {
                 this.pending_jump = Some(target.clone());
                 cx.notify();

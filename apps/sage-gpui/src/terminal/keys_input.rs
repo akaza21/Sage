@@ -53,7 +53,7 @@ impl TerminalDock {
             text.as_bytes().to_vec()
         };
         let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
+            let Some(tab) = self.input_tab_mut() else {
                 return;
             };
             tab.term.selection = None;
@@ -77,7 +77,7 @@ impl TerminalDock {
 
     fn write_paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
+            let Some(tab) = self.input_tab_mut() else {
                 return;
             };
             let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
@@ -94,7 +94,7 @@ impl TerminalDock {
     }
 
     pub(super) fn write_active_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        let wrote = match self.active_tab_mut() {
+        let wrote = match self.input_tab_mut() {
             Some(tab) => tab.pty.write_bytes(bytes),
             None => return,
         };
@@ -174,7 +174,7 @@ impl TerminalDock {
         }
 
         let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
+            let Some(tab) = self.input_tab_mut() else {
                 return false;
             };
             let mods = keystroke.modifiers;
