@@ -24,9 +24,17 @@ pub(super) fn render_toolbar(
 ) -> AnyElement {
     let eid = cx.entity_id();
     let is_dirty = view.dirty;
+    let (cursor_ln, cursor_col) = view.last_cursor;
+    let has_gutter_diff = view.last_diff.as_ref().is_some_and(|d| !d.hunks.is_empty());
     let disabled = !is_dirty || view.load_error.is_some() || view.saving;
 
+    let gutter_dbg = if has_gutter_diff {
+        "code-tab-gutter-dirty"
+    } else {
+        "code-tab-gutter-clean"
+    };
     h_flex()
+        .debug_selector(move || gutter_dbg.into())
         .h(px(36.0))
         .w_full()
         .px_3()
@@ -52,6 +60,7 @@ pub(super) fn render_toolbar(
                 })
                 .child(
                     div()
+                        .debug_selector(move || format!("code-tab-cursor-{cursor_ln}-{cursor_col}"))
                         .px_1p5()
                         .py(px(1.0))
                         .rounded(px(4.0))
@@ -144,6 +153,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette) -> AnyE
             .into_any_element()
     } else {
         div()
+            .debug_selector(|| "code-tab-editor-body".into())
             .flex_1()
             .min_h_0()
             .w_full()

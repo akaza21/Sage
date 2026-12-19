@@ -24,6 +24,16 @@ pub(super) enum ChangeGroupKind {
     Untracked,
 }
 
+#[cfg(debug_assertions)]
+fn with_debug_selector(el: impl IntoElement, f: impl FnOnce() -> String + 'static) -> AnyElement {
+    div().debug_selector(f).child(el).into_any_element()
+}
+
+#[cfg(not(debug_assertions))]
+fn with_debug_selector(el: impl IntoElement, _f: impl FnOnce() -> String + 'static) -> AnyElement {
+    el.into_any_element()
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Per-group contextual git file row"
@@ -138,32 +148,30 @@ pub(super) fn render_change_row(
                     .child(
                         h_flex()
                             .gap_1()
-                            .child({
-                                let ok_dbg = format!("{id_prefix}-ok");
-                                div().debug_selector(move || ok_dbg.clone()).child(
-                                    Button::new(SharedString::from(format!("{id_prefix}-ok")))
-                                        .xsmall()
-                                        .danger()
-                                        .disabled(git.busy)
-                                        .label("Confirm")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if is_untracked {
-                                                this.git.trash_untracked_file(
-                                                    &this.state,
-                                                    res_disc.clone(),
-                                                    cx,
-                                                );
-                                            } else {
-                                                this.git.git_mutate(
-                                                    &this.state,
-                                                    res_disc.clone(),
-                                                    GitFileMutationAction::Discard,
-                                                    cx,
-                                                );
-                                            }
-                                        })),
-                                )
-                            })
+                            .child(with_debug_selector(
+                                Button::new(SharedString::from(format!("{id_prefix}-ok")))
+                                    .xsmall()
+                                    .danger()
+                                    .disabled(git.busy)
+                                    .label("Confirm")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if is_untracked {
+                                            this.git.trash_untracked_file(
+                                                &this.state,
+                                                res_disc.clone(),
+                                                cx,
+                                            );
+                                        } else {
+                                            this.git.git_mutate(
+                                                &this.state,
+                                                res_disc.clone(),
+                                                GitFileMutationAction::Discard,
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                                move || format!("scm-{root_idx}-{group_key}-{idx}-ok"),
+                            ))
                             .child(
                                 Button::new(SharedString::from(format!("{id_prefix}-no")))
                                     .xsmall()
@@ -179,7 +187,17 @@ pub(super) fn render_change_row(
             .into_any_element();
     }
 
-    let actions = render_row_actions(git, ch, kind, &id_prefix, &key, res_act, res_file, cx);
+    let actions = render_row_actions(
+        git,
+        ch,
+        kind,
+        (root_idx, group_key, idx),
+        &id_prefix,
+        &key,
+        res_act,
+        res_file,
+        cx,
+    );
     let indent_px = 4.0 + indent_depth as f32 * 14.0;
     h_flex()
         .mr_1()
@@ -200,6 +218,7 @@ fn render_row_actions(
     git: &GitRailState,
     ch: &FileChange,
     kind: ChangeGroupKind,
+    (root_idx, group_key, idx): (usize, &'static str, usize),
     id_prefix: &str,
     key: &str,
     res_act: ResourceRef,
@@ -273,17 +292,15 @@ fn render_row_actions(
             );
             if is_safe_discard(ch) {
                 let k = key.to_owned();
-                let disc_dbg = format!("{id_prefix}-disc");
-                actions = actions.child(
-                    div().debug_selector(move || disc_dbg.clone()).child(
-                        ghost_icon_button(format!("{id_prefix}-disc"), IconName::Undo2, "Discard")
-                            .disabled(git.busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.confirm_discard = Some(k.clone());
-                                cx.notify();
-                            })),
-                    ),
-                );
+                actions = actions.child(with_debug_selector(
+                    ghost_icon_button(format!("{id_prefix}-disc"), IconName::Undo2, "Discard")
+                        .disabled(git.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.git.confirm_discard = Some(k.clone());
+                            cx.notify();
+                        })),
+                    move || format!("scm-{root_idx}-{group_key}-{idx}-disc"),
+                ));
             }
         }
         ChangeGroupKind::Untracked => {
