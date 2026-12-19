@@ -10,9 +10,12 @@ use crate::runtime::BackendRuntime;
 use crate::state::{RightPaneLens, WorkbenchState};
 
 use super::AgentRightPane;
+use super::artifact_annotations::{AnnotationDbOp, AnnotationDbTask};
 use super::artifacts::suggest_artifact_path;
 use super::header_model::resolve_artifact_update_focus;
 use crate::ui::toast;
+
+const MAX_PENDING_DB_OPS: usize = 64;
 
 impl AgentRightPane {
     pub(super) fn on_workbench_state_changed(
@@ -112,13 +115,13 @@ impl AgentRightPane {
         version: u32,
         cx: &mut Context<Self>,
     ) {
-        let Some((project_id, chat_id, runtime)) = self.active_db_context(cx) else {
+        let Some((project_id, chat_id, _)) = self.active_db_context(cx) else {
             return;
         };
         let input = CreateAnnotationInput {
             id: item.id.clone(),
-            project_id,
-            chat_id,
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
             artifact_id: item.target_id.clone(),
             version: Some(i64::from(version.max(1))),
             quote: item.quote.clone(),
@@ -126,19 +129,21 @@ impl AgentRightPane {
             comment: item.comment.clone(),
             now_ms: item.created_at_ms,
         };
-        self.artifact_annotations.persist_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { runtime.add_artifact_annotation(&input) })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.artifact_annotations.persist_task = None;
-                if let Err(err) = res {
-                    let msg = format!("Failed to persist comment: {err}");
-                    toast(&pane.state, msg, true, cx);
-                }
-            });
-        }));
+        self.enqueue_annotation_db_op(item.target_id.clone(), AnnotationDbOp::Add(input), cx);
+    }
+
+    pub(super) fn persist_update_annotation_comment_async(
+        &mut self,
+        artifact_id: String,
+        id: String,
+        comment: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_annotation_db_op(
+            artifact_id,
+            AnnotationDbOp::UpdateComment { id, comment },
+            cx,
+        );
     }
 
     pub(super) fn persist_resolve_annotations_async(
@@ -147,53 +152,64 @@ impl AgentRightPane {
         updates: Vec<(String, bool)>,
         cx: &mut Context<Self>,
     ) {
-        let Some((project_id, chat_id, runtime)) = (!updates.is_empty())
-            .then(|| self.active_db_context(cx))
-            .flatten()
-        else {
-            return;
-        };
-        self.artifact_annotations.persist_task = Some(cx.spawn(async move |this, cx| {
-            let _ = cx
-                .background_executor()
-                .spawn(async move {
-                    for (ann_id, resolved) in updates {
-                        let _ = runtime.resolve_artifact_annotation(
-                            &project_id,
-                            &chat_id,
-                            &artifact_id,
-                            &ann_id,
-                            resolved,
-                        );
-                    }
-                })
-                .await;
-            let _ = this.update(cx, |pane, _| pane.artifact_annotations.persist_task = None);
-        }));
+        if !updates.is_empty() {
+            self.enqueue_annotation_db_op(artifact_id, AnnotationDbOp::Resolve(updates), cx);
+        }
     }
 
     pub(super) fn persist_delete_annotation_async(
         &mut self,
         artifact_id: String,
-        annotation_id: String,
+        id: String,
         cx: &mut Context<Self>,
     ) {
-        let Some((project_id, chat_id, runtime)) = self.active_db_context(cx) else {
+        self.enqueue_annotation_db_op(artifact_id, AnnotationDbOp::Delete(id), cx);
+    }
+
+    fn enqueue_annotation_db_op(
+        &mut self,
+        artifact_id: String,
+        op: AnnotationDbOp,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project_id, chat_id, _)) = self.active_db_context(cx) else {
             return;
         };
+        if self.artifact_annotations.persist_queue.len() >= MAX_PENDING_DB_OPS {
+            toast(&self.state, "Too many pending comment saves.", true, cx);
+            return;
+        }
+        self.artifact_annotations
+            .persist_queue
+            .push_back(AnnotationDbTask {
+                project_id,
+                chat_id,
+                artifact_id,
+                op,
+            });
+        if self.artifact_annotations.persist_task.is_none() {
+            self.drain_annotation_db_queue(cx);
+        }
+    }
+
+    fn drain_annotation_db_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.artifact_annotations.persist_queue.pop_front() else {
+            self.artifact_annotations.persist_task = None;
+            return;
+        };
+        let rt = self.state.read(cx).runtime.clone();
         self.artifact_annotations.persist_task = Some(cx.spawn(async move |this, cx| {
-            let _ = cx
+            let err_msg = cx
                 .background_executor()
-                .spawn(async move {
-                    let _ = runtime.delete_artifact_annotation(
-                        &project_id,
-                        &chat_id,
-                        &artifact_id,
-                        &annotation_id,
-                    );
-                })
+                .spawn(async move { run_annotation_db_task(&rt, task) })
                 .await;
-            let _ = this.update(cx, |pane, _| pane.artifact_annotations.persist_task = None);
+            let _ = this.update(cx, |pane, cx| {
+                pane.artifact_annotations.persist_task = None;
+                if let Some(msg) = err_msg {
+                    toast(&pane.state, msg, true, cx);
+                }
+                pane.drain_annotation_db_queue(cx);
+            });
         }));
     }
 
@@ -204,5 +220,29 @@ impl AgentRightPane {
             s.active_chat_id.clone()?,
             s.runtime.clone(),
         ))
+    }
+}
+
+fn run_annotation_db_task(rt: &BackendRuntime, task: AnnotationDbTask) -> Option<String> {
+    let (pid, cid, aid) = (&task.project_id, &task.chat_id, &task.artifact_id);
+    match task.op {
+        AnnotationDbOp::Add(input) => rt
+            .add_artifact_annotation(&input)
+            .err()
+            .map(|e| format!("Failed to persist comment: {e}")),
+        AnnotationDbOp::UpdateComment { id, comment } => rt
+            .update_artifact_annotation(pid, cid, aid, &id, &comment)
+            .err()
+            .map(|e| format!("Failed to update comment: {e}")),
+        AnnotationDbOp::Resolve(updates) => {
+            for (id, resolved) in updates {
+                let _ = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved);
+            }
+            None
+        }
+        AnnotationDbOp::Delete(id) => {
+            let _ = rt.delete_artifact_annotation(pid, cid, aid, &id);
+            None
+        }
     }
 }

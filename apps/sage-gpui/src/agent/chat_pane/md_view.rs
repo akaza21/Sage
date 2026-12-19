@@ -2,6 +2,8 @@
 //! scoped to `ActiveSelectionScope` and `RenderedFindRegistry`, with optional persistent
 //! annotation marks (`annotations::marks`).
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
     SharedString, Styled as _, Window, prelude::FluentBuilder as _,
@@ -10,7 +12,7 @@ use gpui_component::text::{TextView, TextViewState};
 
 use super::annotations::marks::{
     AnnotationMarks, link_annotation_marks, mark_index_from_url, mark_tooltip,
-    sync_annotation_mark_highlights,
+    occurrence_index_for_range, sync_annotation_mark_highlights,
 };
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{
@@ -116,10 +118,30 @@ impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _ = ActiveSelectionScope::ensure(cx);
         let has_find_query = self.find_query.is_some();
-        let text = match &self.marks {
+        let text: SharedString = match &self.marks {
             Some(m) if !m.marks.is_empty() => link_annotation_marks(&self.text, &m.marks).into(),
             _ => self.text,
         };
+        let on_selection = self.on_selection_change.map(|cb| {
+            let src = text.clone();
+            Rc::new(
+                move |mut cap: Option<super::selection_scope::SelectionCapture>,
+                      w: &mut Window,
+                      cx: &mut App| {
+                    if let Some(c) = cap.as_mut()
+                        && c.occurrence.is_none()
+                        && let Some(r) = &c.source_range
+                    {
+                        c.occurrence = Some(occurrence_index_for_range(
+                            src.as_str(),
+                            &c.selected_text,
+                            r.start,
+                        ));
+                    }
+                    cb(cap, w, cx);
+                },
+            ) as SelectionCaptureCallback
+        });
         let tv_state = sync_retained_markdown(
             &self.id,
             text,
@@ -148,7 +170,7 @@ impl RenderOnce for SelectableMarkdown {
         }
         ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), cx);
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
-        scope_container(self.id, self.scope, self.on_selection_change)
+        scope_container(self.id, self.scope, on_selection)
             .w_full()
             .child(build_markdown_text_view(
                 &tv_state,

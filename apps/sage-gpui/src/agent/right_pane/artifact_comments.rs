@@ -17,7 +17,9 @@ use sage_core::time::now_millis;
 use crate::agent::chat_pane::annotations::{
     AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus, render_annotation_panel,
 };
-use crate::agent::chat_pane::selectable_md::{AnnotationMark, AnnotationMarks};
+use crate::agent::chat_pane::selectable_md::{
+    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
+};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -43,6 +45,7 @@ impl AgentRightPane {
                 meta: i
                     .version
                     .map_or("You · Open".into(), |v| format!("You · Open · v{v}")),
+                occurrence: occurrence_from_anchor(&i.anchor),
             })
             .collect();
         let ent = cx.entity().downgrade();
@@ -75,8 +78,25 @@ impl AgentRightPane {
             .value()
             .to_string();
         match self.artifact_annotations.store.edit_comment(&id, text) {
-            Ok(_) => {
+            Ok(updated) => {
                 self.artifact_annotations.editing_id = None;
+                if updated
+                    && let Some(saved_body) = self
+                        .artifact_annotations
+                        .store
+                        .get(&id)
+                        .map(|i| (i.target_id.clone(), i.comment.clone()))
+                    && self
+                        .resolve_active_artifact(cx)
+                        .is_some_and(|(_, art)| art.from_db && art.id == saved_body.0)
+                {
+                    self.persist_update_annotation_comment_async(
+                        saved_body.0,
+                        id,
+                        saved_body.1,
+                        cx,
+                    );
+                }
                 cx.notify();
             }
             Err(msg) => toast(&self.state, msg, true, cx),

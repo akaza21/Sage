@@ -40,9 +40,10 @@ use sage_gpui::agent::artifact_surface::{
     validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, AnnotationMark, ChatScopeSlot, SelectableMarkdown, SelectionCapture,
-    SelectionScope, annotation_mark_ranges, link_annotation_marks, mark_index_from_url,
-    scope_container,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
+    SelectionCapture, SelectionScope, annotation_mark_ranges, format_selection_anchor,
+    link_annotation_marks, mark_index_from_url, occurrence_from_anchor, occurrence_index_for_range,
+    scope_container, slice_marks_for_segment,
 };
 
 struct SplitSelectionHarness {
@@ -1239,12 +1240,14 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
     use sage_gpui::shell::WorkbenchView;
     use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 
-    let mark = |quote: &str| AnnotationMark {
-        id: "a1".into(),
+    let mark_occ = |id: &str, quote: &str, occurrence: usize| AnnotationMark {
+        id: id.into(),
         quote: quote.into(),
         comment: "Confirm with QA".into(),
         meta: "You · Open".into(),
+        occurrence,
     };
+    let mark = |quote: &str| mark_occ("a1", quote, 0);
     // (source, quote, linked source): only plain-prose occurrences become hoverable links.
     let cases = [
         (
@@ -1266,6 +1269,44 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         let out = link_annotation_marks(source, &[mark(quote)]);
         assert_eq!(out, linked.unwrap_or(source), "{source:?}");
     }
+    // Repeated quotes target their own occurrence independently, and existing mark links
+    // (including quotes matching "annotation") never shift occurrence indexing or segment slicing.
+    assert_eq!(format_selection_anchor(1, 0), "Selection · v1");
+    assert_eq!(format_selection_anchor(2, 1), "Selection · v2 · #2");
+    assert_eq!(occurrence_from_anchor("Selection · v1"), 0);
+    assert_eq!(occurrence_from_anchor("Selection · v2 · #2"), 1);
+    let rep_marks = [
+        mark_occ("a1", "annotation", 0),
+        mark_occ("a2", "annotation", 1),
+    ];
+    let rep_linked = link_annotation_marks("annotation and annotation", &rep_marks);
+    assert_eq!(
+        rep_linked,
+        "[annotation](sage-annotation:0) and [annotation](sage-annotation:1)"
+    );
+    assert_eq!(
+        occurrence_index_for_range(
+            "[annotation](sage-annotation:0) and annotation",
+            "annotation",
+            36
+        ),
+        1
+    );
+    assert_eq!(
+        annotation_mark_ranges("annotation and annotation", &rep_marks),
+        vec![0..10, 15..25]
+    );
+    let sliced = slice_marks_for_segment(
+        &AnnotationMarks {
+            marks: std::sync::Arc::new(rep_marks.to_vec()),
+            on_click: std::sync::Arc::new(|_, _, _| {}),
+        },
+        "second annotation",
+        "first annotation\n",
+    );
+    assert_eq!(sliced.marks.len(), 1);
+    assert_eq!(sliced.marks[0].id, "a2");
+    assert_eq!(sliced.marks[0].occurrence, 0);
     // Highlight-only quotes still mark the rendered text; overlapping marks never double-paint.
     let rendered = "Ship it Friday and launch";
     let marks = [
@@ -1287,7 +1328,7 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
     let (profile, repo) = (base.join("profile"), base.join("repo"));
     fs::create_dir_all(&profile).unwrap();
     fs::create_dir_all(&repo).unwrap();
-    let rt = BackendRuntime::open_in(profile).unwrap();
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat_id = rt.create_chat(&proj.id).unwrap();
     let quote = "Ship the Friday launch checklist";
@@ -1300,7 +1341,7 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         kind: ArtifactKind::Markdown,
         language: None,
         summary: String::new(),
-        content: format!("{quote} today.\n\nSecond paragraph."),
+        content: format!("{quote} today.\n\n{quote} tomorrow."),
         actionable: false,
         now_ms: 1000,
     })
@@ -1315,6 +1356,18 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         anchor: "Selection · v1".into(),
         comment: "Confirm the date with QA".into(),
         now_ms: 1001,
+    })
+    .unwrap();
+    rt.add_artifact_annotation(&CreateAnnotationInput {
+        id: "note-2".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        artifact_id: "plan".into(),
+        version: Some(1),
+        quote: quote.into(),
+        anchor: "Selection · v1 · #2".into(),
+        comment: "Second occurrence note".into(),
+        now_ms: 1002,
     })
     .unwrap();
     let state = cx.new(|_| {
@@ -1355,6 +1408,10 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         "hovering the mark shows its comment card"
     );
     assert!(vcx.debug_bounds("rp-art-comments-drawer").is_none());
+    assert!(
+        vcx.debug_bounds("rp-art-send").is_some(),
+        "header Send to Chat is visible while Comments drawer is closed"
+    );
     vcx.simulate_click(on_mark, Modifiers::default());
     settle(vcx);
     assert!(
@@ -1365,6 +1422,33 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         vcx.debug_bounds("ann-focused-card").is_some(),
         "and focuses that comment"
     );
+    assert!(
+        vcx.debug_bounds("rp-art-send").is_none() && vcx.debug_bounds("rp-art-ann-send").is_some(),
+        "VQ2: opening Comments hides duplicate header Send CTA while drawer owns Send"
+    );
+    // Clicking Send with no live harness falls back to composer without resolving annotations.
+    let send_at = vcx.debug_bounds("rp-art-ann-send").expect("send").center();
+    vcx.simulate_click(send_at, Modifiers::default());
+    settle(vcx);
+    assert!(
+        rt.read_artifact_with_versions(&proj.id, &chat_id, "plan", None)
+            .unwrap()
+            .unresolved_annotations
+            .len()
+            == 2,
+        "composer fallback must not prematurely resolve open annotations"
+    );
+    // Persisted comment edits and #2 occurrence anchors survive reopening BackendRuntime.
+    assert!(
+        rt.update_artifact_annotation(&proj.id, &chat_id, "plan", "note-1", "Confirmed with QA")
+            .unwrap()
+    );
+    let reopened = BackendRuntime::open_in(profile).unwrap();
+    let loaded = reopened
+        .read_artifact_with_versions(&proj.id, &chat_id, "plan", None)
+        .unwrap();
+    assert_eq!(loaded.annotations[0].comment, "Confirmed with QA");
+    assert_eq!(loaded.annotations[1].anchor, "Selection · v1 · #2");
     let _ = fs::remove_dir_all(&base);
 }
 

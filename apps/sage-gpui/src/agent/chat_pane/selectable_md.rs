@@ -4,7 +4,8 @@
 
 pub use super::annotations::marks::{
     ANNOTATION_MARK_SCHEME, AnnotationMark, AnnotationMarkClick, AnnotationMarks,
-    annotation_mark_ranges, link_annotation_marks, mark_index_from_url,
+    annotation_mark_ranges, format_selection_anchor, link_annotation_marks, mark_index_from_url,
+    occurrence_from_anchor, occurrence_index_for_range, slice_marks_for_segment,
 };
 pub use super::find_registry::{count_text_view_find_matches, find_case_insensitive_ranges};
 pub use super::md_preprocess::{

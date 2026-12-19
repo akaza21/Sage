@@ -155,7 +155,7 @@ pub(super) fn render_artifacts(
                 version_row: (header_model.version_chip_label.as_ref())
                     .filter(|_| folded)
                     .map(|v| format!("Version history ({v})")),
-                show_reset: folded && header_model.show_send_to_chat,
+                show_reset: folded && (is_dirty || !comments.is_empty()),
                 card_max_w: if pane_w > 0.0 {
                     (pane_w - 16.0).max(160.0)
                 } else {
@@ -248,6 +248,7 @@ fn sync_html_live(
                         anchor_position: s.anchor,
                         scope: SelectionScope::ArtifactPane,
                         source_range: None,
+                        occurrence: None,
                     });
                     cx.notify();
                 });

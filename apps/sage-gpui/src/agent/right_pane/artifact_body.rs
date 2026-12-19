@@ -3,6 +3,8 @@
 //! keeping Markdown Preview on scope-isolated `SelectableMarkdown` with persistent annotation
 //! highlight marks. HTML Preview is the pane-owned live sandbox rendered by `artifact_render`.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::*, px,
@@ -13,6 +15,7 @@ use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::agent::chat_pane::selectable_md::{
     AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope,
+    slice_marks_for_segment,
 };
 use crate::mermaid::viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
@@ -138,17 +141,36 @@ fn render_markdown_artifact_body(
         .filter(|s| has_mermaid_blocks(s));
     if let Some(segs) = segs {
         let mut body = v_flex().w_full().gap(px(10.0));
+        let mut prior_prose = String::new();
         for (idx, seg) in segs.into_iter().enumerate() {
             let id = format!("rp-art-md-{}-{hash}", sel.id);
             let child = match seg {
-                MarkdownSegment::Prose(md) => SelectableMarkdown::new(
-                    SharedString::from(format!("{id}-p{idx}")),
-                    md,
-                    SelectionScope::ArtifactPane,
-                )
-                .on_selection_change(on_selection.clone())
-                .annotation_marks(hooks.annotation_marks.clone())
-                .into_any_element(),
+                MarkdownSegment::Prose(md) => {
+                    let seg_marks =
+                        slice_marks_for_segment(&hooks.annotation_marks, &md, &prior_prose);
+                    let prior = prior_prose.clone();
+                    let cb = on_selection.clone();
+                    let seg_on_sel: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
+                        if let Some(c) = cap.as_mut() {
+                            let q = c.selected_text.trim();
+                            if !q.is_empty() {
+                                let before = prior.match_indices(q).count();
+                                c.occurrence = Some(c.occurrence.unwrap_or(0) + before);
+                            }
+                        }
+                        cb(cap, w, cx);
+                    });
+                    prior_prose.push_str(&md);
+                    prior_prose.push('\n');
+                    SelectableMarkdown::new(
+                        SharedString::from(format!("{id}-p{idx}")),
+                        md,
+                        SelectionScope::ArtifactPane,
+                    )
+                    .on_selection_change(seg_on_sel)
+                    .annotation_marks(seg_marks)
+                    .into_any_element()
+                }
                 MarkdownSegment::Mermaid(src) => render_diagram_canvas(
                     format!("{id}-m{idx}"),
                     &src,

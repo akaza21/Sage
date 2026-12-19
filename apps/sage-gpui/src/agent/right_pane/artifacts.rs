@@ -272,6 +272,9 @@ impl AgentRightPane {
                 false,
                 cx,
             );
+            self.artifact_annotations.composer = None;
+            cx.notify();
+            return;
         }
         let now_ms = now_millis();
         let mut db_updates = Vec::with_capacity(open_anns.len());

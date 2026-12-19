@@ -29,6 +29,83 @@ pub struct AnnotationMark {
     pub comment: String,
     /// Author and status line, e.g. `"You · Open · v2"`.
     pub meta: String,
+    /// Zero-based occurrence index of `quote` in the Markdown source/rendered text.
+    pub occurrence: usize,
+}
+
+/// Formats an artifact selection anchor, encoding 1-based `#N` when `occurrence > 0`.
+pub fn format_selection_anchor(version: u32, occurrence: usize) -> String {
+    let v = version.max(1);
+    if occurrence == 0 {
+        format!("Selection · v{v}")
+    } else {
+        format!("Selection · v{v} · #{}", occurrence + 1)
+    }
+}
+
+/// Parses a zero-based occurrence index from an anchor label (`"… · #2"` -> `1`, default `0`).
+pub fn occurrence_from_anchor(anchor: &str) -> usize {
+    anchor
+        .rsplit("· #")
+        .next()
+        .filter(|tail| tail.len() < anchor.len())
+        .and_then(|n| n.trim().parse::<usize>().ok()?.checked_sub(1))
+        .unwrap_or(0)
+}
+
+/// Zero-based occurrence index of `quote` at `range_start` inside `source` (which may already
+/// contain `](sage-annotation:<n>)` mark links; URL tails are ignored while counting).
+pub fn occurrence_index_for_range(source: &str, quote: &str, range_start: usize) -> usize {
+    let needle = quote.trim();
+    if needle.is_empty() {
+        return 0;
+    }
+    let mut end = range_start.min(source.len());
+    while end > 0 && !source.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = &source[..end];
+    if !prefix.contains(ANNOTATION_MARK_SCHEME) {
+        return prefix.match_indices(needle).count();
+    }
+    let mut cleaned = String::with_capacity(prefix.len());
+    let mut rest = prefix;
+    while let Some(pos) = rest.find("](sage-annotation:") {
+        cleaned.push_str(&rest[..pos]);
+        let after = &rest[pos + 2..];
+        rest = after.find(')').map_or("", |close| &after[close + 1..]);
+    }
+    cleaned.push_str(rest);
+    cleaned.match_indices(needle).count()
+}
+
+/// Filters and remaps `marks` for one prose segment in a Mermaid/SVG-split Markdown body.
+pub fn slice_marks_for_segment(
+    marks: &AnnotationMarks,
+    segment: &str,
+    prior_prose: &str,
+) -> AnnotationMarks {
+    let local = marks
+        .marks
+        .iter()
+        .filter_map(|mark| {
+            let needle = mark.quote.trim();
+            if needle.is_empty() {
+                return None;
+            }
+            let before = prior_prose.match_indices(needle).count();
+            let in_seg = segment.match_indices(needle).count();
+            (mark.occurrence >= before && mark.occurrence < before + in_seg).then(|| {
+                let mut m = mark.clone();
+                m.occurrence -= before;
+                m
+            })
+        })
+        .collect();
+    AnnotationMarks {
+        marks: Arc::new(local),
+        on_click: Arc::clone(&marks.on_click),
+    }
 }
 
 /// Called with the annotation id when its mark is clicked.
@@ -41,28 +118,47 @@ pub struct AnnotationMarks {
     pub on_click: AnnotationMarkClick,
 }
 
-/// Wraps each mark's first linkable quote occurrence in `[quote](sage-annotation:<index>)`.
+/// Wraps each mark's target linkable quote occurrence in `[quote](sage-annotation:<index>)`.
 pub fn link_annotation_marks(source: &str, marks: &[AnnotationMark]) -> String {
-    let mut out = source.to_owned();
+    let mut edits: Vec<(Range<usize>, usize)> = Vec::new();
     for (idx, mark) in marks.iter().enumerate() {
         let quote = mark.quote.trim();
-        if let Some(at) = linkable_quote(quote)
-            .then(|| find_in_prose(&out, quote))
+        let Some(start) = linkable_quote(quote)
+            .then(|| find_in_prose_nth(source, quote, mark.occurrence))
             .flatten()
+        else {
+            continue;
+        };
+        let range = start..start + quote.len();
+        if edits
+            .iter()
+            .all(|(r, _)| range.end <= r.start || range.start >= r.end)
         {
-            let link = format!("[{quote}]({ANNOTATION_MARK_SCHEME}{idx})");
-            out.replace_range(at..at + quote.len(), &link);
+            edits.push((range, idx));
         }
+    }
+    if edits.is_empty() {
+        return source.to_owned();
+    }
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    let mut out = source.to_owned();
+    for (range, idx) in edits {
+        let quote = &source[range.clone()];
+        let link = format!("[{quote}]({ANNOTATION_MARK_SCHEME}{idx})");
+        out.replace_range(range, &link);
     }
     out
 }
 
-/// Byte ranges of the first occurrence of each mark's quote in `rendered`, skipping overlaps.
+/// Byte ranges of each mark's target occurrence in `rendered`, skipping overlaps.
 pub fn annotation_mark_ranges(rendered: &str, marks: &[AnnotationMark]) -> Vec<Range<usize>> {
     let mut ranges: Vec<Range<usize>> = Vec::new();
     for mark in marks {
         let quote = mark.quote.trim();
-        let Some(start) = (!quote.is_empty()).then(|| rendered.find(quote)).flatten() else {
+        let Some((start, _)) = (!quote.is_empty())
+            .then(|| rendered.match_indices(quote).nth(mark.occurrence))
+            .flatten()
+        else {
             continue;
         };
         let range = start..start + quote.len();
@@ -88,11 +184,12 @@ fn linkable_quote(quote: &str) -> bool {
         && !quote.contains(|c| "\n\r[]()`<>\\|".contains(c))
 }
 
-/// First occurrence of `quote` in plain prose: outside fences, indented code, HTML lines, and
-/// unclosed backticks, brackets, parentheses, or angle brackets on its line.
-fn find_in_prose(source: &str, quote: &str) -> Option<usize> {
+/// `occurrence`-th occurrence of `quote` in plain prose: outside fences, indented code, HTML
+/// lines, and unclosed backticks, brackets, parentheses, or angle brackets on its line.
+fn find_in_prose_nth(source: &str, quote: &str, occurrence: usize) -> Option<usize> {
     let mut in_fence = false;
     let mut offset = 0;
+    let mut seen = 0;
     for line in source.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
@@ -112,11 +209,14 @@ fn find_in_prose(source: &str, quote: &str) -> Option<usize> {
             let n = |c| prefix.matches(c).count();
             n('`') % 2 == 0 && n('[') == n(']') && n('(') == n(')') && n('<') == n('>')
         };
-        if let Some((pos, _)) = line
+        for (pos, _) in line
             .match_indices(quote)
-            .find(|(pos, _)| balanced(&line[..*pos]))
+            .filter(|(pos, _)| balanced(&line[..*pos]))
         {
-            return Some(start + pos);
+            if seen == occurrence {
+                return Some(start + pos);
+            }
+            seen += 1;
         }
     }
     None
@@ -143,9 +243,14 @@ pub(crate) fn sync_annotation_mark_highlights(
 ) {
     let is_dark = cx.theme().is_dark();
     let key = SharedString::from(format!("smd-marks/{view_id}"));
-    let applied = window.use_keyed_state(key, cx, |_, _| None::<(RenderedText, Vec<String>, bool)>);
+    let applied = window.use_keyed_state(key, cx, |_, _| {
+        None::<(RenderedText, Vec<(String, usize)>, bool)>
+    });
     let rendered = tv_state.read(cx).rendered_text();
-    let quotes: Vec<String> = marks.iter().map(|m| m.quote.clone()).collect();
+    let quotes: Vec<(String, usize)> = marks
+        .iter()
+        .map(|m| (m.quote.clone(), m.occurrence))
+        .collect();
     let next = (rendered, quotes, is_dark);
     if applied.read(cx).as_ref() == Some(&next) {
         return;
@@ -177,7 +282,7 @@ pub(crate) fn mark_tooltip(
         let muted = cx.theme().muted_foreground;
         v_flex()
             .debug_selector(|| "annotation-mark-tooltip".into())
-            .max_w(px(280.0))
+            .max_w(px(240.0))
             .gap(px(3.0))
             .child(
                 div()

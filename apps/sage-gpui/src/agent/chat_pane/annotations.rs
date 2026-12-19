@@ -7,6 +7,8 @@
 
 #[path = "annotation_composer.rs"]
 pub mod composer;
+#[path = "annotation_format.rs"]
+pub mod format;
 #[path = "annotation_marks.rs"]
 pub mod marks;
 #[path = "annotation_panel.rs"]
@@ -24,10 +26,8 @@ use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 pub use self::composer::{
     AnnotationComposerCallbacks, AnnotationComposerView, render_annotation_voice_strip,
 };
-pub use self::panel::{
-    AnnotationPanelCallbacks, AnnotationPanelProps, compose_annotations_feedback,
-    compose_transcript_quotes_feedback, render_annotation_panel,
-};
+pub use self::format::{compose_annotations_feedback, compose_transcript_quotes_feedback};
+pub use self::panel::{AnnotationPanelCallbacks, AnnotationPanelProps, render_annotation_panel};
 pub use self::popover::{
     SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH, SelectionPopoverCallbacks,
     clamp_selection_popover, render_selection_popover,
