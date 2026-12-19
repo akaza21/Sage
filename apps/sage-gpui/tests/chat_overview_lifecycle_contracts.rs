@@ -23,6 +23,7 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, WorkbenchState};
 use sage_ui_model::ChatViewModelCache;
+use sage_workbench_store::UiTheme;
 
 struct Host(gpui::Entity<WorkbenchView>);
 
@@ -254,11 +255,21 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     bench.state.update(bench.vcx, |s, cx| {
         s.chat_pages
             .insert(chat_a.clone(), LoadedChat { page, cache, view });
+        s.right_pane_open = false;
         cx.notify();
     });
     settle(bench.vcx);
 
-    // 1. PR06d-R1-O7: Changed files alone never render in Overview Artifacts.
+    // 1. PR06d-R1-O7 + O3-9: Overview is mounted, Changed Files stays visible in Changes,
+    //    and changed files alone never fabricate an Artifacts row (`ov-art-0`).
+    assert!(
+        bench.vcx.debug_bounds("overview-panel").is_some(),
+        "overview panel must be mounted before asserting Artifacts absence"
+    );
+    assert!(
+        bench.vcx.debug_bounds("ov-surf-changes-diff").is_some(),
+        "Overview Changes row must render +/- totals for the 2 edited files"
+    );
     assert!(bench.vcx.debug_bounds("ov-art-0").is_none());
 
     for (id, kind, content, now_ms) in [
@@ -298,6 +309,8 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     });
     settle(bench.vcx);
 
+    assert!(bench.vcx.debug_bounds("overview-panel").is_some());
+    assert!(bench.vcx.debug_bounds("ov-surf-changes-diff").is_some());
     assert!(bench.vcx.debug_bounds("ov-art-0").is_some());
     assert!(bench.vcx.debug_bounds("ov-art-1").is_some());
     assert!(
@@ -305,42 +318,55 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         "Artifacts section must not append a synthetic Changed Files row"
     );
 
-    // 2. Owner directive: Neither Titlebar nor narrow header Overview toggle paints an accent badge.
-    let accent = bench.state.read_with(bench.vcx, |s, _| s.palette().accent);
-    assert!(
-        bench.vcx.update(|w, _| w
-            .painted_quads()
-            .into_iter()
-            .any(|q| q.background == Background::from(accent))),
-        "sanity: painted scene contains palette.accent quads (proving quad matcher is active)"
-    );
-    let tb_ov = bench
-        .vcx
-        .debug_bounds("titlebar-overview")
-        .expect("titlebar-overview");
-    assert!(
-        !has_accent_quad_near(bench.vcx, tb_ov, accent),
-        "titlebar Overview icon must not paint an accent badge quad"
-    );
-    click_sel(bench.vcx, "titlebar-overview");
-    assert!(!bench.state.read_with(bench.vcx, |s, _| s.overview_open));
-    click_sel(bench.vcx, "titlebar-overview");
-    assert!(bench.state.read_with(bench.vcx, |s, _| s.overview_open));
+    // 2. Owner directive: Neither Titlebar nor narrow header Overview toggle paints an accent
+    //    badge quad in either Dark or Light theme.
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
+        bench.state.update(bench.vcx, |s, cx| {
+            s.theme = theme;
+            s.sidebar_collapsed = true;
+            s.right_pane_open = false;
+            cx.notify();
+        });
+        settle(bench.vcx);
 
-    bench.vcx.simulate_resize(size(px(946.0), px(760.0)));
-    bench.state.update(bench.vcx, |s, cx| {
-        s.sidebar_collapsed = false;
-        cx.notify();
-    });
-    settle(bench.vcx);
-    let hdr_ov = bench
-        .vcx
-        .debug_bounds("hdr-overview-primary")
-        .expect("hdr-overview-primary");
-    assert!(
-        !has_accent_quad_near(bench.vcx, hdr_ov, accent),
-        "narrow header Overview icon must not paint an accent badge quad"
-    );
-    click_sel(bench.vcx, "hdr-overview-primary");
-    assert!(bench.vcx.debug_bounds("overview-panel").is_some());
+        let accent = bench.state.read_with(bench.vcx, |s, _| s.palette().accent);
+        assert!(
+            bench.vcx.update(|w, _| w
+                .painted_quads()
+                .into_iter()
+                .any(|q| q.background == Background::from(accent))),
+            "sanity ({theme:?}): painted scene contains palette.accent quads"
+        );
+        let tb_ov = bench
+            .vcx
+            .debug_bounds("titlebar-overview")
+            .expect("titlebar-overview");
+        assert!(
+            !has_accent_quad_near(bench.vcx, tb_ov, accent),
+            "titlebar Overview icon must not paint an accent badge quad ({theme:?})"
+        );
+        click_sel(bench.vcx, "titlebar-overview");
+        assert!(!bench.state.read_with(bench.vcx, |s, _| s.overview_open));
+        click_sel(bench.vcx, "titlebar-overview");
+        assert!(bench.state.read_with(bench.vcx, |s, _| s.overview_open));
+
+        bench.vcx.simulate_resize(size(px(946.0), px(760.0)));
+        bench.state.update(bench.vcx, |s, cx| {
+            s.sidebar_collapsed = false;
+            cx.notify();
+        });
+        settle(bench.vcx);
+        let hdr_ov = bench
+            .vcx
+            .debug_bounds("hdr-overview-primary")
+            .expect("hdr-overview-primary");
+        assert!(
+            !has_accent_quad_near(bench.vcx, hdr_ov, accent),
+            "narrow header Overview icon must not paint an accent badge quad ({theme:?})"
+        );
+        click_sel(bench.vcx, "hdr-overview-primary");
+        assert!(bench.vcx.debug_bounds("overview-panel").is_some());
+        click_sel(bench.vcx, "hdr-overview-primary");
+    }
 }
