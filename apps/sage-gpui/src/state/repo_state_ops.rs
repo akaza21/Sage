@@ -12,7 +12,8 @@ use super::WorkbenchState;
 const MAX_PR_URLS_PER_SCAN: usize = 64;
 
 /// Canonical GitHub pull-request URLs (`https://<host>/owner/repo/pull/N`)
-/// mentioned in a chat page's prompts and replies, first-seen order, deduped.
+/// mentioned in a chat page's prompts and replies, newest-turn-first (matching
+/// `AcpChatPage.turns`), first-seen within each turn, deduped.
 pub fn extract_github_pr_urls(page: &sage_acp_store::AcpChatPage) -> Vec<String> {
     let mut urls: Vec<String> = Vec::new();
     for turn in page.turns.as_slice() {

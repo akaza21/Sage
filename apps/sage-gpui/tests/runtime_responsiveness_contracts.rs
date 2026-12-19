@@ -243,6 +243,169 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
     let extracted = extract_github_pr_urls(&many_page);
     assert_eq!(extracted.len(), 10, "scan must not truncate at 8 URLs");
     assert_eq!(extracted[8], "https://github.com/octo/sage/pull/9");
+
+    // R7-N1: real extract_github_pr_urls -> RepoStateService::link_chat_pull_requests -> SQLite
+    // restart boundary on newest-turn-first 2-turn AcpChatPage (both 4-URL cold scan and 10-URL
+    // C4 continuation across 2 rescans).
+    let make_turn = |turn_id: &str, item_id: &str, ordinal: u64, body: &str| {
+        let mut t = many_page.turns.as_slice()[0].clone();
+        t.id = SageTurnId::parse(turn_id).unwrap();
+        t.ordinal = ordinal;
+        let item = &mut t.items.as_mut_slice()[0];
+        item.id = SageItemId::parse(item_id).unwrap();
+        item.turn_id = t.id.clone();
+        item.content = ItemContent::Text {
+            role: TextRole::Assistant,
+            text: SafeText::new("text", body).unwrap(),
+            phase: None,
+        };
+        t
+    };
+    let mut two_turn_page = many_page.clone();
+    // AcpChatPage.turns is ordered newest-turn-first (history.rs ORDER BY ordinal DESC).
+    two_turn_page.turns = BoundedVec::new(
+        "turns",
+        vec![
+            make_turn(
+                "turn-2",
+                "item-2",
+                2,
+                "Latest turn mentions https://github.com/octo/sage/pull/9",
+            ),
+            make_turn(
+                "turn-1",
+                "item-1",
+                1,
+                "Earlier turn mentions https://github.com/octo/sage/pull/1 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/3",
+            ),
+        ],
+    )
+    .unwrap();
+    let two_turn_urls = extract_github_pr_urls(&two_turn_page);
+    assert_eq!(
+        two_turn_urls,
+        vec![
+            "https://github.com/octo/sage/pull/9".to_owned(),
+            "https://github.com/octo/sage/pull/1".to_owned(),
+            "https://github.com/octo/sage/pull/2".to_owned(),
+            "https://github.com/octo/sage/pull/3".to_owned(),
+        ]
+    );
+
+    let mut ten_turn_page = many_page.clone();
+    ten_turn_page.turns = BoundedVec::new(
+        "turns",
+        vec![
+            make_turn(
+                "turn-b",
+                "item-b",
+                2,
+                "https://github.com/octo/sage/pull/10 https://github.com/octo/sage/pull/9 https://github.com/octo/sage/pull/8 https://github.com/octo/sage/pull/7 https://github.com/octo/sage/pull/6",
+            ),
+            make_turn(
+                "turn-a",
+                "item-a",
+                1,
+                "https://github.com/octo/sage/pull/5 https://github.com/octo/sage/pull/4 https://github.com/octo/sage/pull/3 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/1",
+            ),
+        ],
+    )
+    .unwrap();
+    let ten_turn_urls = extract_github_pr_urls(&ten_turn_page);
+    assert_eq!(ten_turn_urls.len(), 10);
+
+    let pr_dir = temp_dir("r7-n1-pr-order");
+    let settings =
+        sage_workbench_store::SettingsStore::open(&pr_dir.join("settings.db")).expect("settings");
+    let rt = tokio::runtime::Runtime::new().expect("tokio");
+    let make_svc = || {
+        sage_repo_state::RepoStateService::new(sage_repo_state::RepoStateConfig {
+            runtime: rt.handle().clone(),
+            roots: Arc::new(|_| Ok(Vec::new())),
+            settings: Some(settings.clone()),
+            gh: sage_repo_state::GhConfig {
+                program: PathBuf::from("sage-no-such-gh-binary"),
+                env_overrides: Vec::new(),
+                timeout: std::time::Duration::from_secs(5),
+            },
+            events: Arc::new(|_| {}),
+        })
+    };
+    let svc = make_svc();
+    assert!(svc.link_chat_pull_requests("two-turn", &two_turn_urls));
+    let two_turn_live: Vec<u64> = svc
+        .chat_pull_requests("two-turn")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        two_turn_live,
+        vec![9, 1, 2, 3],
+        "Turn 2 PR #9 must be first on a cold 2-turn scan"
+    );
+
+    assert!(svc.link_chat_pull_requests("ten-turn", &ten_turn_urls));
+    assert!(svc.link_chat_pull_requests("ten-turn", &ten_turn_urls));
+    let ten_turn_live: Vec<u64> = svc
+        .chat_pull_requests("ten-turn")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        ten_turn_live,
+        vec![10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+        "2-turn 10-URL C4 rescan must keep newest turn's PRs at the front"
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if settings.list_chat_pull_requests("two-turn").unwrap().len() == 4
+            && settings.list_chat_pull_requests("ten-turn").unwrap().len() == 10
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for R7-N1 links to persist"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+
+    let restarted = make_svc();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let linked = restarted.linked_pull_requests();
+        if linked.contains_key("two-turn") && linked.contains_key("ten-turn") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for R7-N1 links to restore"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(
+        restarted
+            .chat_pull_requests("two-turn")
+            .into_iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        two_turn_live,
+        "restarted 2-turn PR order must match live order"
+    );
+    assert_eq!(
+        restarted
+            .chat_pull_requests("ten-turn")
+            .into_iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        ten_turn_live,
+        "restarted 2-turn 10-URL PR order must match live order"
+    );
+    drop(restarted);
+    drop(svc);
+    drop(rt);
+    let _ = fs::remove_dir_all(&pr_dir);
 }
 
 #[gpui::test]

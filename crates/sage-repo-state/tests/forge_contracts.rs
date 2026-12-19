@@ -1139,13 +1139,15 @@ fn capacity_large_batch_and_rescan_bounds() {
         "repeated reversed already-linked calls must not rewrite SQLite linked_at_ms or flip order"
     );
 
-    // R6-N1: live and restored links share one newest-first order with deterministic same-ms ties.
-    // Linking [A, B, C] in one call then D puts D at index 0 (within first 3) immediately,
-    // and restarting against the same SQLite DB restores the exact same order without flipping.
+    // R6-N1 + R7-N1 + R7-N2: live and restored links share one newest-first order with
+    // serialized FIFO persistence and strictly distinct monotonic stamps (zero interleaving or ties).
+    // Linking [3, 2, 1] then [4] back-to-back with zero sleep puts #4 at index 0 live and after restart,
+    // and a 10-URL C4 continuation keeps the newest PRs at index 0 live and after restart.
+    let newest_three = [nine[2].clone(), nine[1].clone(), nine[0].clone()];
     assert!(
         rescan
             .service
-            .link_chat_pull_requests("order-parity", &nine[0..3])
+            .link_chat_pull_requests("order-parity", &newest_three)
     );
     assert!(
         rescan
@@ -1163,13 +1165,44 @@ fn capacity_large_batch_and_rescan_bounds() {
         vec![4, 3, 2, 1],
         "newly mentioned PR #4 must appear at index 0 (within Overview's first 3) live"
     );
-    wait_until("order-parity persisted", || {
+    let ten_newest_first: Vec<String> = (1..=10)
+        .rev()
+        .map(|n| format!("https://github.com/octo/app/pull/{n}"))
+        .collect();
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("cont-order", &ten_newest_first)
+    );
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("cont-order", &ten_newest_first)
+    );
+    let cont_live: Vec<u64> = rescan
+        .service
+        .chat_pull_requests("cont-order")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        cont_live,
+        vec![10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+        "C4 >8 continuation must place older PRs behind existing links, never at index 0"
+    );
+    wait_until("order-parity and cont-order persisted", || {
         rescan
             .settings
             .list_chat_pull_requests("order-parity")
             .unwrap()
             .len()
             == 4
+            && rescan
+                .settings
+                .list_chat_pull_requests("cont-order")
+                .unwrap()
+                .len()
+                == 10
     });
     let parity_restarted = RepoStateService::new(RepoStateConfig {
         runtime: rescan.runtime.handle().clone(),
@@ -1182,10 +1215,9 @@ fn capacity_large_batch_and_rescan_bounds() {
         },
         events: Arc::new(|_| {}),
     });
-    wait_until("order-parity restored", || {
-        parity_restarted
-            .linked_pull_requests()
-            .contains_key("order-parity")
+    wait_until("order-parity and cont-order restored", || {
+        let linked = parity_restarted.linked_pull_requests();
+        linked.contains_key("order-parity") && linked.contains_key("cont-order")
     });
     let restored_order: Vec<u64> = parity_restarted
         .chat_pull_requests("order-parity")
@@ -1194,6 +1226,15 @@ fn capacity_large_batch_and_rescan_bounds() {
         .collect();
     assert_eq!(
         restored_order, live_order,
-        "restarted chat_pull_requests must match live order with zero flip (even for same-ms burst)"
+        "restarted chat_pull_requests must match live order with zero flip across back-to-back calls"
+    );
+    let cont_restored: Vec<u64> = parity_restarted
+        .chat_pull_requests("cont-order")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        cont_restored, cont_live,
+        "restarted C4 continuation order must match live order with newest PRs first"
     );
 }

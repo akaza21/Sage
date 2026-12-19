@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use sage_workbench_store::PullRequestRecord;
+use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 use crate::{
     Inner, RepoStateEvent, RepoStateService,
@@ -20,6 +20,25 @@ use crate::{
     },
     remote_url,
 };
+
+/// Serialized FIFO writer so back-to-back link calls commit to SQLite in exact
+/// live order without interleaving. Holds no `Arc<Inner>`, so dropping the
+/// service closes the channel and lets the task exit cleanly.
+pub(crate) fn spawn_link_writer(
+    runtime: &tokio::runtime::Handle,
+    settings: SettingsStore,
+    mut rx: tokio::sync::mpsc::Receiver<(String, Vec<PullRequestRecord>)>,
+) {
+    runtime.spawn(async move {
+        while let Some((chat, records)) = rx.recv().await {
+            let store = settings.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = store.sync_chat_pull_request_links(&chat, &records);
+            })
+            .await;
+        }
+    });
+}
 
 /// Loads persisted links off the caller's thread, then starts the TTL tick.
 pub(crate) fn load_persisted(inner: &Arc<Inner>) {
@@ -53,26 +72,38 @@ async fn tick(weak: Weak<Inner>) {
 }
 
 impl RepoStateService {
-    /// Links GitHub pull-request URLs found in a chat. New ones are fetched at
-    /// once; known ones only when due. Returns whether the chat gained a link.
+    /// Links GitHub pull-request URLs found in a chat, supplied newest-first
+    /// (`urls[0]` is most recent). New ones are placed at their scan position
+    /// (front for newer turns, behind preceding linked keys for `>8` rescan
+    /// continuations) and fetched at once; known ones only when due. Returns
+    /// whether the chat gained a link.
     pub fn link_chat_pull_requests(&self, chat_id: &str, urls: &[String]) -> bool {
         let inner = self.inner();
-        let keys: Vec<PrKey> = urls.iter().filter_map(|url| parse_pr_url(url)).collect();
-        let mut added = Vec::new();
-        {
+        let mut keys: Vec<PrKey> = Vec::new();
+        for url in urls {
+            if let Some(key) = parse_pr_url(url)
+                && !keys.contains(&key)
+            {
+                keys.push(key);
+            }
+        }
+        let mut added = 0_usize;
+        let ordered_snapshot = {
             let mut state = inner.prs.lock();
             state.ensure_chat_slot(chat_id);
+            let mut insert_pos = 0_usize;
             for key in keys {
-                if added.len() >= MAX_URLS_PER_LINK {
-                    break;
-                }
-                if state
+                if let Some(existing_idx) = state
                     .links
                     .get(chat_id)
-                    .is_some_and(|links| links.contains(&key))
+                    .and_then(|links| links.iter().position(|k| k == &key))
                 {
                     state.touch_chat_key(chat_id, &key);
+                    insert_pos = insert_pos.max(existing_idx + 1);
                     continue;
+                }
+                if added >= MAX_URLS_PER_LINK {
+                    break;
                 }
                 if state
                     .links
@@ -84,24 +115,28 @@ impl RepoStateService {
                 if !state.admit(key.clone(), placeholder(&key), Instant::now(), true) {
                     continue;
                 }
-                state.add_link(chat_id, key.clone());
-                added.push(key);
+                let pos = state.add_link_at(chat_id, insert_pos, key);
+                insert_pos = pos + 1;
+                added += 1;
             }
-        }
-        if let (Some(settings), false) = (inner.settings.clone(), added.is_empty()) {
-            let chat = chat_id.to_owned();
-            let records: Vec<PullRequestRecord> = added.iter().map(placeholder).collect();
-            inner.runtime.spawn_blocking(move || {
-                for record in records {
-                    let _ = settings.link_chat_pull_request(&chat, &record);
-                }
-            });
-        }
-        if !added.is_empty() {
+            (added > 0).then(|| {
+                state
+                    .links
+                    .get(chat_id)
+                    .map(|links| links.iter().map(placeholder).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            })
+        };
+        if let Some(records) = ordered_snapshot {
+            if let Some(writer) = &inner.link_writer
+                && !records.is_empty()
+            {
+                let _ = writer.try_send((chat_id.to_owned(), records));
+            }
             inner.emit(RepoStateEvent::PullRequestsChanged);
         }
         pr_refresh::refresh_chat(inner, chat_id, false);
-        !added.is_empty()
+        added > 0
     }
 
     /// The pull requests `chat_id` links, as last fetched.

@@ -140,17 +140,20 @@ impl PrState {
         }
     }
 
-    pub(crate) fn add_link(&mut self, chat_id: &str, key: PrKey) {
+    /// Inserts a live link at `index` (clamped to current length) so callers
+    /// scanning newest-first place new links at their scan position rather than
+    /// reversing multi-turn batches or promoting older continuations to the front.
+    pub(crate) fn add_link_at(&mut self, chat_id: &str, index: usize, key: PrKey) -> usize {
         let seq = self.next_touch();
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.link_refs = entry.link_refs.saturating_add(1);
             entry.last_touched = seq;
         }
         self.chat_touched.insert(chat_id.to_owned(), seq);
-        self.links
-            .entry(chat_id.to_owned())
-            .or_default()
-            .insert(0, key);
+        let list = self.links.entry(chat_id.to_owned()).or_default();
+        let pos = index.min(list.len());
+        list.insert(pos, key);
+        pos
     }
 
     fn add_restored_link(&mut self, chat_id: &str, key: PrKey) {

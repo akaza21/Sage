@@ -21,7 +21,7 @@ mod watch;
 use std::{path::PathBuf, sync::Arc};
 
 use sage_core::error::AppResult;
-use sage_workbench_store::SettingsStore;
+use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 pub use branch_hint::{BranchHint, branch_hint, remote_url};
 pub use forge::{
@@ -71,6 +71,7 @@ pub(crate) struct Inner {
     pub(crate) events: RepoStateSink,
     pub(crate) git: git_state::GitStates,
     pub(crate) prs: prs::PrRegistry,
+    pub(crate) link_writer: Option<tokio::sync::mpsc::Sender<(String, Vec<PullRequestRecord>)>>,
     pub(crate) forge: forge::ForgeHosts,
     pub(crate) watch: watch::WatchState,
 }
@@ -84,6 +85,11 @@ impl Drop for Inner {
 impl RepoStateService {
     /// Builds the service and loads persisted pull-request links off the caller's thread.
     pub fn new(config: RepoStateConfig) -> Self {
+        let link_writer = config.settings.clone().map(|settings| {
+            let (tx, rx) = tokio::sync::mpsc::channel(1024);
+            pr_api::spawn_link_writer(&config.runtime, settings, rx);
+            tx
+        });
         let inner = Arc::new(Inner {
             runtime: config.runtime,
             roots: config.roots,
@@ -92,6 +98,7 @@ impl RepoStateService {
             events: config.events,
             git: git_state::GitStates::default(),
             prs: prs::PrRegistry::default(),
+            link_writer,
             forge: forge::ForgeHosts::default(),
             watch: watch::WatchState::default(),
         });

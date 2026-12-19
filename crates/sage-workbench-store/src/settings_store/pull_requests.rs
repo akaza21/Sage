@@ -312,36 +312,61 @@ impl SettingsStore {
         chat_id: &str,
         record: &PullRequestRecord,
     ) -> AppResult<()> {
+        self.sync_chat_pull_request_links(chat_id, std::slice::from_ref(record))
+    }
+
+    /// Persists `chat_id`'s links in one transaction using strictly descending
+    /// monotonic `linked_at_ms` stamps matching `ordered_newest_first` so
+    /// restarts restore the exact live order without same-millisecond ties.
+    pub fn sync_chat_pull_request_links(
+        &self,
+        chat_id: &str,
+        ordered_newest_first: &[PullRequestRecord],
+    ) -> AppResult<()> {
         let chat_id = validate_chat_id(chat_id)?;
-        let Some((host, repo, number)) = key_parts(record) else {
+        if ordered_newest_first.is_empty() {
             return Ok(());
-        };
-        let url = clip(&record.url, 512);
+        }
         let connection = self.lock();
-        connection
-            .execute(
+        let tx = connection.unchecked_transaction().db()?;
+        let current_max: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(linked_at_ms), 0) FROM chat_pull_request_links",
+                [],
+                |row| row.get(0),
+            )
+            .db()?;
+        let base = now_ms().max(current_max);
+        let total = ordered_newest_first.len() as i64;
+        for (idx, record) in ordered_newest_first.iter().enumerate() {
+            let Some((host, repo, number)) = key_parts(record) else {
+                continue;
+            };
+            let url = clip(&record.url, 512);
+            let stamp = base + (total - idx as i64);
+            tx.execute(
                 "INSERT OR IGNORE INTO pull_requests (host, repo, number, url, state)
                  VALUES (?1, ?2, ?3, ?4, 'unknown')",
                 params![host, repo, number, url],
             )
             .db()?;
-        connection
-            .execute(
+            tx.execute(
                 "INSERT INTO chat_pull_request_links (chat_id, host, repo, number, linked_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(chat_id, host, repo, number) DO UPDATE SET linked_at_ms = excluded.linked_at_ms",
-                params![chat_id, host, repo, number, now_ms()],
+                params![chat_id, host, repo, number, stamp],
             )
             .db()?;
-        connection
-            .execute(
-                "DELETE FROM chat_pull_request_links WHERE chat_id = ?1 AND rowid IN (
-                   SELECT rowid FROM chat_pull_request_links WHERE chat_id = ?1
-                   ORDER BY linked_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?2)",
-                params![chat_id, MAX_LINKS_PER_CHAT],
-            )
-            .db()?;
-        prune_pull_requests(&connection)
+        }
+        tx.execute(
+            "DELETE FROM chat_pull_request_links WHERE chat_id = ?1 AND rowid IN (
+               SELECT rowid FROM chat_pull_request_links WHERE chat_id = ?1
+               ORDER BY linked_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?2)",
+            params![chat_id, MAX_LINKS_PER_CHAT],
+        )
+        .db()?;
+        prune_pull_requests(&tx)?;
+        tx.commit().db()
     }
 
     /// Stores a successful fetch. A success always replaces `state`, including a reopen.
