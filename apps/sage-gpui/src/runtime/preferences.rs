@@ -1,16 +1,14 @@
 //! Persisted UI preferences (local device name, sidebar enrichment, done chats, tray height),
-//! pinned browser apps, and linked GitHub pull request resolution for `BackendRuntime`.
+//! and pinned browser apps for `BackendRuntime`.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use sage_acp_service::pull_requests::{parse_github_pr_url, resolve_github_pr};
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::{
-    ChatPullRequest, DevicePreferences, PinnedAppIconKind, PinnedAppRecord, PinnedAppScope,
-    PinnedAppStore, SidebarEnrichment, canonical_app_origin, default_access_for_url,
-    sanitize_pinned_app_title,
+    DevicePreferences, PinnedAppIconKind, PinnedAppRecord, PinnedAppScope, PinnedAppStore,
+    SidebarEnrichment, canonical_app_origin, default_access_for_url, sanitize_pinned_app_title,
 };
 use uuid::Uuid;
 
@@ -357,52 +355,5 @@ impl BackendRuntime {
             .list_for_project(project_id)
             .map(|(_, apps)| apps)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))
-    }
-
-    /// Lists persisted GitHub pull requests linked to a chat.
-    pub fn chat_pull_requests(&self, chat_id: &str) -> Vec<ChatPullRequest> {
-        self.inner
-            .settings
-            .list_chat_pull_requests(chat_id)
-            .unwrap_or_default()
-    }
-
-    /// Resolves newly discovered GitHub PR URLs for a chat in the background and persists them.
-    pub fn sync_chat_pull_requests_async(&self, chat_id: String, urls: Vec<String>) {
-        let mut refs = Vec::new();
-        let mut seen = HashSet::new();
-        for url in &urls {
-            if let Some(pr_ref) = parse_github_pr_url(url)
-                && seen.insert(pr_ref.url.clone())
-            {
-                refs.push(pr_ref);
-                if refs.len() >= 8 {
-                    break;
-                }
-            }
-        }
-        if refs.is_empty() {
-            return;
-        }
-        let synced_urls: Vec<String> = refs.iter().map(|r| r.url.clone()).collect();
-        let rt = self.clone();
-        std::thread::Builder::new()
-            .name("sage-pr-sync".into())
-            .spawn(move || {
-                for pr_ref in refs {
-                    let resolved = resolve_github_pr(&pr_ref);
-                    let _ = rt
-                        .inner
-                        .settings
-                        .upsert_chat_pull_request(&chat_id, &resolved);
-                }
-                let prs = rt.chat_pull_requests(&chat_id);
-                rt.emit(BackendEvent::ChatPullRequestsUpdated {
-                    chat_id,
-                    prs,
-                    synced_urls,
-                });
-            })
-            .ok();
     }
 }

@@ -4,11 +4,10 @@
 //! 1. `BackendRuntime::open_in` synchronizes `ProjectionNotifier.active_project` on startup, and
 //!    `ProjectionNotifier` invokes `observe_recovery_required` on `BootstrapRequired` so recovery
 //!    never wedges live streaming; `coalesce_backend_events` deduplicates burst projection updates.
-//! 2. `extract_pending_github_pr_urls` canonicalizes suffixed PR links (`/files`, `#comment`, `?q`)
-//!    and deduplicates against persisted and in-flight URLs so PR sync never loops `Resync`.
+//! 2. `extract_github_pr_urls` canonicalizes suffixed PR links (`/files`, `#comment`, `?q`),
+//!    deduplicates them and never links a known non-GitHub host.
 //! 3. Replacing a focused chat in 2-chat split view persists `split_chats` across `reload_bootstrap`.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -28,8 +27,7 @@ use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, coalesce_backend_events};
-use sage_gpui::state::{WorkbenchState, extract_pending_github_pr_urls};
-use sage_workbench_store::{ChatPullRequest, PullRequestState};
+use sage_gpui::state::{WorkbenchState, extract_github_pr_urls};
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -145,7 +143,7 @@ fn startup_syncs_acp_active_project_and_notifier_signals_recovery() {
 }
 
 #[test]
-fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
+fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
     let pid = SageProjectId::parse("proj-pr").unwrap();
     let cid = SageChatId::parse("chat-pr").unwrap();
     let sid = SageAgentSessionId::parse("sess-pr").unwrap();
@@ -154,6 +152,7 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
         "See https://github.com/octo/sage/pull/42/files, ",
         "https://github.com/octo/sage/pull/42#issuecomment-123, ",
         "(https://github.com/octo/sage/pull/42?w=1), ",
+        "https://gitlab.com/octo/sage/pull/7 ",
         "and https://github.com/octo/sage/pull/99/commits."
     );
     let item = ItemProjection {
@@ -222,32 +221,28 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
         session_notices: Vec::new(),
     };
 
-    let empty = HashSet::new();
-    let first = extract_pending_github_pr_urls(&page, None, &empty);
     assert_eq!(
-        first,
+        extract_github_pr_urls(&page),
         vec![
             "https://github.com/octo/sage/pull/42".to_owned(),
             "https://github.com/octo/sage/pull/99".to_owned(),
         ]
     );
 
-    // Once #42 is persisted in canonical form and #99 is in-flight, re-scanning yields nothing.
-    let existing = vec![ChatPullRequest {
-        number: 42,
-        repo: "octo/sage".into(),
-        url: "https://github.com/octo/sage/pull/42".into(),
-        title: Some("Fix".into()),
-        state: PullRequestState::Open,
-        head_ref: None,
-        base_ref: None,
-        author: None,
-        body_preview: None,
-        fetched_at_ms: Some(1),
-    }];
-    let mut in_flight = HashSet::new();
-    in_flight.insert("https://github.com/octo/sage/pull/99".to_owned());
-    assert!(extract_pending_github_pr_urls(&page, Some(&existing), &in_flight).is_empty());
+    // C4: scanning past 8 distinct PR URLs in one chat does not drop the 9th+.
+    let many_text = (1..=10)
+        .map(|n| format!("https://github.com/octo/sage/pull/{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut many_page = page;
+    many_page.turns.as_mut_slice()[0].items.as_mut_slice()[0].content = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", &many_text).unwrap(),
+        phase: None,
+    };
+    let extracted = extract_github_pr_urls(&many_page);
+    assert_eq!(extracted.len(), 10, "scan must not truncate at 8 URLs");
+    assert_eq!(extracted[8], "https://github.com/octo/sage/pull/9");
 }
 
 #[gpui::test]

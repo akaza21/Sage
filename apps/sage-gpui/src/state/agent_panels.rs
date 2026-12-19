@@ -13,6 +13,7 @@ impl WorkbenchState {
     pub fn set_overview_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.overview_open != open {
             self.overview_open = open;
+            self.sync_branch_pull_requests();
             cx.notify();
         }
     }
@@ -21,6 +22,7 @@ impl WorkbenchState {
     pub fn set_overview_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.overview_dock.popover_open != open {
             self.overview_dock.popover_open = open;
+            self.sync_branch_pull_requests();
             cx.notify();
         }
     }

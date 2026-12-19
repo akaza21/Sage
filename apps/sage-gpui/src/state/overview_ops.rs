@@ -1,119 +1,11 @@
-//! Overview dismissal, Goal mutation, Git repo refresh, Image/Diagram Lightbox,
+//! Overview dismissal, Goal mutation, Image/Diagram Lightbox,
 //! and referenced-thread return pill helpers on `WorkbenchState`.
 
-use std::collections::HashSet;
-
 use gpui::Context;
-use sage_acp_service::pull_requests::parse_github_pr_url;
-use sage_workbench_store::ChatPullRequest;
 
 use super::{ImageLightboxState, LightboxImageItem, ReferencedThreadReturn, WorkbenchState};
 
-const MAX_IN_FLIGHT_PR_URLS: usize = 128;
-
-/// Extracts canonical GitHub PR URLs (`https://github.com/owner/repo/pull/N`) mentioned in `page`
-/// that are not already persisted in `existing` or currently being resolved in `in_flight`.
-pub fn extract_pending_github_pr_urls(
-    page: &sage_acp_store::AcpChatPage,
-    existing: Option<&[ChatPullRequest]>,
-    in_flight: &HashSet<String>,
-) -> Vec<String> {
-    let mut urls: Vec<String> = Vec::new();
-    for turn in page.turns.as_slice() {
-        for item in turn.items.as_slice() {
-            let text = match &item.content {
-                sage_acp_store::ItemContent::Text { text, .. }
-                | sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
-                _ => continue,
-            };
-            for token in text.split_whitespace() {
-                let clean = token.trim_matches(|c: char| "()[]<>\"'.,;".contains(c));
-                if !clean.contains("/pull/") {
-                    continue;
-                }
-                let Some(pr_ref) = parse_github_pr_url(clean) else {
-                    continue;
-                };
-                if !urls.iter().any(|u| u == &pr_ref.url)
-                    && !in_flight.contains(&pr_ref.url)
-                    && !existing.is_some_and(|list| list.iter().any(|p| p.url == pr_ref.url))
-                {
-                    urls.push(pr_ref.url);
-                    if urls.len() >= 8 {
-                        return urls;
-                    }
-                }
-            }
-        }
-    }
-    urls
-}
-
 impl WorkbenchState {
-    pub(crate) fn is_git_auto_refreshing(&self) -> bool {
-        self.async_refresh.git_refresh_task.is_some()
-    }
-
-    pub(super) fn clear_in_flight_pr_urls(&mut self, chat_id: &str, synced_urls: &[String]) {
-        if let Some(set) = self.in_flight_pr_urls.get_mut(chat_id) {
-            for url in synced_urls {
-                set.remove(url);
-            }
-            if set.is_empty() {
-                self.in_flight_pr_urls.remove(chat_id);
-            }
-        }
-    }
-
-    pub(crate) fn has_in_flight_prs_for_chat(&self, chat_id: Option<&str>) -> bool {
-        chat_id.is_some_and(|cid| {
-            self.in_flight_pr_urls
-                .get(cid)
-                .is_some_and(|s| !s.is_empty())
-        })
-    }
-
-    pub fn refresh_active_repositories_if_needed(&mut self, cx: &mut Context<Self>) {
-        if !self.is_active_project_private()
-            && self.repositories.roots.is_empty()
-            && let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone())
-        {
-            self.refresh_active_repositories_async(pid, cx);
-        }
-    }
-
-    pub(crate) fn refresh_active_repositories_async(
-        &mut self,
-        project_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.async_refresh.git_refresh_gen = self.async_refresh.git_refresh_gen.wrapping_add(1);
-        let refresh_gen = self.async_refresh.git_refresh_gen;
-        let rt = self.runtime.clone();
-        let pid = project_id.clone();
-        self.async_refresh.git_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let status = cx
-                .background_executor()
-                .spawn(async move { rt.git_status(&pid).ok() })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.async_refresh.git_refresh_gen != refresh_gen {
-                    return;
-                }
-                s.async_refresh.git_refresh_task = None;
-                if let Some(status) = status
-                    && s.active_project
-                        .as_ref()
-                        .is_some_and(|p| p.id == project_id)
-                {
-                    s.repositories = status;
-                    s.git_revision = s.git_revision.wrapping_add(1);
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
     /// Triggers a native session Goal mutation (`Pause` / `Clear`) for the active chat.
     pub fn mutate_active_goal(
         &mut self,
@@ -342,49 +234,5 @@ impl WorkbenchState {
             }
             self.select_chat_in_project(&origin.project_id, origin.chat_id, cx);
         }
-    }
-
-    /// Refreshes cached PRs for all visible rail chats (fast local SQLite lookup).
-    pub fn refresh_chat_pull_requests_cache(&mut self) {
-        self.chat_pull_requests.clear();
-        for container in self.projects.iter().chain(self.unscoped_chats.iter()) {
-            for chat in &container.rail_chats {
-                let prs = self.runtime.chat_pull_requests(&chat.id);
-                if !prs.is_empty() {
-                    self.chat_pull_requests.insert(chat.id.clone(), prs);
-                }
-            }
-        }
-    }
-
-    /// Scans a loaded chat's turns for newly mentioned GitHub PR URLs and resolves them off-thread.
-    pub(super) fn scan_chat_pull_requests(
-        &mut self,
-        chat_id: &str,
-        page: &sage_acp_store::AcpChatPage,
-    ) {
-        let empty = HashSet::new();
-        let existing_in_flight = self.in_flight_pr_urls.get(chat_id).unwrap_or(&empty);
-        let urls = extract_pending_github_pr_urls(
-            page,
-            self.chat_pull_requests.get(chat_id).map(Vec::as_slice),
-            existing_in_flight,
-        );
-        if urls.is_empty() {
-            return;
-        }
-        let total: usize = self.in_flight_pr_urls.values().map(HashSet::len).sum();
-        if total >= MAX_IN_FLIGHT_PR_URLS {
-            self.in_flight_pr_urls.clear();
-        }
-        let entry = self
-            .in_flight_pr_urls
-            .entry(chat_id.to_owned())
-            .or_default();
-        for url in &urls {
-            entry.insert(url.clone());
-        }
-        self.runtime
-            .sync_chat_pull_requests_async(chat_id.to_owned(), urls);
     }
 }
