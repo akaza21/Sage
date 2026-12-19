@@ -4,6 +4,7 @@ use super::*;
 
 impl AcpService {
     pub fn shutdown_blocking(&self) -> Result<(), sage_acp_runtime::HostError> {
+        self.delegation.shutdown();
         self.idle_release.stop();
         self.file_stages
             .lock()
@@ -135,6 +136,7 @@ impl AcpService {
 
 impl Drop for AcpService {
     fn drop(&mut self) {
+        self.delegation.shutdown();
         self.browser_attachments.retire_all();
         self.clear_lane_channels();
         let started = Instant::now();

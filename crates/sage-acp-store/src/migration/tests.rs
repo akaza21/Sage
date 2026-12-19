@@ -1299,6 +1299,7 @@ fn fresh_schema_equals_a_v6_schema_upgraded_in_place() {
     turn_app_closed_reason::apply(&mut upgraded).unwrap();
     chat_project_move_guard::apply(&mut upgraded).unwrap();
     fork_rebind_identity_guard::apply(&mut upgraded).unwrap();
+    delegation_delivery::apply(&mut upgraded).unwrap();
     let upgraded_fingerprint = database_fingerprint(&upgraded).unwrap();
 
     assert_eq!(
@@ -1308,6 +1309,88 @@ fn fresh_schema_equals_a_v6_schema_upgraded_in_place() {
     assert_eq!(
         fresh_fingerprint.schema_sha256,
         upgraded_fingerprint.schema_sha256
+    );
+}
+
+#[test]
+fn v41_delegation_delivery_upgrade_maps_active_to_running_and_preserves_rows() {
+    let directory = TestDir::new();
+    {
+        let mut source = Connection::open(directory.database()).unwrap();
+        schema_upgrade::build_fresh_v18(&mut source).unwrap();
+        workspace_changes::apply(&mut source).unwrap();
+        title_provenance::apply(&mut source).unwrap();
+        session_scope::apply(&mut source).unwrap();
+        notifications::apply(&mut source).unwrap();
+        config_choices::apply(&mut source).unwrap();
+        session_resume_link::apply(&mut source).unwrap();
+        title_source::apply(&mut source).unwrap();
+        session_facts_turn_index::apply(&mut source).unwrap();
+        operation_terminal_index::apply(&mut source).unwrap();
+        turn_undo_intent_indexes::apply(&mut source).unwrap();
+        imported_history::apply(&mut source).unwrap();
+        session_capabilities::apply(&mut source).unwrap();
+        child_thread_states::apply(&mut source).unwrap();
+        private_projects::apply(&mut source).unwrap();
+        sign_in_evidence_indexes::apply(&mut source).unwrap();
+        agent_file_writes::apply(&mut source).unwrap();
+        catalog_capabilities::apply(&mut source).unwrap();
+        turn_usage_limit_reset::apply(&mut source).unwrap();
+        delegation_and_limits::apply(&mut source).unwrap();
+        item_updated_index::apply(&mut source).unwrap();
+        turn_app_closed_reason::apply(&mut source).unwrap();
+        chat_project_move_guard::apply(&mut source).unwrap();
+        fork_rebind_identity_guard::apply(&mut source).unwrap();
+        assert_eq!(
+            fingerprint::classify_connection(&source).unwrap(),
+            SchemaClass::CurrentForkRebindIdentityGuard
+        );
+        source
+            .execute_batch(
+                "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at)
+                 VALUES('p1','Proj',1,1,1);
+                 INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at)
+                 VALUES('parent','p1',0,'Parent',1,1),
+                       ('child-active','p1',1,'Active',1,2),
+                       ('child-done','p1',2,'Done',1,3);
+                 INSERT INTO delegated_subthreads(
+                   child_chat_id,project_id,parent_chat_id,root_chat_id,depth,role,
+                   access_mode,workspace_mode,lifecycle,created_at,updated_at
+                 ) VALUES
+                   ('child-active','p1','parent','parent',1,'review','readOnly','readOnly','active',10,20),
+                   ('child-done','p1','parent','parent',1,'research','readOnly','readOnly','completed',11,30);",
+            )
+            .unwrap();
+    }
+
+    let upgraded = open_or_migrate(&directory.database()).unwrap();
+    assert_eq!(
+        fingerprint::classify_connection(&upgraded).unwrap(),
+        crate::migration::fingerprint::CURRENT_SCHEMA
+    );
+    let active_row: (String, String, i64, Option<i64>) = upgraded
+        .query_row(
+            "SELECT lifecycle, wake_mode, settle_generation, last_progress_at
+             FROM delegated_subthreads WHERE child_chat_id='child-active'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(active_row, ("running".into(), "always".into(), 0, Some(20)));
+    let done_lifecycle: String = upgraded
+        .query_row(
+            "SELECT lifecycle FROM delegated_subthreads WHERE child_chat_id='child-done'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(done_lifecycle, "completed");
+    assert!(
+        upgraded
+            .query_row("PRAGMA foreign_key_check", [], |_| Ok(true))
+            .optional()
+            .unwrap()
+            .is_none()
     );
 }
 

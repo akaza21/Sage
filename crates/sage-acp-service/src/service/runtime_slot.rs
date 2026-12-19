@@ -55,6 +55,8 @@ pub(super) struct RuntimeSlot {
     pub usage: Arc<sage_acp_protocol::usage::UsageChannel>,
     pub harness_access: super::harness_access::HarnessAccessSlot,
     pub(super) launched_full_access: std::sync::atomic::AtomicBool,
+    pub(super) agents_listener:
+        Mutex<Option<crate::delegation::mcp_transport::AgentsMcpStopHandle>>,
 }
 
 impl RuntimeSlot {
@@ -68,6 +70,7 @@ impl RuntimeSlot {
             usage: Arc::default(),
             harness_access: Default::default(),
             launched_full_access: std::sync::atomic::AtomicBool::new(false),
+            agents_listener: Mutex::new(None),
         }
     }
 
