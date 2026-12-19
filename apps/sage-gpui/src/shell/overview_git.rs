@@ -10,12 +10,14 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_workbench_store::ChatPullRequest;
 
 use super::overview_tasks::count_pill;
-use crate::state::{RightPaneLens, WorkbenchState};
+use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
+/// One Overview `Artifacts` row: a real artifact (`artifact_id`) switches the right pane to
+/// that exact artifact; the trailing changed-files row (`None`) opens `Changes`.
 pub(super) struct OverviewArtifactRow {
     pub label: String,
-    pub lens: RightPaneLens,
+    pub artifact_id: Option<String>,
 }
 
 pub(super) fn render_artifacts_section(
@@ -48,8 +50,8 @@ pub(super) fn render_artifacts_section(
 
     for (idx, row) in artifacts.iter().enumerate() {
         let st = state.clone();
-        let target_lens = row.lens;
-        let icon = if target_lens == RightPaneLens::Changes {
+        let target = row.artifact_id.clone();
+        let icon = if target.is_none() {
             Icon::new(AssetIcon::FileDiff)
         } else {
             Icon::new(IconName::File)
@@ -57,6 +59,7 @@ pub(super) fn render_artifacts_section(
         sec = sec.child(
             h_flex()
                 .id(SharedString::from(format!("ov-art-{idx}")))
+                .debug_selector(move || format!("ov-art-{idx}"))
                 .h(px(25.0))
                 .px(px(8.0))
                 .gap(px(8.0))
@@ -65,8 +68,11 @@ pub(super) fn render_artifacts_section(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| {
-                        s.open_right_pane_lens(target_lens, cx);
+                    st.update(cx, |s, cx| match target.clone() {
+                        Some(id) => {
+                            s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id(id)), cx);
+                        }
+                        None => s.open_right_pane_lens(RightPaneLens::Changes, cx),
                     });
                 })
                 .child(icon.size(px(12.5)).text_color(palette.text_muted))
@@ -225,6 +231,8 @@ pub(super) fn render_git_github_section(
         for (i, br) in branches.iter().take(4).enumerate() {
             row = row.child(
                 div()
+                    .max_w(px(200.0))
+                    .truncate()
                     .px(px(6.0))
                     .py(px(1.5))
                     .rounded(px(5.0))

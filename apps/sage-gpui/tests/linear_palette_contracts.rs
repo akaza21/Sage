@@ -2,11 +2,12 @@
 //!
 //! Contracts locked in:
 //! 1. Default dark theme equals exact Linear Charcoal tokens (`#09090A` window, `#121213` card,
-//!    `#1A1A1B` elevated/subcard/composer, `#232325` selected, `#5E6AD2` calm indigo accent)
-//!    with zero warm brown shift (`R <= B`) across every neutral surface, border, and text token.
-//! 2. Legacy `UiAppearance::default()` profiles (`preset = "warm"`, `accent = "#3898EC"`)
-//!    seamlessly upgrade to Linear Charcoal + `#5E6AD2` while preserving backwards-compatible
-//!    `DarkThemePreset` parsing and live custom accent overrides.
+//!    `#1A1A1B` elevated/subcard/composer, `#232325` selected) with the canonical Blue accent
+//!    (`#4B8CE6` dark / `#2563EB` light, never Emerald green) and zero warm brown shift
+//!    (`R <= B`) across every neutral surface, border, and text token.
+//! 2. Legacy profiles (`accent = "#3898EC"`) and pre-Blue stored Emerald defaults upgrade to
+//!    Blue once, while a re-picked accent, `DarkThemePreset` parsing, and live custom accent
+//!    overrides are preserved.
 //! 3. WCAG 2.1 AA contrast ratios (>= 4.5:1) pass on primary, body, secondary, muted, and
 //!    placeholder text against canvas & elevated surfaces (and inverse text on accent), and
 //!    `apply_sage_theme_preset` syncs `gpui_component::Theme` tokens with zero neon blue ring.
@@ -86,8 +87,8 @@ fn default_dark_palette_matches_linear_charcoal_with_zero_warm_cast() {
         assert_hex(p.hairline_strong, 0x2f2f32, "hairline_strong");
         assert_hex(p.text_primary, 0xececed, "text_primary");
         assert_hex(p.text_secondary, 0xa1a1a6, "text_secondary");
-        assert_hex(p.accent, 0x5e6ad2, "accent");
-        assert_hex(p.accent_hover, 0x6e7ae2, "accent_hover");
+        assert_hex(p.accent, 0x4b8ce6, "accent");
+        assert_hex(p.accent_hover, 0x6fa3eb, "accent_hover");
         assert!((p.accent_surface.a - 0.14).abs() < 0.01);
 
         for (name, color) in [
@@ -129,8 +130,11 @@ fn legacy_profiles_upgrade_to_linear_charcoal_while_preserving_preset_parsing() 
         assert_eq!(DarkThemePreset::from_preset_str(raw), expected);
     }
 
-    assert_eq!(ACCENT_SWATCHES[0].id, "indigo");
-    assert_eq!(ACCENT_SWATCHES[0].dark_hex, "#5E6AD2");
+    assert_eq!(ACCENT_SWATCHES[0].id, "blue");
+    assert_eq!(
+        (ACCENT_SWATCHES[0].dark_hex, ACCENT_SWATCHES[0].light_hex),
+        ("#4B8CE6", "#2563EB")
+    );
     assert_eq!(swatch_for_hex("#5E6AD2").map(|s| s.id), Some("indigo"));
     assert_eq!(swatch_for_hex("#3898EC").map(|s| s.id), Some("blue"));
 
@@ -143,7 +147,9 @@ fn legacy_profiles_upgrade_to_linear_charcoal_while_preserving_preset_parsing() 
     );
     assert_hex(upgraded.window, 0x09090a, "upgraded window");
     assert_hex(upgraded.card, 0x121213, "upgraded card");
-    assert_hex(upgraded.accent, 0x5e6ad2, "upgraded calm indigo accent");
+    assert_hex(upgraded.accent, 0x4b8ce6, "upgraded default Blue accent");
+    let light = SagePalette::for_ui_theme(UiTheme::Light);
+    assert_hex(light.accent, 0x2563eb, "default light Blue accent");
 
     let mut custom = UiAppearance::default();
     custom.dark_theme.accent = "#34D399".to_owned();
@@ -153,11 +159,11 @@ fn legacy_profiles_upgrade_to_linear_charcoal_while_preserving_preset_parsing() 
 
     // Clicking every Curated Theme applies its exact calibrated palette cleanly.
     for (id, exp_card, exp_accent, exp_hover) in [
-        ("linear-charcoal", 0x121213, 0x5e6ad2, Some(0x6e7ae2)),
+        ("linear-charcoal", 0x121213, 0x4b8ce6, Some(0x6fa3eb)),
         ("obsidian", 0x070708, 0xa78bfa, None),
         ("warm-slate", 0x121213, 0x34d399, None),
-        ("light", 0xffffff, 0x4f5bd5, Some(0x434ec2)),
-        ("system", 0x121213, 0x5e6ad2, Some(0x6e7ae2)),
+        ("light", 0xffffff, 0x2563eb, Some(0x1451d8)),
+        ("system", 0x121213, 0x4b8ce6, Some(0x6fa3eb)),
     ] {
         let curated = CURATED_THEMES.iter().find(|t| t.id == id).expect(id);
         let mut app = UiAppearance {
@@ -204,7 +210,7 @@ fn linear_charcoal_and_light_pass_wcag_aa_contrast() {
     let inv_ratio = contrast_ratio(dark.text_inverse, dark.accent);
     assert!(
         inv_ratio >= 4.5,
-        "text_inverse on Linear Indigo accent contrast {inv_ratio:.2}:1 must be >= 4.5:1"
+        "text_inverse on Blue accent contrast {inv_ratio:.2}:1 must be >= 4.5:1"
     );
 
     let light = SagePalette::light();
@@ -236,7 +242,7 @@ fn gpui_component_theme_syncs_linear_charcoal_without_bright_blue_ring(cx: &mut 
         assert_hex(theme.colors.muted, 0x1a1a1b, "theme.muted");
         assert_hex(theme.colors.border, 0x222223, "theme.border");
         assert_hex(theme.colors.ring, 0x2f2f32, "theme.ring (no neon blue)");
-        assert_hex(theme.colors.primary, 0x5e6ad2, "theme.primary");
+        assert_hex(theme.colors.primary, 0x4b8ce6, "theme.primary");
         assert_eq!(theme.colors.scrollbar.a, 0.0, "transparent scrollbar track");
         assert!(theme.colors.scrollbar_thumb.a > 0.0 && theme.colors.scrollbar_thumb.a <= 0.2);
     });

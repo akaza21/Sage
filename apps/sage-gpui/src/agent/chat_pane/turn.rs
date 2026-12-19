@@ -27,9 +27,7 @@ use super::plan_card::{
 };
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_working_turn_indicator;
-use super::turn_items::{
-    TurnRenderCtx, render_final_md, render_turn_plan_proceed, render_working_item,
-};
+use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
@@ -356,10 +354,6 @@ pub(super) fn render_turn(
             &pane_ref.state,
             palette,
         ));
-    }
-
-    if let Some(el) = render_turn_plan_proceed(pane_ref, vm, turn, &by_id, ctx, palette) {
-        col = col.child(el);
     }
 
     let show_terminal_banner = should_render_turn_terminal_banner(

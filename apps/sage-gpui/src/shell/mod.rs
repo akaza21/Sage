@@ -19,6 +19,7 @@ mod overview;
 mod overview_actions;
 mod overview_git;
 mod overview_goal;
+mod overview_model;
 mod overview_sections;
 mod overview_tasks;
 mod quick_open;
@@ -61,7 +62,10 @@ pub use self::keybindings::{
     ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 use self::overlays::OverlayHost;
-pub(crate) use self::overview::{OVERVIEW_PANEL_W, render_overview_panel};
+pub(crate) use self::overview::{
+    OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel, render_overview_toggle,
+};
+pub use self::overview_model::overview_unit_count;
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
@@ -163,7 +167,7 @@ impl WorkbenchView {
                     snap.lightbox.is_some(),
                     snap.window_mode,
                     snap.active_project.as_ref().map(|p| p.id.clone()),
-                    (snap.overview_open && snap.window_mode == WorkbenchWindowMode::Agent)
+                    (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
                     snap.projection_revision,

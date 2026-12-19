@@ -1,4 +1,4 @@
-//! TitleBar helpers: theme toggle, active titles, overview badge count,
+//! TitleBar helpers: theme toggle, active titles,
 //! Editor Command Center pill, and `[ Agent | Editor ]` mode radiogroup.
 
 use gpui::{
@@ -8,8 +8,6 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
-use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_store::ItemContent;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
@@ -79,30 +77,6 @@ pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
         Some(project) if project.name.trim().is_empty() => "Search files".to_owned(),
         Some(project) => project.name.clone(),
     }
-}
-
-pub(super) fn overview_count(snap: &WorkbenchState) -> usize {
-    let Some(loaded) = snap
-        .active_chat_id
-        .as_deref()
-        .and_then(|cid| snap.chat_pages.get(cid))
-    else {
-        return 0;
-    };
-    let pending = usize::from(loaded.page.turns.as_slice().iter().any(|turn| {
-        turn.items.as_slice().iter().any(|item| {
-            matches!(
-                item.content,
-                ItemContent::PermissionRequest {
-                    state: ServerRequestState::Received | ServerRequestState::Asked,
-                    ..
-                }
-            )
-        })
-    }));
-    snap.active_chat_edited_files(false).len()
-        + pending
-        + usize::from(loaded.view.cancellable_turn_id.is_some())
 }
 
 /// Optical-size-preserving icon button for the `40px` TitleBar (`28×28`, `rounded(7)`)
@@ -274,7 +248,7 @@ pub(super) fn render_window_controls(
             palette.row_hover
         };
         let hover_fg = if danger {
-            palette.text_inverse
+            gpui::white()
         } else {
             palette.text_primary
         };

@@ -31,14 +31,14 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
     CuratedTheme {
         id: "linear-charcoal",
         label: "Linear Charcoal",
-        caption: "Deep charcoal & indigo",
+        caption: "Deep charcoal & blue",
         ui_theme: UiTheme::Dark,
         dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#5E6AD2",
-        light_accent_hex: "#4F5BD5",
+        dark_accent_hex: "#4B8CE6",
+        light_accent_hex: "#2563EB",
         shell_rgb: 0x09090A,
         surface_rgb: 0x1A1A1B,
-        accent_rgb: 0x5E6AD2,
+        accent_rgb: 0x4B8CE6,
         is_split_preview: false,
     },
     CuratedTheme {
@@ -73,11 +73,11 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
         caption: "Crisp daylight paper",
         ui_theme: UiTheme::Light,
         dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#5E6AD2",
-        light_accent_hex: "#4F5BD5",
+        dark_accent_hex: "#4B8CE6",
+        light_accent_hex: "#2563EB",
         shell_rgb: 0xF4F4F5,
         surface_rgb: 0xFFFFFF,
-        accent_rgb: 0x4F5BD5,
+        accent_rgb: 0x2563EB,
         is_split_preview: false,
     },
     CuratedTheme {
@@ -86,11 +86,11 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
         caption: "Match OS appearance",
         ui_theme: UiTheme::System,
         dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#5E6AD2",
-        light_accent_hex: "#4F5BD5",
+        dark_accent_hex: "#4B8CE6",
+        light_accent_hex: "#2563EB",
         shell_rgb: 0x09090A,
         surface_rgb: 0xF4F4F5,
-        accent_rgb: 0x5E6AD2,
+        accent_rgb: 0x4B8CE6,
         is_split_preview: true,
     },
 ];
@@ -198,7 +198,7 @@ fn render_theme_tile(
                             .h(px(5.0))
                             .w(px(14.0))
                             .rounded_full()
-                            .bg(rgb(0x4F5BD5)),
+                            .bg(rgb(0x2563EB)),
                     ),
             )
             .into_any_element()

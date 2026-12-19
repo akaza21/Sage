@@ -12,6 +12,7 @@ pub(crate) mod dispatch;
 mod footer;
 mod inline_popovers;
 mod location_menus;
+mod model_drill;
 mod model_flyouts;
 mod model_menu;
 mod model_menu_parts;

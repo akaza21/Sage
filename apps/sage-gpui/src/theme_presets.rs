@@ -26,19 +26,21 @@ pub struct AccentSwatch {
     pub light_hex: &'static str,
 }
 
-/// Curated Linear / Sage accent color swatches with tuned dark & light hex values.
+/// Curated Linear / Sage accent color swatches with tuned dark & light hex values. Blue is the
+/// canonical default; green (Emerald) is an explicit pick only, since green otherwise means Git
+/// additions, diff `+` lines, and pass indicators.
 pub const ACCENT_SWATCHES: &[AccentSwatch] = &[
-    AccentSwatch {
-        id: "indigo",
-        label: "Indigo",
-        dark_hex: "#5E6AD2",
-        light_hex: "#4F5BD5",
-    },
     AccentSwatch {
         id: "blue",
         label: "Blue",
         dark_hex: "#4B8CE6",
         light_hex: "#2563EB",
+    },
+    AccentSwatch {
+        id: "indigo",
+        label: "Indigo",
+        dark_hex: "#5E6AD2",
+        light_hex: "#4F5BD5",
     },
     AccentSwatch {
         id: "emerald",
@@ -95,7 +97,7 @@ fn is_legacy_default_accent(is_dark: bool, rgb_val: u32) -> bool {
 pub fn swatch_for_hex(hex: &str) -> Option<&'static AccentSwatch> {
     let upper = hex.trim().to_ascii_uppercase();
     if matches!(upper.as_str(), "#6E7BF2" | "#4F46E5") {
-        return ACCENT_SWATCHES.first();
+        return ACCENT_SWATCHES.iter().find(|sw| sw.id == "indigo");
     }
     if matches!(upper.as_str(), "#3898EC" | "#4C9DF3") {
         return ACCENT_SWATCHES.iter().find(|sw| sw.id == "blue");
@@ -321,9 +323,9 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
         hsla(240.0 / 360.0, 0.04, 0.0, 0.16)
     };
     c.scrollbar_thumb_hover = if palette.is_dark {
-        hsla(240.0 / 360.0, 0.04, 1.0, 0.26)
+        hsla(240.0 / 360.0, 0.04, 1.0, 0.22)
     } else {
-        hsla(240.0 / 360.0, 0.04, 0.0, 0.28)
+        hsla(240.0 / 360.0, 0.04, 0.0, 0.24)
     };
     c.danger = palette.danger;
     c.success = palette.success;
@@ -331,4 +333,25 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.link = palette.accent_text;
     c.link_hover = palette.accent_hover;
     global.tokens = (&global.colors).into();
+}
+
+/// Resting / hovered-or-dragged scrollbar thumb widths: hover only nudges the thumb from 4 to
+/// 5px instead of Base's fat 6 -> 8px expansion.
+pub const SCROLLBAR_THUMB_W: f32 = 4.0;
+pub const SCROLLBAR_THUMB_HOVER_W: f32 = 5.0;
+const SCROLLBAR_THUMB_INSET: f32 = 3.0;
+
+/// Re-projects gpui-component's Base scrollbar theme with ultra-slim thumbs. Must run after
+/// `Theme::sync_base`, which rebuilds the Base theme with default widths.
+pub(super) fn apply_slim_scrollbars(cx: &mut gpui::App) {
+    let base = gpui_base::Theme::global_mut(cx);
+    let styles = base.scrollbar.styles().clone();
+    let slim = |w: f32| {
+        move |t: gpui_base::ScrollbarThumbStyle| t.width(px(w)).inset(px(SCROLLBAR_THUMB_INSET))
+    };
+    let styles = styles
+        .thumb(slim(SCROLLBAR_THUMB_W))
+        .thumb_hover(slim(SCROLLBAR_THUMB_HOVER_W))
+        .thumb_active(slim(SCROLLBAR_THUMB_HOVER_W));
+    base.scrollbar = base.scrollbar.clone().with_styles(styles);
 }

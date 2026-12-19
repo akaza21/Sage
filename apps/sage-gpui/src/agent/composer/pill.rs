@@ -230,6 +230,7 @@ pub(super) fn render_composer_pill(
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("comp-model-{slot_tag}")))
+                            .debug_selector(move || format!("comp-model-{slot_tag}"))
                             .h(px(28.0))
                             .min_w_0()
                             .flex_shrink(1.0)

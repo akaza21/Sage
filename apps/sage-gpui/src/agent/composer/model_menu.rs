@@ -1,6 +1,7 @@
 //! Cascading Harness -> Model -> Effort selector:
 //! 4 stacked harness tabs (`Claude | Codex | Antigravity | Pi`), `<Harness> · most used`,
-//! cascading `More models >` / `Older models >` / `Effort >`, and `Manage harnesses…`.
+//! `More models >` / `Older models >` / `Effort >`, and `Manage harnesses…`. Wide panes cascade
+//! side-by-side flyouts; narrow panes drill in place inside one bounded card.
 
 use std::collections::HashSet;
 
@@ -12,12 +13,14 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
+use super::model_drill::{DRILL_CARD_MAX_H, DRILL_CARD_W, DrillProps, render_drill_body};
 use super::model_flyouts::{
     HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar,
     render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
-    render_effort_bar, render_effort_card, render_manage_bar, render_model_empty_state,
+    render_effort_bar, render_effort_card, render_effort_rows, render_manage_bar,
+    render_model_empty_state,
 };
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
@@ -143,59 +146,62 @@ pub(super) fn render_model_popover(
     }
     if !more_models.is_empty() {
         let (hover_c, click_c) = (composer.clone(), composer.clone());
+        let more_id = format!("m-more-btn-{slot_tag}");
+        let more_dbg = more_id.clone();
         models_sec = models_sec.child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("m-more-btn-{slot_tag}")),
-                palette,
-            )
-            .rounded(px(8.0))
-            .when(more_open, |d| d.bg(palette.row_selected))
-            .on_hover(move |&entered, _, cx| {
-                if entered {
-                    hover_c.update(cx, |c, cx| {
-                        if !matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older) {
-                            c.set_model_flyout(ModelFlyout::More, true, cx);
+            crate::popover::popover_menu_row_shell(SharedString::from(more_id), palette)
+                .debug_selector(move || more_dbg.clone())
+                .rounded(px(8.0))
+                .when(more_open, |d| d.bg(palette.row_selected))
+                .when(!props.narrow, |d| {
+                    d.on_hover(move |&entered, _, cx| {
+                        if entered {
+                            hover_c.update(cx, |c, cx| {
+                                if !matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older)
+                                {
+                                    c.set_model_flyout(ModelFlyout::More, true, cx);
+                                }
+                            });
                         }
-                    });
-                }
-            })
-            .on_click(move |_, _, cx| {
-                click_c.update(cx, |c, cx| {
-                    let next = if !c.flyout_from_hover
-                        && matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older)
-                    {
-                        ModelFlyout::None
-                    } else {
-                        ModelFlyout::More
-                    };
-                    c.set_model_flyout(next, false, cx);
-                });
-            })
-            .child(
-                h_flex()
-                    .w(px(14.0))
-                    .justify_center()
-                    .flex_shrink_0()
-                    .when(in_more, |d| {
-                        d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.5))
-                    .text_color(if more_open {
-                        palette.text_primary
-                    } else {
-                        palette.text_body
                     })
-                    .child("More models"),
-            )
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .size(px(12.0))
-                    .text_color(palette.text_dim),
-            ),
+                })
+                .on_click(move |_, _, cx| {
+                    click_c.update(cx, |c, cx| {
+                        let next = if !c.flyout_from_hover
+                            && matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older)
+                        {
+                            ModelFlyout::None
+                        } else {
+                            ModelFlyout::More
+                        };
+                        c.set_model_flyout(next, false, cx);
+                    });
+                })
+                .child(
+                    h_flex()
+                        .w(px(14.0))
+                        .justify_center()
+                        .flex_shrink_0()
+                        .when(in_more, |d| {
+                            d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.5))
+                        .text_color(if more_open {
+                            palette.text_primary
+                        } else {
+                            palette.text_body
+                        })
+                        .child("More models"),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(12.0))
+                        .text_color(palette.text_dim),
+                ),
         );
     }
 
@@ -222,6 +228,7 @@ pub(super) fn render_model_popover(
     let effort_sec = (!is_not_installed).then(|| {
         render_effort_bar(
             supports_effort,
+            !props.narrow,
             effort_open,
             effort_label,
             slot_tag,
@@ -238,20 +245,51 @@ pub(super) fn render_model_popover(
         composer,
     );
 
-    let main_card = v_flex()
-        .w(px(if props.narrow { 340.0 } else { 384.0 }))
+    let card = v_flex()
         .bg(palette.popover)
         .rounded(px(13.0))
         .border_1()
         .border_color(palette.hairline_strong)
         .shadow_lg()
         .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(harness_bar)
-        .child(div().h(px(1.0)).bg(palette.hairline).mx(px(8.0)))
-        .child(models_sec)
-        .when_some(effort_sec, |d, sec| d.child(sec))
-        .child(manage_sec);
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let root = |card: gpui::Div| {
+        card.child(harness_bar)
+            .child(div().h(px(1.0)).bg(palette.hairline).mx(px(8.0)))
+            .child(models_sec)
+            .when_some(effort_sec, |d, sec| d.child(sec))
+            .child(manage_sec)
+    };
+
+    if props.narrow {
+        let drill = render_drill_body(
+            &DrillProps {
+                flyout: props.flyout,
+                more_models,
+                older_models,
+                effort_levels: &effort_levels,
+                selected_model_id: effective_model_id,
+                selected_effort: props.selected_effort,
+                in_older,
+                chat_key: props.chat_key,
+                slot_tag,
+            },
+            palette,
+            state,
+            composer,
+        );
+        let dbg = format!("m-picker-card-{slot_tag}");
+        let card = card
+            .debug_selector(move || dbg.clone())
+            .w(px(DRILL_CARD_W))
+            .max_w_full()
+            .max_h(px(DRILL_CARD_MAX_H));
+        return match drill {
+            Some(body) => card.child(body),
+            None => root(card),
+        }
+        .into_any_element();
+    }
 
     let more_card = more_open.then(|| {
         render_more_models_card(
@@ -281,7 +319,7 @@ pub(super) fn render_model_popover(
         )
     });
     let effort_card = effort_open.then(|| {
-        render_effort_card(
+        let rows = render_effort_rows(
             &effort_levels,
             props.selected_effort,
             props.chat_key,
@@ -289,23 +327,13 @@ pub(super) fn render_model_popover(
             palette,
             state,
             composer,
-        )
+        );
+        render_effort_card(rows, palette)
     });
-
-    if props.narrow {
-        return v_flex()
-            .gap(px(6.0))
-            .items_start()
-            .when_some(older_card, |d, c| d.child(c))
-            .when_some(more_card, |d, c| d.child(c))
-            .when_some(effort_card, |d, c| d.child(c))
-            .child(main_card)
-            .into_any_element();
-    }
 
     h_flex()
         .items_end()
-        .child(main_card)
+        .child(root(card.w(px(384.0))))
         .when_some(more_card, |d, c| {
             d.child(div().pl(px(6.0)).pb(px(40.0)).child(c))
         })

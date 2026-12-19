@@ -3,11 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement as _, Styled, div, hsla, prelude::FluentBuilder as _,
-    px,
-};
+use gpui::{AnyElement, App, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -189,40 +185,81 @@ pub(super) fn render_session_notices_strip(
     strip.into_any_element()
 }
 
-/// Transcript column width below which Overview docks above the chat instead of beside it.
-const OVERVIEW_MIN_CHAT_W: f32 = 480.0;
+/// Narrowest transcript column kept beside a docked Overview (`260 + 8 + 440 = 708px`).
+const OVERVIEW_MIN_CHAT_W: f32 = 440.0;
+/// Once docked, Overview stays docked until the pane shrinks this far below the threshold,
+/// so scrollbar/probe jitter at the boundary never flips placement.
+const OVERVIEW_DOCK_HYSTERESIS: f32 = 24.0;
+const OVERVIEW_POPOVER_ID: &str = "overview-popover";
 
-/// Docks Overview beside the chat when the measured pane width (column plus the side panel if
-/// docked last frame) fits both, so placement never oscillates or trusts a stale estimate.
+/// Responsive Overview placement for the pane that owns chat controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OverviewPlacement {
+    /// Not the owning pane, or Overview is switched off on a wide pane.
+    Hidden,
+    /// Persistent non-modal card docked right of the transcript column.
+    Docked,
+    /// Too narrow to dock: transcript + composer keep the full width, and Overview lives
+    /// behind the chat header toggle as a floating popover.
+    Collapsed { popover_open: bool },
+}
+
+/// Resolves placement from the measured pane width (column plus the side panel if docked last
+/// frame), and records the collapsed state so the titlebar / `Ctrl+Alt+O` toggles target the
+/// floating popover while the pane is narrow.
 pub(super) fn resolve_overview_dock(
     pane: &mut ChatPane,
     owns: bool,
     estimate_w: f32,
-) -> Option<bool> {
+    cx: &mut App,
+) -> OverviewPlacement {
     let side_w = crate::shell::OVERVIEW_PANEL_W + 8.0;
+    let was_docked = pane.overview_docked_right;
     let full_w = pane
         .resize_anchor
         .measured_width_px()
-        .map_or(estimate_w, |w| {
-            if pane.overview_docked_right {
-                w + side_w
-            } else {
-                w
-            }
-        });
-    pane.overview_docked_right = owns && full_w >= side_w + OVERVIEW_MIN_CHAT_W;
-    owns.then_some(pane.overview_docked_right)
+        .map_or(estimate_w, |w| if was_docked { w + side_w } else { w });
+    let slack = if was_docked {
+        OVERVIEW_DOCK_HYSTERESIS
+    } else {
+        0.0
+    };
+    let fits = full_w + slack >= side_w + OVERVIEW_MIN_CHAT_W;
+    let (open, dock) = {
+        let s = pane.state.read(cx);
+        (s.overview_open, s.overview_dock)
+    };
+    pane.overview_docked_right = owns && open && fits;
+    if !owns {
+        return OverviewPlacement::Hidden;
+    }
+    let next = crate::state::OverviewDock {
+        collapsed: !fits,
+        popover_open: dock.popover_open && !fits,
+    };
+    if next != dock {
+        // Plain field write mid-render: the placement below already reflects it.
+        pane.state.update(cx, |s, _| s.overview_dock = next);
+    }
+    match (fits, open) {
+        (false, _) => OverviewPlacement::Collapsed {
+            popover_open: next.popover_open,
+        },
+        (true, true) => OverviewPlacement::Docked,
+        (true, false) => OverviewPlacement::Hidden,
+    }
 }
 
-/// Lays the chat column out beside (wide panes) or beneath (narrow panes) the persistent
-/// Overview panel. There is no scrim: neither region overlaps or intercepts the other's input.
+/// Lays the chat column out beside a docked Overview (wide panes), or alone with the compact
+/// floating Overview popover anchored under the header toggle (narrow panes). There is no
+/// scrim and no full-width banner: the transcript and composer are never pushed off screen.
 pub(super) fn layout_with_overview(
     pane_ref: &ChatPane,
     pane: &Entity<ChatPane>,
     body: AnyElement,
-    overview: Option<(bool, f32)>,
+    (overview, viewport_h): (OverviewPlacement, f32),
     palette: SagePalette,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     let probe = pane_ref
         .resize_anchor
@@ -236,26 +273,52 @@ pub(super) fn layout_with_overview(
         .overflow_hidden()
         .child(probe)
         .child(body);
-    let Some((docked_right, viewport_h)) = overview else {
-        return column.into_any_element();
-    };
-    let top_max_h = (!docked_right).then(|| (viewport_h * 0.36).clamp(160.0, 340.0));
-    let panel = crate::shell::render_overview_panel(&pane_ref.state, palette, top_max_h, cx);
-    let host = if docked_right {
-        let side = div().h_full().flex_shrink_0().py(px(8.0)).pr(px(8.0));
-        h_flex()
-            .items_stretch()
-            .child(column)
-            .child(side.child(panel))
-    } else {
-        let top = div().w_full().flex_shrink_0().px(px(10.0)).pt(px(8.0));
-        v_flex().child(top.child(panel)).child(column)
-    };
-    host.flex_1()
-        .min_h_0()
-        .w_full()
-        .overflow_hidden()
-        .into_any_element()
+    let state = &pane_ref.state;
+    match overview {
+        OverviewPlacement::Docked => {
+            crate::popover::PopoverDismissRegistry::unregister(OVERVIEW_POPOVER_ID, cx);
+            let surface = crate::shell::OverviewSurface::Docked;
+            let panel = crate::shell::render_overview_panel(state, palette, surface, cx);
+            let side = div().h_full().flex_shrink_0().py(px(8.0)).pr(px(8.0));
+            h_flex()
+                .items_stretch()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .child(column)
+                .child(side.child(panel))
+                .into_any_element()
+        }
+        OverviewPlacement::Collapsed { popover_open: true } => {
+            let max_h = (viewport_h * 0.62).clamp(220.0, 560.0);
+            let surface = crate::shell::OverviewSurface::Floating { max_h };
+            let panel = crate::shell::render_overview_panel(state, palette, surface, cx);
+            let dismiss_st = state.clone();
+            let popover = crate::popover::render_anchored_popover(
+                OVERVIEW_POPOVER_ID,
+                div().absolute().top(px(6.0)).right(px(8.0)),
+                panel.into_any_element(),
+                move |cx| {
+                    dismiss_st.update(cx, |s, cx| {
+                        let was_open = s.overview_dock.popover_open;
+                        s.set_overview_popover_open(false, cx);
+                        was_open
+                    })
+                },
+                cx,
+            );
+            column.child(popover).into_any_element()
+        }
+        OverviewPlacement::Collapsed {
+            popover_open: false,
+        } => {
+            crate::popover::PopoverDismissRegistry::unregister(OVERVIEW_POPOVER_ID, cx);
+            column.into_any_element()
+        }
+        // A non-owning split pane must not unregister the owning pane's popover.
+        OverviewPlacement::Hidden => column.into_any_element(),
+    }
 }
 
 pub(super) fn handle_pane_focus_click(
@@ -285,102 +348,6 @@ pub(super) fn handle_pane_focus_click(
         let ta_fh = focus_comp.read(cx).textarea_focus_handle(cx);
         window.focus(&ta_fh, cx);
     }
-}
-
-pub(super) struct CompactPlanProceedProps<'a> {
-    pub slot_tag: &'a str,
-    pub plan_id: &'a str,
-    pub chat_id: &'a str,
-    pub done: usize,
-    pub total: usize,
-    pub show_proceed: bool,
-    pub proceed_prompt: String,
-}
-
-pub(super) fn render_compact_plan_proceed(
-    props: &CompactPlanProceedProps<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let CompactPlanProceedProps {
-        slot_tag,
-        plan_id,
-        chat_id,
-        done,
-        total,
-        show_proceed,
-        ref proceed_prompt,
-    } = *props;
-    let ov_st = state.clone();
-    let go_st = state.clone();
-    let cid = chat_id.to_owned();
-    let prompt_to_send = proceed_prompt.clone();
-    let hover = palette.row_hover;
-    h_flex()
-        .h(px(34.0))
-        .px(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(9.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .child(
-            gpui_component::Icon::new(gpui_kit_assets::IconName::ListChecks)
-                .size(px(13.5))
-                .text_color(palette.accent),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .child(format!("Plan in Overview ({done}/{total} steps)")),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("plan-ov-{slot_tag}-{plan_id}")))
-                .h(px(22.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .text_size(px(11.5))
-                .text_color(palette.text_muted)
-                .on_click(move |_, _, cx| {
-                    ov_st.update(cx, |s, cx| s.set_overview_open(true, cx));
-                })
-                .child("View tasks"),
-        )
-        .when(show_proceed, |row| {
-            row.child(
-                div()
-                    .id(SharedString::from(format!("plan-go-{slot_tag}-{plan_id}")))
-                    .h(px(22.0))
-                    .px(px(10.0))
-                    .rounded(px(6.0))
-                    .bg(palette.accent)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(px(11.5))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(palette.text_inverse)
-                    .on_click(move |_, _, cx| {
-                        let target = cid.clone();
-                        let prompt = prompt_to_send.clone();
-                        go_st.update(cx, |s, cx| {
-                            let _ = s.dispatch_prompt_to_chat(Some(target), prompt, false, cx);
-                        });
-                    })
-                    .child("Proceed"),
-            )
-        })
-        .into_any_element()
 }
 
 pub(super) fn chat_has_live_work(chat: &crate::state::LoadedChat) -> bool {

@@ -198,8 +198,10 @@ pub(super) fn render_model_row(
     let st = state.clone();
     let comp = composer.clone();
     let hover_c = composer.clone();
+    let dbg = props.id.clone();
 
     crate::popover::popover_menu_row_shell(SharedString::from(props.id), palette)
+        .debug_selector(move || dbg.clone())
         .rounded(px(8.0))
         .when(close_flyout_on_hover, |d| {
             d.on_hover(move |&entered, _, cx| {

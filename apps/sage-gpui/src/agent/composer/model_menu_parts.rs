@@ -146,6 +146,7 @@ pub(super) fn render_model_empty_state(
 
 pub(super) fn render_effort_bar(
     supports_effort: bool,
+    hover_opens: bool,
     effort_open: bool,
     effort_label: String,
     slot_tag: &str,
@@ -153,6 +154,7 @@ pub(super) fn render_effort_bar(
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let (eff_hover_c, eff_click_c) = (composer.clone(), composer.clone());
+    let dbg_row = format!("m-effort-row-{slot_tag}");
     div()
         .p(px(6.0))
         .border_t_1()
@@ -165,7 +167,8 @@ pub(super) fn render_effort_bar(
             .rounded(px(8.0))
             .when(effort_open, |d| d.bg(palette.row_selected))
             .when(!supports_effort, |d| d.cursor_default())
-            .when(supports_effort, |d| {
+            .debug_selector(move || dbg_row.clone())
+            .when(supports_effort && hover_opens, |d| {
                 d.on_hover(move |&entered, _, cx| {
                     if entered {
                         eff_hover_c.update(cx, |c, cx| {
@@ -173,7 +176,9 @@ pub(super) fn render_effort_bar(
                         });
                     }
                 })
-                .on_click(move |_, _, cx| {
+            })
+            .when(supports_effort, |d| {
+                d.on_click(move |_, _, cx| {
                     eff_click_c.update(cx, |c, cx| {
                         let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Effort
                         {
@@ -294,7 +299,9 @@ pub(super) fn render_manage_bar(
         .into_any_element()
 }
 
-pub(super) fn render_effort_card(
+/// Effort option rows (`Default` + each harness-listed level), shared by the wide `Effort`
+/// flyout card and the narrow picker's in-place `Effort` drill-down.
+pub(super) fn render_effort_rows(
     effort_levels: &[String],
     selected_effort: Option<&str>,
     chat_key: &str,
@@ -302,18 +309,8 @@ pub(super) fn render_effort_card(
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
-) -> Div {
-    let mut card = v_flex()
-        .w(px(148.0))
-        .p(px(5.0))
-        .gap(px(1.0))
-        .bg(palette.popover)
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+) -> Vec<AnyElement> {
+    let mut rows = Vec::with_capacity(effort_levels.len() + 1);
     for opt in std::iter::once(None).chain(effort_levels.iter().map(Some)) {
         let on = selected_effort == opt.map(String::as_str);
         let id = opt.map_or_else(
@@ -327,8 +324,10 @@ pub(super) fn render_effort_card(
             opt.cloned(),
             chat_key.to_owned(),
         );
-        card = card.child(
+        let dbg = id.clone();
+        rows.push(
             popover_menu_row_shell(SharedString::from(id), palette)
+                .debug_selector(move || dbg.clone())
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
                         s.select_effort_for_chat(&ckey, next_eff.clone(), cx)
@@ -358,8 +357,24 @@ pub(super) fn render_effort_card(
                             palette.text_body
                         })
                         .child(label),
-                ),
+                )
+                .into_any_element(),
         );
     }
-    card
+    rows
+}
+
+pub(super) fn render_effort_card(rows: Vec<AnyElement>, palette: &SagePalette) -> Div {
+    v_flex()
+        .w(px(148.0))
+        .p(px(5.0))
+        .gap(px(1.0))
+        .bg(palette.popover)
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_lg()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(rows)
 }

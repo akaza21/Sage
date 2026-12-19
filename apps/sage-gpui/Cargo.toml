@@ -21,6 +21,7 @@ base64.workspace = true
 gpui.workspace = true
 gpui-platform.workspace = true
 gpui-component.workspace = true
+gpui-base.workspace = true
 gpui-kit-assets.workspace = true
 mermaid-rs-renderer.workspace = true
 sage-acp-core.workspace = true

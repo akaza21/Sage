@@ -48,7 +48,7 @@ const GOOGLE_SANS_FLEX_TTF: &[u8] =
 /// Dark palette preset selectable in Settings and TitleBar/Command Palette.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DarkThemePreset {
-    /// Linear Charcoal (default): `#09090A` shell / `#121213` canvas / `#1A1A1B` elevated / `#5E6AD2` indigo.
+    /// Linear Charcoal (default): `#09090A` shell / `#121213` canvas / `#1A1A1B` elevated / `#4B8CE6` blue.
     #[default]
     Warm,
     /// Obsidian Dark (`#0C0C0E` shell / `#070708` canvas / `#141418` elevated).
@@ -157,7 +157,8 @@ impl SagePalette {
         Self::linear_charcoal()
     }
 
-    /// Exact Linear Charcoal neutral palette (`#09090A` / `#121213` / `#1A1A1B` / `#232325` / `#5E6AD2`).
+    /// Exact Linear Charcoal neutral palette (`#09090A` / `#121213` / `#1A1A1B` / `#232325`) with
+    /// the canonical Blue accent (`#4B8CE6`); green stays reserved for Git additions / pass.
     pub fn linear_charcoal() -> Self {
         Self {
             is_dark: true,
@@ -188,12 +189,12 @@ impl SagePalette {
             text_placeholder: rgb(0x828288).into(),
             text_dim: rgb(0x6e6e73).into(),
             text_disabled: rgb(0x525258).into(),
-            text_inverse: rgb(0xffffff).into(),
-            accent: rgb(0x5e6ad2).into(),
-            accent_hover: rgb(0x6e7ae2).into(),
-            accent_muted: rgb(0x31376b).into(),
-            accent_surface: alpha_rgb(0x5e6ad2, 0.14),
-            accent_text: rgb(0x9da7f5).into(),
+            text_inverse: rgb(0x141413).into(),
+            accent: rgb(0x4b8ce6).into(),
+            accent_hover: rgb(0x6fa3eb).into(),
+            accent_muted: rgb(0x2b4468).into(),
+            accent_surface: alpha_rgb(0x4b8ce6, 0.14),
+            accent_text: rgb(0xa0c0ed).into(),
             success: rgb(0x6bb87b).into(),
             warning: rgb(0xe5a43b).into(),
             danger: rgb(0xe05d5d).into(),
@@ -239,12 +240,12 @@ impl SagePalette {
             text_placeholder: rgb(0x84858f).into(),
             text_dim: rgb(0x6e6f79).into(),
             text_disabled: rgb(0x555661).into(),
-            text_inverse: rgb(0xffffff).into(),
-            accent: rgb(0x4c8fd6).into(),
-            accent_hover: rgb(0x62a1e3).into(),
-            accent_muted: rgb(0x264463).into(),
-            accent_surface: alpha_rgb(0x4c8fd6, 0.14),
-            accent_text: rgb(0x9bc8f5).into(),
+            text_inverse: rgb(0x141413).into(),
+            accent: rgb(0x4b8ce6).into(),
+            accent_hover: rgb(0x6fa3eb).into(),
+            accent_muted: rgb(0x2b4468).into(),
+            accent_surface: alpha_rgb(0x4b8ce6, 0.14),
+            accent_text: rgb(0xa0c0ed).into(),
             success: rgb(0x6bb87b).into(),
             warning: rgb(0xe5a43b).into(),
             danger: rgb(0xe05d5d).into(),
@@ -291,11 +292,11 @@ impl SagePalette {
             text_dim: rgb(0x6c6c75).into(),
             text_disabled: rgb(0x8a8a94).into(),
             text_inverse: rgb(0xffffff).into(),
-            accent: rgb(0x4f5bd5).into(),
-            accent_hover: rgb(0x434ec2).into(),
-            accent_muted: rgb(0xc7cbf5).into(),
-            accent_surface: rgb(0xeef0fd).into(),
-            accent_text: rgb(0x3f4ab8).into(),
+            accent: rgb(0x2563eb).into(),
+            accent_hover: rgb(0x1451d8).into(),
+            accent_muted: rgb(0xc2d0ef).into(),
+            accent_surface: rgb(0xe1e8fa).into(),
+            accent_text: rgb(0x124ac4).into(),
             success: rgb(0x256d34).into(),
             warning: rgb(0xb45309).into(),
             danger: rgb(0xb82e2b).into(),
@@ -352,4 +353,5 @@ pub fn apply_sage_theme_preset(
     Theme::change(mode, window, cx);
     presets::apply_gpui_theme_tokens(Theme::global_mut(cx), &palette);
     Theme::sync_base(cx);
+    presets::apply_slim_scrollbars(cx);
 }

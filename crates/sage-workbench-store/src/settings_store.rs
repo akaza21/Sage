@@ -31,6 +31,7 @@ mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
 mod terminal_dock;
+mod theme_colors;
 mod title_preferences;
 pub(crate) mod transcript_display;
 mod tray_preferences;

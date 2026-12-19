@@ -304,6 +304,16 @@ pub struct SubagentTranscriptView {
     pub snapshot_rev: u64,
 }
 
+/// Responsive Overview placement shared by the owning chat pane and the global toggles:
+/// `collapsed` is written by the owning chat pane each frame when its column is too narrow to
+/// dock Overview; `popover_open` is the transient floating popover shown under the chat
+/// header's Overview toggle while collapsed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OverviewDock {
+    pub collapsed: bool,
+    pub popover_open: bool,
+}
+
 /// Bounded registry of right-pane Subagent tabs (`RightPaneLens::Subagent(id)`), owned per
 /// parent chat and evicted oldest-first beyond `MAX_RIGHT_PANE_SUBAGENTS`.
 #[derive(Debug, Clone, Default)]

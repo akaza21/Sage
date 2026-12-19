@@ -320,6 +320,7 @@ impl Render for ChatPane {
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
         let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
+        let overview = pending_turn::resolve_overview_dock(self, owns_overview, pane_w, cx);
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -328,7 +329,7 @@ impl Render for ChatPane {
                 chat_id: chat_id.as_deref(),
                 is_split,
                 collapse_project_label: effective_pane_w <= 460.0,
-                owns_overview,
+                overview,
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },
@@ -362,8 +363,6 @@ impl Render for ChatPane {
                 cx,
             )
         };
-        let overview_dims = pending_turn::resolve_overview_dock(self, snap.owns_overview, pane_w)
-            .map(|docked_right| (docked_right, viewport_h));
         let (focus_st, focus_cid, focus_comp) =
             (self.state.clone(), chat_id.clone(), self.composer.clone());
         v_flex()
@@ -404,7 +403,7 @@ impl Render for ChatPane {
                 self,
                 &pane,
                 body,
-                overview_dims,
+                (overview, viewport_h),
                 palette,
                 cx,
             ))

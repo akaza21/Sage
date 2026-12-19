@@ -47,7 +47,6 @@ pub(super) struct DraftViewProps<'a> {
 
 pub(super) struct ChatPaneRenderSnapshot<'a> {
     pub palette: SagePalette,
-    pub owns_overview: bool,
     pub active_sub: Option<SubagentTranscriptView>,
     pub sub_stack_len: usize,
     pub return_pill: Option<ReferencedThreadReturn>,
@@ -63,7 +62,7 @@ pub(super) struct SnapshotCaptureArgs<'a> {
     pub chat_id: Option<&'a str>,
     pub is_split: bool,
     pub collapse_project_label: bool,
-    pub owns_overview: bool,
+    pub overview: super::pending_turn::OverviewPlacement,
     pub overflow_open: bool,
     pub on_toggle_overflow: super::header_breadcrumb::OverflowToggleHandler,
 }
@@ -84,7 +83,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             is_projectless,
             project_label,
             harness_label,
-            owns_overview,
+            overview_badge,
         ) = {
             let state = state_entity.read(cx);
             let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
@@ -114,7 +113,12 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 is_projectless,
                 project_label,
                 harness_label,
-                state.overview_open && args.owns_overview,
+                match args.overview {
+                    super::pending_turn::OverviewPlacement::Collapsed { popover_open } => {
+                        Some((crate::shell::overview_unit_count(state), popover_open))
+                    }
+                    _ => None,
+                },
             )
         };
         let sub_stack_len = sub_stack.len();
@@ -132,6 +136,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 collapse_project_label: args.collapse_project_label,
                 on_toggle_overflow: args.on_toggle_overflow,
                 is_split: args.is_split,
+                overview_badge,
             },
             &hdr_palette,
             cx,
@@ -145,7 +150,6 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
         };
         Self {
             palette,
-            owns_overview,
             active_sub,
             sub_stack_len,
             return_pill,

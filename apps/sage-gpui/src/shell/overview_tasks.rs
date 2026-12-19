@@ -1,5 +1,5 @@
-//! Agent-owned vertical `Tasks` stepper (`circle -> line -> circle`) and quick surfaces/host
-//! block for the floating `Overview` popover.
+//! Agent-owned vertical `Tasks` stepper (`circle -> line -> circle`) with the gated plan
+//! `Proceed` action (plans never render above the composer), and the quick surfaces block.
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -10,6 +10,9 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::{PlanEntry, PlanEntryState};
 
+use crate::ui::Labeled as _;
+
+use super::overview_model::PlanProceed;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -69,10 +72,13 @@ pub fn overview_files_surface_action(changed_files: usize) -> (String, RightPane
 }
 
 /// Renders the Claude-Desktop-style agent-owned vertical `Tasks` timeline stepper.
-/// When `turn_ended` is true, any unfinished `InProgress` step is shown as stopped (`S-125`).
+/// When `turn_ended` is true, any unfinished `InProgress` step is shown as stopped (`S-125`);
+/// `proceed` adds the plan's `Proceed` button when the latest turn awaits continuation.
 pub(super) fn render_tasks_stepper(
+    state: &Entity<WorkbenchState>,
     steps: &[PlanEntry],
     turn_ended: bool,
+    proceed: Option<&PlanProceed>,
     palette: SagePalette,
 ) -> impl IntoElement {
     let total = steps.len();
@@ -85,6 +91,7 @@ pub(super) fn render_tasks_stepper(
         .border_color(palette.hairline)
         .child(
             h_flex()
+                .min_w_0()
                 .gap(px(6.0))
                 .mb(px(5.0))
                 .items_center()
@@ -211,7 +218,41 @@ pub(super) fn render_tasks_stepper(
         );
     }
 
-    block
+    block.when_some(proceed, |b, go| {
+        b.child(render_proceed_button(state, go, palette))
+    })
+}
+
+fn render_proceed_button(
+    state: &Entity<WorkbenchState>,
+    go: &PlanProceed,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let (st, cid, prompt) = (state.clone(), go.chat_id.clone(), go.prompt.clone());
+    let hover = palette.accent_hover;
+    h_flex()
+        .id("ov-plan-proceed")
+        .debug_selector(|| "ov-plan-proceed".into())
+        .labeled("Proceed with remaining plan steps")
+        .mt(px(6.0))
+        .h(px(26.0))
+        .w_full()
+        .justify_center()
+        .items_center()
+        .rounded(px(7.0))
+        .bg(palette.accent)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.text_inverse)
+        .on_click(move |_, _, cx| {
+            let (target, prompt) = (cid.clone(), prompt.clone());
+            st.update(cx, |s, cx| {
+                let _ = s.dispatch_prompt_to_chat(Some(target), prompt, false, cx);
+            });
+        })
+        .child("Proceed")
 }
 
 pub(super) fn render_surfaces(

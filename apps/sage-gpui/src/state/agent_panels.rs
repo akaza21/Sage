@@ -17,10 +17,37 @@ impl WorkbenchState {
         }
     }
 
-    /// Titlebar / `Ctrl+Alt+O` toggle: closes from any mode, opens only in Agent mode.
+    /// Shows or hides the floating Overview popover of a narrow (collapsed) chat pane.
+    pub fn set_overview_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.overview_dock.popover_open != open {
+            self.overview_dock.popover_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Whether Overview is currently on screen: the floating popover while the owning chat is
+    /// too narrow to dock it, otherwise the persistent docked panel.
+    pub fn overview_visible(&self) -> bool {
+        if self.window_mode != WorkbenchWindowMode::Agent {
+            false
+        } else if self.overview_dock.collapsed {
+            self.overview_dock.popover_open
+        } else {
+            self.overview_open
+        }
+    }
+
+    /// Titlebar / `Ctrl+Alt+O` toggle: closes from any mode, opens only in Agent mode. While
+    /// the owning chat is collapsed it toggles the floating popover instead of the docked panel.
     pub fn toggle_overview(&mut self, cx: &mut Context<Self>) {
-        let open = !self.overview_open && self.window_mode == WorkbenchWindowMode::Agent;
-        self.set_overview_open(open, cx);
+        let in_agent = self.window_mode == WorkbenchWindowMode::Agent;
+        if in_agent && self.overview_dock.collapsed {
+            let open = !self.overview_dock.popover_open;
+            self.set_overview_popover_open(open, cx);
+            return;
+        }
+        self.set_overview_popover_open(false, cx);
+        self.set_overview_open(!self.overview_open && in_agent, cx);
     }
 
     pub fn set_agent_panel_prefs(&mut self, prefs: AgentPanelPreferences, cx: &mut Context<Self>) {

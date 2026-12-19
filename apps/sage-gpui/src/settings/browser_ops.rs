@@ -227,7 +227,7 @@ pub(super) fn render_delete_controls(
         .text_color(palette.danger)
         .when(!loading, |el| {
             el.cursor_pointer()
-                .hover(move |s| s.bg(palette.danger).text_color(palette.text_inverse))
+                .hover(move |s| s.bg(palette.danger).text_color(gpui::white()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.delete_pinned_app(app_id.clone(), cx);
                 }))

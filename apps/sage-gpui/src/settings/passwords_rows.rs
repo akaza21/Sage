@@ -166,7 +166,7 @@ pub(super) fn render_delete_all(
                 .font_medium()
                 .text_color(p.danger)
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.danger).text_color(p.text_inverse))
+                .hover(move |s| s.bg(p.danger).text_color(gpui::white()))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.run_vault_op(
                         |rt| rt.passwords().delete_all().map_err(|e| e.to_string()),

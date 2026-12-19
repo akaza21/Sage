@@ -13,8 +13,8 @@ use crate::theme::SagePalette;
 
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    MOD_KEY, active_title, chrome_icon_btn, editor_command_center_label, overview_count,
-    render_editor_center, render_mode_toggle, render_window_controls, svg_chrome_btn,
+    MOD_KEY, active_title, chrome_icon_btn, editor_command_center_label, render_editor_center,
+    render_mode_toggle, render_window_controls, svg_chrome_btn,
 };
 
 fn render_left(
@@ -170,8 +170,8 @@ fn render_right(
 ) -> impl IntoElement {
     let mode = snap.window_mode;
     let is_agent = mode == WorkbenchWindowMode::Agent;
-    let ov_open = snap.overview_open;
-    let ov_count = overview_count(snap);
+    let ov_open = snap.overview_visible();
+    let ov_count = super::overview_unit_count(snap);
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
     let terminal_open = snap.terminal_open;

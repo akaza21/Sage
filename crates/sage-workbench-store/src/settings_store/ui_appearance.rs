@@ -4,6 +4,8 @@ use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
+pub use super::theme_colors::ThemeColors;
+use super::theme_colors::{ACCENT_VERSION, migrate_default_accents, validate_colors};
 
 const MAX_DISABLED_HARNESSES: usize = 32;
 const MAX_HARNESS_ID_BYTES: usize = 64;
@@ -70,35 +72,6 @@ pub enum ConversationWidth {
     Default,
     Wide,
     Fill,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ThemeColors {
-    pub preset: String,
-    pub background: String,
-    pub foreground: String,
-    pub accent: String,
-}
-
-impl ThemeColors {
-    pub(crate) fn default_dark() -> Self {
-        Self {
-            preset: "warm".to_owned(),
-            background: "#151514".to_owned(),
-            foreground: "#F4F3EF".to_owned(),
-            accent: "#3898EC".to_owned(),
-        }
-    }
-
-    pub(crate) fn default_light() -> Self {
-        Self {
-            preset: "default".to_owned(),
-            background: "#FFFFFF".to_owned(),
-            foreground: "#111114".to_owned(),
-            accent: "#2563EB".to_owned(),
-        }
-    }
 }
 
 const fn default_true() -> bool {
@@ -182,6 +155,8 @@ struct ExtendedPrefs {
     light_theme: ThemeColors,
     #[serde(default)]
     disabled_harnesses: Vec<String>,
+    #[serde(default)]
+    accent_version: u8,
 }
 
 impl Default for ExtendedPrefs {
@@ -198,38 +173,9 @@ impl Default for ExtendedPrefs {
             dark_theme: ThemeColors::default_dark(),
             light_theme: ThemeColors::default_light(),
             disabled_harnesses: Vec::new(),
+            accent_version: ACCENT_VERSION,
         }
     }
-}
-
-fn validate_hex(value: &str) -> AppResult<String> {
-    let bytes = value.as_bytes();
-    if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
-        return Err(AppError::InvalidRequest(
-            "theme color must be a #RRGGBB hex value".into(),
-        ));
-    }
-    Ok(value.to_ascii_uppercase())
-}
-
-fn validate_colors(colors: ThemeColors) -> AppResult<ThemeColors> {
-    let preset = colors.preset.trim();
-    if preset.is_empty()
-        || preset.len() > 32
-        || !preset
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b' '))
-    {
-        return Err(AppError::InvalidRequest(
-            "theme preset name is outside the supported format".into(),
-        ));
-    }
-    Ok(ThemeColors {
-        preset: preset.to_owned(),
-        background: validate_hex(&colors.background)?,
-        foreground: validate_hex(&colors.foreground)?,
-        accent: validate_hex(&colors.accent)?,
-    })
 }
 
 fn valid_harness_id(raw: &str) -> Option<String> {
@@ -362,10 +308,11 @@ impl SettingsStore {
             .filter(|size| matches!(size, 12 | 13 | 14 | 15 | 16 | 18))
             .unwrap_or(legacy_size);
         let density = prefs.density.unwrap_or(legacy_density);
-        let dark_theme =
+        let mut dark_theme =
             validate_colors(prefs.dark_theme).unwrap_or_else(|_| ThemeColors::default_dark());
-        let light_theme =
+        let mut light_theme =
             validate_colors(prefs.light_theme).unwrap_or_else(|_| ThemeColors::default_light());
+        migrate_default_accents(prefs.accent_version, &mut dark_theme, &mut light_theme);
         Ok(UiAppearance {
             font_size,
             density,
@@ -398,6 +345,7 @@ impl SettingsStore {
             dark_theme: value.dark_theme.clone(),
             light_theme: value.light_theme.clone(),
             disabled_harnesses: value.disabled_harnesses.clone(),
+            accent_version: ACCENT_VERSION,
         };
         let prefs_json = serde_json::to_string(&prefs)
             .map_err(|error| AppError::InvalidRequest(error.to_string()))?;

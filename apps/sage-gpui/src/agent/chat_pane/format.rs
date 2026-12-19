@@ -354,7 +354,7 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
     (merged, any_truncated)
 }
 
-/// Turn/plan state inputs controlling whether the compact plan bar renders a `Proceed` button.
+/// Turn/plan state inputs controlling whether Overview `Tasks` renders a plan `Proceed` button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanProceedGate {
     pub is_latest_turn: bool,

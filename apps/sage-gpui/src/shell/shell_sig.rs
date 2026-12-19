@@ -30,6 +30,40 @@ pub(super) struct ShellRenderSig {
     agent_projection_rev: u64,
     active_editor_tab_id: Option<String>,
     editor_tabs_len: usize,
+    overview_visible: bool,
+    overview_badge_inputs: OverviewBadgeInputs,
+}
+
+/// Cheap fingerprint of every non-projection input to the Overview badge (background
+/// terminals, async artifact catalog, linked PRs, repository changes), so the titlebar count
+/// refreshes the moment any of them streams in without recomputing the count per notify.
+#[derive(PartialEq, Eq)]
+struct OverviewBadgeInputs {
+    terminals: usize,
+    artifacts: (usize, usize, u64),
+    prs: usize,
+    repo_changes: usize,
+}
+
+impl OverviewBadgeInputs {
+    fn capture(s: &WorkbenchState) -> Self {
+        let cid = s.active_chat_id.as_deref();
+        let arts = &s.overview_artifacts;
+        Self {
+            terminals: s.overview_terminals.len(),
+            artifacts: (
+                arts.db
+                    .as_ref()
+                    .map_or(0, |(_, _, _, items, _)| items.len()),
+                arts.older.as_ref().map_or(0, |(_, _, items)| items.len()),
+                s.artifacts_revision,
+            ),
+            prs: cid
+                .and_then(|c| s.chat_pull_requests.get(c))
+                .map_or(0, Vec::len),
+            repo_changes: s.repositories.roots.iter().map(|r| r.changes.len()).sum(),
+        }
+    }
 }
 
 impl ShellRenderSig {
@@ -59,6 +93,8 @@ impl ShellRenderSig {
             },
             active_editor_tab_id: s.active_editor_tab_id.clone(),
             editor_tabs_len: s.editor_tabs.len(),
+            overview_visible: s.overview_visible(),
+            overview_badge_inputs: OverviewBadgeInputs::capture(s),
         }
     }
 }
