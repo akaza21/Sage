@@ -249,20 +249,7 @@ impl WorkbenchState {
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let onboarding_completed = settings.onboarding_completed().unwrap_or(false);
         let keep_in_tray = runtime.keep_in_tray();
-        let starred_models: HashSet<String> = settings
-            .starred_models()
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(|(hid, mids)| mids.into_iter().map(move |mid| format!("{hid}:{mid}")))
-            .collect();
-        let harness_models_cache: Vec<_> = runtime
-            .harness_definitions()
-            .into_iter()
-            .filter_map(|h| {
-                let models = settings.remembered_harness_models(&h.id).ok()?;
-                (!models.is_empty()).then_some((h.id, models))
-            })
-            .collect();
+        let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);

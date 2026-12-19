@@ -1,15 +1,41 @@
 //! Bounded LRU cache and off-UI-thread async refresh for harness model catalogs,
 //! persisted starred models, and thinking effort selection (`0ms` optimistic switching).
 
+use std::collections::HashSet;
+
 use gpui::Context;
 use sage_domain::harness::ModelOption;
 
 use super::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::runtime::BackendRuntime;
 
 const MAX_CACHED_HARNESS_MODELS: usize = 16;
 const MAX_STARRED_MODELS: usize = 32;
 
 impl WorkbenchState {
+    /// Loads persisted starred models (`harness:model` keys) and remembered per-harness
+    /// model catalogs so the picker paints before the first async refresh.
+    pub(super) fn load_persisted_models(
+        runtime: &BackendRuntime,
+    ) -> (HashSet<String>, Vec<(String, Vec<ModelOption>)>) {
+        let settings = runtime.settings();
+        let starred = settings
+            .starred_models()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|(hid, mids)| mids.into_iter().map(move |mid| format!("{hid}:{mid}")))
+            .collect();
+        let cache = runtime
+            .harness_definitions()
+            .into_iter()
+            .filter_map(|h| {
+                let models = settings.remembered_harness_models(&h.id).ok()?;
+                (!models.is_empty()).then_some((h.id, models))
+            })
+            .collect();
+        (starred, cache)
+    }
+
     /// O(1) read of cached models for `harness_id` — safe to call inside GPUI `render()`.
     pub fn cached_models_for_harness(&self, harness_id: &str) -> &[ModelOption] {
         self.harness_models_cache
