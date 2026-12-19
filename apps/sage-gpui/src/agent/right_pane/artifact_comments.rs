@@ -1,13 +1,17 @@
-//! Artifact Comments drawer (`AnnotationPanel` over the pane's `AnnotationStore`) and the
-//! persistent inline highlight marks whose click focuses a comment in it (`PR-06c`).
+//! Artifact Comments drawer (`AnnotationPanel` over the pane's `AnnotationStore`), the
+//! persistent inline highlight marks whose click focuses a comment in it (`PR-06c`), and the
+//! inline comment composer.
 
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Styled as _, div, px,
+    Styled as _, div, prelude::*, px,
 };
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{Sizable as _, h_flex, v_flex};
 use sage_core::time::now_millis;
 
 use crate::agent::chat_pane::annotations::{
@@ -19,6 +23,7 @@ use crate::ui::toast;
 
 use super::AgentRightPane;
 use super::artifact_annotations::{on_pane, on_pane_id};
+use super::artifact_model::{CommentSide, comment_badge_label};
 use super::artifacts::ChatArtifact;
 
 impl AgentRightPane {
@@ -175,4 +180,79 @@ impl AgentRightPane {
             .child(panel)
             .into_any_element()
     }
+}
+
+pub(super) fn render_comment_box(
+    pane: &AgentRightPane,
+    side: CommentSide,
+    line: usize,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let quote = pane.artifact_editor.commenting_quote.as_deref();
+    let badge = comment_badge_label(side, line, quote.is_some(), true);
+    let actions = h_flex()
+        .gap(px(4.0))
+        .child(
+            Button::new("rp-art-note-cancel")
+                .xsmall()
+                .ghost()
+                .label("Cancel")
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.artifact_editor.commenting_target = None;
+                    t.artifact_editor.commenting_quote = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("rp-art-note-submit")
+                .xsmall()
+                .primary()
+                .label("Save comment")
+                .on_click(cx.listener(|t, _, win, cx| t.submit_artifact_comment(win, cx))),
+        );
+    v_flex()
+        .mx(px(10.0))
+        .my(px(6.0))
+        .rounded(px(8.0))
+        .bg(p.composer)
+        .border_1()
+        .border_color(p.accent)
+        .when_some(quote, |d, q| {
+            d.child(
+                div()
+                    .mx(px(10.0))
+                    .mt(px(8.0))
+                    .pl(px(8.0))
+                    .border_l_2()
+                    .border_color(p.accent)
+                    .text_size(px(11.0))
+                    .text_color(p.text_muted)
+                    .truncate()
+                    .child(q.to_owned()),
+            )
+        })
+        .child(
+            div().px(px(10.0)).pt(px(6.0)).pb(px(2.0)).child(
+                Input::new(&pane.artifact_editor.comment_input)
+                    .small()
+                    .appearance(false),
+            ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .pb(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(p.text_muted)
+                        .child(badge),
+                )
+                .child(actions),
+        )
+        .into_any_element()
 }

@@ -1,22 +1,21 @@
 //! Single-row 40px Claude Artifacts header (kind icon + title switcher + version pill on the left;
 //! mode switch, `Copy ⌄` split control, and Comments toggle on the right, every control labeled
-//! for tooltips and UI Automation), plus the inline comment composer.
+//! for tooltips and UI Automation). Narrow panes step down to icon-only captions, then fold the
+//! version pill and Reset into `Copy ⌄`; the title switcher never shrinks below its floor.
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifact_model::{
-    ArtifactHeaderModel, ArtifactMenuKind, ArtifactViewMode, CommentSide, artifact_kind_icon,
-    comment_badge_label,
+    ArtifactHeaderModel, ArtifactMenuKind, ArtifactViewMode, artifact_kind_icon,
 };
 use super::artifacts::ChatArtifact;
 use crate::ui::{Labeled as _, SegmentSize, ghost_icon_button, segment_pill, segmented_bar};
@@ -60,7 +59,7 @@ fn render_selector_pill(
     let title_switcher = h_flex()
         .id("rp-art-selector")
         .debug_selector(|| "rp-art-selector".into())
-        .min_w_0()
+        .min_w(px(TITLE_SWITCHER_MIN_W))
         .flex_shrink(1.0)
         .h(px(28.0))
         .px(px(7.0))
@@ -104,7 +103,10 @@ fn render_selector_pill(
             )
         });
 
-    let version_chip = header.version_chip_label.as_ref().map(|ver_label| {
+    // Ultra-compact headers fold the pill into `Copy ⌄` (`Version history (vN)`).
+    let ultra = header_tier(pane) == HeaderTier::UltraCompact;
+    let chip_label = header.version_chip_label.as_ref().filter(|_| !ultra);
+    let version_chip = chip_label.map(|ver_label| {
         let ver_tip = header.version_tooltip.unwrap_or("Version history");
         h_flex()
             .id("rp-art-version-pill")
@@ -142,7 +144,7 @@ fn render_selector_pill(
 
     h_flex()
         .flex_1()
-        .min_w_0()
+        .min_w(px(TITLE_SWITCHER_MIN_W))
         .items_center()
         .gap(px(8.0))
         .child(title_switcher)
@@ -159,6 +161,7 @@ fn render_mode_segment(
 ) -> Div {
     use ArtifactViewMode as M;
     let cur = pane.artifact_editor.mode;
+    let icon_only = header_tier(pane) == HeaderTier::UltraCompact;
     let mut modes = segmented_bar(*p).flex_nowrap().flex_shrink_0();
     for &(id, target, label, visible) in &[
         ("rp-art-mode-preview", M::Preview, "Preview", true),
@@ -170,15 +173,24 @@ fn render_mode_segment(
         }
         let dot = is_dirty && target != M::Preview;
         let click = cx.listener(move |t, _, _, cx| t.set_artifact_mode(target, cx));
-        let pill = segment_pill(
-            id,
-            label,
-            None,
-            cur == target,
-            SegmentSize::Compact,
-            *p,
-            click,
-        )
+        let pill = if icon_only {
+            let icon = match target {
+                M::Preview => AssetIcon::Eye,
+                M::Code => AssetIcon::CodeXml,
+                M::Diff => AssetIcon::FileDiff,
+            };
+            icon_mode_pill(id, icon, label, cur == target, p).on_click(click)
+        } else {
+            segment_pill(
+                id,
+                label,
+                None,
+                cur == target,
+                SegmentSize::Compact,
+                *p,
+                click,
+            )
+        }
         .debug_selector(move || id.to_owned());
         modes = modes.child(pill.when(dot, |d| {
             d.child(div().size(px(5.0)).rounded_full().bg(p.accent))
@@ -187,8 +199,90 @@ fn render_mode_segment(
     modes
 }
 
+/// Icon-only `Compact` segment pill; its label stays the tooltip and UI Automation name.
+fn icon_mode_pill(
+    id: &'static str,
+    icon: AssetIcon,
+    label: &'static str,
+    active: bool,
+    p: &SagePalette,
+) -> gpui::Stateful<Div> {
+    let (hover_bg, hover_fg) = (p.row_hover, p.text_primary);
+    h_flex()
+        .id(id)
+        .h(px(22.0))
+        .px(px(5.0))
+        .gap(px(3.0))
+        .items_center()
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .when(active, |d| d.bg(p.row_selected).text_color(p.text_primary))
+        .when(!active, |d| {
+            d.text_color(p.text_muted)
+                .hover(move |h| h.bg(hover_bg).text_color(hover_fg))
+        })
+        .labeled(label)
+        .child(Icon::new(icon).size(px(13.0)))
+}
+
 /// Pane width (px) below which header buttons render icon-only.
 const COMPACT_HEADER_WIDTH: f32 = 560.0;
+/// Pane width (px) below which the mode switch is icon-only and the version pill and Reset fold
+/// into the `Copy ⌄` menu, so the title switcher keeps its floor.
+const ULTRA_COMPACT_HEADER_WIDTH: f32 = 380.0;
+/// Width floor (px) of the kind icon + title + chevron switcher at every pane width.
+const TITLE_SWITCHER_MIN_W: f32 = 72.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeaderTier {
+    Regular,
+    Compact,
+    UltraCompact,
+}
+
+/// Last painted artifact pane width (px); `0.0` before the first paint.
+pub(super) fn artifact_pane_width(pane: &AgentRightPane) -> f32 {
+    f32::from(pane.artifact_annotations.preview_bounds.get().size.width)
+}
+
+pub(super) fn header_tier(pane: &AgentRightPane) -> HeaderTier {
+    tier_for_width(artifact_pane_width(pane))
+}
+
+fn tier_for_width(w: f32) -> HeaderTier {
+    if w <= 0.0 || w >= COMPACT_HEADER_WIDTH {
+        HeaderTier::Regular
+    } else if w < ULTRA_COMPACT_HEADER_WIDTH {
+        HeaderTier::UltraCompact
+    } else {
+        HeaderTier::Compact
+    }
+}
+
+/// Records the pane body's painted bounds (selection anchors and the header tier) and, when the
+/// width lands in another tier, re-renders the pane once so the header never keeps a stale layout.
+pub(super) fn pane_bounds_tracker(
+    pane: &AgentRightPane,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let slot = pane.artifact_annotations.preview_bounds.clone();
+    let (rendered, ent) = (header_tier(pane), cx.entity().downgrade());
+    gpui::canvas(
+        move |bounds, window, cx| {
+            slot.set(bounds);
+            if tier_for_width(f32::from(bounds.size.width)) != rendered {
+                let ent = ent.clone();
+                window.defer(cx, move |_, cx| {
+                    let _ = ent.update(cx, |_, cx| cx.notify());
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
 
 /// Right cluster: `Preview | Code (| Diff)`, the `Copy ⌄` split control (Save / Export / Jump to
 /// message / Outline / Catalog live in its menu), the Comments toggle, and staged-feedback actions.
@@ -201,8 +295,8 @@ fn render_header_controls(
 ) -> AnyElement {
     let menu_open = pane.artifact_editor.open_menu == Some(ArtifactMenuKind::Export);
     // Narrow panes drop the Copy / Send captions (names and tooltips stay) so the title keeps room.
-    let pane_w = pane.artifact_annotations.preview_bounds.get().size.width;
-    let compact = pane_w > px(0.0) && pane_w < px(COMPACT_HEADER_WIDTH);
+    let tier = header_tier(pane);
+    let compact = tier != HeaderTier::Regular;
     let copy_split = h_flex()
         .flex_shrink_0()
         .items_center()
@@ -263,7 +357,11 @@ fn render_header_controls(
     h_flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(if tier == HeaderTier::UltraCompact {
+            4.0
+        } else {
+            6.0
+        }))
         .child(render_mode_segment(
             pane,
             header.show_diff_tab,
@@ -273,12 +371,15 @@ fn render_header_controls(
         ))
         .child(copy_split)
         .child(comments_toggle)
-        .when(header.show_send_to_chat, |d| {
-            d.child(
-                ghost_icon_button("rp-art-reset", IconName::Undo2, "Reset edits and comments")
-                    .on_click(cx.listener(|t, _, _, cx| t.reset_artifact_draft(cx))),
-            )
-        })
+        .when(
+            header.show_send_to_chat && tier != HeaderTier::UltraCompact,
+            |d| {
+                d.child(
+                    ghost_icon_button("rp-art-reset", IconName::Undo2, "Reset edits and comments")
+                        .on_click(cx.listener(|t, _, _, cx| t.reset_artifact_draft(cx))),
+                )
+            },
+        )
         .when_some(header.send_label.clone(), |d, label| {
             d.child(
                 Button::new("rp-art-send")
@@ -293,80 +394,5 @@ fn render_header_controls(
                     .on_click(cx.listener(|t, _, _, cx| t.send_artifact_feedback_to_chat(cx))),
             )
         })
-        .into_any_element()
-}
-
-pub(super) fn render_comment_box(
-    pane: &AgentRightPane,
-    side: CommentSide,
-    line: usize,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let quote = pane.artifact_editor.commenting_quote.as_deref();
-    let badge = comment_badge_label(side, line, quote.is_some(), true);
-    let actions = h_flex()
-        .gap(px(4.0))
-        .child(
-            Button::new("rp-art-note-cancel")
-                .xsmall()
-                .ghost()
-                .label("Cancel")
-                .on_click(cx.listener(|t, _, _, cx| {
-                    t.artifact_editor.commenting_target = None;
-                    t.artifact_editor.commenting_quote = None;
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("rp-art-note-submit")
-                .xsmall()
-                .primary()
-                .label("Save comment")
-                .on_click(cx.listener(|t, _, win, cx| t.submit_artifact_comment(win, cx))),
-        );
-    v_flex()
-        .mx(px(10.0))
-        .my(px(6.0))
-        .rounded(px(8.0))
-        .bg(p.composer)
-        .border_1()
-        .border_color(p.accent)
-        .when_some(quote, |d, q| {
-            d.child(
-                div()
-                    .mx(px(10.0))
-                    .mt(px(8.0))
-                    .pl(px(8.0))
-                    .border_l_2()
-                    .border_color(p.accent)
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .truncate()
-                    .child(q.to_owned()),
-            )
-        })
-        .child(
-            div().px(px(10.0)).pt(px(6.0)).pb(px(2.0)).child(
-                Input::new(&pane.artifact_editor.comment_input)
-                    .small()
-                    .appearance(false),
-            ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .pb(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child(badge),
-                )
-                .child(actions),
-        )
         .into_any_element()
 }

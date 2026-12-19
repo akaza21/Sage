@@ -1,6 +1,6 @@
 //! Persistent inline annotation marks for `SelectableMarkdown` (`PR-06c`).
 //!
-//! Every open annotation's quote is painted with a subtle amber `RangeHighlight` over the rendered
+//! Every open annotation's quote is painted with a subtle Blue `RangeHighlight` over the rendered
 //! text. Where the quote sits in plain prose of the Markdown source it is also wrapped in a
 //! `sage-annotation:<n>` link, so hovering the mark shows the comment card and clicking it focuses
 //! the comment in its Comments drawer. Quotes inside code, links, HTML, or across lines keep the
@@ -122,11 +122,13 @@ fn find_in_prose(source: &str, quote: &str) -> Option<usize> {
     None
 }
 
+/// Owner invariant (DOMINO-RULES §5): marks are a crisp Blue tint, `#4B8CE6` on Dark and
+/// `#2563EB` on Light, never amber or green.
 fn mark_background(is_dark: bool) -> Hsla {
     if is_dark {
-        hsla(40.0 / 360.0, 0.90, 0.55, 0.24)
+        hsla(214.0 / 360.0, 0.78, 0.60, 0.24)
     } else {
-        hsla(44.0 / 360.0, 0.95, 0.52, 0.32)
+        hsla(221.0 / 360.0, 0.83, 0.53, 0.18)
     }
 }
 

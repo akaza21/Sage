@@ -18,6 +18,7 @@ gpui_kit_assets::icon_assets!(
         Bot,
         Brain,
         CircleAlert,
+        CodeXml,
         Columns2,
         CornerDownLeft,
         CornerUpLeft,

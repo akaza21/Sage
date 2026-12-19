@@ -17,10 +17,17 @@
 //! 5. Saved Markdown annotations render persistent marks: quotes in plain prose become hoverable
 //!    `sage-annotation:` links (code, links, and multi-line quotes stay highlight-only), hovering
 //!    shows the comment card, and clicking opens the Comments drawer focused on that comment.
+//! 6. Narrow HTML artifact headers (~420px and ~295px panes, v2, 2 artifacts) keep the title
+//!    switcher readable (>= 50px) and clicking it opens its menu inside the pane; below 380px the
+//!    version pill folds into `Copy ⌄`, whose `Version history` row opens the Versions menu.
 
 use std::cell::RefCell;
 use std::fs;
 use std::rc::Rc;
+use std::sync::Mutex;
+
+/// Serializes tests that start a live HTML sandbox: its server count and Chromium are global.
+static HTML_SANDBOX: Mutex<()> = Mutex::new(());
 
 use gpui::{
     AppContext as _, Context, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
@@ -1047,6 +1054,7 @@ fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mu
         }
     }
 
+    let _sandbox = HTML_SANDBOX.lock().unwrap_or_else(|e| e.into_inner());
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let base = std::env::temp_dir().join(format!("sage-html-live-{}", uuid::Uuid::new_v4()));
@@ -1357,5 +1365,124 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         vcx.debug_bounds("ann-focused-card").is_some(),
         "and focuses that comment"
     );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn narrow_html_header_keeps_switcher_readable_and_opens_menu(cx: &mut TestAppContext) {
+    use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
+    use sage_domain::chat::WorkbenchWindowMode as Mode;
+    use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::shell::WorkbenchView;
+    use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+
+    let _sandbox = HTML_SANDBOX.lock().unwrap_or_else(|e| e.into_inner());
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-narrow-{}", uuid::Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&proj.id).unwrap();
+    // A Markdown sibling plus an HTML artifact at v2: switcher chevron, version pill, Diff segment.
+    let arts = [
+        ("doc", ArtifactKind::Markdown, "# Overview seams plan"),
+        (
+            "page",
+            ArtifactKind::Html,
+            "<html><body><p>v1</p></body></html>",
+        ),
+        (
+            "page",
+            ArtifactKind::Html,
+            "<html><body><p>v2</p></body></html>",
+        ),
+    ];
+    for (i, (id, kind, content)) in arts.into_iter().enumerate() {
+        rt.upsert_chat_artifact(&CreateArtifactInput {
+            id: id.into(),
+            project_id: proj.id.clone(),
+            chat_id: chat_id.clone(),
+            turn_id: None,
+            title: format!("Overview Popover {id} Prototype"),
+            kind,
+            language: None,
+            summary: String::new(),
+            content: content.into(),
+            actionable: false,
+            now_ms: 1000 + i as i64,
+        })
+        .unwrap();
+    }
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Mode::Agent;
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Artifacts;
+        s.right_pane_tabs = vec![RightPaneLens::Artifacts];
+        s
+    });
+    let st_win = state.clone();
+    let (_view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st_win, w, cx));
+    let wh = vcx.update(|w, _| w.window_handle());
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    };
+    let click = |vcx: &mut VisualTestContext, sel: &'static str| {
+        let at = vcx.debug_bounds(sel).expect(sel).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    state.update(vcx, |s, cx| {
+        s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id("page".into())), cx);
+    });
+    vcx.simulate_window_resize(wh, gpui::size(px(946.0), px(1040.0)));
+    // Sidebar collapsed (~420px pane), open (~295px), and collapsed again: the header re-tiers
+    // from the newly painted width with no other input.
+    for (collapsed, ultra) in [(true, false), (false, true), (true, false)] {
+        state.update(vcx, |s, cx| {
+            s.sidebar_collapsed = collapsed;
+            cx.notify();
+        });
+        settle(vcx);
+        let pane = vcx
+            .debug_bounds("rp-art-v-page-html-live")
+            .expect("HTML preview");
+        let pane_w = f32::from(pane.size.width);
+        assert!((280.0..440.0).contains(&pane_w), "pane width {pane_w}");
+        let sel = vcx.debug_bounds("rp-art-selector").expect("switcher");
+        assert!(f32::from(sel.size.width) >= 50.0, "{pane_w}px: {sel:?}");
+        assert_eq!(vcx.debug_bounds("rp-art-version-pill").is_none(), ultra);
+        click(vcx, "rp-art-selector");
+        assert!(vcx.debug_bounds("rp-art-selector-menu-header").is_some());
+        let menu = vcx.debug_bounds("rp-art-menu-Selector").expect("menu");
+        assert!(
+            menu.right() <= pane.right() && menu.left() >= pane.left(),
+            "{menu:?}"
+        );
+        click(vcx, "rp-art-selector");
+        if ultra {
+            // Version history stays reachable from `Copy ⌄`.
+            click(vcx, "rp-art-export-toggle");
+            click(vcx, "rp-art-export-versions");
+            assert!(vcx.debug_bounds("rp-art-versions-menu").is_some());
+            vcx.simulate_keystrokes("escape");
+            settle(vcx);
+        }
+    }
+    state.update(vcx, |s, cx| s.set_window_mode(Mode::Editor, cx));
+    settle(vcx);
+    assert_eq!(EphemeralHtmlServer::live_count(), 0, "sandbox released");
     let _ = fs::remove_dir_all(&base);
 }

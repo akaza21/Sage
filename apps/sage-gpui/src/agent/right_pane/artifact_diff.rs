@@ -16,11 +16,11 @@ use crate::editor::diff_render::{unified_line_cells, unified_row_bg};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::AgentRightPane;
+use super::artifact_comments::render_comment_box;
 use super::artifact_editor::{
     ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR,
     MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, MAX_DRAFTS, extract_comment_quote,
 };
-use super::artifact_toolbar::render_comment_box;
 use super::popovers::render_comment_refs;
 use crate::ui::ghost_icon_button;
 use crate::ui::toast;

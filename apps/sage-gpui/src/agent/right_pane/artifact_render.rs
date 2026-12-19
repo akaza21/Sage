@@ -22,12 +22,12 @@ use crate::agent::chat_pane::selectable_md::{
 };
 use crate::browser::SandboxSelectionHandler;
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlLivePreview, render_html_preview};
-use crate::popover::bounds_tracker;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_body::{
     ArtifactBodyHooks, render_artifact_body, render_save_bar, resolve_viewer_kind,
 };
+use super::artifact_comments::render_comment_box;
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
@@ -35,7 +35,9 @@ use super::artifact_model::{
     ArtifactComment, ArtifactHeaderInput, ArtifactOrigin, ArtifactViewMode, CommentSide,
     build_artifact_header_model,
 };
-use super::artifact_toolbar::{render_artifact_header, render_comment_box};
+use super::artifact_toolbar::{
+    HeaderTier, artifact_pane_width, header_tier, pane_bounds_tracker, render_artifact_header,
+};
 use super::artifacts::ChatArtifact;
 use super::{AgentRightPane, empty_state};
 
@@ -137,6 +139,9 @@ pub(super) fn render_artifacts(
             .child(comp)
             .into_any_element()
     });
+    // An ultra-compact header folds its version pill and Reset into `Copy ⌄`.
+    let folded = header_tier(pane) == HeaderTier::UltraCompact;
+    let pane_w = artifact_pane_width(pane);
     let menu_overlay = pane.artifact_editor.open_menu.map(|menu| {
         render_header_menu_overlay(
             pane,
@@ -147,6 +152,15 @@ pub(super) fn render_artifacts(
                 current,
                 chat_id: &chat_id,
                 show_toc: header_model.show_toc_toggle,
+                version_row: (header_model.version_chip_label.as_ref())
+                    .filter(|_| folded)
+                    .map(|v| format!("Version history ({v})")),
+                show_reset: folded && header_model.show_send_to_chat,
+                card_max_w: if pane_w > 0.0 {
+                    (pane_w - 16.0).max(160.0)
+                } else {
+                    320.0
+                },
             },
             p,
             cx,
@@ -266,9 +280,7 @@ fn with_selection_layer(
         .flex_1()
         .min_h_0()
         .relative()
-        .child(bounds_tracker(
-            pane.artifact_annotations.preview_bounds.clone(),
-        ))
+        .child(pane_bounds_tracker(pane, cx))
         .child(body)
         .when_some(popover, |d, pop| d.child(pop))
         .into_any_element()
