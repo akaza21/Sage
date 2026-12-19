@@ -2,17 +2,68 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
 
 use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_BRIDGE_ARG, AGENTS_MCP_TOKEN_ENV};
 
 const MAX_AUTH_LINE_BYTES: usize = 256;
 const MAX_LINE_BYTES: usize = 131_072 + 1024;
+const MAX_CONCURRENT_CONNECTIONS: usize = 8;
+
+#[derive(Clone)]
+pub struct AgentsMcpStopHandle {
+    addr: String,
+    stop: Arc<AtomicBool>,
+    disconnect: Arc<Notify>,
+}
+
+impl AgentsMcpStopHandle {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.disconnect.notify_waiters();
+        let _ = TcpStream::connect(&self.addr);
+    }
+}
+
+struct ActiveConnectionGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl ActiveConnectionGuard {
+    fn try_acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut current = active.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_CONCURRENT_CONNECTIONS {
+                return None;
+            }
+            match active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(Self {
+                        active: Arc::clone(active),
+                    });
+                }
+                Err(next) => current = next,
+            }
+        }
+    }
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub struct AgentsMcpTcpHost {
     listener: TcpListener,
@@ -24,7 +75,6 @@ pub struct AgentsMcpTcpHost {
 impl AgentsMcpTcpHost {
     pub fn bind() -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
-        listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?.to_string();
         let token = format!(
             "{}{}",
@@ -40,6 +90,22 @@ impl AgentsMcpTcpHost {
         })
     }
 
+    pub fn addr(&self) -> &str {
+        &self.addr
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn stop_handle(&self, stop: Arc<AtomicBool>) -> AgentsMcpStopHandle {
+        AgentsMcpStopHandle {
+            addr: self.addr.clone(),
+            stop,
+            disconnect: Arc::new(Notify::new()),
+        }
+    }
+
     pub fn child_env(&self) -> Vec<(String, String)> {
         vec![
             (AGENTS_MCP_ADDR_ENV.to_owned(), self.addr.clone()),
@@ -53,28 +119,48 @@ impl AgentsMcpTcpHost {
         stop: Arc<AtomicBool>,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        let mut accepted = 0u32;
+        let disconnect = Arc::new(Notify::new());
+        self.serve_with_disconnect(server, stop, disconnect, is_alive);
+    }
+
+    pub fn serve_with_disconnect<P: AgentsOrchestrationPort>(
+        self,
+        server: Arc<AgentsMcpServer<P>>,
+        stop: Arc<AtomicBool>,
+        disconnect: Arc<Notify>,
+        is_alive: impl Fn() -> bool + Send + 'static,
+    ) {
+        let active = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) && is_alive() {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if accepted >= 8 {
+                    if stop.load(Ordering::Acquire) || !is_alive() {
+                        drop(stream);
+                        break;
+                    }
+                    let Some(guard) = ActiveConnectionGuard::try_acquire(&active) else {
                         drop(stream);
                         continue;
-                    }
-                    accepted += 1;
+                    };
                     let srv = Arc::clone(&server);
                     let digest = self.token_digest;
                     let stop_conn = Arc::clone(&stop);
-                    let _ = std::thread::Builder::new()
+                    let disconnect_conn = Arc::clone(&disconnect);
+                    if std::thread::Builder::new()
                         .name("sage-agents-mcp-conn".into())
-                        .spawn(move || handle_tcp_connection(stream, srv, digest, stop_conn));
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(250));
+                        .spawn(move || {
+                            let _guard = guard;
+                            handle_tcp_connection(stream, srv, digest, stop_conn, disconnect_conn);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
                 Err(_) => break,
             }
         }
+        disconnect.notify_waiters();
     }
 }
 
@@ -100,6 +186,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     server: Arc<AgentsMcpServer<P>>,
     expected_digest: [u8; 32],
     stop: Arc<AtomicBool>,
+    disconnect: Arc<Notify>,
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
@@ -125,7 +212,8 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
                 if trimmed.is_empty() {
                     continue;
                 }
-                if let Some(reply) = server.handle(trimmed.as_bytes())
+                if let Some(reply) =
+                    server.handle_with_disconnect(trimmed.as_bytes(), Arc::clone(&disconnect))
                     && (writer.write_all(&reply).is_err()
                         || writer.write_all(b"\n").is_err()
                         || writer.flush().is_err())

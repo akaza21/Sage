@@ -233,18 +233,19 @@ impl AcpService {
         }
         #[cfg(not(windows))]
         let mut mcp = sage_acp_core::McpAdmission::default();
-        let agents_mcp_guard = self
-            .agents_host()
-            .and_then(|host| host.attach_agents_mcp(&self.database, &owner, &mut mcp));
+        let caller_access_mode = self
+            .lanes()
+            .find_map(|lane| lane.runtime.harness_access.get())
+            .and_then(|access| access(&owner))
+            .map_or(
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+                |(access_mode, _)| access_mode,
+            );
+        let agents_mcp_guard = self.attach_agents_mcp(&owner, caller_access_mode, &mut mcp);
         let artifacts_mcp_guard = self.attach_artifacts_mcp(&owner, &mut mcp);
-        let wants_full_access = full_access_override.unwrap_or_else(|| {
-            self.lanes()
-                .find_map(|lane| lane.runtime.harness_access.get())
-                .and_then(|access| access(&owner))
-                .is_some_and(|(mode, _)| {
-                    mode == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess
-                })
-        });
+        let wants_full_access = full_access_override.unwrap_or(
+            caller_access_mode == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
+        );
         let launched_full_access = wants_full_access && admitted.has_full_access_launch_arg();
         let runtime = admitted
             .into_factory_with_full_access(project_root, mcp, launched_full_access)

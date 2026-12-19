@@ -147,6 +147,7 @@ pub struct AcpService {
     browser_attachments: sage_browser::BrowserAttachments,
     host: Option<Arc<dyn AcpHost>>,
     agents_mcp: AtomicBool,
+    delegation: crate::delegation::supervisor_handle::DelegationHandle,
     artifacts_mcp: AtomicBool,
     artifacts_notice_sink: Arc<Mutex<Option<crate::artifacts_mcp::ArtifactsNoticeSink>>>,
     browser_enabled: AtomicBool,

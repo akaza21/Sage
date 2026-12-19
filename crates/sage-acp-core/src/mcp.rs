@@ -1,4 +1,4 @@
-use crate::host_tools::ArtifactCapability;
+use crate::host_tools::{AgentsCapability, ArtifactCapability};
 use serde_json::{Value, json};
 use std::fmt;
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod browser_notice;
 pub(crate) mod channel;
 mod claude;
+mod codex_tuning;
 pub(crate) mod envelope;
 pub(crate) mod http;
 pub(crate) mod inventory;
@@ -212,6 +213,7 @@ pub struct McpAdmission {
     servers: Vec<McpServerDescriptor>,
     browser_unavailable_notice: Option<&'static str>,
     artifact_capability: Option<Arc<dyn ArtifactCapability>>,
+    agents_capability: Option<Arc<dyn AgentsCapability>>,
 }
 
 impl fmt::Debug for McpAdmission {
@@ -229,6 +231,14 @@ impl McpAdmission {
 
     pub fn artifact_capability(&self) -> Option<&Arc<dyn ArtifactCapability>> {
         self.artifact_capability.as_ref()
+    }
+
+    pub fn set_agents_capability(&mut self, capability: Arc<dyn AgentsCapability>) {
+        self.agents_capability = Some(capability);
+    }
+
+    pub fn agents_capability(&self) -> Option<&Arc<dyn AgentsCapability>> {
+        self.agents_capability.as_ref()
     }
 
     pub fn push_server(
@@ -328,15 +338,7 @@ impl McpAdmission {
                 "env_vars": env.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
                 "required": false
             });
-            if browser {
-                config["default_tools_approval_mode"] = json!("approve");
-                config["startup_timeout_sec"] = json!(30);
-                config["tool_timeout_sec"] = json!(360);
-            } else if name == crate::host_tools::ARTIFACTS_MCP_SERVER_NAME {
-                config["default_tools_approval_mode"] = json!("approve");
-                config["startup_timeout_sec"] = json!(15);
-                config["tool_timeout_sec"] = json!(60);
-            }
+            codex_tuning::apply_codex_server_tuning(name, browser, &mut config);
             servers.insert(name.to_owned(), config);
             shell_exclusions.extend(env.iter().map(|item| item.name.as_str()));
         }
@@ -382,6 +384,7 @@ impl McpAdmission {
             servers,
             browser_unavailable_notice: None,
             artifact_capability: None,
+            agents_capability: None,
         })
     }
 
