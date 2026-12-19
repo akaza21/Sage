@@ -1,5 +1,4 @@
-//! Real-time Overview data model shared by the Overview panel and every Overview badge
-//! (titlebar + narrow chat header), so the panel and its count can never disagree.
+//! Real-time Overview data model shared by the Overview panel sections.
 //!
 //! Every harness (Claude `TodoWrite`/`TaskCreate`/`TaskUpdate`, Codex `turn/plan/updated`, Pi,
 //! and ACP `plan`) normalizes into `ItemContent::Plan`, and subagents into `Collaboration` /
@@ -21,7 +20,7 @@ use crate::agent::transcript_format::{
 };
 use crate::state::{LoadedChat, WorkbenchState};
 
-/// Overview rows shown for real artifacts (the changed-files row takes the last slot).
+/// Maximum real artifact rows shown in Overview's `Artifacts` section.
 const MAX_ARTIFACT_ROWS: usize = 5;
 
 /// `Proceed` target for a plan whose latest turn completed cleanly with steps remaining.
@@ -85,26 +84,14 @@ impl OverviewModel {
 
         let catalog = snap.active_chat_artifact_catalog();
         model.artifact_count = catalog.len();
-        let shown = if model.changed_count > 0 {
-            MAX_ARTIFACT_ROWS - 1
-        } else {
-            MAX_ARTIFACT_ROWS
-        };
         model.artifact_rows = catalog
             .into_iter()
-            .take(shown)
+            .take(MAX_ARTIFACT_ROWS)
             .map(|a| OverviewArtifactRow {
                 label: format!("{} · {}", a.kind, a.title),
                 artifact_id: Some(a.id),
             })
             .collect();
-        if model.changed_count > 0 {
-            let n = model.changed_count;
-            model.artifact_rows.push(OverviewArtifactRow {
-                label: format!("{n} Changed {}", if n == 1 { "File" } else { "Files" }),
-                artifact_id: None,
-            });
-        }
         model.pr_count = active_cid
             .and_then(|cid| snap.chat_pull_requests.get(cid))
             .map_or(0, Vec::len);
@@ -182,7 +169,8 @@ impl OverviewModel {
     }
 }
 
-/// Live Overview badge count for the active chat (titlebar and narrow chat-header toggle).
+/// Live Overview work-unit count for the active chat (retained for `overview_compact_contracts`
+/// until post-PR-#719 Overview cleanup removes the legacy toggle badge parameter).
 pub fn overview_unit_count(snap: &WorkbenchState) -> usize {
     OverviewModel::collect(snap).unit_count()
 }
