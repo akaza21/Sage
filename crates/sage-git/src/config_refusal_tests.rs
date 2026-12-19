@@ -186,3 +186,62 @@ fn push_refuses_an_ssh_command() {
         )),
     );
 }
+
+#[test]
+fn trace2_scopes_credential_helper_argv_to_remote_transport_only() {
+    let fixture = Fixture::new();
+    let trace_path = |name: &str| {
+        PathBuf::from(
+            fixture
+                ._base
+                .join(name)
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\"),
+        )
+    };
+    let local_trace = trace_path("local.trace2");
+    let remote_trace = trace_path("remote.trace2");
+    let mut local_policy = crate::GitProcessPolicy::read(crate::budget::READ);
+    local_policy.trace2_event = Some(local_trace.clone());
+    let local_out = block_on(crate::cli::run_git_with_policy(
+        &fixture.root,
+        &["status", "--porcelain=v2"],
+        64 * 1024,
+        local_policy,
+    ))
+    .unwrap();
+    assert!(local_out.succeeded());
+    let local_log = fs::read_to_string(&local_trace).unwrap();
+    assert!(
+        !local_log.contains("credential.helper"),
+        "local argv leaked helper: {local_log}"
+    );
+
+    let remote_url = trace_path("remote.git")
+        .to_string_lossy()
+        .replace('\\', "/");
+    git(&fixture.root, &["remote", "set-url", "origin", &remote_url]);
+    let mut remote_policy = crate::GitProcessPolicy::remote_transport(crate::budget::REMOTE);
+    remote_policy.trace2_event = Some(remote_trace.clone());
+    block_on(crate::remote_transport::fetch_listed_remote_with_policy(
+        &fixture.workspace(),
+        "origin",
+        remote_policy,
+    ))
+    .unwrap();
+    let remote_log = fs::read_to_string(&remote_trace).unwrap();
+    let helpers = block_on(crate::process::credential_helpers::discover_host_credential_helpers())
+        .unwrap_or_default();
+    if let Some(first) = helpers.first() {
+        assert!(
+            remote_log.contains("\"credential.helper=\""),
+            "{remote_log}"
+        );
+        assert!(
+            remote_log.contains(&format!("\"credential.helper={first}\"")),
+            "{remote_log}"
+        );
+    } else {
+        assert!(!remote_log.contains("credential.helper"), "{remote_log}");
+    }
+}

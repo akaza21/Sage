@@ -1,6 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::{branches, budget, conflict};
+use crate::{GitProcessPolicy, branches, budget, remote_transport};
 use sage_workspace::Workspace;
 
 const MAX_GIT_PULL_OUTPUT_BYTES: usize = 64 * 1024;
@@ -8,7 +8,7 @@ const MAX_GIT_PULL_OUTPUT_BYTES: usize = 64 * 1024;
 pub async fn pull_fast_forward(workspace: &Workspace) -> AppResult<()> {
     pull_fast_forward_with_policy(
         workspace,
-        crate::GitProcessPolicy::remote_transport(budget::REMOTE),
+        GitProcessPolicy::remote_transport(budget::REMOTE),
     )
     .await
 }
@@ -29,24 +29,7 @@ pub(crate) async fn pull_fast_forward_with_policy(
 }
 
 async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<()> {
-    if !matches!(
-        crate::workspace::repository_boundary(workspace).await?,
-        crate::RepositoryBoundary::Exact
-    ) {
-        return Err(AppError::InvalidRequest(
-            "Git pull requires a Project root that equals the repository top level".into(),
-        ));
-    }
-    if conflict::merge_in_progress(workspace).await?
-        || conflict::rebase_in_progress(workspace).await?
-        || conflict::cherry_pick_in_progress(workspace).await?
-        || conflict::revert_in_progress(workspace).await?
-    {
-        return Err(AppError::InvalidRequest(
-            "Git pull cannot run during an in-progress merge, rebase, cherry-pick, or revert"
-                .into(),
-        ));
-    }
+    remote_transport::admit_idle_repository(workspace, "Git pull").await?;
 
     let status = crate::status(workspace).await?;
     if status.truncated || !status.changes.is_empty() {

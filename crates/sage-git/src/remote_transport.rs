@@ -1,26 +1,18 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::{branches, budget, conflict, remotes};
+use crate::{GitProcessPolicy, branches, budget, conflict, remotes};
 use sage_workspace::Workspace;
 
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 
 pub async fn fetch_listed_remote(workspace: &Workspace, requested: &str) -> AppResult<()> {
-    fetch_listed_remote_with_policy(
-        workspace,
-        requested,
-        crate::GitProcessPolicy::remote_transport(budget::REMOTE),
-    )
-    .await
+    let policy = GitProcessPolicy::remote_transport(budget::REMOTE);
+    fetch_listed_remote_with_policy(workspace, requested, policy).await
 }
 
 pub async fn push_listed_remote(workspace: &Workspace, requested: &str) -> AppResult<()> {
-    push_listed_remote_with_policy(
-        workspace,
-        requested,
-        crate::GitProcessPolicy::remote_transport(budget::REMOTE),
-    )
-    .await
+    let policy = GitProcessPolicy::remote_transport(budget::REMOTE);
+    push_listed_remote_with_policy(workspace, requested, policy).await
 }
 
 pub(crate) async fn fetch_listed_remote_with_policy(
@@ -61,11 +53,7 @@ fn exact_branch_refspec(branch: &str) -> String {
     format!("refs/heads/{branch}:refs/heads/{branch}")
 }
 
-async fn admit_idle_listed_remote(
-    workspace: &Workspace,
-    requested: &str,
-    action: &str,
-) -> AppResult<String> {
+pub(crate) async fn admit_idle_repository(workspace: &Workspace, action: &str) -> AppResult<()> {
     if !matches!(
         crate::workspace::repository_boundary(workspace).await?,
         crate::RepositoryBoundary::Exact
@@ -83,6 +71,15 @@ async fn admit_idle_listed_remote(
             "{action} cannot run during an in-progress merge, rebase, cherry-pick, or revert"
         )));
     }
+    Ok(())
+}
+
+async fn admit_idle_listed_remote(
+    workspace: &Workspace,
+    requested: &str,
+    action: &str,
+) -> AppResult<String> {
+    admit_idle_repository(workspace, action).await?;
     let unmerged =
         crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
     crate::ensure_success(&unmerged)?;

@@ -41,7 +41,7 @@ pub struct GitProcessPolicy {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) deadline_wait_gate: Option<Arc<test_support::DeadlineWaitGate>>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) trace2_event: Option<std::path::PathBuf>,
+    pub(crate) trace2_event: Option<std::path::PathBuf>,
 }
 
 impl GitProcessPolicy {

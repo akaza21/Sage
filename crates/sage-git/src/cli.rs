@@ -114,8 +114,10 @@ pub(crate) fn ensure_success(output: &GitOutput) -> AppResult<()> {
     if output.status.success() {
         return Ok(());
     }
-    let message = String::from_utf8_lossy(&output.stderr);
-    Err(AppError::Git(
-        process::credential_helpers::scrub_credentials(message.trim()),
-    ))
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut msg = process::credential_helpers::scrub_credentials(stderr.trim());
+    if let Some(r) = output.credential_discovery_failure {
+        msg.push_str(&format!(" [host credential helper discovery failed: {r}]"));
+    }
+    Err(AppError::Git(msg))
 }

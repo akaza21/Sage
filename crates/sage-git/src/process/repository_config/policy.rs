@@ -6,11 +6,20 @@ const MAX_SUBSECTION_CHARS: usize = 64;
 /// `None` when no listed key runs a command. Keys are classified as bytes: Git
 /// accepts subsections that are not UTF-8.
 pub(super) fn refusal_message(listing: &[u8]) -> Option<String> {
-    let named = named_keys(listing)?;
+    let named = named_keys(listing, ConfigKey::runs_command)?;
     Some(format!(
         "Sage did not run Git here because this repository's Git config sets keys that run \
          programs ({named}). Remove them from the repository config, or use the terminal for \
          Git in this folder."
+    ))
+}
+
+pub(super) fn transport_refusal_message(listing: &[u8]) -> Option<String> {
+    let named = named_keys(listing, ConfigKey::steers_remote_transport)?;
+    Some(format!(
+        "Sage did not run Git remote transport here because this repository's Git config sets \
+         transport or auth keys ({named}). Remove them from the repository config, or use the \
+         terminal for Git in this folder."
     ))
 }
 
@@ -41,11 +50,11 @@ pub(super) fn path_protection_refusal(key: &str) -> String {
     )
 }
 
-fn named_keys(listing: &[u8]) -> Option<String> {
+fn named_keys<'a>(listing: &'a [u8], matches: fn(&ConfigKey<'a>) -> bool) -> Option<String> {
     let keys = listing
         .split(|byte| *byte == 0)
         .filter_map(ConfigKey::parse)
-        .filter(ConfigKey::runs_command)
+        .filter(matches)
         .map(|key| key.display_name())
         .collect::<BTreeSet<_>>();
     if keys.is_empty() {
@@ -108,10 +117,24 @@ impl<'a> ConfigKey<'a> {
                 | b"editor"
                 | b"pager",
             ) => !scoped,
-            (b"credential", _) => true,
+            (b"credential", b"helper") => true,
             (b"remote", b"uploadpack" | b"receivepack" | b"vcs") => scoped,
             (b"sequence", b"editor") => !scoped,
             (b"gpg", b"program" | b"defaultkeycommand") => true,
+            _ => false,
+        }
+    }
+
+    fn steers_remote_transport(&self) -> bool {
+        const HTTP: &str = "sslverify sslcainfo sslcapath sslcert sslkey sslbackend proxy \
+            proxyauthmethod curloptresolve extraheader cookiefile schannelcheckrevoke \
+            schannelusesslcainfo pinnedpubkey followredirects proactiveauth";
+        let scoped = self.subsection.is_some();
+        match (self.section.as_slice(), self.name.as_slice()) {
+            (b"http", n) => HTTP.split_ascii_whitespace().any(|k| n == k.as_bytes()),
+            (b"remote", b"proxy") | (b"url", b"insteadof" | b"pushinsteadof") => scoped,
+            (b"core", b"askpass") => !scoped,
+            (b"credential", n) => !matches!(n, b"usehttppath" | b"username"),
             _ => false,
         }
     }

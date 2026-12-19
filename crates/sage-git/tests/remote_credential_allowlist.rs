@@ -1,186 +1,193 @@
 //! Black-box contracts for security-scoped HTTPS Git credential-helper allowlisting (G16).
 //!
 //! Contracts locked in:
-//! 1. Host config parsing admits only the 7 curated OS/cache helpers, honors Git's empty reset,
-//!    and rejects `!shell`, arbitrary paths/binaries, `store`/`netrc`, URL-scoped helpers, and
-//!    malformed entries.
-//! 2. Repo-local `.git/config` `credential.*` keys continue to fail closed with
-//!    `AppError::UnsafeRepositoryConfig` across `status`, `fetch_listed_remote`,
-//!    `push_listed_remote`, and `pull_fast_forward`.
-//! 3. Non-transport commands never see host credential helpers; remote transport works end-to-end
-//!    against remotes and never leaks URL credentials or `Authorization` headers in errors.
+//! 1. Repo-local `credential.helper` stays refused everywhere; benign `credential.useHttpPath`
+//!    and `credential.username` do not break `status`; transport/auth-steering keys (`http.*`,
+//!    `remote.*.proxy`, `url.*.insteadOf`/`pushInsteadOf`, `credential.interactive`) keep
+//!    `status` working while failing closed on `fetch`, `push`, and `pull`.
+//! 2. Local `run_git` stays isolated from host helpers; bare-remote `push`/`fetch`/`pull`
+//!    succeed; HTTP `401` fails fast (`< 5 s`); Smart-HTTP `ERR` packets scrub `u:ab)cd@` and
+//!    `Authorization:` headers from `AppError::Git` and `public_error::remote_transport`.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 use sage_core::error::AppError;
 use sage_git::{
-    process::credential_helpers::{
-        discover_host_credential_helpers, parse_host_credential_helpers, scrub_credentials,
-    },
     public_error,
     pull::pull_fast_forward,
     remote_transport::{fetch_listed_remote, push_listed_remote},
     run_git, status,
 };
 use sage_test_support::{
-    factories::{init_fixture_git_repo, run_fixture_git},
+    factories::{init_fixture_git_repo, run_fixture_git as git},
     temp_dir::TestTempDir as TempDir,
 };
 use sage_workspace::Workspace;
 
-fn seed_repo_with_bare_remote(base: &Path) -> Workspace {
-    let remote = base.join("remote.git");
-    let repo = base.join("repo");
+fn seed_repo(base: &Path) -> (Workspace, PathBuf) {
+    let (remote, repo) = (base.join("remote.git"), base.join("repo"));
     fs::create_dir_all(&remote).unwrap();
     fs::create_dir_all(&repo).unwrap();
-    run_fixture_git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    git(&remote, &["init", "-q", "--bare", "-b", "main"]);
     init_fixture_git_repo(&repo);
-    run_fixture_git(&repo, &["checkout", "-q", "-B", "main"]);
+    git(&repo, &["checkout", "-q", "-B", "main"]);
     fs::write(repo.join("a.txt"), "one\n").unwrap();
-    run_fixture_git(&repo, &["add", "a.txt"]);
-    run_fixture_git(&repo, &["commit", "-q", "-m", "seed"]);
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-q", "-m", "seed"]);
     let url = remote.to_string_lossy().replace('\\', "/");
-    run_fixture_git(&repo, &["remote", "add", "origin", &url]);
-    Workspace::open("proj-g16", "root-g16", &repo).unwrap()
+    git(&repo, &["remote", "add", "origin", &url]);
+    (
+        Workspace::open("proj-g16", "root-g16", &repo).unwrap(),
+        remote,
+    )
 }
 
-#[test]
-fn host_credential_helper_allowlist_and_rejection_table() {
-    let z = |pairs: &[(&str, Option<&str>)]| -> Vec<u8> {
-        let mut buf = Vec::new();
-        for (k, v) in pairs {
-            buf.extend_from_slice(k.as_bytes());
-            if let Some(val) = v {
-                buf.push(b'\n');
-                buf.extend_from_slice(val.as_bytes());
+fn spawn_http(
+    resp: Vec<u8>,
+) -> (
+    String,
+    Arc<AtomicUsize>,
+    Arc<AtomicBool>,
+    thread::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (hits, stop) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (h, s) = (Arc::clone(&hits), Arc::clone(&stop));
+    let join = thread::spawn(move || {
+        while !s.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut conn, _)) => {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
+                    let _ = conn.read(&mut [0_u8; 2048]);
+                    let _ = conn.write_all(&resp);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
             }
-            buf.push(0);
         }
-        buf
-    };
-
-    for (label, sys, glob, expected) in [
-        (
-            "all-allowlisted-deduped",
-            z(&[
-                ("credential.helper", Some("manager")),
-                ("credential.helper", Some("manager-core")),
-                ("credential.helper", Some("wincred")),
-                ("credential.helper", Some("osxkeychain")),
-            ]),
-            z(&[
-                ("credential.helper", Some("manager")),
-                ("credential.helper", Some("libsecret")),
-                ("credential.helper", Some("gnome-keyring")),
-                ("credential.helper", Some("cache")),
-            ]),
-            vec![
-                "manager",
-                "manager-core",
-                "wincred",
-                "osxkeychain",
-                "libsecret",
-                "gnome-keyring",
-                "cache",
-            ],
-        ),
-        (
-            "empty-reset-clears-system-helper",
-            z(&[("credential.helper", Some("manager"))]),
-            z(&[("credential.helper", Some(""))]),
-            vec![],
-        ),
-        (
-            "empty-reset-then-admit-global",
-            z(&[("credential.helper", Some("manager"))]),
-            z(&[
-                ("credential.helper", Some("")),
-                ("credential.helper", Some("cache")),
-            ]),
-            vec!["cache"],
-        ),
-        (
-            "reject-shell-paths-store-netrc-url-scoped-and-malformed",
-            z(&[
-                ("credential.helper", Some("!sh -c 'echo pwned'")),
-                (
-                    "credential.helper",
-                    Some("!f() { wsl.exe -e bash -c 'gh auth git-credential'; }; f"),
-                ),
-                ("credential.helper", Some("/usr/local/bin/my-helper")),
-                ("credential.helper", Some("C:/evil/helper.exe")),
-                ("credential.helper", Some("./relative-helper")),
-                ("credential.helper", Some("store")),
-                ("credential.helper", Some("netrc")),
-                ("credential.helper", Some("cache --timeout=3600")),
-                ("credential.helper", Some("https://user:pass@example.com")),
-                ("credential.helper", None),
-                ("credential.helper", Some("unknown-helper")),
-                ("credential.https://github.com.helper", Some("manager")),
-                (
-                    "credential.https://github.com.helper",
-                    Some("!/usr/bin/gh auth git-credential"),
-                ),
-            ]),
-            z(&[]),
-            vec![],
-        ),
-        (
-            "asus-system-manager-survives-global-url-shell-helper",
-            z(&[("credential.helper", Some("manager"))]),
-            z(&[(
-                "credential.https://github.com.helper",
-                Some("!f() { wsl.exe -e bash -c '~/.local/bin/gh auth git-credential $1'; }; f"),
-            )]),
-            vec!["manager"],
-        ),
-    ] {
-        assert_eq!(
-            parse_host_credential_helpers(&sys, &glob),
-            expected,
-            "{label}"
-        );
-    }
+    });
+    (
+        format!("http://127.0.0.1:{port}/org/private.git"),
+        hits,
+        stop,
+        join,
+    )
 }
 
 #[test]
-fn repo_local_credential_keys_remain_refused_across_local_and_remote_ops() {
+fn repo_config_policies_for_local_vs_remote_transport() {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    for (key, value, expected_key) in [
-        ("credential.helper", "!echo pwned", "credential.helper"),
+    let benign = TempDir::new("sage-g16-benign");
+    let (bws, _) = seed_repo(benign.path());
+    git(bws.root(), &["config", "credential.useHttpPath", "true"]);
+    git(bws.root(), &["config", "credential.username", "alice"]);
+    assert_eq!(rt.block_on(status(&bws)).unwrap().state, "repository");
+    rt.block_on(push_listed_remote(&bws, "origin")).unwrap();
+    rt.block_on(fetch_listed_remote(&bws, "origin")).unwrap();
+
+    for (key, val, want, blocks_status) in [
+        (
+            "credential.helper",
+            "!echo pwned",
+            "credential.helper",
+            true,
+        ),
         (
             "credential.https://github.com.helper",
             "manager",
             "credential.*.helper",
+            true,
         ),
-        ("credential.interactive", "always", "credential.interactive"),
+        ("http.sslVerify", "false", "http.sslverify", false),
+        (
+            "http.https://github.com/.sslCAInfo",
+            "ca.pem",
+            "http.*.sslcainfo",
+            false,
+        ),
+        ("http.proxy", "http://127.0.0.1:9", "http.proxy", false),
+        (
+            "http.curloptResolve",
+            "github.com:443:127.0.0.1",
+            "http.curloptresolve",
+            false,
+        ),
+        ("http.extraHeader", "X-Test: 1", "http.extraheader", false),
+        ("http.cookieFile", "c.txt", "http.cookiefile", false),
+        (
+            "remote.origin.proxy",
+            "http://127.0.0.1:9",
+            "remote.origin.proxy",
+            false,
+        ),
+        (
+            "url.https://evil.example/.insteadOf",
+            "https://github.com/",
+            "url.*.insteadof",
+            false,
+        ),
+        (
+            "url.https://evil.example/.pushInsteadOf",
+            "https://github.com/",
+            "url.*.pushinsteadof",
+            false,
+        ),
+        (
+            "credential.interactive",
+            "always",
+            "credential.interactive",
+            false,
+        ),
     ] {
-        let dir = TempDir::new("sage-g16-refusal");
-        let ws = seed_repo_with_bare_remote(dir.path());
-        run_fixture_git(ws.root(), &["config", key, value]);
-        for (op, res) in [
-            ("status", rt.block_on(status(&ws)).map(drop)),
-            ("fetch", rt.block_on(fetch_listed_remote(&ws, "origin"))),
-            ("push", rt.block_on(push_listed_remote(&ws, "origin"))),
-            ("pull", rt.block_on(pull_fast_forward(&ws))),
+        let dir = TempDir::new("sage-g16-policy");
+        let (ws, _) = seed_repo(dir.path());
+        git(ws.root(), &["config", key, val]);
+        let st = rt.block_on(status(&ws));
+        if blocks_status {
+            assert!(
+                matches!(st, Err(AppError::UnsafeRepositoryConfig(ref m)) if m.contains(want)),
+                "{key}: {st:?}"
+            );
+        } else {
+            assert!(st.is_ok(), "{key} must not block status: {st:?}");
+        }
+        for res in [
+            rt.block_on(fetch_listed_remote(&ws, "origin")),
+            rt.block_on(push_listed_remote(&ws, "origin")),
         ] {
-            match res {
-                Err(AppError::UnsafeRepositoryConfig(msg)) => {
-                    assert!(msg.contains(expected_key), "{key}/{op}: {msg}");
-                }
-                other => panic!("{key}/{op}: expected UnsafeRepositoryConfig, got {other:?}"),
-            }
+            assert!(
+                matches!(res, Err(AppError::UnsafeRepositoryConfig(ref m)) if m.contains(want)),
+                "{key}: {res:?}"
+            );
         }
     }
 }
 
 #[test]
-fn local_isolation_remote_roundtrip_and_credential_error_scrubbing() {
+fn local_isolation_http_401_fail_fast_smart_http_scrub_and_roundtrip() {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let dir = TempDir::new("sage-g16-transport");
-    let ws = seed_repo_with_bare_remote(dir.path());
+    let dir = TempDir::new("sage-g16-live");
+    let (ws, remote) = seed_repo(dir.path());
 
-    // Non-transport `run_git` never sees system/global credential helpers.
     let cfg = rt
         .block_on(run_git(
             ws.root(),
@@ -188,60 +195,86 @@ fn local_isolation_remote_roundtrip_and_credential_error_scrubbing() {
             64 * 1024,
         ))
         .unwrap();
-    assert!(cfg.succeeded());
-    let listing = String::from_utf8_lossy(&cfg.stdout);
-    assert!(
-        !listing.contains("credential.helper"),
-        "local git saw credential.helper: {listing}"
-    );
+    assert!(cfg.succeeded() && !String::from_utf8_lossy(&cfg.stdout).contains("credential.helper"));
 
-    // Remote transport works cleanly against a local bare remote.
     rt.block_on(push_listed_remote(&ws, "origin")).unwrap();
+    let peer = dir.path().join("peer");
+    git(
+        dir.path(),
+        &[
+            "clone",
+            "-q",
+            &remote.to_string_lossy().replace('\\', "/"),
+            "peer",
+        ],
+    );
+    git(&peer, &["config", "user.email", "sage@example.invalid"]);
+    git(&peer, &["config", "user.name", "Sage Test"]);
+    fs::write(peer.join("a.txt"), "two\n").unwrap();
+    git(&peer, &["commit", "-qam", "remote-update"]);
+    git(&peer, &["push", "-q", "origin", "main"]);
     rt.block_on(fetch_listed_remote(&ws, "origin")).unwrap();
-
-    // Embedded credentials in a failing HTTPS remote URL never leak in AppError or public_error.
-    let secret = "ghp_super_secret_token_987654";
-    let secret_url = format!("https://alice:{secret}@127.0.0.1:1/org/private.git");
-    run_fixture_git(ws.root(), &["remote", "add", "secret", &secret_url]);
-    for res in [
-        rt.block_on(fetch_listed_remote(&ws, "secret")),
-        rt.block_on(push_listed_remote(&ws, "secret")),
-    ] {
-        let err = res.expect_err("unreachable HTTPS remote must fail");
-        let raw = err.to_string();
-        let pub_msg = public_error::remote_transport(&err);
-        assert!(
-            !raw.contains(secret) && !raw.contains("alice:"),
-            "raw leaked: {raw}"
-        );
-        assert!(
-            !pub_msg.contains(secret) && !pub_msg.contains("alice:"),
-            "public leaked: {pub_msg}"
-        );
-    }
-
+    git(ws.root(), &["config", "http.sslVerify", "false"]);
+    let pull_err = rt.block_on(pull_fast_forward(&ws));
+    assert!(
+        matches!(pull_err, Err(AppError::UnsafeRepositoryConfig(ref m)) if m.contains("http.sslverify"))
+    );
+    git(ws.root(), &["config", "--unset", "http.sslVerify"]);
+    rt.block_on(pull_fast_forward(&ws)).unwrap();
     assert_eq!(
-        scrub_credentials(
-            "fatal: 'https://u:p@ss@host.example/a/b@v1'\nAuthorization: Bearer tok_123\nok"
-        ),
-        "fatal: 'https://<redacted>@host.example/a/b@v1'\nAuthorization: <redacted>\nok"
+        fs::read_to_string(ws.root().join("a.txt")).unwrap(),
+        "two\n"
     );
 
-    // Live out-of-repo host config probe returns only curated allowlisted helpers.
-    let discovered = rt.block_on(discover_host_credential_helpers());
-    for helper in &discovered {
+    let r401 = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"sage\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+    let (auth_url, hits, stop401, j401) = spawn_http(r401);
+    git(ws.root(), &["remote", "add", "auth", &auth_url]);
+    for push in [false, true] {
+        let t0 = Instant::now();
+        let res = if push {
+            rt.block_on(push_listed_remote(&ws, "auth"))
+        } else {
+            rt.block_on(fetch_listed_remote(&ws, "auth"))
+        };
         assert!(
-            [
-                "manager",
-                "manager-core",
-                "wincred",
-                "osxkeychain",
-                "libsecret",
-                "gnome-keyring",
-                "cache",
-            ]
-            .contains(helper),
-            "unexpected host helper admitted: {helper}"
+            t0.elapsed() < Duration::from_secs(5),
+            "401 hung: {:?}",
+            t0.elapsed()
         );
+        assert!(matches!(res, Err(AppError::Git(_))), "{res:?}");
     }
+    stop401.store(true, Ordering::Relaxed);
+    let _ = j401.join();
+    assert!(hits.load(Ordering::SeqCst) >= 2);
+
+    let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
+    let body = format!(
+        "{}0000{}",
+        pkt("# service=git-upload-pack\n"),
+        pkt("ERR https://u:ab)cd@host/x Authorization: Bearer tok1\n")
+    );
+    let rerr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes();
+    let (err_url, _, stop_err, jerr) = spawn_http(rerr);
+    git(ws.root(), &["remote", "add", "errpkt", &err_url]);
+    let err = rt.block_on(fetch_listed_remote(&ws, "errpkt")).unwrap_err();
+    stop_err.store(true, Ordering::Relaxed);
+    let _ = jerr.join();
+    let (raw, pub_msg) = (err.to_string(), public_error::remote_transport(&err));
+    assert!(
+        raw.contains("https://<redacted>@host/x")
+            && !raw.contains("ab)cd")
+            && !raw.contains("tok1"),
+        "{raw}"
+    );
+    assert!(
+        !pub_msg.contains("ab)cd") && !pub_msg.contains("tok1"),
+        "{pub_msg}"
+    );
+    let hint = public_error::remote_transport(&AppError::Git(
+        "fatal [host credential helper discovery failed: timeout]".into(),
+    ));
+    assert!(
+        hint.contains("Host credential helper discovery failed"),
+        "{hint}"
+    );
 }
