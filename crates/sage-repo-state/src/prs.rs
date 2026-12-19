@@ -245,6 +245,15 @@ pub(crate) fn placeholder(key: &PrKey) -> PullRequestRecord {
 pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
     let now = Instant::now();
     let mut state = inner.prs.lock();
+    let mut pre_existing: Vec<(u64, String, PrKey)> = Vec::new();
+    for (chat, keys) in &state.links {
+        let chat_ts = state.chat_touched.get(chat).copied().unwrap_or(0);
+        for key in keys {
+            let entry_ts = state.entries.get(key).map_or(0, |e| e.last_touched);
+            pre_existing.push((chat_ts.max(entry_ts), chat.clone(), key.clone()));
+        }
+    }
+    pre_existing.sort_by_key(|(ts, _, _)| *ts);
     let mut admitted: Vec<(String, PrKey)> = Vec::new();
     for (chat_id, record) in rows {
         let Some(key) = PrKey::from_parts(&record.host, &record.repo, record.number) else {
@@ -270,8 +279,12 @@ pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
         admitted.push((chat_id, key));
     }
     // `rows` arrive newest-first so the caps keep the most recent links; stamp
-    // LRU recency oldest-to-newest so post-restart eviction drops the oldest first.
+    // LRU recency oldest-to-newest, then re-touch any links created live before
+    // restore finished so the chat open at launch stays newest.
     for (chat_id, key) in admitted.into_iter().rev() {
+        state.touch_chat_key(&chat_id, &key);
+    }
+    for (_, chat_id, key) in pre_existing {
         state.touch_chat_key(&chat_id, &key);
     }
     drop(state);

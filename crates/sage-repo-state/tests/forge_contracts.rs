@@ -686,15 +686,15 @@ fn capacity_large_batch_and_rescan_bounds() {
     wait_until("all 257 links persisted", || {
         cap.settings.load_chat_pull_request_links().unwrap().len() == 257
     });
-    let persisted_pr_order: Vec<u64> = cap
+    let persisted_pr_order: Vec<(String, u64)> = cap
         .settings
         .load_chat_pull_request_links()
         .unwrap()
         .into_iter()
-        .map(|(_, r)| r.number)
+        .map(|(cid, r)| (cid, r.number))
         .collect();
-    assert_eq!(persisted_pr_order[0], 257);
-    let oldest_restored_pr = persisted_pr_order[255];
+    assert_eq!(persisted_pr_order[0].1, 257);
+    let (oldest_restored_chat_id, oldest_restored_pr) = persisted_pr_order[255].clone();
 
     // Restart against the same settings.db: PR #257 (newest link) must still be visible.
     let restart_events = Arc::new(AtomicUsize::new(0));
@@ -754,9 +754,71 @@ fn capacity_large_batch_and_rescan_bounds() {
             .all(|r| r.number != oldest_restored_pr),
         "oldest restored PR #{oldest_restored_pr} must be evicted first after restart"
     );
+    // R5-N1 (relink after eviction): re-linking the evicted PR in its original chat hits
+    // ON CONFLICT DO UPDATE SET linked_at_ms and moves it ahead of older entries across restart.
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(restarted.link_chat_pull_requests(
+        &oldest_restored_chat_id,
+        &[format!(
+            "https://github.com/octo/app/pull/{oldest_restored_pr}"
+        )]
+    ));
+    wait_until("relinked evicted PR persisted as newest", || {
+        cap.settings
+            .load_chat_pull_request_links()
+            .unwrap()
+            .first()
+            .is_some_and(|(cid, r)| {
+                cid == &oldest_restored_chat_id && r.number == oldest_restored_pr
+            })
+    });
+    // R5-N2: a link made live before restore finishes must remain newer than restored rows.
+    let race_events = Arc::new(AtomicUsize::new(0));
+    let race_counter = Arc::clone(&race_events);
+    let race_svc = RepoStateService::new(RepoStateConfig {
+        runtime: cap.runtime.handle().clone(),
+        roots: Arc::new(|_| Ok(Vec::new())),
+        settings: Some(cap.settings.clone()),
+        gh: GhConfig {
+            program: PathBuf::from("sage-no-such-gh-binary"),
+            env_overrides: Vec::new(),
+            timeout: Duration::from_secs(5),
+        },
+        events: Arc::new(move |ev| {
+            if matches!(ev, RepoStateEvent::PullRequestsChanged) {
+                race_counter.fetch_add(1, Ordering::Release);
+            }
+        }),
+    });
+    assert!(race_svc.link_chat_pull_requests(
+        "launch-active",
+        &["https://github.com/octo/app/pull/999".to_owned()]
+    ));
+    wait_until("race restore finished", || {
+        race_events.load(Ordering::Acquire) >= 2
+    });
+    assert!(race_svc.link_chat_pull_requests(
+        "post-launch",
+        &["https://github.com/octo/app/pull/1000".to_owned()]
+    ));
+    assert_eq!(
+        race_svc
+            .chat_pull_requests("launch-active")
+            .first()
+            .map(|r| r.number),
+        Some(999),
+        "live link made before restore must not be evicted before older restored rows"
+    );
+    assert!(
+        race_svc
+            .chat_pull_requests(&oldest_restored_chat_id)
+            .iter()
+            .any(|r| r.number == oldest_restored_pr),
+        "relinked previously-evicted PR must survive restart ahead of older entries"
+    );
 
-    // C2 + R4-N1 513th chat & restore cap: seeding 560 chats + 260 PRs caps restore at 512 / 256,
-    // and linking chat-513 after restart evicts the oldest restored chat while keeping the newest.
+    // C2 + R4-N1 + R5-N3 513th chat & restore cap: seeding 560 chats + 260 PRs caps restore
+    // at 512 / 256, and linking chat-513 after restart evicts literal seed-pr-49 while keeping seed-chat-299.
     let seeded = TestTempDir::new("repo-state-restore-cap");
     let seeded_db = SettingsStore::open(&seeded.path().join("settings.db")).unwrap();
     for i in 1..=260_u64 {
@@ -792,23 +854,6 @@ fn capacity_large_batch_and_rescan_bounds() {
             .link_chat_pull_request(&format!("seed-chat-{c}"), &shared_rec)
             .unwrap();
     }
-    let seeded_rows = seeded_db.load_chat_pull_request_links().unwrap();
-    let newest_restored_chat = seeded_rows[0].0.clone();
-    let mut restored_chat_order: Vec<String> = Vec::new();
-    let mut restored_pr_keys: std::collections::HashSet<u64> = std::collections::HashSet::new();
-    for (cid, rec) in &seeded_rows {
-        if restored_chat_order.len() >= 512 && !restored_chat_order.contains(cid) {
-            continue;
-        }
-        if restored_pr_keys.len() >= 256 && !restored_pr_keys.contains(&rec.number) {
-            continue;
-        }
-        restored_pr_keys.insert(rec.number);
-        if !restored_chat_order.contains(cid) {
-            restored_chat_order.push(cid.clone());
-        }
-    }
-    let oldest_restored_chat = restored_chat_order.last().unwrap().clone();
     let restore_rt = tokio::runtime::Runtime::new().unwrap();
     let restore_events = Arc::new(AtomicUsize::new(0));
     let restore_counter = Arc::clone(&restore_events);
@@ -861,12 +906,12 @@ fn capacity_large_batch_and_rescan_bounds() {
         Some(1)
     );
     assert!(
-        after_513.contains_key(&newest_restored_chat),
-        "newest restored chat {newest_restored_chat} must survive 513th chat eviction"
+        after_513.contains_key("seed-chat-299"),
+        "newest restored chat seed-chat-299 must survive 513th chat eviction"
     );
     assert!(
-        !after_513.contains_key(&oldest_restored_chat),
-        "oldest restored chat {oldest_restored_chat} must be evicted before newer chats"
+        !after_513.contains_key("seed-pr-49"),
+        "oldest restored chat seed-pr-49 must be evicted before newer chats"
     );
 
     // C3 + R3-N2: preserve existing body_preview across compact fallback, remember compact mode
@@ -959,7 +1004,8 @@ fn capacity_large_batch_and_rescan_bounds() {
         "real truncation must preserve known Merged state"
     );
 
-    // C4: rescanning 8 existing URLs plus a 9th admits the 9th.
+    // C4 + R5-N1: rescanning 8 existing URLs plus a 9th admits the 9th, and repeated
+    // reloads of already-linked URLs do not rewrite SQLite linked_at_ms or reshuffle order.
     let nine: Vec<_> = (1..=9)
         .map(|n| format!("https://github.com/octo/app/pull/{n}"))
         .collect();
@@ -977,5 +1023,71 @@ fn capacity_large_batch_and_rescan_bounds() {
             .iter()
             .any(|r| r.number == 9),
         "eight old links starved the ninth"
+    );
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("stable", &nine[0..1])
+    );
+    wait_until("stable #1 persisted", || {
+        rescan
+            .settings
+            .list_chat_pull_requests("stable")
+            .unwrap()
+            .len()
+            == 1
+    });
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("stable", &nine[1..2])
+    );
+    wait_until("stable #2 persisted", || {
+        rescan
+            .settings
+            .list_chat_pull_requests("stable")
+            .unwrap()
+            .len()
+            == 2
+    });
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("stable", &nine[2..3])
+    );
+    wait_until("stable #3 persisted", || {
+        rescan
+            .settings
+            .list_chat_pull_requests("stable")
+            .unwrap()
+            .len()
+            == 3
+    });
+    let order_before: Vec<u64> = rescan
+        .settings
+        .list_chat_pull_requests("stable")
+        .unwrap()
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(order_before, vec![3, 2, 1]);
+    // Repeated already-linked calls (e.g. 50 ms streaming reloads) must return false and
+    // leave SQLite linked_at_ms / order completely untouched.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!rescan.service.link_chat_pull_requests("stable", &nine[..3]));
+    }
+    let order_after: Vec<u64> = rescan
+        .settings
+        .list_chat_pull_requests("stable")
+        .unwrap()
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        order_after, order_before,
+        "repeated already-linked calls must not rewrite SQLite linked_at_ms or reshuffle order"
     );
 }

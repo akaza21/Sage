@@ -59,7 +59,6 @@ impl RepoStateService {
         let inner = self.inner();
         let keys: Vec<PrKey> = urls.iter().filter_map(|url| parse_pr_url(url)).collect();
         let mut added = Vec::new();
-        let mut touched = Vec::new();
         {
             let mut state = inner.prs.lock();
             state.ensure_chat_slot(chat_id);
@@ -73,9 +72,6 @@ impl RepoStateService {
                     .is_some_and(|links| links.contains(&key))
                 {
                     state.touch_chat_key(chat_id, &key);
-                    if touched.len() < MAX_URLS_PER_LINK {
-                        touched.push(key);
-                    }
                     continue;
                 }
                 if state
@@ -92,12 +88,9 @@ impl RepoStateService {
                 added.push(key);
             }
         }
-        if let Some(settings) = inner.settings.clone()
-            && (!added.is_empty() || !touched.is_empty())
-        {
+        if let (Some(settings), false) = (inner.settings.clone(), added.is_empty()) {
             let chat = chat_id.to_owned();
-            let records: Vec<PullRequestRecord> =
-                touched.iter().chain(&added).map(placeholder).collect();
+            let records: Vec<PullRequestRecord> = added.iter().map(placeholder).collect();
             inner.runtime.spawn_blocking(move || {
                 for record in records {
                     let _ = settings.link_chat_pull_request(&chat, &record);
