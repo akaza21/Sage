@@ -7,22 +7,22 @@ use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
-use sage_workbench_store::{ReconcileReport, SubthreadState, list_delegated_subthreads};
+use sage_workbench_store::{ReconcileReport, mark_descendants_orphaned};
 use tokio::sync::{Notify, mpsc, oneshot};
-use tokio::time::Instant;
 
-use super::runner::{AdmittedHarness, ChildRunner, DelegationNoticeSink, DispatchReceipt};
-use super::wire::{
-    DelegationError, DelegationErrorCode, SubthreadView, WaitArgs, WaitResult, summary_to_view,
-};
+use super::runner::{ChildRunner, DelegationNoticeSink, DispatchReceipt};
+use super::supervisor_wait::{WaitContext, wait_for_subthreads};
+use super::wire::{DelegationError, DelegationErrorCode, WaitArgs, WaitResult};
 
 pub(super) const SUPERVISOR_CHANNEL_CAPACITY: usize = 256;
-const MAX_WAIT_SECS: u64 = 30;
-const DEFAULT_WAIT_SECS: u64 = 20;
 
 #[derive(Debug)]
 pub(super) enum SupervisorCmd {
     TurnNotice {
+        project_id: String,
+        chat_id: String,
+    },
+    ChildProgress {
         project_id: String,
         chat_id: String,
     },
@@ -59,6 +59,13 @@ pub(super) enum SupervisorCmd {
         missing_bindings: HashSet<String>,
         reply: oneshot::Sender<ReconcileReport>,
     },
+    AdvanceClock {
+        delta: Duration,
+        reply: oneshot::Sender<()>,
+    },
+    Sync {
+        reply: oneshot::Sender<()>,
+    },
     Shutdown,
 }
 
@@ -70,6 +77,7 @@ pub struct DelegationHandle {
     pub(super) shutdown: Arc<Notify>,
     pub(super) waiters: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
     pub(super) stalled: Arc<Mutex<HashSet<String>>>,
+    pub(super) active_children: Arc<Mutex<HashSet<String>>>,
     pub(super) runner: Arc<Mutex<Option<Arc<dyn ChildRunner>>>>,
     pub(super) notice_sink: Arc<Mutex<Option<DelegationNoticeSink>>>,
 }
@@ -103,10 +111,51 @@ impl DelegationHandle {
             .contains(child_chat_id)
     }
 
+    pub fn is_tracked_active_child(&self, child_chat_id: &str) -> bool {
+        self.active_children
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(child_chat_id)
+    }
+
+    pub(super) fn track_active_child(&self, child_chat_id: &str) {
+        self.active_children
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(child_chat_id.to_owned());
+    }
+
+    pub(super) fn untrack_active_child(&self, child_chat_id: &str) {
+        self.active_children
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(child_chat_id);
+    }
+
+    pub fn waiter_count(&self) -> usize {
+        self.waiters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
     pub fn notify_turn_notice(&self, project_id: String, chat_id: String) {
         if self
             .tx
             .try_send(SupervisorCmd::TurnNotice {
+                project_id,
+                chat_id,
+            })
+            .is_err()
+        {
+            self.resync.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn notify_child_progress(&self, project_id: String, chat_id: String) {
+        if self
+            .tx
+            .try_send(SupervisorCmd::ChildProgress {
                 project_id,
                 chat_id,
             })
@@ -123,12 +172,18 @@ impl DelegationHandle {
         prompt: String,
         access_mode: SessionAccessMode,
     ) {
-        let _ = self.tx.try_send(SupervisorCmd::DispatchQueued {
-            project_id,
-            child_chat_id,
-            prompt,
-            access_mode,
-        });
+        if self
+            .tx
+            .try_send(SupervisorCmd::DispatchQueued {
+                project_id,
+                child_chat_id,
+                prompt,
+                access_mode,
+            })
+            .is_err()
+        {
+            self.resync.store(true, Ordering::Release);
+        }
     }
 
     pub async fn send_message(
@@ -222,6 +277,31 @@ impl DelegationHandle {
         rx.await.unwrap_or_default()
     }
 
+    /// F8: cancel all active descendants via the runner and mark them orphaned
+    /// before purging a parent chat from SQLite.
+    pub async fn prepare_parent_chat_purge(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+    ) -> Vec<String> {
+        let cancelled = self
+            .cancel_descendants(
+                project_id.clone(),
+                parent_chat_id.clone(),
+                "parentDeleted".into(),
+            )
+            .await;
+        let _ = sage_core::blocking::in_place(|| {
+            mark_descendants_orphaned(
+                &self.database,
+                &project_id,
+                &parent_chat_id,
+                "parentDeleted",
+            )
+        });
+        cancelled
+    }
+
     pub async fn reconcile_on_startup(
         &self,
         missing_bindings: HashSet<String>,
@@ -241,7 +321,30 @@ impl DelegationHandle {
         rx.await.ok()
     }
 
-    /// Zero-polling, cancellation-safe wait (Hardening H4).
+    pub async fn advance_clock(&self, delta: Duration) {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(SupervisorCmd::AdvanceClock { delta, reply: tx })
+            .await
+            .is_ok()
+        {
+            let _ = rx.await;
+        }
+    }
+
+    pub async fn sync(&self) {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(SupervisorCmd::Sync { reply: tx })
+            .await
+            .is_ok()
+        {
+            let _ = rx.await;
+        }
+    }
+
     pub async fn wait_for(
         &self,
         project_id: &str,
@@ -249,154 +352,18 @@ impl DelegationHandle {
         args: &WaitArgs,
         disconnect: Arc<Notify>,
     ) -> Result<WaitResult, DelegationError> {
-        let wait_all = match args.wait_for.as_deref().unwrap_or("any") {
-            "any" => false,
-            "all" => true,
-            other => {
-                return Err(DelegationError::invalid_arguments(format!(
-                    "Invalid waitFor '{other}'"
-                )));
-            }
+        let ctx = WaitContext {
+            database: &self.database,
+            waiters: &self.waiters,
+            stalled: &self.stalled,
+            shutdown: &self.shutdown,
+            runner: self.runner(),
         };
-        let settled_only = match args.until.as_deref().unwrap_or("attention") {
-            "attention" => false,
-            "settled" => true,
-            other => {
-                return Err(DelegationError::invalid_arguments(format!(
-                    "Invalid until '{other}'"
-                )));
-            }
-        };
-        let timeout_secs = args
-            .timeout_secs
-            .unwrap_or(DEFAULT_WAIT_SECS)
-            .clamp(1, MAX_WAIT_SECS);
-        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-        let notify = self.waiter_for(parent_chat_id);
-
-        loop {
-            let notified = notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-
-            let views = self.load_wait_targets(project_id, parent_chat_id, &args.subthread_ids)?;
-            if views.is_empty() || matches_wait_condition(&views, wait_all, settled_only) {
-                return Ok(WaitResult {
-                    timed_out: false,
-                    subthreads: views,
-                });
-            }
-
-            let sleep = tokio::time::sleep_until(deadline);
-            tokio::pin!(sleep);
-            tokio::select! {
-                _ = &mut notified => continue,
-                _ = &mut sleep => {
-                    let final_views = self.load_wait_targets(project_id, parent_chat_id, &args.subthread_ids)?;
-                    let met = matches_wait_condition(&final_views, wait_all, settled_only);
-                    return Ok(WaitResult { timed_out: !met, subthreads: final_views });
-                }
-                _ = disconnect.notified() => {
-                    let final_views = self.load_wait_targets(project_id, parent_chat_id, &args.subthread_ids)?;
-                    return Ok(WaitResult { timed_out: true, subthreads: final_views });
-                }
-                _ = self.shutdown.notified() => {
-                    let final_views = self.load_wait_targets(project_id, parent_chat_id, &args.subthread_ids)?;
-                    return Ok(WaitResult { timed_out: true, subthreads: final_views });
-                }
-            }
-        }
+        wait_for_subthreads(ctx, project_id, parent_chat_id, args, disconnect).await
     }
 
     pub fn shutdown(&self) {
         self.shutdown.notify_waiters();
         let _ = self.tx.try_send(SupervisorCmd::Shutdown);
     }
-
-    fn waiter_for(&self, parent_chat_id: &str) -> Arc<Notify> {
-        let mut guard = self
-            .waiters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .entry(parent_chat_id.to_owned())
-            .or_insert_with(|| Arc::new(Notify::new()))
-            .clone()
-    }
-
-    fn load_wait_targets(
-        &self,
-        project_id: &str,
-        parent_chat_id: &str,
-        filter_ids: &Option<Vec<String>>,
-    ) -> Result<Vec<SubthreadView>, DelegationError> {
-        let all =
-            list_delegated_subthreads(&self.database, project_id, Some(parent_chat_id), false)
-                .map_err(|_| {
-                    DelegationError::new(DelegationErrorCode::Internal, "Failed to read sub-agents")
-                })?;
-        let harnesses = self
-            .runner()
-            .map(|r| r.admitted_harnesses())
-            .unwrap_or_default();
-        let selected: Vec<_> = if let Some(ids) = filter_ids {
-            let mut out = Vec::with_capacity(ids.len());
-            for id in ids {
-                let found = all
-                    .iter()
-                    .find(|s| &s.child_chat_id == id)
-                    .cloned()
-                    .ok_or_else(|| {
-                        DelegationError::new(DelegationErrorCode::NotFound, "Sub-agent not found")
-                    })?;
-                out.push(found);
-            }
-            out
-        } else {
-            all
-        };
-        Ok(selected
-            .into_iter()
-            .map(|s| {
-                let stalled = self.is_stalled(&s.child_chat_id);
-                let (brand, model_name) = resolve_display(&s.binding_id, &s.model_id, &harnesses);
-                summary_to_view(s, brand, model_name, stalled)
-            })
-            .collect())
-    }
-}
-
-fn matches_wait_condition(views: &[SubthreadView], wait_all: bool, settled_only: bool) -> bool {
-    let check = |v: &SubthreadView| {
-        if settled_only {
-            v.state.is_settled()
-        } else {
-            v.state.is_settled() || v.state == SubthreadState::Waiting
-        }
-    };
-    if wait_all {
-        views.iter().all(check)
-    } else {
-        views.iter().any(check)
-    }
-}
-
-pub(crate) fn resolve_display(
-    binding_id: &Option<String>,
-    model_id: &Option<String>,
-    harnesses: &[AdmittedHarness],
-) -> (Option<sage_domain::harness::HarnessBrand>, Option<String>) {
-    let harness = binding_id
-        .as_deref()
-        .and_then(|id| harnesses.iter().find(|h| h.harness_id == id));
-    let brand = harness.and_then(|h| h.brand);
-    let model_name = model_id.as_deref().and_then(|mid| {
-        harness.and_then(|h| {
-            h.models
-                .iter()
-                .find(|m| m.model_id == mid)
-                .map(|m| m.display_name.clone())
-        })
-    });
-    (brand, model_name)
 }

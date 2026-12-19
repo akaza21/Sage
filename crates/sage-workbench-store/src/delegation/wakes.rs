@@ -35,6 +35,7 @@ pub struct OfferedWakeRecord {
     pub project_id: String,
     pub parent_chat_id: String,
     pub root_chat_id: String,
+    pub wake_number: i64,
     pub children: Vec<ChildGenerationRef>,
     pub mode: WakeDeliveryMode,
     pub reoffer_of: Option<String>,
@@ -135,60 +136,79 @@ pub fn offer_wake(
         (initial_mode, next, false)
     };
 
-    tx.execute(
-        "INSERT INTO delegation_wakes(
-           wake_id, project_id, parent_chat_id, root_chat_id,
-           child_generations_json, mode, state, reoffer_of, created_at, updated_at
-         ) VALUES (?1,?2,?3,?4,?5,?6,'offered',?7,?8,?8)",
-        params![
-            wake_id,
-            project_id,
-            parent_chat_id,
-            root_chat_id,
-            children_json,
-            mode.as_str(),
-            reoffer_of,
-            now,
-        ],
-    )
-    .db()?;
+    let existing_capped: Option<(String, String)> = if capped {
+        tx.query_row(
+            "SELECT wake_id, child_generations_json FROM delegation_wakes
+             WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'
+             ORDER BY created_at DESC LIMIT 1",
+            params![project_id, parent_chat_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .db()?
+    } else {
+        None
+    };
 
-    if !capped {
-        for item in children {
+    let wake_id = if let Some((existing_id, existing_json)) = existing_capped {
+        let merged_json = merge_generations_json(&existing_json, children);
+        tx.execute(
+            "UPDATE delegation_wakes SET child_generations_json=?2, wake_number=?3, updated_at=?4 WHERE wake_id=?1",
+            params![existing_id, merged_json, wake_number, now],
+        )
+        .db()?;
+        existing_id
+    } else {
+        tx.execute(
+            "INSERT INTO delegation_wakes(wake_id, project_id, parent_chat_id, root_chat_id, wake_number, child_generations_json, mode, state, reoffer_of, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'offered',?8,?9,?9)",
+            params![wake_id, project_id, parent_chat_id, root_chat_id, wake_number, children_json, mode.as_str(), reoffer_of, now],
+        )
+        .db()?;
+        for item in children.iter().filter(|_| !capped) {
             tx.execute(
-                "UPDATE delegated_subthreads
-                 SET offered_wake_id=?3, updated_at=?4
-                 WHERE project_id=?1 AND child_chat_id=?2",
+                "UPDATE delegated_subthreads SET offered_wake_id=?3, updated_at=?4 WHERE project_id=?1 AND child_chat_id=?2",
                 params![project_id, item.child_chat_id, wake_id, now],
             )
             .db()?;
         }
-    }
+        wake_id
+    };
 
     tx.execute(
-        "DELETE FROM delegation_wakes
-         WHERE project_id=?1 AND root_chat_id=?2
-           AND rowid NOT IN (
-             SELECT rowid FROM delegation_wakes
-             WHERE project_id=?1 AND root_chat_id=?2
-             ORDER BY created_at DESC, rowid DESC LIMIT ?3
-           )",
+        "DELETE FROM delegation_wakes WHERE project_id=?1 AND root_chat_id=?2
+           AND rowid NOT IN (SELECT rowid FROM delegation_wakes WHERE project_id=?1 AND root_chat_id=?2 ORDER BY created_at DESC, rowid DESC LIMIT ?3)",
         params![project_id, root_chat_id, MAX_WAKES_PER_ROOT_ROWS],
     )
     .db()?;
     tx.commit().db()?;
 
-    if capped {
-        Ok(OfferWakeOutcome::Capped {
+    Ok(if capped {
+        OfferWakeOutcome::Capped {
             wake_id,
             wake_number,
-        })
+        }
     } else {
-        Ok(OfferWakeOutcome::Offered {
+        OfferWakeOutcome::Offered {
             wake_id,
             wake_number,
-        })
+        }
+    })
+}
+
+fn merge_generations_json(existing_json: &str, incoming: &[ChildGenerationRef]) -> String {
+    let mut merged: Vec<ChildGenerationRef> =
+        serde_json::from_str(existing_json).unwrap_or_default();
+    for item in incoming {
+        if let Some(prev) = merged
+            .iter_mut()
+            .find(|c| c.child_chat_id == item.child_chat_id)
+        {
+            prev.generation = prev.generation.max(item.generation);
+        } else {
+            merged.push(item.clone());
+        }
     }
+    serde_json::to_string(&merged).unwrap_or_else(|_| "[]".into())
 }
 
 pub fn mark_wake_accepted(
@@ -265,25 +285,26 @@ pub fn load_deferred_wake(
     project_id: &str,
     parent_chat_id: &str,
 ) -> AppResult<Option<OfferedWakeRecord>> {
-    let row: Option<(String, String, String, Option<String>)> = database
+    let row: Option<(String, String, i64, String, Option<String>)> = database
         .connection()
         .query_row(
-            "SELECT wake_id, root_chat_id, child_generations_json, reoffer_of
+            "SELECT wake_id, root_chat_id, wake_number, child_generations_json, reoffer_of
              FROM delegation_wakes
              WHERE project_id=?1 AND parent_chat_id=?2
                AND state='offered' AND mode='deferred'
              ORDER BY created_at ASC LIMIT 1",
             params![project_id, parent_chat_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()
         .db()?;
     Ok(row.map(
-        |(wake_id, root_chat_id, json, reoffer_of)| OfferedWakeRecord {
+        |(wake_id, root_chat_id, wake_number, json, reoffer_of)| OfferedWakeRecord {
             wake_id,
             project_id: project_id.to_owned(),
             parent_chat_id: parent_chat_id.to_owned(),
             root_chat_id,
+            wake_number,
             children: serde_json::from_str(&json).unwrap_or_default(),
             mode: WakeDeliveryMode::Deferred,
             reoffer_of,
@@ -297,9 +318,9 @@ pub fn find_lost_reofferable_wake(
     parent_chat_id: &str,
 ) -> AppResult<Option<OfferedWakeRecord>> {
     let connection = database.connection();
-    let row: Option<(String, String, String)> = connection
+    let row: Option<(String, String, i64, String)> = connection
         .query_row(
-            "SELECT w.wake_id, w.root_chat_id, w.child_generations_json
+            "SELECT w.wake_id, w.root_chat_id, w.wake_number, w.child_generations_json
              FROM delegation_wakes w
              JOIN turns t ON t.project_id = w.project_id
                AND t.chat_id = w.parent_chat_id
@@ -311,11 +332,11 @@ pub fn find_lost_reofferable_wake(
                AND NOT EXISTS(SELECT 1 FROM delegation_wakes r WHERE r.reoffer_of = w.wake_id)
              ORDER BY w.created_at DESC LIMIT 1",
             params![project_id, parent_chat_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .db()?;
-    let Some((wake_id, root_chat_id, json)) = row else {
+    let Some((wake_id, root_chat_id, wake_number, json)) = row else {
         return Ok(None);
     };
     let children: Vec<ChildGenerationRef> = serde_json::from_str(&json).unwrap_or_default();
@@ -343,6 +364,7 @@ pub fn find_lost_reofferable_wake(
         project_id: project_id.to_owned(),
         parent_chat_id: parent_chat_id.to_owned(),
         root_chat_id,
+        wake_number,
         children: unacked,
         mode: WakeDeliveryMode::StartedTurn,
         reoffer_of: None,
@@ -354,10 +376,22 @@ pub fn take_pending_attached_updates(
     project_id: &str,
     parent_chat_id: &str,
 ) -> AppResult<Vec<PendingWakeChild>> {
-    let pending = collect_pending_wake_children(database, project_id, parent_chat_id, 8)?;
-    if pending.is_empty() {
-        return Ok(pending);
+    let has_capped: bool = database
+        .connection()
+        .query_row(
+            "SELECT EXISTS(
+               SELECT 1 FROM delegation_wakes
+               WHERE project_id=?1 AND parent_chat_id=?2
+                 AND mode='capped' AND state='offered'
+             )",
+            params![project_id, parent_chat_id],
+            |r| r.get(0),
+        )
+        .db()?;
+    if !has_capped {
+        return Ok(Vec::new());
     }
+    let pending = collect_pending_wake_children(database, project_id, parent_chat_id, 8)?;
     let now = now_millis();
     let mut connection = database.write_connection()?;
     let tx = connection.transaction().db()?;
@@ -370,6 +404,13 @@ pub fn take_pending_attached_updates(
         )
         .db()?;
     }
+    tx.execute(
+        "UPDATE delegation_wakes
+         SET state='accepted', updated_at=?3
+         WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'",
+        params![project_id, parent_chat_id, now],
+    )
+    .db()?;
     tx.commit().db()?;
     Ok(pending)
 }

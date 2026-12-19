@@ -17,6 +17,15 @@ impl DelegationObserver {
 }
 
 impl NotificationSink for DelegationObserver {
+    fn observe_committed_projection(&self, event: &ProjectionChangedV1) {
+        let chat_id = event.chat_id.as_str();
+        if self.handle.is_tracked_active_child(chat_id) {
+            self.handle
+                .notify_child_progress(event.project_id.as_str().to_owned(), chat_id.to_owned());
+        }
+        self.inner.observe_committed_projection(event);
+    }
+
     fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
         self.handle.notify_turn_notice(
             event.project_id.as_str().to_owned(),

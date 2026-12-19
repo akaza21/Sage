@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -17,7 +17,8 @@ use super::port_ops::{
     spawn_subthread_impl,
 };
 use super::runner::AdmittedHarness;
-use super::supervisor_handle::{DelegationHandle, resolve_display};
+use super::supervisor_handle::DelegationHandle;
+use super::supervisor_wait::resolve_display;
 use super::wire::{
     CallerInfo, CancelArgs, CancelResult, CapabilitiesResult, DelegationError, DelegationErrorCode,
     DelegationLimitsView, HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities,
@@ -35,8 +36,9 @@ pub struct ServiceAgentsPort {
     database: Database,
     owner: RuntimeOwner,
     supervisor: DelegationHandle,
-    caller_access_mode: SessionAccessMode,
+    caller_access_mode: Arc<dyn Fn() -> SessionAccessMode + Send + Sync>,
     caller_active: Arc<dyn Fn() -> bool + Send + Sync>,
+    idempotency_lock: Mutex<()>,
     tokio_handle: tokio::runtime::Handle,
 }
 
@@ -45,7 +47,7 @@ impl ServiceAgentsPort {
         database: Database,
         owner: RuntimeOwner,
         supervisor: DelegationHandle,
-        caller_access_mode: SessionAccessMode,
+        caller_access_mode: Arc<dyn Fn() -> SessionAccessMode + Send + Sync>,
         caller_active: Arc<dyn Fn() -> bool + Send + Sync>,
         tokio_handle: tokio::runtime::Handle,
     ) -> Self {
@@ -55,8 +57,13 @@ impl ServiceAgentsPort {
             supervisor,
             caller_access_mode,
             caller_active,
+            idempotency_lock: Mutex::new(()),
             tokio_handle,
         }
+    }
+
+    fn current_access_mode(&self) -> SessionAccessMode {
+        (self.caller_access_mode)()
     }
 
     fn ensure_caller_active(&self) -> Result<(), DelegationError> {
@@ -81,7 +88,7 @@ impl ServiceAgentsPort {
             database: &self.database,
             project_id: self.owner.project_id.as_str(),
             parent_chat_id: self.owner.chat_id.as_str(),
-            caller_access_mode: self.caller_access_mode,
+            caller_access_mode: self.current_access_mode(),
             supervisor: &self.supervisor,
             tokio_handle: &self.tokio_handle,
             harnesses: self.harnesses(),
@@ -146,6 +153,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 },
             })
             .collect();
+        let access_mode = self.current_access_mode();
         Ok(CapabilitiesResult {
             caller: CallerInfo {
                 chat_id: parent_chat_id.to_owned(),
@@ -153,7 +161,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 harness_id: snap.session_binding_id,
                 brand: caller_brand,
                 model_id: snap.session_model_id,
-                access_mode: super::access_mode_wire(self.caller_access_mode).to_owned(),
+                access_mode: super::access_mode_wire(access_mode).to_owned(),
             },
             limits: DelegationLimitsView {
                 max_depth: MAX_DELEGATION_DEPTH,
@@ -166,7 +174,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 wait_max_secs: WAIT_MAX_SECS,
                 prompt_max_bytes: MAX_PROMPT_BYTES,
             },
-            access_modes: allowed_child_access_modes(self.caller_access_mode),
+            access_modes: allowed_child_access_modes(access_mode),
             workspace_modes: vec!["readOnly".into(), "shared".into()],
             harnesses: listed,
         })
@@ -179,6 +187,11 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
 
     fn message_subthread(&self, args: MessageArgs) -> Result<MessageResult, DelegationError> {
         self.ensure_caller_active()?;
+        let _guard = args.client_request_id.as_ref().map(|_| {
+            self.idempotency_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         message_subthread_impl(self.context(), args)
     }
 
@@ -282,6 +295,11 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
 
     fn cancel_subthread(&self, args: CancelArgs) -> Result<CancelResult, DelegationError> {
         self.ensure_caller_active()?;
+        let _guard = args.client_request_id.as_ref().map(|_| {
+            self.idempotency_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         cancel_subthread_impl(self.context(), args)
     }
 }

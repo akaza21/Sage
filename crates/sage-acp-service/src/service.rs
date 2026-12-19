@@ -309,9 +309,24 @@ impl AcpService {
     pub fn dispatch_session_turn(
         &self,
         binding_id: &BindingId,
-        intent: sage_acp_runtime::HostPromptIntent,
+        mut intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<SessionDispatchError>>
     {
+        if !intent
+            .command
+            .client_intent_id
+            .as_str()
+            .starts_with("wake-")
+        {
+            let runner = self.delegation.runner();
+            intent.command.prompt = crate::delegation::wake::attach_pending_subagent_updates(
+                &self.database,
+                runner.as_deref(),
+                intent.command.project_id.as_str(),
+                intent.command.chat_id.as_str(),
+                intent.command.prompt,
+            );
+        }
         let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
         self.resolve_session_binding(binding_id)
             .map_err(|_| {

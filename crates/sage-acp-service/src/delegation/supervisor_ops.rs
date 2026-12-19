@@ -17,9 +17,14 @@ use super::wire::{DelegationError, DelegationErrorCode};
 
 pub(super) struct DispatchOutcome {
     pub parent_chat_id: String,
+    pub started: bool,
     pub failed_and_wake: bool,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal supervisor dispatch helper with explicit clock instant"
+)]
 pub(super) fn dispatch_queued_child(
     database: &Database,
     runner: &dyn ChildRunner,
@@ -28,6 +33,7 @@ pub(super) fn dispatch_queued_child(
     child_chat_id: &str,
     prompt: String,
     access_mode: SessionAccessMode,
+    now: Instant,
 ) -> Option<DispatchOutcome> {
     let summary = get_delegated_subthread(database, project_id, child_chat_id)
         .ok()
@@ -41,7 +47,7 @@ pub(super) fn dispatch_queued_child(
         binding_id: summary.binding_id,
         model_id: summary.model_id,
         effort: summary.requested_effort,
-        access_mode,
+        access_mode: Some(access_mode),
         prompt,
         client_intent_id: format!("spawn-{}", uuid::Uuid::new_v4()),
     };
@@ -60,9 +66,10 @@ pub(super) fn dispatch_queued_child(
                     progress_at_ms: Some(now_millis()),
                 },
             );
-            watchdog.track_running(project_id, child_chat_id, false, Instant::now());
+            watchdog.track_running(project_id, child_chat_id, false, now);
             Some(DispatchOutcome {
                 parent_chat_id: summary.parent_chat_id,
+                started: true,
                 failed_and_wake: false,
             })
         }
@@ -84,6 +91,7 @@ pub(super) fn dispatch_queued_child(
             .is_some_and(|out| out.applied);
             applied.then_some(DispatchOutcome {
                 parent_chat_id: summary.parent_chat_id,
+                started: false,
                 failed_and_wake: summary.wake_mode == WakeMode::Always,
             })
         }
@@ -96,6 +104,7 @@ pub(super) struct SendMessageOp<'a> {
     pub child_chat_id: &'a str,
     pub prompt: String,
     pub delivery: &'a str,
+    pub now: Instant,
 }
 
 pub(super) fn send_child_message(
@@ -110,6 +119,7 @@ pub(super) fn send_child_message(
         child_chat_id,
         prompt,
         delivery,
+        now,
     } = op;
     let summary = get_delegated_subthread(database, project_id, child_chat_id)
         .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Store read failed"))?
@@ -135,7 +145,7 @@ pub(super) fn send_child_message(
         binding_id: summary.binding_id.clone(),
         model_id: summary.model_id.clone(),
         effort: summary.requested_effort.clone(),
-        access_mode,
+        access_mode: Some(access_mode),
         prompt: prompt.clone(),
         client_intent_id: receipt_id.clone(),
     };
@@ -181,7 +191,9 @@ pub(super) fn send_child_message(
         }
     };
     let receipt = result.map_err(map_runner_error)?;
-    let transitioned = summary.state.is_settled() || summary.state == SubthreadState::Waiting;
+    let transitioned = summary.state.is_settled()
+        || (summary.state == SubthreadState::Waiting
+            && summary.wait_reason != Some(WaitReason::Approval));
     if transitioned {
         let _ = transition_subthread_state(
             database,
@@ -202,7 +214,7 @@ pub(super) fn send_child_message(
                 progress_at_ms: Some(now_millis()),
             },
         );
-        watchdog.track_running(project_id, child_chat_id, false, Instant::now());
+        watchdog.track_running(project_id, child_chat_id, false, now);
     }
     Ok((receipt, transitioned))
 }

@@ -17,30 +17,37 @@ use std::time::Duration;
 
 use sage_acp_core::{AGENTS_MCP_SERVER_NAME, McpAdmission, McpEnv, McpServerDescriptor};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
+use sage_acp_protocol::contract::{
+    ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
+};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::{NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{
-    AGENTS_PROTOCOL_VERSION, AdmittedHarness, AdmittedModel, AgentsMcpServer, AgentsMcpTcpHost,
-    AgentsOrchestrationPort, ArtifactsMcpServer, CallerInfo, CancelArgs, CancelResult,
-    CapabilitiesResult, ChildOwnerRef, ChildRunner, ChildSteerRequest, ChildTurnRequest,
-    DelegationError, DelegationLimitsView, DelegationSupervisor, DeliveryReceipt, DispatchMode,
-    DispatchReceipt, HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities,
-    ListSubthreadsArgs, ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs,
-    ReadReceiptView, ReadResult, RunnerError, SPAWN_NEXT_GUIDANCE, ServiceAgentsPort, SpawnArgs,
-    SpawnResult, StoreArtifactsPort, SubthreadDeliveryView, SubthreadIdentityView, SubthreadView,
-    WaitArgs, WaitResult, WatchdogActionKind, WatchdogTracker,
+    AGENTS_PROTOCOL_VERSION, AcpService, AdmittedHarness, AdmittedModel, AgentsMcpServer,
+    AgentsMcpTcpHost, AgentsOrchestrationPort, ArtifactsMcpServer, BindingRegistry, CallerInfo,
+    CancelArgs, CancelResult, CapabilitiesResult, ChildOwnerRef, ChildRunner, ChildSteerRequest,
+    ChildTurnRequest, DelegationError, DelegationLimitsView, DelegationObserver,
+    DelegationSupervisor, DeliveryOutcome, DeliveryReceipt, DispatchMode, DispatchReceipt,
+    HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities, ListSubthreadsArgs,
+    ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
+    RunnerError, SPAWN_NEXT_GUIDANCE, ServiceAgentsPort, ServiceHostConfig, SpawnArgs, SpawnResult,
+    StoreArtifactsPort, SubthreadDeliveryView, SubthreadIdentityView, SubthreadView,
+    WAKE_BATCH_WINDOW, WaitArgs, WaitResult, WatchdogActionKind, WatchdogTracker,
+    attach_pending_subagent_updates, execute_parent_delivery,
 };
 use sage_acp_store::open_migrated_database;
 use sage_browser::{BrowserMcpServer, BrowserScope, FakeBrowserCapability};
 use sage_db::artifacts::ArtifactStore;
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
-use sage_domain::harness::HarnessBrand;
+use sage_domain::chat::{ChatDeleteRequest, ChatLifecycleRequest, ProjectLayoutRequest};
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::{
-    CreateSubthreadInput, DeliveryState, MAX_WAKES_PER_ROOT_LIFETIME, ProjectCreateStore,
-    SubthreadState, TransitionRequest, WaitReason, WakeDeliveryMode, WakeMode, WorkspaceMode,
+    ArchivedChatDeleteStore, ChatArchiveStore, CreateSubthreadInput, DeliveryState,
+    HarnessCatalogRestore, MAX_WAKES_PER_ROOT_LIFETIME, ProjectCreateStore, SubthreadState,
+    TransitionRequest, WaitReason, WakeDeliveryMode, WakeMode, WorkbenchStore, WorkspaceMode,
     create_delegated_subthread, encode_cursor, get_delegated_subthread, insert_new_chat,
-    offer_wake, take_pending_attached_updates, transition_subthread_state,
+    offer_wake, transition_subthread_state,
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -405,6 +412,23 @@ fn seed_session(
     )
     .unwrap();
     conn.execute(
+        "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
+           item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+         VALUES(?1,?2,?3,0,0,0,0,0,0,0)",
+        rusqlite::params![project, chat, session_id],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE acp_project_usage SET session_count=session_count+1, revision=revision+1 WHERE project_id=?1",
+        rusqlite::params![project],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE acp_store_usage SET session_count=session_count+1, revision=revision+1",
+        [],
+    )
+    .unwrap();
+    conn.execute(
         "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at)
          VALUES(?1,?2,?3,0,1)",
         rusqlite::params![project, chat, session_id],
@@ -699,11 +723,13 @@ fn sage_agents_v2_spawn_idempotency_caps_and_ownership_contracts() {
 
     let p1_active = Arc::new(AtomicBool::new(true));
     let p1_flag = Arc::clone(&p1_active);
+    let p1_access = Arc::new(Mutex::new(SessionAccessMode::FullAccess)); // H5: clamped below FullAccess!
+    let p1_access_fn = Arc::clone(&p1_access);
     let port1 = Arc::new(ServiceAgentsPort::new(
         db.clone(),
         make_owner(&project, &p1, "sess-p1"),
         handle.clone(),
-        SessionAccessMode::FullAccess, // H5: must be clamped below FullAccess!
+        Arc::new(move || *p1_access_fn.lock().unwrap()),
         Arc::new(move || p1_flag.load(Ordering::Acquire)),
         rt.handle().clone(),
     ));
@@ -768,13 +794,30 @@ fn sage_agents_v2_spawn_idempotency_caps_and_ownership_contracts() {
         "request_id_conflict"
     );
 
-    // Wait briefly for supervisor to dispatch first turn once.
-    std::thread::sleep(Duration::from_millis(40));
+    // Sync supervisor deterministically (zero wall-clock sleep) to verify single first-turn dispatch.
+    rt.block_on(handle.sync());
     assert_eq!(runner.started.lock().unwrap().len(), 1);
     assert_eq!(
         runner.started.lock().unwrap()[0].binding_id.as_deref(),
         Some("codex")
     );
+    assert_eq!(
+        runner.started.lock().unwrap()[0].access_mode,
+        Some(SessionAccessMode::Auto)
+    );
+
+    // P3-c: changing caller access mode mid-session updates list_harnesses dynamically.
+    *p1_access.lock().unwrap() = SessionAccessMode::ReadOnly;
+    let downgraded = call_agent_tool(&server1, "sage_list_harnesses", json!({}));
+    assert_eq!(
+        downgraded["result"]["structuredContent"]["caller"]["accessMode"],
+        "readOnly"
+    );
+    assert_eq!(
+        downgraded["result"]["structuredContent"]["accessModes"],
+        json!(["readOnly"])
+    );
+    *p1_access.lock().unwrap() = SessionAccessMode::FullAccess;
 
     // 3. Error table: worktree_unavailable, harness_not_admitted, model_unavailable, writer_busy.
     for (args, expected_code) in [
@@ -829,7 +872,7 @@ fn sage_agents_v2_spawn_idempotency_caps_and_ownership_contracts() {
         db.clone(),
         make_owner(&project, &p2, "sess-p2"),
         handle.clone(),
-        SessionAccessMode::ReadOnly,
+        Arc::new(|| SessionAccessMode::ReadOnly),
         Arc::new(|| true),
         rt.handle().clone(),
     ));
@@ -869,7 +912,7 @@ fn sage_agents_v2_spawn_idempotency_caps_and_ownership_contracts() {
         db.clone(),
         make_owner(&project, &sub1, "sess-c1"),
         handle.clone(),
-        SessionAccessMode::ReadOnly,
+        Arc::new(|| SessionAccessMode::ReadOnly),
         Arc::new(|| true),
         rt.handle().clone(),
     ));
@@ -950,12 +993,7 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     );
 
     let runner = Arc::new(RecordingRunner::new());
-    let (supervisor, handle) = DelegationSupervisor::with_wake_window(
-        db.clone(),
-        Some(runner.clone()),
-        None,
-        Duration::from_millis(80),
-    );
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk_child = |parent: &str, title: &str| {
@@ -966,6 +1004,7 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
                 parent_chat_id: parent,
                 parent_turn_id: None,
                 title,
+                initial_prompt: "Run child task",
                 role: "review",
                 binding_id: Some("antigravity"),
                 model_id: Some("gemini-4-neon"),
@@ -1019,13 +1058,15 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     seed_turn(&db, &project, &c2, "sc2", "tc2", 0, "ic2", "completed");
 
     handle.notify_turn_notice(project.clone(), c1.clone());
-    tokio::time::sleep(Duration::from_millis(20)).await;
     handle.notify_turn_notice(project.clone(), c2.clone());
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    handle.sync().await;
+    handle.advance_clock(WAKE_BATCH_WINDOW).await;
 
     {
         let started = runner.started.lock().unwrap();
         assert_eq!(started.len(), 1, "two siblings must batch into 1 wake");
+        // P3-b: parent wake turns inherit the parent's access mode (None).
+        assert_eq!(started[0].access_mode, None);
         let prompt = &started[0].prompt;
         assert!(prompt.contains(&c1) && prompt.contains(&c2), "{prompt}");
         assert!(
@@ -1086,6 +1127,18 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     ));
 
     // 3. Busy parent with active_turn_steer gets steered; without steer gets deferred -> wakes on terminal (H3).
+    // Bump p_defer counter once so the deferred wake gets wake_number = 2 (P3-a regression).
+    let _ = offer_wake(
+        &db,
+        &project,
+        &p_defer,
+        &p_defer,
+        &[],
+        WakeDeliveryMode::StartedTurn,
+        None,
+    )
+    .unwrap();
+
     let cs = mk_child(&p_steer, "Steer child");
     seed_session(&db, &project, &cs, "scs", "codex", "gpt-6.1-sol", false);
     seed_turn(&db, &project, &cs, "scs", "tcs", 0, "ics", "completed");
@@ -1096,7 +1149,8 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     seed_turn(&db, &project, &cd, "scd", "tcd", 0, "icd", "completed");
     handle.notify_turn_notice(project.clone(), cd);
 
-    tokio::time::sleep(Duration::from_millis(140)).await;
+    handle.sync().await;
+    handle.advance_clock(WAKE_BATCH_WINDOW).await;
     assert_eq!(runner.steered.lock().unwrap().len(), 1);
     assert_eq!(
         runner.started.lock().unwrap().len(),
@@ -1104,7 +1158,7 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
         "defer parent still busy"
     );
 
-    // Parent terminal notice triggers deferred wake delivery (H3).
+    // Parent terminal notice triggers deferred wake delivery (H3) with preserved wake number (P3-a).
     db.write_connection()
         .unwrap()
         .execute(
@@ -1113,11 +1167,30 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
         )
         .unwrap();
     handle.notify_turn_notice(project.clone(), p_defer.clone());
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    assert_eq!(runner.started.lock().unwrap().len(), 2);
+    handle.sync().await;
+    {
+        let started = runner.started.lock().unwrap();
+        assert_eq!(started.len(), 2);
+        assert!(
+            started[1].prompt.contains("wake 2]"),
+            "deferred wake must preserve wake_number=2: {}",
+            started[1].prompt
+        );
+        assert_eq!(started[1].access_mode, None);
+    }
 
-    // 4. 50-wake lifetime cap per root -> 51st is Capped and attaches to next user turn.
+    // 4. 50-wake lifetime cap per root -> 51st goes through execute_parent_delivery,
+    // deduplicates capped row, and attaches once on the next user turn (F9).
     let p_cap = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &p_cap,
+        "s-cap",
+        "codex",
+        "gpt-6.1-sol",
+        false,
+    );
     let c_cap = mk_child(&p_cap, "Cap Child");
     let _ = transition_subthread_state(
         &db,
@@ -1149,27 +1222,49 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
             sage_workbench_store::OfferWakeOutcome::Offered { .. }
         ));
     }
-    let capped = offer_wake(
+    let out1 = execute_parent_delivery(&db, runner.as_ref(), &project, &p_cap).unwrap();
+    assert!(matches!(out1, DeliveryOutcome::Capped { .. }), "{out1:?}");
+    let out2 = execute_parent_delivery(&db, runner.as_ref(), &project, &p_cap).unwrap();
+    assert!(matches!(out2, DeliveryOutcome::Capped { .. }), "{out2:?}");
+    let capped_rows: i64 = db
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM delegation_wakes
+             WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'",
+            rusqlite::params![&project, &p_cap],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(capped_rows, 1, "capped wake row must be deduplicated");
+
+    let user_prompt = sage_acp_core::Prompt::new("prompt", "Continue working").unwrap();
+    let attached_prompt = attach_pending_subagent_updates(
         &db,
+        Some(runner.as_ref()),
         &project,
         &p_cap,
-        &p_cap,
-        &[],
-        WakeDeliveryMode::StartedTurn,
-        None,
-    )
-    .unwrap();
-    assert!(matches!(
-        capped,
-        sage_workbench_store::OfferWakeOutcome::Capped { .. }
-    ));
-    let attached = take_pending_attached_updates(&db, &project, &p_cap).unwrap();
-    assert_eq!(attached.len(), 1);
-    assert!(
-        take_pending_attached_updates(&db, &project, &p_cap)
-            .unwrap()
-            .is_empty()
+        user_prompt.clone(),
     );
+    assert!(attached_prompt.text.as_str().contains("Sub-agent updates:"));
+    assert!(attached_prompt.text.as_str().contains(&c_cap));
+    let second_prompt = attach_pending_subagent_updates(
+        &db,
+        Some(runner.as_ref()),
+        &project,
+        &p_cap,
+        user_prompt.clone(),
+    );
+    assert_eq!(second_prompt.text.as_str(), user_prompt.text.as_str());
+    let remaining_offered_capped: i64 = db
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM delegation_wakes
+             WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'",
+            rusqlite::params![&project, &p_cap],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_offered_capped, 0);
 
     handle.shutdown();
     let _ = sup_task.await;
@@ -1182,12 +1277,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
     seed_session(&db, &project, &parent, "s-p", "codex", "gpt-6.1-sol", false);
 
     let runner = Arc::new(RecordingRunner::new());
-    let (supervisor, handle) = DelegationSupervisor::with_wake_window(
-        db.clone(),
-        Some(runner.clone()),
-        None,
-        Duration::from_millis(60),
-    );
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk = |title: &str, wait_reason: Option<WaitReason>| {
@@ -1198,6 +1288,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
                 parent_chat_id: &parent,
                 parent_turn_id: None,
                 title,
+                initial_prompt: "Run lifecycle task",
                 role: "research",
                 binding_id: Some("codex"),
                 model_id: Some("gpt-6.1-sol"),
@@ -1216,7 +1307,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
         c.child_chat_id
     };
 
-    // 1. Zero-polling wait returns on Notify when child settles (paused clock).
+    // 1. Zero-polling wait returns on Notify when child settles (zero wall-clock sleeps).
     let c_wait = mk("Wait target", None);
     seed_session(
         &db,
@@ -1229,7 +1320,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
     );
     seed_turn(&db, &project, &c_wait, "s-cw", "t-cw", 0, "i-cw", "running");
     handle.notify_turn_notice(project.clone(), c_wait.clone());
-    tokio::task::yield_now().await;
+    handle.sync().await;
 
     let h_wait = handle.clone();
     let p_wait = project.clone();
@@ -1294,13 +1385,18 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
     let disc_res = disc_waiter.await.unwrap();
     assert!(disc_res.timed_out);
 
-    // 3. F7 cancel_descendants stops active child with parentStopped and does NOT wake parent.
+    // Drain c_wait's pending wake first so we measure F7 cancel_descendants strictly at 0 wakes.
+    handle.sync().await;
+    handle.advance_clock(WAKE_BATCH_WINDOW).await;
+
+    // 3. F7 cancel_descendants stops active child with parentStopped and causes STRICTLY 0 wakes.
     let before_wakes = runner.started.lock().unwrap().len();
+    let before_steers = runner.steered.lock().unwrap().len();
     let cancelled = handle
         .cancel_descendants(project.clone(), parent.clone(), "parentStopped".into())
         .await;
     assert!(cancelled.contains(&c_disc));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    handle.advance_clock(WAKE_BATCH_WINDOW).await;
     assert_eq!(
         get_delegated_subthread(&db, &project, &c_disc)
             .unwrap()
@@ -1308,7 +1404,20 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
             .state,
         SubthreadState::Cancelled
     );
-    assert!(runner.started.lock().unwrap().len() <= before_wakes + 1);
+    assert!(
+        runner
+            .cancelled
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.chat_id == c_disc)
+    );
+    assert_eq!(
+        runner.started.lock().unwrap().len(),
+        before_wakes,
+        "F7 cancel_descendants must trigger strictly 0 parent wakes"
+    );
+    assert_eq!(runner.steered.lock().unwrap().len(), before_steers);
 
     // 4. Stall watchdog (H2 progress flush throttle, 120s notice, pause on waiting, 600s/1800s timeout).
     let mut wd = WatchdogTracker::default();
@@ -1398,7 +1507,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
         report
             .redispatch_queued
             .iter()
-            .any(|(_, id)| id == &c_approved)
+            .any(|c| c.child_chat_id == c_approved && c.initial_prompt == "Run lifecycle task")
     );
 
     // Verify missing parent binding marks child orphaned.
@@ -1448,4 +1557,598 @@ fn sage_agents_tcp_transport_handles_nine_sequential_reconnects_and_clean_stop()
 
     stop_handle.stop();
     thread.join().unwrap();
+}
+
+struct NoopNotificationSink;
+
+impl NotificationSink for NoopNotificationSink {
+    fn publish<'a>(
+        &'a self,
+        _event: sage_acp_core::ProjectionChangedV1,
+    ) -> NotificationSinkFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct EmptyCatalog;
+
+impl HarnessCatalogRestore for EmptyCatalog {
+    fn definitions(&self) -> Vec<HarnessDefinition> {
+        Vec::new()
+    }
+    fn restore_binding(&self, binding_id: &str, _: &mut Vec<HarnessDefinition>) -> String {
+        binding_id.to_owned()
+    }
+    fn harness_serving_binding(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn preferred_available_harness_id(&self, _: &[HarnessDefinition]) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn agents_mcp_fails_closed_without_child_runner_and_attaches_with_runner() {
+    let (_dir, db, project) = open_test_db("sage-agents-f1-fail-closed");
+    let chat = new_chat(&db, &project);
+    seed_session(&db, &project, &chat, "s-f1", "codex", "gpt-6.1-sol", false);
+
+    let service = AcpService::new_with_notification_sink_and_registry(
+        db.clone(),
+        Arc::new(NoopNotificationSink),
+        Arc::new(BindingRegistry::default()),
+        ServiceHostConfig::default(),
+    )
+    .unwrap();
+    service.enable_agents_mcp();
+
+    let owner = make_owner(&project, &chat, "s-f1");
+    let access_fn = Arc::new(|| SessionAccessMode::ReadOnly);
+
+    // F1: with NO ChildRunner attached, try_attach_agents_mcp MUST fail closed
+    // (returns None, pushes zero MCP server descriptors, binds zero listener).
+    let mut admission_empty = McpAdmission::default();
+    let guard_none = service.try_attach_agents_mcp(&owner, access_fn.clone(), &mut admission_empty);
+    assert!(guard_none.is_none());
+    assert!(admission_empty.wire().is_empty());
+
+    // Once a live ChildRunner is attached, sage-agents attaches and binds cleanly.
+    service.set_child_runner(Arc::new(RecordingRunner::new()));
+    let mut admission_live = McpAdmission::default();
+    let guard_some = service.try_attach_agents_mcp(&owner, access_fn, &mut admission_live);
+    assert!(guard_some.is_some());
+    assert_eq!(admission_live.wire().len(), 1);
+    assert_eq!(admission_live.wire()[0]["name"], AGENTS_MCP_SERVER_NAME);
+
+    // F3: dropping the uncommitted guard immediately stops its listener.
+    let addr = admission_live.wire()[0]["env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "SAGE_AGENTS_MCP_ADDR")
+        .unwrap()["value"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(guard_some);
+    let mut closed = false;
+    for _ in 0..40 {
+        if TcpStream::connect(&addr).is_err() {
+            closed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(closed, "listener socket must close when guard drops");
+    service.delegation().shutdown();
+}
+
+#[tokio::test]
+async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_budget() {
+    let (_dir, db, project) = open_test_db("sage-agents-f2-h2-progress");
+    let parent = new_chat(&db, &project);
+    seed_session(&db, &project, &parent, "s-p", "codex", "gpt-6.1-sol", false);
+
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    let sup_task = tokio::spawn(supervisor.run());
+    let observer = DelegationObserver::new(Arc::new(NoopNotificationSink), handle.clone());
+
+    let sage_workbench_store::CreateSubthreadOutcome::Created(c) = create_delegated_subthread(
+        &db,
+        CreateSubthreadInput {
+            project_id: &project,
+            parent_chat_id: &parent,
+            parent_turn_id: None,
+            title: "Long build",
+            initial_prompt: "Run cargo test",
+            role: "build",
+            binding_id: Some("codex"),
+            model_id: Some("gpt-6.1-sol"),
+            effort: None,
+            access_mode: "readOnly",
+            workspace_mode: WorkspaceMode::ReadOnly,
+            wake_mode: WakeMode::Always,
+            wait_reason: None,
+            client_request: None,
+        },
+        |_| "{}".into(),
+    )
+    .unwrap() else {
+        panic!("expected Created");
+    };
+    let child = c.child_chat_id;
+    seed_session(&db, &project, &child, "s-c", "codex", "gpt-6.1-sol", false);
+    seed_turn(&db, &project, &child, "s-c", "t-c", 0, "i-c", "running");
+    handle.notify_turn_notice(project.clone(), child.clone());
+    handle.sync().await;
+    assert!(handle.is_tracked_active_child(&child));
+
+    let make_event = |rev: u64| sage_acp_core::ProjectionChangedV1 {
+        project_id: SageProjectId::parse(&project).unwrap(),
+        chat_id: SageChatId::parse(&child).unwrap(),
+        session_id: SageAgentSessionId::parse("s-c").unwrap(),
+        projection_revision: ProjectionRevision::new(rev).unwrap(),
+        child_projection_epoch: 0,
+    };
+
+    // Stream progress every 300 s up to 900 s (15 min > 600 s model timeout).
+    for rev in 1..=3 {
+        handle.advance_clock(Duration::from_secs(300)).await;
+        observer.observe_committed_projection(&make_event(rev));
+        handle.sync().await;
+        let row = get_delegated_subthread(&db, &project, &child)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.state, SubthreadState::Running);
+        assert!(!handle.is_stalled(&child));
+    }
+
+    // Switch turn into waitingTool: must survive 700 s (> 600 s model cap, < 1800 s tool cap).
+    db.write_connection()
+        .unwrap()
+        .execute("UPDATE turns SET state='waitingTool' WHERE id='t-c'", [])
+        .unwrap();
+    observer.observe_committed_projection(&make_event(4));
+    handle.sync().await;
+    handle.advance_clock(Duration::from_secs(700)).await;
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &child)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Running
+    );
+
+    // Exceeding 1800 s tool silence times out and cancels via runner.
+    handle.advance_clock(Duration::from_secs(1_200)).await;
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &child)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::TimedOut
+    );
+    assert!(
+        runner
+            .cancelled
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|owner| owner.chat_id == child)
+    );
+
+    handle.shutdown();
+    let _ = sup_task.await;
+}
+
+#[test]
+fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
+    let (_dir, db, project) = open_test_db("sage-agents-f4-real-disconnect");
+    let parent = new_chat(&db, &project);
+    seed_session(&db, &project, &parent, "s-p", "codex", "gpt-6.1-sol", false);
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    let _sup = rt.spawn(supervisor.run());
+
+    let port = Arc::new(ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::ReadOnly),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    ));
+    let server = Arc::new(AgentsMcpServer::new(port));
+    let spawn = call_agent_tool(
+        &server,
+        "sage_spawn_subthread",
+        json!({ "title": "Blocking child", "prompt": "Wait forever", "harnessId": "codex" }),
+    );
+    let child_id = spawn["result"]["structuredContent"]["subthread"]["subthreadId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.block_on(handle.sync());
+
+    let host = AgentsMcpTcpHost::bind().unwrap();
+    let addr = host.addr().to_owned();
+    let token = host.token().to_owned();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_handle = host.stop_handle(Arc::clone(&stop));
+    let serve_handle = stop_handle.clone();
+    let server_thread =
+        std::thread::spawn(move || host.serve_with_handle(server, serve_handle, || true));
+
+    // Open a real TCP connection and issue a 30-second sage_wait_subthread.
+    let mut client = TcpStream::connect(&addr).unwrap();
+    writeln!(client, "{token}").unwrap();
+    writeln!(
+        client,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "sage_wait_subthread",
+                "arguments": { "subthreadIds": [child_id], "timeoutSecs": 30 }
+            }
+        })
+    )
+    .unwrap();
+    client.flush().unwrap();
+
+    // Wait until the server registers the waiter on the supervisor.
+    let mut registered = false;
+    for _ in 0..100 {
+        if handle.waiter_count() == 1 {
+            registered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(registered, "server never entered wait_for");
+
+    // Drop the real TCP client socket (peer EOF): H4 watcher MUST cancel the 30s wait promptly.
+    let started = std::time::Instant::now();
+    drop(client);
+    let mut released = false;
+    for _ in 0..200 {
+        if handle.waiter_count() == 0 {
+            released = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(released, "real TCP disconnect did not cancel wait");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "disconnect cancellation took too long: {:?}",
+        started.elapsed()
+    );
+
+    // F3: stopping the host wakes accept and joins the listener thread cleanly.
+    stop_handle.stop();
+    server_thread.join().unwrap();
+    handle.shutdown();
+}
+
+#[tokio::test]
+async fn default_wait_ignores_already_settled_sibling_and_cleans_waiters() {
+    let (_dir, db, project) = open_test_db("sage-agents-f5-default-wait");
+    let parent = new_chat(&db, &project);
+    seed_session(&db, &project, &parent, "s-p", "codex", "gpt-6.1-sol", false);
+
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    let sup_task = tokio::spawn(supervisor.run());
+
+    let mk = |title: &str| {
+        let sage_workbench_store::CreateSubthreadOutcome::Created(c) = create_delegated_subthread(
+            &db,
+            CreateSubthreadInput {
+                project_id: &project,
+                parent_chat_id: &parent,
+                parent_turn_id: None,
+                title,
+                initial_prompt: "Work",
+                role: "review",
+                binding_id: Some("codex"),
+                model_id: Some("gpt-6.1-sol"),
+                effort: None,
+                access_mode: "readOnly",
+                workspace_mode: WorkspaceMode::ReadOnly,
+                wake_mode: WakeMode::Always,
+                wait_reason: None,
+                client_request: None,
+            },
+            |_| "{}".into(),
+        )
+        .unwrap() else {
+            panic!("expected Created");
+        };
+        c.child_chat_id
+    };
+
+    // Child A already settled before default wait is called; Child B is still running.
+    let child_a = mk("Settled sibling");
+    let child_b = mk("Running sibling");
+    let _ = transition_subthread_state(
+        &db,
+        TransitionRequest {
+            project_id: &project,
+            child_chat_id: &child_a,
+            allowed_from: &[SubthreadState::Queued],
+            to_state: SubthreadState::Completed,
+            state_reason: None,
+            wait_reason: None,
+            increment_settle_generation: true,
+            progress_at_ms: Some(10),
+        },
+    )
+    .unwrap();
+    seed_session(
+        &db,
+        &project,
+        &child_b,
+        "s-b",
+        "codex",
+        "gpt-6.1-sol",
+        false,
+    );
+    seed_turn(&db, &project, &child_b, "s-b", "t-b", 0, "i-b", "running");
+    handle.notify_turn_notice(project.clone(), child_b.clone());
+    handle.sync().await;
+
+    let h_wait = handle.clone();
+    let p_wait = project.clone();
+    let par_wait = parent.clone();
+    let waiter = tokio::spawn(async move {
+        h_wait
+            .wait_for(
+                &p_wait,
+                &par_wait,
+                &WaitArgs {
+                    subthread_ids: None,
+                    wait_for: Some("any".into()),
+                    until: Some("settled".into()),
+                    timeout_secs: Some(30),
+                },
+                Arc::new(Notify::new()),
+            )
+            .await
+            .unwrap()
+    });
+    tokio::task::yield_now().await;
+    // F5: waiter MUST stay blocked waiting for child_b, NOT return immediately for child_a.
+    assert!(!waiter.is_finished());
+    assert_eq!(handle.waiter_count(), 1);
+
+    db.write_connection()
+        .unwrap()
+        .execute(
+            "UPDATE turns SET state='completed', terminal_at=40 WHERE id='t-b'",
+            [],
+        )
+        .unwrap();
+    handle.notify_turn_notice(project.clone(), child_b.clone());
+    let res = waiter.await.unwrap();
+    assert!(!res.timed_out);
+    assert_eq!(res.subthreads.len(), 1);
+    assert_eq!(res.subthreads[0].subthread_id, child_b);
+    // P3-g: WaiterGuard removes the entry on return even before idle prune.
+    assert_eq!(handle.waiter_count(), 0);
+
+    handle.shutdown();
+    let _ = sup_task.await;
+}
+
+#[test]
+fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
+    let (_dir, db, project) = open_test_db("sage-agents-f6-f8-p3de");
+    let parent = new_chat(&db, &project);
+    seed_session(&db, &project, &parent, "s-p", "codex", "gpt-6.1-sol", false);
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    let _sup = rt.spawn(supervisor.run());
+
+    // F6: an approved queued row persisted before a restart is re-dispatched with its
+    // durable initial_prompt on reconcile_on_startup.
+    let sage_workbench_store::CreateSubthreadOutcome::Created(q) = create_delegated_subthread(
+        &db,
+        CreateSubthreadInput {
+            project_id: &project,
+            parent_chat_id: &parent,
+            parent_turn_id: None,
+            title: "Recovered queued",
+            initial_prompt: "Durable startup prompt",
+            role: "review",
+            binding_id: Some("codex"),
+            model_id: Some("gpt-6.1-sol"),
+            effort: None,
+            access_mode: "ask",
+            workspace_mode: WorkspaceMode::ReadOnly,
+            wake_mode: WakeMode::Always,
+            wait_reason: None,
+            client_request: None,
+        },
+        |_| "{}".into(),
+    )
+    .unwrap() else {
+        panic!("expected Created");
+    };
+    let report = rt
+        .block_on(handle.reconcile_on_startup(std::collections::HashSet::new()))
+        .unwrap();
+    assert_eq!(report.redispatch_queued.len(), 1);
+    assert_eq!(runner.started.lock().unwrap().len(), 1);
+    assert_eq!(
+        runner.started.lock().unwrap()[0].prompt,
+        "Durable startup prompt"
+    );
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &q.child_chat_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Starting
+    );
+
+    // P3-e: sending a queued follow-up to a child waiting for approval preserves Waiting(Approval).
+    let _ = transition_subthread_state(
+        &db,
+        TransitionRequest {
+            project_id: &project,
+            child_chat_id: &q.child_chat_id,
+            allowed_from: &[SubthreadState::Starting],
+            to_state: SubthreadState::Waiting,
+            state_reason: None,
+            wait_reason: Some(WaitReason::Approval),
+            increment_settle_generation: false,
+            progress_at_ms: Some(50),
+        },
+    )
+    .unwrap();
+    let port = Arc::new(ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::Ask),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    ));
+    let server = Arc::new(AgentsMcpServer::new(port));
+
+    // P3-d: concurrent send calls with the same clientRequestId dispatch strictly once.
+    let s_a = Arc::clone(&server);
+    let s_b = Arc::clone(&server);
+    let cid_a = q.child_chat_id.clone();
+    let cid_b = q.child_chat_id.clone();
+    let t1 = std::thread::spawn(move || {
+        call_agent_tool(
+            &s_a,
+            "sage_message_subthread",
+            json!({
+                "clientRequestId": "send-dedupe-1",
+                "subthreadId": cid_a,
+                "prompt": "Follow up after approval",
+                "delivery": "queue"
+            }),
+        )
+    });
+    let t2 = std::thread::spawn(move || {
+        call_agent_tool(
+            &s_b,
+            "sage_message_subthread",
+            json!({
+                "clientRequestId": "send-dedupe-1",
+                "subthreadId": cid_b,
+                "prompt": "Follow up after approval",
+                "delivery": "queue"
+            }),
+        )
+    });
+    let r1 = t1.join().unwrap();
+    let r2 = t2.join().unwrap();
+    assert_eq!(r1["result"]["isError"], false, "{r1}");
+    assert_eq!(r2["result"]["isError"], false, "{r2}");
+    assert_eq!(
+        runner.queued.lock().unwrap().len(),
+        1,
+        "concurrent identical send must dispatch strictly once"
+    );
+    let replayed_count = [r1, r2]
+        .iter()
+        .filter(|r| r["result"]["structuredContent"]["replayed"] == true)
+        .count();
+    assert_eq!(replayed_count, 1);
+
+    let after_send = get_delegated_subthread(&db, &project, &q.child_chat_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_send.state, SubthreadState::Waiting);
+    assert_eq!(after_send.wait_reason, Some(WaitReason::Approval));
+
+    // F8: prepare_parent_chat_purge cancels live descendants via runner so archive+delete succeeds.
+    use sage_workbench_store::ChatCreateStore;
+    let snap = db
+        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
+        .unwrap();
+    let layout = ProjectLayoutRequest {
+        project_id: project.clone(),
+        tabs: snap.tabs,
+        active_tab_id: snap.active_tab_id,
+        selected_resource: snap.selected_resource,
+        selected_root_id: snap.selected_root_id,
+    };
+    let _keep = db.create_chat_with_parent(&project, &layout, None).unwrap();
+    let snap2 = db
+        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
+        .unwrap();
+    db.archive_chat(&ChatLifecycleRequest {
+        project_id: project.clone(),
+        chat_id: parent.clone(),
+        current_layout: ProjectLayoutRequest {
+            project_id: project.clone(),
+            tabs: snap2.tabs,
+            active_tab_id: snap2.active_tab_id,
+            selected_resource: snap2.selected_resource,
+            selected_root_id: snap2.selected_root_id,
+        },
+    })
+    .unwrap();
+    // Close parent's own session so delete_archived_chat checks only the active descendant (F8).
+    {
+        let conn = db.write_connection().unwrap();
+        conn.execute(
+            "UPDATE agent_sessions SET state='ready', residency='cold' WHERE id='s-p'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE session_runtime_epochs SET state='exited', terminal_at=60 WHERE session_id='s-p'",
+            [],
+        )
+        .unwrap();
+    }
+    let blocked = db.delete_archived_chat(&ChatDeleteRequest {
+        project_id: project.clone(),
+        chat_id: parent.clone(),
+    });
+    assert!(
+        blocked
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("sub-agent")),
+        "expected active sub-agent refusal, got {blocked:?}"
+    );
+    let cancelled = rt.block_on(handle.prepare_parent_chat_purge(project.clone(), parent.clone()));
+    assert!(cancelled.contains(&q.child_chat_id));
+    assert!(
+        runner
+            .cancelled
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|owner| owner.chat_id == q.child_chat_id)
+    );
+    db.delete_archived_chat(&ChatDeleteRequest {
+        project_id: project.clone(),
+        chat_id: parent.clone(),
+    })
+    .unwrap();
+
+    handle.shutdown();
 }

@@ -23,6 +23,7 @@ pub struct CreateSubthreadInput<'a> {
     pub workspace_mode: WorkspaceMode,
     pub wake_mode: WakeMode,
     pub wait_reason: Option<WaitReason>,
+    pub initial_prompt: &'a str,
     pub client_request: Option<(&'a str, [u8; 32])>,
 }
 
@@ -75,6 +76,12 @@ pub fn create_delegated_subthread(
     {
         return Err(DelegationStoreError::InvalidInput(
             "Sub-thread effort must be 1..32 non-control bytes".into(),
+        ));
+    }
+
+    if input.initial_prompt.is_empty() || input.initial_prompt.len() > 16_384 {
+        return Err(DelegationStoreError::InvalidInput(
+            "Sub-thread initial prompt must be 1..16384 bytes".into(),
         ));
     }
 
@@ -257,9 +264,9 @@ pub fn create_delegated_subthread(
                child_chat_id,project_id,parent_chat_id,root_chat_id,parent_turn_id,
                depth,role,requested_binding_id,requested_model_id,requested_effort,
                access_mode,workspace_mode,lifecycle,wait_reason,wake_mode,
-               settle_generation,notified_generation,acked_generation,last_progress_at,
-               created_at,updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'queued',?13,?14,0,0,0,?15,?15,?15)",
+               settle_generation,notified_generation,acked_generation,initial_prompt,
+               last_progress_at,created_at,updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'queued',?13,?14,0,0,0,?15,?16,?16,?16)",
             params![
                 child_chat_id,
                 input.project_id,
@@ -275,6 +282,7 @@ pub fn create_delegated_subthread(
                 input.workspace_mode.as_str(),
                 input.wait_reason.map(WaitReason::as_str),
                 input.wake_mode.as_str(),
+                input.initial_prompt,
                 now,
             ],
         )

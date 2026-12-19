@@ -27,10 +27,6 @@ pub trait ArtifactCapability: Send + Sync {
     }
 }
 
-pub trait AgentsCapability: Send + Sync {
-    fn call(&self, tool_name: &str, arguments: Value) -> Value;
-}
-
 pub const AGENTS_MCP_SERVER_NAME: &str = "sage-agents";
 pub const ARTIFACTS_MCP_SERVER_NAME: &str = "sage-artifacts";
 

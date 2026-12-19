@@ -123,6 +123,15 @@ impl AgentsMcpTcpHost {
         self.serve_with_disconnect(server, stop, disconnect, is_alive);
     }
 
+    pub fn serve_with_handle<P: AgentsOrchestrationPort>(
+        self,
+        server: Arc<AgentsMcpServer<P>>,
+        stop_handle: AgentsMcpStopHandle,
+        is_alive: impl Fn() -> bool + Send + 'static,
+    ) {
+        self.serve_with_disconnect(server, stop_handle.stop, stop_handle.disconnect, is_alive);
+    }
+
     pub fn serve_with_disconnect<P: AgentsOrchestrationPort>(
         self,
         server: Arc<AgentsMcpServer<P>>,
@@ -212,11 +221,15 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
                 if trimmed.is_empty() {
                     continue;
                 }
-                if let Some(reply) =
-                    server.handle_with_disconnect(trimmed.as_bytes(), Arc::clone(&disconnect))
-                    && (writer.write_all(&reply).is_err()
-                        || writer.write_all(b"\n").is_err()
-                        || writer.flush().is_err())
+                if let Some(reply) = handle_frame_with_peer_watch(
+                    reader.get_ref(),
+                    &server,
+                    trimmed,
+                    &stop,
+                    &disconnect,
+                ) && (writer.write_all(&reply).is_err()
+                    || writer.write_all(b"\n").is_err()
+                    || writer.flush().is_err())
                 {
                     break;
                 }
@@ -232,6 +245,64 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
             Err(_) => break,
         }
     }
+}
+
+fn handle_frame_with_peer_watch<P: AgentsOrchestrationPort>(
+    stream: &TcpStream,
+    server: &AgentsMcpServer<P>,
+    trimmed: &str,
+    stop: &Arc<AtomicBool>,
+    host_disconnect: &Arc<Notify>,
+) -> Option<Vec<u8>> {
+    if !trimmed.contains("sage_wait_subthread") {
+        return server.handle_with_disconnect(trimmed.as_bytes(), Arc::clone(host_disconnect));
+    }
+    let Ok(peer_watch) = stream.try_clone() else {
+        return server.handle_with_disconnect(trimmed.as_bytes(), Arc::clone(host_disconnect));
+    };
+    let _ = peer_watch.set_read_timeout(Some(Duration::from_millis(25)));
+    let conn_disconnect = Arc::new(Notify::new());
+    let done = Arc::new(AtomicBool::new(false));
+    let done_watch = Arc::clone(&done);
+    let stop_watch = Arc::clone(stop);
+    let disconnect_watch = Arc::clone(&conn_disconnect);
+    let watcher = std::thread::Builder::new()
+        .name("sage-agents-mcp-watch".into())
+        .spawn(move || {
+            let mut byte = [0u8; 1];
+            while !done_watch.load(Ordering::Acquire) {
+                if stop_watch.load(Ordering::Acquire) {
+                    disconnect_watch.notify_waiters();
+                    break;
+                }
+                match peer_watch.peek(&mut byte) {
+                    Ok(0) => {
+                        disconnect_watch.notify_waiters();
+                        break;
+                    }
+                    Ok(_) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            std::io::ErrorKind::WouldBlock
+                                | std::io::ErrorKind::TimedOut
+                                | std::io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => {
+                        disconnect_watch.notify_waiters();
+                        break;
+                    }
+                }
+            }
+        })
+        .ok();
+    let reply = server.handle_with_disconnect(trimmed.as_bytes(), conn_disconnect);
+    done.store(true, Ordering::Release);
+    if let Some(handle) = watcher {
+        let _ = handle.join();
+    }
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
+    reply
 }
 
 pub fn run_agents_mcp_bridge_if_requested() {

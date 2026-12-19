@@ -11,6 +11,7 @@ pub(crate) mod supervisor;
 pub(crate) mod supervisor_handle;
 pub(crate) mod supervisor_ops;
 pub(crate) mod supervisor_turn;
+pub(crate) mod supervisor_wait;
 pub(crate) mod wake;
 pub(crate) mod watchdog;
 pub(crate) mod wire;

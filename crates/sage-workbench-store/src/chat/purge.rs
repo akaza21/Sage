@@ -82,8 +82,18 @@ impl ChatPurgeStore for Database {
                     .db()?;
             }
             let descendants = delegated_descendants(&transaction, project, chat)?;
+            ensure_no_active_descendants(&transaction, project, chat)?;
             let mut images = Vec::new();
             for child in &descendants {
+                transaction
+                    .execute(
+                        "UPDATE delegated_subthreads
+                         SET lifecycle='orphaned', state_reason='parentDeleted', wait_reason=NULL,
+                             offered_wake_id=NULL, initial_prompt=NULL
+                         WHERE project_id=?1 AND child_chat_id=?2",
+                        params![project, child],
+                    )
+                    .db()?;
                 images.extend(take_chat_images(&transaction, project, child, IMAGE_BATCH)?);
                 delete_chat_rows(&transaction, project, child)?;
             }
@@ -305,6 +315,37 @@ fn release_usage(
     if project_rows != 1 || store_rows != 1 {
         return Err(AppError::InvalidRequest(
             "Chat usage ledger is missing; the Chat was not deleted".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_no_active_descendants(
+    transaction: &Transaction<'_>,
+    project: &str,
+    chat: &str,
+) -> AppResult<()> {
+    let has_active: bool = transaction
+        .query_row(
+            "SELECT EXISTS(
+               SELECT 1 FROM delegated_subthreads d
+               WHERE d.project_id=?1 AND (d.parent_chat_id=?2 OR d.root_chat_id=?2)
+                 AND (
+                   d.lifecycle IN ('queued','starting','running','waiting')
+                   OR EXISTS(
+                     SELECT 1 FROM turns t
+                     WHERE t.project_id=d.project_id AND t.chat_id=d.child_chat_id
+                       AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
+                   )
+                 )
+             )",
+            params![project, chat],
+            |row| row.get(0),
+        )
+        .db()?;
+    if has_active {
+        return Err(AppError::InvalidRequest(
+            "Cancel active delegated sub-agents before deleting this Chat".into(),
         ));
     }
     Ok(())

@@ -40,6 +40,8 @@ CREATE TABLE delegated_subthreads_v42 (
   acked_generation INTEGER NOT NULL DEFAULT 0 CHECK (acked_generation BETWEEN 0 AND settle_generation),
   offered_wake_id TEXT
     CHECK (offered_wake_id IS NULL OR length(CAST(offered_wake_id AS BLOB)) BETWEEN 1 AND 128),
+  initial_prompt TEXT
+    CHECK (initial_prompt IS NULL OR length(CAST(initial_prompt AS BLOB)) <= 16384),
   last_progress_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -54,7 +56,7 @@ INSERT INTO delegated_subthreads_v42 (
   depth, role, requested_binding_id, requested_model_id, requested_effort,
   access_mode, workspace_mode, lifecycle, state_reason, wait_reason,
   wake_mode, settle_generation, notified_generation, acked_generation,
-  offered_wake_id, last_progress_at, created_at, updated_at
+  offered_wake_id, initial_prompt, last_progress_at, created_at, updated_at
 )
 SELECT
   child_chat_id, project_id, parent_chat_id, root_chat_id, parent_turn_id,
@@ -63,7 +65,7 @@ SELECT
   CASE lifecycle WHEN 'active' THEN 'running' ELSE lifecycle END,
   NULL, NULL,
   'always', 0, 0, 0,
-  NULL, updated_at, created_at, updated_at
+  NULL, NULL, updated_at, created_at, updated_at
 FROM delegated_subthreads;
 
 DROP TABLE delegated_subthreads;
@@ -99,6 +101,7 @@ CREATE TABLE delegation_wakes (
     CHECK (length(CAST(parent_chat_id AS BLOB)) BETWEEN 1 AND 512),
   root_chat_id TEXT NOT NULL
     CHECK (length(CAST(root_chat_id AS BLOB)) BETWEEN 1 AND 512),
+  wake_number INTEGER NOT NULL DEFAULT 1 CHECK (wake_number >= 1),
   child_generations_json TEXT NOT NULL
     CHECK (length(CAST(child_generations_json AS BLOB)) <= 4096),
   mode TEXT NOT NULL CHECK (mode IN ('startedTurn', 'steered', 'deferred', 'capped')),

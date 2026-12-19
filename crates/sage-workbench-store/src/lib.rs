@@ -70,7 +70,9 @@ pub use delegation::lifecycle::{
     cancel_descendants_in_store, cancel_subthread_cascade, flush_last_progress_at,
     mark_descendants_orphaned, transition_subthread_state,
 };
-pub use delegation::reconcile::{ReconcileReport, reconcile_delegation_on_startup};
+pub use delegation::reconcile::{
+    ReconcileReport, RedispatchChild, list_queued_redispatch, reconcile_delegation_on_startup,
+};
 pub use delegation::requests::{lookup_delegation_request, record_delegation_request};
 pub use delegation::store::{
     CreateSubthreadInput, CreateSubthreadOutcome, CreatedSubthread, chat_delegation_depth,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::{AGENTS_MCP_SERVER_NAME, AgentsCapability, JsonRpcEnvelope};
+use sage_acp_core::{AGENTS_MCP_SERVER_NAME, JsonRpcEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -110,12 +110,6 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
             }
         };
         self.call_tool(&name, args, disconnect)
-    }
-}
-
-impl<P: AgentsOrchestrationPort> AgentsCapability for AgentsMcpServer<P> {
-    fn call(&self, tool_name: &str, arguments: Value) -> Value {
-        self.call_tool(tool_name, arguments, Arc::new(Notify::new()))
     }
 }
 

@@ -1,8 +1,34 @@
 use super::*;
 
 impl RuntimeSlot {
+    pub(crate) fn install_agents_listener(
+        &self,
+        handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
+    ) {
+        let prev = self
+            .agents_listener
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(handle);
+        if let Some(old) = prev {
+            old.stop();
+        }
+    }
+
+    pub(crate) fn stop_agents_listener(&self) {
+        let prev = self
+            .agents_listener
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(old) = prev {
+            old.stop();
+        }
+    }
+
     pub(crate) fn begin_shutdown(&self) -> Option<Arc<RuntimeHost>> {
         let mut state = self.lock();
+        self.stop_agents_listener();
         self.config.clear_all();
         self.goal.clear_all();
         self.commands.clear_all();
@@ -59,6 +85,7 @@ impl RuntimeSlot {
     }
 
     pub(super) fn clear_channels(&self, owner: &RuntimeOwner) {
+        self.stop_agents_listener();
         self.config.clear(owner);
         self.goal.clear(owner);
         self.commands.clear(owner);
@@ -66,5 +93,11 @@ impl RuntimeSlot {
         self.usage.clear(owner);
         self.launched_full_access
             .store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl Drop for RuntimeSlot {
+    fn drop(&mut self) {
+        self.stop_agents_listener();
     }
 }

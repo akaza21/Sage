@@ -7,16 +7,35 @@ use sage_workbench_store::{
 };
 use tokio::time::Instant;
 
-use super::runner::DelegationNotice;
+use super::runner::{ChildOwnerRef, DelegationNotice};
 use super::supervisor_handle::DelegationHandle;
-use super::watchdog::WatchdogTracker;
+use super::wake::{DeliveryOutcome, execute_parent_delivery};
+use super::watchdog::{WatchdogAction, WatchdogActionKind, WatchdogTracker};
 
 pub(super) struct ChildTurnTransition {
     pub parent_chat_id: String,
+    pub running: bool,
     pub settled: bool,
     pub notify_waiters: bool,
     pub schedule_wake: bool,
     pub clear_stalled: bool,
+}
+
+pub(super) fn apply_child_progress(
+    database: &Database,
+    watchdog: &mut WatchdogTracker,
+    project_id: &str,
+    child_chat_id: &str,
+    now_instant: Instant,
+) -> bool {
+    let Ok(snap) = chat_turn_snapshot(database, project_id, child_chat_id) else {
+        return false;
+    };
+    let waiting_tool = snap.latest_turn_state.as_deref() == Some("waitingTool");
+    if watchdog.record_progress(project_id, child_chat_id, waiting_tool, now_instant) {
+        let _ = flush_last_progress_at(database, project_id, child_chat_id, now_millis());
+    }
+    true
 }
 
 pub(super) fn apply_child_turn_notice(
@@ -24,12 +43,12 @@ pub(super) fn apply_child_turn_notice(
     watchdog: &mut WatchdogTracker,
     project_id: &str,
     child_chat_id: &str,
+    now_instant: Instant,
 ) -> Option<ChildTurnTransition> {
     let summary = get_delegated_subthread(database, project_id, child_chat_id)
         .ok()
         .flatten()?;
     let snap = chat_turn_snapshot(database, project_id, child_chat_id).ok()?;
-    let now_instant = Instant::now();
     let now_ms = now_millis();
     let waiting_tool = snap.latest_turn_state.as_deref() == Some("waitingTool");
     let (target_state, state_reason, wait_reason, inc_gen, trigger_wake) =
@@ -80,6 +99,7 @@ pub(super) fn apply_child_turn_notice(
         }
         return Some(ChildTurnTransition {
             parent_chat_id: summary.parent_chat_id,
+            running: true,
             settled: false,
             notify_waiters: false,
             schedule_wake: false,
@@ -138,11 +158,70 @@ pub(super) fn apply_child_turn_notice(
     };
     Some(ChildTurnTransition {
         parent_chat_id: summary.parent_chat_id,
+        running: target_state == SubthreadState::Running,
         settled,
         notify_waiters,
         schedule_wake: trigger_wake && summary.wake_mode == WakeMode::Always,
         clear_stalled: true,
     })
+}
+
+pub(super) fn deliver_parent_wake(
+    handle: &DelegationHandle,
+    project_id: &str,
+    parent_chat_id: &str,
+) {
+    if let Some(runner) = handle.runner()
+        && matches!(
+            execute_parent_delivery(
+                &handle.database,
+                runner.as_ref(),
+                project_id,
+                parent_chat_id
+            ),
+            Ok(DeliveryOutcome::StartedTurn { .. }
+                | DeliveryOutcome::Steered { .. }
+                | DeliveryOutcome::Capped { .. })
+        )
+    {
+        notify_parent_ui(handle, project_id, parent_chat_id);
+    }
+}
+
+pub(super) fn apply_watchdog_action(
+    handle: &DelegationHandle,
+    action: WatchdogAction,
+) -> Option<(String, String)> {
+    match action.kind {
+        WatchdogActionKind::MarkStalled => {
+            set_stalled(handle, &action.child_chat_id, true);
+            if let Ok(Some(s)) =
+                get_delegated_subthread(&handle.database, &action.project_id, &action.child_chat_id)
+            {
+                notify_parent_ui(handle, &action.project_id, &s.parent_chat_id);
+            }
+            None
+        }
+        WatchdogActionKind::Timeout => {
+            set_stalled(handle, &action.child_chat_id, false);
+            handle.untrack_active_child(&action.child_chat_id);
+            if let Some(runner) = handle.runner() {
+                let _ = runner.cancel(ChildOwnerRef {
+                    project_id: action.project_id.clone(),
+                    chat_id: action.child_chat_id.clone(),
+                });
+            }
+            let parent_id = apply_watchdog_timeout(
+                &handle.database,
+                &action.project_id,
+                &action.child_chat_id,
+            )?;
+            notify_waiters(handle, &parent_id);
+            prune_waiter_if_idle(handle, &action.project_id, &parent_id);
+            notify_parent_ui(handle, &action.project_id, &parent_id);
+            Some((action.project_id, parent_id))
+        }
+    }
 }
 
 pub(super) fn apply_watchdog_timeout(

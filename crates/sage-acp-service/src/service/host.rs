@@ -62,6 +62,13 @@ impl McpListenerGuard {
     pub fn commit(&mut self) {
         self.committed = true;
     }
+
+    pub(super) fn take_stop_handle(
+        &mut self,
+    ) -> Option<crate::delegation::mcp_transport::AgentsMcpStopHandle> {
+        self.committed = true;
+        self.stop_handle.take()
+    }
 }
 
 impl Drop for McpListenerGuard {
@@ -159,13 +166,15 @@ impl AcpService {
         Some(McpListenerGuard::new(stop))
     }
 
-    pub(super) fn attach_agents_mcp(
+    pub fn try_attach_agents_mcp(
         &self,
         owner: &RuntimeOwner,
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+        access_mode: Arc<
+            dyn Fn() -> sage_acp_protocol::access_mode::SessionAccessMode + Send + Sync,
+        >,
         admission: &mut McpAdmission,
     ) -> Option<McpListenerGuard> {
-        if !self.agents_mcp.load(Ordering::Acquire) {
+        if !self.agents_mcp.load(Ordering::Acquire) || self.delegation.runner().is_none() {
             return None;
         }
         let db_active = self.database.clone();
@@ -179,8 +188,6 @@ impl AcpService {
             sage_core::rt::handle().clone(),
         ));
         let server = Arc::new(crate::delegation::mcp::AgentsMcpServer::new(port));
-        admission
-            .set_agents_capability(Arc::clone(&server) as Arc<dyn sage_acp_core::AgentsCapability>);
 
         let exe = std::env::current_exe().ok()?.to_str()?.to_owned();
         let host = crate::delegation::mcp_transport::AgentsMcpTcpHost::bind().ok()?;
@@ -200,13 +207,13 @@ impl AcpService {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let stop_handle = host.stop_handle(Arc::clone(&stop));
-        let stop_thread = Arc::clone(&stop);
+        let serve_handle = stop_handle.clone();
         let db = self.database.clone();
         let live_owner = owner.clone();
         let _ = std::thread::Builder::new()
             .name("sage-agents-mcp-host".into())
             .spawn(move || {
-                host.serve(server, stop_thread, move || {
+                host.serve_with_handle(server, serve_handle, move || {
                     session_is_alive(&db, &live_owner)
                 });
             });

@@ -1,4 +1,4 @@
-use crate::host_tools::{AgentsCapability, ArtifactCapability};
+use crate::host_tools::ArtifactCapability;
 use serde_json::{Value, json};
 use std::fmt;
 use std::sync::Arc;
@@ -213,7 +213,6 @@ pub struct McpAdmission {
     servers: Vec<McpServerDescriptor>,
     browser_unavailable_notice: Option<&'static str>,
     artifact_capability: Option<Arc<dyn ArtifactCapability>>,
-    agents_capability: Option<Arc<dyn AgentsCapability>>,
 }
 
 impl fmt::Debug for McpAdmission {
@@ -231,14 +230,6 @@ impl McpAdmission {
 
     pub fn artifact_capability(&self) -> Option<&Arc<dyn ArtifactCapability>> {
         self.artifact_capability.as_ref()
-    }
-
-    pub fn set_agents_capability(&mut self, capability: Arc<dyn AgentsCapability>) {
-        self.agents_capability = Some(capability);
-    }
-
-    pub fn agents_capability(&self) -> Option<&Arc<dyn AgentsCapability>> {
-        self.agents_capability.as_ref()
     }
 
     pub fn push_server(
@@ -384,7 +375,6 @@ impl McpAdmission {
             servers,
             browser_unavailable_notice: None,
             artifact_capability: None,
-            agents_capability: None,
         })
     }
 

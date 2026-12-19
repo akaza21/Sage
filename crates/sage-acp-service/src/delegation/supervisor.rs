@@ -3,29 +3,29 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-
 use std::time::Duration;
 
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    get_delegated_subthread, is_delegated_child_or_parent, list_non_settled_subthreads,
-    reconcile_delegation_on_startup,
+    RedispatchChild, is_delegated_child_or_parent, list_non_settled_subthreads,
+    list_queued_redispatch, reconcile_delegation_on_startup,
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
-use super::runner::{ChildOwnerRef, ChildRunner, DelegationNoticeSink};
+use super::runner::{ChildRunner, DelegationNoticeSink};
 use super::supervisor_handle::{DelegationHandle, SUPERVISOR_CHANNEL_CAPACITY, SupervisorCmd};
 use super::supervisor_ops::{
     CancelSubthreadOp, SendMessageOp, cancel_child_subthread, cancel_parent_descendants,
     dispatch_queued_child, send_child_message,
 };
 use super::supervisor_turn::{
-    apply_child_turn_notice, apply_watchdog_timeout, notify_parent_ui, notify_waiters,
-    parent_turn_is_terminal, prune_waiter_if_idle, set_stalled,
+    apply_child_progress, apply_child_turn_notice, apply_watchdog_action, deliver_parent_wake,
+    notify_parent_ui, notify_waiters, parent_turn_is_terminal, prune_waiter_if_idle, set_stalled,
 };
-use super::wake::{DeliveryOutcome, WAKE_BATCH_WINDOW, execute_parent_delivery};
-use super::watchdog::{WatchdogActionKind, WatchdogTracker};
+use super::wake::{WAKE_BATCH_WINDOW, execute_parent_delivery};
+use super::watchdog::WatchdogTracker;
 
 pub struct DelegationSupervisor {
     rx: mpsc::Receiver<SupervisorCmd>,
@@ -34,6 +34,7 @@ pub struct DelegationSupervisor {
     pending_wakes: BTreeMap<Instant, Vec<(String, String)>>,
     scheduled_parents: HashSet<(String, String)>,
     wake_window: Duration,
+    clock_offset: Duration,
 }
 
 impl DelegationSupervisor {
@@ -59,6 +60,7 @@ impl DelegationSupervisor {
             shutdown: Arc::new(Notify::new()),
             waiters: Arc::new(Mutex::new(HashMap::new())),
             stalled: Arc::new(Mutex::new(HashSet::new())),
+            active_children: Arc::new(Mutex::new(HashSet::new())),
             runner: Arc::new(Mutex::new(runner)),
             notice_sink: Arc::new(Mutex::new(notice_sink)),
         };
@@ -69,36 +71,47 @@ impl DelegationSupervisor {
             pending_wakes: BTreeMap::new(),
             scheduled_parents: HashSet::new(),
             wake_window,
+            clock_offset: Duration::ZERO,
         };
         (supervisor, handle)
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now() + self.clock_offset
     }
 
     pub async fn run(mut self) {
         loop {
             if self.handle.resync.swap(false, Ordering::AcqRel) {
-                self.resync_non_settled();
+                sage_core::blocking::in_place(|| self.resync_non_settled());
             }
-            let next_deadline = match (
+            let next_virtual = match (
                 self.pending_wakes.keys().next().copied(),
                 self.watchdog.next_deadline(),
             ) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            if let Some(when) = next_deadline {
-                let sleep = tokio::time::sleep_until(when);
+            if let Some(when) = next_virtual {
+                let real_when = when
+                    .checked_sub(self.clock_offset)
+                    .unwrap_or_else(Instant::now);
+                let sleep = tokio::time::sleep_until(real_when);
                 tokio::pin!(sleep);
                 tokio::select! {
                     cmd = self.rx.recv() => {
-                        if !self.handle_cmd(cmd) {
+                        if !sage_core::blocking::in_place(|| self.handle_cmd(cmd)) {
                             break;
                         }
                     }
-                    _ = &mut sleep => self.process_deadlines(Instant::now()),
+                    _ = &mut sleep => {
+                        let now = self.now();
+                        sage_core::blocking::in_place(|| self.process_deadlines(now));
+                    }
                 }
             } else {
                 let cmd = self.rx.recv().await;
-                if !self.handle_cmd(cmd) {
+                if !sage_core::blocking::in_place(|| self.handle_cmd(cmd)) {
                     break;
                 }
             }
@@ -115,30 +128,27 @@ impl DelegationSupervisor {
                 project_id,
                 chat_id,
             } => self.on_turn_notice(&project_id, &chat_id),
+            SupervisorCmd::ChildProgress {
+                project_id,
+                chat_id,
+            } => {
+                let now = self.now();
+                if apply_child_progress(
+                    &self.handle.database,
+                    &mut self.watchdog,
+                    &project_id,
+                    &chat_id,
+                    now,
+                ) {
+                    set_stalled(&self.handle, &chat_id, false);
+                }
+            }
             SupervisorCmd::DispatchQueued {
                 project_id,
                 child_chat_id,
                 prompt,
                 access_mode,
-            } => {
-                if let Some(runner) = self.handle.runner()
-                    && let Some(out) = dispatch_queued_child(
-                        &self.handle.database,
-                        runner.as_ref(),
-                        &mut self.watchdog,
-                        &project_id,
-                        &child_chat_id,
-                        prompt,
-                        access_mode,
-                    )
-                {
-                    if out.failed_and_wake {
-                        notify_waiters(&self.handle, &out.parent_chat_id);
-                        self.schedule_parent_wake(&project_id, &out.parent_chat_id);
-                    }
-                    notify_parent_ui(&self.handle, &project_id, &out.parent_chat_id);
-                }
-            }
+            } => self.dispatch_queued_now(&project_id, &child_chat_id, prompt, access_mode),
             SupervisorCmd::SendMessage {
                 project_id,
                 parent_chat_id,
@@ -147,6 +157,7 @@ impl DelegationSupervisor {
                 delivery,
                 reply,
             } => {
+                let now = self.now();
                 let res = send_child_message(
                     &self.handle.database,
                     self.handle.runner(),
@@ -157,10 +168,12 @@ impl DelegationSupervisor {
                         child_chat_id: &child_chat_id,
                         prompt,
                         delivery: &delivery,
+                        now,
                     },
                 );
                 let out = res.map(|(receipt, transitioned)| {
                     if transitioned {
+                        self.handle.track_active_child(&child_chat_id);
                         notify_parent_ui(&self.handle, &project_id, &parent_chat_id);
                     }
                     receipt
@@ -192,15 +205,7 @@ impl DelegationSupervisor {
                 if let Ok((_, ref ids)) = res
                     && !ids.is_empty()
                 {
-                    for id in ids {
-                        set_stalled(&self.handle, id, false);
-                    }
-                    notify_waiters(&self.handle, &parent_chat_id);
-                    prune_waiter_if_idle(&self.handle, &project_id, &parent_chat_id);
-                    if notify_parent {
-                        self.schedule_parent_wake(&project_id, &parent_chat_id);
-                    }
-                    notify_parent_ui(&self.handle, &project_id, &parent_chat_id);
+                    self.finish_cancelled(&project_id, &parent_chat_id, ids, notify_parent);
                 }
                 let _ = reply.send(res);
             }
@@ -219,12 +224,7 @@ impl DelegationSupervisor {
                     &reason,
                 );
                 if !cancelled.is_empty() {
-                    for id in &cancelled {
-                        set_stalled(&self.handle, id, false);
-                    }
-                    notify_waiters(&self.handle, &parent_chat_id);
-                    prune_waiter_if_idle(&self.handle, &project_id, &parent_chat_id);
-                    notify_parent_ui(&self.handle, &project_id, &parent_chat_id);
+                    self.finish_cancelled(&project_id, &parent_chat_id, &cancelled, false);
                 }
                 let _ = reply.send(cancelled);
             }
@@ -236,14 +236,94 @@ impl DelegationSupervisor {
                     missing_bindings.contains(binding)
                 })
                 .unwrap_or_default();
+                for child in &report.redispatch_queued {
+                    self.redispatch_child(child);
+                }
                 let _ = reply.send(report);
+            }
+            SupervisorCmd::AdvanceClock { delta, reply } => {
+                self.clock_offset += delta;
+                self.process_deadlines(self.now());
+                let _ = reply.send(());
+            }
+            SupervisorCmd::Sync { reply } => {
+                if self.handle.resync.swap(false, Ordering::AcqRel) {
+                    self.resync_non_settled();
+                }
+                let _ = reply.send(());
             }
             SupervisorCmd::Shutdown => return false,
         }
         true
     }
 
+    fn dispatch_queued_now(
+        &mut self,
+        project_id: &str,
+        child_chat_id: &str,
+        prompt: String,
+        access_mode: SessionAccessMode,
+    ) {
+        let now = self.now();
+        if let Some(runner) = self.handle.runner()
+            && let Some(out) = dispatch_queued_child(
+                &self.handle.database,
+                runner.as_ref(),
+                &mut self.watchdog,
+                project_id,
+                child_chat_id,
+                prompt,
+                access_mode,
+                now,
+            )
+        {
+            if out.started {
+                self.handle.track_active_child(child_chat_id);
+            }
+            if out.failed_and_wake {
+                notify_waiters(&self.handle, &out.parent_chat_id);
+                self.schedule_parent_wake(project_id, &out.parent_chat_id);
+            }
+            notify_parent_ui(&self.handle, project_id, &out.parent_chat_id);
+        }
+    }
+
+    fn redispatch_child(&mut self, child: &RedispatchChild) {
+        let access_mode =
+            super::parse_access_mode(&child.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
+        self.dispatch_queued_now(
+            &child.project_id,
+            &child.child_chat_id,
+            child.initial_prompt.clone(),
+            access_mode,
+        );
+    }
+
+    fn finish_cancelled(
+        &mut self,
+        project_id: &str,
+        parent_chat_id: &str,
+        ids: &[String],
+        notify_parent: bool,
+    ) {
+        for id in ids {
+            set_stalled(&self.handle, id, false);
+            self.handle.untrack_active_child(id);
+        }
+        notify_waiters(&self.handle, parent_chat_id);
+        prune_waiter_if_idle(&self.handle, project_id, parent_chat_id);
+        if notify_parent {
+            self.schedule_parent_wake(project_id, parent_chat_id);
+        }
+        notify_parent_ui(&self.handle, project_id, parent_chat_id);
+    }
+
     fn resync_non_settled(&mut self) {
+        if let Ok(queued) = list_queued_redispatch(&self.handle.database, 64) {
+            for child in queued {
+                self.redispatch_child(&child);
+            }
+        }
         if let Ok(rows) = list_non_settled_subthreads(&self.handle.database, 64) {
             for (project_id, child_id) in rows {
                 self.on_turn_notice(&project_id, &child_id);
@@ -274,14 +354,21 @@ impl DelegationSupervisor {
     }
 
     fn reconcile_child_from_turn(&mut self, project_id: &str, child_chat_id: &str) {
+        let now = self.now();
         let Some(tr) = apply_child_turn_notice(
             &self.handle.database,
             &mut self.watchdog,
             project_id,
             child_chat_id,
+            now,
         ) else {
             return;
         };
+        if tr.running {
+            self.handle.track_active_child(child_chat_id);
+        } else if tr.settled {
+            self.handle.untrack_active_child(child_chat_id);
+        }
         if tr.clear_stalled {
             set_stalled(&self.handle, child_chat_id, false);
         }
@@ -304,7 +391,7 @@ impl DelegationSupervisor {
         if !self.scheduled_parents.insert(key.clone()) {
             return;
         }
-        let when = Instant::now() + self.wake_window;
+        let when = self.now() + self.wake_window;
         self.pending_wakes.entry(when).or_default().push(key);
     }
 
@@ -315,55 +402,13 @@ impl DelegationSupervisor {
                 for (project_id, parent_chat_id) in parents {
                     self.scheduled_parents
                         .remove(&(project_id.clone(), parent_chat_id.clone()));
-                    if let Some(runner) = self.handle.runner()
-                        && matches!(
-                            execute_parent_delivery(
-                                &self.handle.database,
-                                runner.as_ref(),
-                                &project_id,
-                                &parent_chat_id,
-                            ),
-                            Ok(DeliveryOutcome::StartedTurn { .. }
-                                | DeliveryOutcome::Steered { .. }
-                                | DeliveryOutcome::Capped { .. })
-                        )
-                    {
-                        notify_parent_ui(&self.handle, &project_id, &parent_chat_id);
-                    }
+                    deliver_parent_wake(&self.handle, &project_id, &parent_chat_id);
                 }
             }
         }
         for action in self.watchdog.poll_expired(now) {
-            match action.kind {
-                WatchdogActionKind::MarkStalled => {
-                    set_stalled(&self.handle, &action.child_chat_id, true);
-                    if let Ok(Some(s)) = get_delegated_subthread(
-                        &self.handle.database,
-                        &action.project_id,
-                        &action.child_chat_id,
-                    ) {
-                        notify_parent_ui(&self.handle, &action.project_id, &s.parent_chat_id);
-                    }
-                }
-                WatchdogActionKind::Timeout => {
-                    set_stalled(&self.handle, &action.child_chat_id, false);
-                    if let Some(runner) = self.handle.runner() {
-                        let _ = runner.cancel(ChildOwnerRef {
-                            project_id: action.project_id.clone(),
-                            chat_id: action.child_chat_id.clone(),
-                        });
-                    }
-                    if let Some(parent_id) = apply_watchdog_timeout(
-                        &self.handle.database,
-                        &action.project_id,
-                        &action.child_chat_id,
-                    ) {
-                        notify_waiters(&self.handle, &parent_id);
-                        prune_waiter_if_idle(&self.handle, &action.project_id, &parent_id);
-                        self.schedule_parent_wake(&action.project_id, &parent_id);
-                        notify_parent_ui(&self.handle, &action.project_id, &parent_id);
-                    }
-                }
+            if let Some((project_id, parent_id)) = apply_watchdog_action(&self.handle, action) {
+                self.schedule_parent_wake(&project_id, &parent_id);
             }
         }
     }

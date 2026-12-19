@@ -1,8 +1,12 @@
-//! Contracts for durable delegation persistence and parent-delete purge:
-//! 1. Deleting an archived parent chat purges all delegated child chats in the
-//!    same transaction, leaving zero orphaned `chats` or `delegated_subthreads`.
-//! 2. `active_descendant_chat_ids` returns typed `AppResult` and tracks active
-//!    9-state children (`queued`, `starting`, `running`, `waiting`) only.
+//! Contracts for durable delegation persistence, parent-delete purge (F8),
+//! and keyset-paged startup reconciliation past 256 rows (F7):
+//! 1. Deleting an archived parent chat while a delegated child is still active
+//!    is refused fail-closed; once all descendants settle, deleting the parent
+//!    purges all child chats in the same transaction with zero orphaned rows.
+//! 2. `reconcile_delegation_on_startup` scans all active/queued rows beyond 256
+//!    settled rows via keyset pagination, fails running rows as `appClosed`,
+//!    returns approved queued rows with their persisted `initial_prompt`, and
+//!    fails queued rows missing `initial_prompt`.
 
 use std::time::Duration;
 
@@ -15,7 +19,8 @@ use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, CreateSubthreadInput,
     CreateSubthreadOutcome, HarnessCatalogRestore, ProjectCreateStore, SubthreadState,
     TransitionRequest, WakeMode, WorkbenchStore, WorkspaceMode, active_descendant_chat_ids,
-    create_delegated_subthread, transition_subthread_state,
+    cancel_descendants_in_store, create_delegated_subthread, get_delegated_subthread,
+    insert_new_chat, reconcile_delegation_on_startup, transition_subthread_state,
 };
 
 struct EmptyCatalog;
@@ -49,7 +54,7 @@ fn live_layout(db: &sage_db::database::Database, project_id: &str) -> ProjectLay
 }
 
 #[test]
-fn purging_parent_chat_removes_delegated_child_chats_atomically() {
+fn purging_parent_chat_refuses_active_descendants_then_purges_settled_atomically() {
     let dir = sage_test_support::temp_dir::TestTempDir::new("sage-delegation-purge");
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -73,6 +78,7 @@ fn purging_parent_chat_removes_delegated_child_chats_atomically() {
             parent_chat_id: &parent,
             parent_turn_id: None,
             title: "Child A",
+            initial_prompt: "Run review A",
             role: "review",
             binding_id: Some("codex"),
             model_id: Some("gpt-6.1-sol"),
@@ -96,6 +102,7 @@ fn purging_parent_chat_removes_delegated_child_chats_atomically() {
             parent_chat_id: &parent,
             parent_turn_id: None,
             title: "Child B",
+            initial_prompt: "Run research B",
             role: "research",
             binding_id: Some("antigravity"),
             model_id: Some("gemini-4-neon"),
@@ -131,13 +138,29 @@ fn purging_parent_chat_removes_delegated_child_chats_atomically() {
     let active = active_descendant_chat_ids(&db, &project, &parent).unwrap();
     assert_eq!(active, vec![c1.child_chat_id.clone()]);
 
-    // Archive and delete parent chat: both child chats must be purged too.
+    // Archive parent chat.
     db.archive_chat(&ChatLifecycleRequest {
         project_id: project.clone(),
         chat_id: parent.clone(),
         current_layout: live_layout(&db, &project),
     })
     .unwrap();
+
+    // F8: deleting while c1 is still active MUST fail closed.
+    let refused = db.delete_archived_chat(&ChatDeleteRequest {
+        project_id: project.clone(),
+        chat_id: parent.clone(),
+    });
+    assert!(refused.is_err(), "active descendant must block purge");
+    assert!(
+        get_delegated_subthread(&db, &project, &c1.child_chat_id)
+            .unwrap()
+            .is_some()
+    );
+
+    // Cancel active descendants first, then purge succeeds atomically.
+    let cancelled = cancel_descendants_in_store(&db, &project, &parent, "parentDeleted").unwrap();
+    assert_eq!(cancelled, vec![c1.child_chat_id.clone()]);
     db.delete_archived_chat(&ChatDeleteRequest {
         project_id: project.clone(),
         chat_id: parent.clone(),
@@ -163,4 +186,76 @@ fn purging_parent_chat_removes_delegated_child_chats_atomically() {
         })
         .unwrap();
     assert_eq!(lineage_left, 0);
+}
+
+#[test]
+fn reconcile_scans_all_active_rows_past_256_settled_rows_and_preserves_initial_prompt() {
+    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-delegation-reconcile-paged");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let options = DatabaseOptions {
+        reader_busy_timeout: Duration::from_millis(500),
+        storage_limits: StorageLimits::production(),
+    };
+    let db = open_migrated_database(&dir.join("sage.db"), options).unwrap();
+    let project = db.create_project_from_root(&repo).unwrap().id;
+
+    let mut conn = db.write_connection().unwrap();
+    let tx = conn.transaction().unwrap();
+    let parent = insert_new_chat(&tx, &project, false, None).unwrap();
+
+    // Seed 270 settled rows before our in-flight rows to prove keyset paging
+    // never drops active rows beyond 256.
+    for i in 0..270 {
+        let child = insert_new_chat(&tx, &project, false, None).unwrap();
+        tx.execute(
+            "INSERT INTO delegated_subthreads(
+               child_chat_id, project_id, parent_chat_id, root_chat_id, depth, role,
+               access_mode, workspace_mode, lifecycle, wake_mode, created_at, updated_at
+             ) VALUES (?1,?2,?3,?3,1,'review','readOnly','readOnly','completed','always',?4,?4)",
+            rusqlite::params![child, project, parent, 100 + i],
+        )
+        .unwrap();
+    }
+
+    let late_running = insert_new_chat(&tx, &project, false, None).unwrap();
+    tx.execute(
+        "INSERT INTO delegated_subthreads(
+           child_chat_id, project_id, parent_chat_id, root_chat_id, depth, role,
+           access_mode, workspace_mode, lifecycle, wake_mode, created_at, updated_at
+         ) VALUES (?1,?2,?3,?3,1,'review','readOnly','readOnly','running','always',500,500)",
+        rusqlite::params![late_running, project, parent],
+    )
+    .unwrap();
+
+    let late_queued_ok = insert_new_chat(&tx, &project, false, None).unwrap();
+    tx.execute(
+        "INSERT INTO delegated_subthreads(
+           child_chat_id, project_id, parent_chat_id, root_chat_id, depth, role,
+           access_mode, workspace_mode, lifecycle, wake_mode, initial_prompt, created_at, updated_at
+         ) VALUES (?1,?2,?3,?3,1,'review','ask','readOnly','queued','always','Persisted prompt',501,501)",
+        rusqlite::params![late_queued_ok, project, parent],
+    )
+    .unwrap();
+
+    let late_queued_no_prompt = insert_new_chat(&tx, &project, false, None).unwrap();
+    tx.execute(
+        "INSERT INTO delegated_subthreads(
+           child_chat_id, project_id, parent_chat_id, root_chat_id, depth, role,
+           access_mode, workspace_mode, lifecycle, wake_mode, initial_prompt, created_at, updated_at
+         ) VALUES (?1,?2,?3,?3,1,'review','readOnly','readOnly','queued','always',NULL,502,502)",
+        rusqlite::params![late_queued_no_prompt, project, parent],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    drop(conn);
+
+    let report = reconcile_delegation_on_startup(&db, |_| false).unwrap();
+    assert!(report.failed_app_closed.contains(&late_running));
+    assert!(report.failed_app_closed.contains(&late_queued_no_prompt));
+    assert!(report.redispatch_queued.iter().any(|c| {
+        c.child_chat_id == late_queued_ok
+            && c.initial_prompt == "Persisted prompt"
+            && c.access_mode == "ask"
+    }));
 }

@@ -233,15 +233,28 @@ impl AcpService {
         }
         #[cfg(not(windows))]
         let mut mcp = sage_acp_core::McpAdmission::default();
-        let caller_access_mode = self
+        let access_provider = self
             .lanes()
-            .find_map(|lane| lane.runtime.harness_access.get())
+            .find_map(|lane| lane.runtime.harness_access.get());
+        let caller_access_mode = access_provider
+            .as_ref()
             .and_then(|access| access(&owner))
             .map_or(
                 sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
                 |(access_mode, _)| access_mode,
             );
-        let agents_mcp_guard = self.attach_agents_mcp(&owner, caller_access_mode, &mut mcp);
+        let live_access_mode: std::sync::Arc<
+            dyn Fn() -> sage_acp_protocol::access_mode::SessionAccessMode + Send + Sync,
+        > = {
+            let owner_for_access = owner.clone();
+            std::sync::Arc::new(move || {
+                access_provider
+                    .as_ref()
+                    .and_then(|access| access(&owner_for_access))
+                    .map_or(caller_access_mode, |(access_mode, _)| access_mode)
+            })
+        };
+        let agents_mcp_guard = self.try_attach_agents_mcp(&owner, live_access_mode, &mut mcp);
         let artifacts_mcp_guard = self.attach_artifacts_mcp(&owner, &mut mcp);
         let wants_full_access = full_access_override.unwrap_or(
             caller_access_mode == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,

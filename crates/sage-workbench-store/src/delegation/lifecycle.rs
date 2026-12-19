@@ -67,6 +67,7 @@ pub fn transition_subthread_state(
         });
     }
     let gen_inc: i64 = i64::from(request.increment_settle_generation);
+    let clear_prompt = request.to_state != SubthreadState::Queued;
     let rows = tx
         .execute(
             "UPDATE delegated_subthreads
@@ -74,9 +75,10 @@ pub fn transition_subthread_state(
                  state_reason=?4,
                  wait_reason=?5,
                  settle_generation=settle_generation+?6,
-                 last_progress_at=COALESCE(?7, last_progress_at),
-                 updated_at=?8
-             WHERE project_id=?1 AND child_chat_id=?2 AND lifecycle=?9",
+                 initial_prompt=CASE WHEN ?7 THEN NULL ELSE initial_prompt END,
+                 last_progress_at=COALESCE(?8, last_progress_at),
+                 updated_at=?9
+             WHERE project_id=?1 AND child_chat_id=?2 AND lifecycle=?10",
             params![
                 request.project_id,
                 request.child_chat_id,
@@ -84,6 +86,7 @@ pub fn transition_subthread_state(
                 request.state_reason,
                 request.wait_reason.map(WaitReason::as_str),
                 gen_inc,
+                clear_prompt,
                 request.progress_at_ms,
                 now,
                 current_lifecycle,
@@ -217,6 +220,7 @@ pub fn cancel_subthread_cascade(
                  SET lifecycle='cancelled',
                      state_reason=?3,
                      wait_reason=NULL,
+                     initial_prompt=NULL,
                      settle_generation=settle_generation+?4,
                      updated_at=?5
                  WHERE project_id=?1 AND child_chat_id=?2
@@ -265,7 +269,8 @@ pub fn cancel_descendants_in_store(
         let rows = tx
             .execute(
                 "UPDATE delegated_subthreads
-                 SET lifecycle='cancelled', state_reason=?3, wait_reason=NULL, updated_at=?4
+                 SET lifecycle='cancelled', state_reason=?3, wait_reason=NULL,
+                     initial_prompt=NULL, updated_at=?4
                  WHERE project_id=?1 AND child_chat_id=?2
                    AND lifecycle IN ('queued','starting','running','waiting')",
                 params![project_id, id, reason, now],
@@ -309,7 +314,8 @@ pub fn mark_descendants_orphaned(
         let rows = tx
             .execute(
                 "UPDATE delegated_subthreads
-                 SET lifecycle='orphaned', state_reason=?3, wait_reason=NULL, offered_wake_id=NULL, updated_at=?4
+                 SET lifecycle='orphaned', state_reason=?3, wait_reason=NULL,
+                     offered_wake_id=NULL, initial_prompt=NULL, updated_at=?4
                  WHERE project_id=?1 AND child_chat_id=?2 AND lifecycle <> 'orphaned'",
                 params![project_id, id, reason, now],
             )

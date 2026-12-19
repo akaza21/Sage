@@ -9,7 +9,8 @@ use sage_workbench_store::{
 use serde_json::json;
 
 use super::runner::AdmittedHarness;
-use super::supervisor_handle::{DelegationHandle, resolve_display};
+use super::supervisor_handle::DelegationHandle;
+use super::supervisor_wait::resolve_display;
 use super::wire::{
     CancelArgs, CancelResult, DelegationError, DelegationErrorCode, DeliveryReceipt, MessageArgs,
     MessageResult, SPAWN_NEXT_GUIDANCE, SpawnArgs, SpawnResult, SubthreadView, args_sha256,
@@ -137,6 +138,7 @@ pub(super) fn spawn_subthread_impl(
             parent_chat_id: ctx.parent_chat_id,
             parent_turn_id: snap.latest_turn_id.as_deref(),
             title: &args.title,
+            initial_prompt: &args.prompt,
             role,
             binding_id: Some(&target_harness_id),
             model_id: target_model_id.as_deref(),

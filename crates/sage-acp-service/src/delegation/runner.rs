@@ -16,7 +16,7 @@ pub struct ChildTurnRequest {
     pub binding_id: Option<String>,
     pub model_id: Option<String>,
     pub effort: Option<String>,
-    pub access_mode: SessionAccessMode,
+    pub access_mode: Option<SessionAccessMode>,
     pub prompt: String,
     pub client_intent_id: String,
 }
