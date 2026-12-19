@@ -1,7 +1,7 @@
 //! VS Code-style Search details (`…`): `files to include` / `files to exclude` glob fields and
 //! the "Use exclude settings and ignore files" toggle, plus the panel's status line.
 
-use gpui::{Context, Div, Entity, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, Window, accesskit::Toggled, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_workspace::search::{WorkspaceSearchOptions, search_globs};
@@ -130,6 +130,8 @@ impl SearchFilters {
                 h_flex()
                     .id("srch-use-excludes")
                     .labeled(USE_EXCLUDES_LABEL)
+                    .aria_selected(on)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .mt(px(4.0))
                     .gap(px(8.0))
                     .items_start()
@@ -165,11 +167,13 @@ pub(super) fn status_label(
         _ if hits == 0 && !truncated => "No matches found".to_owned(),
         _ => {
             let file_noun = if files == 1 { "file" } else { "files" };
-            let note = match (truncated, capped) {
-                (false, _) => String::new(),
-                (true, true) => format!(" (capped at {MAX_SEARCH_MATCHES})"),
-                (true, false) => " (partial)".to_owned(),
-            };
+            if capped {
+                let lines = if hits == 1 { "line" } else { "lines" };
+                return format!(
+                    "{hits} matching {lines} in {files} {file_noun} (stopped at {MAX_SEARCH_MATCHES}-match cap)"
+                );
+            }
+            let note = if truncated { " (partial)" } else { "" };
             format!("{hits} {} in {files} {file_noun}{note}", noun(hits))
         }
     }

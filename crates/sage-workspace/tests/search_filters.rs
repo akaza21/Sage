@@ -1,6 +1,7 @@
 //! Editor Search contracts through the real `search_workspaces` engine (no mocks):
 //! 1. The `files to include` / `files to exclude` fields and the "Use exclude settings and
-//!    ignore files" toggle decide which files are searched.
+//!    ignore files" toggle decide which files are searched; globs match at any depth unless
+//!    `./` anchors them to the root (VS Code semantics).
 //! 2. Results cap at `MAX_SEARCH_RESULTS` with `truncated`, and the control's live count
 //!    reaches the cap.
 //! 3. A cancelled search returns no hits.
@@ -68,11 +69,17 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
             &["apps/web/main.rs", "apps/web/tests/unit.rs"],
         ),
         ("apps", "tests", true, &["apps/web/main.rs"]),
+        ("*.rs, !tests/**", "", true, &["apps/web/main.rs"]),
+        ("apps/**", "tests/**", true, &["apps/web/main.rs"]),
         (
-            "*.rs, !tests/**",
             "",
+            "./tests/**",
             true,
-            &["apps/web/main.rs", "apps/web/tests/unit.rs"],
+            &[
+                "apps/web/main.rs",
+                "apps/web/tests/unit.rs",
+                "docs/guide.md",
+            ],
         ),
         (
             "",

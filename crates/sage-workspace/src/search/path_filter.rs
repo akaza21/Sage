@@ -43,8 +43,8 @@ fn matches_path_or_folder(pattern: &str, path: &str) -> bool {
 
 /// Splits the Search panel's comma-separated `files to include` and `files to
 /// exclude` fields into `(includes, excludes)` globs. `!pattern` moves a
-/// pattern to the other list, and a pattern without `/` matches at any depth
-/// (`*.rs` becomes `**/*.rs`).
+/// pattern to the other list. As in VS Code, a pattern matches at any depth
+/// (`tests/**` becomes `**/tests/**`) unless `./` or `/` anchors it to the root.
 pub fn search_globs(include_field: &str, exclude_field: &str) -> (Vec<String>, Vec<String>) {
     let (mut includes, mut excludes) = (Vec::new(), Vec::new());
     for (field, is_exclude_field) in [(include_field, false), (exclude_field, true)] {
@@ -53,11 +53,12 @@ pub fn search_globs(include_field: &str, exclude_field: &str) -> (Vec<String>, V
                 .strip_prefix('!')
                 .map_or((false, raw), |rest| (true, rest.trim()));
             let raw = raw.replace('\\', "/");
+            let anchored = raw.starts_with("./") || raw.starts_with('/');
             let pattern = raw.trim_start_matches("./").trim_matches('/');
             if pattern.is_empty() {
                 continue;
             }
-            let pattern = if pattern.contains('/') || pattern.starts_with("**") {
+            let pattern = if anchored || pattern.starts_with("**") {
                 pattern.to_owned()
             } else {
                 format!("**/{pattern}")
