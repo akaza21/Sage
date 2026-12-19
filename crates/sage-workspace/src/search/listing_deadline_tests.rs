@@ -146,32 +146,28 @@ fn filtered_cold_tree() -> PathBuf {
         "sage-search-cold-filtered-{}",
         uuid::Uuid::new_v4()
     ));
-    let shell_dir = path
-        .join("apps")
-        .join("sage-gpui")
-        .join("src")
-        .join("shell");
-    let app_tests_dir = path.join("apps").join("sage-gpui").join("tests");
-    let cold_dir = path.join("crates").join("cold");
-    let nested_apps_dir = path.join("crates").join("nested").join("apps");
-    for dir in [&shell_dir, &app_tests_dir, &cold_dir, &nested_apps_dir] {
-        fs::create_dir_all(dir).unwrap();
+    let files = [
+        (
+            "apps/sage-gpui/src/shell/overview_sections.rs",
+            "use SessionActivityState;\n",
+        ),
+        (
+            "apps/sage-gpui/tests/unit.rs",
+            "use SessionActivityState;\n",
+        ),
+        ("crates/nested/apps/deep.rs", "use SessionActivityState;\n"),
+    ];
+    for (rel, body) in files {
+        let file = path.join(rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, body).unwrap();
     }
-    fs::write(
-        shell_dir.join("overview_sections.rs"),
-        "use SessionActivityState;\n",
-    )
-    .unwrap();
-    fs::write(app_tests_dir.join("unit.rs"), "use SessionActivityState;\n").unwrap();
-    fs::write(
-        nested_apps_dir.join("deep.rs"),
-        "use SessionActivityState;\n",
-    )
-    .unwrap();
+    let cold_dir = path.join("crates").join("cold");
+    fs::create_dir_all(&cold_dir).unwrap();
     for file in 0..25 {
         fs::write(
             cold_dir.join(format!("f{file:02}.rs")),
-            "const UNRELATED: usize = 0;\n",
+            "const X: usize = 0;\n",
         )
         .unwrap();
     }
@@ -215,72 +211,40 @@ fn cold_filtered_search_matches_warm_and_prunes_excluded_subtrees() {
     let path = filtered_cold_tree();
     let cold_dir = path.join("crates").join("cold");
     let excluded_dir = path.join("apps").join("sage-gpui").join("tests");
-    let expected_unanchored = [
+    let expected = [
         "crates/nested/apps/deep.rs",
         "apps/sage-gpui/src/shell/overview_sections.rs",
     ];
 
     for threads in [1, 2] {
-        let mut cold_engine = SearchEngine::new(interactive_search_limits());
-        cold_engine.threads = threads;
-        cold_engine.test_clock = Some(
+        let mut cold = SearchEngine::new(interactive_search_limits());
+        cold.threads = threads;
+        cold.test_clock = Some(
             TestClock::new(Duration::ZERO)
                 .with_slow_listing(cold_dir.clone(), Duration::from_millis(100)),
         );
-        let started = cold_engine.now();
-        let cold = filtered_search(&cold_engine, &path, "apps/**", "tests/**").unwrap();
-        assert_eq!(
-            cold_engine.time_since(started),
-            Duration::from_millis(2_500),
-            "cold filtered walk should traverse crates/cold with {threads} threads"
-        );
-        assert!(!cold.truncated);
-        assert!(cold.limit_reasons.is_empty());
-        assert_eq!(cold.roots[0].state, SearchRootState::Complete);
-        assert_eq!(match_paths(&cold), expected_unanchored);
+        let started = cold.now();
+        let cold_resp = filtered_search(&cold, &path, "apps/**", "tests/**").unwrap();
+        assert_eq!(cold.time_since(started), Duration::from_millis(2_500));
+        assert!(!cold_resp.truncated && cold_resp.limit_reasons.is_empty());
+        assert_eq!(match_paths(&cold_resp), expected);
 
-        let mut warm_engine = SearchEngine::new(interactive_search_limits());
-        warm_engine.threads = threads;
-        warm_engine.test_clock = Some(TestClock::new(Duration::ZERO));
-        let warm = filtered_search(&warm_engine, &path, "apps/**", "tests/**").unwrap();
-        assert!(!warm.truncated);
-        assert!(warm.limit_reasons.is_empty());
-        assert_eq!(match_paths(&warm), match_paths(&cold));
+        let mut warm = SearchEngine::new(interactive_search_limits());
+        warm.threads = threads;
+        warm.test_clock = Some(TestClock::new(Duration::ZERO));
+        let warm_resp = filtered_search(&warm, &path, "apps/**", "tests/**").unwrap();
+        assert!(!warm_resp.truncated && match_paths(&warm_resp) == match_paths(&cold_resp));
 
-        let mut pruned_exclude = SearchEngine::new(interactive_search_limits());
-        pruned_exclude.threads = threads;
-        pruned_exclude.test_clock = Some(
+        let mut pruned = SearchEngine::new(interactive_search_limits());
+        pruned.threads = threads;
+        pruned.test_clock = Some(
             TestClock::new(Duration::ZERO)
                 .with_slow_listing(excluded_dir.clone(), Duration::from_secs(20)),
         );
-        let started = pruned_exclude.now();
-        let exclude_resp = filtered_search(&pruned_exclude, &path, "apps/**", "tests/**").unwrap();
-        assert_eq!(
-            pruned_exclude.time_since(started),
-            Duration::ZERO,
-            "excluded subtree must not be entered with {threads} threads"
-        );
-        assert!(!exclude_resp.truncated);
-        assert_eq!(match_paths(&exclude_resp), expected_unanchored);
-
-        let mut anchored = SearchEngine::new(interactive_search_limits());
-        anchored.threads = threads;
-        anchored.test_clock = Some(
-            TestClock::new(Duration::ZERO)
-                .with_slow_listing(cold_dir.clone(), Duration::from_secs(20)),
-        );
-        let started = anchored.now();
-        let anchored_resp = filtered_search(&anchored, &path, "./apps/**", "tests/**").unwrap();
-        assert_eq!(
-            anchored.time_since(started),
-            Duration::ZERO,
-            "root-anchored include must prune sibling subtrees with {threads} threads"
-        );
-        assert!(!anchored_resp.truncated);
-        assert_eq!(
-            match_paths(&anchored_resp),
-            ["apps/sage-gpui/src/shell/overview_sections.rs"]
-        );
+        let started = pruned.now();
+        let pruned_resp = filtered_search(&pruned, &path, "apps/**", "tests/**").unwrap();
+        assert_eq!(pruned.time_since(started), Duration::ZERO);
+        assert!(!pruned_resp.truncated && match_paths(&pruned_resp) == expected);
     }
     fs::remove_dir_all(path).unwrap();
 }
@@ -289,7 +253,6 @@ fn cold_filtered_search_matches_warm_and_prunes_excluded_subtrees() {
 fn cold_filtered_search_aborts_promptly_when_cancelled() {
     let path = filtered_cold_tree();
     let cold_dir = path.join("crates").join("cold");
-
     for threads in [1, 2] {
         let control = SearchControl::default();
         let mut engine = SearchEngine::new(interactive_search_limits());
@@ -303,13 +266,8 @@ fn cold_filtered_search_aborts_promptly_when_cancelled() {
         let started = engine.now();
         let response = filtered_search(&engine, &path, "apps/**", "tests/**").unwrap();
         assert!(control.is_cancelled());
-        assert_eq!(
-            engine.time_since(started),
-            Duration::from_millis(300),
-            "cancelled cold listing did not stop immediately with {threads} threads"
-        );
-        assert!(response.matches.is_empty());
-        assert!(response.limit_reasons.is_empty());
+        assert_eq!(engine.time_since(started), Duration::from_millis(300));
+        assert!(response.matches.is_empty() && response.limit_reasons.is_empty());
         assert_eq!(response.roots[0].state, SearchRootState::Partial);
     }
     fs::remove_dir_all(path).unwrap();

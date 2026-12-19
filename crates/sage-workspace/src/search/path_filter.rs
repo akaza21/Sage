@@ -40,10 +40,12 @@ pub(super) fn path_is_admitted(path: &str, includes: &[String], excludes: &[Stri
 /// ancestor) or when no include pattern can match it or any descendant.
 /// Unanchored patterns (`**/apps/**`) still traverse sibling folders to keep
 /// VS Code glob parity; root-anchored patterns (`./apps/**` -> `apps/**`) prune.
+/// Patterns containing brace characters (`{`/`}`) are never pruned so any future
+/// brace-alternation extension cannot drop valid subtrees.
 pub(super) fn directory_is_admitted(path: &str, includes: &[String], excludes: &[String]) -> bool {
     if excludes
         .iter()
-        .any(|pattern| matches_path_or_folder(pattern, path))
+        .any(|pattern| !has_brace(pattern) && matches_path_or_folder(pattern, path))
     {
         return false;
     }
@@ -54,12 +56,22 @@ pub(super) fn directory_is_admitted(path: &str, includes: &[String], excludes: &
 }
 
 fn include_may_match_directory(pattern: &str, path: &str) -> bool {
-    if pattern == "**" || pattern.starts_with("**/") || matches_path_or_folder(pattern, path) {
+    // Assumes `path_glob` has whole-segment `**` and no brace alternation;
+    // bail out conservatively if `{` or `}` appears.
+    if pattern == "**"
+        || pattern.starts_with("**/")
+        || has_brace(pattern)
+        || matches_path_or_folder(pattern, path)
+    {
         return true;
     }
     pattern
         .match_indices('/')
         .any(|(end, _)| path_glob_matches(&pattern[..end], path))
+}
+
+fn has_brace(pattern: &str) -> bool {
+    pattern.contains(['{', '}'])
 }
 
 fn matches_path_or_folder(pattern: &str, path: &str) -> bool {
