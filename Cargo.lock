@@ -6175,7 +6175,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 
@@ -6411,7 +6411,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-core 0.61.2",
  "windows-future 0.2.1",
  "windows-sys 0.61.2",
@@ -6524,7 +6524,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6711,7 +6711,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-core 0.61.2",
  "windows-sys 0.61.2",
 ]
