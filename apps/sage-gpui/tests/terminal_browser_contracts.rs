@@ -693,6 +693,8 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::WorkbenchState;
 
+    // Real BrowserPane navigation spawns the `sage-browser-cdp` OS thread whose outbox wakes GPUI.
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let base = std::env::temp_dir().join(format!("sage-w48-b1-{}", uuid::Uuid::new_v4()));
     let profile = base.join("profile");
