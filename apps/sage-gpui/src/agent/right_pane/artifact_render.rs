@@ -191,7 +191,13 @@ pub(super) fn render_artifacts(
         } else {
             "Use Code \u{2192} Line comments to comment on specific lines."
         };
-        let ann_panel = pane.render_artifact_annotations_panel(sel, empty_hint, p, cx);
+        let ann_panel = pane.render_artifact_annotations_panel(
+            sel,
+            empty_hint,
+            header_model.send_label.as_deref(),
+            p,
+            cx,
+        );
         if comments.is_empty() {
             ann_panel
         } else {

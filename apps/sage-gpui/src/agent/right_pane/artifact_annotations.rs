@@ -51,6 +51,8 @@ pub(super) struct ArtifactAnnotationsState {
     pub(super) preview_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) persist_queue: VecDeque<AnnotationDbTask>,
     pub(super) persist_task: Option<Task<()>>,
+    /// Last feedback block staged into the composer draft (`(chat_id, block)`) for send-once dedup.
+    pub(super) staged_composer_block: Option<(String, String)>,
     /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
     pub(super) focused_id: Option<String>,
     pub(super) focus_nonce: usize,
@@ -69,6 +71,7 @@ impl ArtifactAnnotationsState {
             preview_bounds: Rc::new(Cell::new(Bounds::default())),
             persist_queue: VecDeque::new(),
             persist_task: None,
+            staged_composer_block: None,
             focused_id: None,
             focus_nonce: 0,
         }
@@ -83,6 +86,7 @@ impl ArtifactAnnotationsState {
         self.composer = None;
         self.editing_id = None;
         self.show_resolved = false;
+        self.staged_composer_block = None;
         self.focused_id = None;
     }
 
@@ -296,6 +300,9 @@ impl AgentRightPane {
         from_db: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.can_enqueue_annotation_db_op(from_db, cx) {
+            return;
+        }
         let added = match self.artifact_annotations.store.add(NewAnnotation {
             target_id: anchor.target_id,
             source: SelectionSource::ArtifactPreview,

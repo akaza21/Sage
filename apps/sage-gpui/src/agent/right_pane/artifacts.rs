@@ -8,7 +8,7 @@ use sage_acp_store::{ItemContent, TextRole};
 use sage_core::time::now_millis;
 
 use crate::agent::chat_pane::annotations::{
-    compose_annotations_feedback, send_annotations_feedback_to_active_composer,
+    compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };
 use crate::mermaid::{
     MarkdownSegment, detect_mermaid_kind, is_supported_mermaid_header, split_mermaid_blocks,
@@ -265,17 +265,26 @@ impl AgentRightPane {
             }
         });
         if !sent {
-            send_annotations_feedback_to_active_composer(&self.state, prompt, cx);
-            toast(
-                &self.state,
-                "Added artifact feedback to chat composer.",
-                false,
-                cx,
-            );
+            let prev = self
+                .artifact_annotations
+                .staged_composer_block
+                .as_ref()
+                .filter(|(cid, _)| cid == &chat_id)
+                .map(|(_, b)| b.as_str());
+            let staged =
+                stage_annotations_feedback_in_composer(&self.state, prev, prompt.clone(), cx);
+            self.artifact_annotations.staged_composer_block = Some((chat_id, prompt));
+            let msg = if staged {
+                "Added artifact feedback to chat composer (comments stay open until resolved)."
+            } else {
+                "Artifact feedback is already in the chat composer."
+            };
+            toast(&self.state, msg, false, cx);
             self.artifact_annotations.composer = None;
             cx.notify();
             return;
         }
+        self.artifact_annotations.staged_composer_block = None;
         let now_ms = now_millis();
         let mut db_updates = Vec::with_capacity(open_anns.len());
         for ann in &open_anns {

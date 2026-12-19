@@ -54,7 +54,8 @@ pub fn occurrence_from_anchor(anchor: &str) -> usize {
 }
 
 /// Zero-based occurrence index of `quote` at `range_start` inside `source` (which may already
-/// contain `](sage-annotation:<n>)` mark links; URL tails are ignored while counting).
+/// contain `[quote](sage-annotation:<n>)` mark links). Unwraps existing mark links first and
+/// counts in the same plain-prose domain that [`link_annotation_marks`] uses.
 pub fn occurrence_index_for_range(source: &str, quote: &str, range_start: usize) -> usize {
     let needle = quote.trim();
     if needle.is_empty() {
@@ -64,19 +65,70 @@ pub fn occurrence_index_for_range(source: &str, quote: &str, range_start: usize)
     while end > 0 && !source.is_char_boundary(end) {
         end -= 1;
     }
-    let prefix = &source[..end];
-    if !prefix.contains(ANNOTATION_MARK_SCHEME) {
-        return prefix.match_indices(needle).count();
+    let (raw, raw_start) = unwrap_mark_links(source, end);
+    if linkable_quote(needle) {
+        prose_match_positions(&raw, needle)
+            .into_iter()
+            .filter(|&pos| pos < raw_start)
+            .count()
+    } else {
+        raw[..raw_start].match_indices(needle).count()
     }
-    let mut cleaned = String::with_capacity(prefix.len());
-    let mut rest = prefix;
-    while let Some(pos) = rest.find("](sage-annotation:") {
-        cleaned.push_str(&rest[..pos]);
-        let after = &rest[pos + 2..];
-        rest = after.find(')').map_or("", |close| &after[close + 1..]);
+}
+
+/// Counts plain-prose occurrences of `quote` in `source` (same domain as [`link_annotation_marks`]).
+pub fn count_prose_matches(source: &str, quote: &str) -> usize {
+    let needle = quote.trim();
+    if needle.is_empty() {
+        return 0;
     }
-    cleaned.push_str(rest);
-    cleaned.match_indices(needle).count()
+    if linkable_quote(needle) {
+        prose_match_positions(source, needle).len()
+    } else {
+        source.match_indices(needle).count()
+    }
+}
+
+/// Unwraps `[text](sage-annotation:<n>)` links back to plain `text` while remapping `offset`.
+fn unwrap_mark_links(source: &str, offset: usize) -> (String, usize) {
+    if !source.contains(ANNOTATION_MARK_SCHEME) {
+        return (source.to_owned(), offset);
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    let mut mapped = None;
+    let bytes = source.as_bytes();
+    while i < bytes.len() {
+        if mapped.is_none() && i >= offset {
+            mapped = Some(out.len());
+        }
+        if bytes[i] == b'['
+            && let Some(mid_rel) = source[i + 1..].find("](sage-annotation:")
+        {
+            let text_start = i + 1;
+            let text_end = text_start + mid_rel;
+            let url_start = text_end + 2;
+            if !source[text_start..text_end].contains(['[', ']', '\n'])
+                && let Some(close_rel) = source[url_start..].find(')')
+            {
+                let link_end = url_start + close_rel + 1;
+                if mapped.is_none() && offset >= text_start && offset <= text_end {
+                    mapped = Some(out.len() + (offset - text_start));
+                }
+                out.push_str(&source[text_start..text_end]);
+                if mapped.is_none() && offset > text_end && offset <= link_end {
+                    mapped = Some(out.len());
+                }
+                i = link_end;
+                continue;
+            }
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    let pos = mapped.unwrap_or(out.len());
+    (out, pos)
 }
 
 /// Filters and remaps `marks` for one prose segment in a Mermaid/SVG-split Markdown body.
@@ -85,23 +137,30 @@ pub fn slice_marks_for_segment(
     segment: &str,
     prior_prose: &str,
 ) -> AnnotationMarks {
-    let local = marks
+    let mut seen: Vec<usize> = marks
         .marks
         .iter()
-        .filter_map(|mark| {
-            let needle = mark.quote.trim();
-            if needle.is_empty() {
-                return None;
-            }
-            let before = prior_prose.match_indices(needle).count();
-            let in_seg = segment.match_indices(needle).count();
-            (mark.occurrence >= before && mark.occurrence < before + in_seg).then(|| {
-                let mut m = mark.clone();
-                m.occurrence -= before;
-                m
-            })
-        })
+        .map(|m| count_prose_matches(prior_prose, &m.quote))
         .collect();
+    slice_marks_for_segment_with_counts(marks, segment, &mut seen)
+}
+
+/// Incremental O(marks * segment) segment slicer avoiding repeated scans of prior segments.
+pub(crate) fn slice_marks_for_segment_with_counts(
+    marks: &AnnotationMarks,
+    segment: &str,
+    seen_before: &mut [usize],
+) -> AnnotationMarks {
+    let mut local = Vec::new();
+    for (mark, seen) in marks.marks.iter().zip(seen_before.iter_mut()) {
+        let in_seg = count_prose_matches(segment, &mark.quote);
+        if mark.occurrence >= *seen && mark.occurrence < *seen + in_seg {
+            let mut m = mark.clone();
+            m.occurrence -= *seen;
+            local.push(m);
+        }
+        *seen += in_seg;
+    }
     AnnotationMarks {
         marks: Arc::new(local),
         on_click: Arc::clone(&marks.on_click),
@@ -120,11 +179,23 @@ pub struct AnnotationMarks {
 
 /// Wraps each mark's target linkable quote occurrence in `[quote](sage-annotation:<index>)`.
 pub fn link_annotation_marks(source: &str, marks: &[AnnotationMark]) -> String {
+    link_annotation_marks_with_spans(source, marks).0
+}
+
+/// Wraps linkable quotes and returns each mark's exact byte range in the linked Markdown source.
+pub fn link_annotation_marks_with_spans(
+    source: &str,
+    marks: &[AnnotationMark],
+) -> (String, Vec<Option<Range<usize>>>) {
     let mut edits: Vec<(Range<usize>, usize)> = Vec::new();
     for (idx, mark) in marks.iter().enumerate() {
         let quote = mark.quote.trim();
         let Some(start) = linkable_quote(quote)
-            .then(|| find_in_prose_nth(source, quote, mark.occurrence))
+            .then(|| {
+                prose_match_positions(source, quote)
+                    .into_iter()
+                    .nth(mark.occurrence)
+            })
             .flatten()
         else {
             continue;
@@ -137,31 +208,57 @@ pub fn link_annotation_marks(source: &str, marks: &[AnnotationMark]) -> String {
             edits.push((range, idx));
         }
     }
+    let mut spans = vec![None; marks.len()];
     if edits.is_empty() {
-        return source.to_owned();
+        return (source.to_owned(), spans);
     }
-    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    let mut out = source.to_owned();
+    edits.sort_by_key(|(r, _)| r.start);
+    let mut out = String::with_capacity(source.len() + edits.len() * 24);
+    let mut cursor = 0;
     for (range, idx) in edits {
+        out.push_str(&source[cursor..range.start]);
+        let link_start = out.len();
         let quote = &source[range.clone()];
-        let link = format!("[{quote}]({ANNOTATION_MARK_SCHEME}{idx})");
-        out.replace_range(range, &link);
+        out.push('[');
+        out.push_str(quote);
+        out.push_str("](");
+        out.push_str(ANNOTATION_MARK_SCHEME);
+        out.push_str(&idx.to_string());
+        out.push(')');
+        spans[idx] = Some(link_start..out.len());
+        cursor = range.end;
     }
-    out
+    out.push_str(&source[cursor..]);
+    (out, spans)
 }
 
 /// Byte ranges of each mark's target occurrence in `rendered`, skipping overlaps.
 pub fn annotation_mark_ranges(rendered: &str, marks: &[AnnotationMark]) -> Vec<Range<usize>> {
+    resolve_highlight_ranges(rendered, None, marks, &[])
+}
+
+fn resolve_highlight_ranges(
+    rendered_str: &str,
+    rendered_text: Option<&RenderedText>,
+    marks: &[AnnotationMark],
+    linked_spans: &[Option<Range<usize>>],
+) -> Vec<Range<usize>> {
     let mut ranges: Vec<Range<usize>> = Vec::new();
-    for mark in marks {
-        let quote = mark.quote.trim();
-        let Some((start, _)) = (!quote.is_empty())
-            .then(|| rendered.match_indices(quote).nth(mark.occurrence))
-            .flatten()
-        else {
+    for (idx, mark) in marks.iter().enumerate() {
+        let range = linked_spans
+            .get(idx)
+            .and_then(|s| s.as_ref())
+            .and_then(|src| rendered_text?.range_for_source(src.clone()))
+            .or_else(|| {
+                let quote = mark.quote.trim();
+                (!quote.is_empty())
+                    .then(|| rendered_str.match_indices(quote).nth(mark.occurrence))
+                    .flatten()
+                    .map(|(start, _)| start..start + quote.len())
+            });
+        let Some(range) = range else {
             continue;
         };
-        let range = start..start + quote.len();
         if ranges
             .iter()
             .all(|r| range.end <= r.start || range.start >= r.end)
@@ -184,12 +281,12 @@ fn linkable_quote(quote: &str) -> bool {
         && !quote.contains(|c| "\n\r[]()`<>\\|".contains(c))
 }
 
-/// `occurrence`-th occurrence of `quote` in plain prose: outside fences, indented code, HTML
+/// Byte offsets of every plain-prose occurrence of `quote`: outside fences, indented code, HTML
 /// lines, and unclosed backticks, brackets, parentheses, or angle brackets on its line.
-fn find_in_prose_nth(source: &str, quote: &str, occurrence: usize) -> Option<usize> {
+fn prose_match_positions(source: &str, quote: &str) -> Vec<usize> {
     let mut in_fence = false;
     let mut offset = 0;
-    let mut seen = 0;
+    let mut positions = Vec::new();
     for line in source.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
@@ -213,13 +310,10 @@ fn find_in_prose_nth(source: &str, quote: &str, occurrence: usize) -> Option<usi
             .match_indices(quote)
             .filter(|(pos, _)| balanced(&line[..*pos]))
         {
-            if seen == occurrence {
-                return Some(start + pos);
-            }
-            seen += 1;
+            positions.push(start + pos);
         }
     }
-    None
+    positions
 }
 
 /// Owner invariant (DOMINO-RULES §5): marks are a crisp Blue tint, `#4B8CE6` on Dark and
@@ -238,6 +332,7 @@ pub(crate) fn sync_annotation_mark_highlights(
     view_id: &gpui::ElementId,
     tv_state: &Entity<TextViewState>,
     marks: &[AnnotationMark],
+    linked_spans: &[Option<Range<usize>>],
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -255,7 +350,7 @@ pub(crate) fn sync_annotation_mark_highlights(
     if applied.read(cx).as_ref() == Some(&next) {
         return;
     }
-    let ranges = annotation_mark_ranges(next.0.as_str(), marks);
+    let ranges = resolve_highlight_ranges(next.0.as_str(), Some(&next.0), marks, linked_spans);
     let bg = mark_background(is_dark);
     tv_state.update(cx, |s, cx| {
         let painted = !ranges.is_empty()

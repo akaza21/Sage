@@ -71,6 +71,13 @@ impl AgentRightPane {
     }
 
     pub(super) fn save_edit_artifact_annotation(&mut self, id: String, cx: &mut Context<Self>) {
+        let should_persist = self.artifact_annotations.store.get(&id).is_some_and(|i| {
+            self.resolve_active_artifact(cx)
+                .is_some_and(|(_, art)| art.from_db && art.id == i.target_id)
+        });
+        if !self.can_enqueue_annotation_db_op(should_persist, cx) {
+            return;
+        }
         let text = self
             .artifact_annotations
             .edit_input
@@ -81,21 +88,14 @@ impl AgentRightPane {
             Ok(updated) => {
                 self.artifact_annotations.editing_id = None;
                 if updated
-                    && let Some(saved_body) = self
+                    && should_persist
+                    && let Some((target_id, comment)) = self
                         .artifact_annotations
                         .store
                         .get(&id)
                         .map(|i| (i.target_id.clone(), i.comment.clone()))
-                    && self
-                        .resolve_active_artifact(cx)
-                        .is_some_and(|(_, art)| art.from_db && art.id == saved_body.0)
                 {
-                    self.persist_update_annotation_comment_async(
-                        saved_body.0,
-                        id,
-                        saved_body.1,
-                        cx,
-                    );
+                    self.persist_update_annotation_comment_async(target_id, id, comment, cx);
                 }
                 cx.notify();
             }
@@ -107,6 +107,7 @@ impl AgentRightPane {
         &self,
         sel: &ChatArtifact,
         empty_hint: &str,
+        send_label: Option<&str>,
         p: &SagePalette,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -125,6 +126,9 @@ impl AgentRightPane {
                 cx.notify();
             }),
             on_toggle_resolve: on_pane_id(&ent, move |t, id, _, cx| {
+                if !t.can_enqueue_annotation_db_op(from_db, cx) {
+                    return;
+                }
                 if let Some(st) = t
                     .artifact_annotations
                     .store
@@ -161,6 +165,9 @@ impl AgentRightPane {
                 cx.notify();
             }),
             on_delete: on_pane_id(&ent, move |t, id, _, cx| {
+                if !t.can_enqueue_annotation_db_op(from_db, cx) {
+                    return;
+                }
                 if t.artifact_annotations.store.delete(&id) {
                     if t.artifact_annotations.editing_id.as_deref() == Some(id.as_str()) {
                         t.artifact_annotations.editing_id = None;
@@ -183,6 +190,7 @@ impl AgentRightPane {
                 editing_id: self.artifact_annotations.editing_id.as_deref(),
                 edit_input: Some(&self.artifact_annotations.edit_input),
                 focused_id: focused,
+                send_label,
             },
             p,
             cb,

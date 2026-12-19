@@ -166,6 +166,18 @@ impl AgentRightPane {
         self.enqueue_annotation_db_op(artifact_id, AnnotationDbOp::Delete(id), cx);
     }
 
+    pub(super) fn can_enqueue_annotation_db_op(
+        &self,
+        from_db: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if from_db && self.artifact_annotations.persist_queue.len() >= MAX_PENDING_DB_OPS {
+            toast(&self.state, "Too many pending comment saves.", true, cx);
+            return false;
+        }
+        true
+    }
+
     fn enqueue_annotation_db_op(
         &mut self,
         artifact_id: String,
@@ -175,8 +187,7 @@ impl AgentRightPane {
         let Some((project_id, chat_id, _)) = self.active_db_context(cx) else {
             return;
         };
-        if self.artifact_annotations.persist_queue.len() >= MAX_PENDING_DB_OPS {
-            toast(&self.state, "Too many pending comment saves.", true, cx);
+        if !self.can_enqueue_annotation_db_op(true, cx) {
             return;
         }
         self.artifact_annotations
@@ -236,13 +247,15 @@ fn run_annotation_db_task(rt: &BackendRuntime, task: AnnotationDbTask) -> Option
             .map(|e| format!("Failed to update comment: {e}")),
         AnnotationDbOp::Resolve(updates) => {
             for (id, resolved) in updates {
-                let _ = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved);
+                if let Err(e) = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved) {
+                    return Some(format!("Failed to update comment status: {e}"));
+                }
             }
             None
         }
-        AnnotationDbOp::Delete(id) => {
-            let _ = rt.delete_artifact_annotation(pid, cid, aid, &id);
-            None
-        }
+        AnnotationDbOp::Delete(id) => rt
+            .delete_artifact_annotation(pid, cid, aid, &id)
+            .err()
+            .map(|e| format!("Failed to delete comment: {e}")),
     }
 }

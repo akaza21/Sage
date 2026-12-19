@@ -323,9 +323,13 @@ fn annotation_store_state_machine_and_markdown_formatter_contracts() {
     assert!(!md_one.contains("Split into two endpoints"));
     let mut with_ver = all_items[0].clone();
     with_ver.anchor = "Selection · v2 · #2".into();
-    let md_ver = compose_annotations_feedback("Architecture Plan", &[with_ver]);
+    let md_ver = compose_annotations_feedback("Architecture Plan", &[with_ver.clone()]);
     assert!(md_ver.contains("[Selection · v2 · #2 · id=ann-2]"));
     assert!(!md_ver.contains("[v2 · Selection · v2"));
+    with_ver.version = Some(1);
+    with_ver.anchor = "Selection · v12".into();
+    let md_v12 = compose_annotations_feedback("Architecture Plan", &[with_ver]);
+    assert!(md_v12.contains("[v1 · Selection · v12 · id=ann-2]"));
 
     // Reopen brings first back into open set & formatted output with multi-line blockquote.
     assert!(store.reopen(&first.id));

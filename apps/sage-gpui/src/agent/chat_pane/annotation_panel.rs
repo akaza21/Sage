@@ -28,6 +28,8 @@ pub struct AnnotationPanelProps<'a> {
     pub edit_input: Option<&'a Entity<InputState>>,
     /// Comment focused from its inline highlight mark (accent border).
     pub focused_id: Option<&'a str>,
+    /// Optional shared Send CTA label (e.g. from artifact header, including draft comments/edits).
+    pub send_label: Option<&'a str>,
 }
 
 pub type PanelActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -119,13 +121,17 @@ pub fn render_annotation_panel(
         )
         .when(open_n > 0, |row| {
             let send_id = format!("{pfx}-ann-send");
+            let label = props
+                .send_label
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Send to Chat ({open_n})"));
             row.child(
                 Button::new(SharedString::from(send_id.clone()))
                     .debug_selector(move || send_id.clone())
                     .xsmall()
                     .primary()
                     .icon(IconName::ArrowUp)
-                    .label(format!("Send to Chat ({open_n})"))
+                    .label(label)
                     .on_click(move |_, win, cx| (send_cb)(win, cx)),
             )
         });
@@ -218,8 +224,10 @@ fn render_annotation_card(
                 .on_click(item_action(&cb.on_toggle_resolve, id)),
         )
         .when(!is_editing, |row| {
+            let edit_dbg = format!("{pfx}-ann-edit-{id}");
             row.child(
-                ghost_btn(format!("{pfx}-ann-edit-{id}"), "Edit")
+                ghost_btn(edit_dbg.clone(), "Edit")
+                    .debug_selector(move || edit_dbg.clone())
                     .on_click(item_action(&cb.on_start_edit, id)),
             )
         })
@@ -258,6 +266,7 @@ fn render_annotation_card(
                     )
                     .child(
                         Button::new(SharedString::from(format!("{pfx}-ann-edit-save-{id}")))
+                            .debug_selector(|| "ann-edit-save".into())
                             .xsmall()
                             .primary()
                             .label("Save")
@@ -316,8 +325,9 @@ fn render_annotation_card(
     } else {
         p.accent
     };
+    let focused_dbg = format!("ann-focused-card-{id}");
     v_flex()
-        .id(SharedString::from(format!("{pfx}-ann-card-{}", item.id)))
+        .id(SharedString::from(format!("{pfx}-ann-card-{id}")))
         .w_full()
         .p(px(9.0))
         .gap(px(6.0))
@@ -332,6 +342,9 @@ fn render_annotation_card(
         .child(
             h_flex()
                 .w_full()
+                .when(focused, |row| {
+                    row.debug_selector(move || focused_dbg.clone())
+                })
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
