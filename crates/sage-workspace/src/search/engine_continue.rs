@@ -26,7 +26,8 @@ impl SearchEngine {
         seek: Option<&ContinuationSeek>,
     ) -> bool {
         if let Some(seek) = seek {
-            return seek.entries_visited >= self.limits.max_entries
+            return self.control.is_cancelled()
+                || seek.entries_visited >= self.limits.max_entries
                 || self.time_since(seek.started_at) >= self.limits.max_duration;
         }
         self.limit_reached(budget, result_count)
