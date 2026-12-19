@@ -16,10 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use classify::classify_failure;
 pub use classify::{ForgeError, ForgeStatus, MAX_ERROR_BYTES};
 pub use gh_process::GhConfig;
-pub(crate) use gh_process::run_gh;
 pub use url::{
     GITHUB_HOST, PrKey, RemoteIdentity, is_known_non_github_host, is_valid_host, is_valid_slug,
     parse_pr_url, parse_remote_url,

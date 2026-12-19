@@ -14,10 +14,7 @@ use sage_workbench_store::{PullRequestRecord, PullRequestState};
 
 use crate::{
     Inner, RepoStateEvent, RepoStateService,
-    forge::{
-        ForgeError, ForgeStatus, PrKey, classify_failure, graphql, is_known_non_github_host,
-        parse_remote_url, run_gh,
-    },
+    forge::{ForgeError, ForgeStatus, PrKey, graphql, is_known_non_github_host, parse_remote_url},
     prs::{BranchTarget, backoff, ttl},
     remote_url,
 };
@@ -119,6 +116,7 @@ fn spawn_batches(
                     .as_ref()
                     .filter(|_| wants_branch)
                     .map(|t| t.branch.clone()),
+                include_body: true,
             });
         }
     }
@@ -154,16 +152,11 @@ async fn execute(inner: Arc<Inner>, request: graphql::BatchRequest) {
             host: request.host.clone(),
         }),
     };
-    let result = match (blocked, request.args()) {
-        (Some(error), _) => Err(error),
-        (None, None) => return release(&inner, &request),
-        (None, Some(args)) => match run_gh(&inner.gh, &args).await {
-            Ok(output) => match graphql::parse_batch(&request, &output.stdout, now) {
-                Ok(outcome) => Ok(outcome),
-                Err(_) if !output.success => Err(classify_failure(&output.stderr)),
-                Err(error) => Err(error),
-            },
-            Err(error) => Err(error),
+    let result = match blocked {
+        Some(error) => Err(error),
+        None => match request.run(&inner.gh, now).await {
+            Some(res) => res,
+            None => return release(&inner, &request),
         },
     };
     if let Err(error) = &result
@@ -196,38 +189,68 @@ fn apply(
             });
         match result {
             Ok(outcome) => {
-                for (number, fetched) in outcome.prs {
+                for (number, fetch) in outcome.prs {
                     let key = key_of(request, number);
                     let Some(entry) = state.entries.get_mut(&key) else {
                         continue;
                     };
-                    entry.record = fetched.unwrap_or_else(|| PullRequestRecord {
-                        state: PullRequestState::NotFound,
-                        last_error: None,
-                        fetched_at_ms: Some(now_ms),
-                        ..entry.record.clone()
-                    });
-                    entry.failures = 0;
-                    entry.in_flight = false;
-                    entry.due = now + ttl(entry.record.state);
-                    successes.push((key, entry.record.clone()));
-                }
-                if branch_matches {
-                    let keys: Vec<PrKey> = outcome
-                        .branch
-                        .iter()
-                        .map(|record| key_of(request, record.number))
-                        .collect();
-                    for (key, record) in keys.iter().zip(outcome.branch) {
-                        match state.entries.get_mut(key) {
-                            Some(entry) => entry.record = record,
-                            None => {
-                                state.admit(key.clone(), record, now + Duration::from_secs(120))
-                            }
+                    match fetch {
+                        graphql::PrFetch::Found(record) => {
+                            entry.record = *record;
+                            entry.failures = 0;
+                            entry.in_flight = false;
+                            entry.due = now + ttl(entry.record.state);
+                            successes.push((key, entry.record.clone()));
+                        }
+                        graphql::PrFetch::NotFound => {
+                            entry.record = PullRequestRecord {
+                                state: PullRequestState::NotFound,
+                                last_error: None,
+                                fetched_at_ms: Some(now_ms),
+                                ..entry.record.clone()
+                            };
+                            entry.failures = 0;
+                            entry.in_flight = false;
+                            entry.due = now + ttl(entry.record.state);
+                            successes.push((key, entry.record.clone()));
+                        }
+                        graphql::PrFetch::Transient(message) => {
+                            entry.failures += 1;
+                            entry.in_flight = false;
+                            entry.record.last_error = Some(message);
+                            entry.due = now + backoff(entry.failures);
+                            failures.push((key, entry.record.clone()));
                         }
                     }
-                    state.branch_keys = keys;
-                    state.branch_due = Some(now + Duration::from_secs(120));
+                }
+                if branch_matches {
+                    match outcome.branch {
+                        graphql::BranchFetch::Ok(records) => {
+                            let mut admitted = Vec::new();
+                            for record in records {
+                                let key = key_of(request, record.number);
+                                if let Some(entry) = state.entries.get_mut(&key) {
+                                    entry.record = record;
+                                    entry.failures = 0;
+                                    entry.due = now + ttl(entry.record.state);
+                                    successes.push((key.clone(), entry.record.clone()));
+                                    admitted.push(key);
+                                } else if state.admit(
+                                    key.clone(),
+                                    record,
+                                    now + Duration::from_secs(120),
+                                ) {
+                                    admitted.push(key);
+                                }
+                            }
+                            state.branch_keys = admitted;
+                            state.branch_due = Some(now + Duration::from_secs(120));
+                        }
+                        graphql::BranchFetch::Failed => {
+                            state.branch_due = Some(now + backoff(1));
+                        }
+                        graphql::BranchFetch::Omitted => {}
+                    }
                 }
             }
             Err(error) => {

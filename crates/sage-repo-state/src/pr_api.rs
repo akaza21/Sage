@@ -56,11 +56,7 @@ impl RepoStateService {
     /// once; known ones only when due. Returns whether the chat gained a link.
     pub fn link_chat_pull_requests(&self, chat_id: &str, urls: &[String]) -> bool {
         let inner = self.inner();
-        let keys: Vec<PrKey> = urls
-            .iter()
-            .filter_map(|url| parse_pr_url(url))
-            .take(MAX_URLS_PER_LINK)
-            .collect();
+        let keys: Vec<PrKey> = urls.iter().filter_map(|url| parse_pr_url(url)).collect();
         let mut added = Vec::new();
         {
             let mut state = inner.prs.lock();
@@ -68,12 +64,24 @@ impl RepoStateService {
                 return false;
             }
             for key in keys {
-                let links = state.links.entry(chat_id.to_owned()).or_default();
-                if links.contains(&key) || links.len() >= MAX_LINKS_PER_CHAT {
+                if added.len() >= MAX_URLS_PER_LINK {
+                    break;
+                }
+                if state
+                    .links
+                    .get(chat_id)
+                    .is_some_and(|links| links.contains(&key) || links.len() >= MAX_LINKS_PER_CHAT)
+                {
                     continue;
                 }
-                links.push(key.clone());
-                state.admit(key.clone(), placeholder(&key), Instant::now());
+                if !state.admit(key.clone(), placeholder(&key), Instant::now()) {
+                    continue;
+                }
+                state
+                    .links
+                    .entry(chat_id.to_owned())
+                    .or_default()
+                    .push(key.clone());
                 added.push(key);
             }
         }

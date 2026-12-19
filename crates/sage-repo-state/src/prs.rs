@@ -86,9 +86,10 @@ impl PrState {
     }
 
     /// Adds an entry, evicting an unlinked one when full. Linked entries stay.
-    pub(crate) fn admit(&mut self, key: PrKey, record: PullRequestRecord, due: Instant) {
+    /// Returns whether `key` is present in `entries` after the call.
+    pub(crate) fn admit(&mut self, key: PrKey, record: PullRequestRecord, due: Instant) -> bool {
         if self.entries.contains_key(&key) {
-            return;
+            return true;
         }
         if self.entries.len() >= MAX_ENTRIES {
             let evict = self
@@ -103,7 +104,7 @@ impl PrState {
                 Some(evict) => {
                     self.entries.remove(&evict);
                 }
-                None => return,
+                None => return false,
             }
         }
         self.entries.insert(
@@ -115,6 +116,7 @@ impl PrState {
                 in_flight: false,
             },
         );
+        true
     }
 
     pub(crate) fn records(&self, keys: &[PrKey]) -> Vec<PullRequestRecord> {
@@ -155,11 +157,20 @@ pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
         let Some(key) = PrKey::from_parts(&record.host, &record.repo, record.number) else {
             continue;
         };
-        let links = state.links.entry(chat_id).or_default();
-        if links.len() < MAX_LINKS_PER_CHAT && !links.contains(&key) {
-            links.push(key.clone());
+        if !state.links.contains_key(&chat_id) && state.links.len() >= MAX_LINKED_CHATS {
+            continue;
         }
-        state.admit(key, record, now);
+        if state
+            .links
+            .get(&chat_id)
+            .is_some_and(|links| links.len() >= MAX_LINKS_PER_CHAT || links.contains(&key))
+        {
+            continue;
+        }
+        if !state.admit(key.clone(), record, now) {
+            continue;
+        }
+        state.links.entry(chat_id).or_default().push(key);
     }
     drop(state);
     inner.emit(RepoStateEvent::PullRequestsChanged);

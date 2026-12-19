@@ -13,6 +13,11 @@
 //! 4. A known non-GitHub remote yields `NonGitHubRemote` with no `gh` process.
 //! 5. Switching or unsubscribing the branch while its query is in flight
 //!    never shows the stale branch's pull requests; the new one fetches at once.
+//! 6. Partial GraphQL errors preserve known state (and branch PRs) while true
+//!    `NOT_FOUND` aliases resolve to `NotFound`.
+//! 7. Capacity bounds never accept/persist invisible links, and oversized
+//!    batches recover without `bodyText` (or report truncation explicitly);
+//!    rescanning 8 existing links plus a 9th admits the 9th.
 
 use std::{
     collections::HashMap,
@@ -62,6 +67,14 @@ fn main() {
             "branch_switch_mid_flight_never_leaks_stale_prs",
             branch_switch_mid_flight_never_leaks_stale_prs,
         ),
+        (
+            "partial_error_preserves_state_and_distinguishes_not_found",
+            partial_error_preserves_state_and_distinguishes_not_found,
+        ),
+        (
+            "capacity_large_batch_and_rescan_bounds",
+            capacity_large_batch_and_rescan_bounds,
+        ),
     ] {
         contract();
         let _ = writeln!(std::io::stdout(), "test {name} ... ok");
@@ -92,6 +105,41 @@ fn fake_gh(dir: &Path) -> i32 {
             return 1;
         }
         Some("api") => match script["graphql"].as_str() {
+            Some("partial") => {
+                let mut answer = graphql_answer(&args, &script);
+                answer["errors"] = json!([
+                    {"type": "INTERNAL", "message": "temporary failure", "path": ["repository", "p7"]},
+                    {"type": "NOT_FOUND", "message": "Could not resolve PR 9", "path": ["repository", "p9"]}
+                ]);
+                let _ = writeln!(std::io::stdout(), "{answer}");
+                return 1;
+            }
+            Some("branch_partial") => {
+                let mut answer = graphql_answer(&args, &script);
+                answer["data"]["repository"]["branchPulls"] = Value::Null;
+                answer["errors"] = json!([
+                    {"type": "INTERNAL", "message": "branch lookup timeout", "path": ["repository", "branchPulls"]}
+                ]);
+                let _ = writeln!(std::io::stdout(), "{answer}");
+                return 1;
+            }
+            Some("large") => {
+                let mut answer = graphql_answer(&args, &script);
+                if args.iter().any(|a| a.contains("bodyText")) {
+                    for item in answer["data"]["repository"]
+                        .as_object_mut()
+                        .unwrap()
+                        .values_mut()
+                    {
+                        item["bodyText"] = json!("a".repeat(35_000));
+                    }
+                }
+                let _ = writeln!(std::io::stdout(), "{answer}");
+            }
+            Some("always_huge") => {
+                let pad = "x".repeat(280 * 1024);
+                let _ = writeln!(std::io::stdout(), "{{\"data\":{{\"pad\":\"{pad}\"}}}}");
+            }
             Some("ratelimit") => {
                 let _ = writeln!(
                     std::io::stderr(),
@@ -484,4 +532,238 @@ fn branch_switch_mid_flight_never_leaks_stale_prs() {
     assert!(numbers("p1").is_empty());
     h.service.subscribe_branch_pull_requests(None);
     assert!(numbers("p2").is_empty() && h.service.branch_forge("p2").is_none());
+}
+
+fn partial_error_preserves_state_and_distinguishes_not_found() {
+    let root = sage_git::test_fixture::committed_repository("repo-state-partial", "initial");
+    sage_git::test_fixture::git(
+        &root,
+        &["remote", "add", "origin", "https://github.com/octo/app.git"],
+    );
+    let h = Harness::new(
+        json!({
+            "auth": "ok",
+            "prs": { "octo/app#7": "OPEN", "octo/app#8": "OPEN", "octo/app#9": "OPEN" },
+            "branch": { "octo/app": 11 }
+        }),
+        None,
+        HashMap::from([("p".into(), root)]),
+    );
+    let urls = [7, 8, 9].map(|n| format!("https://github.com/octo/app/pull/{n}"));
+    h.service.link_chat_pull_requests("chat", &urls);
+    wait_until("three open", || {
+        h.state("chat") == [PullRequestState::Open; 3]
+    });
+    h.runtime.block_on(
+        h.service
+            .refresh_and_wait("p", RefreshReason::ProjectActivated),
+    );
+    h.service.subscribe_branch_pull_requests(Some("p"));
+    wait_until("branch PR 11", || {
+        h.service
+            .branch_pull_requests("p")
+            .first()
+            .map(|r| r.number)
+            == Some(11)
+    });
+
+    // C1: partial INTERNAL on #7 preserves Open; sibling #8 -> Merged; confirmed NOT_FOUND on #9 -> NotFound.
+    h.script(json!({
+        "auth": "ok",
+        "graphql": "partial",
+        "prs": { "octo/app#8": "MERGED" },
+        "branch": { "octo/app": 11 }
+    }));
+    h.service.refresh_chat_pull_requests("chat");
+    wait_until("sibling merged and #9 not found", || {
+        let states = h.state("chat");
+        states.len() == 3
+            && states[1] == PullRequestState::Merged
+            && states[2] == PullRequestState::NotFound
+    });
+    let records = h.service.chat_pull_requests("chat");
+    assert_eq!(
+        records[0].state,
+        PullRequestState::Open,
+        "transient alias error must preserve known state"
+    );
+    assert!(
+        records[0].last_error.is_some(),
+        "transient alias error must record last_error"
+    );
+    wait_until("persisted #7 stays Open", || {
+        h.settings
+            .list_chat_pull_requests("chat")
+            .unwrap()
+            .into_iter()
+            .find(|r| r.number == 7)
+            .is_some_and(|r| r.state == PullRequestState::Open && r.last_error.is_some())
+    });
+
+    // C1 branch: null branchPulls with GraphQL error must not wipe existing branch_keys.
+    h.script(json!({ "auth": "ok", "graphql": "branch_partial", "prs": {} }));
+    let calls_before = h.calls().len();
+    h.service.refresh_branch_pull_requests();
+    wait_until("branch_partial ran", || h.calls().len() > calls_before);
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        h.service
+            .branch_pull_requests("p")
+            .first()
+            .map(|r| r.number),
+        Some(11),
+        "branchPulls GraphQL error must preserve existing branch PRs"
+    );
+}
+
+fn capacity_large_batch_and_rescan_bounds() {
+    // C2: full registry never reports success or persists an invisible link.
+    let cap = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
+    for i in 0..32 {
+        let urls: Vec<_> = (1..=8)
+            .map(|n| format!("https://github.com/octo/app/pull/{}", 8 * i + n))
+            .collect();
+        assert!(
+            cap.service
+                .link_chat_pull_requests(&format!("chat{i}"), &urls)
+        );
+    }
+    assert_eq!(
+        cap.service
+            .linked_pull_requests()
+            .values()
+            .map(Vec::len)
+            .sum::<usize>(),
+        256
+    );
+    let accepted = cap
+        .service
+        .link_chat_pull_requests("new", &["https://github.com/octo/app/pull/257".to_owned()]);
+    assert!(
+        !accepted && cap.service.chat_pull_requests("new").is_empty(),
+        "link 257 must not report success when registry is full"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        cap.settings
+            .list_chat_pull_requests("new")
+            .unwrap()
+            .is_empty(),
+        "unadmitted link 257 must not be persisted"
+    );
+
+    // C2 restore: seeding 514 chats (> MAX_LINKED_CHATS = 512) & 260 PRs (> MAX_ENTRIES = 256)
+    // must cap restored entries/chats cleanly and never leave invisible links.
+    let seeded = TestTempDir::new("repo-state-restore-cap");
+    let seeded_db = SettingsStore::open(&seeded.path().join("settings.db")).unwrap();
+    for i in 1..=260_u64 {
+        let rec = sage_workbench_store::PullRequestRecord {
+            host: "github.com".into(),
+            repo: "octo/app".into(),
+            number: i,
+            url: format!("https://github.com/octo/app/pull/{i}"),
+            ..sage_workbench_store::PullRequestRecord::default()
+        };
+        seeded_db
+            .link_chat_pull_request(&format!("seed-pr-{i}"), &rec)
+            .unwrap();
+    }
+    let shared_rec = sage_workbench_store::PullRequestRecord {
+        host: "github.com".into(),
+        repo: "octo/app".into(),
+        number: 1,
+        url: "https://github.com/octo/app/pull/1".into(),
+        ..sage_workbench_store::PullRequestRecord::default()
+    };
+    for c in 0..300 {
+        seeded_db
+            .link_chat_pull_request(&format!("seed-chat-{c}"), &shared_rec)
+            .unwrap();
+    }
+    let restore_rt = tokio::runtime::Runtime::new().unwrap();
+    let restored = RepoStateService::new(RepoStateConfig {
+        runtime: restore_rt.handle().clone(),
+        roots: Arc::new(|_| Ok(Vec::new())),
+        settings: Some(seeded_db),
+        gh: GhConfig {
+            program: PathBuf::from("sage-no-such-gh-binary"),
+            env_overrides: Vec::new(),
+            timeout: Duration::from_secs(5),
+        },
+        events: Arc::new(|_| {}),
+    });
+    wait_until("restored capped links", || {
+        !restored.linked_pull_requests().is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let linked = restored.linked_pull_requests();
+    assert!(
+        linked.len() <= 512,
+        "restore must respect MAX_LINKED_CHATS (got {})",
+        linked.len()
+    );
+    let distinct: std::collections::HashSet<_> = linked
+        .values()
+        .flatten()
+        .map(|r| (r.host.clone(), r.repo.clone(), r.number))
+        .collect();
+    assert!(
+        distinct.len() <= 256,
+        "restore must respect MAX_ENTRIES (got {})",
+        distinct.len()
+    );
+
+    // C3: 8 valid PRs with 35 KB bodies recover by omitting bodyText; true >256 KiB reports truncation.
+    let mut prs = serde_json::Map::new();
+    let urls: Vec<_> = (1..=8)
+        .map(|n| {
+            prs.insert(format!("octo/app#{n}"), json!("OPEN"));
+            format!("https://github.com/octo/app/pull/{n}")
+        })
+        .collect();
+    let large = Harness::new(
+        json!({ "auth": "ok", "graphql": "large", "prs": prs }),
+        None,
+        HashMap::new(),
+    );
+    large.service.link_chat_pull_requests("large", &urls);
+    wait_until("large batch open", || {
+        large.state("large") == [PullRequestState::Open; 8]
+    });
+    large.script(json!({ "auth": "ok", "graphql": "always_huge" }));
+    large.service.refresh_chat_pull_requests("large");
+    wait_until("explicit truncation error", || {
+        large.service.chat_pull_requests("large")[0]
+            .last_error
+            .as_deref()
+            .is_some_and(|e| {
+                e.to_ascii_lowercase().contains("limit")
+                    || e.to_ascii_lowercase().contains("truncat")
+            })
+    });
+    assert_eq!(
+        large.state("large"),
+        [PullRequestState::Open; 8],
+        "real truncation must preserve known Open states"
+    );
+
+    // C4: rescanning 8 existing URLs plus a 9th admits the 9th.
+    let nine: Vec<_> = (1..=9)
+        .map(|n| format!("https://github.com/octo/app/pull/{n}"))
+        .collect();
+    let rescan = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
+    assert!(rescan.service.link_chat_pull_requests("rescan", &nine[..8]));
+    assert_eq!(rescan.state("rescan").len(), 8);
+    assert!(
+        rescan.service.link_chat_pull_requests("rescan", &nine),
+        "ninth URL must be admitted when first eight are already linked"
+    );
+    assert!(
+        rescan
+            .service
+            .chat_pull_requests("rescan")
+            .iter()
+            .any(|r| r.number == 9),
+        "eight old links starved the ninth"
+    );
 }

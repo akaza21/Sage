@@ -70,6 +70,7 @@ impl Default for GhConfig {
 pub(crate) struct GhOutput {
     pub success: bool,
     pub stdout: Vec<u8>,
+    pub stdout_truncated: bool,
     pub stderr: String,
 }
 
@@ -142,7 +143,7 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
         (out, err, status)
     })
     .await;
-    let Ok((stdout, stderr, status)) = finished else {
+    let Ok(((stdout, stdout_truncated), (stderr, _), status)) = finished else {
         tree.terminate();
         #[cfg(unix)]
         if let Some(group) = &group {
@@ -157,22 +158,28 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
     Ok(GhOutput {
         success: status.is_ok_and(|s| s.success()),
         stdout,
+        stdout_truncated,
         stderr: bounded_lines(&stderr),
     })
 }
 
 /// Reads at most `cap` bytes and drains the rest so the child never blocks on a full pipe.
-async fn read_capped(reader: Option<impl AsyncRead + Unpin>, cap: usize) -> Vec<u8> {
+/// Returns the kept bytes and whether any bytes beyond `cap` were dropped.
+async fn read_capped(reader: Option<impl AsyncRead + Unpin>, cap: usize) -> (Vec<u8>, bool) {
     let Some(mut reader) = reader else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let mut kept = Vec::with_capacity(cap.min(16 * 1024));
+    let mut truncated = false;
     let mut chunk = [0_u8; 8 * 1024];
     loop {
         match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => return kept,
+            Ok(0) | Err(_) => return (kept, truncated),
             Ok(read) => {
                 let room = cap.saturating_sub(kept.len());
+                if read > room {
+                    truncated = true;
+                }
                 kept.extend_from_slice(&chunk[..read.min(room)]);
             }
         }

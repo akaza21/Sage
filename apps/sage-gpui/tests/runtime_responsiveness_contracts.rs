@@ -228,6 +228,21 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
             "https://github.com/octo/sage/pull/99".to_owned(),
         ]
     );
+
+    // C4: scanning past 8 distinct PR URLs in one chat does not drop the 9th+.
+    let many_text = (1..=10)
+        .map(|n| format!("https://github.com/octo/sage/pull/{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut many_page = page;
+    many_page.turns.as_mut_slice()[0].items.as_mut_slice()[0].content = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", &many_text).unwrap(),
+        phase: None,
+    };
+    let extracted = extract_github_pr_urls(&many_page);
+    assert_eq!(extracted.len(), 10, "scan must not truncate at 8 URLs");
+    assert_eq!(extracted[8], "https://github.com/octo/sage/pull/9");
 }
 
 #[gpui::test]

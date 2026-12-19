@@ -10,7 +10,8 @@ use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{
-    classify::ForgeError,
+    classify::{ForgeError, classify_failure},
+    gh_process::{GhConfig, run_gh},
     url::{GITHUB_HOST, PrKey, is_valid_host, is_valid_slug},
 };
 
@@ -18,8 +19,10 @@ pub(crate) const MAX_ALIASES: usize = 20;
 const MAX_BRANCH_BYTES: usize = 255;
 const MAX_BODY_PREVIEW_BYTES: usize = 512;
 const BRANCH_ALIAS: &str = "branchPulls";
-const FIELDS: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
+const FIELDS_WITH_BODY: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
 updatedAt url headRefName baseRefName author{login} bodyText}";
+const FIELDS_META: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
+updatedAt url headRefName baseRefName author{login}}";
 
 /// One repository's refresh window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,13 +32,30 @@ pub(crate) struct BatchRequest {
     pub repo: String,
     pub numbers: Vec<u64>,
     pub branch: Option<String>,
+    pub include_body: bool,
 }
 
-/// Per number: the fetched record, or `None` when GitHub reports no such pull request.
+/// Per-PR GraphQL alias result: confirmed state, confirmed `NOT_FOUND`, or transient failure.
+#[derive(Debug)]
+pub(crate) enum PrFetch {
+    Found(Box<PullRequestRecord>),
+    NotFound,
+    Transient(String),
+}
+
+/// Branch query result inside a batch.
+#[derive(Debug, Default)]
+pub(crate) enum BranchFetch {
+    #[default]
+    Omitted,
+    Ok(Vec<PullRequestRecord>),
+    Failed,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct BatchOutcome {
-    pub prs: Vec<(u64, Option<PullRequestRecord>)>,
-    pub branch: Vec<PullRequestRecord>,
+    pub prs: Vec<(u64, PrFetch)>,
+    pub branch: BranchFetch,
 }
 
 impl BatchRequest {
@@ -70,8 +90,13 @@ impl BatchRequest {
                  orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{...F}}}}"
             ));
         }
+        let fields = if self.include_body {
+            FIELDS_WITH_BODY
+        } else {
+            FIELDS_META
+        };
         let query =
-            format!("query({params}){{repository(owner:$o,name:$r){{{selections}}}}} {FIELDS}");
+            format!("query({params}){{repository(owner:$o,name:$r){{{selections}}}}} {fields}");
         let mut args: Vec<OsString> = vec!["api".into(), "graphql".into()];
         if self.host != GITHUB_HOST {
             args.extend(["--hostname".into(), self.host.clone().into()]);
@@ -90,6 +115,39 @@ impl BatchRequest {
             args.extend(["-f".into(), format!("h={branch}").into()]);
         }
         Some(args)
+    }
+
+    /// Runs one GraphQL batch; retries once without `bodyText` if stdout hit the cap.
+    pub(crate) async fn run(
+        &self,
+        gh: &GhConfig,
+        now: i64,
+    ) -> Option<Result<BatchOutcome, ForgeError>> {
+        let args = self.args()?;
+        let mut output = match run_gh(gh, &args).await {
+            Ok(out) => out,
+            Err(err) => return Some(Err(err)),
+        };
+        if output.stdout_truncated && self.include_body {
+            let mut compact = self.clone();
+            compact.include_body = false;
+            if let Some(compact_args) = compact.args() {
+                output = match run_gh(gh, &compact_args).await {
+                    Ok(out) => out,
+                    Err(err) => return Some(Err(err)),
+                };
+            }
+        }
+        if output.stdout_truncated {
+            return Some(Err(ForgeError::Unknown(
+                "GitHub response exceeded 256 KiB output limit".into(),
+            )));
+        }
+        Some(match parse_batch(self, &output.stdout, now) {
+            Ok(outcome) => Ok(outcome),
+            Err(_) if !output.success => Err(classify_failure(&output.stderr)),
+            Err(error) => Err(error),
+        })
     }
 
     fn key(&self, number: u64) -> PrKey {
@@ -128,27 +186,63 @@ pub(crate) fn parse_batch(
     let repository = &document["data"]["repository"];
     let mut outcome = BatchOutcome::default();
     if repository.is_null() {
-        if !error_types.contains(&"NOT_FOUND") {
+        let confirmed_missing = error_types.contains(&"NOT_FOUND")
+            && error_types.iter().all(|kind| *kind == "NOT_FOUND");
+        if !confirmed_missing {
             return Err(ForgeError::Unknown("GitHub returned no repository".into()));
         }
-        outcome.prs = request.numbers.iter().map(|n| (*n, None)).collect();
+        outcome.prs = request
+            .numbers
+            .iter()
+            .take(MAX_ALIASES)
+            .map(|n| (*n, PrFetch::NotFound))
+            .collect();
+        if request.branch.is_some() {
+            outcome.branch = BranchFetch::Ok(Vec::new());
+        }
         return Ok(outcome);
     }
     for number in request.numbers.iter().take(MAX_ALIASES) {
-        let node = &repository[format!("p{number}")];
-        let record = (!node.is_null()).then(|| record(request.key(*number), node, now_ms));
-        outcome.prs.push((*number, record));
-    }
-    if let Some(nodes) = repository[BRANCH_ALIAS]["nodes"].as_array() {
-        for node in nodes.iter().take(3) {
-            if let Some(number) = node["number"].as_u64().filter(|n| *n > 0) {
-                outcome
-                    .branch
-                    .push(record(request.key(number), node, now_ms));
+        let alias = format!("p{number}");
+        let node = &repository[&alias];
+        let fetch = if !node.is_null() {
+            PrFetch::Found(Box::new(record(request.key(*number), node, now_ms)))
+        } else {
+            match alias_error(&document, &alias) {
+                Some((Some("NOT_FOUND"), _)) => PrFetch::NotFound,
+                Some((_, Some(msg))) if !msg.trim().is_empty() => {
+                    PrFetch::Transient(msg.trim().to_owned())
+                }
+                _ => PrFetch::Transient("GitHub returned incomplete PR data".into()),
             }
-        }
+        };
+        outcome.prs.push((*number, fetch));
+    }
+    if request.branch.is_some() {
+        outcome.branch = match repository[BRANCH_ALIAS]["nodes"].as_array() {
+            Some(nodes) => {
+                let mut records = Vec::new();
+                for node in nodes.iter().take(3) {
+                    if let Some(number) = node["number"].as_u64().filter(|n| *n > 0) {
+                        records.push(record(request.key(number), node, now_ms));
+                    }
+                }
+                BranchFetch::Ok(records)
+            }
+            None => BranchFetch::Failed,
+        };
     }
     Ok(outcome)
+}
+
+fn alias_error<'a>(document: &'a Value, alias: &str) -> Option<(Option<&'a str>, Option<&'a str>)> {
+    document["errors"].as_array()?.iter().find_map(|error| {
+        let path = error["path"].as_array()?;
+        let matches = path.len() >= 2
+            && path[0].as_str() == Some("repository")
+            && path[1].as_str() == Some(alias);
+        matches.then(|| (error["type"].as_str(), error["message"].as_str()))
+    })
 }
 
 fn record(key: PrKey, node: &Value, now_ms: i64) -> PullRequestRecord {

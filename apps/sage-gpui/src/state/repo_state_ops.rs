@@ -7,8 +7,9 @@ use sage_repo_state::{RefreshReason, parse_pr_url};
 
 use super::WorkbenchState;
 
-/// At most this many pull-request URLs are linked from one chat page scan.
-const MAX_PR_URLS_PER_SCAN: usize = 8;
+/// At most this many pull-request URLs are collected from one chat page scan
+/// (matching `sage-repo-state`'s per-chat link cap so existing links never starve new ones).
+const MAX_PR_URLS_PER_SCAN: usize = 64;
 
 /// Canonical GitHub pull-request URLs (`https://<host>/owner/repo/pull/N`)
 /// mentioned in a chat page's prompts and replies, first-seen order, deduped.
