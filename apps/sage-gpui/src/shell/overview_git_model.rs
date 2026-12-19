@@ -84,6 +84,7 @@ pub fn build_overview_git_model(
     branch_prs: &[PullRequestRecord],
     forge: Option<&ForgeStatus>,
     now_ms: i64,
+    refreshing: bool,
 ) -> OverviewGitModel {
     let mut branches: Vec<String> = Vec::new();
     let mut repos = Vec::new();
@@ -115,6 +116,8 @@ pub fn build_overview_git_model(
     let scope_message = repos.is_empty().then(|| match unavailable {
         Some(msg) if !msg.is_empty() => format!("Git status unavailable: {msg}"),
         Some(_) => "Git status unavailable for this project".into(),
+        // A cold project has no roots until its first status run lands.
+        None if repositories.roots.is_empty() && refreshing => "Checking Git status…".into(),
         None if repositories.roots.is_empty() => "No folder attached to this chat's project".into(),
         None => "No Git repository in this project".into(),
     });
@@ -157,5 +160,6 @@ pub(crate) fn overview_git_model_for(snap: &crate::state::WorkbenchState) -> Ove
         &branch_prs,
         forge.as_ref(),
         sage_core::time::now_millis(),
+        snap.is_git_auto_refreshing(),
     )
 }

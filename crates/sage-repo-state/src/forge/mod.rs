@@ -76,10 +76,14 @@ impl ForgeHosts {
         hosts.insert(host.to_owned(), (status, Instant::now()));
     }
 
-    /// Forgets non-ready results so the next need probes again (window focus).
-    pub(crate) fn expire_unready(&self) {
-        self.lock()
-            .retain(|_, (status, _)| matches!(status, ForgeStatus::Ready));
+    /// Forgets results that may have changed so the next need probes again
+    /// (window focus). A rate limit stands until its reset.
+    pub(crate) fn expire_unready(&self, now_ms: i64) {
+        self.lock().retain(|_, (status, _)| match status {
+            ForgeStatus::Ready | ForgeStatus::NonGitHubRemote => true,
+            ForgeStatus::RateLimited { reset_at_ms } => *reset_at_ms > now_ms,
+            _ => false,
+        });
     }
 
     /// Probes `host` unless a fresh status stands.

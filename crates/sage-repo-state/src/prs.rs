@@ -51,6 +51,9 @@ pub(crate) struct PrState {
     pub(crate) branch_keys: Vec<PrKey>,
     pub(crate) branch_due: Option<Instant>,
     pub(crate) branch_in_flight: bool,
+    /// Bumped by every subscribe call so a late resolution cannot resurrect
+    /// an unsubscribed or superseded branch.
+    pub(crate) branch_sub_gen: u64,
 }
 
 pub(crate) struct PrRegistry {

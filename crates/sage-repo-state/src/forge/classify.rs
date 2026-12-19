@@ -144,32 +144,39 @@ fn rate_limit_reset_ms(lower: &str) -> Option<i64> {
     digits.parse::<i64>().ok().map(|secs| secs * 1000)
 }
 
-/// Replaces every known secret and anything shaped like a GitHub token.
+/// Replaces every known secret and anything shaped like a GitHub token,
+/// whatever delimits it (`=`, `:`, `/`, quotes, whitespace).
 pub(crate) fn redact(text: &str, secrets: &[String]) -> String {
     let mut out = text.to_owned();
     for secret in secrets.iter().filter(|s| s.len() >= 8) {
         out = out.replace(secret.as_str(), "[redacted]");
     }
+    const PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
+    let bytes = out.as_bytes();
     let mut result = String::with_capacity(out.len());
-    for (index, word) in out.split(' ').enumerate() {
-        if index > 0 {
-            result.push(' ');
+    let (mut copied, mut at) = (0, 0);
+    while at < bytes.len() {
+        let Some(prefix) = PREFIXES
+            .iter()
+            .find(|p| bytes[at..].starts_with(p.as_bytes()))
+        else {
+            at += 1;
+            continue;
+        };
+        let body = bytes[at + prefix.len()..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        let end = at + prefix.len() + body;
+        if end - at >= 20 {
+            result.push_str(&out[copied..at]);
+            result.push_str("[redacted]");
+            copied = end;
         }
-        result.push_str(if looks_like_token(word) {
-            "[redacted]"
-        } else {
-            word
-        });
+        at = end;
     }
+    result.push_str(&out[copied..]);
     result
-}
-
-fn looks_like_token(word: &str) -> bool {
-    let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-    let prefixed = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
-        .iter()
-        .any(|prefix| word.starts_with(prefix));
-    prefixed && word.len() >= 20
 }
 
 /// One line, at most [`MAX_ERROR_BYTES`], cut on a char boundary.

@@ -490,31 +490,35 @@ fn overview_git_model_reports_repos_prs_and_gh_honestly() {
         repo("a", "main", 300, true),
         repo("b", "main", 3, false),
     ]);
-    let model = build_overview_git_model(&two, &[], &[], None, 0);
+    let model = build_overview_git_model(&two, &[], &[], None, 0, false);
     assert_eq!(model.branches, ["main"]);
     let dirty: Vec<_> = model.repos.iter().map(|r| r.dirty_label.clone()).collect();
     assert_eq!(dirty, [Some("300+".to_owned()), Some("3".to_owned())]);
     assert_eq!(model.scope_message, None);
 
-    for (roots, expected) in [
-        (vec![], "No folder attached to this chat's project"),
+    // A cold project still loading reads neutral, never "No folder attached".
+    for (roots, refreshing, expected) in [
+        (vec![], true, "Checking Git status…"),
+        (vec![], false, "No folder attached to this chat's project"),
         (
             vec![RootRepositoryStatus::not_repository("a", 1)],
+            true,
             "No Git repository in this project",
         ),
         (
             vec![RootRepositoryStatus::unavailable("a", "bad HEAD")],
+            false,
             "Git status unavailable: bad HEAD",
         ),
     ] {
-        let model = build_overview_git_model(&status(roots), &[], &[], None, 0);
+        let model = build_overview_git_model(&status(roots), &[], &[], None, 0, refreshing);
         assert_eq!(model.scope_message.as_deref(), Some(expected));
     }
 
     // Chat PRs first, branch PRs deduped by URL; Unknown never poses as a state.
     let chat = [pr(7, PullRequestState::Unknown)];
     let branch = [pr(7, PullRequestState::Open), pr(9, PullRequestState::Open)];
-    let model = build_overview_git_model(&status(vec![]), &chat, &branch, None, 0);
+    let model = build_overview_git_model(&status(vec![]), &chat, &branch, None, 0, false);
     let rows: Vec<_> = model
         .prs
         .iter()
@@ -539,7 +543,7 @@ fn overview_git_model_reports_repos_prs_and_gh_honestly() {
             Some("GitHub rate limit reached · retrying in 2 min"),
         ),
     ] {
-        let model = build_overview_git_model(&status(vec![]), &chat, &[], Some(&forge), 0);
+        let model = build_overview_git_model(&status(vec![]), &chat, &[], Some(&forge), 0, false);
         assert_eq!(model.forge_hint.as_deref(), hint);
     }
 }

@@ -102,7 +102,9 @@ impl RepoStateService {
     /// Window focus: re-checks stamps of the watched project and due pull requests.
     pub fn window_focused(&self, project_id: Option<&str>) {
         self.set_window_focused(true);
-        self.inner.forge.expire_unready();
+        self.inner
+            .forge
+            .expire_unready(sage_core::time::now_millis());
         if let Some(project_id) = project_id {
             self.refresh_if_changed(project_id);
         }

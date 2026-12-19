@@ -6,10 +6,13 @@
 //! 1. A pull request `gh` later reports `MERGED` turns Merged in every chat
 //!    that links it, in memory and in `settings.db`, after one refresh.
 //! 2. Missing `gh`, signed-out `gh` and a rate limit classify into their
-//!    `ForgeStatus`, never overwrite a known state, and leak no token.
+//!    `ForgeStatus`, never overwrite a known state, and leak no token —
+//!    however it is delimited; window focus keeps an unexpired rate limit.
 //! 3. 25 pull requests across 2 repositories refresh in at most 4 GraphQL
 //!    calls; owner/repo travel only as validated `-F` variables.
 //! 4. A known non-GitHub remote yields `NonGitHubRemote` with no `gh` process.
+//! 5. Switching or unsubscribing the branch while its query is in flight
+//!    never shows the stale branch's pull requests; the new one fetches at once.
 
 use std::{
     collections::HashMap,
@@ -55,6 +58,10 @@ fn main() {
             "non_github_remote_starts_no_gh",
             non_github_remote_starts_no_gh,
         ),
+        (
+            "branch_switch_mid_flight_never_leaks_stale_prs",
+            branch_switch_mid_flight_never_leaks_stale_prs,
+        ),
     ] {
         contract();
         let _ = writeln!(std::io::stdout(), "test {name} ... ok");
@@ -92,6 +99,14 @@ fn fake_gh(dir: &Path) -> i32 {
                 );
                 return 1;
             }
+            Some("shaped") => {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "HTTP 502: token=ghp_{0} url=https://gho_{0}@github.com\tgithub_pat_{0}\n",
+                    "Other0123456789abcdefXYZ"
+                );
+                return 1;
+            }
             Some("leak") => {
                 let token = std::env::var("GH_TOKEN").unwrap_or_default();
                 let _ = writeln!(
@@ -101,6 +116,10 @@ fn fake_gh(dir: &Path) -> i32 {
                 return 1;
             }
             _ => {
+                if args.iter().any(|a| a.starts_with("h=")) {
+                    let delay = script["delay_ms"].as_u64().unwrap_or(0);
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
                 let _ = writeln!(std::io::stdout(), "{}", graphql_answer(&args, &script));
             }
         },
@@ -129,7 +148,12 @@ fn graphql_answer(args: &[String], script: &Value) -> Value {
         repository.insert(alias.to_owned(), node(&owner, &repo, number, state));
     }
     if !field("h=").is_empty() {
-        repository.insert("branchPulls".into(), json!({ "nodes": [] }));
+        let nodes: Vec<Value> = script["branch"][format!("{owner}/{repo}")]
+            .as_u64()
+            .map(|n| node(&owner, &repo, n, &json!("OPEN")))
+            .into_iter()
+            .collect();
+        repository.insert("branchPulls".into(), json!({ "nodes": nodes }));
     }
     json!({ "data": { "repository": repository } })
 }
@@ -271,7 +295,11 @@ fn failures_classify_without_overwriting_or_leaking() {
         .link_chat_pull_requests("chat", std::slice::from_ref(&url));
     wait_until("open", || h.state("chat") == [PullRequestState::Open]);
 
-    for (graphql, expect) in [("leak", None), ("ratelimit", Some("rate"))] {
+    for (graphql, expect) in [
+        ("leak", None),
+        ("shaped", Some("token=[redacted]")),
+        ("ratelimit", Some("rate")),
+    ] {
         h.script(json!({ "auth": "ok", "graphql": graphql }));
         h.service.refresh_chat_pull_requests("chat");
         wait_until(graphql, || {
@@ -289,12 +317,23 @@ fn failures_classify_without_overwriting_or_leaking() {
             "a failure never overwrites state"
         );
         let persisted = format!("{:?}", h.settings.list_chat_pull_requests("chat").unwrap());
-        assert!(!format!("{record:?}").contains(TOKEN) && !persisted.contains(TOKEN));
+        for text in [format!("{record:?}"), persisted] {
+            assert!(
+                ["ghp_", "gho_", "github_pat_"]
+                    .iter()
+                    .all(|p| !text.contains(p)),
+                "{text}"
+            );
+        }
     }
-    assert!(matches!(
-        h.service.forge_status("github.com"),
-        ForgeStatus::RateLimited { .. }
-    ));
+    h.service.window_focused(None);
+    assert!(
+        matches!(
+            h.service.forge_status("github.com"),
+            ForgeStatus::RateLimited { .. }
+        ),
+        "focus keeps an unexpired rate limit"
+    );
 
     let signed_out = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
     signed_out
@@ -404,4 +443,45 @@ fn non_github_remote_starts_no_gh() {
         h.calls().is_empty(),
         "no gh process for a non-GitHub remote"
     );
+}
+
+fn branch_switch_mid_flight_never_leaks_stale_prs() {
+    let repo = |name: &str| {
+        let root = sage_git::test_fixture::committed_repository("repo-state-branch", "initial");
+        let url = format!("https://github.com/octo/{name}.git");
+        sage_git::test_fixture::git(&root, &["remote", "add", "origin", &url]);
+        root
+    };
+    let h = Harness::new(
+        json!({ "auth": "ok", "delay_ms": 600, "branch": { "octo/one": 11, "octo/two": 22 } }),
+        None,
+        HashMap::from([("p1".into(), repo("one")), ("p2".into(), repo("two"))]),
+    );
+    for project in ["p1", "p2"] {
+        h.runtime.block_on(
+            h.service
+                .refresh_and_wait(project, RefreshReason::ProjectActivated),
+        );
+    }
+    let numbers = |project: &str| -> Vec<u64> {
+        let prs = h.service.branch_pull_requests(project);
+        prs.iter().map(|p| p.number).collect()
+    };
+
+    // Unsubscribed before the subscription resolved: never resurrected.
+    h.service.subscribe_branch_pull_requests(Some("p1"));
+    h.service.subscribe_branch_pull_requests(None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(h.service.branch_forge("p1"), None);
+
+    // Switched while p1's query is in flight: p2 shows only its own PR, at once.
+    h.service.subscribe_branch_pull_requests(Some("p1"));
+    wait_until("p1 in flight", || {
+        h.calls().iter().any(|c| c.iter().any(|a| a == "r=one"))
+    });
+    h.service.subscribe_branch_pull_requests(Some("p2"));
+    wait_until("p2's own branch PR", || numbers("p2") == [22]);
+    assert!(numbers("p1").is_empty());
+    h.service.subscribe_branch_pull_requests(None);
+    assert!(numbers("p2").is_empty() && h.service.branch_forge("p2").is_none());
 }

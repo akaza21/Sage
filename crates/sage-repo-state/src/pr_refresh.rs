@@ -183,8 +183,17 @@ fn apply(
     let now = Instant::now();
     let mut successes = Vec::new();
     let mut failures = Vec::new();
+    let retrigger_branch;
     {
         let mut state = inner.prs.lock();
+        // A branch answer counts only for the target it was asked for.
+        let branch_matches = request.branch.is_some()
+            && state.branch.as_ref().is_some_and(|t| {
+                t.remote.host == request.host
+                    && t.remote.owner == request.owner
+                    && t.remote.repo == request.repo
+                    && Some(t.branch.as_str()) == request.branch.as_deref()
+            });
         match result {
             Ok(outcome) => {
                 for (number, fetched) in outcome.prs {
@@ -203,7 +212,7 @@ fn apply(
                     entry.due = now + ttl(entry.record.state);
                     successes.push((key, entry.record.clone()));
                 }
-                if request.branch.is_some() {
+                if branch_matches {
                     let keys: Vec<PrKey> = outcome
                         .branch
                         .iter()
@@ -234,7 +243,7 @@ fn apply(
                     entry.due = now + retry_after(&error, entry.failures, now_ms);
                     failures.push((key, entry.record.clone()));
                 }
-                if request.branch.is_some() {
+                if branch_matches {
                     state.branch_due = Some(now + retry_after(&error, 1, now_ms));
                 }
             }
@@ -242,11 +251,16 @@ fn apply(
         if request.branch.is_some() {
             state.branch_in_flight = false;
         }
+        // The target changed mid-flight: fetch the new one now, not in 120 s.
+        retrigger_branch = request.branch.is_some() && !branch_matches && state.branch.is_some();
         successes.retain(|(key, _)| state.is_linked(key));
         failures.retain(|(key, _)| state.is_linked(key));
     }
     persist(inner, successes, failures);
     inner.emit(RepoStateEvent::PullRequestsChanged);
+    if retrigger_branch {
+        refresh_due(inner, usize::MAX, false);
+    }
 }
 
 fn retry_after(error: &ForgeError, failures: u32, now_ms: i64) -> Duration {
@@ -308,10 +322,21 @@ impl RepoStateService {
     /// (`None` unsubscribes). The query rides the next batched window.
     pub fn subscribe_branch_pull_requests(&self, project_id: Option<&str>) {
         let inner = Arc::clone(self.inner());
-        let Some(project_id) = project_id.map(str::to_owned) else {
+        let (generation, was_subscribed) = {
             let mut state = inner.prs.lock();
-            state.branch = None;
-            state.branch_keys.clear();
+            state.branch_sub_gen = state.branch_sub_gen.wrapping_add(1);
+            let was_subscribed = state.branch.is_some();
+            if project_id.is_none() {
+                state.branch = None;
+                state.branch_keys.clear();
+                state.branch_due = None;
+            }
+            (state.branch_sub_gen, was_subscribed)
+        };
+        let Some(project_id) = project_id.map(str::to_owned) else {
+            if was_subscribed {
+                inner.emit(RepoStateEvent::PullRequestsChanged);
+            }
             return;
         };
         let snapshot = self.snapshot(&project_id);
@@ -319,6 +344,9 @@ impl RepoStateService {
             let target = snapshot.and_then(|snap| branch_target(&inner, &snap));
             let changed = {
                 let mut state = inner.prs.lock();
+                if state.branch_sub_gen != generation {
+                    return;
+                }
                 let changed = state.branch != target;
                 if changed {
                     state.branch = target;
