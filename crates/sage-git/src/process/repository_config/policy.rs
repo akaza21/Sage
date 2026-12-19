@@ -108,7 +108,7 @@ impl<'a> ConfigKey<'a> {
                 | b"editor"
                 | b"pager",
             ) => !scoped,
-            (b"credential", b"helper") => true,
+            (b"credential", _) => true,
             (b"remote", b"uploadpack" | b"receivepack" | b"vcs") => scoped,
             (b"sequence", b"editor") => !scoped,
             (b"gpg", b"program" | b"defaultkeycommand") => true,

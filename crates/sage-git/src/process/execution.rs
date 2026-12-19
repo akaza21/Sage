@@ -8,7 +8,7 @@ use tokio::{io::AsyncWriteExt, time::timeout};
 use super::command_counts;
 use super::{
     BoundedBytes, GitOutput, GitProcessPolicy, GitRootAuthority, PostSpawnFailure, cancellation,
-    configured_command, containment,
+    configured_command, containment, credential_helpers,
     readers::{ReaderTask, ReaderTasks, read_bounded},
     repository_config,
 };
@@ -35,6 +35,14 @@ pub(super) async fn run_admitted(
     if let Some(root_authority) = &root_authority {
         root_authority.ensure_names(root)?;
     }
+    let remote_helpers = if policy.remote_transport {
+        tokio::select! {
+            helpers = Box::pin(credential_helpers::discover_host_credential_helpers()) => helpers,
+            () = cancellation::cancelled() => return Err(cancellation::error()),
+        }
+    } else {
+        Vec::new()
+    };
     #[cfg(any(test, feature = "test-support"))]
     let registry = policy
         .containment_registry
@@ -51,7 +59,14 @@ pub(super) async fn run_admitted(
     };
 
     cancellation::ensure_active()?;
-    let mut command = configured_command(root, args, root_authority.as_ref(), repository);
+    let mut command = configured_command(
+        root,
+        args,
+        root_authority.as_ref(),
+        repository,
+        policy.remote_transport,
+        &remote_helpers,
+    );
     if policy.stdin.is_some() {
         command.stdin(Stdio::piped());
     }

@@ -115,5 +115,7 @@ pub(crate) fn ensure_success(output: &GitOutput) -> AppResult<()> {
         return Ok(());
     }
     let message = String::from_utf8_lossy(&output.stderr);
-    Err(AppError::Git(message.trim().to_owned()))
+    Err(AppError::Git(
+        process::credential_helpers::scrub_credentials(message.trim()),
+    ))
 }

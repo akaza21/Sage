@@ -9,7 +9,7 @@ pub async fn fetch_listed_remote(workspace: &Workspace, requested: &str) -> AppR
     fetch_listed_remote_with_policy(
         workspace,
         requested,
-        crate::GitProcessPolicy::mutation(budget::REMOTE),
+        crate::GitProcessPolicy::remote_transport(budget::REMOTE),
     )
     .await
 }
@@ -18,7 +18,7 @@ pub async fn push_listed_remote(workspace: &Workspace, requested: &str) -> AppRe
     push_listed_remote_with_policy(
         workspace,
         requested,
-        crate::GitProcessPolicy::mutation(budget::REMOTE),
+        crate::GitProcessPolicy::remote_transport(budget::REMOTE),
     )
     .await
 }

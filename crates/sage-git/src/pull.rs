@@ -6,8 +6,11 @@ use sage_workspace::Workspace;
 const MAX_GIT_PULL_OUTPUT_BYTES: usize = 64 * 1024;
 
 pub async fn pull_fast_forward(workspace: &Workspace) -> AppResult<()> {
-    pull_fast_forward_with_policy(workspace, crate::GitProcessPolicy::mutation(budget::REMOTE))
-        .await
+    pull_fast_forward_with_policy(
+        workspace,
+        crate::GitProcessPolicy::remote_transport(budget::REMOTE),
+    )
+    .await
 }
 
 pub(crate) async fn pull_fast_forward_with_policy(
