@@ -597,19 +597,27 @@ fn partial_error_preserves_state_and_distinguishes_not_found() {
     }));
     h.service.refresh_chat_pull_requests("chat");
     wait_until("sibling merged and #9 not found", || {
-        let states = h.state("chat");
-        states.len() == 3
-            && states[1] == PullRequestState::Merged
-            && states[2] == PullRequestState::NotFound
+        let records = h.service.chat_pull_requests("chat");
+        records.len() == 3
+            && records
+                .iter()
+                .any(|r| r.number == 8 && r.state == PullRequestState::Merged)
+            && records
+                .iter()
+                .any(|r| r.number == 9 && r.state == PullRequestState::NotFound)
     });
     let records = h.service.chat_pull_requests("chat");
+    let pr7 = records
+        .iter()
+        .find(|r| r.number == 7)
+        .expect("PR #7 must stay linked");
     assert_eq!(
-        records[0].state,
+        pr7.state,
         PullRequestState::Open,
         "transient alias error must preserve known state"
     );
     assert!(
-        records[0].last_error.is_some(),
+        pr7.last_error.is_some(),
         "transient alias error must record last_error"
     );
     wait_until("persisted #7 stays Open", || {
@@ -772,9 +780,7 @@ fn capacity_large_batch_and_rescan_bounds() {
                 cid == &oldest_restored_chat_id && r.number == oldest_restored_pr
             })
     });
-    // R5-N2: a link made live before restore finishes must remain newer than restored rows.
-    let race_events = Arc::new(AtomicUsize::new(0));
-    let race_counter = Arc::clone(&race_events);
+    // R5-N2 + R6-N2: a link made live before restore finishes must remain newer than restored rows.
     let race_svc = RepoStateService::new(RepoStateConfig {
         runtime: cap.runtime.handle().clone(),
         roots: Arc::new(|_| Ok(Vec::new())),
@@ -784,18 +790,20 @@ fn capacity_large_batch_and_rescan_bounds() {
             env_overrides: Vec::new(),
             timeout: Duration::from_secs(5),
         },
-        events: Arc::new(move |ev| {
-            if matches!(ev, RepoStateEvent::PullRequestsChanged) {
-                race_counter.fetch_add(1, Ordering::Release);
-            }
-        }),
+        events: Arc::new(|_| {}),
     });
     assert!(race_svc.link_chat_pull_requests(
         "launch-active",
         &["https://github.com/octo/app/pull/999".to_owned()]
     ));
+    let pre_restore_chats: Vec<String> = race_svc.linked_pull_requests().into_keys().collect();
+    assert_eq!(
+        pre_restore_chats,
+        vec!["launch-active".to_owned()],
+        "launch-active must be the only linked chat before restore completes"
+    );
     wait_until("race restore finished", || {
-        race_events.load(Ordering::Acquire) >= 2
+        race_svc.linked_pull_requests().contains_key("new")
     });
     assert!(race_svc.link_chat_pull_requests(
         "post-launch",
@@ -956,7 +964,11 @@ fn capacity_large_batch_and_rescan_bounds() {
     large.script(json!({ "auth": "ok", "graphql": "large", "prs": merged_prs }));
     large.service.refresh_chat_pull_requests("large");
     wait_until("second compact refresh merged #1", || {
-        large.state("large")[0] == PullRequestState::Merged
+        large
+            .service
+            .chat_pull_requests("large")
+            .iter()
+            .any(|r| r.number == 1 && r.state == PullRequestState::Merged)
     });
     let api_after = large.calls().into_iter().filter(|c| c[0] == "api").count();
     assert_eq!(
@@ -965,9 +977,12 @@ fn capacity_large_batch_and_rescan_bounds() {
         "remembered compact repo must refresh in 1 api call"
     );
     assert_eq!(
-        large.service.chat_pull_requests("large")[0]
-            .body_preview
-            .as_deref(),
+        large
+            .service
+            .chat_pull_requests("large")
+            .iter()
+            .find(|r| r.number == 1)
+            .and_then(|r| r.body_preview.as_deref()),
         Some("body"),
         "remembered compact refresh must retain body_preview"
     );
@@ -990,17 +1005,25 @@ fn capacity_large_batch_and_rescan_bounds() {
     large.script(json!({ "auth": "ok", "graphql": "always_huge" }));
     large.service.refresh_chat_pull_requests("large");
     wait_until("explicit truncation error", || {
-        large.service.chat_pull_requests("large")[0]
-            .last_error
-            .as_deref()
+        large
+            .service
+            .chat_pull_requests("large")
+            .iter()
+            .find(|r| r.number == 1)
+            .and_then(|r| r.last_error.as_deref())
             .is_some_and(|e| {
                 e.to_ascii_lowercase().contains("limit")
                     || e.to_ascii_lowercase().contains("truncat")
             })
     });
     assert_eq!(
-        large.state("large")[0],
-        PullRequestState::Merged,
+        large
+            .service
+            .chat_pull_requests("large")
+            .iter()
+            .find(|r| r.number == 1)
+            .map(|r| r.state),
+        Some(PullRequestState::Merged),
         "real truncation must preserve known Merged state"
     );
 
@@ -1073,12 +1096,37 @@ fn capacity_large_batch_and_rescan_bounds() {
         .map(|r| r.number)
         .collect();
     assert_eq!(order_before, vec![3, 2, 1]);
-    // Repeated already-linked calls (e.g. 50 ms streaming reloads) must return false and
-    // leave SQLite linked_at_ms / order completely untouched.
+    // Repeated already-linked calls in REVERSED order ([3, 2, 1]) and re-mentioning oldest #1
+    // alone after a 5 ms gap must return false, enqueue zero SQLite writes, and preserve
+    // [3, 2, 1] after a subsequent sentinel write lands.
+    let reversed_urls = [nine[2].clone(), nine[1].clone(), nine[0].clone()];
     for _ in 0..3 {
         std::thread::sleep(Duration::from_millis(5));
-        assert!(!rescan.service.link_chat_pull_requests("stable", &nine[..3]));
+        assert!(
+            !rescan
+                .service
+                .link_chat_pull_requests("stable", &reversed_urls)
+        );
     }
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(
+        !rescan
+            .service
+            .link_chat_pull_requests("stable", &nine[0..1])
+    );
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("sentinel", &nine[8..9])
+    );
+    wait_until("sentinel write persisted", || {
+        rescan
+            .settings
+            .list_chat_pull_requests("sentinel")
+            .unwrap()
+            .iter()
+            .any(|r| r.number == 9)
+    });
     let order_after: Vec<u64> = rescan
         .settings
         .list_chat_pull_requests("stable")
@@ -1088,6 +1136,64 @@ fn capacity_large_batch_and_rescan_bounds() {
         .collect();
     assert_eq!(
         order_after, order_before,
-        "repeated already-linked calls must not rewrite SQLite linked_at_ms or reshuffle order"
+        "repeated reversed already-linked calls must not rewrite SQLite linked_at_ms or flip order"
+    );
+
+    // R6-N1: live and restored links share one newest-first order with deterministic same-ms ties.
+    // Linking [A, B, C] in one call then D puts D at index 0 (within first 3) immediately,
+    // and restarting against the same SQLite DB restores the exact same order without flipping.
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("order-parity", &nine[0..3])
+    );
+    assert!(
+        rescan
+            .service
+            .link_chat_pull_requests("order-parity", &nine[3..4])
+    );
+    let live_order: Vec<u64> = rescan
+        .service
+        .chat_pull_requests("order-parity")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        live_order,
+        vec![4, 3, 2, 1],
+        "newly mentioned PR #4 must appear at index 0 (within Overview's first 3) live"
+    );
+    wait_until("order-parity persisted", || {
+        rescan
+            .settings
+            .list_chat_pull_requests("order-parity")
+            .unwrap()
+            .len()
+            == 4
+    });
+    let parity_restarted = RepoStateService::new(RepoStateConfig {
+        runtime: rescan.runtime.handle().clone(),
+        roots: Arc::new(|_| Ok(Vec::new())),
+        settings: Some(rescan.settings.clone()),
+        gh: GhConfig {
+            program: PathBuf::from("sage-no-such-gh-binary"),
+            env_overrides: Vec::new(),
+            timeout: Duration::from_secs(5),
+        },
+        events: Arc::new(|_| {}),
+    });
+    wait_until("order-parity restored", || {
+        parity_restarted
+            .linked_pull_requests()
+            .contains_key("order-parity")
+    });
+    let restored_order: Vec<u64> = parity_restarted
+        .chat_pull_requests("order-parity")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        restored_order, live_order,
+        "restarted chat_pull_requests must match live order with zero flip (even for same-ms burst)"
     );
 }

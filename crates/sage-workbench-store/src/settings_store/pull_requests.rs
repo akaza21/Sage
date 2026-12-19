@@ -274,7 +274,7 @@ impl SettingsStore {
                 "SELECT l.chat_id, {RECORD_COLUMNS}
                  FROM chat_pull_request_links l
                  JOIN pull_requests p USING (host, repo, number)
-                 ORDER BY l.linked_at_ms DESC LIMIT ?1"
+                 ORDER BY l.linked_at_ms DESC, l.rowid DESC LIMIT ?1"
             ))
             .db()?;
         let rows = stmt
@@ -294,7 +294,7 @@ impl SettingsStore {
                 "SELECT {RECORD_COLUMNS}
                  FROM chat_pull_request_links l
                  JOIN pull_requests p USING (host, repo, number)
-                 WHERE l.chat_id = ?1 ORDER BY l.linked_at_ms DESC LIMIT ?2"
+                 WHERE l.chat_id = ?1 ORDER BY l.linked_at_ms DESC, l.rowid DESC LIMIT ?2"
             ))
             .db()?;
         let rows = stmt
@@ -337,7 +337,7 @@ impl SettingsStore {
             .execute(
                 "DELETE FROM chat_pull_request_links WHERE chat_id = ?1 AND rowid IN (
                    SELECT rowid FROM chat_pull_request_links WHERE chat_id = ?1
-                   ORDER BY linked_at_ms DESC LIMIT -1 OFFSET ?2)",
+                   ORDER BY linked_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?2)",
                 params![chat_id, MAX_LINKS_PER_CHAT],
             )
             .db()?;

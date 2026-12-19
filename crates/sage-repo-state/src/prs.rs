@@ -147,6 +147,19 @@ impl PrState {
             entry.last_touched = seq;
         }
         self.chat_touched.insert(chat_id.to_owned(), seq);
+        self.links
+            .entry(chat_id.to_owned())
+            .or_default()
+            .insert(0, key);
+    }
+
+    fn add_restored_link(&mut self, chat_id: &str, key: PrKey) {
+        let seq = self.next_touch();
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.link_refs = entry.link_refs.saturating_add(1);
+            entry.last_touched = seq;
+        }
+        self.chat_touched.insert(chat_id.to_owned(), seq);
         self.links.entry(chat_id.to_owned()).or_default().push(key);
     }
 
@@ -275,7 +288,7 @@ pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
         if !state.admit(key.clone(), record, now, false) {
             continue;
         }
-        state.add_link(&chat_id, key.clone());
+        state.add_restored_link(&chat_id, key.clone());
         admitted.push((chat_id, key));
     }
     // `rows` arrive newest-first so the caps keep the most recent links; stamp
