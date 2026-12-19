@@ -292,29 +292,33 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     );
     assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
-    let wait_sessions =
-        |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize, step_name: &str| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            loop {
-                step(vcx);
-                let count = rt.terminals().active_session_count().unwrap();
-                if count == expected {
-                    return;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "{step_name}: expected {expected} shells, saw {count}"
-                );
-                std::thread::sleep(Duration::from_millis(25));
+    let wait_sessions = |vcx: &mut VisualTestContext,
+                         rt: &BackendRuntime,
+                         expected: usize,
+                         attached_selector: Option<&'static str>,
+                         step_name: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            step(vcx);
+            let count = rt.terminals().active_session_count().unwrap();
+            let attached = attached_selector.is_none_or(|sel| vcx.debug_bounds(sel).is_some());
+            if count == expected && attached {
+                return;
             }
-        };
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{step_name}: expected {expected} shells (attached={attached}), saw {count}"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
 
     // 3. Project switch spawns 1 real shell without stealing focus; reopen focuses it.
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(project.clone());
         cx.notify();
     });
-    wait_sessions(&mut vcx, &runtime, 1, "step3-initial");
+    wait_sessions(&mut vcx, &runtime, 1, None, "step3-initial");
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "project switch must not steal focus"
@@ -324,7 +328,13 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.terminal_open = false;
         cx.notify();
     });
-    vcx.run_until_parked();
+    wait_sessions(
+        &mut vcx,
+        &runtime,
+        1,
+        Some("term-tab-close-1"),
+        "step3-attached",
+    );
     vcx.update(|w, cx| {
         w.blur(cx);
         w.draw(cx).clear(cx);
@@ -386,7 +396,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         .expect("tab close")
         .center();
     vcx.simulate_click(close_pos, gpui::Modifiers::none());
-    wait_sessions(&mut vcx, &runtime, 0, "step4-close");
+    wait_sessions(&mut vcx, &runtime, 0, None, "step4-close");
     if state.read_with(&vcx, |s, _| s.terminal_open) {
         toggle_term(&mut vcx);
     }
@@ -437,12 +447,18 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.active_project = Some(project.clone());
         cx.notify();
     });
-    wait_sessions(&mut vcx, &runtime, 1, "step5-scratch");
+    wait_sessions(&mut vcx, &runtime, 1, None, "step5-scratch");
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(scratch_proj);
         cx.notify();
     });
-    step(&mut vcx);
+    wait_sessions(
+        &mut vcx,
+        &runtime,
+        1,
+        Some("term-tab-scratch-2"),
+        "step5-scratch-attached",
+    );
     assert!(
         vcx.debug_bounds("term-tab-scratch-2").is_some(),
         "Scratch label derived from tab project_id"
@@ -693,6 +709,8 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::WorkbenchState;
 
+    // Real BrowserPane navigation spawns the `sage-browser-cdp` OS thread whose outbox wakes GPUI.
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let base = std::env::temp_dir().join(format!("sage-w48-b1-{}", uuid::Uuid::new_v4()));
     let profile = base.join("profile");
@@ -1269,7 +1287,9 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
         cx.notify();
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while runtime.terminals().active_session_count().unwrap() != 1 {
+    while runtime.terminals().active_session_count().unwrap() != 1
+        || vcx.debug_bounds("term-tab-close-1").is_none()
+    {
         assert!(std::time::Instant::now() < deadline, "shell never spawned");
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));

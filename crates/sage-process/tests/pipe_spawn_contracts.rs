@@ -67,9 +67,15 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
         pids.contains(&proc.pid()),
         "PipedProcess::member_pids must include root Chromium PID ({pids:?})"
     );
-    let out = std::process::Command::new("netstat")
+    let mut netstat = std::process::Command::new("netstat");
+    netstat
         .args(["-ano", "-p", "TCP"])
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let out = sage_process::spawn::spawn_std(&mut netstat)
+        .expect("Y12: netstat must spawn under PIPE_SPAWN_LOCK")
+        .wait_with_output()
         .expect("Y12: netstat must run to prove zero listening CDP ports");
     assert!(out.status.success(), "netstat exited non-zero");
     let table = String::from_utf8_lossy(&out.stdout);
@@ -99,11 +105,25 @@ fn read_eof_within(mut file: std::fs::File, timeout: std::time::Duration) -> boo
     rx.recv_timeout(timeout).unwrap_or(false)
 }
 
+// Deliberately terminates the piped child's Job so any remaining fd 4 writer must be outside it.
+fn terminate_and_await_piped_exit(proc: &mut sage_process::pipe_spawn::PipedProcess) {
+    proc.terminate();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while proc.is_alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        !proc.is_alive(),
+        "piped child pid={} must exit before measuring fd 4 EOF",
+        proc.pid()
+    );
+}
+
 fn run_fd34_race(
     use_lock: bool,
     iterations: usize,
     timeout: std::time::Duration,
-) -> (usize, usize) {
+) -> (usize, usize, Option<usize>) {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -148,15 +168,17 @@ fn run_fd34_race(
     }
     loop_started.store(true, Ordering::Release);
     let mut leaks = 0usize;
-    for _ in 0..iterations {
+    let mut first_leak_iter = None;
+    for iter in 0..iterations {
         let args = vec!["/c".to_owned(), "exit 0".to_owned()];
         let (mut proc, to_child, from_child) =
             spawn_with_fd34_pipes(&cmd, &args, 8).expect("spawn piped cmd.exe");
         drop(to_child);
+        terminate_and_await_piped_exit(&mut proc);
         if !read_eof_within(from_child, timeout) {
+            first_leak_iter.get_or_insert(iter);
             leaks += 1;
         }
-        proc.terminate();
         if !use_lock && leaks > 0 {
             break;
         }
@@ -168,20 +190,25 @@ fn run_fd34_race(
             let _ = ch.wait();
         }
     }
-    (leaks, overlap_spawns.load(Ordering::Relaxed))
+    (
+        leaks,
+        overlap_spawns.load(Ordering::Relaxed),
+        first_leak_iter,
+    )
 }
 
 #[test]
 fn concurrent_child_spawns_do_not_inherit_fd34_pipe_handles() {
     use std::time::Duration;
-    let (unlocked_leaks, unlocked_overlap) = run_fd34_race(false, 40, Duration::from_millis(800));
+    let (unlocked_leaks, unlocked_overlap, unlocked_first_iter) =
+        run_fd34_race(false, 40, Duration::from_millis(800));
     assert!(
         unlocked_leaks >= 1,
         "P2-2: unlocked std::process::Command::spawn must leak fd 4 at least once in 40 runs (overlap={unlocked_overlap})"
     );
-    let (locked_leaks, locked_overlap) = run_fd34_race(true, 40, Duration::from_secs(2));
+    let (locked_leaks, locked_overlap, _) = run_fd34_race(true, 40, Duration::from_secs(2));
     eprintln!(
-        "P3-13 fd34 race: unlocked_leaks={unlocked_leaks} (overlap={unlocked_overlap}), locked_leaks={locked_leaks} (overlap={locked_overlap})"
+        "P3-13 fd34 race: unlocked_leaks={unlocked_leaks} (first_iter={unlocked_first_iter:?}, overlap={unlocked_overlap}), locked_leaks={locked_leaks} (overlap={locked_overlap})"
     );
     assert!(
         locked_overlap >= 10,
