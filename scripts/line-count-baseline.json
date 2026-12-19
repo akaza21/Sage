@@ -5,8 +5,8 @@
       "test": 27409
     },
     "rust-crates": {
-      "production": 238188,
-      "test": 86468
+      "production": 238344,
+      "test": 86585
     },
     "frontend-src": {
       "production": 0,
@@ -25,6 +25,6 @@
       "test": 3615
     }
   },
-  "totalProduction": 370358,
-  "totalTest": 117492
+  "totalProduction": 370514,
+  "totalTest": 117609
 }

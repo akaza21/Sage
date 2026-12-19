@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(any(test, debug_assertions, feature = "test-support"))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -8,7 +10,7 @@ use std::time::Duration;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    RedispatchChild, is_delegated_child_or_parent, list_non_settled_subthreads,
+    RedispatchChild, chat_turn_snapshot, is_delegated_child_or_parent, list_non_settled_subthreads,
     list_queued_redispatch, reconcile_delegation_on_startup,
 };
 use tokio::sync::{Notify, mpsc};
@@ -35,8 +37,6 @@ pub struct DelegationSupervisor {
     pending_wakes: BTreeMap<Instant, Vec<(String, String)>>,
     scheduled_parents: HashSet<(String, String)>,
     wake_window: Duration,
-    #[cfg(any(test, debug_assertions, feature = "test-support"))]
-    clock_offset: Duration,
 }
 
 impl DelegationSupervisor {
@@ -65,6 +65,8 @@ impl DelegationSupervisor {
             active_children: Arc::new(Mutex::new(HashSet::new())),
             runner: Arc::new(Mutex::new(runner)),
             notice_sink: Arc::new(Mutex::new(notice_sink)),
+            #[cfg(any(test, debug_assertions, feature = "test-support"))]
+            clock_offset_ms: Arc::new(AtomicU64::new(0)),
         };
         let supervisor = Self {
             rx,
@@ -73,31 +75,12 @@ impl DelegationSupervisor {
             pending_wakes: BTreeMap::new(),
             scheduled_parents: HashSet::new(),
             wake_window,
-            #[cfg(any(test, debug_assertions, feature = "test-support"))]
-            clock_offset: Duration::ZERO,
         };
         (supervisor, handle)
     }
 
-    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     fn now(&self) -> Instant {
-        Instant::now() + self.clock_offset
-    }
-
-    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
-    fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    #[cfg(any(test, debug_assertions, feature = "test-support"))]
-    fn real_deadline(&self, when: Instant) -> Instant {
-        when.checked_sub(self.clock_offset)
-            .unwrap_or_else(Instant::now)
-    }
-
-    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
-    fn real_deadline(&self, when: Instant) -> Instant {
-        when
+        self.handle.now()
     }
 
     pub async fn run(mut self) {
@@ -113,7 +96,7 @@ impl DelegationSupervisor {
                 (a, b) => a.or(b),
             };
             if let Some(when) = next_virtual {
-                let sleep = tokio::time::sleep_until(self.real_deadline(when));
+                let sleep = tokio::time::sleep_until(self.handle.real_deadline(when));
                 tokio::pin!(sleep);
                 tokio::select! {
                     cmd = self.rx.recv() => {
@@ -268,7 +251,10 @@ impl DelegationSupervisor {
             }
             #[cfg(any(test, debug_assertions, feature = "test-support"))]
             SupervisorCmd::AdvanceClock { delta, reply } => {
-                self.clock_offset += delta;
+                let delta_ms = u64::try_from(delta.as_millis()).unwrap_or(u64::MAX);
+                self.handle
+                    .clock_offset_ms
+                    .fetch_add(delta_ms, Ordering::AcqRel);
                 self.process_deadlines(self.now());
                 let _ = reply.send(());
             }
@@ -404,7 +390,12 @@ impl DelegationSupervisor {
                 }
             }
         }
-        for action in self.watchdog.poll_expired(now) {
+        let db = self.handle.database.clone();
+        for action in self.watchdog.poll_expired_with_state(now, |pid, cid| {
+            chat_turn_snapshot(&db, pid, cid)
+                .ok()
+                .map(|snap| snap.latest_turn_state.as_deref() == Some("waitingTool"))
+        }) {
             if let Some((project_id, parent_id)) = apply_watchdog_action(&self.handle, action) {
                 self.schedule_parent_wake(&project_id, &parent_id);
             }

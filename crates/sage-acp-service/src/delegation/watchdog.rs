@@ -135,6 +135,18 @@ impl WatchdogTracker {
     }
 
     pub fn poll_expired(&mut self, now: Instant) -> Vec<WatchdogAction> {
+        self.poll_expired_with_state(now, |_, _| None)
+    }
+
+    /// Polls expired deadlines while refreshing each child's live `waiting_tool`
+    /// state from durable storage before scheduling or firing timeouts so a
+    /// throttled progress event can never lose a `running <-> waitingTool` budget
+    /// transition (R1 / Hardening H2).
+    pub fn poll_expired_with_state(
+        &mut self,
+        now: Instant,
+        mut resolve_waiting_tool: impl FnMut(&str, &str) -> Option<bool>,
+    ) -> Vec<WatchdogAction> {
         let mut actions = Vec::new();
         while let Some(((when, _), _)) = self.deadlines.first_key_value() {
             if *when > now {
@@ -152,6 +164,9 @@ impl WatchdogTracker {
                 continue;
             }
             let project_id = entry.project_id.clone();
+            if let Some(live_waiting_tool) = resolve_waiting_tool(&project_id, &child_id) {
+                entry.waiting_tool = live_waiting_tool;
+            }
             match kind {
                 WatchdogActionKind::MarkStalled => {
                     entry.stalled = true;
@@ -163,6 +178,15 @@ impl WatchdogTracker {
                     self.schedule_next(&child_id);
                 }
                 WatchdogActionKind::Timeout => {
+                    let budget = if entry.waiting_tool {
+                        TOOL_TIMEOUT_SECS
+                    } else {
+                        MODEL_TIMEOUT_SECS
+                    };
+                    if now < entry.last_progress + Duration::from_secs(budget) {
+                        self.schedule_next(&child_id);
+                        continue;
+                    }
                     self.entries.remove(&child_id);
                     actions.push(WatchdogAction {
                         project_id,

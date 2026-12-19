@@ -1,5 +1,20 @@
 use std::sync::{Arc, Mutex};
 
+use super::mcp::AgentsOrchestrationPort;
+use super::port_ops::{
+    PortContext, cancel_subthread_impl, map_store_error, message_subthread_impl,
+    spawn_subthread_impl,
+};
+use super::runner::AdmittedHarness;
+use super::supervisor_handle::DelegationHandle;
+use super::supervisor_wait::{WaitCancelToken, resolve_display};
+use super::wire::{
+    CallerInfo, CancelArgs, CancelResult, CapabilitiesResult, DelegationError, DelegationErrorCode,
+    DelegationLimitsView, HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities,
+    ListSubthreadsArgs, ListSubthreadsResult, MAX_PROMPT_BYTES, MessageArgs, MessageResult,
+    ReadArgs, ReadReceiptView, ReadResult, SpawnArgs, SpawnResult, SubthreadView, WaitArgs,
+    WaitResult, allowed_child_access_modes, summary_to_view,
+};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
@@ -8,23 +23,6 @@ use sage_workbench_store::{
     MAX_READ_OUTPUT_BYTES, MAX_SUBTHREADS_PER_PARENT, ReadSubthreadQuery, active_delegation_counts,
     chat_delegation_depth, chat_turn_snapshot, list_delegated_subthreads,
     read_delegated_subthread_paged,
-};
-use tokio::sync::Notify;
-
-use super::mcp::AgentsOrchestrationPort;
-use super::port_ops::{
-    PortContext, cancel_subthread_impl, map_store_error, message_subthread_impl,
-    spawn_subthread_impl,
-};
-use super::runner::AdmittedHarness;
-use super::supervisor_handle::DelegationHandle;
-use super::supervisor_wait::resolve_display;
-use super::wire::{
-    CallerInfo, CancelArgs, CancelResult, CapabilitiesResult, DelegationError, DelegationErrorCode,
-    DelegationLimitsView, HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities,
-    ListSubthreadsArgs, ListSubthreadsResult, MAX_PROMPT_BYTES, MessageArgs, MessageResult,
-    ReadArgs, ReadReceiptView, ReadResult, SpawnArgs, SpawnResult, SubthreadView, WaitArgs,
-    WaitResult, allowed_child_access_modes, summary_to_view,
 };
 
 const MAX_LISTED_HARNESSES: usize = 16;
@@ -282,7 +280,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
     fn wait_subthread(
         &self,
         args: WaitArgs,
-        disconnect: Arc<Notify>,
+        disconnect: Arc<WaitCancelToken>,
     ) -> Result<WaitResult, DelegationError> {
         self.ensure_caller_active()?;
         self.tokio_handle.block_on(self.supervisor.wait_for(

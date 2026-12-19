@@ -43,6 +43,7 @@ pub use delegation::runner::{
 pub use delegation::schema::agents_mcp_tools;
 pub use delegation::supervisor::DelegationSupervisor;
 pub use delegation::supervisor_handle::DelegationHandle;
+pub use delegation::supervisor_wait::WaitCancelToken;
 pub use delegation::wake::{
     DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, build_notice_items,
     commit_pending_subagent_updates, execute_parent_delivery, format_attached_updates,

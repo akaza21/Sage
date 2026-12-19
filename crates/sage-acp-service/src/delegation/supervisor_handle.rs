@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+#[cfg(any(test, debug_assertions, feature = "test-support"))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -10,9 +12,10 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
 use sage_workbench_store::{ReconcileReport, mark_descendants_orphaned};
 use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::time::Instant;
 
 use super::runner::{ChildRunner, DelegationNoticeSink, DispatchReceipt};
-use super::supervisor_wait::{WaitContext, wait_for_subthreads};
+use super::supervisor_wait::{WaitCancelToken, WaitContext, wait_for_subthreads};
 use super::wire::{DelegationError, DelegationErrorCode, WaitArgs, WaitResult};
 
 pub(super) const SUPERVISOR_CHANNEL_CAPACITY: usize = 256;
@@ -83,9 +86,31 @@ pub struct DelegationHandle {
     pub(super) active_children: Arc<Mutex<HashSet<String>>>,
     pub(super) runner: Arc<Mutex<Option<Arc<dyn ChildRunner>>>>,
     pub(super) notice_sink: Arc<Mutex<Option<DelegationNoticeSink>>>,
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    pub(super) clock_offset_ms: Arc<AtomicU64>,
 }
 
 impl DelegationHandle {
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    pub(super) fn now(&self) -> Instant {
+        Instant::now() + Duration::from_millis(self.clock_offset_ms.load(Ordering::Acquire))
+    }
+
+    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+    pub(super) fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    pub(super) fn real_deadline(&self, when: Instant) -> Instant {
+        let offset = Duration::from_millis(self.clock_offset_ms.load(Ordering::Acquire));
+        when.checked_sub(offset).unwrap_or_else(Instant::now)
+    }
+
+    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+    pub(super) fn real_deadline(&self, when: Instant) -> Instant {
+        when
+    }
     pub fn set_runner(&self, runner: Arc<dyn ChildRunner>) {
         *self
             .runner
@@ -356,7 +381,7 @@ impl DelegationHandle {
         project_id: &str,
         parent_chat_id: &str,
         args: &WaitArgs,
-        disconnect: Arc<Notify>,
+        disconnect: Arc<WaitCancelToken>,
     ) -> Result<WaitResult, DelegationError> {
         let ctx = WaitContext {
             database: &self.database,

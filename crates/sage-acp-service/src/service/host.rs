@@ -220,6 +220,26 @@ impl AcpService {
         Some(McpListenerGuard::with_stop_handle(stop, stop_handle))
     }
 
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    pub fn dispatch_with_subagent_updates<T, E>(
+        &self,
+        intent: sage_acp_runtime::HostPromptIntent,
+        send: impl FnOnce(sage_acp_runtime::HostPromptIntent) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.with_user_turn_subagent_updates(intent, send)
+    }
+
+    pub(super) fn with_user_turn_subagent_updates<T, E>(
+        &self,
+        mut intent: sage_acp_runtime::HostPromptIntent,
+        send: impl FnOnce(sage_acp_runtime::HostPromptIntent) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let pending = self.prepare_user_turn_subagent_updates(&mut intent);
+        let outcome = send(intent)?;
+        self.commit_user_turn_subagent_updates(pending);
+        Ok(outcome)
+    }
+
     pub(super) fn prepare_user_turn_subagent_updates(
         &self,
         intent: &mut sage_acp_runtime::HostPromptIntent,

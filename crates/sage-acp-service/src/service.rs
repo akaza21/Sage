@@ -309,20 +309,18 @@ impl AcpService {
     pub fn dispatch_session_turn(
         &self,
         binding_id: &BindingId,
-        mut intent: sage_acp_runtime::HostPromptIntent,
+        intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<SessionDispatchError>>
     {
-        let pending_updates = self.prepare_user_turn_subagent_updates(&mut intent);
-        let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
-        let outcome = self
-            .resolve_session_binding(binding_id)
-            .map_err(|_| {
-                sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
-            })?
-            .dispatch_turn(self, intent)
-            .map_err(|failure| failure.map(SessionDispatchError::Operation))?;
-        self.commit_user_turn_subagent_updates(pending_updates);
-        Ok(outcome)
+        self.with_user_turn_subagent_updates(intent, |intent| {
+            let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
+            self.resolve_session_binding(binding_id)
+                .map_err(|_| {
+                    sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
+                })?
+                .dispatch_turn(self, intent)
+                .map_err(|failure| failure.map(SessionDispatchError::Operation))
+        })
     }
 
     pub fn dispatch_session_cancel(

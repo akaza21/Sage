@@ -3,9 +3,9 @@ use std::sync::Arc;
 use sage_acp_core::{AGENTS_MCP_SERVER_NAME, JsonRpcEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::Notify;
 
 use super::schema::agents_mcp_tools;
+use super::supervisor_wait::WaitCancelToken;
 use super::wire::{
     AGENTS_PROTOCOL_VERSION, CancelArgs, CancelResult, CapabilitiesResult, DelegationError,
     DelegationErrorCode, EmptyArgs, ListSubthreadsArgs, ListSubthreadsResult, MessageArgs,
@@ -28,7 +28,7 @@ pub trait AgentsOrchestrationPort: Send + Sync + 'static {
     fn wait_subthread(
         &self,
         args: WaitArgs,
-        disconnect: Arc<Notify>,
+        disconnect: Arc<WaitCancelToken>,
     ) -> Result<WaitResult, DelegationError>;
     fn cancel_subthread(&self, args: CancelArgs) -> Result<CancelResult, DelegationError>;
 }
@@ -43,10 +43,14 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
     }
 
     pub fn handle(&self, frame: &[u8]) -> Option<Vec<u8>> {
-        self.handle_with_disconnect(frame, Arc::new(Notify::new()))
+        self.handle_with_disconnect(frame, Arc::new(WaitCancelToken::new()))
     }
 
-    pub fn handle_with_disconnect(&self, frame: &[u8], disconnect: Arc<Notify>) -> Option<Vec<u8>> {
+    pub fn handle_with_disconnect(
+        &self,
+        frame: &[u8],
+        disconnect: Arc<WaitCancelToken>,
+    ) -> Option<Vec<u8>> {
         if frame.len() > MAX_FRAME_BYTES {
             return Some(rpc_error(&Value::Null, -32600, "Frame exceeds limit"));
         }
@@ -81,7 +85,7 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
         serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": envelope.id, "result": result})).ok()
     }
 
-    pub fn call_tool(&self, name: &str, args: Value, disconnect: Arc<Notify>) -> Value {
+    pub fn call_tool(&self, name: &str, args: Value, disconnect: Arc<WaitCancelToken>) -> Value {
         let args = if args.is_null() { json!({}) } else { args };
         let outcome = match name {
             "sage_list_harnesses" => decode_tool(args, |_: EmptyArgs| self.port.list_harnesses()),
@@ -102,7 +106,7 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
         }
     }
 
-    fn handle_tool_call(&self, params: Value, disconnect: Arc<Notify>) -> Value {
+    fn handle_tool_call(&self, params: Value, disconnect: Arc<WaitCancelToken>) -> Value {
         let (name, args) = match JsonRpcEnvelope::parse_tool_call_params(params) {
             Ok(parsed) => parsed,
             Err(err) => {

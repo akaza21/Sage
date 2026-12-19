@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use sage_db::database::Database;
@@ -14,6 +17,41 @@ use super::wire::{
 
 const MAX_WAIT_SECS: u64 = 30;
 const DEFAULT_WAIT_SECS: u64 = 20;
+
+/// Latched cancellation token for H4/N2 wait interruption so signals arriving
+/// before `select!` arms are never lost.
+#[derive(Default)]
+pub struct WaitCancelToken {
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl WaitCancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub async fn cancelled(&self) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
 
 pub(super) struct WaitContext<'a> {
     pub database: &'a Database,
@@ -69,7 +107,7 @@ pub(super) async fn wait_for_subthreads(
     project_id: &str,
     parent_chat_id: &str,
     args: &WaitArgs,
-    disconnect: Arc<Notify>,
+    disconnect: Arc<WaitCancelToken>,
 ) -> Result<WaitResult, DelegationError> {
     let wait_all = match args.wait_for.as_deref().unwrap_or("any") {
         "any" => false,
@@ -123,6 +161,12 @@ pub(super) async fn wait_for_subthreads(
         notified.as_mut().enable();
 
         let views = load_wait_targets(&ctx, project_id, parent_chat_id, &target_ids)?;
+        if disconnect.is_cancelled() {
+            return Ok(WaitResult {
+                timed_out: true,
+                subthreads: views,
+            });
+        }
         if views.is_empty() || matches_wait_condition(&views, wait_all, settled_only) {
             return Ok(WaitResult {
                 timed_out: false,
@@ -139,7 +183,7 @@ pub(super) async fn wait_for_subthreads(
                 let met = matches_wait_condition(&final_views, wait_all, settled_only);
                 return Ok(WaitResult { timed_out: !met, subthreads: final_views });
             }
-            _ = disconnect.notified() => {
+            _ = disconnect.cancelled() => {
                 let final_views = load_wait_targets(&ctx, project_id, parent_chat_id, &target_ids)?;
                 return Ok(WaitResult { timed_out: true, subthreads: final_views });
             }

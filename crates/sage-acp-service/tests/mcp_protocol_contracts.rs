@@ -36,8 +36,8 @@ use sage_acp_service::{
     ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
     RunnerError, SPAWN_NEXT_GUIDANCE, ServiceAgentsPort, ServiceHostConfig, SpawnArgs, SpawnResult,
     StoreArtifactsPort, SubthreadDeliveryView, SubthreadIdentityView, SubthreadView,
-    WAKE_BATCH_WINDOW, WaitArgs, WaitResult, WatchdogActionKind, WatchdogTracker,
-    commit_pending_subagent_updates, execute_parent_delivery, prepare_pending_subagent_updates,
+    WAKE_BATCH_WINDOW, WaitArgs, WaitCancelToken, WaitResult, WatchdogActionKind, WatchdogTracker,
+    execute_parent_delivery, prepare_pending_subagent_updates,
 };
 use sage_acp_store::{PrepareTurnCommand, open_migrated_database};
 use sage_browser::{BrowserMcpServer, BrowserScope, FakeBrowserCapability};
@@ -54,7 +54,6 @@ use sage_workbench_store::{
     offer_wake, transition_subthread_state,
 };
 use serde_json::{Value, json};
-use tokio::sync::Notify;
 
 struct RecordingRunner {
     harnesses: Vec<AdmittedHarness>,
@@ -302,7 +301,7 @@ impl AgentsOrchestrationPort for StubAgentsPort {
     fn wait_subthread(
         &self,
         _args: WaitArgs,
-        _disconnect: Arc<Notify>,
+        _disconnect: Arc<WaitCancelToken>,
     ) -> Result<WaitResult, DelegationError> {
         Ok(WaitResult {
             timed_out: false,
@@ -1247,7 +1246,9 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     };
     assert_eq!(capped_rows(), 1, "capped wake row must be deduplicated");
 
-    // N1: a failed dispatch_session_turn MUST leave capped updates pending!
+    // N1: a failed dispatch_session_turn MUST leave capped updates pending, while a
+    // successful send through the exact same AcpService pipeline commits batch 1 (8 children)
+    // and keeps the capped row offered for the remaining 2 children (N6).
     let service = AcpService::new_with_notification_sink_and_registry(
         db.clone(),
         Arc::new(NoopNotificationSink),
@@ -1255,67 +1256,83 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
         ServiceHostConfig::default(),
     )
     .unwrap();
-    service.set_child_runner(runner.clone());
     let user_prompt = sage_acp_core::Prompt::new("prompt", "Continue working").unwrap();
+    let make_intent = |prompt: sage_acp_core::Prompt| HostPromptIntent {
+        command: PrepareTurnCommand {
+            project_id: SageProjectId::parse(&project).unwrap(),
+            project_generation: ProjectGeneration::new(1).unwrap(),
+            chat_id: SageChatId::parse(&p_cap).unwrap(),
+            session_id: SageAgentSessionId::parse("s-cap").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            expected_projection_revision: ProjectionRevision::new(1).unwrap(),
+            client_intent_id: ClientIntentId::new(),
+            prompt,
+            now_millis: 100,
+        },
+        access_mode: SessionAccessMode::ReadOnly,
+    };
+
+    // With no runner attached, service short-circuits without attaching or querying.
+    let no_runner_sent = service
+        .dispatch_with_subagent_updates(make_intent(user_prompt.clone()), |intent| {
+            Ok::<_, ()>(intent.command.prompt.text.as_str().to_owned())
+        })
+        .unwrap();
+    assert_eq!(no_runner_sent, "Continue working");
+    assert_eq!(capped_rows(), 1);
+
+    service.set_child_runner(runner.clone());
     let failed_send = service.dispatch_session_turn(
         &BindingId::new("bindingId", "missing-binding").unwrap(),
-        HostPromptIntent {
-            command: PrepareTurnCommand {
-                project_id: SageProjectId::parse(&project).unwrap(),
-                project_generation: ProjectGeneration::new(1).unwrap(),
-                chat_id: SageChatId::parse(&p_cap).unwrap(),
-                session_id: SageAgentSessionId::parse("s-cap").unwrap(),
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                expected_projection_revision: ProjectionRevision::new(1).unwrap(),
-                client_intent_id: ClientIntentId::new(),
-                prompt: user_prompt.clone(),
-                now_millis: 100,
-            },
-            access_mode: SessionAccessMode::ReadOnly,
-        },
+        make_intent(user_prompt.clone()),
     );
     assert!(failed_send.is_err());
     assert_eq!(capped_rows(), 1, "failed send must NOT retire capped wake");
-    service.delegation().shutdown();
 
-    // N6: batch 1 attaches and commits first 8 children while keeping capped row offered.
-    let (batch1_prompt, batch1_refs) = prepare_pending_subagent_updates(
-        &db,
-        Some(runner.as_ref()),
-        &project,
-        &p_cap,
-        user_prompt.clone(),
-    )
-    .expect("batch 1 pending");
-    assert_eq!(batch1_refs.len(), 8);
-    assert!(batch1_prompt.text.as_str().contains("Sub-agent updates:"));
-    assert!(batch1_prompt.text.as_str().contains(&cap_children[0]));
-    commit_pending_subagent_updates(&db, &project, &p_cap, &batch1_refs).unwrap();
-    assert_eq!(capped_rows(), 1, "2 children still pending after batch 1");
-
-    // N6: batch 2 attaches and commits remaining 2 children and retires capped row.
-    let (batch2_prompt, batch2_refs) = prepare_pending_subagent_updates(
-        &db,
-        Some(runner.as_ref()),
-        &project,
-        &p_cap,
-        user_prompt.clone(),
-    )
-    .expect("batch 2 pending");
-    assert_eq!(batch2_refs.len(), 2);
-    assert!(batch2_prompt.text.as_str().contains(&cap_children[9]));
-    commit_pending_subagent_updates(&db, &project, &p_cap, &batch2_refs).unwrap();
-    assert_eq!(capped_rows(), 0, "capped row retired once all 10 delivered");
+    // N1: oversized prompt where with_preamble fails MUST return None and keep capped row offered.
+    let huge_prompt = sage_acp_core::Prompt::new("prompt", "a".repeat(99_990)).unwrap();
     assert!(
         prepare_pending_subagent_updates(
             &db,
             Some(runner.as_ref()),
             &project,
             &p_cap,
-            user_prompt,
+            huge_prompt,
         )
         .is_none()
     );
+    assert_eq!(
+        capped_rows(),
+        1,
+        "oversized prompt must NOT retire capped wake"
+    );
+
+    // N1 happy path + N6 batch 1: successful send attaches & commits first 8 children
+    // while keeping the capped row offered for the remaining 2.
+    let sent_batch1 = service
+        .dispatch_with_subagent_updates(make_intent(user_prompt.clone()), |intent| {
+            Ok::<_, ()>(intent.command.prompt.text.as_str().to_owned())
+        })
+        .unwrap();
+    assert!(sent_batch1.contains("Sub-agent updates:"));
+    assert!(sent_batch1.contains(&cap_children[0]));
+    assert_eq!(capped_rows(), 1, "2 children still pending after batch 1");
+
+    // N6 batch 2: next successful send attaches & commits remaining 2 children and retires capped row.
+    let sent_batch2 = service
+        .dispatch_with_subagent_updates(make_intent(user_prompt.clone()), |intent| {
+            Ok::<_, ()>(intent.command.prompt.text.as_str().to_owned())
+        })
+        .unwrap();
+    assert!(sent_batch2.contains(&cap_children[9]));
+    assert_eq!(capped_rows(), 0, "capped row retired once all 10 delivered");
+    let sent_batch3 = service
+        .dispatch_with_subagent_updates(make_intent(user_prompt), |intent| {
+            Ok::<_, ()>(intent.command.prompt.text.as_str().to_owned())
+        })
+        .unwrap();
+    assert_eq!(sent_batch3, "Continue working");
+    service.delegation().shutdown();
 
     handle.shutdown();
     let _ = sup_task.await;
@@ -1388,7 +1405,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
                     until: Some("settled".into()),
                     timeout_secs: Some(30),
                 },
-                Arc::new(Notify::new()),
+                Arc::new(WaitCancelToken::new()),
             )
             .await
             .unwrap()
@@ -1407,34 +1424,25 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
     assert!(!wait_res.timed_out);
     assert_eq!(wait_res.subthreads[0].state, SubthreadState::Completed);
 
-    // 2. Hardening H4: disconnect token immediately releases wait without waiting 30 s.
+    // 2. Hardening H4 + N2: latched WaitCancelToken cancels immediately even if signalled before wait_for starts.
     let c_disc = mk("Disconnect target", None);
-    let disconnect = Arc::new(Notify::new());
-    let h_disc = handle.clone();
-    let p_disc = project.clone();
-    let par_disc = parent.clone();
-    let cd_clone = c_disc.clone();
-    let disc_clone = Arc::clone(&disconnect);
-    let disc_waiter = tokio::spawn(async move {
-        h_disc
-            .wait_for(
-                &p_disc,
-                &par_disc,
-                &WaitArgs {
-                    subthread_ids: Some(vec![cd_clone]),
-                    wait_for: Some("all".into()),
-                    until: Some("settled".into()),
-                    timeout_secs: Some(30),
-                },
-                disc_clone,
-            )
-            .await
-            .unwrap()
-    });
-    tokio::task::yield_now().await;
-    disconnect.notify_waiters();
-    let disc_res = disc_waiter.await.unwrap();
-    assert!(disc_res.timed_out);
+    let disconnect = Arc::new(WaitCancelToken::new());
+    disconnect.cancel();
+    let pre_cancelled = handle
+        .wait_for(
+            &project,
+            &parent,
+            &WaitArgs {
+                subthread_ids: Some(vec![c_disc.clone()]),
+                wait_for: Some("all".into()),
+                until: Some("settled".into()),
+                timeout_secs: Some(30),
+            },
+            disconnect,
+        )
+        .await
+        .unwrap();
+    assert!(pre_cancelled.timed_out);
 
     // Drain c_wait's pending wake first so we measure F7 cancel_descendants strictly at 0 wakes.
     handle.sync().await;
@@ -1704,55 +1712,74 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     let sup_task = tokio::spawn(supervisor.run());
-    let observer = Arc::new(DelegationObserver::with_min_interval(
+    // R1 + N3: use the REAL production 5-second throttle observer with zero bypass.
+    let observer = Arc::new(DelegationObserver::new(
         Arc::new(NoopNotificationSink),
         handle.clone(),
-        Duration::ZERO,
     ));
-    let notifier = ProjectionNotifier::start(observer);
+    let notifier = ProjectionNotifier::start(Arc::clone(&observer) as Arc<dyn NotificationSink>);
 
-    let sage_workbench_store::CreateSubthreadOutcome::Created(c) = create_delegated_subthread(
-        &db,
-        CreateSubthreadInput {
-            project_id: &project,
-            parent_chat_id: &parent,
-            parent_turn_id: None,
-            title: "Long build",
-            initial_prompt: "Run cargo test",
-            role: "build",
-            binding_id: Some("codex"),
-            model_id: Some("gpt-6.1-sol"),
-            effort: None,
-            access_mode: "readOnly",
-            workspace_mode: WorkspaceMode::ReadOnly,
-            wake_mode: WakeMode::Always,
-            wait_reason: None,
-            client_request: None,
-        },
-        |_| "{}".into(),
-    )
-    .unwrap() else {
-        panic!("expected Created");
+    let mk_child = |title: &str| {
+        let sage_workbench_store::CreateSubthreadOutcome::Created(c) = create_delegated_subthread(
+            &db,
+            CreateSubthreadInput {
+                project_id: &project,
+                parent_chat_id: &parent,
+                parent_turn_id: None,
+                title,
+                initial_prompt: "Run cargo test",
+                role: "build",
+                binding_id: Some("codex"),
+                model_id: Some("gpt-6.1-sol"),
+                effort: None,
+                access_mode: "readOnly",
+                workspace_mode: WorkspaceMode::ReadOnly,
+                wake_mode: WakeMode::Always,
+                wait_reason: None,
+                client_request: None,
+            },
+            |_| "{}".into(),
+        )
+        .unwrap() else {
+            panic!("expected Created");
+        };
+        c.child_chat_id
     };
-    let child = c.child_chat_id;
+
+    let child = mk_child("Long build");
     seed_session(&db, &project, &child, "s-c", "codex", "gpt-6.1-sol", false);
     seed_turn(&db, &project, &child, "s-c", "t-c", 0, "i-c", "running");
     handle.notify_turn_notice(project.clone(), child.clone());
     handle.sync().await;
     assert!(handle.is_tracked_active_child(&child));
 
-    let make_event = |rev: u64| sage_acp_core::ProjectionChangedV1 {
+    let make_event = |cid: &str, sid: &str, rev: u64| sage_acp_core::ProjectionChangedV1 {
         project_id: SageProjectId::parse(&project).unwrap(),
-        chat_id: SageChatId::parse(&child).unwrap(),
-        session_id: SageAgentSessionId::parse("s-c").unwrap(),
+        chat_id: SageChatId::parse(cid).unwrap(),
+        session_id: SageAgentSessionId::parse(sid).unwrap(),
         projection_revision: ProjectionRevision::new(rev).unwrap(),
         child_projection_epoch: 0,
     };
 
-    // Stream progress through real ProjectionNotifier every 300 s up to 900 s (15 min > 600 s model timeout).
-    for rev in 1..=3 {
+    // N3: 20 rapid streaming commits within < 5 s MUST be throttled to strictly 1 forward.
+    for rev in 1..=20 {
+        notifier
+            .publish_committed(make_event(&child, "s-c", rev))
+            .unwrap();
+    }
+    handle.sync().await;
+    assert_eq!(
+        observer.forwarded_progress_count(),
+        1,
+        "5s throttle must collapse 20 rapid commits into 1 forward"
+    );
+
+    // Stream progress every 300 s (> 5 s throttle) up to 900 s (15 min > 600 s model timeout).
+    for rev in 21..=23 {
         handle.advance_clock(Duration::from_secs(300)).await;
-        notifier.publish_committed(make_event(rev)).unwrap();
+        notifier
+            .publish_committed(make_event(&child, "s-c", rev))
+            .unwrap();
         handle.sync().await;
         let row = get_delegated_subthread(&db, &project, &child)
             .unwrap()
@@ -1760,32 +1787,37 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
         assert_eq!(row.state, SubthreadState::Running);
         assert!(!handle.is_stalled(&child));
     }
+    let count_before_tool = observer.forwarded_progress_count();
+    assert_eq!(count_before_tool, 4);
 
-    // Switch turn into waitingTool: must survive 700 s (> 600 s model cap, < 1800 s tool cap).
+    // R1: switch turn into waitingTool IMMEDIATELY (< 5 s after rev 23, so the observer
+    // 5 s throttle DROPS rev 24!). Going silent for 700 s MUST still honor the 30-min
+    // tool budget and keep the child Running.
     db.write_connection()
         .unwrap()
         .execute("UPDATE turns SET state='waitingTool' WHERE id='t-c'", [])
         .unwrap();
-    notifier.publish_committed(make_event(4)).unwrap();
+    notifier
+        .publish_committed(make_event(&child, "s-c", 24))
+        .unwrap();
     handle.sync().await;
+    assert_eq!(
+        observer.forwarded_progress_count(),
+        count_before_tool,
+        "rev 24 must be dropped by real 5 s throttle to exercise R1 recovery"
+    );
     handle.advance_clock(Duration::from_secs(700)).await;
     assert_eq!(
         get_delegated_subthread(&db, &project, &child)
             .unwrap()
             .unwrap()
             .state,
-        SubthreadState::Running
+        SubthreadState::Running,
+        "R1: throttled waitingTool transition must still get 30-min tool budget"
     );
 
-    // N3: verify default 5s observer throttle collapses rapid bursts without saturating supervisor.
-    let throttled = DelegationObserver::new(Arc::new(NoopNotificationSink), handle.clone());
-    for rev in 5..25 {
-        throttled.observe_committed_projection(&make_event(rev));
-    }
-    handle.sync().await;
-
-    // Exceeding 1800 s tool silence after the forwarded rev=5 progress times out and cancels via runner.
-    handle.advance_clock(Duration::from_secs(1_805)).await;
+    // Exceeding 1800 s tool silence times out and cancels via runner.
+    handle.advance_clock(Duration::from_secs(1_150)).await;
     assert_eq!(
         get_delegated_subthread(&db, &project, &child)
             .unwrap()
@@ -1800,6 +1832,52 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
             .unwrap()
             .iter()
             .any(|owner| owner.chat_id == child)
+    );
+
+    // R1 reverse: child enters waitingTool (forwarded), then returns to running within < 5 s
+    // (dropped by 5 s throttle) and stalls -> MUST time out at 10-min model budget (605 s).
+    let child2 = mk_child("Tool then stuck model");
+    seed_session(
+        &db,
+        &project,
+        &child2,
+        "s-c2",
+        "codex",
+        "gpt-6.1-sol",
+        false,
+    );
+    seed_turn(
+        &db,
+        &project,
+        &child2,
+        "s-c2",
+        "t-c2",
+        0,
+        "i-c2",
+        "waitingTool",
+    );
+    handle.notify_turn_notice(project.clone(), child2.clone());
+    handle.sync().await;
+    notifier
+        .publish_committed(make_event(&child2, "s-c2", 1))
+        .unwrap();
+    handle.sync().await;
+    db.write_connection()
+        .unwrap()
+        .execute("UPDATE turns SET state='running' WHERE id='t-c2'", [])
+        .unwrap();
+    notifier
+        .publish_committed(make_event(&child2, "s-c2", 2))
+        .unwrap();
+    handle.sync().await;
+    handle.advance_clock(Duration::from_secs(605)).await;
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &child2)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::TimedOut,
+        "R1 reverse: throttled waitingTool->running transition must revert to 10-min model budget"
     );
 
     notifier.shutdown().await;
@@ -1899,8 +1977,9 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
         started.elapsed()
     );
 
-    // N2: sending an MCP notifications/cancelled frame mid-wait MUST release the 30s wait
-    // promptly without spinning, leaving the TCP framing intact for subsequent calls.
+    // N2: a non-cancel ping sent mid-wait MUST be queued without cancelling the wait,
+    // while a matching notifications/cancelled (even coalesced in the same TCP write)
+    // releases the wait promptly and preserves framing for subsequent calls.
     let mut cancel_client = TcpStream::connect(&addr).unwrap();
     cancel_client
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -1915,7 +1994,7 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
             "method": "tools/call",
             "params": {
                 "name": "sage_wait_subthread",
-                "arguments": { "subthreadIds": [child_id], "timeoutSecs": 30 }
+                "arguments": { "subthreadIds": [&child_id], "timeoutSecs": 30 }
             }
         })
     )
@@ -1930,17 +2009,27 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(cancel_registered, "second wait never registered");
+    // Send a non-cancel ping mid-wait: waiter MUST stay active!
+    writeln!(
+        cancel_client,
+        "{}",
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" })
+    )
+    .unwrap();
+    cancel_client.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(
+        handle.waiter_count(),
+        1,
+        "non-cancel ping must NOT prematurely end sage_wait_subthread"
+    );
+
+    // Now send matching notifications/cancelled -> wait releases promptly and queued ping is answered.
     let cancel_start = std::time::Instant::now();
     writeln!(
         cancel_client,
         "{}",
         json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } })
-    )
-    .unwrap();
-    writeln!(
-        cancel_client,
-        "{}",
-        json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" })
     )
     .unwrap();
     cancel_client.flush().unwrap();
@@ -1960,6 +2049,41 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     let ping_reply: Value = serde_json::from_str(&ping_reply_line).unwrap();
     assert_eq!(ping_reply["id"], 3);
     assert_eq!(ping_reply["result"], json!({}));
+
+    // N2 coalesced same-segment cancel (BufReader buffer + pre-select latch):
+    let mut burst_client = TcpStream::connect(&addr).unwrap();
+    burst_client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let coalesced = format!(
+        "{token}\n{}\n{}\n{}\n",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {
+                "name": "sage_wait_subthread",
+                "arguments": { "subthreadIds": [&child_id], "timeoutSecs": 30 }
+            }
+        }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 20 } }),
+        json!({ "jsonrpc": "2.0", "id": 21, "method": "ping" }),
+    );
+    let burst_start = std::time::Instant::now();
+    burst_client.write_all(coalesced.as_bytes()).unwrap();
+    burst_client.flush().unwrap();
+    let mut burst_reader = BufReader::new(burst_client);
+    let mut b_wait = String::new();
+    let mut b_ping = String::new();
+    assert!(burst_reader.read_line(&mut b_wait).unwrap() > 0);
+    assert!(burst_reader.read_line(&mut b_ping).unwrap() > 0);
+    assert!(burst_start.elapsed() < Duration::from_secs(3));
+    let bw: Value = serde_json::from_str(&b_wait).unwrap();
+    assert_eq!(bw["id"], 20);
+    assert_eq!(bw["result"]["structuredContent"]["timedOut"], true);
+    let bp: Value = serde_json::from_str(&b_ping).unwrap();
+    assert_eq!(bp["id"], 21);
+    assert_eq!(bp["result"], json!({}));
 
     // F3: stopping the host wakes accept and joins the listener thread cleanly.
     stop_handle.stop();
@@ -2048,7 +2172,7 @@ async fn default_wait_ignores_already_settled_sibling_and_cleans_waiters() {
                     until: Some("settled".into()),
                     timeout_secs: Some(30),
                 },
-                Arc::new(Notify::new()),
+                Arc::new(WaitCancelToken::new()),
             )
             .await
             .unwrap()
