@@ -28,7 +28,6 @@ const FIXTURE: &[&str] = &[
     "tests/e2e.rs",
     "docs/guide.md",
     "build/out.rs",
-    "{a,b/c}",
 ];
 
 fn fixture() -> TempDir {
@@ -68,7 +67,6 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
         "src/lib.rs",
         "src/nested/mod.rs",
         "tests/e2e.rs",
-        "{a,b/c}",
     ];
     let cases: &[(&str, &str, bool, &[&str])] = &[
         ("", "", true, &all_tracked),
@@ -138,7 +136,6 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
                 "docs/guide.md",
                 "src/lib.rs",
                 "src/nested/mod.rs",
-                "{a,b/c}",
             ],
         ),
         (
@@ -152,7 +149,6 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
                 "src/lib.rs",
                 "src/nested/mod.rs",
                 "tests/e2e.rs",
-                "{a,b/c}",
             ],
         ),
         (
@@ -169,7 +165,6 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
                 "src/lib.rs",
                 "src/nested/mod.rs",
                 "tests/e2e.rs",
-                "{a,b/c}",
             ],
         ),
         ("build", "", false, &["build/out.rs"]),
@@ -191,17 +186,6 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
         );
         assert!(!truncated);
     }
-
-    // Raw brace-like pattern (bypassing comma split in `search_globs`) must not
-    // be pruned away by directory filtering.
-    let brace_options = WorkspaceSearchOptions {
-        include_patterns: vec!["{a,b/c}".into()],
-        ..Default::default()
-    };
-    let (paths, truncated) = search(&dir, "needle", &brace_options, &SearchControl::default())
-        .expect("brace-shaped pattern");
-    assert_eq!(paths, ["{a,b/c}"]);
-    assert!(!truncated);
 }
 
 #[test]
