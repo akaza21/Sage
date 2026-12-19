@@ -1,0 +1,372 @@
+//! Black-box GPUI contracts for PR #722:
+//! 1. `PR05-PRE-1`: Clicking toast cards or their `X` buttons never dismisses open modals.
+//! 2. `PR06d-R1-O7` + Owner directive: Overview `Artifacts` excludes `Changed Files`, and both
+//!    Overview toggle icons (`titlebar-overview` and narrow `hdr-overview-primary`) paint zero
+//!    accent-colored numeric badge quads in the rendered GPUI scene.
+
+use std::path::PathBuf;
+
+use gpui::{
+    AppContext as _, Background, Bounds, Context, IntoElement, Modifiers, Pixels, Render,
+    TestAppContext, VisualTestContext, Window, px, size,
+};
+use sage_acp_protocol::contract::{
+    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId, SageRootId,
+    SageTurnId,
+};
+use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
+use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection};
+use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, WorkbenchState};
+use sage_ui_model::ChatViewModelCache;
+use sage_workbench_store::UiTheme;
+
+struct Host(gpui::Entity<WorkbenchView>);
+
+impl Render for Host {
+    fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.clone()
+    }
+}
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+}
+
+fn click_sel(vcx: &mut VisualTestContext, sel: &'static str) {
+    let b = vcx.debug_bounds(sel).expect(sel);
+    vcx.simulate_click(b.center(), Modifiers::default());
+    settle(vcx);
+}
+
+fn has_accent_quad_near(
+    vcx: &mut VisualTestContext,
+    target: Bounds<Pixels>,
+    accent: gpui::Hsla,
+) -> bool {
+    let expected = Background::from(accent);
+    vcx.update(|w, _| {
+        let scale = w.scale_factor();
+        let pad = 4.5 * scale;
+        let x0 = f32::from(target.origin.x) * scale - pad;
+        let y0 = f32::from(target.origin.y) * scale - pad;
+        let x1 = f32::from(target.origin.x + target.size.width) * scale + pad;
+        let y1 = f32::from(target.origin.y + target.size.height) * scale + pad;
+        w.painted_quads().into_iter().any(|q| {
+            if q.background != expected {
+                return false;
+            }
+            let qx0 = q.bounds.origin.x.0;
+            let qy0 = q.bounds.origin.y.0;
+            let qx1 = qx0 + q.bounds.size.width.0;
+            let qy1 = qy0 + q.bounds.size.height.0;
+            qx0 < x1 && qx1 > x0 && qy0 < y1 && qy1 > y0
+        })
+    })
+}
+
+struct Bench<'a> {
+    base: PathBuf,
+    rt: BackendRuntime,
+    state: gpui::Entity<WorkbenchState>,
+    project_id: String,
+    chat_a: String,
+    chat_b: String,
+    vcx: &'a mut VisualTestContext,
+}
+
+impl Drop for Bench<'_> {
+    fn drop(&mut self) {
+        self.rt.shutdown_background_workers();
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn open_bench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
+    cx.background_executor.allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let base = std::env::temp_dir().join(format!("sage-order3-{}", uuid::Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&profile).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let project_id = proj.id.clone();
+    let chat_a = rt.create_chat(&proj.id).unwrap();
+    let chat_b = rt.create_chat(&proj.id).unwrap();
+    let (st_rt, st_chat) = (rt.clone(), chat_a.clone());
+    let state = cx.new(move |cx| {
+        let mut s = WorkbenchState::new(st_rt);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.active_project = Some(proj);
+        s.sidebar_collapsed = true;
+        s.select_chat(st_chat, cx);
+        s
+    });
+    let st_win = state.clone();
+    let (_host, vcx) =
+        cx.add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(st_win, w, cx))));
+    vcx.simulate_resize(size(px(w), px(760.0)));
+    settle(vcx);
+    Bench {
+        base,
+        rt,
+        state,
+        project_id,
+        chat_a,
+        chat_b,
+        vcx,
+    }
+}
+
+#[gpui::test]
+fn pr05_pre_1_toast_interaction_and_dismiss_never_close_modal_overlay(cx: &mut TestAppContext) {
+    let bench = open_bench(cx, 1280.0);
+    for overlay in [ActiveOverlay::SettingsModal, ActiveOverlay::CommandPalette] {
+        let toast_id = bench.state.update(bench.vcx, |s, cx| {
+            s.overlay = Some(overlay);
+            s.push_toast("Saved harness settings", false);
+            s.undo_archive = Some(ArchivedUndo {
+                project_id: bench.project_id.clone(),
+                chat_id: bench.chat_b.clone(),
+                title: "Archived chat".into(),
+            });
+            cx.notify();
+            s.toasts.last().unwrap().id
+        });
+        settle(bench.vcx);
+
+        let card_sel: &'static str = Box::leak(format!("toast-card-{toast_id}").into_boxed_str());
+        let dismiss_sel: &'static str =
+            Box::leak(format!("toast-dismiss-{toast_id}").into_boxed_str());
+
+        click_sel(bench.vcx, card_sel);
+        assert_eq!(
+            bench.state.read_with(bench.vcx, |s, _| s.overlay),
+            Some(overlay)
+        );
+
+        click_sel(bench.vcx, dismiss_sel);
+        assert_eq!(
+            bench.state.read_with(bench.vcx, |s, _| s.overlay),
+            Some(overlay)
+        );
+        assert!(bench.state.read_with(bench.vcx, |s, _| s.toasts.is_empty()));
+
+        click_sel(bench.vcx, "toast-undo-archive-dismiss");
+        assert_eq!(
+            bench.state.read_with(bench.vcx, |s, _| s.overlay),
+            Some(overlay)
+        );
+        assert!(
+            bench
+                .state
+                .read_with(bench.vcx, |s, _| s.undo_archive.is_none())
+        );
+    }
+}
+
+#[gpui::test]
+fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppContext) {
+    let bench = open_bench(cx, 1280.0);
+    let chat_a = bench.chat_a.clone();
+    let mut page = bench.rt.load_chat_page(&bench.project_id, &chat_a).unwrap();
+    let sid = SageAgentSessionId::parse("sess-o7").unwrap();
+    let tid = SageTurnId::parse("t-o7-edit").unwrap();
+    let edited = |id: &str, ordinal: u64, rel: &str| ItemProjection {
+        id: SageItemId::parse(id).unwrap(),
+        project_id: page.project_id.clone(),
+        chat_id: page.chat_id.clone(),
+        session_id: sid.clone(),
+        turn_id: tid.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: ItemLifecycle::Completed,
+        tool_state: Some(ToolState::Completed),
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1_000,
+        updated_at: 4_000,
+        terminal_at: Some(4_000),
+        content: ItemContent::ToolCall {
+            presentation: ToolPresentation::Edit {
+                label: SafeText::new("lbl", format!("Edited {rel}")).unwrap(),
+                resources: BoundedVec::new(
+                    "res",
+                    vec![SafeResourceLocation::Resource {
+                        resource: SafeResourceRef {
+                            root_id: SageRootId::parse("root-a").unwrap(),
+                            relative_path: SafeText::new("rel", rel).unwrap(),
+                        },
+                    }],
+                )
+                .unwrap(),
+                additions: Some(4),
+                deletions: Some(1),
+                preview_hunk: None,
+            },
+            input_summary: None,
+            output_summary: None,
+        },
+    };
+    let items = vec![
+        edited("i-o7-a", 1, "src/a.rs"),
+        edited("i-o7-b", 2, "src/b.rs"),
+    ];
+    page.turns = BoundedVec::new(
+        "turns",
+        vec![TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid,
+            session_id: sid,
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            state: TurnState::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at: 4_000,
+            terminal_at: Some(4_000),
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new("items", items).unwrap(),
+            activities: BoundedVec::default(),
+            browser_operations: BoundedVec::default(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        }],
+    )
+    .unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.chat_pages
+            .insert(chat_a.clone(), LoadedChat { page, cache, view });
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    settle(bench.vcx);
+
+    // 1. PR06d-R1-O7 + O3-9: Overview is mounted, Changed Files stays visible in Changes,
+    //    and changed files alone never fabricate an Artifacts row (`ov-art-0`).
+    assert!(
+        bench.vcx.debug_bounds("overview-panel").is_some(),
+        "overview panel must be mounted before asserting Artifacts absence"
+    );
+    assert!(
+        bench.vcx.debug_bounds("ov-surf-changes-diff").is_some(),
+        "Overview Changes row must render +/- totals for the 2 edited files"
+    );
+    assert!(bench.vcx.debug_bounds("ov-art-0").is_none());
+
+    for (id, kind, content, now_ms) in [
+        ("art-1", ArtifactKind::Markdown, "# One", 1_000),
+        (
+            "art-2",
+            ArtifactKind::Html,
+            "<html><body>Two</body></html>",
+            2_000,
+        ),
+    ] {
+        bench
+            .rt
+            .upsert_chat_artifact(&CreateArtifactInput {
+                id: id.into(),
+                project_id: bench.project_id.clone(),
+                chat_id: chat_a.clone(),
+                turn_id: None,
+                title: id.into(),
+                kind,
+                language: None,
+                summary: String::new(),
+                content: content.into(),
+                actionable: false,
+                now_ms,
+            })
+            .unwrap();
+    }
+    let ev = BackendEvent::ArtifactsChanged {
+        project_id: bench.project_id.clone(),
+        chat_id: chat_a,
+    };
+    bench.state.update(bench.vcx, |s, cx| {
+        s.handle_backend_event(ev, cx);
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    settle(bench.vcx);
+
+    assert!(bench.vcx.debug_bounds("overview-panel").is_some());
+    assert!(bench.vcx.debug_bounds("ov-surf-changes-diff").is_some());
+    assert!(bench.vcx.debug_bounds("ov-art-0").is_some());
+    assert!(bench.vcx.debug_bounds("ov-art-1").is_some());
+    assert!(
+        bench.vcx.debug_bounds("ov-art-2").is_none(),
+        "Artifacts section must not append a synthetic Changed Files row"
+    );
+
+    // 2. Owner directive: Neither Titlebar nor narrow header Overview toggle paints an accent
+    //    badge quad in either Dark or Light theme.
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
+        bench.state.update(bench.vcx, |s, cx| {
+            s.theme = theme;
+            s.sidebar_collapsed = true;
+            s.right_pane_open = false;
+            cx.notify();
+        });
+        settle(bench.vcx);
+
+        let accent = bench.state.read_with(bench.vcx, |s, _| s.palette().accent);
+        assert!(
+            bench.vcx.update(|w, _| w
+                .painted_quads()
+                .into_iter()
+                .any(|q| q.background == Background::from(accent))),
+            "sanity ({theme:?}): painted scene contains palette.accent quads"
+        );
+        let tb_ov = bench
+            .vcx
+            .debug_bounds("titlebar-overview")
+            .expect("titlebar-overview");
+        assert!(
+            !has_accent_quad_near(bench.vcx, tb_ov, accent),
+            "titlebar Overview icon must not paint an accent badge quad ({theme:?})"
+        );
+        click_sel(bench.vcx, "titlebar-overview");
+        assert!(!bench.state.read_with(bench.vcx, |s, _| s.overview_open));
+        click_sel(bench.vcx, "titlebar-overview");
+        assert!(bench.state.read_with(bench.vcx, |s, _| s.overview_open));
+
+        bench.vcx.simulate_resize(size(px(946.0), px(760.0)));
+        bench.state.update(bench.vcx, |s, cx| {
+            s.sidebar_collapsed = false;
+            cx.notify();
+        });
+        settle(bench.vcx);
+        let hdr_ov = bench
+            .vcx
+            .debug_bounds("hdr-overview-primary")
+            .expect("hdr-overview-primary");
+        assert!(
+            !has_accent_quad_near(bench.vcx, hdr_ov, accent),
+            "narrow header Overview icon must not paint an accent badge quad ({theme:?})"
+        );
+        click_sel(bench.vcx, "hdr-overview-primary");
+        assert!(bench.vcx.debug_bounds("overview-panel").is_some());
+        click_sel(bench.vcx, "hdr-overview-primary");
+    }
+}
