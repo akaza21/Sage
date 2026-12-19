@@ -245,6 +245,9 @@ pub(super) fn render_toasts(
         let (restore_st, dismiss_st) = (state.clone(), state.clone());
         h_flex()
             .id("toast-undo-archive")
+            .debug_selector(|| "toast-undo-archive".into())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .items_center()
             .justify_between()
             .gap_2()
@@ -293,13 +296,22 @@ pub(super) fn render_toasts(
                             }),
                     )
                     .child(
-                        ghost_icon_button("toast-undo-archive-dismiss", IconName::Close, "Dismiss")
-                            .on_click(move |_, _, cx| {
-                                dismiss_st.update(cx, |s, cx| {
-                                    s.undo_archive = None;
-                                    cx.notify();
-                                });
-                            }),
+                        div()
+                            .flex_shrink_0()
+                            .debug_selector(|| "toast-undo-archive-dismiss".into())
+                            .child(
+                                ghost_icon_button(
+                                    "toast-undo-archive-dismiss",
+                                    IconName::Close,
+                                    "Dismiss",
+                                )
+                                .on_click(move |_, _, cx| {
+                                    dismiss_st.update(cx, |s, cx| {
+                                        s.undo_archive = None;
+                                        cx.notify();
+                                    });
+                                }),
+                            ),
                     ),
             )
     });
@@ -335,6 +347,9 @@ pub(super) fn render_toasts(
             };
             h_flex()
                 .id(("toast", id))
+                .debug_selector(move || format!("toast-card-{id}"))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .items_center()
                 .justify_between()
                 .gap_2()
@@ -363,14 +378,19 @@ pub(super) fn render_toasts(
                         ),
                 )
                 .child(
-                    ghost_icon_button(
-                        ("toast-dismiss", id),
-                        IconName::Close,
-                        "Dismiss notification",
-                    )
-                    .on_click(move |_, _, cx| {
-                        dismiss_state.update(cx, |s, cx| s.dismiss_toast(id, cx));
-                    }),
+                    div()
+                        .flex_shrink_0()
+                        .debug_selector(move || format!("toast-dismiss-{id}"))
+                        .child(
+                            ghost_icon_button(
+                                ("toast-dismiss", id),
+                                IconName::Close,
+                                "Dismiss notification",
+                            )
+                            .on_click(move |_, _, cx| {
+                                dismiss_state.update(cx, |s, cx| s.dismiss_toast(id, cx));
+                            }),
+                        ),
                 )
         }))
 }

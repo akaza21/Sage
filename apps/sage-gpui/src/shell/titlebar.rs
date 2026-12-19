@@ -171,7 +171,6 @@ fn render_right(
     let mode = snap.window_mode;
     let is_agent = mode == WorkbenchWindowMode::Agent;
     let ov_open = snap.overview_visible();
-    let ov_count = super::overview_unit_count(snap);
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
     let terminal_open = snap.terminal_open;
@@ -193,6 +192,7 @@ fn render_right(
             this.child(
                 div()
                     .relative()
+                    .debug_selector(|| "titlebar-overview".into())
                     .child(
                         svg_chrome_btn(
                             "titlebar-overview",
@@ -205,27 +205,7 @@ fn render_right(
                         .on_click(move |_, _, cx| {
                             ov_st.update(cx, |s, cx| s.toggle_overview(cx));
                         }),
-                    )
-                    .when(ov_count > 0, |wrap| {
-                        wrap.child(
-                            div()
-                                .absolute()
-                                .top(px(1.0))
-                                .right(px(1.0))
-                                .min_w(px(14.0))
-                                .h(px(14.0))
-                                .px(px(3.0))
-                                .rounded_full()
-                                .bg(palette.accent)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(9.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text_inverse)
-                                .child(ov_count.to_string()),
-                        )
-                    }),
+                    ),
             )
             .child(
                 div()
