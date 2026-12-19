@@ -12,11 +12,13 @@ use sage_workbench_store::PullRequestRecord;
 
 use crate::{
     Inner, RepoStateEvent, RepoStateService,
-    forge::{ForgeStatus, PrKey, parse_pr_url},
+    forge::{ForgeStatus, PrKey, parse_pr_url, parse_remote_url},
     pr_refresh,
     prs::{
-        MAX_BATCHES_PER_TICK, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK, placeholder, restore,
+        BranchTarget, MAX_BATCHES_PER_TICK, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK,
+        placeholder, restore,
     },
+    remote_url,
 };
 
 /// Loads persisted links off the caller's thread, then starts the TTL tick.
@@ -57,6 +59,7 @@ impl RepoStateService {
         let inner = self.inner();
         let keys: Vec<PrKey> = urls.iter().filter_map(|url| parse_pr_url(url)).collect();
         let mut added = Vec::new();
+        let mut touched = Vec::new();
         {
             let mut state = inner.prs.lock();
             state.ensure_chat_slot(chat_id);
@@ -69,7 +72,10 @@ impl RepoStateService {
                     .get(chat_id)
                     .is_some_and(|links| links.contains(&key))
                 {
-                    state.touch(&key);
+                    state.touch_chat_key(chat_id, &key);
+                    if touched.len() < MAX_URLS_PER_LINK {
+                        touched.push(key);
+                    }
                     continue;
                 }
                 if state
@@ -86,9 +92,12 @@ impl RepoStateService {
                 added.push(key);
             }
         }
-        if let (Some(settings), false) = (inner.settings.clone(), added.is_empty()) {
+        if let Some(settings) = inner.settings.clone()
+            && (!added.is_empty() || !touched.is_empty())
+        {
             let chat = chat_id.to_owned();
-            let records: Vec<PullRequestRecord> = added.iter().map(placeholder).collect();
+            let records: Vec<PullRequestRecord> =
+                touched.iter().chain(&added).map(placeholder).collect();
             inner.runtime.spawn_blocking(move || {
                 for record in records {
                     let _ = settings.link_chat_pull_request(&chat, &record);
@@ -172,4 +181,68 @@ impl RepoStateService {
     pub fn forge_status(&self, host: &str) -> ForgeStatus {
         self.inner().forge.status(host)
     }
+
+    /// Shows `project_id`'s current-branch pull requests while subscribed
+    /// (`None` unsubscribes). The query rides the next batched window.
+    pub fn subscribe_branch_pull_requests(&self, project_id: Option<&str>) {
+        let inner = Arc::clone(self.inner());
+        let (generation, was_subscribed) = {
+            let mut state = inner.prs.lock();
+            state.branch_sub_gen = state.branch_sub_gen.wrapping_add(1);
+            let was_subscribed = state.branch.is_some();
+            if project_id.is_none() {
+                state.branch = None;
+                state.branch_keys.clear();
+                state.branch_due = None;
+            }
+            (state.branch_sub_gen, was_subscribed)
+        };
+        let Some(project_id) = project_id.map(str::to_owned) else {
+            if was_subscribed {
+                inner.emit(RepoStateEvent::PullRequestsChanged);
+            }
+            return;
+        };
+        let snapshot = self.snapshot(&project_id);
+        self.inner().runtime.spawn_blocking(move || {
+            let target = snapshot.and_then(|snap| branch_target(&inner, &snap));
+            let changed = {
+                let mut state = inner.prs.lock();
+                if state.branch_sub_gen != generation {
+                    return;
+                }
+                let changed = state.branch != target;
+                if changed {
+                    state.branch = target;
+                    state.branch_keys.clear();
+                    state.branch_due = None;
+                }
+                changed
+            };
+            if changed {
+                inner.emit(RepoStateEvent::PullRequestsChanged);
+            }
+            pr_refresh::refresh_due(&inner, usize::MAX, false);
+        });
+    }
+}
+
+fn branch_target(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Option<BranchTarget> {
+    let roots = (inner.roots)(&snapshot.project_id).ok()?;
+    snapshot.status.roots.iter().find_map(|status| {
+        let branch = status.branch.clone()?;
+        let root = roots.iter().find(|r| r.root_id == status.root_id)?;
+        let remote_name = status
+            .upstream
+            .as_deref()
+            .and_then(|upstream| upstream.split('/').next())
+            .unwrap_or("origin");
+        let url =
+            remote_url(&root.path, remote_name).or_else(|| remote_url(&root.path, "origin"))?;
+        Some(BranchTarget {
+            project_id: snapshot.project_id.clone(),
+            remote: parse_remote_url(&url)?,
+            branch,
+        })
+    })
 }

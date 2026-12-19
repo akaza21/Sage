@@ -329,7 +329,7 @@ impl SettingsStore {
             .execute(
                 "INSERT INTO chat_pull_request_links (chat_id, host, repo, number, linked_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT DO NOTHING",
+                 ON CONFLICT(chat_id, host, repo, number) DO UPDATE SET linked_at_ms = excluded.linked_at_ms",
                 params![chat_id, host, repo, number, now_ms()],
             )
             .db()?;

@@ -4,7 +4,7 @@
 //! failures back off 1 → 15 min, a rate limit until its reset).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -23,6 +23,7 @@ pub(crate) const MAX_LINKED_CHATS: usize = 512;
 pub(crate) const MAX_URLS_PER_LINK: usize = 8;
 const MAX_GH_PROCESSES: usize = 2;
 const MAX_COMPACT_REPOS: usize = 64;
+const COMPACT_TTL: Duration = Duration::from_secs(15 * 60);
 const ACTIVE_TTL: Duration = Duration::from_secs(120);
 const SETTLED_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKOFF_SECS: [u64; 5] = [60, 120, 240, 480, 900];
@@ -50,6 +51,7 @@ pub(crate) struct BranchTarget {
 pub(crate) struct PrState {
     pub(crate) entries: HashMap<PrKey, PrEntry>,
     pub(crate) links: HashMap<String, Vec<PrKey>>,
+    pub(crate) chat_touched: HashMap<String, u64>,
     pub(crate) branch: Option<BranchTarget>,
     pub(crate) branch_keys: Vec<PrKey>,
     pub(crate) branch_due: Option<Instant>,
@@ -58,8 +60,8 @@ pub(crate) struct PrState {
     /// an unsubscribed or superseded branch.
     pub(crate) branch_sub_gen: u64,
     pub(crate) touch_seq: u64,
-    /// Repositories whose batch previously overflowed stdout and should omit `bodyText`.
-    pub(crate) compact_repos: HashSet<(String, String, String)>,
+    /// Repositories whose batch overflowed stdout and omit `bodyText` until expiry.
+    pub(crate) compact_repos: HashMap<(String, String, String), Instant>,
 }
 
 pub(crate) struct PrRegistry {
@@ -98,22 +100,23 @@ impl PrState {
         self.touch_seq
     }
 
-    pub(crate) fn touch(&mut self, key: &PrKey) {
+    pub(crate) fn touch_chat_key(&mut self, chat_id: &str, key: &PrKey) {
         let seq = self.next_touch();
         if let Some(entry) = self.entries.get_mut(key) {
             entry.last_touched = seq;
         }
+        if self.links.contains_key(chat_id) {
+            self.chat_touched.insert(chat_id.to_owned(), seq);
+        }
     }
 
-    pub(crate) fn note_compact_repo(&mut self, host: &str, owner: &str, repo: &str) {
+    pub(crate) fn note_compact_repo(&mut self, host: &str, owner: &str, repo: &str, now: Instant) {
+        self.compact_repos.retain(|_, until| *until > now);
         let key = (host.to_owned(), owner.to_owned(), repo.to_owned());
-        if self.compact_repos.contains(&key) {
-            return;
-        }
-        if self.compact_repos.len() >= MAX_COMPACT_REPOS {
+        if !self.compact_repos.contains_key(&key) && self.compact_repos.len() >= MAX_COMPACT_REPOS {
             self.compact_repos.clear();
         }
-        self.compact_repos.insert(key);
+        self.compact_repos.insert(key, now + COMPACT_TTL);
     }
 
     pub(crate) fn ensure_chat_slot(&mut self, chat_id: &str) {
@@ -122,20 +125,16 @@ impl PrState {
         }
         let lru_chat = self
             .links
-            .iter()
-            .min_by_key(|(_, keys)| {
-                keys.iter()
-                    .filter_map(|k| self.entries.get(k).map(|e| e.last_touched))
-                    .max()
-                    .unwrap_or(0)
-            })
-            .map(|(chat, _)| chat.clone());
-        if let Some(chat) = lru_chat
-            && let Some(keys) = self.links.remove(&chat)
-        {
-            for key in keys {
-                if let Some(entry) = self.entries.get_mut(&key) {
-                    entry.link_refs = entry.link_refs.saturating_sub(1);
+            .keys()
+            .min_by_key(|chat| self.chat_touched.get(*chat).copied().unwrap_or(0))
+            .cloned();
+        if let Some(chat) = lru_chat {
+            self.chat_touched.remove(&chat);
+            if let Some(keys) = self.links.remove(&chat) {
+                for key in keys {
+                    if let Some(entry) = self.entries.get_mut(&key) {
+                        entry.link_refs = entry.link_refs.saturating_sub(1);
+                    }
                 }
             }
         }
@@ -147,6 +146,7 @@ impl PrState {
             entry.link_refs = entry.link_refs.saturating_add(1);
             entry.last_touched = seq;
         }
+        self.chat_touched.insert(chat_id.to_owned(), seq);
         self.links.entry(chat_id.to_owned()).or_default().push(key);
     }
 
@@ -157,6 +157,8 @@ impl PrState {
                 keys.retain(|k| k != key);
                 !keys.is_empty()
             });
+            self.chat_touched
+                .retain(|chat, _| self.links.contains_key(chat));
         }
     }
 
@@ -243,6 +245,7 @@ pub(crate) fn placeholder(key: &PrKey) -> PullRequestRecord {
 pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
     let now = Instant::now();
     let mut state = inner.prs.lock();
+    let mut admitted: Vec<(String, PrKey)> = Vec::new();
     for (chat_id, record) in rows {
         let Some(key) = PrKey::from_parts(&record.host, &record.repo, record.number) else {
             continue;
@@ -263,7 +266,13 @@ pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
         if !state.admit(key.clone(), record, now, false) {
             continue;
         }
-        state.add_link(&chat_id, key);
+        state.add_link(&chat_id, key.clone());
+        admitted.push((chat_id, key));
+    }
+    // `rows` arrive newest-first so the caps keep the most recent links; stamp
+    // LRU recency oldest-to-newest so post-restart eviction drops the oldest first.
+    for (chat_id, key) in admitted.into_iter().rev() {
+        state.touch_chat_key(&chat_id, &key);
     }
     drop(state);
     inner.emit(RepoStateEvent::PullRequestsChanged);

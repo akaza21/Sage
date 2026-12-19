@@ -4,7 +4,7 @@
 //! failure only records its classified reason and backs off.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,10 +13,9 @@ use sage_core::time::now_millis;
 use sage_workbench_store::{PullRequestRecord, PullRequestState};
 
 use crate::{
-    Inner, RepoStateEvent, RepoStateService,
-    forge::{ForgeError, ForgeStatus, PrKey, graphql, is_known_non_github_host, parse_remote_url},
+    Inner, RepoStateEvent,
+    forge::{ForgeError, ForgeStatus, PrKey, graphql, is_known_non_github_host},
     prs::{BranchTarget, backoff, ttl},
-    remote_url,
 };
 
 type RepoGroup = (String, String, String);
@@ -92,10 +91,26 @@ fn spawn_batches(
     if let Some(group) = &branch_group {
         groups.entry(group.clone()).or_default();
     }
-    let compact_repos = inner.prs.lock().compact_repos.clone();
+    let now = Instant::now();
+    let (compact_repos, unfetched) = {
+        let state = inner.prs.lock();
+        let compact: HashSet<RepoGroup> = state
+            .compact_repos
+            .iter()
+            .filter(|(_, until)| **until > now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let unfetched: HashSet<PrKey> = state
+            .entries
+            .iter()
+            .filter(|(_, e)| e.record.body_preview.is_none() && e.record.fetched_at_ms.is_none())
+            .map(|(k, _)| k.clone())
+            .collect();
+        (compact, unfetched)
+    };
     let mut requests = Vec::new();
     for ((host, owner, repo), numbers) in groups {
-        let include_body = !compact_repos.contains(&(host.clone(), owner.clone(), repo.clone()));
+        let repo_compact = compact_repos.contains(&(host.clone(), owner.clone(), repo.clone()));
         let chunks: Vec<Vec<u64>> = if numbers.is_empty() {
             vec![Vec::new()]
         } else {
@@ -109,6 +124,14 @@ fn spawn_batches(
             let wants_branch = first
                 && branch_group.as_ref() == Some(&(host.clone(), owner.clone(), repo.clone()));
             first = false;
+            let needs_initial_body = numbers.iter().any(|&number| {
+                unfetched.contains(&PrKey {
+                    host: host.clone(),
+                    owner: owner.clone(),
+                    repo: repo.clone(),
+                    number,
+                })
+            });
             requests.push(graphql::BatchRequest {
                 host: host.clone(),
                 owner: owner.clone(),
@@ -118,7 +141,7 @@ fn spawn_batches(
                     .as_ref()
                     .filter(|_| wants_branch)
                     .map(|t| t.branch.clone()),
-                include_body,
+                include_body: !repo_compact || needs_initial_body,
             });
         }
     }
@@ -192,7 +215,7 @@ fn apply(
         match result {
             Ok(outcome) => {
                 if outcome.compact_fallback {
-                    state.note_compact_repo(&request.host, &request.owner, &request.repo);
+                    state.note_compact_repo(&request.host, &request.owner, &request.repo, now);
                 }
                 let preserve_preview = !request.include_body || outcome.compact_fallback;
                 for (number, fetch) in outcome.prs {
@@ -352,70 +375,4 @@ fn key_of(request: &graphql::BatchRequest, number: u64) -> PrKey {
         repo: request.repo.clone(),
         number,
     }
-}
-
-impl RepoStateService {
-    /// Shows `project_id`'s current-branch pull requests while subscribed
-    /// (`None` unsubscribes). The query rides the next batched window.
-    pub fn subscribe_branch_pull_requests(&self, project_id: Option<&str>) {
-        let inner = Arc::clone(self.inner());
-        let (generation, was_subscribed) = {
-            let mut state = inner.prs.lock();
-            state.branch_sub_gen = state.branch_sub_gen.wrapping_add(1);
-            let was_subscribed = state.branch.is_some();
-            if project_id.is_none() {
-                state.branch = None;
-                state.branch_keys.clear();
-                state.branch_due = None;
-            }
-            (state.branch_sub_gen, was_subscribed)
-        };
-        let Some(project_id) = project_id.map(str::to_owned) else {
-            if was_subscribed {
-                inner.emit(RepoStateEvent::PullRequestsChanged);
-            }
-            return;
-        };
-        let snapshot = self.snapshot(&project_id);
-        self.inner().runtime.spawn_blocking(move || {
-            let target = snapshot.and_then(|snap| branch_target(&inner, &snap));
-            let changed = {
-                let mut state = inner.prs.lock();
-                if state.branch_sub_gen != generation {
-                    return;
-                }
-                let changed = state.branch != target;
-                if changed {
-                    state.branch = target;
-                    state.branch_keys.clear();
-                    state.branch_due = None;
-                }
-                changed
-            };
-            if changed {
-                inner.emit(RepoStateEvent::PullRequestsChanged);
-            }
-            refresh_due(&inner, usize::MAX, false);
-        });
-    }
-}
-
-fn branch_target(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Option<BranchTarget> {
-    let roots = (inner.roots)(&snapshot.project_id).ok()?;
-    snapshot.status.roots.iter().find_map(|status| {
-        let branch = status.branch.clone()?;
-        let root = roots.iter().find(|r| r.root_id == status.root_id)?;
-        let remote_name = status
-            .upstream
-            .as_deref()
-            .and_then(|upstream| upstream.split('/').next())
-            .unwrap_or("origin");
-        let url =
-            remote_url(&root.path, remote_name).or_else(|| remote_url(&root.path, "origin"))?;
-        Some(BranchTarget {
-            project_id: snapshot.project_id.clone(),
-            remote: parse_remote_url(&url)?,
-            branch,
-        })
-    })
 }

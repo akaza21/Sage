@@ -657,6 +657,9 @@ fn capacity_large_batch_and_rescan_bounds() {
             .sum::<usize>(),
         256
     );
+    wait_until("256 initial links persisted", || {
+        cap.settings.load_chat_pull_request_links().unwrap().len() == 256
+    });
     std::thread::sleep(Duration::from_millis(5));
     let accepted = cap
         .service
@@ -680,13 +683,18 @@ fn capacity_large_batch_and_rescan_bounds() {
             <= 256,
         "in-memory entry cap must stay <= 256 after LRU eviction"
     );
-    wait_until("link 257 persisted", || {
-        cap.settings
-            .list_chat_pull_requests("new")
-            .unwrap()
-            .iter()
-            .any(|r| r.number == 257)
+    wait_until("all 257 links persisted", || {
+        cap.settings.load_chat_pull_request_links().unwrap().len() == 257
     });
+    let persisted_pr_order: Vec<u64> = cap
+        .settings
+        .load_chat_pull_request_links()
+        .unwrap()
+        .into_iter()
+        .map(|(_, r)| r.number)
+        .collect();
+    assert_eq!(persisted_pr_order[0], 257);
+    let oldest_restored_pr = persisted_pr_order[255];
 
     // Restart against the same settings.db: PR #257 (newest link) must still be visible.
     let restart_events = Arc::new(AtomicUsize::new(0));
@@ -717,9 +725,38 @@ fn capacity_large_batch_and_rescan_bounds() {
         Some(257),
         "link 257 must survive restart when SQLite holds >256 links"
     );
+    // R4-N1: after restart with a full 256-entry registry, linking #258 must evict
+    // the oldest restored PR (256th in newest-first DB order) while keeping newest #257.
+    assert!(restarted.link_chat_pull_requests(
+        "after-restart",
+        &["https://github.com/octo/app/pull/258".to_owned()]
+    ));
+    assert_eq!(
+        restarted
+            .chat_pull_requests("new")
+            .first()
+            .map(|r| r.number),
+        Some(257),
+        "newest restored PR #257 must not be evicted on first post-restart link"
+    );
+    assert_eq!(
+        restarted
+            .chat_pull_requests("after-restart")
+            .first()
+            .map(|r| r.number),
+        Some(258)
+    );
+    assert!(
+        restarted
+            .linked_pull_requests()
+            .values()
+            .flatten()
+            .all(|r| r.number != oldest_restored_pr),
+        "oldest restored PR #{oldest_restored_pr} must be evicted first after restart"
+    );
 
-    // C2 513th chat & restore cap: seeding 560 chats + 260 PRs caps restore at 512 / 256,
-    // and linking a 513th active chat evicts the LRU chat so it still tracks PRs.
+    // C2 + R4-N1 513th chat & restore cap: seeding 560 chats + 260 PRs caps restore at 512 / 256,
+    // and linking chat-513 after restart evicts the oldest restored chat while keeping the newest.
     let seeded = TestTempDir::new("repo-state-restore-cap");
     let seeded_db = SettingsStore::open(&seeded.path().join("settings.db")).unwrap();
     for i in 1..=260_u64 {
@@ -730,9 +767,15 @@ fn capacity_large_batch_and_rescan_bounds() {
             url: format!("https://github.com/octo/app/pull/{i}"),
             ..sage_workbench_store::PullRequestRecord::default()
         };
+        if i == 49 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         seeded_db
             .link_chat_pull_request(&format!("seed-pr-{i}"), &rec)
             .unwrap();
+        if i == 49 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     let shared_rec = sage_workbench_store::PullRequestRecord {
         host: "github.com".into(),
@@ -742,10 +785,30 @@ fn capacity_large_batch_and_rescan_bounds() {
         ..sage_workbench_store::PullRequestRecord::default()
     };
     for c in 0..300 {
+        if c == 0 || c == 299 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         seeded_db
             .link_chat_pull_request(&format!("seed-chat-{c}"), &shared_rec)
             .unwrap();
     }
+    let seeded_rows = seeded_db.load_chat_pull_request_links().unwrap();
+    let newest_restored_chat = seeded_rows[0].0.clone();
+    let mut restored_chat_order: Vec<String> = Vec::new();
+    let mut restored_pr_keys: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    for (cid, rec) in &seeded_rows {
+        if restored_chat_order.len() >= 512 && !restored_chat_order.contains(cid) {
+            continue;
+        }
+        if restored_pr_keys.len() >= 256 && !restored_pr_keys.contains(&rec.number) {
+            continue;
+        }
+        restored_pr_keys.insert(rec.number);
+        if !restored_chat_order.contains(cid) {
+            restored_chat_order.push(cid.clone());
+        }
+    }
+    let oldest_restored_chat = restored_chat_order.last().unwrap().clone();
     let restore_rt = tokio::runtime::Runtime::new().unwrap();
     let restore_events = Arc::new(AtomicUsize::new(0));
     let restore_counter = Arc::clone(&restore_events);
@@ -788,13 +851,22 @@ fn capacity_large_batch_and_rescan_bounds() {
             .link_chat_pull_requests("chat-513", &["https://github.com/octo/app/pull/1".into()]),
         "513th active chat must evict LRU chat and succeed"
     );
-    assert!(restored.linked_pull_requests().len() <= 512);
+    let after_513 = restored.linked_pull_requests();
+    assert!(after_513.len() <= 512);
     assert_eq!(
         restored
             .chat_pull_requests("chat-513")
             .first()
             .map(|r| r.number),
         Some(1)
+    );
+    assert!(
+        after_513.contains_key(&newest_restored_chat),
+        "newest restored chat {newest_restored_chat} must survive 513th chat eviction"
+    );
+    assert!(
+        !after_513.contains_key(&oldest_restored_chat),
+        "oldest restored chat {oldest_restored_chat} must be evicted before newer chats"
     );
 
     // C3 + R3-N2: preserve existing body_preview across compact fallback, remember compact mode
@@ -854,6 +926,22 @@ fn capacity_large_batch_and_rescan_bounds() {
         Some("body"),
         "remembered compact refresh must retain body_preview"
     );
+    // R4-N2: a newly linked small PR in the same compact-mode repo still fetches its initial body_preview.
+    let mut with_small_new = merged_prs;
+    with_small_new.insert("octo/app#9".into(), json!("OPEN"));
+    large.script(json!({ "auth": "ok", "prs": with_small_new }));
+    large
+        .service
+        .link_chat_pull_requests("small-new", &["https://github.com/octo/app/pull/9".into()]);
+    wait_until("new PR in compact repo got body_preview", || {
+        large
+            .service
+            .chat_pull_requests("small-new")
+            .first()
+            .is_some_and(|r| {
+                r.state == PullRequestState::Open && r.body_preview.as_deref() == Some("body")
+            })
+    });
     large.script(json!({ "auth": "ok", "graphql": "always_huge" }));
     large.service.refresh_chat_pull_requests("large");
     wait_until("explicit truncation error", || {
