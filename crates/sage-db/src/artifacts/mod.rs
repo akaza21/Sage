@@ -131,6 +131,25 @@ impl ArtifactStore {
         annotations::create_annotation(&mut connection, input)
     }
 
+    pub fn update_annotation_comment(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+        comment: &str,
+    ) -> AppResult<bool> {
+        let connection = self.lock()?;
+        annotations::update_annotation_comment(
+            &connection,
+            project_id,
+            chat_id,
+            artifact_id,
+            annotation_id,
+            comment,
+        )
+    }
+
     pub fn set_annotation_resolved(
         &self,
         project_id: &str,

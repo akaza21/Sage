@@ -70,6 +70,30 @@ impl BackendRuntime {
         Ok(note)
     }
 
+    pub fn update_artifact_annotation(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+        comment: &str,
+    ) -> AppResult<bool> {
+        let changed = self.inner.database.artifacts().update_annotation_comment(
+            project_id,
+            chat_id,
+            artifact_id,
+            annotation_id,
+            comment,
+        )?;
+        if changed {
+            self.emit(BackendEvent::ArtifactsChanged {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            });
+        }
+        Ok(changed)
+    }
+
     pub fn resolve_artifact_annotation(
         &self,
         project_id: &str,

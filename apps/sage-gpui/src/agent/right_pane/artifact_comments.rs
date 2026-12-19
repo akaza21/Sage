@@ -17,7 +17,9 @@ use sage_core::time::now_millis;
 use crate::agent::chat_pane::annotations::{
     AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus, render_annotation_panel,
 };
-use crate::agent::chat_pane::selectable_md::{AnnotationMark, AnnotationMarks};
+use crate::agent::chat_pane::selectable_md::{
+    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
+};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -43,6 +45,7 @@ impl AgentRightPane {
                 meta: i
                     .version
                     .map_or("You · Open".into(), |v| format!("You · Open · v{v}")),
+                occurrence: occurrence_from_anchor(&i.anchor),
             })
             .collect();
         let ent = cx.entity().downgrade();
@@ -68,6 +71,13 @@ impl AgentRightPane {
     }
 
     pub(super) fn save_edit_artifact_annotation(&mut self, id: String, cx: &mut Context<Self>) {
+        let should_persist = self.artifact_annotations.store.get(&id).is_some_and(|i| {
+            self.resolve_active_artifact(cx)
+                .is_some_and(|(_, art)| art.from_db && art.id == i.target_id)
+        });
+        if !self.can_enqueue_annotation_db_op(should_persist, cx) {
+            return;
+        }
         let text = self
             .artifact_annotations
             .edit_input
@@ -75,8 +85,18 @@ impl AgentRightPane {
             .value()
             .to_string();
         match self.artifact_annotations.store.edit_comment(&id, text) {
-            Ok(_) => {
+            Ok(updated) => {
                 self.artifact_annotations.editing_id = None;
+                if updated
+                    && should_persist
+                    && let Some((target_id, comment)) = self
+                        .artifact_annotations
+                        .store
+                        .get(&id)
+                        .map(|i| (i.target_id.clone(), i.comment.clone()))
+                {
+                    self.persist_update_annotation_comment_async(target_id, id, comment, cx);
+                }
                 cx.notify();
             }
             Err(msg) => toast(&self.state, msg, true, cx),
@@ -87,6 +107,7 @@ impl AgentRightPane {
         &self,
         sel: &ChatArtifact,
         empty_hint: &str,
+        send_label: Option<&str>,
         p: &SagePalette,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -105,6 +126,9 @@ impl AgentRightPane {
                 cx.notify();
             }),
             on_toggle_resolve: on_pane_id(&ent, move |t, id, _, cx| {
+                if !t.can_enqueue_annotation_db_op(from_db, cx) {
+                    return;
+                }
                 if let Some(st) = t
                     .artifact_annotations
                     .store
@@ -141,6 +165,9 @@ impl AgentRightPane {
                 cx.notify();
             }),
             on_delete: on_pane_id(&ent, move |t, id, _, cx| {
+                if !t.can_enqueue_annotation_db_op(from_db, cx) {
+                    return;
+                }
                 if t.artifact_annotations.store.delete(&id) {
                     if t.artifact_annotations.editing_id.as_deref() == Some(id.as_str()) {
                         t.artifact_annotations.editing_id = None;
@@ -163,6 +190,7 @@ impl AgentRightPane {
                 editing_id: self.artifact_annotations.editing_id.as_deref(),
                 edit_input: Some(&self.artifact_annotations.edit_input),
                 focused_id: focused,
+                send_label,
             },
             p,
             cb,
