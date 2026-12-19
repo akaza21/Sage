@@ -206,6 +206,13 @@ impl AgentRightPane {
     fn drain_annotation_db_queue(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self.artifact_annotations.persist_queue.pop_front() else {
             self.artifact_annotations.persist_task = None;
+            if self.artifact_annotations.deferred_db_sync {
+                self.artifact_annotations.deferred_db_sync = false;
+                self.state.update(cx, |s, cx| {
+                    s.artifacts_revision = s.artifacts_revision.wrapping_add(1);
+                    s.sync_overview_db_artifacts_async(cx);
+                });
+            }
             return;
         };
         let rt = self.state.read(cx).runtime.clone();
@@ -217,6 +224,7 @@ impl AgentRightPane {
             let _ = this.update(cx, |pane, cx| {
                 pane.artifact_annotations.persist_task = None;
                 if let Some(msg) = err_msg {
+                    pane.artifact_annotations.deferred_db_sync = true;
                     toast(&pane.state, msg, true, cx);
                 }
                 pane.drain_annotation_db_queue(cx);
@@ -246,12 +254,15 @@ fn run_annotation_db_task(rt: &BackendRuntime, task: AnnotationDbTask) -> Option
             .err()
             .map(|e| format!("Failed to update comment: {e}")),
         AnnotationDbOp::Resolve(updates) => {
+            let mut first_err = None;
             for (id, resolved) in updates {
-                if let Err(e) = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved) {
-                    return Some(format!("Failed to update comment status: {e}"));
+                if let Err(e) = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved)
+                    && first_err.is_none()
+                {
+                    first_err = Some(format!("Failed to update comment status: {e}"));
                 }
             }
-            None
+            first_err
         }
         AnnotationDbOp::Delete(id) => rt
             .delete_artifact_annotation(pid, cid, aid, &id)

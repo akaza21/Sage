@@ -267,13 +267,13 @@ impl AgentRightPane {
         if !sent {
             let prev = self
                 .artifact_annotations
-                .staged_composer_block
-                .as_ref()
-                .filter(|(cid, _)| cid == &chat_id)
-                .map(|(_, b)| b.as_str());
+                .staged_composer_blocks
+                .get(&key)
+                .map(String::as_str);
             let staged =
                 stage_annotations_feedback_in_composer(&self.state, prev, prompt.clone(), cx);
-            self.artifact_annotations.staged_composer_block = Some((chat_id, prompt));
+            self.artifact_annotations
+                .record_staged_composer_block(key, prompt);
             let msg = if staged {
                 "Added artifact feedback to chat composer (comments stay open until resolved)."
             } else {
@@ -284,16 +284,20 @@ impl AgentRightPane {
             cx.notify();
             return;
         }
-        self.artifact_annotations.staged_composer_block = None;
-        let now_ms = now_millis();
-        let mut db_updates = Vec::with_capacity(open_anns.len());
-        for ann in &open_anns {
-            if self.artifact_annotations.store.resolve(&ann.id, now_ms) && art.from_db {
-                db_updates.push((ann.id.clone(), true));
+        self.artifact_annotations
+            .staged_composer_blocks
+            .remove(&key);
+        if !open_anns.is_empty() && self.can_enqueue_annotation_db_op(art.from_db, cx) {
+            let now_ms = now_millis();
+            let mut db_updates = Vec::with_capacity(open_anns.len());
+            for ann in &open_anns {
+                if self.artifact_annotations.store.resolve(&ann.id, now_ms) && art.from_db {
+                    db_updates.push((ann.id.clone(), true));
+                }
             }
-        }
-        if !db_updates.is_empty() {
-            self.persist_resolve_annotations_async(art.id.clone(), db_updates, cx);
+            if !db_updates.is_empty() {
+                self.persist_resolve_annotations_async(art.id.clone(), db_updates, cx);
+            }
         }
         if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
             draft.comments.clear();

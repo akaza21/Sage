@@ -89,44 +89,51 @@ pub fn count_prose_matches(source: &str, quote: &str) -> usize {
     }
 }
 
-/// Unwraps `[text](sage-annotation:<n>)` links back to plain `text` while remapping `offset`.
+/// Unwraps `[text](sage-annotation:<n>)` links back to plain `text` in a single O(N) pass
+/// while remapping `offset` to the corresponding byte offset in the unwrapped string.
 fn unwrap_mark_links(source: &str, offset: usize) -> (String, usize) {
-    if !source.contains(ANNOTATION_MARK_SCHEME) {
+    const MID_TAG: &str = "](sage-annotation:";
+    if !source.contains(MID_TAG) {
         return (source.to_owned(), offset);
     }
     let mut out = String::with_capacity(source.len());
-    let mut i = 0;
+    let mut cursor = 0;
     let mut mapped = None;
-    let bytes = source.as_bytes();
-    while i < bytes.len() {
-        if mapped.is_none() && i >= offset {
-            mapped = Some(out.len());
+    let push_raw = |out: &mut String, mapped: &mut Option<usize>, seg_start: usize, seg: &str| {
+        let seg_end = seg_start + seg.len();
+        if mapped.is_none() && offset >= seg_start && offset <= seg_end {
+            *mapped = Some(out.len() + (offset - seg_start));
         }
-        if bytes[i] == b'['
-            && let Some(mid_rel) = source[i + 1..].find("](sage-annotation:")
-        {
-            let text_start = i + 1;
-            let text_end = text_start + mid_rel;
-            let url_start = text_end + 2;
-            if !source[text_start..text_end].contains(['[', ']', '\n'])
-                && let Some(close_rel) = source[url_start..].find(')')
-            {
-                let link_end = url_start + close_rel + 1;
-                if mapped.is_none() && offset >= text_start && offset <= text_end {
-                    mapped = Some(out.len() + (offset - text_start));
-                }
-                out.push_str(&source[text_start..text_end]);
-                if mapped.is_none() && offset > text_end && offset <= link_end {
-                    mapped = Some(out.len());
-                }
-                i = link_end;
-                continue;
+        out.push_str(seg);
+    };
+    while let Some(mid_rel) = source[cursor..].find(MID_TAG) {
+        let mid = cursor + mid_rel;
+        let url_start = mid + 2;
+        let open_pos = source[cursor..mid]
+            .rfind(['[', ']', '\n'])
+            .map(|rel| cursor + rel)
+            .filter(|&p| source.as_bytes()[p] == b'[');
+        let close_pos = source[url_start..]
+            .find([')', '\n'])
+            .map(|rel| url_start + rel)
+            .filter(|&p| source.as_bytes()[p] == b')');
+        if let (Some(open), Some(close)) = (open_pos, close_pos) {
+            push_raw(&mut out, &mut mapped, cursor, &source[cursor..open]);
+            let text_start = open + 1;
+            let link_end = close + 1;
+            if mapped.is_none() && offset >= open && offset <= link_end {
+                let delta = offset.saturating_sub(text_start).min(mid - text_start);
+                mapped = Some(out.len() + delta);
             }
+            out.push_str(&source[text_start..mid]);
+            cursor = link_end;
+        } else {
+            let next = mid + MID_TAG.len();
+            push_raw(&mut out, &mut mapped, cursor, &source[cursor..next]);
+            cursor = next;
         }
-        let ch = source[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
     }
+    push_raw(&mut out, &mut mapped, cursor, &source[cursor..]);
     let pos = mapped.unwrap_or(out.len());
     (out, pos)
 }

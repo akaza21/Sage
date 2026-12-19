@@ -406,7 +406,7 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
         "Regarding `Spec.md`:\n> line a\n> line b\n\n"
     );
 
-    // Ask Sage injects exact quoted highlight into the active chat's composer draft.
+    // Ask Sage injects exact quoted highlight with trailing blank line and appends shorter quotes.
     let profile = temp_dir("ask-sage-profile");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
@@ -417,14 +417,28 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
             Some("AGENTS.md"),
             cx,
         );
-        let draft = state
+        let first = state
             .read(cx)
             .composer_drafts
             .get(DRAFT_CHAT_KEY)
             .cloned()
             .unwrap_or_default();
-        assert!(draft.contains("Regarding `AGENTS.md`:"));
-        assert!(draft.contains("> bounded queue invariant"));
+        assert!(first.contains("Regarding `AGENTS.md`:"));
+        assert!(first.contains("> bounded queue invariant"));
+        assert!(
+            first.ends_with("\n\n"),
+            "Ask Sage must preserve trailing blank line: {first:?}"
+        );
+        quote_selection_to_active_composer(&state, "bounded queue", None, cx);
+        let both = state
+            .read(cx)
+            .composer_drafts
+            .get(DRAFT_CHAT_KEY)
+            .cloned()
+            .unwrap_or_default();
+        assert!(both.contains("> bounded queue invariant"));
+        assert!(both.contains("\n\n> bounded queue\n\n"));
+        assert!(both.ends_with("\n\n"));
     });
     let _ = fs::remove_dir_all(&profile);
 }

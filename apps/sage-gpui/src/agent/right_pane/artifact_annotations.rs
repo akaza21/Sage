@@ -3,7 +3,7 @@
 //! drawer and inline highlight marks live in `artifact_comments`.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gpui::{
@@ -20,7 +20,7 @@ use crate::agent::chat_pane::annotations::{
 };
 use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, SelectionCapture, SelectionScope, format_selection_anchor,
-    occurrence_index_for_range,
+    link_annotation_marks, occurrence_index_for_range,
 };
 use crate::theme::SagePalette;
 
@@ -51,12 +51,16 @@ pub(super) struct ArtifactAnnotationsState {
     pub(super) preview_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) persist_queue: VecDeque<AnnotationDbTask>,
     pub(super) persist_task: Option<Task<()>>,
-    /// Last feedback block staged into the composer draft (`(chat_id, block)`) for send-once dedup.
-    pub(super) staged_composer_block: Option<(String, String)>,
+    /// Set when an `ArtifactsChanged` reload was deferred until `persist_queue` finishes draining.
+    pub(super) deferred_db_sync: bool,
+    /// Last feedback block staged into the composer draft per `(chat_id, artifact_id)`.
+    pub(super) staged_composer_blocks: HashMap<(String, String), String>,
     /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
     pub(super) focused_id: Option<String>,
     pub(super) focus_nonce: usize,
 }
+
+const MAX_STAGED_COMPOSER_BLOCKS: usize = 32;
 
 impl ArtifactAnnotationsState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
@@ -71,10 +75,24 @@ impl ArtifactAnnotationsState {
             preview_bounds: Rc::new(Cell::new(Bounds::default())),
             persist_queue: VecDeque::new(),
             persist_task: None,
-            staged_composer_block: None,
+            deferred_db_sync: false,
+            staged_composer_blocks: HashMap::new(),
             focused_id: None,
             focus_nonce: 0,
         }
+    }
+
+    pub(super) fn has_pending_db_ops(&self) -> bool {
+        self.persist_task.is_some() || !self.persist_queue.is_empty()
+    }
+
+    pub(super) fn record_staged_composer_block(&mut self, key: (String, String), block: String) {
+        if !self.staged_composer_blocks.contains_key(&key)
+            && self.staged_composer_blocks.len() >= MAX_STAGED_COMPOSER_BLOCKS
+        {
+            self.staged_composer_blocks.clear();
+        }
+        self.staged_composer_blocks.insert(key, block);
     }
 
     pub(super) fn sync_from_db(&mut self, rows: &[ArtifactAnnotation]) {
@@ -86,7 +104,8 @@ impl ArtifactAnnotationsState {
         self.composer = None;
         self.editing_id = None;
         self.show_resolved = false;
-        self.staged_composer_block = None;
+        self.deferred_db_sync = false;
+        self.staged_composer_blocks.clear();
         self.focused_id = None;
     }
 
@@ -248,7 +267,9 @@ impl AgentRightPane {
                     .artifact_editor
                     .draft_for(&chat_id, &art.id)
                     .map_or(art.markdown.as_str(), |d| d.edited.as_str());
-                occurrence_index_for_range(md, &capture.selected_text, r.start)
+                let marks = self.artifact_annotation_marks(&art.id, cx);
+                let linked = link_annotation_marks(md, &marks.marks);
+                occurrence_index_for_range(&linked, &capture.selected_text, r.start)
             })
         });
         let anchor = TextSelectionAnchor {

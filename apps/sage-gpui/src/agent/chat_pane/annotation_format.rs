@@ -104,7 +104,32 @@ pub fn format_ask_sage_quote(quote: &str, source_label: Option<&str>) -> String 
     }
 }
 
-/// Inserts a quoted highlight directly into the active chat's Composer draft (`Ask Sage`).
+fn append_block_to_active_composer(state: &Entity<WorkbenchState>, block: String, cx: &mut App) {
+    if block.trim().is_empty() {
+        return;
+    }
+    state.update(cx, |s, cx| {
+        let key = s
+            .active_chat_id
+            .clone()
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let existing = s
+            .composer_drafts
+            .get(&key)
+            .map(String::as_str)
+            .unwrap_or("");
+        let next = if !existing.trim().is_empty() {
+            format!("{}\n\n{block}", existing.trim_end())
+        } else {
+            block
+        };
+        s.composer_drafts.insert(key, next);
+        cx.notify();
+    });
+}
+
+/// Inserts a quoted highlight directly into the active chat's Composer draft (`Ask Sage`),
+/// preserving its trailing blank line so the user types below the blockquote.
 pub fn quote_selection_to_active_composer(
     state: &Entity<WorkbenchState>,
     quote: &str,
@@ -112,9 +137,7 @@ pub fn quote_selection_to_active_composer(
     cx: &mut App,
 ) {
     let block = format_ask_sage_quote(quote, source_label);
-    if !block.is_empty() {
-        let _ = stage_annotations_feedback_in_composer(state, None, block, cx);
-    }
+    append_block_to_active_composer(state, block, cx);
 }
 
 /// Inserts formatted annotation feedback directly into the active chat's Composer draft.
@@ -123,12 +146,12 @@ pub fn send_annotations_feedback_to_active_composer(
     feedback_markdown: String,
     cx: &mut App,
 ) {
-    let _ = stage_annotations_feedback_in_composer(state, None, feedback_markdown, cx);
+    append_block_to_active_composer(state, feedback_markdown, cx);
 }
 
-/// Idempotently stages `feedback_markdown` in the active chat's Composer draft: returns `false`
-/// when that exact block is already present, replaces `prev_block` in place if still present, or
-/// appends once otherwise.
+/// Idempotently stages an artifact's `feedback_markdown` in the active chat's Composer draft:
+/// returns `false` when `prev_block` (or this exact feedback block) is already staged unchanged,
+/// replaces `prev_block` in place when updated, or appends once otherwise.
 pub fn stage_annotations_feedback_in_composer(
     state: &Entity<WorkbenchState>,
     prev_block: Option<&str>,
@@ -149,14 +172,14 @@ pub fn stage_annotations_feedback_in_composer(
             .get(&key)
             .map(String::as_str)
             .unwrap_or("");
-        if existing.contains(trimmed) {
+        let prev = prev_block.map(str::trim).filter(|p| !p.is_empty());
+        if prev == Some(trimmed) && existing.contains(trimmed) {
             return false;
         }
-        let next = if let Some(prev) = prev_block
-            .map(str::trim)
-            .filter(|p| !p.is_empty() && existing.contains(p))
-        {
+        let next = if let Some(prev) = prev.filter(|p| existing.contains(p)) {
             existing.replacen(prev, trimmed, 1)
+        } else if existing.contains(trimmed) {
+            return false;
         } else if !existing.trim().is_empty() {
             format!("{}\n\n{trimmed}", existing.trim_end())
         } else {
