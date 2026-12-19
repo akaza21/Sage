@@ -42,6 +42,7 @@ pub(super) struct TestClock {
     elapsed_nanos: std::sync::atomic::AtomicU64,
     per_file_type: std::time::Duration,
     slow_listing: Option<(PathBuf, std::time::Duration)>,
+    cancel_after_slow_entries: Option<(SearchControl, std::sync::atomic::AtomicUsize)>,
 }
 
 #[cfg(test)]
@@ -52,6 +53,7 @@ impl TestClock {
             elapsed_nanos: std::sync::atomic::AtomicU64::new(0),
             per_file_type,
             slow_listing: None,
+            cancel_after_slow_entries: None,
         }
     }
 
@@ -61,6 +63,16 @@ impl TestClock {
         per_entry: std::time::Duration,
     ) -> Self {
         self.slow_listing = Some((directory, per_entry));
+        self
+    }
+
+    pub(super) fn cancel_after_slow_entries(
+        mut self,
+        control: SearchControl,
+        entries: usize,
+    ) -> Self {
+        self.cancel_after_slow_entries =
+            Some((control, std::sync::atomic::AtomicUsize::new(entries)));
         self
     }
 
@@ -79,6 +91,17 @@ impl TestClock {
             && slow == directory
         {
             self.advance(*per_entry);
+            if let Some((control, remaining)) = &self.cancel_after_slow_entries
+                && remaining
+                    .fetch_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |left| left.checked_sub(1),
+                    )
+                    .is_ok_and(|prev| prev == 1)
+            {
+                control.cancel();
+            }
         }
     }
 
@@ -98,6 +121,7 @@ pub(super) struct SearchBudget {
     pub(super) last_scanned: Option<(String, String)>,
 }
 
+#[derive(Default)]
 pub(super) struct RootCounters {
     pub(super) files_scanned: u64,
     pub(super) bytes_scanned: u64,

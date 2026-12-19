@@ -15,10 +15,10 @@ use super::{
     engine_continue::{ContinuationSeek, stale_report},
     file_prefetch::{FolderScans, Prefetch, QueuedFolder, ReadBudget, WalkContext},
     file_scan::ScanQuery,
-    path_filter::path_is_admitted,
+    path_filter::{directory_is_admitted, path_is_admitted},
     types::{
         MAX_RESOURCE_PATH_BYTES, SearchLimitReason, SearchRootReport, SearchRootState,
-        WorkspaceSearchMatch, contract_join, push_reason,
+        WorkspaceSearchMatch, contract_join, push_reason, unavailable_report,
     },
 };
 
@@ -58,26 +58,13 @@ impl SearchEngine {
         seek: &mut Option<ContinuationSeek>,
     ) -> SearchRootReport {
         if workspace.root_id() != root_id {
-            return SearchRootReport {
-                root_id: root_id.into(),
+            return unavailable_report(
+                root_id.into(),
                 root_name,
-                state: SearchRootState::Unavailable,
-                files_scanned: 0,
-                bytes_scanned: 0,
-                entries_visited: 0,
-                skipped_files: 0,
-                error_count: 1,
-                message: Some("search root identity does not match its Workspace".into()),
-            };
+                "search root identity does not match its Workspace".into(),
+            );
         }
-        let mut counters = RootCounters {
-            files_scanned: 0,
-            bytes_scanned: 0,
-            entries_visited: 0,
-            skipped_files: 0,
-            error_count: 0,
-            partial: false,
-        };
+        let mut counters = RootCounters::default();
         let rules = IgnoreRules::load(
             workspace.root(),
             use_ignore_files,
@@ -209,6 +196,10 @@ impl SearchEngine {
                         }
                     }
                 }
+                if self.control.is_cancelled() {
+                    counters.partial = true;
+                    break;
+                }
                 entries.sort_unstable_by_key(|entry| entry.file_name());
                 // A listing cut short may have missed a rule file, so look for
                 // them by name; the same rules apply when a continuation replays.
@@ -277,6 +268,13 @@ impl SearchEngine {
                         continue;
                     }
                     if file_type.is_dir() {
+                        if !directory_is_admitted(
+                            &child_relative,
+                            include_patterns,
+                            exclude_patterns,
+                        ) {
+                            continue;
+                        }
                         if depth == self.limits.max_depth {
                             push_reason(&mut budget.reasons, SearchLimitReason::Depth);
                             counters.partial = true;
@@ -344,14 +342,21 @@ impl SearchEngine {
                         );
                         budget.last_scanned = Some((root_id.to_owned(), child_relative));
                     } else {
+                        let scan = match scans.take(&name) {
+                            Some(scan) => scan,
+                            None => {
+                                if self.limit_reached(budget, matches.len()) {
+                                    counters.partial = true;
+                                    break;
+                                }
+                                let bytes_left = self
+                                    .limits
+                                    .max_total_bytes
+                                    .saturating_sub(budget.bytes_scanned);
+                                self.scan_file(workspace, &child_relative, query, bytes_left)
+                            }
+                        };
                         budget.files_seen += 1;
-                        let scan = scans.take(&name).unwrap_or_else(|| {
-                            let bytes_left = self
-                                .limits
-                                .max_total_bytes
-                                .saturating_sub(budget.bytes_scanned);
-                            self.scan_file(workspace, &child_relative, query, bytes_left)
-                        });
                         self.apply_scan(scan, matches, budget, &mut counters);
                         budget.last_scanned = Some((root_id.to_owned(), child_relative));
                     }
@@ -367,19 +372,17 @@ impl SearchEngine {
         } else {
             SearchRootState::Complete
         };
-        let message = if counters.error_count > 0 {
-            Some(format!(
-                "{} filesystem entr{} could not be searched",
-                counters.error_count,
-                if counters.error_count == 1 {
-                    "y"
-                } else {
-                    "ies"
-                },
-            ))
-        } else {
-            None
-        };
+        let message = (counters.error_count > 0).then(|| {
+            let suffix = if counters.error_count == 1 {
+                "y"
+            } else {
+                "ies"
+            };
+            format!(
+                "{} filesystem entr{suffix} could not be searched",
+                counters.error_count
+            )
+        });
         SearchRootReport {
             root_id: root_id.into(),
             root_name,
