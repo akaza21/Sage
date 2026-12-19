@@ -190,22 +190,19 @@ fn render_right(
         .occlude()
         .when(is_agent, |this| {
             this.child(
-                div()
-                    .relative()
-                    .debug_selector(|| "titlebar-overview".into())
-                    .child(
-                        svg_chrome_btn(
-                            "titlebar-overview",
-                            "chrome/chat-resources.svg",
-                            16.0,
-                            ov_open,
-                            format!("Overview ({MOD_KEY}+Alt+O)"),
-                            palette,
-                        )
-                        .on_click(move |_, _, cx| {
-                            ov_st.update(cx, |s, cx| s.toggle_overview(cx));
-                        }),
-                    ),
+                div().debug_selector(|| "titlebar-overview".into()).child(
+                    svg_chrome_btn(
+                        "titlebar-overview",
+                        "chrome/chat-resources.svg",
+                        16.0,
+                        ov_open,
+                        format!("Overview ({MOD_KEY}+Alt+O)"),
+                        palette,
+                    )
+                    .on_click(move |_, _, cx| {
+                        ov_st.update(cx, |s, cx| s.toggle_overview(cx));
+                    }),
+                ),
             )
             .child(
                 div()

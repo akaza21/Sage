@@ -154,18 +154,14 @@ impl BackendRuntime {
         if ids.is_empty() {
             return;
         }
-        let weak = std::sync::Arc::downgrade(&self.inner);
+        let rt = self.clone();
         std::thread::Builder::new()
             .name("sage-harness-prewarm".into())
             .spawn(move || {
                 std::thread::scope(|scope| {
                     for hid in ids {
-                        let weak = weak.clone();
+                        let rt = rt.clone();
                         scope.spawn(move || {
-                            let Some(inner) = weak.upgrade() else {
-                                return;
-                            };
-                            let rt = BackendRuntime { inner };
                             let models = rt.models_for_harness(&hid);
                             if !models.is_empty() {
                                 let now = sage_core::time::now_millis();

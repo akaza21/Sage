@@ -1,5 +1,4 @@
-//! Real-time Overview data model shared by the Overview panel and every Overview badge
-//! (titlebar + narrow chat header), so the panel and its count can never disagree.
+//! Real-time Overview data model shared by the Overview panel sections.
 //!
 //! Every harness (Claude `TodoWrite`/`TaskCreate`/`TaskUpdate`, Codex `turn/plan/updated`, Pi,
 //! and ACP `plan`) normalizes into `ItemContent::Plan`, and subagents into `Collaboration` /
@@ -170,7 +169,8 @@ impl OverviewModel {
     }
 }
 
-/// Live Overview badge count for the active chat (titlebar and narrow chat-header toggle).
+/// Live Overview work-unit count for the active chat (retained for `overview_compact_contracts`
+/// until post-PR-#719 Overview cleanup removes the legacy toggle badge parameter).
 pub fn overview_unit_count(snap: &WorkbenchState) -> usize {
     OverviewModel::collect(snap).unit_count()
 }
