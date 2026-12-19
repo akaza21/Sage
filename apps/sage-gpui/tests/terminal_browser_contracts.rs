@@ -456,7 +456,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         &mut vcx,
         &runtime,
         1,
-        Some("term-tab-scratch-2"),
+        Some("term-tab-close-2"),
         "step5-scratch-attached",
     );
     assert!(

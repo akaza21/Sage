@@ -3194,9 +3194,17 @@ rl.on('line', (line) => {{
             .count()
     };
 
+    struct ShutdownRuntime(BackendRuntime);
+    impl Drop for ShutdownRuntime {
+        fn drop(&mut self) {
+            self.0.shutdown_background_workers();
+        }
+    }
+
     // Phase 1: send turn on parent, fork child1 and child2, then drop runtime (full restart).
     let (proj_id, child1_id, child2_id) = {
         let rt = open_rt();
+        let _shutdown = ShutdownRuntime(rt.clone());
         let proj = rt.create_project(&repo).unwrap().project.unwrap();
         let parent_id = rt.create_chat(&proj.id).unwrap();
         rt.send_prompt_async(SendPromptRequest {
@@ -3217,7 +3225,6 @@ rl.on('line', (line) => {{
         let c2 = rt
             .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
             .expect("fork child2");
-        rt.shutdown_background_workers();
         (proj.id, c1, c2)
     };
 
@@ -3226,6 +3233,7 @@ rl.on('line', (line) => {{
     let forks_before_not_found = count_rpc("thread/fork");
     {
         let rt = open_rt();
+        let _shutdown = ShutdownRuntime(rt.clone());
         rt.send_prompt_async(SendPromptRequest {
             project_id: proj_id.clone(),
             chat_id: child1_id.clone(),
@@ -3247,7 +3255,6 @@ rl.on('line', (line) => {{
             2,
             "P3-1: in-place v41 rebind adds 0 extra session rows on child1 (parent + 1 child)"
         );
-        rt.shutdown_background_workers();
     }
 
     // Phase 3: restart runtime with -32000 sign-in required on child2 -> surfaces sign-in error, ZERO re-fork.
@@ -3255,6 +3262,7 @@ rl.on('line', (line) => {{
     let forks_before_auth = count_rpc("thread/fork");
     {
         let rt = open_rt();
+        let _shutdown = ShutdownRuntime(rt.clone());
         let mut rx = rt.subscribe();
         rt.send_prompt_async(SendPromptRequest {
             project_id: proj_id.clone(),
@@ -3288,7 +3296,6 @@ rl.on('line', (line) => {{
             forks_before_auth,
             "P2-6: signed-out resume error must NEVER trigger lazy re-fork"
         );
-        rt.shutdown_background_workers();
     }
     let _ = std::fs::remove_dir_all(&base);
 }

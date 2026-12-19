@@ -38,9 +38,7 @@ fn serial_browser_globals() -> std::sync::MutexGuard<'static, ()> {
     let guard = BROWSER_GLOBALS_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Match `chromium_nav.rs` (30 s) + teardown headroom so a prior test's in-flight external
-    // navigation finishing on worker drop is not misclassified as a leaked shared host.
-    let deadline = Instant::now() + Duration::from_secs(35);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while shared_host_is_alive_or_launching() {
         assert!(
             Instant::now() < deadline,
@@ -49,6 +47,15 @@ fn serial_browser_globals() -> std::sync::MutexGuard<'static, ()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     guard
+}
+
+fn stop_inflight_navigation(vcx: &mut VisualTestContext) {
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    if let Some(bounds) = vcx.debug_bounds("browser-stop") {
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+    }
 }
 
 #[test]
@@ -687,6 +694,7 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         "P3-17: Ctrl+F on BrowserPane must open the rendered find bar"
     );
 
+    stop_inflight_navigation(&mut vcx);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1315,6 +1323,7 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
                 .is_some(),
         "BP-7: non-All-time range must disable Cookies and Cache checkboxes"
     );
+    stop_inflight_navigation(&mut bp_vcx);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -2017,6 +2026,7 @@ fn bp8_downloads_staging_sanitization_dangerous_unc_caps_and_popover_contracts(
         let _ = cancel_download(row.id);
     }
     let _ = clear_finished_downloads();
+    stop_inflight_navigation(&mut vcx);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -2562,6 +2572,7 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
         "BP-10: Clear browsing data panel must open on click"
     );
 
+    stop_inflight_navigation(&mut bp_vcx);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
