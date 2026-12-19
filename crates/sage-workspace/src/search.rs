@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 mod contained_file;
 mod control;
 mod engine;
@@ -39,6 +41,24 @@ pub struct WorkspaceSearchOptions {
     pub include_ignored: bool,
 }
 
+/// Bounded interactive wall-clock cap for in-process editor search.
+/// Out-of-process helper requests keep `types::MAX_SEARCH_DURATION`.
+pub(crate) const INTERACTIVE_SEARCH_DURATION: Duration = Duration::from_secs(10);
+
+pub(crate) fn interactive_search_limits() -> types::SearchLimits {
+    types::SearchLimits {
+        max_duration: INTERACTIVE_SEARCH_DURATION,
+        ..types::SearchLimits::default()
+    }
+}
+
+pub(crate) fn interactive_engine(control: &SearchControl) -> engine::SearchEngine {
+    let mut engine = engine::SearchEngine::new(interactive_search_limits())
+        .with_global_excludes(crate::ignore_rules::global_excludes_path());
+    engine.control = control.clone();
+    engine
+}
+
 /// Multi-root search backed by the parallel prefetched `SearchEngine`: one hit
 /// per matching line, at most `types::MAX_SEARCH_RESULTS` matches, and
 /// `truncated` when a limit stopped it. `control` reports the live match count
@@ -49,6 +69,17 @@ pub fn search_workspaces(
     query: &str,
     options: &WorkspaceSearchOptions,
     control: &SearchControl,
+) -> sage_core::error::AppResult<(Vec<WorkspaceSearchHit>, bool)> {
+    let engine = interactive_engine(control);
+    search_workspaces_with(project_id, workspaces, query, options, &engine)
+}
+
+pub(crate) fn search_workspaces_with(
+    project_id: &str,
+    workspaces: Vec<crate::Workspace>,
+    query: &str,
+    options: &WorkspaceSearchOptions,
+    engine: &engine::SearchEngine,
 ) -> sage_core::error::AppResult<(Vec<WorkspaceSearchHit>, bool)> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -86,12 +117,9 @@ pub fn search_workspaces(
             }
         })
         .collect();
-    let mut engine = engine::SearchEngine::new(types::SearchLimits::default())
-        .with_global_excludes(crate::ignore_rules::global_excludes_path());
-    engine.control = control.clone();
     let response = engine.search(request, roots)?;
-    control.note_matches(response.matches.len());
-    if control.is_cancelled() {
+    engine.control.note_matches(response.matches.len());
+    if engine.control.is_cancelled() {
         return Err(sage_core::error::AppError::TaskInterrupted(
             "workspace search was cancelled".into(),
         ));
