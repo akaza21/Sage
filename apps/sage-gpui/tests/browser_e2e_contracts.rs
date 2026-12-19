@@ -38,7 +38,9 @@ fn serial_browser_globals() -> std::sync::MutexGuard<'static, ()> {
     let guard = BROWSER_GLOBALS_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Match `chromium_nav.rs` (30 s) + teardown headroom so a prior test's in-flight external
+    // navigation finishing on worker drop is not misclassified as a leaked shared host.
+    let deadline = Instant::now() + Duration::from_secs(35);
     while shared_host_is_alive_or_launching() {
         assert!(
             Instant::now() < deadline,
