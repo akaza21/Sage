@@ -138,29 +138,32 @@ pub(super) fn render_change_row(
                     .child(
                         h_flex()
                             .gap_1()
-                            .child(
-                                Button::new(SharedString::from(format!("{id_prefix}-ok")))
-                                    .xsmall()
-                                    .danger()
-                                    .disabled(git.busy)
-                                    .label("Confirm")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if is_untracked {
-                                            this.git.trash_untracked_file(
-                                                &this.state,
-                                                res_disc.clone(),
-                                                cx,
-                                            );
-                                        } else {
-                                            this.git.git_mutate(
-                                                &this.state,
-                                                res_disc.clone(),
-                                                GitFileMutationAction::Discard,
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                            )
+                            .child({
+                                let ok_dbg = format!("{id_prefix}-ok");
+                                div().debug_selector(move || ok_dbg.clone()).child(
+                                    Button::new(SharedString::from(format!("{id_prefix}-ok")))
+                                        .xsmall()
+                                        .danger()
+                                        .disabled(git.busy)
+                                        .label("Confirm")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if is_untracked {
+                                                this.git.trash_untracked_file(
+                                                    &this.state,
+                                                    res_disc.clone(),
+                                                    cx,
+                                                );
+                                            } else {
+                                                this.git.git_mutate(
+                                                    &this.state,
+                                                    res_disc.clone(),
+                                                    GitFileMutationAction::Discard,
+                                                    cx,
+                                                );
+                                            }
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new(SharedString::from(format!("{id_prefix}-no")))
                                     .xsmall()
@@ -270,13 +273,16 @@ fn render_row_actions(
             );
             if is_safe_discard(ch) {
                 let k = key.to_owned();
+                let disc_dbg = format!("{id_prefix}-disc");
                 actions = actions.child(
-                    ghost_icon_button(format!("{id_prefix}-disc"), IconName::Undo2, "Discard")
-                        .disabled(git.busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.confirm_discard = Some(k.clone());
-                            cx.notify();
-                        })),
+                    div().debug_selector(move || disc_dbg.clone()).child(
+                        ghost_icon_button(format!("{id_prefix}-disc"), IconName::Undo2, "Discard")
+                            .disabled(git.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.confirm_discard = Some(k.clone());
+                                cx.notify();
+                            })),
+                    ),
                 );
             }
         }
