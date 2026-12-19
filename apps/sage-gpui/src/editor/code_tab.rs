@@ -21,7 +21,7 @@ use crate::state::WorkbenchState;
 
 use super::code_tab_bar::{
     infer_language, read_editor_prefs, render_code_body, render_conflict_banner,
-    render_revert_confirm_banner, render_toolbar,
+    render_revert_confirm_banner, render_toolbar, sync_editor_settings_and_line,
 };
 use super::code_tab_find::render_floating_find;
 use super::rail_search_model::SearchJumpTarget;
@@ -110,6 +110,7 @@ pub(super) struct CodeTabView {
     pub(super) last_git_rev: u64,
     pub(super) last_save_rev: u64,
     pub(super) last_doc_rev: u64,
+    pub(super) disk_stale: bool,
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
     pub(super) pending_jump: Option<SearchJumpTarget>,
@@ -266,6 +267,7 @@ impl CodeTabView {
             last_git_rev: initial_git_rev,
             last_save_rev: initial_save_rev,
             last_doc_rev: 0,
+            disk_stale: false,
             editor_font_size: font_size,
             pending_editor_content: None,
             pending_jump: None,
@@ -362,7 +364,8 @@ impl CodeTabView {
 
 impl Render for CodeTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_pending_render_state(window, cx);
+        sync_editor_settings_and_line(self, window, cx);
+        self.sync_from_disk_on_git_change(cx);
         if let Some(content) = self.pending_editor_content.take() {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));

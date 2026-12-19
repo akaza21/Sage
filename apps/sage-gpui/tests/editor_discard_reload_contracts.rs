@@ -6,8 +6,10 @@
 //! 2. Clicking Source Control Discard reloads an already-mounted inactive clean File tab on
 //!    activation (and when waking from Agent mode) while leaving a mounted unrelated clean tab's
 //!    content, clean state, and cursor position untouched.
-//! 3. Clicking Source Control Discard preserves unsaved edits (both pre-existing dirty edits and
-//!    edits started while a disk sync is in flight) with `dirty = true` and save-conflict protection.
+//! 3. Clicking Source Control Discard preserves unsaved edits with `dirty = true` and save-conflict
+//!    protection; cancelling a sync by typing then undoing back to clean retries the reload (`N1`);
+//!    and a save completing before an older sync drains preserves both the saved text and a clean
+//!    follow-up Save (`F4`/`N2`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -366,10 +368,12 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
         &[
             ("notes.txt", "committed line\n"),
             ("race.txt", "race committed\n"),
+            ("save_race.txt", "base\n"),
         ],
     );
     fs::write(repo.join("notes.txt"), "disk modified line\n").unwrap();
     fs::write(repo.join("race.txt"), "race modified\n").unwrap();
+    fs::write(repo.join("save_race.txt"), "v1").unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
 
     let notes = ResourceRef {
@@ -377,8 +381,12 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
         relative_path: "notes.txt".into(),
     };
     let race = ResourceRef {
-        root_id,
+        root_id: root_id.clone(),
         relative_path: "race.txt".into(),
+    };
+    let save_race = ResourceRef {
+        root_id,
+        relative_path: "save_race.txt".into(),
     };
 
     // Part A: pre-existing dirty edits survive Source Control Discard and keep Save conflict protection.
@@ -431,7 +439,8 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     );
     assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
 
-    // Part B: edit started while a disk sync is in flight cancels/guards against stale overwrite.
+    // Part B (N1): typing mid-sync cancels the sync and preserves the edit while dirty, then
+    // undoing back to clean retries the stale sync and reloads the reverted disk content.
     state.update(&mut vcx, |s, cx| s.open_file_tab(race.clone(), cx));
     wait_until(&mut vcx, "race initial disk edit loaded", |vcx| {
         read_active_editor_text(vcx) == "race modified\n"
@@ -443,19 +452,70 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
         s.git_revision = s.git_revision.wrapping_add(1);
         cx.notify();
     });
-    // Render one frame to spawn `disk_sync_task`, then edit immediately before draining background tasks.
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    vcx.simulate_keystrokes("home I N F L I G H T _ ");
+    vcx.simulate_keystrokes("end X");
     for _ in 0..8 {
         settle(&mut vcx);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let race_text = read_active_editor_text(&mut vcx);
-    assert!(
-        race_text.contains("INFLIGHT_"),
-        "in-flight disk sync must not clobber edit started mid-sync, got: {race_text:?}"
+    let race_dirty = read_active_editor_text(&mut vcx);
+    assert_eq!(
+        race_dirty, "race modified\nX",
+        "in-flight sync must not clobber edit started mid-sync"
     );
     assert!(tab_is_dirty(&state, &mut vcx, "race.txt"));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("end backspace");
+    wait_until(&mut vcx, "undo back to clean retries stale reload", |vcx| {
+        read_active_editor_text(vcx) == "race committed\n"
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "race.txt"));
+
+    // Part C (F4/N2): a save completing before an older in-flight sync drains preserves the saved
+    // buffer and `doc_base` so both the saved text and a follow-up clean Save survive.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(save_race, cx));
+    wait_until(&mut vcx, "save_race initial content loaded", |vcx| {
+        read_active_editor_text(vcx) == "v1"
+    });
+    focus_code_editor(&mut vcx);
+    state.update(&mut vcx, |s, cx| {
+        s.toasts.clear();
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    // Spawn sync reading D0 ("v1"), then edit and Save D1 ("v1_v2") before draining tasks.
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("end _ v 2");
+    let prev_save_rev = state.read_with(&vcx, |s, _| s.editor_save_revision);
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "save_race D1 saved", |vcx| {
+        state.read_with(vcx, |s, _| s.editor_save_revision != prev_save_rev)
+    });
+    for _ in 0..8 {
+        settle(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(read_active_editor_text(&mut vcx), "v1_v2");
+    assert_eq!(
+        fs::read_to_string(repo.join("save_race.txt")).unwrap(),
+        "v1_v2"
+    );
+    assert!(!tab_is_dirty(&state, &mut vcx, "save_race.txt"));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("end _ v 3");
+    let prev_save_rev = state.read_with(&vcx, |s, _| s.editor_save_revision);
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "follow-up clean save succeeds after D1", |vcx| {
+        state.read_with(vcx, |s, _| s.editor_save_revision != prev_save_rev)
+    });
+    assert_eq!(
+        fs::read_to_string(repo.join("save_race.txt")).unwrap(),
+        "v1_v2_v3"
+    );
+    assert!(
+        !state.read_with(&vcx, |s, _| s.toasts.iter().any(|t| t.is_error)),
+        "follow-up Save after sync-vs-save race must succeed without false conflict"
+    );
 
     let _ = fs::remove_dir_all(&base);
 }

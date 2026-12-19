@@ -187,16 +187,9 @@ pub(super) fn render_change_row(
             .into_any_element();
     }
 
+    let row_key = (root_idx, group_key, idx);
     let actions = render_row_actions(
-        git,
-        ch,
-        kind,
-        (root_idx, group_key, idx),
-        &id_prefix,
-        &key,
-        res_act,
-        res_file,
-        cx,
+        git, ch, kind, row_key, &id_prefix, &key, res_act, res_file, cx,
     );
     let indent_px = 4.0 + indent_depth as f32 * 14.0;
     h_flex()
