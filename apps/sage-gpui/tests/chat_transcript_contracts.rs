@@ -3217,6 +3217,7 @@ rl.on('line', (line) => {{
         let c2 = rt
             .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
             .expect("fork child2");
+        rt.shutdown_background_workers();
         (proj.id, c1, c2)
     };
 
@@ -3246,6 +3247,7 @@ rl.on('line', (line) => {{
             2,
             "P3-1: in-place v41 rebind adds 0 extra session rows on child1 (parent + 1 child)"
         );
+        rt.shutdown_background_workers();
     }
 
     // Phase 3: restart runtime with -32000 sign-in required on child2 -> surfaces sign-in error, ZERO re-fork.
@@ -3286,6 +3288,7 @@ rl.on('line', (line) => {{
             forks_before_auth,
             "P2-6: signed-out resume error must NEVER trigger lazy re-fork"
         );
+        rt.shutdown_background_workers();
     }
     let _ = std::fs::remove_dir_all(&base);
 }
