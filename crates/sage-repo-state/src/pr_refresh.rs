@@ -92,8 +92,10 @@ fn spawn_batches(
     if let Some(group) = &branch_group {
         groups.entry(group.clone()).or_default();
     }
+    let compact_repos = inner.prs.lock().compact_repos.clone();
     let mut requests = Vec::new();
     for ((host, owner, repo), numbers) in groups {
+        let include_body = !compact_repos.contains(&(host.clone(), owner.clone(), repo.clone()));
         let chunks: Vec<Vec<u64>> = if numbers.is_empty() {
             vec![Vec::new()]
         } else {
@@ -116,7 +118,7 @@ fn spawn_batches(
                     .as_ref()
                     .filter(|_| wants_branch)
                     .map(|t| t.branch.clone()),
-                include_body: true,
+                include_body,
             });
         }
     }
@@ -189,6 +191,10 @@ fn apply(
             });
         match result {
             Ok(outcome) => {
+                if outcome.compact_fallback {
+                    state.note_compact_repo(&request.host, &request.owner, &request.repo);
+                }
+                let preserve_preview = !request.include_body || outcome.compact_fallback;
                 for (number, fetch) in outcome.prs {
                     let key = key_of(request, number);
                     let Some(entry) = state.entries.get_mut(&key) else {
@@ -196,7 +202,11 @@ fn apply(
                     };
                     match fetch {
                         graphql::PrFetch::Found(record) => {
-                            entry.record = *record;
+                            let mut next = *record;
+                            if preserve_preview && next.body_preview.is_none() {
+                                next.body_preview = entry.record.body_preview.clone();
+                            }
+                            entry.record = next;
                             entry.failures = 0;
                             entry.in_flight = false;
                             entry.due = now + ttl(entry.record.state);
@@ -227,9 +237,12 @@ fn apply(
                     match outcome.branch {
                         graphql::BranchFetch::Ok(records) => {
                             let mut admitted = Vec::new();
-                            for record in records {
+                            for mut record in records {
                                 let key = key_of(request, record.number);
                                 if let Some(entry) = state.entries.get_mut(&key) {
+                                    if preserve_preview && record.body_preview.is_none() {
+                                        record.body_preview = entry.record.body_preview.clone();
+                                    }
                                     entry.record = record;
                                     entry.failures = 0;
                                     entry.due = now + ttl(entry.record.state);
@@ -239,6 +252,7 @@ fn apply(
                                     key.clone(),
                                     record,
                                     now + Duration::from_secs(120),
+                                    true,
                                 ) {
                                     admitted.push(key);
                                 }

@@ -15,8 +15,7 @@ use crate::{
     forge::{ForgeStatus, PrKey, parse_pr_url},
     pr_refresh,
     prs::{
-        MAX_BATCHES_PER_TICK, MAX_LINKED_CHATS, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK,
-        placeholder, restore,
+        MAX_BATCHES_PER_TICK, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK, placeholder, restore,
     },
 };
 
@@ -60,9 +59,7 @@ impl RepoStateService {
         let mut added = Vec::new();
         {
             let mut state = inner.prs.lock();
-            if !state.links.contains_key(chat_id) && state.links.len() >= MAX_LINKED_CHATS {
-                return false;
-            }
+            state.ensure_chat_slot(chat_id);
             for key in keys {
                 if added.len() >= MAX_URLS_PER_LINK {
                     break;
@@ -70,18 +67,22 @@ impl RepoStateService {
                 if state
                     .links
                     .get(chat_id)
-                    .is_some_and(|links| links.contains(&key) || links.len() >= MAX_LINKS_PER_CHAT)
+                    .is_some_and(|links| links.contains(&key))
+                {
+                    state.touch(&key);
+                    continue;
+                }
+                if state
+                    .links
+                    .get(chat_id)
+                    .is_some_and(|links| links.len() >= MAX_LINKS_PER_CHAT)
                 {
                     continue;
                 }
-                if !state.admit(key.clone(), placeholder(&key), Instant::now()) {
+                if !state.admit(key.clone(), placeholder(&key), Instant::now(), true) {
                     continue;
                 }
-                state
-                    .links
-                    .entry(chat_id.to_owned())
-                    .or_default()
-                    .push(key.clone());
+                state.add_link(chat_id, key.clone());
                 added.push(key);
             }
         }

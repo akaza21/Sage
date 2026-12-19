@@ -4,7 +4,7 @@
 //! failures back off 1 → 15 min, a rate limit until its reset).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -22,6 +22,7 @@ pub(crate) const MAX_LINKS_PER_CHAT: usize = 64;
 pub(crate) const MAX_LINKED_CHATS: usize = 512;
 pub(crate) const MAX_URLS_PER_LINK: usize = 8;
 const MAX_GH_PROCESSES: usize = 2;
+const MAX_COMPACT_REPOS: usize = 64;
 const ACTIVE_TTL: Duration = Duration::from_secs(120);
 const SETTLED_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKOFF_SECS: [u64; 5] = [60, 120, 240, 480, 900];
@@ -33,6 +34,8 @@ pub(crate) struct PrEntry {
     pub(crate) due: Instant,
     pub(crate) failures: u32,
     pub(crate) in_flight: bool,
+    pub(crate) link_refs: u16,
+    pub(crate) last_touched: u64,
 }
 
 /// The current branch of one project, while a surface shows its pull requests.
@@ -54,6 +57,9 @@ pub(crate) struct PrState {
     /// Bumped by every subscribe call so a late resolution cannot resurrect
     /// an unsubscribed or superseded branch.
     pub(crate) branch_sub_gen: u64,
+    pub(crate) touch_seq: u64,
+    /// Repositories whose batch previously overflowed stdout and should omit `bodyText`.
+    pub(crate) compact_repos: HashSet<(String, String, String)>,
 }
 
 pub(crate) struct PrRegistry {
@@ -82,30 +88,112 @@ impl PrRegistry {
 
 impl PrState {
     pub(crate) fn is_linked(&self, key: &PrKey) -> bool {
-        self.links.values().any(|keys| keys.contains(key))
+        self.entries
+            .get(key)
+            .is_some_and(|entry| entry.link_refs > 0)
     }
 
-    /// Adds an entry, evicting an unlinked one when full. Linked entries stay.
-    /// Returns whether `key` is present in `entries` after the call.
-    pub(crate) fn admit(&mut self, key: PrKey, record: PullRequestRecord, due: Instant) -> bool {
-        if self.entries.contains_key(&key) {
+    fn next_touch(&mut self) -> u64 {
+        self.touch_seq = self.touch_seq.wrapping_add(1);
+        self.touch_seq
+    }
+
+    pub(crate) fn touch(&mut self, key: &PrKey) {
+        let seq = self.next_touch();
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.last_touched = seq;
+        }
+    }
+
+    pub(crate) fn note_compact_repo(&mut self, host: &str, owner: &str, repo: &str) {
+        let key = (host.to_owned(), owner.to_owned(), repo.to_owned());
+        if self.compact_repos.contains(&key) {
+            return;
+        }
+        if self.compact_repos.len() >= MAX_COMPACT_REPOS {
+            self.compact_repos.clear();
+        }
+        self.compact_repos.insert(key);
+    }
+
+    pub(crate) fn ensure_chat_slot(&mut self, chat_id: &str) {
+        if self.links.contains_key(chat_id) || self.links.len() < MAX_LINKED_CHATS {
+            return;
+        }
+        let lru_chat = self
+            .links
+            .iter()
+            .min_by_key(|(_, keys)| {
+                keys.iter()
+                    .filter_map(|k| self.entries.get(k).map(|e| e.last_touched))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .map(|(chat, _)| chat.clone());
+        if let Some(chat) = lru_chat
+            && let Some(keys) = self.links.remove(&chat)
+        {
+            for key in keys {
+                if let Some(entry) = self.entries.get_mut(&key) {
+                    entry.link_refs = entry.link_refs.saturating_sub(1);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn add_link(&mut self, chat_id: &str, key: PrKey) {
+        let seq = self.next_touch();
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.link_refs = entry.link_refs.saturating_add(1);
+            entry.last_touched = seq;
+        }
+        self.links.entry(chat_id.to_owned()).or_default().push(key);
+    }
+
+    fn evict_entry(&mut self, key: &PrKey) {
+        let had_links = self.entries.remove(key).is_some_and(|e| e.link_refs > 0);
+        if had_links {
+            self.links.retain(|_, keys| {
+                keys.retain(|k| k != key);
+                !keys.is_empty()
+            });
+        }
+    }
+
+    /// Adds an entry, evicting the oldest unlinked entry first, or the oldest
+    /// linked entry when `allow_evict_linked` is true. Returns whether `key` is
+    /// present in `entries` after the call.
+    pub(crate) fn admit(
+        &mut self,
+        key: PrKey,
+        record: PullRequestRecord,
+        due: Instant,
+        allow_evict_linked: bool,
+    ) -> bool {
+        let seq = self.next_touch();
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_touched = seq;
             return true;
         }
         if self.entries.len() >= MAX_ENTRIES {
-            let evict = self
-                .entries
-                .keys()
-                .find(|k| {
-                    !self.links.values().any(|keys| keys.contains(k))
-                        && !self.branch_keys.contains(k)
-                })
-                .cloned();
-            match evict {
-                Some(evict) => {
-                    self.entries.remove(&evict);
+            let mut unlinked: Option<(u64, &PrKey)> = None;
+            let mut linked: Option<(u64, &PrKey)> = None;
+            for (candidate, entry) in &self.entries {
+                if self.branch_keys.contains(candidate) {
+                    continue;
                 }
-                None => return false,
+                if entry.link_refs == 0 {
+                    if unlinked.is_none_or(|(t, _)| entry.last_touched < t) {
+                        unlinked = Some((entry.last_touched, candidate));
+                    }
+                } else if allow_evict_linked && linked.is_none_or(|(t, _)| entry.last_touched < t) {
+                    linked = Some((entry.last_touched, candidate));
+                }
             }
+            let Some(evict) = unlinked.or(linked).map(|(_, k)| k.clone()) else {
+                return false;
+            };
+            self.evict_entry(&evict);
         }
         self.entries.insert(
             key,
@@ -114,6 +202,8 @@ impl PrState {
                 due,
                 failures: 0,
                 in_flight: false,
+                link_refs: 0,
+                last_touched: seq,
             },
         );
         true
@@ -167,10 +257,13 @@ pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
         {
             continue;
         }
-        if !state.admit(key.clone(), record, now) {
+        if state.entries.len() >= MAX_ENTRIES && !state.entries.contains_key(&key) {
             continue;
         }
-        state.links.entry(chat_id).or_default().push(key);
+        if !state.admit(key.clone(), record, now, false) {
+            continue;
+        }
+        state.add_link(&chat_id, key);
     }
     drop(state);
     inner.emit(RepoStateEvent::PullRequestsChanged);

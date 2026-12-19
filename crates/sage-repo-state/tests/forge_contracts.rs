@@ -24,13 +24,16 @@ use std::{
     ffi::OsString,
     io::Write as _,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
 use sage_repo_state::{
-    ForgeStatus, GhConfig, RefreshReason, RepoStateConfig, RepoStateService, RootSpec,
-    parse_pr_url, parse_remote_url,
+    ForgeStatus, GhConfig, RefreshReason, RepoStateConfig, RepoStateEvent, RepoStateService,
+    RootSpec, parse_pr_url, parse_remote_url,
 };
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{PullRequestState, SettingsStore};
@@ -193,7 +196,13 @@ fn graphql_answer(args: &[String], script: &Value) -> Value {
             continue;
         };
         let state = &script["prs"][format!("{owner}/{repo}#{number}")];
-        repository.insert(alias.to_owned(), node(&owner, &repo, number, state));
+        let mut item = node(&owner, &repo, number, state);
+        if !query.contains("bodyText")
+            && let Some(obj) = item.as_object_mut()
+        {
+            obj.remove("bodyText");
+        }
+        repository.insert(alias.to_owned(), item);
     }
     if !field("h=").is_empty() {
         let nodes: Vec<Value> = script["branch"][format!("{owner}/{repo}")]
@@ -224,6 +233,7 @@ struct Harness {
     runtime: tokio::runtime::Runtime,
     settings: SettingsStore,
     service: RepoStateService,
+    pr_events: Arc<AtomicUsize>,
 }
 
 impl Harness {
@@ -234,6 +244,8 @@ impl Harness {
         std::fs::write(config_dir.join(SCRIPT), script.to_string()).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let settings = SettingsStore::open(&dir.path().join("settings.db")).unwrap();
+        let pr_events = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&pr_events);
         let service = RepoStateService::new(RepoStateConfig {
             runtime: runtime.handle().clone(),
             roots: Arc::new(move |id: &str| {
@@ -257,7 +269,11 @@ impl Harness {
                 ],
                 timeout: Duration::from_secs(10),
             },
-            events: Arc::new(|_| {}),
+            events: Arc::new(move |ev| {
+                if matches!(ev, RepoStateEvent::PullRequestsChanged) {
+                    counter.fetch_add(1, Ordering::Release);
+                }
+            }),
         });
         Self {
             _dir: dir,
@@ -265,7 +281,12 @@ impl Harness {
             runtime,
             settings,
             service,
+            pr_events,
         }
+    }
+
+    fn pr_events(&self) -> usize {
+        self.pr_events.load(Ordering::Acquire)
     }
 
     fn script(&self, script: Value) {
@@ -600,12 +621,11 @@ fn partial_error_preserves_state_and_distinguishes_not_found() {
             .is_some_and(|r| r.state == PullRequestState::Open && r.last_error.is_some())
     });
 
-    // C1 branch: null branchPulls with GraphQL error must not wipe existing branch_keys.
+    // C1 branch (R3-N3): wait for PullRequestsChanged from apply(), not a fixed sleep.
     h.script(json!({ "auth": "ok", "graphql": "branch_partial", "prs": {} }));
-    let calls_before = h.calls().len();
+    let events_before = h.pr_events();
     h.service.refresh_branch_pull_requests();
-    wait_until("branch_partial ran", || h.calls().len() > calls_before);
-    std::thread::sleep(Duration::from_millis(150));
+    wait_until("branch_partial applied", || h.pr_events() > events_before);
     assert_eq!(
         h.service
             .branch_pull_requests("p")
@@ -617,7 +637,8 @@ fn partial_error_preserves_state_and_distinguishes_not_found() {
 }
 
 fn capacity_large_batch_and_rescan_bounds() {
-    // C2: full registry never reports success or persists an invisible link.
+    // C2: full registry evicts LRU entry so a new chat's PR #257 is admitted, visible,
+    // persisted, and restored on restart while memory stays capped at 256 entries / 512 chats.
     let cap = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
     for i in 0..32 {
         let urls: Vec<_> = (1..=8)
@@ -636,24 +657,69 @@ fn capacity_large_batch_and_rescan_bounds() {
             .sum::<usize>(),
         256
     );
+    std::thread::sleep(Duration::from_millis(5));
     let accepted = cap
         .service
         .link_chat_pull_requests("new", &["https://github.com/octo/app/pull/257".to_owned()]);
     assert!(
-        !accepted && cap.service.chat_pull_requests("new").is_empty(),
-        "link 257 must not report success when registry is full"
+        accepted
+            && cap
+                .service
+                .chat_pull_requests("new")
+                .first()
+                .map(|r| r.number)
+                == Some(257),
+        "link 257 must evict LRU and be visible immediately"
     );
-    std::thread::sleep(Duration::from_millis(100));
     assert!(
+        cap.service
+            .linked_pull_requests()
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+            <= 256,
+        "in-memory entry cap must stay <= 256 after LRU eviction"
+    );
+    wait_until("link 257 persisted", || {
         cap.settings
             .list_chat_pull_requests("new")
             .unwrap()
-            .is_empty(),
-        "unadmitted link 257 must not be persisted"
+            .iter()
+            .any(|r| r.number == 257)
+    });
+
+    // Restart against the same settings.db: PR #257 (newest link) must still be visible.
+    let restart_events = Arc::new(AtomicUsize::new(0));
+    let restart_counter = Arc::clone(&restart_events);
+    let restarted = RepoStateService::new(RepoStateConfig {
+        runtime: cap.runtime.handle().clone(),
+        roots: Arc::new(|_| Ok(Vec::new())),
+        settings: Some(cap.settings.clone()),
+        gh: GhConfig {
+            program: PathBuf::from("sage-no-such-gh-binary"),
+            env_overrides: Vec::new(),
+            timeout: Duration::from_secs(5),
+        },
+        events: Arc::new(move |ev| {
+            if matches!(ev, RepoStateEvent::PullRequestsChanged) {
+                restart_counter.fetch_add(1, Ordering::Release);
+            }
+        }),
+    });
+    wait_until("restart restore finished", || {
+        restart_events.load(Ordering::Acquire) > 0
+    });
+    assert_eq!(
+        restarted
+            .chat_pull_requests("new")
+            .first()
+            .map(|r| r.number),
+        Some(257),
+        "link 257 must survive restart when SQLite holds >256 links"
     );
 
-    // C2 restore: seeding 514 chats (> MAX_LINKED_CHATS = 512) & 260 PRs (> MAX_ENTRIES = 256)
-    // must cap restored entries/chats cleanly and never leave invisible links.
+    // C2 513th chat & restore cap: seeding 560 chats + 260 PRs caps restore at 512 / 256,
+    // and linking a 513th active chat evicts the LRU chat so it still tracks PRs.
     let seeded = TestTempDir::new("repo-state-restore-cap");
     let seeded_db = SettingsStore::open(&seeded.path().join("settings.db")).unwrap();
     for i in 1..=260_u64 {
@@ -681,6 +747,8 @@ fn capacity_large_batch_and_rescan_bounds() {
             .unwrap();
     }
     let restore_rt = tokio::runtime::Runtime::new().unwrap();
+    let restore_events = Arc::new(AtomicUsize::new(0));
+    let restore_counter = Arc::clone(&restore_events);
     let restored = RepoStateService::new(RepoStateConfig {
         runtime: restore_rt.handle().clone(),
         roots: Arc::new(|_| Ok(Vec::new())),
@@ -690,12 +758,15 @@ fn capacity_large_batch_and_rescan_bounds() {
             env_overrides: Vec::new(),
             timeout: Duration::from_secs(5),
         },
-        events: Arc::new(|_| {}),
+        events: Arc::new(move |ev| {
+            if matches!(ev, RepoStateEvent::PullRequestsChanged) {
+                restore_counter.fetch_add(1, Ordering::Release);
+            }
+        }),
     });
     wait_until("restored capped links", || {
-        !restored.linked_pull_requests().is_empty()
+        restore_events.load(Ordering::Acquire) > 0
     });
-    std::thread::sleep(Duration::from_millis(100));
     let linked = restored.linked_pull_requests();
     assert!(
         linked.len() <= 512,
@@ -712,8 +783,22 @@ fn capacity_large_batch_and_rescan_bounds() {
         "restore must respect MAX_ENTRIES (got {})",
         distinct.len()
     );
+    assert!(
+        restored
+            .link_chat_pull_requests("chat-513", &["https://github.com/octo/app/pull/1".into()]),
+        "513th active chat must evict LRU chat and succeed"
+    );
+    assert!(restored.linked_pull_requests().len() <= 512);
+    assert_eq!(
+        restored
+            .chat_pull_requests("chat-513")
+            .first()
+            .map(|r| r.number),
+        Some(1)
+    );
 
-    // C3: 8 valid PRs with 35 KB bodies recover by omitting bodyText; true >256 KiB reports truncation.
+    // C3 + R3-N2: preserve existing body_preview across compact fallback, remember compact mode
+    // so a second refresh runs in 1 API call, and report explicit limit error on true truncation.
     let mut prs = serde_json::Map::new();
     let urls: Vec<_> = (1..=8)
         .map(|n| {
@@ -722,14 +807,53 @@ fn capacity_large_batch_and_rescan_bounds() {
         })
         .collect();
     let large = Harness::new(
-        json!({ "auth": "ok", "graphql": "large", "prs": prs }),
+        json!({ "auth": "ok", "prs": prs.clone() }),
         None,
         HashMap::new(),
     );
     large.service.link_chat_pull_requests("large", &urls);
-    wait_until("large batch open", || {
+    wait_until("initial preview loaded", || {
         large.state("large") == [PullRequestState::Open; 8]
+            && large.service.chat_pull_requests("large")[0]
+                .body_preview
+                .as_deref()
+                == Some("body")
     });
+    // Now turn on 35 KB bodies -> triggers compact retry once and remembers compact mode.
+    large.script(json!({ "auth": "ok", "graphql": "large", "prs": prs.clone() }));
+    let ev1 = large.pr_events();
+    large.service.refresh_chat_pull_requests("large");
+    wait_until("compact fallback applied", || large.pr_events() > ev1);
+    assert_eq!(large.state("large"), [PullRequestState::Open; 8]);
+    assert_eq!(
+        large.service.chat_pull_requests("large")[0]
+            .body_preview
+            .as_deref(),
+        Some("body"),
+        "compact fallback must preserve prior body_preview"
+    );
+    // Second refresh on remembered compact repo must issue only 1 api call and keep preview.
+    let api_before = large.calls().into_iter().filter(|c| c[0] == "api").count();
+    let mut merged_prs = prs;
+    merged_prs.insert("octo/app#1".into(), json!("MERGED"));
+    large.script(json!({ "auth": "ok", "graphql": "large", "prs": merged_prs }));
+    large.service.refresh_chat_pull_requests("large");
+    wait_until("second compact refresh merged #1", || {
+        large.state("large")[0] == PullRequestState::Merged
+    });
+    let api_after = large.calls().into_iter().filter(|c| c[0] == "api").count();
+    assert_eq!(
+        api_after - api_before,
+        1,
+        "remembered compact repo must refresh in 1 api call"
+    );
+    assert_eq!(
+        large.service.chat_pull_requests("large")[0]
+            .body_preview
+            .as_deref(),
+        Some("body"),
+        "remembered compact refresh must retain body_preview"
+    );
     large.script(json!({ "auth": "ok", "graphql": "always_huge" }));
     large.service.refresh_chat_pull_requests("large");
     wait_until("explicit truncation error", || {
@@ -742,9 +866,9 @@ fn capacity_large_batch_and_rescan_bounds() {
             })
     });
     assert_eq!(
-        large.state("large"),
-        [PullRequestState::Open; 8],
-        "real truncation must preserve known Open states"
+        large.state("large")[0],
+        PullRequestState::Merged,
+        "real truncation must preserve known Merged state"
     );
 
     // C4: rescanning 8 existing URLs plus a 9th admits the 9th.

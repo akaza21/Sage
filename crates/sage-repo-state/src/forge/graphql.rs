@@ -56,6 +56,7 @@ pub(crate) enum BranchFetch {
 pub(crate) struct BatchOutcome {
     pub prs: Vec<(u64, PrFetch)>,
     pub branch: BranchFetch,
+    pub compact_fallback: bool,
 }
 
 impl BatchRequest {
@@ -128,10 +129,12 @@ impl BatchRequest {
             Ok(out) => out,
             Err(err) => return Some(Err(err)),
         };
+        let mut compact_fallback = false;
         if output.stdout_truncated && self.include_body {
             let mut compact = self.clone();
             compact.include_body = false;
             if let Some(compact_args) = compact.args() {
+                compact_fallback = true;
                 output = match run_gh(gh, &compact_args).await {
                     Ok(out) => out,
                     Err(err) => return Some(Err(err)),
@@ -144,7 +147,10 @@ impl BatchRequest {
             )));
         }
         Some(match parse_batch(self, &output.stdout, now) {
-            Ok(outcome) => Ok(outcome),
+            Ok(mut outcome) => {
+                outcome.compact_fallback = compact_fallback;
+                Ok(outcome)
+            }
             Err(_) if !output.success => Err(classify_failure(&output.stderr)),
             Err(error) => Err(error),
         })
