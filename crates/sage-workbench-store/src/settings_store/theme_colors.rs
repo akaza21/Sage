@@ -13,9 +13,10 @@ const DEFAULT_LIGHT_ACCENT: &str = "#2563EB";
 /// pre-Blue defaults, which `migrate_default_accents` upgrades exactly once.
 pub(super) const ACCENT_VERSION: u8 = 1;
 
-/// Pre-Blue stored defaults: the legacy sky-blue defaults and the Emerald accent.
-const LEGACY_DARK_DEFAULTS: [&str; 3] = ["#3898EC", "#4C9DF3", "#34D399"];
-const LEGACY_LIGHT_DEFAULTS: [&str; 1] = ["#059669"];
+/// Pre-Blue stored defaults: the legacy sky-blue defaults, the Emerald accent, and the
+/// Linear Charcoal / Light Indigo built-in defaults.
+const LEGACY_DARK_DEFAULTS: [&str; 4] = ["#3898EC", "#4C9DF3", "#34D399", "#5E6AD2"];
+const LEGACY_LIGHT_DEFAULTS: [&str; 2] = ["#059669", "#4F5BD5"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +47,7 @@ impl ThemeColors {
     }
 }
 
-/// Upgrades pre-Blue default accents (legacy sky blue, Emerald) to Blue for profiles saved
+/// Upgrades pre-Blue default accents (legacy sky blue, Emerald, Indigo) to Blue for profiles saved
 /// before `ACCENT_VERSION`; an accent re-picked after the upgrade is saved at the current
 /// version and kept as chosen.
 pub(super) fn migrate_default_accents(

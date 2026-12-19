@@ -187,8 +187,9 @@ pub(super) fn render_session_notices_strip(
 
 /// Narrowest transcript column kept beside a docked Overview (`260 + 8 + 440 = 708px`).
 const OVERVIEW_MIN_CHAT_W: f32 = 440.0;
-/// Once docked, Overview stays docked until the pane shrinks this far below the threshold,
-/// so scrollbar/probe jitter at the boundary never flips placement.
+/// A docked Overview collapses as soon as the pane drops below the threshold (the transcript
+/// never squeezes under `OVERVIEW_MIN_CHAT_W`), but re-docks only this far above it, so
+/// scrollbar/probe jitter at the boundary never flips placement.
 const OVERVIEW_DOCK_HYSTERESIS: f32 = 24.0;
 const OVERVIEW_POPOVER_ID: &str = "overview-popover";
 
@@ -219,12 +220,13 @@ pub(super) fn resolve_overview_dock(
         .resize_anchor
         .measured_width_px()
         .map_or(estimate_w, |w| if was_docked { w + side_w } else { w });
-    let slack = if was_docked {
-        OVERVIEW_DOCK_HYSTERESIS
+    let min_w = side_w + OVERVIEW_MIN_CHAT_W;
+    let threshold = if was_docked {
+        min_w
     } else {
-        0.0
+        min_w + OVERVIEW_DOCK_HYSTERESIS
     };
-    let fits = full_w + slack >= side_w + OVERVIEW_MIN_CHAT_W;
+    let fits = full_w >= threshold;
     let (open, dock) = {
         let s = pane.state.read(cx);
         (s.overview_open, s.overview_dock)

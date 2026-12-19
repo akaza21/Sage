@@ -2,8 +2,9 @@
 //!
 //! Contracts locked in:
 //! 1. Fresh profiles default to Blue (`#4B8CE6` dark / `#2563EB` light).
-//! 2. Profiles saved before the Blue default (legacy sky blue or Emerald `#34D399` / `#059669`)
-//!    read back as Blue, and an accent re-picked after that upgrade is kept as chosen.
+//! 2. Profiles saved before the Blue default (legacy sky blue, Emerald `#34D399` / `#059669`, or
+//!    Linear Indigo `#5E6AD2` / `#4F5BD5`) read back as Blue once, and the same legacy accent
+//!    re-picked after that upgrade (saved at the current `accentVersion`) is kept as chosen.
 
 use sage_workbench_store::{SettingsStore, UiAppearance};
 
@@ -24,7 +25,11 @@ fn default_accent_is_blue_and_pre_blue_defaults_upgrade_once() {
     );
     drop(store);
 
-    for (dark, light) in [("#34D399", "#059669"), ("#3898EC", "#2563EB")] {
+    for (dark, light) in [
+        ("#34D399", "#059669"),
+        ("#3898EC", "#2563EB"),
+        ("#5E6AD2", "#4F5BD5"),
+    ] {
         let prefs = format!(
             r##"{{"darkTheme":{{"preset":"warm","background":"#151514","foreground":"#F4F3EF","accent":"{dark}"}},"lightTheme":{{"preset":"default","background":"#FFFFFF","foreground":"#111114","accent":"{light}"}}}}"##
         );
@@ -46,11 +51,11 @@ fn default_accent_is_blue_and_pre_blue_defaults_upgrade_once() {
         );
 
         let mut repicked = upgraded;
-        repicked.dark_theme.accent = "#34D399".into();
-        repicked.light_theme.accent = "#059669".into();
+        repicked.dark_theme.accent = dark.into();
+        repicked.light_theme.accent = light.into();
         store.set_ui_appearance(repicked).unwrap();
         let kept = SettingsStore::open(&db).unwrap().ui_appearance().unwrap();
-        assert_eq!(accents(&kept), ("#34D399".into(), "#059669".into()));
+        assert_eq!(accents(&kept), (dark.into(), light.into()), "re-pick kept");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

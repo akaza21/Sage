@@ -1,7 +1,8 @@
 //! PR-06d compact Overview + narrow model picker contracts:
 //! 1. A wide chat docks a <= 270 px Overview; when the right pane or a narrow window leaves the
 //!    chat too thin it collapses to a header toggle whose popover is <= 270 px and dismissible,
-//!    and an Artifact row there focuses that artifact in the right pane (B3).
+//!    and an Artifact row there focuses that artifact in the right pane (B3). A docked Overview
+//!    collapses below a 708 px pane and re-docks only at >= 732 px (hysteresis on re-dock).
 //! 2. The Overview badge counts only real work units: 0 on a fresh chat and on a new thinking
 //!    turn, live as artifacts and plan steps land; a finished plan's `Proceed` lives only inside
 //!    Overview `Tasks` (no plan bar above the composer).
@@ -322,6 +323,20 @@ fn badge_ignores_thinking_and_plan_proceed_lives_in_overview(cx: &mut TestAppCon
         panel.contains(&proceed.center()),
         "Proceed sits inside Overview Tasks"
     );
+
+    // Hysteresis sits on the re-dock side: a docked Overview collapses as soon as the pane is
+    // under 708 px (never squeezing the transcript below 440 px) and re-docks only at >= 732 px.
+    let chrome = 1280.0 - width(vcx, "chat-pane-primary");
+    for (pane_w, docked) in [(700.0, false), (720.0, false), (740.0, true)] {
+        vcx.simulate_resize(size(gpui::px(chrome + pane_w), gpui::px(760.0)));
+        settle(vcx);
+        assert_eq!(
+            vcx.debug_bounds("overview-panel").is_some(),
+            docked,
+            "{pane_w} px pane"
+        );
+        assert_eq!(vcx.debug_bounds("hdr-overview-primary").is_none(), docked);
+    }
 }
 
 fn model(id: &str, default: bool) -> ModelOption {
