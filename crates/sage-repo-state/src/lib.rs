@@ -1,0 +1,121 @@
+//! Sage's shared repository state. One [`RepoStateService`] per backend owns:
+//!
+//! - Git status snapshots per project with single-flight coalescing and a
+//!   monotone `generation`, so a late result never overwrites a newer one;
+//! - spawn-free branch hints read from `HEAD` for projects that are not active;
+//! - invalidation from Sage's own mutations, turn ends, window focus (gated by
+//!   `sage_git::change_stamp`) and the `sage-workspace-notify` watcher;
+//! - pull-request state through the contained `gh` GraphQL adapter, persisted
+//!   once per `(host, repo, number)` so every linked chat sees one refresh.
+//!
+//! The UI reads snapshots and never starts `git` or `gh` itself.
+
+mod branch_hint;
+pub mod forge;
+mod git_state;
+mod pr_api;
+mod pr_refresh;
+mod prs;
+mod watch;
+
+use std::{path::PathBuf, sync::Arc};
+
+use sage_core::error::AppResult;
+use sage_workbench_store::SettingsStore;
+
+pub use branch_hint::{BranchHint, branch_hint, remote_url};
+pub use forge::{
+    ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
+};
+pub use git_state::{ProjectRepoSnapshot, RefreshReason};
+
+/// One verified project root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootSpec {
+    pub root_id: String,
+    pub path: PathBuf,
+}
+
+/// Resolves a project's verified roots (the app reads them from its database).
+pub type RootsResolver = Arc<dyn Fn(&str) -> AppResult<Vec<RootSpec>> + Send + Sync>;
+
+/// What changed, for the UI to re-read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoStateEvent {
+    GitChanged { project_id: String, generation: u64 },
+    PullRequestsChanged,
+}
+
+pub type RepoStateSink = Arc<dyn Fn(RepoStateEvent) + Send + Sync>;
+
+pub struct RepoStateConfig {
+    pub runtime: tokio::runtime::Handle,
+    pub roots: RootsResolver,
+    /// Where pull requests persist; `None` keeps them in memory only.
+    pub settings: Option<SettingsStore>,
+    pub gh: GhConfig,
+    pub events: RepoStateSink,
+}
+
+/// Cheap to clone; all clones share one state.
+#[derive(Clone)]
+pub struct RepoStateService {
+    inner: Arc<Inner>,
+}
+
+pub(crate) struct Inner {
+    pub(crate) runtime: tokio::runtime::Handle,
+    pub(crate) roots: RootsResolver,
+    pub(crate) settings: Option<SettingsStore>,
+    pub(crate) gh: GhConfig,
+    pub(crate) events: RepoStateSink,
+    pub(crate) git: git_state::GitStates,
+    pub(crate) prs: prs::PrRegistry,
+    pub(crate) forge: forge::ForgeHosts,
+    pub(crate) watch: watch::WatchState,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.watch.stop();
+    }
+}
+
+impl RepoStateService {
+    /// Builds the service and loads persisted pull-request links off the caller's thread.
+    pub fn new(config: RepoStateConfig) -> Self {
+        let inner = Arc::new(Inner {
+            runtime: config.runtime,
+            roots: config.roots,
+            settings: config.settings,
+            gh: config.gh,
+            events: config.events,
+            git: git_state::GitStates::default(),
+            prs: prs::PrRegistry::default(),
+            forge: forge::ForgeHosts::default(),
+            watch: watch::WatchState::default(),
+        });
+        pr_api::load_persisted(&inner);
+        Self { inner }
+    }
+
+    /// Window focus: re-checks stamps of the watched project and due pull requests.
+    pub fn window_focused(&self, project_id: Option<&str>) {
+        self.set_window_focused(true);
+        self.inner.forge.expire_unready();
+        if let Some(project_id) = project_id {
+            self.refresh_if_changed(project_id);
+        }
+        self.refresh_due_pull_requests();
+    }
+
+    pub(crate) fn inner(&self) -> &Arc<Inner> {
+        &self.inner
+    }
+}
+
+impl Inner {
+    pub(crate) fn emit(&self, event: RepoStateEvent) {
+        (self.events)(event);
+    }
+}

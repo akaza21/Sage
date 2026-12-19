@@ -6,7 +6,7 @@ use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::ProjectListItem;
-use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
+use sage_workbench_store::{PullRequestRecord, SidebarEnrichment};
 
 use crate::state::{SidebarRailTab, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
@@ -18,7 +18,7 @@ pub(super) struct RowCtx<'a> {
     pub(super) branch_name: Option<&'a str>,
     pub(super) device_name: &'a str,
     pub(super) harness_brand: Option<HarnessBrand>,
-    pub(super) linked_pr: Option<&'a ChatPullRequest>,
+    pub(super) linked_pr: Option<&'a PullRequestRecord>,
     pub(super) diff_stats: Option<(u64, u64)>,
     pub(super) enrichment: SidebarEnrichment,
     pub(super) show_branches: bool,
@@ -47,7 +47,7 @@ pub(super) struct ListViewParams<'a> {
     pub(super) device_name: &'a str,
     pub(super) enrichment: SidebarEnrichment,
     pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
-    pub(super) pull_requests: &'a HashMap<String, Vec<ChatPullRequest>>,
+    pub(super) pull_requests: &'a HashMap<String, Vec<PullRequestRecord>>,
     pub(super) show_badges: bool,
     pub(super) show_timestamps: bool,
     pub(super) now_ms: i64,
@@ -74,7 +74,7 @@ pub(super) struct SidebarSnapshot {
     pub(super) chat_diff_stats: HashMap<String, (u64, u64)>,
     pub(super) active_project_branch: Option<(String, String)>,
     pub(super) provider_usage: Option<ProviderUsageSummaryDto>,
-    pub(super) pull_requests: HashMap<String, Vec<ChatPullRequest>>,
+    pub(super) pull_requests: HashMap<String, Vec<PullRequestRecord>>,
     pub(super) active_cid: Option<String>,
     pub(super) split_pair: Option<AgentChatSplit>,
     pub(super) done_ids: HashSet<String>,

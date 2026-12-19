@@ -15,7 +15,6 @@ pub(crate) mod browser_preferences;
 pub(crate) mod browser_tabs;
 pub(crate) mod chat_access;
 pub(crate) mod chat_access_draft;
-pub(crate) mod chat_pull_requests;
 pub(crate) mod chat_read_marks;
 pub(crate) mod custom_acp_agents;
 pub(crate) mod device_preferences;
@@ -27,6 +26,7 @@ mod harness_update_check;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
+pub(crate) mod pull_requests;
 mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
@@ -61,6 +61,8 @@ impl SettingsStore {
         connection
             .pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)
             .db()?;
+        let legacy_pull_requests_backed_up =
+            pull_requests::backup_before_migrate(&connection, path)?;
         {
             let migration = connection.transaction().db()?;
             migration
@@ -125,7 +127,7 @@ impl SettingsStore {
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
             window_placement::migrate(&migration)?;
-            chat_pull_requests::migrate(&migration)?;
+            pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;

@@ -3,6 +3,7 @@
 
 use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
+use sage_repo_state::RefreshReason;
 
 use super::{LoadedChat, MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
 
@@ -45,7 +46,7 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                                         s.reload_bootstrap();
                                     }
                                     if let Some(pid) = new_pid {
-                                        s.refresh_active_repositories_async(pid, cx);
+                                        s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
                                     }
                                     s.push_toast(format!("Opened {}", folder.display()), false);
                                 }
@@ -78,7 +79,7 @@ impl WorkbenchState {
         chat_id: &str,
         page: sage_acp_store::AcpChatPage,
     ) {
-        self.scan_chat_pull_requests(chat_id, &page);
+        self.link_chat_pull_requests(chat_id, &page);
         if let Some(entry) = self.chat_pages.get_mut(chat_id) {
             entry.view = entry.cache.apply_page(&page).clone();
             entry.page = page;
@@ -196,7 +197,7 @@ impl WorkbenchState {
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
                 self.flush_pending_chat_loads(cx);
                 if !self.is_active_project_private() {
-                    self.refresh_active_repositories_async(project_id.to_owned(), cx);
+                    self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
                 }
                 true
             }

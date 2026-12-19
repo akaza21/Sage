@@ -118,7 +118,6 @@ pub use settings_store::browser_preferences::{BrowserPreferences, SearchEngine};
 pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 pub use settings_store::chat_access_draft::{ChatDraftAccessChoice, DraftSeedOutcome};
-pub use settings_store::chat_pull_requests::{ChatPullRequest, PullRequestState};
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use settings_store::device_preferences::{
@@ -128,6 +127,7 @@ pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
+pub use settings_store::pull_requests::{PullRequestRecord, PullRequestState};
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

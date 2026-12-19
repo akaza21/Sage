@@ -10,7 +10,7 @@ const ATTENTION_FADE_MS: u64 = 240;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
-use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
+use sage_workbench_store::{PullRequestRecord, SidebarEnrichment};
 
 use crate::state::{SidebarSortBy, sort_rail_chats};
 
@@ -307,7 +307,7 @@ pub(super) fn group_entries_by_project<'a>(
 pub(super) fn resolve_chat_branch<'a>(
     project_id: &str,
     project_branches: &'a HashMap<String, String>,
-    linked_pr: Option<&'a ChatPullRequest>,
+    linked_pr: Option<&'a PullRequestRecord>,
 ) -> Option<&'a str> {
     project_branches
         .get(project_id)

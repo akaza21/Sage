@@ -1,0 +1,166 @@
+//! The public pull-request surface of [`RepoStateService`]: linking URLs
+//! found in chats, reading records, asking for refreshes, and the TTL tick
+//! that runs only while the window is focused.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak, atomic::Ordering},
+    time::Instant,
+};
+
+use sage_workbench_store::PullRequestRecord;
+
+use crate::{
+    Inner, RepoStateEvent, RepoStateService,
+    forge::{ForgeStatus, PrKey, parse_pr_url},
+    pr_refresh,
+    prs::{
+        MAX_BATCHES_PER_TICK, MAX_LINKED_CHATS, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK,
+        placeholder, restore,
+    },
+};
+
+/// Loads persisted links off the caller's thread, then starts the TTL tick.
+pub(crate) fn load_persisted(inner: &Arc<Inner>) {
+    let weak = Arc::downgrade(inner);
+    inner.runtime.spawn(async move {
+        let settings = weak.upgrade().and_then(|inner| inner.settings.clone());
+        if let Some(settings) = settings {
+            let rows = tokio::task::spawn_blocking(move || settings.load_chat_pull_request_links())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            if let Some(inner) = weak.upgrade() {
+                restore(&inner, rows);
+            }
+        }
+        tick(weak).await;
+    });
+}
+
+async fn tick(weak: Weak<Inner>) {
+    loop {
+        tokio::time::sleep(TICK).await;
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        if inner.prs.focused.load(Ordering::Acquire) {
+            pr_refresh::refresh_due(&inner, MAX_BATCHES_PER_TICK, false);
+        }
+    }
+}
+
+impl RepoStateService {
+    /// Links GitHub pull-request URLs found in a chat. New ones are fetched at
+    /// once; known ones only when due. Returns whether the chat gained a link.
+    pub fn link_chat_pull_requests(&self, chat_id: &str, urls: &[String]) -> bool {
+        let inner = self.inner();
+        let keys: Vec<PrKey> = urls
+            .iter()
+            .filter_map(|url| parse_pr_url(url))
+            .take(MAX_URLS_PER_LINK)
+            .collect();
+        let mut added = Vec::new();
+        {
+            let mut state = inner.prs.lock();
+            if !state.links.contains_key(chat_id) && state.links.len() >= MAX_LINKED_CHATS {
+                return false;
+            }
+            for key in keys {
+                let links = state.links.entry(chat_id.to_owned()).or_default();
+                if links.contains(&key) || links.len() >= MAX_LINKS_PER_CHAT {
+                    continue;
+                }
+                links.push(key.clone());
+                state.admit(key.clone(), placeholder(&key), Instant::now());
+                added.push(key);
+            }
+        }
+        if let (Some(settings), false) = (inner.settings.clone(), added.is_empty()) {
+            let chat = chat_id.to_owned();
+            let records: Vec<PullRequestRecord> = added.iter().map(placeholder).collect();
+            inner.runtime.spawn_blocking(move || {
+                for record in records {
+                    let _ = settings.link_chat_pull_request(&chat, &record);
+                }
+            });
+        }
+        if !added.is_empty() {
+            inner.emit(RepoStateEvent::PullRequestsChanged);
+        }
+        pr_refresh::refresh_chat(inner, chat_id, false);
+        !added.is_empty()
+    }
+
+    /// The pull requests `chat_id` links, as last fetched.
+    pub fn chat_pull_requests(&self, chat_id: &str) -> Vec<PullRequestRecord> {
+        let state = self.inner().prs.lock();
+        state
+            .links
+            .get(chat_id)
+            .map(|keys| state.records(keys))
+            .unwrap_or_default()
+    }
+
+    /// Every linked chat's pull requests (bounded by the link caps).
+    pub fn linked_pull_requests(&self) -> HashMap<String, Vec<PullRequestRecord>> {
+        let state = self.inner().prs.lock();
+        state
+            .links
+            .iter()
+            .map(|(chat, keys)| (chat.clone(), state.records(keys)))
+            .filter(|(_, records)| !records.is_empty())
+            .collect()
+    }
+
+    /// Re-fetches every pull request `chat_id` links (its turn just ended).
+    pub fn refresh_chat_pull_requests(&self, chat_id: &str) {
+        pr_refresh::refresh_chat(self.inner(), chat_id, true);
+    }
+
+    /// Fetches linked pull requests whose TTL or backoff has passed.
+    pub fn refresh_due_pull_requests(&self) {
+        pr_refresh::refresh_due(self.inner(), usize::MAX, false);
+    }
+
+    /// Re-asks for the current branch's pull requests at once (after a push), plus due links.
+    pub fn refresh_branch_pull_requests(&self) {
+        self.inner().prs.lock().branch_due = None;
+        pr_refresh::refresh_due(self.inner(), usize::MAX, false);
+    }
+
+    /// Re-fetches every linked pull request and the branch query (Refresh button).
+    pub fn refresh_all_pull_requests(&self) {
+        pr_refresh::refresh_due(self.inner(), usize::MAX, true);
+    }
+
+    /// The tick fetches due pull requests only while the window is focused.
+    pub fn set_window_focused(&self, focused: bool) {
+        self.inner().prs.focused.store(focused, Ordering::Release);
+    }
+
+    /// Pull requests whose head is the current branch of `project_id`, while subscribed.
+    pub fn branch_pull_requests(&self, project_id: &str) -> Vec<PullRequestRecord> {
+        let state = self.inner().prs.lock();
+        match &state.branch {
+            Some(target) if target.project_id == project_id => state.records(&state.branch_keys),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The forge host behind `project_id`'s current branch and what Sage knows of it.
+    pub fn branch_forge(&self, project_id: &str) -> Option<(String, ForgeStatus)> {
+        let host = {
+            let state = self.inner().prs.lock();
+            let target = state.branch.as_ref()?;
+            (target.project_id == project_id).then(|| target.remote.host.clone())?
+        };
+        let status = self.forge_status(&host);
+        Some((host, status))
+    }
+
+    pub fn forge_status(&self, host: &str) -> ForgeStatus {
+        self.inner().forge.status(host)
+    }
+}

@@ -23,7 +23,7 @@ use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::register_keybindings;
 use sage_gpui::state::{SidebarRailTab, WorkbenchState};
 use sage_gpui::theme::DarkThemePreset;
-use sage_workbench_store::{ChatPullRequest, PullRequestState, SidebarEnrichment, UiTheme};
+use sage_workbench_store::{PullRequestRecord, PullRequestState, SidebarEnrichment, UiTheme};
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -145,7 +145,7 @@ fn agent_sidebar_renders_all_inbox_modes_branch_pills_and_archived_search(cx: &m
         };
         s.chat_pull_requests.insert(
             chat_a1.clone(),
-            vec![ChatPullRequest {
+            vec![PullRequestRecord {
                 url: "https://github.com/sage/sage/pull/42".into(),
                 repo: "sage/sage".into(),
                 number: 42,
@@ -156,6 +156,8 @@ fn agent_sidebar_renders_all_inbox_modes_branch_pills_and_archived_search(cx: &m
                 base_ref: Some("main".into()),
                 body_preview: None,
                 fetched_at_ms: Some(1_700_000_000_000),
+                host: "github.com".into(),
+                ..Default::default()
             }],
         );
         cx.notify();

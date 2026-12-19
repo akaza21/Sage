@@ -190,7 +190,7 @@ impl WorkbenchState {
             && !self.is_active_project_private()
             && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
         {
-            self.refresh_active_repositories_async(project_id, cx);
+            self.runtime.repo_state().refresh_if_changed(&project_id);
         }
         cx.notify();
     }

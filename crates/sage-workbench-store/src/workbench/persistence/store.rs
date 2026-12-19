@@ -9,7 +9,6 @@ use sage_domain::{
     chat::ProjectLayoutRequest,
     harness::HarnessDefinition,
     project::{BootstrapSnapshot, ProjectSwitchRequest},
-    repository::ProjectRepositoryStatus,
 };
 use sage_project::MAX_PROJECTS;
 
@@ -150,11 +149,6 @@ impl WorkbenchStore for Database {
             selected_harness_id,
             selected_model_id,
             messages,
-            repositories: ProjectRepositoryStatus {
-                roots: Vec::new(),
-                truncated: false,
-                elapsed_ms: 0,
-            },
             turn_changes: Vec::new(),
             recovered_buffers: Vec::new(),
             recovery_notice: None,

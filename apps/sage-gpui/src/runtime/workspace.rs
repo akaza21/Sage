@@ -162,8 +162,8 @@ impl BackendRuntime {
     ) -> AppResult<ResourceRef> {
         let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
         let committed = Arc::new(AtomicBool::new(false));
-        let commit = workspace.create_empty_file_observed(parent, basename, committed)?;
-        Ok(commit.resource)
+        let commit = workspace.create_empty_file_observed(parent, basename, committed);
+        self.after_workspace_edit(project_id, commit.map(|commit| commit.resource))
     }
 
     pub fn create_workspace_folder(
@@ -174,8 +174,8 @@ impl BackendRuntime {
     ) -> AppResult<ResourceRef> {
         let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
         let committed = Arc::new(AtomicBool::new(false));
-        let commit = workspace.create_directory_observed(parent, basename, committed)?;
-        Ok(commit.resource)
+        let commit = workspace.create_directory_observed(parent, basename, committed);
+        self.after_workspace_edit(project_id, commit.map(|commit| commit.resource))
     }
 
     pub fn rename_workspace_file(
@@ -186,8 +186,8 @@ impl BackendRuntime {
     ) -> AppResult<ResourceRef> {
         let workspace = self.workspace_for_root(project_id, &source.root_id)?;
         let marker = Arc::new(FileRenameMarker::default());
-        let commit = workspace.rename_file_observed(source, basename, marker)?;
-        Ok(commit.target)
+        let commit = workspace.rename_file_observed(source, basename, marker);
+        self.after_workspace_edit(project_id, commit.map(|commit| commit.target))
     }
 
     pub fn trash_workspace_resource(
@@ -204,8 +204,8 @@ impl BackendRuntime {
         };
         let identity = workspace.resource_trash_identity(source, kind)?;
         let marker = Arc::new(ResourceTrashMarker::default());
-        let _ = workspace.trash_resource_observed(source, kind, identity, marker)?;
-        Ok(())
+        let trashed = workspace.trash_resource_observed(source, kind, identity, marker);
+        self.after_workspace_edit(project_id, trashed.map(|_| ()))
     }
 
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
@@ -308,7 +308,9 @@ impl BackendRuntime {
             }
             return Err(err);
         }
-        save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default())
+        let saved =
+            save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default());
+        self.after_workspace_edit(project_id, saved)
     }
 
     /// Rebases an unsaved editor buffer onto `expected_disk` and atomically overwrites disk.
@@ -337,7 +339,9 @@ impl BackendRuntime {
         if rebased.outcome != "rebased" {
             return Ok(rebased);
         }
-        save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default())
+        let saved =
+            save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default());
+        self.after_workspace_edit(project_id, saved)
     }
 
     pub fn discard_editor_document(

@@ -12,7 +12,7 @@ use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary, WorkspaceEntry};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_git::LocalBranchList;
-use sage_workbench_store::{ChatPullRequest, DevicePreferences};
+use sage_workbench_store::{DevicePreferences, PullRequestRecord};
 
 use super::branch_menu::{BranchPopoverProps, render_branch_popover};
 use super::context_popover::{ContextUsage, render_context_popover};
@@ -195,7 +195,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub branch_loading: bool,
     pub creating_branch: bool,
     pub repositories: &'a ProjectRepositoryStatus,
-    pub chat_prs: &'a [ChatPullRequest],
+    pub chat_prs: &'a [PullRequestRecord],
 }
 
 pub(super) fn render_active_popover(
