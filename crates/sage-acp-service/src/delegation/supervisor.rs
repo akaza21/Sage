@@ -22,9 +22,10 @@ use super::supervisor_ops::{
 };
 use super::supervisor_turn::{
     apply_child_progress, apply_child_turn_notice, apply_watchdog_action, deliver_parent_wake,
-    notify_parent_ui, notify_waiters, parent_turn_is_terminal, prune_waiter_if_idle, set_stalled,
+    finish_cancelled_children, handle_parent_terminal_turn, notify_parent_ui, notify_waiters,
+    prune_waiter_if_idle, set_stalled,
 };
-use super::wake::{WAKE_BATCH_WINDOW, execute_parent_delivery};
+use super::wake::WAKE_BATCH_WINDOW;
 use super::watchdog::WatchdogTracker;
 
 pub struct DelegationSupervisor {
@@ -34,6 +35,7 @@ pub struct DelegationSupervisor {
     pending_wakes: BTreeMap<Instant, Vec<(String, String)>>,
     scheduled_parents: HashSet<(String, String)>,
     wake_window: Duration,
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     clock_offset: Duration,
 }
 
@@ -71,13 +73,31 @@ impl DelegationSupervisor {
             pending_wakes: BTreeMap::new(),
             scheduled_parents: HashSet::new(),
             wake_window,
+            #[cfg(any(test, debug_assertions, feature = "test-support"))]
             clock_offset: Duration::ZERO,
         };
         (supervisor, handle)
     }
 
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     fn now(&self) -> Instant {
         Instant::now() + self.clock_offset
+    }
+
+    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    fn real_deadline(&self, when: Instant) -> Instant {
+        when.checked_sub(self.clock_offset)
+            .unwrap_or_else(Instant::now)
+    }
+
+    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+    fn real_deadline(&self, when: Instant) -> Instant {
+        when
     }
 
     pub async fn run(mut self) {
@@ -93,10 +113,7 @@ impl DelegationSupervisor {
                 (a, b) => a.or(b),
             };
             if let Some(when) = next_virtual {
-                let real_when = when
-                    .checked_sub(self.clock_offset)
-                    .unwrap_or_else(Instant::now);
-                let sleep = tokio::time::sleep_until(real_when);
+                let sleep = tokio::time::sleep_until(self.real_deadline(when));
                 tokio::pin!(sleep);
                 tokio::select! {
                     cmd = self.rx.recv() => {
@@ -205,7 +222,10 @@ impl DelegationSupervisor {
                 if let Ok((_, ref ids)) = res
                     && !ids.is_empty()
                 {
-                    self.finish_cancelled(&project_id, &parent_chat_id, ids, notify_parent);
+                    finish_cancelled_children(&self.handle, &project_id, &parent_chat_id, ids);
+                    if notify_parent {
+                        self.schedule_parent_wake(&project_id, &parent_chat_id);
+                    }
                 }
                 let _ = reply.send(res);
             }
@@ -224,7 +244,12 @@ impl DelegationSupervisor {
                     &reason,
                 );
                 if !cancelled.is_empty() {
-                    self.finish_cancelled(&project_id, &parent_chat_id, &cancelled, false);
+                    finish_cancelled_children(
+                        &self.handle,
+                        &project_id,
+                        &parent_chat_id,
+                        &cancelled,
+                    );
                 }
                 let _ = reply.send(cancelled);
             }
@@ -241,11 +266,13 @@ impl DelegationSupervisor {
                 }
                 let _ = reply.send(report);
             }
+            #[cfg(any(test, debug_assertions, feature = "test-support"))]
             SupervisorCmd::AdvanceClock { delta, reply } => {
                 self.clock_offset += delta;
                 self.process_deadlines(self.now());
                 let _ = reply.send(());
             }
+            #[cfg(any(test, debug_assertions, feature = "test-support"))]
             SupervisorCmd::Sync { reply } => {
                 if self.handle.resync.swap(false, Ordering::AcqRel) {
                     self.resync_non_settled();
@@ -289,45 +316,24 @@ impl DelegationSupervisor {
     }
 
     fn redispatch_child(&mut self, child: &RedispatchChild) {
-        let access_mode =
+        let mode =
             super::parse_access_mode(&child.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
         self.dispatch_queued_now(
             &child.project_id,
             &child.child_chat_id,
             child.initial_prompt.clone(),
-            access_mode,
+            mode,
         );
     }
 
-    fn finish_cancelled(
-        &mut self,
-        project_id: &str,
-        parent_chat_id: &str,
-        ids: &[String],
-        notify_parent: bool,
-    ) {
-        for id in ids {
-            set_stalled(&self.handle, id, false);
-            self.handle.untrack_active_child(id);
-        }
-        notify_waiters(&self.handle, parent_chat_id);
-        prune_waiter_if_idle(&self.handle, project_id, parent_chat_id);
-        if notify_parent {
-            self.schedule_parent_wake(project_id, parent_chat_id);
-        }
-        notify_parent_ui(&self.handle, project_id, parent_chat_id);
-    }
-
     fn resync_non_settled(&mut self) {
-        if let Ok(queued) = list_queued_redispatch(&self.handle.database, 64) {
-            for child in queued {
-                self.redispatch_child(&child);
-            }
+        for child in list_queued_redispatch(&self.handle.database, 64).unwrap_or_default() {
+            self.redispatch_child(&child);
         }
-        if let Ok(rows) = list_non_settled_subthreads(&self.handle.database, 64) {
-            for (project_id, child_id) in rows {
-                self.on_turn_notice(&project_id, &child_id);
-            }
+        for (project_id, child_id) in
+            list_non_settled_subthreads(&self.handle.database, 64).unwrap_or_default()
+        {
+            self.on_turn_notice(&project_id, &child_id);
         }
     }
 
@@ -340,16 +346,8 @@ impl DelegationSupervisor {
         if is_child {
             self.reconcile_child_from_turn(project_id, chat_id);
         }
-        if is_parent && parent_turn_is_terminal(&self.handle.database, project_id, chat_id) {
-            if let Some(runner) = self.handle.runner() {
-                let _ = execute_parent_delivery(
-                    &self.handle.database,
-                    runner.as_ref(),
-                    project_id,
-                    chat_id,
-                );
-            }
-            notify_parent_ui(&self.handle, project_id, chat_id);
+        if is_parent {
+            handle_parent_terminal_turn(&self.handle, project_id, chat_id);
         }
     }
 

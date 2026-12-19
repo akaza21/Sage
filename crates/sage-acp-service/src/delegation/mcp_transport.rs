@@ -113,32 +113,14 @@ impl AgentsMcpTcpHost {
         ]
     }
 
-    pub fn serve<P: AgentsOrchestrationPort>(
-        self,
-        server: Arc<AgentsMcpServer<P>>,
-        stop: Arc<AtomicBool>,
-        is_alive: impl Fn() -> bool + Send + 'static,
-    ) {
-        let disconnect = Arc::new(Notify::new());
-        self.serve_with_disconnect(server, stop, disconnect, is_alive);
-    }
-
     pub fn serve_with_handle<P: AgentsOrchestrationPort>(
         self,
         server: Arc<AgentsMcpServer<P>>,
         stop_handle: AgentsMcpStopHandle,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        self.serve_with_disconnect(server, stop_handle.stop, stop_handle.disconnect, is_alive);
-    }
-
-    pub fn serve_with_disconnect<P: AgentsOrchestrationPort>(
-        self,
-        server: Arc<AgentsMcpServer<P>>,
-        stop: Arc<AtomicBool>,
-        disconnect: Arc<Notify>,
-        is_alive: impl Fn() -> bool + Send + 'static,
-    ) {
+        let stop = stop_handle.stop;
+        let disconnect = stop_handle.disconnect;
         let active = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) && is_alive() {
             match self.listener.accept() {
@@ -247,6 +229,18 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     }
 }
 
+fn is_wait_subthread_call(trimmed: &str) -> bool {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return false;
+    };
+    val.get("method").and_then(|m| m.as_str()) == Some("tools/call")
+        && val
+            .get("params")
+            .and_then(|p| p.get("name"))
+            .and_then(|n| n.as_str())
+            == Some("sage_wait_subthread")
+}
+
 fn handle_frame_with_peer_watch<P: AgentsOrchestrationPort>(
     stream: &TcpStream,
     server: &AgentsMcpServer<P>,
@@ -254,7 +248,7 @@ fn handle_frame_with_peer_watch<P: AgentsOrchestrationPort>(
     stop: &Arc<AtomicBool>,
     host_disconnect: &Arc<Notify>,
 ) -> Option<Vec<u8>> {
-    if !trimmed.contains("sage_wait_subthread") {
+    if !is_wait_subthread_call(trimmed) {
         return server.handle_with_disconnect(trimmed.as_bytes(), Arc::clone(host_disconnect));
     }
     let Ok(peer_watch) = stream.try_clone() else {
@@ -276,11 +270,12 @@ fn handle_frame_with_peer_watch<P: AgentsOrchestrationPort>(
                     break;
                 }
                 match peer_watch.peek(&mut byte) {
-                    Ok(0) => {
+                    // Peer closed (Ok(0)) or sent a mid-wait frame such as
+                    // notifications/cancelled (Ok(n > 0)): release wait promptly.
+                    Ok(_) => {
                         disconnect_watch.notify_waiters();
                         break;
                     }
-                    Ok(_) => std::thread::sleep(Duration::from_millis(10)),
                     Err(err)
                         if matches!(
                             err.kind(),

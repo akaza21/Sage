@@ -3,6 +3,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(any(test, debug_assertions, feature = "test-support"))]
 use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -59,10 +60,12 @@ pub(super) enum SupervisorCmd {
         missing_bindings: HashSet<String>,
         reply: oneshot::Sender<ReconcileReport>,
     },
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     AdvanceClock {
         delta: Duration,
         reply: oneshot::Sender<()>,
     },
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     Sync {
         reply: oneshot::Sender<()>,
     },
@@ -132,6 +135,7 @@ impl DelegationHandle {
             .remove(child_chat_id);
     }
 
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub fn waiter_count(&self) -> usize {
         self.waiters
             .lock()
@@ -321,6 +325,7 @@ impl DelegationHandle {
         rx.await.ok()
     }
 
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub async fn advance_clock(&self, delta: Duration) {
         let (tx, rx) = oneshot::channel();
         if self
@@ -333,6 +338,7 @@ impl DelegationHandle {
         }
     }
 
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub async fn sync(&self) {
         let (tx, rx) = oneshot::channel();
         if self

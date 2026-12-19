@@ -7,6 +7,7 @@ pub(crate) mod requests;
 pub(crate) mod store;
 pub(crate) mod store_queries;
 pub(crate) mod store_read;
+pub(crate) mod wake_attach;
 pub(crate) mod wakes;
 
 pub const MAX_DELEGATION_DEPTH: i64 = 1;

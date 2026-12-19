@@ -44,8 +44,9 @@ pub use delegation::schema::agents_mcp_tools;
 pub use delegation::supervisor::DelegationSupervisor;
 pub use delegation::supervisor_handle::DelegationHandle;
 pub use delegation::wake::{
-    DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, attach_pending_subagent_updates,
-    build_notice_items, execute_parent_delivery, format_attached_updates, format_wake_notice,
+    DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, build_notice_items,
+    commit_pending_subagent_updates, execute_parent_delivery, format_attached_updates,
+    format_wake_notice, prepare_pending_subagent_updates,
 };
 pub use delegation::watchdog::{
     MODEL_TIMEOUT_SECS, PROGRESS_FLUSH_INTERVAL_SECS, STALL_NOTICE_SECS, TOOL_TIMEOUT_SECS,

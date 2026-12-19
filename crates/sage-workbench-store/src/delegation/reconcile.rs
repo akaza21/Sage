@@ -330,10 +330,16 @@ pub fn list_queued_redispatch(
     let connection = database.connection();
     let mut stmt = connection
         .prepare(
-            "SELECT project_id, child_chat_id, access_mode, initial_prompt
-             FROM delegated_subthreads
-             WHERE lifecycle = 'queued' AND wait_reason IS NULL AND initial_prompt IS NOT NULL
-             ORDER BY created_at ASC LIMIT ?1",
+            "SELECT d.project_id, d.child_chat_id, d.access_mode, d.initial_prompt
+             FROM delegated_subthreads d
+             WHERE d.lifecycle = 'queued'
+               AND d.wait_reason IS NULL
+               AND d.initial_prompt IS NOT NULL
+               AND NOT EXISTS(
+                 SELECT 1 FROM turns t
+                 WHERE t.project_id = d.project_id AND t.chat_id = d.child_chat_id
+               )
+             ORDER BY d.created_at ASC LIMIT ?1",
         )
         .db()?;
     let rows = stmt

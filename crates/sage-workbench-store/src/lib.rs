@@ -86,11 +86,11 @@ pub use delegation::store_queries::{
 pub use delegation::store_read::{
     ReadSubthreadQuery, decode_cursor, encode_cursor, read_delegated_subthread_paged,
 };
+pub use delegation::wake_attach::{commit_attached_updates, peek_pending_attached_updates};
 pub use delegation::wakes::{
     ChildGenerationRef, OfferWakeOutcome, OfferedWakeRecord, PendingWakeChild,
     collect_pending_wake_children, find_lost_reofferable_wake, load_deferred_wake,
     mark_wake_accepted, mark_wake_deferred, mark_wake_lost, offer_wake,
-    take_pending_attached_updates,
 };
 pub use delegation::{
     ChatTurnSnapshot, DelegatedSubthreadRead, DelegatedSubthreadSummary, DelegationStoreError,

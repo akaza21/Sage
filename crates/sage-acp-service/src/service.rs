@@ -312,28 +312,17 @@ impl AcpService {
         mut intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<SessionDispatchError>>
     {
-        if !intent
-            .command
-            .client_intent_id
-            .as_str()
-            .starts_with("wake-")
-        {
-            let runner = self.delegation.runner();
-            intent.command.prompt = crate::delegation::wake::attach_pending_subagent_updates(
-                &self.database,
-                runner.as_deref(),
-                intent.command.project_id.as_str(),
-                intent.command.chat_id.as_str(),
-                intent.command.prompt,
-            );
-        }
+        let pending_updates = self.prepare_user_turn_subagent_updates(&mut intent);
         let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
-        self.resolve_session_binding(binding_id)
+        let outcome = self
+            .resolve_session_binding(binding_id)
             .map_err(|_| {
                 sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
             })?
             .dispatch_turn(self, intent)
-            .map_err(|failure| failure.map(SessionDispatchError::Operation))
+            .map_err(|failure| failure.map(SessionDispatchError::Operation))?;
+        self.commit_user_turn_subagent_updates(pending_updates);
+        Ok(outcome)
     }
 
     pub fn dispatch_session_cancel(

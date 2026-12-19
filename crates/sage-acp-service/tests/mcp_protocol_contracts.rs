@@ -18,10 +18,14 @@ use std::time::Duration;
 use sage_acp_core::{AGENTS_MCP_SERVER_NAME, McpAdmission, McpEnv, McpServerDescriptor};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
+    ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
+    SageChatId, SageProjectId,
 };
+use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{NotificationSink, NotificationSinkFuture};
+use sage_acp_runtime::{
+    HostPromptIntent, NotificationSink, NotificationSinkFuture, ProjectionNotifier,
+};
 use sage_acp_service::{
     AGENTS_PROTOCOL_VERSION, AcpService, AdmittedHarness, AdmittedModel, AgentsMcpServer,
     AgentsMcpTcpHost, AgentsOrchestrationPort, ArtifactsMcpServer, BindingRegistry, CallerInfo,
@@ -33,9 +37,9 @@ use sage_acp_service::{
     RunnerError, SPAWN_NEXT_GUIDANCE, ServiceAgentsPort, ServiceHostConfig, SpawnArgs, SpawnResult,
     StoreArtifactsPort, SubthreadDeliveryView, SubthreadIdentityView, SubthreadView,
     WAKE_BATCH_WINDOW, WaitArgs, WaitResult, WatchdogActionKind, WatchdogTracker,
-    attach_pending_subagent_updates, execute_parent_delivery,
+    commit_pending_subagent_updates, execute_parent_delivery, prepare_pending_subagent_updates,
 };
-use sage_acp_store::open_migrated_database;
+use sage_acp_store::{PrepareTurnCommand, open_migrated_database};
 use sage_browser::{BrowserMcpServer, BrowserScope, FakeBrowserCapability};
 use sage_db::artifacts::ArtifactStore;
 use sage_db::database::{Database, DatabaseOptions};
@@ -1180,7 +1184,8 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     }
 
     // 4. 50-wake lifetime cap per root -> 51st goes through execute_parent_delivery,
-    // deduplicates capped row, and attaches once on the next user turn (F9).
+    // deduplicates capped row, survives failed dispatch_session_turn (N1), and pages
+    // >8 pending children across user turns without retiring the capped row early (N6).
     let p_cap = new_chat(&db, &project);
     seed_session(
         &db,
@@ -1191,21 +1196,25 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
         "gpt-6.1-sol",
         false,
     );
-    let c_cap = mk_child(&p_cap, "Cap Child");
-    let _ = transition_subthread_state(
-        &db,
-        TransitionRequest {
-            project_id: &project,
-            child_chat_id: &c_cap,
-            allowed_from: &[SubthreadState::Queued],
-            to_state: SubthreadState::Completed,
-            state_reason: None,
-            wait_reason: None,
-            increment_settle_generation: true,
-            progress_at_ms: Some(10),
-        },
-    )
-    .unwrap();
+    let mut cap_children = Vec::new();
+    for idx in 0..10 {
+        let cid = mk_child(&p_cap, &format!("Cap Child {idx}"));
+        let _ = transition_subthread_state(
+            &db,
+            TransitionRequest {
+                project_id: &project,
+                child_chat_id: &cid,
+                allowed_from: &[SubthreadState::Queued],
+                to_state: SubthreadState::Completed,
+                state_reason: None,
+                wait_reason: None,
+                increment_settle_generation: true,
+                progress_at_ms: Some(10 + idx),
+            },
+        )
+        .unwrap();
+        cap_children.push(cid);
+    }
     for _ in 0..MAX_WAKES_PER_ROOT_LIFETIME {
         let res = offer_wake(
             &db,
@@ -1226,45 +1235,87 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
     assert!(matches!(out1, DeliveryOutcome::Capped { .. }), "{out1:?}");
     let out2 = execute_parent_delivery(&db, runner.as_ref(), &project, &p_cap).unwrap();
     assert!(matches!(out2, DeliveryOutcome::Capped { .. }), "{out2:?}");
-    let capped_rows: i64 = db
-        .connection()
-        .query_row(
-            "SELECT COUNT(*) FROM delegation_wakes
-             WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'",
-            rusqlite::params![&project, &p_cap],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(capped_rows, 1, "capped wake row must be deduplicated");
+    let capped_rows = || -> i64 {
+        db.connection()
+            .query_row(
+                "SELECT COUNT(*) FROM delegation_wakes
+                 WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'",
+                rusqlite::params![&project, &p_cap],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(capped_rows(), 1, "capped wake row must be deduplicated");
 
+    // N1: a failed dispatch_session_turn MUST leave capped updates pending!
+    let service = AcpService::new_with_notification_sink_and_registry(
+        db.clone(),
+        Arc::new(NoopNotificationSink),
+        Arc::new(BindingRegistry::default()),
+        ServiceHostConfig::default(),
+    )
+    .unwrap();
+    service.set_child_runner(runner.clone());
     let user_prompt = sage_acp_core::Prompt::new("prompt", "Continue working").unwrap();
-    let attached_prompt = attach_pending_subagent_updates(
+    let failed_send = service.dispatch_session_turn(
+        &BindingId::new("bindingId", "missing-binding").unwrap(),
+        HostPromptIntent {
+            command: PrepareTurnCommand {
+                project_id: SageProjectId::parse(&project).unwrap(),
+                project_generation: ProjectGeneration::new(1).unwrap(),
+                chat_id: SageChatId::parse(&p_cap).unwrap(),
+                session_id: SageAgentSessionId::parse("s-cap").unwrap(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                expected_projection_revision: ProjectionRevision::new(1).unwrap(),
+                client_intent_id: ClientIntentId::new(),
+                prompt: user_prompt.clone(),
+                now_millis: 100,
+            },
+            access_mode: SessionAccessMode::ReadOnly,
+        },
+    );
+    assert!(failed_send.is_err());
+    assert_eq!(capped_rows(), 1, "failed send must NOT retire capped wake");
+    service.delegation().shutdown();
+
+    // N6: batch 1 attaches and commits first 8 children while keeping capped row offered.
+    let (batch1_prompt, batch1_refs) = prepare_pending_subagent_updates(
         &db,
         Some(runner.as_ref()),
         &project,
         &p_cap,
         user_prompt.clone(),
-    );
-    assert!(attached_prompt.text.as_str().contains("Sub-agent updates:"));
-    assert!(attached_prompt.text.as_str().contains(&c_cap));
-    let second_prompt = attach_pending_subagent_updates(
+    )
+    .expect("batch 1 pending");
+    assert_eq!(batch1_refs.len(), 8);
+    assert!(batch1_prompt.text.as_str().contains("Sub-agent updates:"));
+    assert!(batch1_prompt.text.as_str().contains(&cap_children[0]));
+    commit_pending_subagent_updates(&db, &project, &p_cap, &batch1_refs).unwrap();
+    assert_eq!(capped_rows(), 1, "2 children still pending after batch 1");
+
+    // N6: batch 2 attaches and commits remaining 2 children and retires capped row.
+    let (batch2_prompt, batch2_refs) = prepare_pending_subagent_updates(
         &db,
         Some(runner.as_ref()),
         &project,
         &p_cap,
         user_prompt.clone(),
-    );
-    assert_eq!(second_prompt.text.as_str(), user_prompt.text.as_str());
-    let remaining_offered_capped: i64 = db
-        .connection()
-        .query_row(
-            "SELECT COUNT(*) FROM delegation_wakes
-             WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'",
-            rusqlite::params![&project, &p_cap],
-            |r| r.get(0),
+    )
+    .expect("batch 2 pending");
+    assert_eq!(batch2_refs.len(), 2);
+    assert!(batch2_prompt.text.as_str().contains(&cap_children[9]));
+    commit_pending_subagent_updates(&db, &project, &p_cap, &batch2_refs).unwrap();
+    assert_eq!(capped_rows(), 0, "capped row retired once all 10 delivered");
+    assert!(
+        prepare_pending_subagent_updates(
+            &db,
+            Some(runner.as_ref()),
+            &project,
+            &p_cap,
+            user_prompt,
         )
-        .unwrap();
-    assert_eq!(remaining_offered_capped, 0);
+        .is_none()
+    );
 
     handle.shutdown();
     let _ = sup_task.await;
@@ -1530,8 +1581,9 @@ fn sage_agents_tcp_transport_handles_nine_sequential_reconnects_and_clean_stop()
     let token = host.token().to_owned();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_handle = host.stop_handle(Arc::clone(&stop));
+    let serve_handle = stop_handle.clone();
     let server = Arc::new(AgentsMcpServer::new(Arc::new(StubAgentsPort)));
-    let thread = std::thread::spawn(move || host.serve(server, stop, || true));
+    let thread = std::thread::spawn(move || host.serve_with_handle(server, serve_handle, || true));
 
     // Regression for lifetime-8 cap bug: 9 sequential connect/close cycles all succeed.
     for i in 1..=9 {
@@ -1652,7 +1704,12 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     let sup_task = tokio::spawn(supervisor.run());
-    let observer = DelegationObserver::new(Arc::new(NoopNotificationSink), handle.clone());
+    let observer = Arc::new(DelegationObserver::with_min_interval(
+        Arc::new(NoopNotificationSink),
+        handle.clone(),
+        Duration::ZERO,
+    ));
+    let notifier = ProjectionNotifier::start(observer);
 
     let sage_workbench_store::CreateSubthreadOutcome::Created(c) = create_delegated_subthread(
         &db,
@@ -1692,10 +1749,10 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
         child_projection_epoch: 0,
     };
 
-    // Stream progress every 300 s up to 900 s (15 min > 600 s model timeout).
+    // Stream progress through real ProjectionNotifier every 300 s up to 900 s (15 min > 600 s model timeout).
     for rev in 1..=3 {
         handle.advance_clock(Duration::from_secs(300)).await;
-        observer.observe_committed_projection(&make_event(rev));
+        notifier.publish_committed(make_event(rev)).unwrap();
         handle.sync().await;
         let row = get_delegated_subthread(&db, &project, &child)
             .unwrap()
@@ -1709,7 +1766,7 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
         .unwrap()
         .execute("UPDATE turns SET state='waitingTool' WHERE id='t-c'", [])
         .unwrap();
-    observer.observe_committed_projection(&make_event(4));
+    notifier.publish_committed(make_event(4)).unwrap();
     handle.sync().await;
     handle.advance_clock(Duration::from_secs(700)).await;
     assert_eq!(
@@ -1720,8 +1777,15 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
         SubthreadState::Running
     );
 
-    // Exceeding 1800 s tool silence times out and cancels via runner.
-    handle.advance_clock(Duration::from_secs(1_200)).await;
+    // N3: verify default 5s observer throttle collapses rapid bursts without saturating supervisor.
+    let throttled = DelegationObserver::new(Arc::new(NoopNotificationSink), handle.clone());
+    for rev in 5..25 {
+        throttled.observe_committed_projection(&make_event(rev));
+    }
+    handle.sync().await;
+
+    // Exceeding 1800 s tool silence after the forwarded rev=5 progress times out and cancels via runner.
+    handle.advance_clock(Duration::from_secs(1_805)).await;
     assert_eq!(
         get_delegated_subthread(&db, &project, &child)
             .unwrap()
@@ -1738,6 +1802,7 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
             .any(|owner| owner.chat_id == child)
     );
 
+    notifier.shutdown().await;
     handle.shutdown();
     let _ = sup_task.await;
 }
@@ -1833,6 +1898,68 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
         "disconnect cancellation took too long: {:?}",
         started.elapsed()
     );
+
+    // N2: sending an MCP notifications/cancelled frame mid-wait MUST release the 30s wait
+    // promptly without spinning, leaving the TCP framing intact for subsequent calls.
+    let mut cancel_client = TcpStream::connect(&addr).unwrap();
+    cancel_client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    writeln!(cancel_client, "{token}").unwrap();
+    writeln!(
+        cancel_client,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "sage_wait_subthread",
+                "arguments": { "subthreadIds": [child_id], "timeoutSecs": 30 }
+            }
+        })
+    )
+    .unwrap();
+    cancel_client.flush().unwrap();
+    let mut cancel_registered = false;
+    for _ in 0..100 {
+        if handle.waiter_count() == 1 {
+            cancel_registered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(cancel_registered, "second wait never registered");
+    let cancel_start = std::time::Instant::now();
+    writeln!(
+        cancel_client,
+        "{}",
+        json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } })
+    )
+    .unwrap();
+    writeln!(
+        cancel_client,
+        "{}",
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" })
+    )
+    .unwrap();
+    cancel_client.flush().unwrap();
+    let mut cancel_reader = BufReader::new(cancel_client);
+    let mut wait_reply_line = String::new();
+    let mut ping_reply_line = String::new();
+    assert!(cancel_reader.read_line(&mut wait_reply_line).unwrap() > 0);
+    assert!(cancel_reader.read_line(&mut ping_reply_line).unwrap() > 0);
+    assert!(
+        cancel_start.elapsed() < Duration::from_secs(3),
+        "mid-wait cancel took too long: {:?}",
+        cancel_start.elapsed()
+    );
+    let wait_reply: Value = serde_json::from_str(&wait_reply_line).unwrap();
+    assert_eq!(wait_reply["id"], 2);
+    assert_eq!(wait_reply["result"]["structuredContent"]["timedOut"], true);
+    let ping_reply: Value = serde_json::from_str(&ping_reply_line).unwrap();
+    assert_eq!(ping_reply["id"], 3);
+    assert_eq!(ping_reply["result"], json!({}));
 
     // F3: stopping the host wakes accept and joins the listener thread cleanly.
     stop_handle.stop();
@@ -1999,6 +2126,23 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
         runner.started.lock().unwrap()[0].prompt,
         "Durable startup prompt"
     );
+    // N8: deterministic intent id + idempotent CAS prevents duplicate first turns on re-dispatch.
+    assert_eq!(
+        runner.started.lock().unwrap()[0].client_intent_id,
+        format!("spawn-{}", q.child_chat_id)
+    );
+    handle.dispatch_queued(
+        project.clone(),
+        q.child_chat_id.clone(),
+        "Durable startup prompt".into(),
+        SessionAccessMode::Ask,
+    );
+    rt.block_on(handle.sync());
+    assert_eq!(
+        runner.started.lock().unwrap().len(),
+        1,
+        "duplicate dispatch_queued must never start a second first turn"
+    );
     assert_eq!(
         get_delegated_subthread(&db, &project, &q.child_chat_id)
             .unwrap()
@@ -2124,6 +2268,27 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
         )
         .unwrap();
     }
+    // N5: seed a real running turn on the child so prepare_parent_chat_purge + delete_archived_chat
+    // is proven even while the child's turn row is still mid-turn in SQLite.
+    seed_session(
+        &db,
+        &project,
+        &q.child_chat_id,
+        "s-child-live",
+        "codex",
+        "gpt-6.1-sol",
+        false,
+    );
+    seed_turn(
+        &db,
+        &project,
+        &q.child_chat_id,
+        "s-child-live",
+        "t-child-live",
+        0,
+        "i-child-live",
+        "running",
+    );
     let blocked = db.delete_archived_chat(&ChatDeleteRequest {
         project_id: project.clone(),
         chat_id: parent.clone(),

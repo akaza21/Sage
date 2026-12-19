@@ -117,6 +117,10 @@ CREATE TABLE delegation_wakes (
 CREATE INDEX idx_delegation_wakes_root
   ON delegation_wakes(project_id, root_chat_id, created_at ASC);
 
+CREATE INDEX idx_delegation_wakes_capped_offered
+  ON delegation_wakes(project_id, parent_chat_id)
+  WHERE mode = 'capped' AND state = 'offered';
+
 CREATE TABLE delegation_root_counters (
   project_id TEXT NOT NULL
     CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 512),

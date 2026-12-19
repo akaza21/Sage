@@ -220,6 +220,54 @@ impl AcpService {
         Some(McpListenerGuard::with_stop_handle(stop, stop_handle))
     }
 
+    pub(super) fn prepare_user_turn_subagent_updates(
+        &self,
+        intent: &mut sage_acp_runtime::HostPromptIntent,
+    ) -> Option<(
+        String,
+        String,
+        Vec<sage_workbench_store::ChildGenerationRef>,
+    )> {
+        if intent
+            .command
+            .client_intent_id
+            .as_str()
+            .starts_with("wake-")
+        {
+            return None;
+        }
+        let runner = self.delegation.runner()?;
+        let project_id = intent.command.project_id.as_str().to_owned();
+        let chat_id = intent.command.chat_id.as_str().to_owned();
+        let (augmented, refs) = crate::delegation::wake::prepare_pending_subagent_updates(
+            &self.database,
+            Some(runner.as_ref()),
+            &project_id,
+            &chat_id,
+            intent.command.prompt.clone(),
+        )?;
+        intent.command.prompt = augmented;
+        Some((project_id, chat_id, refs))
+    }
+
+    pub(super) fn commit_user_turn_subagent_updates(
+        &self,
+        pending: Option<(
+            String,
+            String,
+            Vec<sage_workbench_store::ChildGenerationRef>,
+        )>,
+    ) {
+        if let Some((project_id, chat_id, refs)) = pending {
+            let _ = crate::delegation::wake::commit_pending_subagent_updates(
+                &self.database,
+                &project_id,
+                &chat_id,
+                &refs,
+            );
+        }
+    }
+
     pub(super) fn app_host(&self) -> Option<&Arc<dyn AcpHost>> {
         self.host.as_ref()
     }

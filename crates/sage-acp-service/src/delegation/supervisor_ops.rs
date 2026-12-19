@@ -41,6 +41,27 @@ pub(super) fn dispatch_queued_child(
     if summary.state != SubthreadState::Queued || summary.wait_reason.is_some() {
         return None;
     }
+    // N8: claim the queued row atomically (Queued -> Starting, clearing initial_prompt)
+    // before invoking the runner, and use a deterministic intent id so re-dispatch
+    // can never start a duplicate first turn.
+    let claimed = transition_subthread_state(
+        database,
+        TransitionRequest {
+            project_id,
+            child_chat_id,
+            allowed_from: &[SubthreadState::Queued],
+            to_state: SubthreadState::Starting,
+            state_reason: None,
+            wait_reason: None,
+            increment_settle_generation: false,
+            progress_at_ms: Some(now_millis()),
+        },
+    )
+    .ok()
+    .is_some_and(|out| out.applied);
+    if !claimed {
+        return None;
+    }
     let req = ChildTurnRequest {
         project_id: project_id.to_owned(),
         chat_id: child_chat_id.to_owned(),
@@ -49,23 +70,10 @@ pub(super) fn dispatch_queued_child(
         effort: summary.requested_effort,
         access_mode: Some(access_mode),
         prompt,
-        client_intent_id: format!("spawn-{}", uuid::Uuid::new_v4()),
+        client_intent_id: format!("spawn-{child_chat_id}"),
     };
     match runner.start_turn(req) {
         Ok(_) => {
-            let _ = transition_subthread_state(
-                database,
-                TransitionRequest {
-                    project_id,
-                    child_chat_id,
-                    allowed_from: &[SubthreadState::Queued],
-                    to_state: SubthreadState::Starting,
-                    state_reason: None,
-                    wait_reason: None,
-                    increment_settle_generation: false,
-                    progress_at_ms: Some(now_millis()),
-                },
-            );
             watchdog.track_running(project_id, child_chat_id, false, now);
             Some(DispatchOutcome {
                 parent_chat_id: summary.parent_chat_id,
@@ -79,7 +87,7 @@ pub(super) fn dispatch_queued_child(
                 TransitionRequest {
                     project_id,
                     child_chat_id,
-                    allowed_from: &[SubthreadState::Queued],
+                    allowed_from: &[SubthreadState::Starting],
                     to_state: SubthreadState::Failed,
                     state_reason: Some("harnessExited"),
                     wait_reason: None,

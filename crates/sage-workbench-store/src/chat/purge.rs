@@ -332,10 +332,13 @@ fn ensure_no_active_descendants(
                WHERE d.project_id=?1 AND (d.parent_chat_id=?2 OR d.root_chat_id=?2)
                  AND (
                    d.lifecycle IN ('queued','starting','running','waiting')
-                   OR EXISTS(
-                     SELECT 1 FROM turns t
-                     WHERE t.project_id=d.project_id AND t.chat_id=d.child_chat_id
-                       AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
+                   OR (
+                     d.lifecycle <> 'orphaned'
+                     AND EXISTS(
+                       SELECT 1 FROM turns t
+                       WHERE t.project_id=d.project_id AND t.chat_id=d.child_chat_id
+                         AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
+                     )
                    )
                  )
              )",

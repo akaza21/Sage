@@ -166,6 +166,39 @@ pub(super) fn apply_child_turn_notice(
     })
 }
 
+pub(super) fn finish_cancelled_children(
+    handle: &DelegationHandle,
+    project_id: &str,
+    parent_chat_id: &str,
+    ids: &[String],
+) {
+    for id in ids {
+        set_stalled(handle, id, false);
+        handle.untrack_active_child(id);
+    }
+    notify_waiters(handle, parent_chat_id);
+    prune_waiter_if_idle(handle, project_id, parent_chat_id);
+    notify_parent_ui(handle, project_id, parent_chat_id);
+}
+
+pub(super) fn handle_parent_terminal_turn(
+    handle: &DelegationHandle,
+    project_id: &str,
+    parent_chat_id: &str,
+) {
+    if parent_turn_is_terminal(&handle.database, project_id, parent_chat_id) {
+        if let Some(runner) = handle.runner() {
+            let _ = execute_parent_delivery(
+                &handle.database,
+                runner.as_ref(),
+                project_id,
+                parent_chat_id,
+            );
+        }
+        notify_parent_ui(handle, project_id, parent_chat_id);
+    }
+}
+
 pub(super) fn deliver_parent_wake(
     handle: &DelegationHandle,
     project_id: &str,

@@ -5,9 +5,9 @@ use sage_core::error::AppResult;
 use sage_db::database::Database;
 use sage_workbench_store::{
     ChildGenerationRef, OfferWakeOutcome, PendingWakeChild, SubthreadState, WaitReason,
-    WakeDeliveryMode, chat_turn_snapshot, collect_pending_wake_children,
+    WakeDeliveryMode, chat_turn_snapshot, collect_pending_wake_children, commit_attached_updates,
     find_lost_reofferable_wake, get_delegated_subthread, load_deferred_wake, mark_wake_accepted,
-    mark_wake_deferred, mark_wake_lost, offer_wake, take_pending_attached_updates,
+    mark_wake_deferred, mark_wake_lost, offer_wake, peek_pending_attached_updates,
 };
 
 use super::runner::{
@@ -96,27 +96,41 @@ pub fn format_attached_updates(items: &[WakeNoticeItem]) -> String {
     lines.join("\n")
 }
 
-pub fn attach_pending_subagent_updates(
+pub fn prepare_pending_subagent_updates(
     database: &Database,
     runner: Option<&dyn ChildRunner>,
     project_id: &str,
     chat_id: &str,
     prompt: crate::transcript_quote::Prompt,
-) -> crate::transcript_quote::Prompt {
+) -> Option<(crate::transcript_quote::Prompt, Vec<ChildGenerationRef>)> {
     if sage_acp_core::is_leading_slash_command(&prompt) {
-        return prompt;
+        return None;
     }
-    let Ok(pending) = take_pending_attached_updates(database, project_id, chat_id) else {
-        return prompt;
-    };
+    let pending = peek_pending_attached_updates(database, project_id, chat_id).ok()?;
     if pending.is_empty() {
-        return prompt;
+        return None;
     }
+    let refs: Vec<ChildGenerationRef> = pending
+        .iter()
+        .map(|c| ChildGenerationRef {
+            child_chat_id: c.child_chat_id.clone(),
+            generation: c.settle_generation,
+        })
+        .collect();
     let harnesses = runner.map(|r| r.admitted_harnesses()).unwrap_or_default();
     let items = build_notice_items(&pending, &harnesses);
     let preamble = format_attached_updates(&items);
-    let original = prompt.clone();
-    crate::transcript_quote::with_preamble(prompt, &preamble).unwrap_or(original)
+    let augmented = crate::transcript_quote::with_preamble(prompt, &preamble).ok()?;
+    Some((augmented, refs))
+}
+
+pub fn commit_pending_subagent_updates(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+    children: &[ChildGenerationRef],
+) -> AppResult<()> {
+    commit_attached_updates(database, project_id, chat_id, children)
 }
 
 pub fn build_notice_items(
