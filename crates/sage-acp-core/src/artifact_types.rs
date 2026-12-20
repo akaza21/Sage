@@ -16,6 +16,7 @@ pub enum ArtifactKindDto {
     Image,
     Audio,
     Video,
+    Widget,
 }
 
 impl From<ArtifactKind> for ArtifactKindDto {
@@ -30,6 +31,7 @@ impl From<ArtifactKind> for ArtifactKindDto {
             ArtifactKind::Image => Self::Image,
             ArtifactKind::Audio => Self::Audio,
             ArtifactKind::Video => Self::Video,
+            ArtifactKind::Widget => Self::Widget,
         }
     }
 }

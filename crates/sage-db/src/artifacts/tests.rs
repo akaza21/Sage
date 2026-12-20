@@ -391,6 +391,7 @@ fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
         ("k-img", ArtifactKind::Image, None),
         ("k-aud", ArtifactKind::Audio, None),
         ("k-vid", ArtifactKind::Video, None),
+        ("k-wid", ArtifactKind::Widget, None),
     ];
     for (idx, (id, kind, lang)) in all_kinds.into_iter().enumerate() {
         let rec = store
@@ -411,6 +412,6 @@ fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
         assert_eq!(rec.summary.kind, kind);
         assert_eq!(rec.summary.language.as_deref(), lang);
     }
-    assert_eq!(store.list_artifacts("p1", "c1").unwrap().len(), 10);
+    assert_eq!(store.list_artifacts("p1", "c1").unwrap().len(), 11);
     let _ = fs::remove_dir_all(root);
 }

@@ -144,7 +144,8 @@ fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() 
     assert_eq!(
         kind_enum,
         vec![
-            "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"
+            "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video",
+            "widget"
         ]
     );
 
@@ -496,4 +497,84 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
         1
     );
     assert_eq!(notices.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn mcp_widget_artifact_lifecycle_and_boundary_validation_contract() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let port = Arc::new(StoreArtifactsPort::new(
+        store.clone(),
+        "proj-w",
+        "chat-w",
+        Arc::new(Mutex::new(None)),
+    ));
+    let server = ArtifactsMcpServer::new(port);
+
+    let init_req = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+    let init_raw = server
+        .handle(serde_json::to_string(&init_req).unwrap().as_bytes())
+        .unwrap();
+    let init: Value = serde_json::from_slice(&init_raw).unwrap();
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("widget")
+    );
+
+    let v1 = json!({
+        "title": "Build Health",
+        "root": { "type": "kpi", "label": "Pass Rate", "value": "99.4%", "tone": "positive" }
+    })
+    .to_string();
+    let created = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({
+            "artifact_id": "dash-1",
+            "title": "Build Health",
+            "kind": "widget",
+            "content": v1
+        }),
+    );
+    assert_eq!(created["result"]["isError"], false);
+    assert_eq!(created["result"]["structuredContent"]["kind"], "widget");
+    assert_eq!(created["result"]["structuredContent"]["version"], 1);
+
+    let v2 = json!({
+        "title": "Build Health",
+        "root": { "type": "kpi", "label": "Pass Rate", "value": "100%", "tone": "positive" }
+    })
+    .to_string();
+    let updated = direct_call(
+        &server,
+        "sage_update_artifact",
+        json!({ "artifact_id": "dash-1", "content": v2 }),
+    );
+    assert_eq!(updated["result"]["isError"], false);
+    assert_eq!(updated["result"]["structuredContent"]["version"], 2);
+
+    let read_v1 = direct_call(
+        &server,
+        "sage_read_artifact",
+        json!({ "artifact_id": "dash-1", "version": 1 }),
+    );
+    assert!(
+        read_v1["result"]["structuredContent"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("99.4%")
+    );
+
+    let bad = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({
+            "artifact_id": "dash-bad",
+            "title": "Bad",
+            "kind": "widget",
+            "content": "{\"root\":{\"type\":\"divider\"},\"unknown\":1}"
+        }),
+    );
+    assert_eq!(bad["result"]["isError"], true);
 }

@@ -31,3 +31,4 @@ pub mod terminal;
 pub mod theme;
 pub mod theme_icons;
 pub mod ui;
+pub mod widgets;
