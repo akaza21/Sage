@@ -100,6 +100,7 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
         ZoomStageOptions {
             id: "lb".into(),
             fixed_height_px: None,
+            max_stage_height_px: None,
             base_size: (ctx.layout.base_width, ctx.layout.base_height),
             default_viewport: ctx.default_viewport,
             show_floating_controls: false,

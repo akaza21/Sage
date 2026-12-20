@@ -12,6 +12,12 @@ use crate::theme::SagePalette;
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 4.0;
 pub const ZOOM_STEP: f32 = 0.25;
+pub const ARTIFACT_STAGE_PAD_PX: f32 = 12.0;
+
+/// Computes the framed Artifact Pane stage height from displayed diagram height and max cap (`N2`).
+pub fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
+    (display_h + ARTIFACT_STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
+}
 
 /// Interactive zoom & pan viewport state (`25%`..=`400%`, fit mode, bounded drag-to-pan).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,6 +140,28 @@ impl ZoomPanState {
         self.pan_y = cdy - (cdy - old_pan_y) * ratio;
     }
 
+    /// Cursor-anchored wheel zoom that also compensates `pan_y` by `-0.5 * (new_h - old_h)`
+    /// whenever the stage height changes around the same top edge (`N2`).
+    pub fn apply_wheel_zoom_with_stage_height(
+        &mut self,
+        delta_lines: f32,
+        effective_scale: Option<f32>,
+        cursor_offset: Option<(f32, f32)>,
+        old_stage_h: f32,
+        new_stage_h: impl FnOnce(f32) -> f32,
+    ) -> f32 {
+        let prev = (self.fit_mode, self.zoom);
+        self.apply_wheel_zoom_from(delta_lines, effective_scale, cursor_offset);
+        if (self.fit_mode, self.zoom) == prev {
+            return old_stage_h;
+        }
+        let next_h = new_stage_h(self.zoom);
+        if old_stage_h.is_finite() && next_h.is_finite() {
+            self.pan_y -= 0.5 * (next_h - old_stage_h);
+        }
+        next_h
+    }
+
     /// Resets zoom to 100% actual scale with centered pan.
     pub fn reset_to_100(&mut self) {
         self.zoom = 1.0;
@@ -239,20 +267,19 @@ impl ZoomPanState {
             self.pan_y = 0.0;
             return;
         }
-        let pad_x = if self.fit_mode {
-            24.0
+        let (max_x, max_y) = if self.fit_mode {
+            (
+                ((sw - viewport_w).max(0.0) * 0.5 + if sw > viewport_w { 24.0 } else { 0.0 })
+                    .max(0.0),
+                ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { 24.0 } else { 0.0 })
+                    .max(0.0),
+            )
         } else {
-            viewport_w * 0.25
+            (
+                ((sw - viewport_w).max(0.0) * 0.5 + sw.min(viewport_w) * 0.25).max(0.0),
+                ((sh - viewport_h).max(0.0) * 0.5 + sh.min(viewport_h) * 0.45).max(0.0),
+            )
         };
-        let pad_y = if self.fit_mode {
-            24.0
-        } else {
-            viewport_h * 0.25
-        };
-        let max_x =
-            ((sw - viewport_w).max(0.0) * 0.5 + if sw > viewport_w { pad_x } else { 0.0 }).max(0.0);
-        let max_y =
-            ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { pad_y } else { 0.0 }).max(0.0);
         self.pan_x = self.pan_x.clamp(-max_x, max_x);
         self.pan_y = self.pan_y.clamp(-max_y, max_y);
     }

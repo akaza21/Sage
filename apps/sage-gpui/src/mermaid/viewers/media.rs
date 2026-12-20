@@ -228,6 +228,7 @@ impl RenderOnce for ImageViewerView {
             ZoomStageOptions {
                 id,
                 fixed_height_px: Some(380.0),
+                max_stage_height_px: None,
                 base_size: (base_w, base_h),
                 default_viewport: (640.0, 380.0),
                 show_floating_controls: true,

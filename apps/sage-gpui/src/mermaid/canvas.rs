@@ -22,7 +22,7 @@ use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::zoom_stage::{ZoomStageState, render_diagram_zoom_stage};
+use super::zoom_stage::{ArtifactZoomStageSpec, ZoomStageState, render_diagram_zoom_stage};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -58,10 +58,10 @@ impl RenderOnce for DiagramCanvasView {
         let canvas_state =
             window.use_keyed_state(SharedString::from(format!("dc-mode-{id}")), cx, |_, _| {
                 let mut st = DiagramCanvasState::default();
-                if let Some((_, h)) =
+                if let Some((w, h)) =
                     super::measure_diagram_natural_size(&self.opts.source, raw, p.is_dark)
                 {
-                    st.last_height_px = inline_placeholder_height(h, max_h, self.opts.frameless);
+                    st.last_height_px = inline_placeholder_height(w, h, max_h, self.opts.frameless);
                 }
                 st
             });
@@ -90,7 +90,12 @@ impl RenderOnce for DiagramCanvasView {
         let rendered = if mode == DiagramMode::Diagram && in_viewport {
             let res = cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx);
             if let DiagramEntryState::Ready(Ok(ref entry)) = res {
-                let target_h = inline_placeholder_height(entry.height, max_h, self.opts.frameless);
+                let target_h = inline_placeholder_height(
+                    entry.width,
+                    entry.height,
+                    max_h,
+                    self.opts.frameless,
+                );
                 if (target_h - last_height_px).abs() > 1.0 {
                     canvas_state.update(cx, |s, _| s.last_height_px = target_h);
                 }
@@ -342,7 +347,19 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 cx,
             )
             .unwrap_or(entry);
-            render_diagram_zoom_stage(id, shown, vspec, plan, stage_state, p, cx)
+            let max_stage_h = opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
+            render_diagram_zoom_stage(
+                id,
+                shown,
+                ArtifactZoomStageSpec {
+                    vspec,
+                    plan,
+                    max_stage_h,
+                },
+                stage_state,
+                p,
+                cx,
+            )
         }
         DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, cs, wb, p),
         DiagramEntryState::Ready(Err(reason)) => {

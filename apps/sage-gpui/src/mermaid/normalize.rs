@@ -109,16 +109,8 @@ pub fn compute_lightbox_open_view(
             pan_y: 0.0,
         }
     } else {
-        let pan_x = if w > avail_w {
-            (w - avail_w) * 0.5
-        } else {
-            0.0
-        };
-        let pan_y = if h > avail_h {
-            (h - avail_h) * 0.5
-        } else {
-            0.0
-        };
+        let pan_x = (w - avail_w).max(0.0) * 0.5;
+        let pan_y = (h - avail_h).max(0.0) * 0.5;
         LightboxOpenView {
             fit_mode: false,
             zoom: 1.0,
@@ -160,10 +152,15 @@ pub fn compute_inline_display_size(intrinsic_w: f32, intrinsic_h: f32) -> (f32, 
 }
 
 /// Returns the exact off-viewport placeholder height matching the live rendered body plus the
-/// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`D1`/`L3`).
-pub fn inline_placeholder_height(intrinsic_h: f32, max_display_h: f32, frameless: bool) -> f32 {
+/// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`D1`/`L3`/`N1`).
+pub fn inline_placeholder_height(
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    max_display_h: f32,
+    frameless: bool,
+) -> f32 {
     if frameless {
-        intrinsic_h.clamp(1.0, MAX_INLINE_DISPLAY_EDGE) + HOVER_GUTTER_H
+        compute_inline_display_size(intrinsic_w, intrinsic_h).1 + HOVER_GUTTER_H
     } else {
         let cap = max_display_h.clamp(200.0, MAX_DISPLAY_H);
         (intrinsic_h + 24.0).clamp(120.0, cap) + HOVER_GUTTER_H

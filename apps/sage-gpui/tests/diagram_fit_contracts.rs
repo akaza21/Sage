@@ -15,13 +15,13 @@ use sage_gpui::mermaid::zoom_stage::cropped_image_display_box;
 use sage_gpui::mermaid::{
     MAX_CACHE_BYTES, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
     MAX_PARSED_SVG_CACHE_BYTES, MAX_SVG_DIMENSION, PARSED_SVG_LRU_CAP, ViewportRasterRequest,
-    ViewportRasterSpec, ZoomPanState, bgra_to_render_image, cached_parsed_svg_bytes,
-    clear_parsed_svg_cache, compute_artifact_stage_plan, compute_inline_display_size,
-    compute_inline_raster_size, compute_viewport_raster_plan, diagram_cache_bytes,
-    downsample_bgra_2x_premultiplied, inline_placeholder_height, make_lightbox_hi_res_key,
-    parsed_svg_cache_stats, rasterize_diagram_for_viewport, release_all_viewport_rasters,
-    render_svg_diagram, viewport_raster_debounce_ms, viewport_raster_for_stage,
-    viewport_raster_pool_bytes,
+    ViewportRasterSpec, ZoomPanState, artifact_stage_height, bgra_to_render_image,
+    cached_parsed_svg_bytes, clear_parsed_svg_cache, compute_artifact_stage_plan,
+    compute_inline_display_size, compute_inline_raster_size, compute_viewport_raster_plan,
+    diagram_cache_bytes, downsample_bgra_2x_premultiplied, inline_placeholder_height,
+    make_lightbox_hi_res_key, parsed_svg_cache_stats, rasterize_diagram_for_viewport,
+    release_all_viewport_rasters, render_svg_card, render_svg_diagram, viewport_raster_debounce_ms,
+    viewport_raster_for_stage, viewport_raster_pool_bytes,
 };
 use sage_gpui::state::RightPaneLens;
 
@@ -220,8 +220,13 @@ fn inline_4096_crisp_cap_vs_viewport_16384_crop() {
     let (rw, rh) = compute_inline_raster_size(6000.0, 1200.0, 1.5);
     assert!((dw - 4096.0).abs() < 1e-2 && (dh - 819.2).abs() < 0.2);
     assert!(rw as f32 / dw >= 0.99 && (rw as f32 * rh as f32) <= MAX_INLINE_RASTER_PIXELS + 4096.0);
+    // N1: both wide (6000x1200) and tall (800x8000) placeholders match scaled display height + gutter.
+    assert!(
+        (inline_placeholder_height(6000.0, 1200.0, 640.0, true) - (dh + HOVER_GUTTER_H)).abs()
+            < 0.1
+    );
     assert_eq!(
-        inline_placeholder_height(8000.0, 640.0, true),
+        inline_placeholder_height(800.0, 8000.0, 640.0, true),
         MAX_INLINE_DISPLAY_EDGE + HOVER_GUTTER_H
     );
 
@@ -248,22 +253,33 @@ fn inline_4096_crisp_cap_vs_viewport_16384_crop() {
 
 #[test]
 fn cursor_anchored_wheel_zoom_and_artifact_pane_stage_stability() {
-    // Artifact Pane: stage_h stays invariant from Fit across Ctrl+Wheel ticks so anchor never slides.
+    // N2: Artifact Pane Fit stays compact (~135 px for 1800x400 in 524 px pane), and stage height
+    // growth during Ctrl+Wheel zoom compensates pan_y so the cursor point stays pinned to stage top.
     let mut vp = ZoomPanState::fit();
     let (v0, p0) = compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
-    let (cdx, cdy) = (110.0, -35.0);
-    let (ux, uy) = (cdx / p0.shown_scale, cdy / p0.shown_scale);
-    for _ in 0..4 {
+    assert!(
+        v0.stage_h <= 140.0 && (v0.stage_h - 135.11).abs() < 0.5,
+        "Fit stage_h must stay compact (~135 px), got {}",
+        v0.stage_h
+    );
+    let (cdx, cdy0) = (110.0, -35.0);
+    let cursor_y = v0.stage_h * 0.5 + cdy0;
+    let (ux, uy) = (cdx / p0.shown_scale, cdy0 / p0.shown_scale);
+    let mut cur_h = v0.stage_h;
+    for _ in 0..5 {
         let eff = vp.fit_mode.then_some(p0.shown_scale);
-        vp.apply_wheel_zoom_from(1.5, eff, Some((cdx, cdy)));
+        let cdy = cursor_y - cur_h * 0.5;
+        let next_h =
+            vp.apply_wheel_zoom_with_stage_height(1.5, eff, Some((cdx, cdy)), cur_h, |z| {
+                artifact_stage_height(400.0 * z, 640.0)
+            });
+        vp.clamp_pan(1800.0, 400.0, 524.0, next_h);
         let (vn, _) =
             compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
-        assert_eq!(
-            vn.stage_h, v0.stage_h,
-            "Artifact Pane stage_h must not drift during wheel zoom"
-        );
+        assert!((vn.stage_h - next_h).abs() < 1e-2 && next_h > cur_h);
         assert!((vp.pan_x + ux * vp.zoom - cdx).abs() < 1e-2);
-        assert!((vp.pan_y + uy * vp.zoom - cdy).abs() < 1e-2);
+        assert!((next_h * 0.5 + vp.pan_y + uy * vp.zoom - cursor_y).abs() < 1e-2);
+        cur_h = next_h;
     }
     let mut max_vp = ZoomPanState::natural_100();
     max_vp.set_zoom(4.0);
@@ -276,6 +292,7 @@ fn cursor_anchored_wheel_zoom_and_artifact_pane_stage_stability() {
 fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestAppContext) {
     let _guard = global_cache_lock();
     clear_parsed_svg_cache();
+    cx.update(gpui_component::init);
     cx.background_executor.allow_parking();
     let root = std::env::temp_dir().join(format!("sage-diag-fit-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
@@ -366,5 +383,86 @@ fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestApp
     assert!(active.byte_size > 0);
     cx.update(release_all_viewport_rasters);
     assert_eq!(viewport_raster_pool_bytes(), 0);
+
+    // N3: Active visible inline rasters (~28.8 MB) are never evicted when a viewport raster (~7.6 MB)
+    // would push combined bytes over 32 MB; oversized viewport raster is declined with zero thrash.
+    struct InlineBudgetHost {
+        wb: gpui::Entity<sage_gpui::state::WorkbenchState>,
+        s1: String,
+        s2: String,
+    }
+    impl gpui::Render for InlineBudgetHost {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{ParentElement as _, Styled as _, div, px};
+            let p = self.wb.read(cx).palette();
+            div()
+                .w(px(600.0))
+                .h(px(400.0))
+                .flex()
+                .child(render_svg_card("n3-svg-1", &self.s1, self.wb.clone(), &p))
+                .child(render_svg_card("n3-svg-2", &self.s2, self.wb.clone(), &p))
+        }
+    }
+    let s1 = "<svg width=\"1900\" height=\"1900\"><rect width=\"1900\" height=\"1900\" fill=\"#223\"/></svg>".to_owned();
+    let s2 = "<svg width=\"1900\" height=\"1900\"><rect width=\"1900\" height=\"1900\" fill=\"#322\"/></svg>".to_owned();
+    let wb_host = wb.clone();
+    let (_, vcx) = cx.add_window_view(move |_, _| InlineBudgetHost {
+        wb: wb_host,
+        s1,
+        s2,
+    });
+    vcx.update(|w, cx| w.simulate_next_frame(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.simulate_next_frame(cx));
+    vcx.run_until_parked();
+    let inline_before = diagram_cache_bytes();
+    assert!(
+        inline_before > 26 * 1024 * 1024 && vcx.debug_bounds("n3-svg-1-diag-img").is_some(),
+        "visible inline SVGs must be Ready (~28.8 MB), got {inline_before}"
+    );
+    let big_vp_svg = "<svg width=\"1600\" height=\"1200\"><rect width=\"1600\" height=\"1200\" fill=\"#232\"/></svg>";
+    let big_spec = ViewportRasterSpec {
+        fit_mode: false,
+        zoom: 1.0,
+        ..fit_spec(1640.0, 1240.0, 1.0)
+    };
+    let big_plan = compute_viewport_raster_plan(1600.0, 1200.0, big_spec);
+    let big_req = ViewportRasterRequest {
+        stage_id: "rp-art-n3",
+        src: big_vp_svg,
+        raw: true,
+        dark: true,
+        spec: big_spec,
+        plan: big_plan,
+        discrete_click: true,
+    };
+    let _ = vcx.update(|_, cx| viewport_raster_for_stage(big_req, &wb, |_| {}, cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(diagram_cache_bytes() + viewport_raster_pool_bytes() <= MAX_CACHE_BYTES);
+    assert_eq!(diagram_cache_bytes(), inline_before);
+    assert!(
+        vcx.debug_bounds("n3-svg-1-diag-img").is_some()
+            && vcx.debug_bounds("n3-svg-1-diag-pending").is_none()
+    );
+    // Repeat frame request does not re-spawn/thrash and stays <= 32 MB.
+    let big_req_2 = ViewportRasterRequest {
+        stage_id: "rp-art-n3",
+        src: big_vp_svg,
+        raw: true,
+        dark: true,
+        spec: big_spec,
+        plan: big_plan,
+        discrete_click: false,
+    };
+    assert!(
+        vcx.update(|_, cx| viewport_raster_for_stage(big_req_2, &wb, |_| {}, cx))
+            .is_none()
+    );
+    vcx.update(|_, cx| release_all_viewport_rasters(cx));
     let _ = std::fs::remove_dir_all(&root);
 }

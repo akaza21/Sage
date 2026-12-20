@@ -127,18 +127,33 @@ impl DiagramCache {
     }
 
     pub fn advance_frame(&mut self) -> Dropped {
+        self.advance_frame_within(self.max_bytes)
+    }
+
+    pub(super) fn advance_frame_within(&mut self, budget: usize) -> Dropped {
         let finished = self.frame_gen;
         self.frame_gen = self.frame_gen.wrapping_add(1);
         self.advance_scheduled = false;
-        self.evict_prior(finished, CACHE_CAP, self.max_bytes)
+        self.evict_prior(finished, CACHE_CAP, budget)
     }
 
     fn evict_prior(&mut self, cutoff: u64, max_len: usize, max_bytes: usize) -> Dropped {
+        self.evict_prior_except(cutoff, max_len, max_bytes, None)
+    }
+
+    fn evict_prior_except(
+        &mut self,
+        cutoff: u64,
+        max_len: usize,
+        max_bytes: usize,
+        protect: Option<(u64, usize, bool)>,
+    ) -> Dropped {
         let mut dropped = Vec::new();
         while self.entries.len() > max_len || self.total_bytes > max_bytes {
             let need_bytes = self.entries.len() <= max_len;
             let pos = self.entries.iter().position(|e| {
                 e.1 < cutoff
+                    && protect != Some((e.0.0, e.0.1, e.0.3))
                     && !matches!(e.2, DiagramEntryState::Pending)
                     && (!need_bytes || e.2.byte_size() > 0)
             });
@@ -246,6 +261,14 @@ impl DiagramCache {
         &mut self,
         key: DiagramCacheKey,
     ) -> (bool, DiagramEntryState, bool, Dropped) {
+        self.lookup_or_pend_within(key, self.max_bytes)
+    }
+
+    pub(super) fn lookup_or_pend_within(
+        &mut self,
+        key: DiagramCacheKey,
+        budget: usize,
+    ) -> (bool, DiagramEntryState, bool, Dropped) {
         let gen_id = self.frame_gen;
         let sched = !std::mem::replace(&mut self.advance_scheduled, true);
         if let Some(idx) = self.entries.iter().position(|e| e.0 == key)
@@ -266,7 +289,7 @@ impl DiagramCache {
         // Look up any ready raster for the same content BEFORE evicting prior entries so near-budget
         // scale transitions never evict their own placeholder and flash "Rendering diagram..." (`V4`).
         let fallback_same_diagram = self.fallback_same_content(key);
-        let dropped = self.evict_prior(gen_id, CACHE_CAP.saturating_sub(1), self.max_bytes);
+        let dropped = self.evict_prior(gen_id, CACHE_CAP.saturating_sub(1), budget);
         if let Some(&(deferred_gen, last_size)) = self.deferred.get(&key) {
             let evictable_bytes: usize = self
                 .entries
@@ -278,7 +301,7 @@ impl DiagramCache {
                 .total_bytes
                 .saturating_sub(evictable_bytes)
                 .saturating_add(last_size)
-                <= self.max_bytes;
+                <= budget;
             if deferred_gen == gen_id || !can_fit {
                 return (sched, DiagramEntryState::Deferred, false, dropped);
             }
@@ -306,23 +329,20 @@ impl DiagramCache {
 
 fn advance_frame_gen(cx: &mut App) {
     let dropped = {
+        let budget = MAX_CACHE_BYTES.saturating_sub(shared_viewport_pool_bytes());
         let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-        st.advance_frame()
+        st.advance_frame_within(budget)
     };
     drop_all(dropped, cx);
 }
 
-/// Evicts LRU inline diagram rasters down to `target_max` bytes so inline + viewport caches
-/// share a single `MAX_CACHE_BYTES` (32 MB) ceiling (`F4`).
-pub(super) fn evict_inline_to_budget(target_max: usize, cx: &mut App) {
+/// Evicts only off-screen / prior-frame inline rasters down to `target_max` bytes, protecting
+/// entries from the active/last painted frame and the active diagram's fallback (`N3`).
+pub(super) fn evict_inline_to_budget(target_max: usize, protect: (u64, usize, bool), cx: &mut App) {
     let dropped = {
         let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let fg = st.frame_gen;
-        let mut out = st.evict_prior(fg, CACHE_CAP, target_max);
-        if st.total_bytes > target_max {
-            out.extend(st.evict_prior(u64::MAX, CACHE_CAP, target_max));
-        }
-        out
+        let cutoff = st.frame_gen.saturating_sub(1);
+        st.evict_prior_except(cutoff, CACHE_CAP, target_max, Some(protect))
     };
     drop_all(dropped, cx);
 }
@@ -391,8 +411,9 @@ pub(super) fn cached_diagram(
 ) -> DiagramEntryState {
     let key = make_diagram_cache_key(src, dark, raw, spec.scale_factor);
     let (sched, result, spawn, dropped) = {
+        let budget = MAX_CACHE_BYTES.saturating_sub(shared_viewport_pool_bytes());
         let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-        st.lookup_or_pend(key)
+        st.lookup_or_pend_within(key, budget)
     };
     drop_all(dropped, cx);
     if sched {

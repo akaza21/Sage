@@ -518,7 +518,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             "D1(c) {name}: inline raster width {} must equal displayed_w * scale ({want_px_w})",
             r.render_image.size(0).width.0
         );
-        let ph_h = sage_gpui::mermaid::inline_placeholder_height(r.height, 380.0, true);
+        let ph_h = sage_gpui::mermaid::inline_placeholder_height(r.width, r.height, 380.0, true);
         assert!(
             (ph_h - (disp_h + 26.0)).abs() < 0.5,
             "D1 {name}: placeholder height mismatch"

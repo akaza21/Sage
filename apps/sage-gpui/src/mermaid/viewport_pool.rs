@@ -11,8 +11,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use super::card::{diagram_cache_bytes, evict_inline_to_budget};
 use super::normalize::{
-    MAX_CACHE_BYTES, ViewportRasterPlan, ViewportRasterSpec, compute_viewport_raster_plan,
-    set_shared_viewport_pool_bytes,
+    MAX_CACHE_BYTES, ViewportRasterPlan, ViewportRasterSpec, compute_diagram_display_layout,
+    compute_viewport_raster_plan, set_shared_viewport_pool_bytes,
 };
 use super::raster::{
     ViewportStageKey, make_viewport_stage_key, rasterize_diagram_for_viewport,
@@ -20,12 +20,11 @@ use super::raster::{
 };
 use super::svg_safe::MAX_DISPLAY_H;
 use super::viewport_raster::{CachedDiagram, clear_parsed_svg_cache};
-use super::zoom_pan::ZoomPanState;
+use super::zoom_pan::{ARTIFACT_STAGE_PAD_PX, ZoomPanState, artifact_stage_height};
 use crate::editor::image_tab::drop_render_image;
 use crate::state::{RightPaneLens, WorkbenchState};
 
 const MAX_VIEWPORT_POOL_ENTRIES: usize = 4;
-const ARTIFACT_STAGE_PAD_PX: f32 = 12.0;
 
 struct StageRasterEntry {
     stage_id: String,
@@ -130,8 +129,8 @@ impl ViewportRasterPool {
 }
 
 /// Computes the Artifact Pane viewport spec and exact-DPI raster plan for a framed stage.
-/// Keeps `stage_h` invariant across Fit and zoom (`(intrinsic_h + 24).clamp(120, max_stage_h)`)
-/// so `Ctrl+Wheel` zoom never shifts the stage vertical center under the cursor (`F3`).
+/// Keeps Fit stages compact (`artifact_stage_height(lay.display_height, max_stage_h)`) while
+/// `zoom_stage` compensates `pan_y` on height growth during `Ctrl+Wheel` zoom (`N2`/`F3`).
 pub fn compute_artifact_stage_plan(
     vp: ZoomPanState,
     measured_w: Option<f32>,
@@ -144,7 +143,17 @@ pub fn compute_artifact_stage_plan(
     let stage_w = measured_w
         .map(|w| w.max(184.0))
         .unwrap_or_else(|| col_w.max(480.0 + ARTIFACT_STAGE_PAD_PX * 2.0));
-    let stage_h = (intrinsic.1 + ARTIFACT_STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h);
+    let avail_w = (stage_w - ARTIFACT_STAGE_PAD_PX * 2.0).max(160.0);
+    let avail_h = (max_stage_h - ARTIFACT_STAGE_PAD_PX * 2.0).max(96.0);
+    let lay = compute_diagram_display_layout(
+        intrinsic.0,
+        intrinsic.1,
+        avail_w,
+        avail_h,
+        vp.fit_mode,
+        vp.zoom,
+    );
+    let stage_h = artifact_stage_height(lay.display_height, max_stage_h);
     let vspec = ViewportRasterSpec {
         stage_w,
         stage_h,
@@ -338,10 +347,19 @@ pub fn viewport_raster_for_stage(
                 .await;
             if let Ok(Some(diagram)) = rendered {
                 cx.update(|cx| {
-                    let allowed_inline = MAX_CACHE_BYTES.saturating_sub(
-                        viewport_raster_pool_bytes().saturating_add(diagram.byte_size),
-                    );
-                    evict_inline_to_budget(allowed_inline, cx);
+                    let other_pool = {
+                        let pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+                        let own_old = pool
+                            .entries
+                            .iter()
+                            .find(|e| e.stage_id == owned_id)
+                            .and_then(|e| e.diagram.as_ref())
+                            .map_or(0, |d| d.byte_size);
+                        pool.total_bytes.saturating_sub(own_old)
+                    };
+                    let allowed_inline = MAX_CACHE_BYTES
+                        .saturating_sub(other_pool.saturating_add(diagram.byte_size));
+                    evict_inline_to_budget(allowed_inline, (want.0, want.1, want.2), cx);
                     let inline_now = diagram_cache_bytes();
                     let mut dropped = Vec::new();
                     let applied = {
@@ -350,23 +368,31 @@ pub fn viewport_raster_for_stage(
                         if let Some(pos) = pool.entries.iter().position(|e| e.stage_id == owned_id)
                             && Arc::ptr_eq(&pool.entries[pos].gen_live, &gen_live)
                             && pool.entries[pos].gen_id == my_gen
-                            && diagram.byte_size <= MAX_CACHE_BYTES
+                            && diagram.byte_size.saturating_add(inline_now) <= MAX_CACHE_BYTES
                         {
                             let mut entry = pool.entries.remove(pos).unwrap();
-                            if let Some(old) = entry.diagram.take() {
-                                pool.total_bytes = pool.total_bytes.saturating_sub(old.byte_size);
-                                dropped.push(old.render_image);
-                            }
-                            dropped.extend(pool.enforce_caps(
-                                &owned_id,
-                                diagram.byte_size.saturating_add(inline_now),
-                            ));
+                            let own_old = entry.diagram.as_ref().map_or(0, |d| d.byte_size);
+                            dropped.extend(
+                                pool.enforce_caps(
+                                    &owned_id,
+                                    diagram
+                                        .byte_size
+                                        .saturating_add(inline_now)
+                                        .saturating_sub(own_old),
+                                ),
+                            );
                             if pool
                                 .total_bytes
+                                .saturating_sub(own_old)
                                 .saturating_add(diagram.byte_size)
                                 .saturating_add(inline_now)
                                 <= MAX_CACHE_BYTES
                             {
+                                if let Some(old) = entry.diagram.take() {
+                                    pool.total_bytes =
+                                        pool.total_bytes.saturating_sub(old.byte_size);
+                                    dropped.push(old.render_image);
+                                }
                                 pool.total_bytes =
                                     pool.total_bytes.saturating_add(diagram.byte_size);
                                 entry.key = Some(want);

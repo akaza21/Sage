@@ -75,7 +75,7 @@ pub use viewport_raster::{
     cached_parsed_svg_bytes, clear_parsed_svg_cache, downsample_bgra_2x_premultiplied,
     parsed_svg_cache_stats,
 };
-pub use zoom_pan::ZoomPanState;
+pub use zoom_pan::{ZoomPanState, artifact_stage_height};
 
 pub const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;

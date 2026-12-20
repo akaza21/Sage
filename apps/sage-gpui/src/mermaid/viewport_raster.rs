@@ -1,5 +1,6 @@
 //! Exact-DPI viewport rasterizer, 2× premultiplied-BGRA supersampled box downsampler,
-//! and bounded 4-entry `ParsedSvg` (`usvg::Tree`) LRU cache shared by Artifact Pane and Lightbox.
+//! and bounded `ParsedSvg` (`usvg::Tree`) LRU cache (hard `<= 4`-entry + `<= 2 MB` raw input
+//! SVG byte cap, cleared on idle teardown) shared by Artifact Pane and Lightbox.
 
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
@@ -16,8 +17,9 @@ use super::svg_theme::apply_mermaid_text_weight;
 use super::{render_mermaid_svg, render_svg_diagram};
 
 pub const PARSED_SVG_LRU_CAP: usize = 4;
+/// Hard raw input SVG byte cap across the `<= 4` cached `ParsedSvg` entries (not a heap profiler
+/// measurement; the cache is also cleared on idle teardown when Lightbox & Artifacts close, `F6`).
 pub const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
-const BYTES_PER_SHAPED_GLYPH: usize = 1536;
 
 #[derive(Clone)]
 pub struct CachedDiagram {
@@ -49,7 +51,7 @@ struct ParsedSvgEntry {
     width: f32,
     height: f32,
     kind: &'static str,
-    estimated_bytes: usize,
+    svg_bytes: usize,
 }
 
 #[derive(Default)]
@@ -90,56 +92,25 @@ impl ParsedSvgLru {
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key)
             && let Some((_, old)) = self.entries.remove(pos)
         {
-            self.total_bytes = self.total_bytes.saturating_sub(old.estimated_bytes);
+            self.total_bytes = self.total_bytes.saturating_sub(old.svg_bytes);
         }
-        if entry.estimated_bytes > MAX_PARSED_SVG_CACHE_BYTES {
+        if entry.svg_bytes > MAX_PARSED_SVG_CACHE_BYTES {
             return;
         }
         while self.entries.len() >= PARSED_SVG_LRU_CAP
-            || self.total_bytes.saturating_add(entry.estimated_bytes) > MAX_PARSED_SVG_CACHE_BYTES
+            || self.total_bytes.saturating_add(entry.svg_bytes) > MAX_PARSED_SVG_CACHE_BYTES
         {
             let Some((_, old)) = self.entries.pop_front() else {
                 break;
             };
-            self.total_bytes = self.total_bytes.saturating_sub(old.estimated_bytes);
+            self.total_bytes = self.total_bytes.saturating_sub(old.svg_bytes);
         }
-        self.total_bytes = self.total_bytes.saturating_add(entry.estimated_bytes);
+        self.total_bytes = self.total_bytes.saturating_add(entry.svg_bytes);
         self.entries.push_back((key, entry));
     }
 }
 
-/// Estimates `usvg::Tree` + SVG byte footprint from source size and shaped `<text>` glyph count
-/// (`usvg` expands every glyph into vector paths) so label-heavy diagrams stay bounded (`F6`).
-fn estimate_parsed_svg_bytes(svg: &[u8]) -> usize {
-    let text_chars = std::str::from_utf8(svg).map_or(0usize, |s| {
-        let mut count = 0usize;
-        let mut rest = s;
-        while let Some(pos) = rest.find("<text") {
-            let after = &rest[pos + 5..];
-            let Some(end) = after.find("</text>") else {
-                break;
-            };
-            let mut in_tag = true;
-            for ch in after[..end].chars() {
-                if ch == '<' {
-                    in_tag = true;
-                } else if ch == '>' {
-                    in_tag = false;
-                } else if !in_tag && !ch.is_whitespace() {
-                    count += 1;
-                }
-            }
-            rest = &after[end + 7..];
-        }
-        count
-    });
-    svg.len()
-        .saturating_mul(6)
-        .saturating_add(text_chars.saturating_mul(BYTES_PER_SHAPED_GLYPH))
-        .max(64 * 1024)
-}
-
-/// Returns `(entries, estimated_bytes, hits, misses)` for the bounded `ParsedSvg` LRU cache.
+/// Returns `(entries, raw_svg_bytes, hits, misses)` for the bounded `ParsedSvg` LRU cache.
 pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
     let g = parsed_lru().lock().unwrap_or_else(|e| e.into_inner());
     (g.entries.len(), g.total_bytes, g.hits, g.misses)
@@ -375,10 +346,11 @@ pub(super) fn resolve_parsed_tree(
             } else {
                 Arc::new(apply_mermaid_text_weight(&base_svg, key.bold_small_text))
             };
+            let svg_bytes = svg.len();
             ParsedSvgEntry {
                 parsed: None,
                 last_crop: None,
-                estimated_bytes: estimate_parsed_svg_bytes(&svg),
+                svg_bytes,
                 svg,
                 width,
                 height,

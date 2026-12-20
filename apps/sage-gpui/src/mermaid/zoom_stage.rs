@@ -14,7 +14,8 @@ use gpui::{
 use super::normalize::ViewportRasterPlan;
 use super::raster::CachedDiagram;
 use super::zoom_pan::{
-    ZoomControlsSpec, ZoomPanState, render_zoom_controls, scroll_event_zoom_lines,
+    ZoomControlsSpec, ZoomPanState, artifact_stage_height, render_zoom_controls,
+    scroll_event_zoom_lines,
 };
 use crate::theme::SagePalette;
 
@@ -89,6 +90,7 @@ pub fn cropped_image_display_box(
 pub struct ZoomStageOptions {
     pub id: String,
     pub fixed_height_px: Option<f32>,
+    pub max_stage_height_px: Option<f32>,
     pub base_size: (f32, f32),
     pub default_viewport: (f32, f32),
     pub show_floating_controls: bool,
@@ -206,9 +208,20 @@ pub fn render_zoom_stage(
                     )
                 });
                 s_scroll.update(cx, |s, cx| {
-                    s.viewport
-                        .apply_wheel_zoom_from(d, opts.effective_scale, cursor_offset);
-                    s.viewport.clamp_pan(base_w, base_h, vw, vh);
+                    let next_vh = if let Some(max_h) = opts.max_stage_height_px {
+                        s.viewport.apply_wheel_zoom_with_stage_height(
+                            d,
+                            opts.effective_scale,
+                            cursor_offset,
+                            vh,
+                            |z| artifact_stage_height(base_h * z, max_h),
+                        )
+                    } else {
+                        s.viewport
+                            .apply_wheel_zoom_from(d, opts.effective_scale, cursor_offset);
+                        vh
+                    };
+                    s.viewport.clamp_pan(base_w, base_h, vw, next_vh);
                     cx.notify();
                 });
                 cx.stop_propagation();
@@ -360,17 +373,28 @@ pub fn render_viewport_image_box(
     }
 }
 
+/// Layout parameters for rendering a framed Artifact Pane diagram zoom stage.
+pub(super) struct ArtifactZoomStageSpec {
+    pub vspec: super::normalize::ViewportRasterSpec,
+    pub plan: ViewportRasterPlan,
+    pub max_stage_h: f32,
+}
+
 /// Renders a framed interactive zoom/pan stage for an Artifact-pane diagram entry, sizing the
 /// painted image box to `(plan.display_w, plan.display_h)` for exact 1:1 device-pixel lock.
 pub(super) fn render_diagram_zoom_stage(
     id: &str,
     entry: CachedDiagram,
-    vspec: super::normalize::ViewportRasterSpec,
-    plan: ViewportRasterPlan,
+    stage: ArtifactZoomStageSpec,
     stage_state: &Entity<ZoomStageState>,
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
+    let ArtifactZoomStageSpec {
+        vspec,
+        plan,
+        max_stage_h,
+    } = stage;
     let sz = entry.render_image.size(0);
     let pic = render_viewport_image_box(
         format!("{id}-stage-img"),
@@ -385,6 +409,7 @@ pub(super) fn render_diagram_zoom_stage(
         ZoomStageOptions {
             id: id.to_owned(),
             fixed_height_px: Some(vspec.stage_h),
+            max_stage_height_px: Some(max_stage_h),
             base_size: (entry.width.max(1.0), entry.height.max(1.0)),
             default_viewport: (vspec.stage_w, vspec.stage_h),
             show_floating_controls: true,
