@@ -841,7 +841,7 @@ fn capacity_large_batch_and_rescan_bounds() {
             std::thread::sleep(Duration::from_millis(5));
         }
         seeded_db
-            .link_chat_pull_request(&format!("seed-pr-{i}"), &rec)
+            .sync_chat_pull_request_links(&format!("seed-pr-{i}"), std::slice::from_ref(&rec))
             .unwrap();
         if i == 49 {
             std::thread::sleep(Duration::from_millis(5));
@@ -859,7 +859,10 @@ fn capacity_large_batch_and_rescan_bounds() {
             std::thread::sleep(Duration::from_millis(5));
         }
         seeded_db
-            .link_chat_pull_request(&format!("seed-chat-{c}"), &shared_rec)
+            .sync_chat_pull_request_links(
+                &format!("seed-chat-{c}"),
+                std::slice::from_ref(&shared_rec),
+            )
             .unwrap();
     }
     let restore_rt = tokio::runtime::Runtime::new().unwrap();

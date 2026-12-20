@@ -305,16 +305,6 @@ impl SettingsStore {
         rows.collect::<Result<Vec<_>, _>>().db()
     }
 
-    /// Links `record` to `chat_id`, creating an `unknown` row when the pull
-    /// request is new. An existing row's state is never touched here.
-    pub fn link_chat_pull_request(
-        &self,
-        chat_id: &str,
-        record: &PullRequestRecord,
-    ) -> AppResult<()> {
-        self.sync_chat_pull_request_links(chat_id, std::slice::from_ref(record))
-    }
-
     /// Persists `chat_id`'s links in one transaction using strictly descending
     /// monotonic `linked_at_ms` stamps matching `ordered_newest_first` so
     /// restarts restore the exact live order without same-millisecond ties.

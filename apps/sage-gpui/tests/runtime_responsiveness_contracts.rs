@@ -357,16 +357,72 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
         "2-turn 10-URL C4 rescan must keep newest turn's PRs at the front"
     );
 
+    // R8-N1: re-mentioning an older PR in the newest turn BEFORE a newly opened PR must still
+    // place the new PR at index 0 (ahead of older turns), both live and after a SQLite restart.
+    let mut remention_t1 = many_page.clone();
+    remention_t1.turns = BoundedVec::new(
+        "turns",
+        vec![make_turn(
+            "turn-rm-1",
+            "item-rm-1",
+            1,
+            "Initial PRs https://github.com/octo/sage/pull/1 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/3",
+        )],
+    )
+    .unwrap();
+    assert!(svc.link_chat_pull_requests("remention", &extract_github_pr_urls(&remention_t1)));
+    let mut remention_t2 = many_page.clone();
+    remention_t2.turns = BoundedVec::new(
+        "turns",
+        vec![
+            make_turn(
+                "turn-rm-2",
+                "item-rm-2",
+                2,
+                "Is https://github.com/octo/sage/pull/3 merged? I opened https://github.com/octo/sage/pull/9",
+            ),
+            make_turn(
+                "turn-rm-1",
+                "item-rm-1",
+                1,
+                "Initial PRs https://github.com/octo/sage/pull/1 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/3",
+            ),
+        ],
+    )
+    .unwrap();
+    let remention_urls = extract_github_pr_urls(&remention_t2);
+    assert_eq!(
+        remention_urls,
+        vec![
+            "https://github.com/octo/sage/pull/3".to_owned(),
+            "https://github.com/octo/sage/pull/9".to_owned(),
+            "https://github.com/octo/sage/pull/1".to_owned(),
+            "https://github.com/octo/sage/pull/2".to_owned(),
+        ]
+    );
+    assert!(svc.link_chat_pull_requests("remention", &remention_urls));
+    let remention_live: Vec<u64> = svc
+        .chat_pull_requests("remention")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        remention_live,
+        vec![9, 1, 2, 3],
+        "R8-N1: new PR #9 mentioned after re-mentioned #3 must land at index 0"
+    );
+
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         if settings.list_chat_pull_requests("two-turn").unwrap().len() == 4
             && settings.list_chat_pull_requests("ten-turn").unwrap().len() == 10
+            && settings.list_chat_pull_requests("remention").unwrap().len() == 4
         {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "timed out waiting for R7-N1 links to persist"
+            "timed out waiting for R7-N1/R8-N1 links to persist"
         );
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
@@ -375,12 +431,15 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let linked = restarted.linked_pull_requests();
-        if linked.contains_key("two-turn") && linked.contains_key("ten-turn") {
+        if linked.contains_key("two-turn")
+            && linked.contains_key("ten-turn")
+            && linked.contains_key("remention")
+        {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "timed out waiting for R7-N1 links to restore"
+            "timed out waiting for R7-N1/R8-N1 links to restore"
         );
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
@@ -401,6 +460,15 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
             .collect::<Vec<_>>(),
         ten_turn_live,
         "restarted 2-turn 10-URL PR order must match live order"
+    );
+    assert_eq!(
+        restarted
+            .chat_pull_requests("remention")
+            .into_iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        remention_live,
+        "R8-N1: restarted re-mention order must match live order ([9, 1, 2, 3])"
     );
     drop(restarted);
     drop(svc);

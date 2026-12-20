@@ -73,10 +73,10 @@ async fn tick(weak: Weak<Inner>) {
 
 impl RepoStateService {
     /// Links GitHub pull-request URLs found in a chat, supplied newest-first
-    /// (`urls[0]` is most recent). New ones are placed at their scan position
-    /// (front for newer turns, behind preceding linked keys for `>8` rescan
-    /// continuations) and fetched at once; known ones only when due. Returns
-    /// whether the chat gained a link.
+    /// (`urls[0]` is most recent). New PRs from recent turns land at the front
+    /// in scan order (even when that turn re-mentions an older PR first), while
+    /// `>8` rescan continuations append behind the already-linked prefix; known
+    /// ones refresh only when due. Returns whether the chat gained a link.
     pub fn link_chat_pull_requests(&self, chat_id: &str, urls: &[String]) -> bool {
         let inner = self.inner();
         let mut keys: Vec<PrKey> = Vec::new();
@@ -88,18 +88,18 @@ impl RepoStateService {
             }
         }
         let mut added = 0_usize;
-        let ordered_snapshot = {
+        {
             let mut state = inner.prs.lock();
             state.ensure_chat_slot(chat_id);
-            let mut insert_pos = 0_usize;
-            for key in keys {
-                if let Some(existing_idx) = state
+            let mut front_pos = 0_usize;
+            let mut tail_pos: Option<usize> = None;
+            for (i, key) in keys.iter().enumerate() {
+                if state
                     .links
                     .get(chat_id)
-                    .and_then(|links| links.iter().position(|k| k == &key))
+                    .is_some_and(|links| links.contains(key))
                 {
-                    state.touch_chat_key(chat_id, &key);
-                    insert_pos = insert_pos.max(existing_idx + 1);
+                    state.touch_chat_key(chat_id, key);
                     continue;
                 }
                 if added >= MAX_URLS_PER_LINK {
@@ -112,27 +112,48 @@ impl RepoStateService {
                 {
                     continue;
                 }
-                if !state.admit(key.clone(), placeholder(&key), Instant::now(), true) {
+                if !state.admit(key.clone(), placeholder(key), Instant::now(), true) {
                     continue;
                 }
-                let pos = state.add_link_at(chat_id, insert_pos, key);
-                insert_pos = pos + 1;
+                let insert_at = {
+                    let existing = state.links.get(chat_id);
+                    let has_following_existing = existing
+                        .is_some_and(|links| keys[i + 1..].iter().any(|next| links.contains(next)));
+                    let prev_existing_max = if i >= MAX_URLS_PER_LINK && !has_following_existing {
+                        existing.and_then(|links| {
+                            keys[..i]
+                                .iter()
+                                .filter_map(|prev| links.iter().position(|k| k == prev))
+                                .max()
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(prev_idx) = prev_existing_max {
+                        let pos = tail_pos.map_or(prev_idx + 1, |p| p.max(prev_idx + 1));
+                        tail_pos = Some(pos + 1);
+                        pos
+                    } else {
+                        let pos = front_pos;
+                        front_pos += 1;
+                        pos
+                    }
+                };
+                let _ = state.add_link_at(chat_id, insert_at, key.clone());
                 added += 1;
             }
-            (added > 0).then(|| {
-                state
+            if added > 0
+                && let Some(writer) = &inner.link_writer
+                && let Some(records) = state
                     .links
                     .get(chat_id)
+                    .filter(|links| !links.is_empty())
                     .map(|links| links.iter().map(placeholder).collect::<Vec<_>>())
-                    .unwrap_or_default()
-            })
-        };
-        if let Some(records) = ordered_snapshot {
-            if let Some(writer) = &inner.link_writer
-                && !records.is_empty()
             {
                 let _ = writer.try_send((chat_id.to_owned(), records));
             }
+        }
+        if added > 0 {
             inner.emit(RepoStateEvent::PullRequestsChanged);
         }
         pr_refresh::refresh_chat(inner, chat_id, false);
