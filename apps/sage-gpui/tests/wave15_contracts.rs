@@ -167,12 +167,21 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
         classify_markdown_link("https://example.com/docs", &roots, false),
         MarkdownLinkTarget::WebUrl("https://example.com/docs".to_owned())
     );
+    let oversized_mailto = format!("mailto:user@example.com?body={}", "a".repeat(2050));
     for dead in [
         "8bb83247-11cb-4860-99f8-5fd8d921f8cd",
         "C:/Users/me/chat-workspaces/8bb83247-11cb-4860-99f8-5fd8d921f8cd",
         "crates/does-not-exist",
         "../outside.rs",
         "\\\\server\\share\\file.rs",
+        "https://trusted.com@evil.com",
+        "https://user:pass@evil.com/login",
+        "https://@evil.com",
+        "mailto:user@example.com\r\nBcc:evil@example.com",
+        "mailto:user@example.com\n",
+        "mailto:user@example.com\0hidden",
+        "mailto:",
+        oversized_mailto.as_str(),
     ] {
         assert_eq!(
             classify_markdown_link(dead, &roots, false),
@@ -180,6 +189,20 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
             "dead link must not render clickable: {dead}"
         );
     }
+    assert_eq!(
+        classify_markdown_link("mailto:user@example.com?subject=Hi", &roots, false),
+        MarkdownLinkTarget::WebUrl("mailto:user@example.com?subject=Hi".to_owned())
+    );
+    for bad in [
+        "https://trusted.com@evil.com",
+        "https://user:pass@evil.com",
+        "https://@evil.com",
+        "https://:pass@evil.com",
+        "trusted.com@evil.com",
+    ] {
+        assert!(sage_gpui::browser::validate_and_normalize_url(bad).is_err());
+    }
+    assert!(sage_gpui::browser::validate_and_normalize_url("https://example.com/@user").is_ok());
     let _ = std::fs::remove_dir_all(&tmp_root);
 
     // S-121: binding IDs resolve to their owning harness so Pi chats never drift to Claude.

@@ -119,6 +119,7 @@ pub use passwords::clipboard::{
     expire as expire_clipboard, report_failure as report_clipboard_failure,
 };
 pub use passwords::confirm::confirm_user_for_hwnd;
+pub use passwords::key_store::{KeyFile, KeyProtector, LoadedKey};
 pub use passwords::secret::Secret as PasswordSecret;
 pub use passwords::state::{ImportRun, PasswordsOverview, PasswordsState};
 pub use passwords::store::{CredentialPage, CredentialSummary, MergeCounts};

@@ -497,3 +497,48 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
     );
     assert_eq!(notices.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn mcp_tcp_bounds_concurrency_at_16_and_serves_over_16_sequential_connections() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let port = Arc::new(StoreArtifactsPort::new(
+        store,
+        "p",
+        "c",
+        Arc::new(Mutex::new(None)),
+    ));
+    let server = Arc::new(ArtifactsMcpServer::new(port));
+    let host = ArtifactsMcpTcpHost::bind().unwrap();
+    let (addr, token) = (host.addr().to_owned(), host.token().to_owned());
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stop_t, srv_t) = (Arc::clone(&stop), Arc::clone(&server));
+    let handle = std::thread::spawn(move || host.serve(srv_t, stop_t, || true));
+    let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let open_authed = || {
+        let mut s = TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(format!("{token}\n").as_bytes()).unwrap();
+        s.flush().unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        assert!(tcp_rpc(&mut s, &mut r, &req)["result"]["tools"].is_array());
+        (s, r)
+    };
+    let held: Vec<_> = (0..16).map(|_| open_authed()).collect();
+    let mut overflow = TcpStream::connect(&addr).unwrap();
+    overflow
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let _ = overflow.write_all(format!("{token}\n{req}\n").as_bytes());
+    assert_eq!(
+        BufReader::new(overflow)
+            .read_line(&mut String::new())
+            .unwrap_or(0),
+        0
+    );
+    drop(held);
+    for _ in 0..20 {
+        let _conn = open_authed();
+    }
+    stop.store(true, Ordering::Release);
+    handle.join().unwrap();
+}

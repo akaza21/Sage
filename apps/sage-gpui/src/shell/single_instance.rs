@@ -9,9 +9,11 @@ use std::path::Path;
 pub const ALLOW_MULTI_INSTANCE_ENV: &str = "SAGE_ALLOW_MULTI_INSTANCE";
 
 /// Hidden top-level Win32 class shared between `single_instance` and `tray`.
+#[cfg(windows)]
 pub(crate) const TRAY_WINDOW_CLASS: &str = "SageGpuiTrayHostClass";
 
 /// Custom Win32 message (`WM_APP + 2`) sent by a second instance to restore & focus the live window.
+#[cfg(windows)]
 pub(crate) const WM_SAGE_ACTIVATE: u32 = 0x8000 + 2;
 
 const HELPER_MODE_ARGS: &[&str] = &[
@@ -63,6 +65,7 @@ pub fn profile_instance_hash(profile_dir: &Path) -> String {
     format!("{hash:016x}")
 }
 
+#[cfg(windows)]
 pub(crate) fn tray_window_title(profile_dir: &Path) -> String {
     format!("SageGpuiTrayHost-{}", profile_instance_hash(profile_dir))
 }
@@ -79,6 +82,8 @@ fn instance_mutex_name(profile_dir: &Path) -> String {
 pub struct SingleInstanceGuard {
     #[cfg(windows)]
     handle: Option<isize>,
+    #[cfg(not(windows))]
+    _lock_file: Option<std::fs::File>,
 }
 
 impl SingleInstanceGuard {
@@ -86,6 +91,8 @@ impl SingleInstanceGuard {
         Self {
             #[cfg(windows)]
             handle: None,
+            #[cfg(not(windows))]
+            _lock_file: None,
         }
     }
 }
@@ -116,14 +123,71 @@ pub fn try_acquire_or_activate(profile_dir: &Path) -> SingleInstanceStatus {
     if should_bypass_single_instance(std::env::args_os().skip(1), env_val.as_deref()) {
         return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
     }
+    try_acquire_profile_lock(profile_dir)
+}
+
+/// Acquires the OS single-instance lock for `profile_dir` without checking CLI/env bypass flags.
+pub fn try_acquire_profile_lock(profile_dir: &Path) -> SingleInstanceStatus {
     #[cfg(windows)]
     {
         acquire_or_activate_windows(profile_dir)
     }
     #[cfg(not(windows))]
     {
-        let _ = profile_dir;
-        SingleInstanceStatus::Acquired(SingleInstanceGuard::noop())
+        acquire_lockfile_unix(profile_dir)
+    }
+}
+
+#[cfg(not(windows))]
+fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
+    use std::fs::{self, OpenOptions, TryLockError};
+
+    if fs::symlink_metadata(profile_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return SingleInstanceStatus::ActivatedExisting;
+    }
+    #[cfg(unix)]
+    let dir_res = {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(profile_dir)
+    };
+    #[cfg(not(unix))]
+    let dir_res = fs::create_dir_all(profile_dir);
+    if dir_res.is_err() {
+        return SingleInstanceStatus::ActivatedExisting;
+    }
+
+    let lock_path = profile_dir.join("sage-instance.lock");
+    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return SingleInstanceStatus::ActivatedExisting;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let Ok(file) = options.open(&lock_path) else {
+        return SingleInstanceStatus::ActivatedExisting;
+    };
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return SingleInstanceStatus::ActivatedExisting;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    match file.try_lock() {
+        Ok(()) => SingleInstanceStatus::Acquired(SingleInstanceGuard {
+            _lock_file: Some(file),
+        }),
+        Err(TryLockError::WouldBlock | TryLockError::Error(_)) => {
+            SingleInstanceStatus::ActivatedExisting
+        }
     }
 }
 
