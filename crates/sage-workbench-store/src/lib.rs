@@ -128,6 +128,12 @@ pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
 pub use settings_store::pull_requests::{PullRequestRecord, PullRequestState};
+pub use settings_store::review_snapshots::{
+    ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MAX_REVIEW_CHECKPOINTS,
+    MAX_REVIEW_SNAPSHOT_FILE_BYTES, MAX_REVIEW_SNAPSHOT_FILES, MAX_REVIEW_SNAPSHOT_TOTAL_BYTES,
+    MarkReviewedResult, ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput,
+    TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
+};
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

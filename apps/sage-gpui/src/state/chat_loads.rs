@@ -125,6 +125,7 @@ impl WorkbenchState {
                             s.reconcile_pending_send_for_chat(&cid);
                             if was_running && !now_running {
                                 s.mark_chat_read(&pid, &cid);
+                                s.sync_editor_review_for_chat(&cid, true);
                                 s.refresh_repo_state(&pid, RefreshReason::TurnSettled);
                                 s.runtime.repo_state().refresh_chat_pull_requests(&cid);
                                 let ended_ok = s.chat_pages.get(&cid).is_some_and(|l| {

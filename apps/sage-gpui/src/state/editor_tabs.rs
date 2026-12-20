@@ -5,13 +5,13 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, EditorReviewOrigin,
-    EnterEditorReviewPayload, reduce_editor_review,
+    EditorReviewScope, EnterEditorReviewPayload, reduce_editor_review,
 };
 
 use super::editor_resource_ops::editor_tab_id;
 use super::{
-    ActiveOverlay, ChatScrollMemory, EditorOriginChat, EditorTab, EditorTabKind, MAX_EDITOR_TABS,
-    SavedChatScroll, WorkbenchState,
+    ActiveOverlay, ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind,
+    MAX_EDITOR_TABS, SavedChatScroll, WorkbenchState,
 };
 
 impl WorkbenchState {
@@ -51,7 +51,8 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (id, title) = editor_tab_id("file", &project_id, &resource);
+        let (id, _) = editor_tab_id("file", &project_id, &resource);
+        let title = self.disambiguated_tab_title(&resource, false);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
@@ -96,16 +97,17 @@ impl WorkbenchState {
         project_id: String,
         resource: ResourceRef,
         cx: &mut Context<Self>,
-    ) {
-        let (id, name) = editor_tab_id("diff", &project_id, &resource);
+    ) -> bool {
+        let (id, _) = editor_tab_id("diff", &project_id, &resource);
+        let title = self.disambiguated_tab_title(&resource, true);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
-                return;
+                return false;
             }
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
-                title: format!("{name} (Diff)"),
+                title,
                 kind: EditorTabKind::Diff {
                     project_id,
                     resource,
@@ -113,6 +115,7 @@ impl WorkbenchState {
             });
         }
         self.activate_resource_tab(id, cx);
+        true
     }
 
     /// Opens Settings: modal in Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).
@@ -257,40 +260,73 @@ impl WorkbenchState {
     }
 
     pub fn enter_editor_review_for_file(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.enter_editor_review_for_file_in_chat(None, None, resource, cx);
+    }
+
+    /// Opens a per-file Diff tab in Editor mode scoped to `(chat_id, turn_id, resource)`,
+    /// focusing `chat_id` first when invoked from an unfocused pane in 2-chat split mode.
+    pub fn enter_editor_review_for_file_in_chat(
+        &mut self,
+        chat_id: Option<String>,
+        turn_id: Option<String>,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(cid) = chat_id.as_deref()
+            && self.active_chat_id.as_deref() != Some(cid)
+        {
+            if self.visible_chat_ids().iter().any(|id| id == cid) {
+                self.focus_visible_chat(cid.to_owned(), cx);
+            } else {
+                self.select_chat(cid.to_owned(), cx);
+            }
+        }
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
         let Some(project) = self.active_project.clone() else {
             self.push_toast("Open a project before opening a diff.", true);
             cx.notify();
             return;
         };
-        let prev_tab = self.active_editor_tab_id.clone();
-        self.open_diff_tab(resource.clone(), cx);
-        if self.active_editor_tab_id == prev_tab && self.window_mode != WorkbenchWindowMode::Editor
-        {
+        if !self.open_diff_tab_for_project(project.id.clone(), resource.clone(), cx) {
             return;
         }
         if let Some(origin) = pending_origin {
             self.editor_origin = Some(origin);
         }
-        if let Some(chat_id) = self.active_chat_id.clone() {
-            let mut edited = self.active_chat_edited_files(false);
-            if edited.is_empty() {
-                edited = self.flattened_repo_changes();
-            }
-            let mut files: Vec<EditorReviewFile> = edited
+        let target_chat_id = chat_id.or_else(|| self.active_chat_id.clone());
+        if let Some(cid) = target_chat_id {
+            let turn_filter = turn_id
+                .as_deref()
+                .map_or(ChatTurnFilter::LatestEditingTurn, ChatTurnFilter::TurnId);
+            let (resolved_turn_id, turn_changes) = self.chat_edited_files_for(&cid, turn_filter);
+            let (_, chat_changes) = self.chat_edited_files_for(&cid, ChatTurnFilter::AllTurns);
+            let turn_files: Vec<EditorReviewFile> = turn_changes
                 .into_iter()
                 .map(|c| EditorReviewFile::from(c.resource))
                 .collect();
-            if !files.iter().any(|f| f.resource == resource) {
-                files.insert(0, EditorReviewFile::from(resource.clone()));
-            }
+            let chat_files: Vec<EditorReviewFile> = chat_changes
+                .into_iter()
+                .map(|c| EditorReviewFile::from(c.resource))
+                .collect();
+            let initial_scope = if turn_files.iter().any(|f| f.resource == resource)
+                || (turn_id.is_some() && !turn_files.is_empty())
+            {
+                EditorReviewScope::ThisTurn
+            } else if chat_files.iter().any(|f| f.resource == resource) {
+                EditorReviewScope::ThisChat
+            } else {
+                EditorReviewScope::AllGit
+            };
             self.editor_review = reduce_editor_review(
                 &self.editor_review,
                 EditorReviewIntent::Enter(Box::new(EnterEditorReviewPayload {
                     project_id: project.id,
-                    chat_id,
+                    chat_id: cid,
+                    turn_id: resolved_turn_id,
+                    scope: Some(initial_scope),
                     origin: Some(EditorReviewOrigin::Changes),
-                    files,
+                    turn_files: Some(turn_files),
+                    chat_files: Some(chat_files),
                     active_resource: Some(resource),
                     popover_mode: Some(EditorChatPopoverMode::Floating),
                     ..Default::default()

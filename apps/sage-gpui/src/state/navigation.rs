@@ -90,6 +90,7 @@ impl WorkbenchState {
                 .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
         }
         self.seed_chat_selection_from_page(chat_id);
+        self.sync_editor_review_for_chat(chat_id, false);
     }
 
     pub(super) fn reset_per_chat_transients(&mut self, next_chat_id: &str) {

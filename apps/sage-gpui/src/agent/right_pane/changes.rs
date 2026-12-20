@@ -61,6 +61,7 @@ pub(super) fn apply_pending_diff_focus(
     let s = pane.state.read(cx);
     for scope in [
         pane.scope,
+        ChangeScope::ThisTurn,
         ChangeScope::ThisChat,
         ChangeScope::Unstaged,
         ChangeScope::Staged,

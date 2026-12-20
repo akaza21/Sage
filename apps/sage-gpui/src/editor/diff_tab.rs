@@ -228,8 +228,10 @@ impl DiffHost for DiffTabView {
         CommentDestination::ReviewChat
     }
 
-    fn comment_path(&self, _: &App) -> String {
-        self.resource.relative_path.clone()
+    fn comment_path(&self, cx: &App) -> String {
+        self.state
+            .read(cx)
+            .disambiguated_resource_path(&self.resource)
     }
 }
 

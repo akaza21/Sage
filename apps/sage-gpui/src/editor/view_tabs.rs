@@ -1,6 +1,7 @@
 //! Editor tab lifecycle, dirty-close confirmation, and active-tab view instantiation.
 
 use gpui::{AnyElement, Context, Window, prelude::*};
+use sage_ui_model::EditorReviewIntent;
 
 use crate::settings::SettingsView;
 use crate::state::{EditorTab, EditorTabKind};
@@ -19,8 +20,27 @@ impl EditorView {
             self.active_line_col = view.read(cx).cursor_line_col();
         }
         self.state.update(cx, |st, cx| {
+            let diff_resource =
+                st.editor_tabs
+                    .iter()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| match &t.kind {
+                        EditorTabKind::Diff { resource, .. } => Some(resource.clone()),
+                        EditorTabKind::File { .. } | EditorTabKind::Settings => None,
+                    });
             st.active_editor_tab_id = Some(tab_id);
-            cx.notify();
+            if let Some(resource) = diff_resource
+                && st.editor_review.session.is_some()
+            {
+                st.dispatch_review_intent(
+                    EditorReviewIntent::SetActiveResource {
+                        active_resource: Some(resource),
+                    },
+                    cx,
+                );
+            } else {
+                cx.notify();
+            }
         });
     }
 

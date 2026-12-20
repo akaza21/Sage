@@ -23,6 +23,8 @@ pub(super) struct FileEditsProps<'a> {
     pub expanded: bool,
     pub slot_tag: &'a str,
     pub item_id: &'a str,
+    pub chat_id: Option<&'a str>,
+    pub turn_id: &'a str,
 }
 
 /// Renders the bounded (32-file) `42px` Changed-Files Summary card with `Review` CTA.
@@ -38,8 +40,17 @@ pub(super) fn render_file_edits_card(
         expanded,
         slot_tag,
         item_id,
+        chat_id,
+        turn_id,
     } = *props;
     let bounded: Vec<&FileChangeProjection> = changes.iter().take(MAX_CHANGED_FILES).collect();
+    let first_resource = bounded.iter().find_map(|ch| match &ch.resource {
+        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
+            root_id: resource.root_id.as_str().to_owned(),
+            relative_path: resource.relative_path.as_str().to_owned(),
+        }),
+        SafeResourceLocation::Unavailable { .. } => None,
+    });
     let count = bounded.len();
     let total_add: u32 = bounded.iter().filter_map(|c| c.additions).sum();
     let total_del: u32 = bounded.iter().filter_map(|c| c.deletions).sum();
@@ -51,6 +62,8 @@ pub(super) fn render_file_edits_card(
     let toggle_pane = pane.clone();
     let toggle_key = format!("{slot_tag}-diff-{item_id}");
     let review_st = state.clone();
+    let review_chat_id = chat_id.map(str::to_owned);
+    let review_turn_id = turn_id.to_owned();
     let hover = palette.row_hover;
 
     let mut card = subcard_box(palette).child(
@@ -122,8 +135,26 @@ pub(super) fn render_file_edits_card(
                     .text_color(palette.text_primary)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
+                        let (cid, tid, res) = (
+                            review_chat_id.clone(),
+                            review_turn_id.clone(),
+                            first_resource.clone(),
+                        );
                         review_st.update(cx, |s, cx| {
-                            s.open_right_pane_lens(RightPaneLens::Changes, cx);
+                            if let Some(res) = res {
+                                s.enter_editor_review_for_file_in_chat(cid, Some(tid), res, cx);
+                            } else {
+                                if let Some(cid) = cid
+                                    && s.active_chat_id.as_deref() != Some(cid.as_str())
+                                {
+                                    if s.visible_chat_ids().iter().any(|id| id == &cid) {
+                                        s.focus_visible_chat(cid, cx);
+                                    } else {
+                                        s.select_chat(cid, cx);
+                                    }
+                                }
+                                s.open_right_pane_lens(RightPaneLens::Changes, cx);
+                            }
                         });
                     })
                     .child("Review"),
@@ -134,6 +165,8 @@ pub(super) fn render_file_edits_card(
         for (idx, ch) in bounded.into_iter().enumerate() {
             card = card.child(render_file_edit_row(
                 ch,
+                chat_id,
+                turn_id,
                 format!("fedit-{slot_tag}-{item_id}-{idx}"),
                 format!("fedit-open-{slot_tag}-{item_id}-{idx}"),
                 state,
@@ -156,6 +189,8 @@ pub(super) fn render_file_edits_card(
 
 fn render_file_edit_row(
     ch: &FileChangeProjection,
+    chat_id: Option<&str>,
+    turn_id: &str,
     row_id: String,
     open_editor_id: String,
     state: &Entity<WorkbenchState>,
@@ -178,6 +213,10 @@ fn render_file_edit_row(
     };
     let review_st = state.clone();
     let review_res = clickable.clone();
+    let row_chat_id = chat_id.map(str::to_owned);
+    let row_turn_id = turn_id.to_owned();
+    let btn_chat_id = chat_id.map(str::to_owned);
+    let btn_turn_id = turn_id.to_owned();
     let editor_st = state.clone();
     let hover_bg = palette.row_hover;
 
@@ -192,7 +231,10 @@ fn render_file_edit_row(
         })
         .on_click(move |_, _, cx| {
             if let Some(res) = review_res.clone() {
-                review_st.update(cx, |s, cx| s.open_diff_in_right_pane(res, cx));
+                let (cid, tid) = (row_chat_id.clone(), row_turn_id.clone());
+                review_st.update(cx, |s, cx| {
+                    s.enter_editor_review_for_file_in_chat(cid, Some(tid), res, cx);
+                });
             }
         })
         .child(render_file_icon(&path_text, 13.0, palette))
@@ -230,11 +272,14 @@ fn render_file_edit_row(
             )
         })
         .when_some(clickable, |d, res| {
-            d.child(crate::agent::widgets::open_in_editor_button(
-                open_editor_id,
-                Some(res),
-                crate::agent::widgets::OpenInEditorMode::File,
-                editor_st,
-            ))
+            d.child(
+                crate::agent::widgets::open_review_in_editor_button_for_turn(
+                    open_editor_id,
+                    res,
+                    btn_chat_id,
+                    btn_turn_id,
+                    editor_st,
+                ),
+            )
         })
 }

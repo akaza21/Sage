@@ -44,13 +44,11 @@ pub(super) fn render_recovered_auth_row(turn_id: &str, palette: &SagePalette) ->
 /// Target mode for the single shared "Open in Editor" action (`R1`/`U6`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpenInEditorMode {
-    /// Opens a plain File tab in Editor mode with a Back-to-chat origin.
-    File,
     /// Enters the Editor review session (Diff tab + review bar/popover) from a Diff/Changes context.
     Review,
 }
 
-/// Single shared "Open in Editor" icon button used across Changes, Diff view, and File Edit rows (`R1`/`U6`).
+/// Single shared "Open in Editor" icon button used across Changes and Diff view (`R1`/`U6`).
 pub(crate) fn open_in_editor_button(
     id: impl Into<SharedString>,
     resource: Option<ResourceRef>,
@@ -66,8 +64,28 @@ pub(crate) fn open_in_editor_button(
             let res = resource.clone();
             state.update(cx, |s, cx| match (res, mode) {
                 (Some(r), OpenInEditorMode::Review) => s.enter_editor_review_for_file(r, cx),
-                (Some(r), OpenInEditorMode::File) => s.open_file_in_editor(r, cx),
                 (None, _) => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
+            });
+        })
+}
+
+/// Opens a per-file Diff tab in Editor review mode scoped to `(chat_id, turn_id, resource)`.
+pub(crate) fn open_review_in_editor_button_for_turn(
+    id: impl Into<SharedString>,
+    resource: ResourceRef,
+    chat_id: Option<String>,
+    turn_id: String,
+    state: Entity<WorkbenchState>,
+) -> Button {
+    let id = id.into();
+    let dbg = id.to_string();
+    ghost_icon_button(id, IconName::FileText, "Open diff in Editor")
+        .debug_selector(move || dbg.clone())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let (res, cid, tid) = (resource.clone(), chat_id.clone(), turn_id.clone());
+            state.update(cx, |s, cx| {
+                s.enter_editor_review_for_file_in_chat(cid, Some(tid), res, cx);
             });
         })
 }

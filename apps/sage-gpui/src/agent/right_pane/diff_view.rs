@@ -32,6 +32,10 @@ pub(super) fn render_diff_panel(
         .and_then(|d| d.hunks.first())
         .map(|h| h.header.clone());
 
+    let header_path = pane
+        .state
+        .read(cx)
+        .disambiguated_resource_path(&ch.resource);
     let header = h_flex()
         .h(px(34.0))
         .flex_shrink_0()
@@ -48,7 +52,7 @@ pub(super) fn render_diff_panel(
                 .min_w_0()
                 .truncate()
                 .text_color(p.text_secondary)
-                .child(ch.resource.relative_path.clone()),
+                .child(header_path),
         )
         .when(refreshing, |d| {
             d.child(div().text_color(p.text_muted).child("Refreshing…"))

@@ -55,9 +55,9 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub use changes::{
-    ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_in_turns,
-    chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
-    git_status_is_staged, git_status_is_unstaged,
+    ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
+    chat_edited_files_in_turns, chat_edited_files_with_turns, git_status_badge,
+    git_status_badge_for_field, git_status_is_staged, git_status_is_unstaged,
 };
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{

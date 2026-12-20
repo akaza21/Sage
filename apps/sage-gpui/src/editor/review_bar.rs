@@ -24,9 +24,9 @@ pub(super) fn render_review_bar(
     let files = scope_resources(st, session);
     let total = files.len();
     let idx = session
-        .active_path
-        .as_deref()
-        .and_then(|p| files.iter().position(|r| r.relative_path == p))
+        .active_resource
+        .as_ref()
+        .and_then(|res| files.iter().position(|r| r == res))
         .unwrap_or(0);
     let counter = if total == 0 {
         "0 / 0".to_owned()
@@ -192,8 +192,8 @@ pub(super) fn scope_resources(
 fn step_to_review_file(state: &Entity<WorkbenchState>, resource: ResourceRef, cx: &mut App) {
     state.update(cx, |st, cx| {
         st.dispatch_review_intent(
-            EditorReviewIntent::SetActivePath {
-                active_path: Some(resource.relative_path.clone()),
+            EditorReviewIntent::SetActiveResource {
+                active_resource: Some(resource.clone()),
             },
             cx,
         );
