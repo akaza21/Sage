@@ -390,7 +390,11 @@ export default function sageBridge(pi) {
                 ],
               },
               language: { type: "string" },
-              content: { type: "string" },
+              content: {
+                type: "string",
+                description:
+                  'UTF-8 artifact payload. For kind=\'widget\', pass strict JSON (<=128 KiB, deny_unknown_fields): {"title"?,"subtitle"?,"root":Node}. Nodes by "type": stack{direction?:"vertical"|"horizontal",gap?,children:[Node]}; grid{columns?:1..4,gap?,children:[Node]}; card{title?,subtitle?,children:[Node]}; tabs{default_tab?:0,tabs:[{id?,label,children:[Node]}]}; divider{}; kpi{label,value,delta?,tone?:"neutral"|"positive"|"negative"|"warning"|"accent"}; progress{label,value:0..1,tone?,detail?}; badge{label,tone?}; text{content,style?:"heading"|"body"|"muted"|"mono"}; table{columns:[str],rows:[[str]],sortable?,caption?}; chart{chart_type:"bar"|"line"|"area"|"pie",title?,height?:120..480,show_legend?,series:[{name,tone?,data:[{label,value:num}]}]} (pie<=1 series); checklist{title?,items:[{id,label,checked?,note?}]}; action_button{label,variant?:"primary"|"secondary"|"ghost",prompt}. Example: {"title":"Build","root":{"type":"stack","children":[{"type":"kpi","label":"Pass","value":"99%","tone":"positive"},{"type":"chart","chart_type":"bar","series":[{"name":"ms","data":[{"label":"Core","value":12},{"label":"UI","value":18}]}]}]}}',
+              },
               summary: { type: "string" },
               actionable: { type: "boolean" },
               open: { type: "boolean" },

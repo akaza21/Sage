@@ -7,10 +7,11 @@
 //!    rows/cols, prompt <= 1000 chars), `deny_unknown_fields`, and security filters (`file://`,
 //!    Windows UNC, `javascript:`, NUL bytes, non-finite numbers) fail closed.
 
+use sage_core::artifacts::ArtifactKind;
 use sage_core::widget_spec::{
     MAX_ACTION_PROMPT_CHARS, MAX_CHART_POINTS, MAX_CHART_SERIES, MAX_TABLE_COLS, MAX_TABLE_ROWS,
-    MAX_WIDGET_DEPTH, MAX_WIDGET_JSON_BYTES, MAX_WIDGET_NODES, WidgetSpecError,
-    parse_and_validate_widget,
+    MAX_WIDGET_DEPTH, MAX_WIDGET_JSON_BYTES, MAX_WIDGET_NODES, WIDGET_JSON_EXAMPLE,
+    WIDGET_SCHEMA_SUMMARY, WidgetSpecError, parse_and_validate_widget,
 };
 use serde_json::json;
 
@@ -33,8 +34,8 @@ fn valid_composite_widget_spec_parses_all_node_kinds() {
                     ]
                 },
                 { "type": "progress", "label": "Rollout", "value": 0.75, "tone": "positive", "detail": "75%" },
-                { "type": "badge", "label": "Tier 1", "tone": "accent" },
-                { "type": "text", "content": "JavaScript: 120 files · escaped \\\\n literal", "style": "mono" },
+                { "type": "badge", "label": "JavaScript: done.", "tone": "accent" },
+                { "type": "text", "content": "JavaScript: Node.js; JavaScript: React; Config file: /etc/app.toml · escaped \\\\n literal", "style": "mono" },
                 { "type": "divider" },
                 {
                     "type": "tabs",
@@ -89,6 +90,13 @@ fn valid_composite_widget_spec_parses_all_node_kinds() {
 
     let spec = parse_and_validate_widget(&payload).expect("composite widget must validate");
     assert_eq!(spec.title.as_deref(), Some("Q4 Telemetry"));
+
+    // W-10: canonical schema example validates cleanly and ALL_NAMES roundtrips via parse().
+    assert!(WIDGET_SCHEMA_SUMMARY.contains(WIDGET_JSON_EXAMPLE));
+    parse_and_validate_widget(WIDGET_JSON_EXAMPLE).expect("canonical example must validate");
+    for name in ArtifactKind::ALL_NAMES {
+        assert_eq!(ArtifactKind::parse(name).unwrap().as_str(), name);
+    }
 }
 
 #[test]
@@ -143,6 +151,7 @@ fn bounds_unknown_fields_and_security_filters_fail_closed() {
         ("prompt > 1000", json!({ "root": { "type": "action_button", "label": "Go", "prompt": "p".repeat(MAX_ACTION_PROMPT_CHARS + 1) } }).to_string()),
         ("duplicate checklist id", json!({ "root": { "type": "checklist", "items": [{ "id": "a", "label": "1" }, { "id": "a", "label": "2" }] } }).to_string()),
         ("file uri", json!({ "root": { "type": "text", "content": "See file:///etc/passwd" } }).to_string()),
+        ("smb uri", json!({ "root": { "type": "text", "content": "See smb://host/share" } }).to_string()),
         ("unc path", json!({ "root": { "type": "text", "content": "\\\\server\\share\\secret" } }).to_string()),
         ("unc device path", json!({ "root": { "type": "text", "content": "\\\\?\\C:\\secret" } }).to_string()),
         ("javascript uri", json!({ "root": { "type": "action_button", "label": "Run", "prompt": "javascript:alert(1)" } }).to_string()),

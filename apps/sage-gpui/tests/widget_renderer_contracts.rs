@@ -2,21 +2,20 @@
 //!
 //! Contracts locked in:
 //! 1. Composite widget JSON (KPIs, multi-series Bar/Line/Area/Pie + empty chart fallback, sortable
-//!    table, tabs, checklist, action_button) renders natively in Dark & Light themes at desktop and
-//!    narrow (`295 px`) widths with `0` HTML sandboxes / Chromium spawned.
+//!    3-row table, tabs, checklist, action_button) renders natively in Dark desktop and Light
+//!    narrow (`295 px`) panes with every chart bounded inside the host and `0` Chromium sandboxes.
 //! 2. Single-click interactions drive real observable state transitions (tabs switch panels,
-//!    checklist toggles `0/1 -> 1/1 -> 0/1`, table header reorders rendered row 0 ascending then
-//!    descending, `action_button` stages composer prompt without auto-executing), malformed JSON
-//!    renders `rp-widget-error`, `Code` artifacts with `lang="widget"` stay in the code viewer,
-//!    and the bounded 8-entry LRU parse cache reuses parsed `Arc<WidgetSpec>` across repaints.
+//!    checklist toggles `0/1 -> 1/1 -> 0/1`, 3-row table reorders ascending vs descending vs
+//!    unsorted distinctly, `action_button` stages composer prompt without auto-executing),
+//!    malformed JSON renders `rp-widget-error`, and `Code` with `lang="widget"` stays `Documents`.
 
 use std::fs;
-use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
+    size,
 };
 use gpui_component::Root;
 use sage_gpui::agent::artifact_surface::{ArtifactGroup, artifact_group_for_kind};
@@ -24,9 +23,7 @@ use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::SagePalette;
-use sage_gpui::widgets::{
-    MAX_SPEC_CACHE_ENTRIES, clear_widget_spec_cache, parse_widget_cached, render_widget_artifact,
-};
+use sage_gpui::widgets::render_widget_artifact;
 use serde_json::json;
 
 struct WidgetHost {
@@ -40,6 +37,7 @@ struct WidgetHost {
 impl Render for WidgetHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .debug_selector(|| "widget-test-host".into())
             .w(px(self.width_px))
             .h_full()
             .p(px(10.0))
@@ -71,9 +69,8 @@ fn click_once(vcx: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
-fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppContext) {
+fn widget_render_interactions_light_narrow_and_error_card_contract(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
-    clear_widget_spec_cache();
     let base = std::env::temp_dir().join(format!("sage-widget-test-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&base).unwrap();
     let rt = BackendRuntime::open_in(base.clone()).unwrap();
@@ -94,7 +91,7 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
                     "type": "grid",
                     "columns": 2,
                     "children": [
-                        { "type": "kpi", "label": "JavaScript: 42%", "value": "1.4 ms", "delta": "-18%", "tone": "positive" },
+                        { "type": "kpi", "label": "JavaScript: Node.js", "value": "1.4 ms", "delta": "-18%", "tone": "positive" },
                         { "type": "progress", "label": "Coverage", "value": 0.85, "tone": "accent" }
                     ]
                 },
@@ -122,7 +119,7 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
                             "label": "Controls",
                             "children": [
                                 { "type": "checklist", "title": "Release Checks", "items": [{ "id": "chk-a", "label": "Inspect screenshots", "checked": false }] },
-                                { "type": "table", "caption": "Timings", "columns": ["Step", "Ms"], "rows": [["Build", "120"], ["Paint", "1.4"]] },
+                                { "type": "table", "caption": "Timings", "columns": ["Step", "Ms"], "rows": [["Mid", "40"], ["Slow", "120"], ["Fast", "1.4"]] },
                                 { "type": "action_button", "label": "Stage Follow-up", "variant": "primary", "prompt": "Benchmark narrow pane paint time." }
                             ]
                         }
@@ -133,22 +130,6 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
     })
     .to_string();
 
-    // W-3: bounded 8-entry LRU parse cache misses once, hits on repaint with same Arc, evicts > 8.
-    let (_, first_res, hit1) = parse_widget_cached(&valid_json);
-    let (_, second_res, hit2) = parse_widget_cached(&valid_json);
-    assert!(!hit1 && hit2);
-    assert!(Arc::ptr_eq(
-        first_res.as_ref().unwrap(),
-        second_res.as_ref().unwrap()
-    ));
-    for i in 0..=MAX_SPEC_CACHE_ENTRIES {
-        let filler = json!({ "root": { "type": "badge", "label": format!("b-{i}") } }).to_string();
-        let _ = parse_widget_cached(&filler);
-    }
-    let (_, _, hit_after_evict) = parse_widget_cached(&valid_json);
-    assert!(!hit_after_evict, "9th entry must evict oldest LRU entry");
-
-    // W-8: Code artifacts with lang="widget" must stay Documents, not Data/Widget.
     assert_eq!(
         artifact_group_for_kind("Code", "widget"),
         ArtifactGroup::Documents
@@ -174,7 +155,7 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
         Root::new(view, window, cx)
     });
     let wh = vcx.update(|w, _| w.window_handle());
-    vcx.simulate_window_resize(wh, size(px(640.0), px(960.0)));
+    vcx.simulate_window_resize(wh, size(px(640.0), px(1400.0)));
     settle(vcx);
 
     assert!(vcx.debug_bounds("rp-widget-root").is_some());
@@ -182,7 +163,7 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("widget-chart-empty").is_some());
     assert_eq!(EphemeralHtmlServer::live_count(), 0);
 
-    // W-1: Single click on Tab 2 switches panels; single clicks toggle checklist & reorder table.
+    // Single click on Tab 2 switches panels; single clicks toggle checklist & 3-row table sort.
     click_once(vcx, "widget-tab-0.1-1");
     assert!(vcx.debug_bounds("widget-tab-panel-1").is_some());
     assert!(vcx.debug_bounds("widget-tab-panel-0").is_none());
@@ -193,11 +174,14 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
     click_once(vcx, "widget-chk-0.1.t1.0-chk-a");
     assert!(vcx.debug_bounds("widget-chk-count-0-of-1").is_some());
 
+    // 3-row table: unsorted [0:40, 1:120, 2:1.4] -> asc [2, 0, 1] -> desc [1, 0, 2].
     assert!(vcx.debug_bounds("widget-tbl-0.1.t1.1-r0-src-0").is_some());
+    click_once(vcx, "widget-tbl-sort-0.1.t1.1-1");
+    assert!(vcx.debug_bounds("widget-tbl-0.1.t1.1-r0-src-2").is_some());
+    assert!(vcx.debug_bounds("widget-tbl-0.1.t1.1-r2-src-1").is_some());
     click_once(vcx, "widget-tbl-sort-0.1.t1.1-1");
     assert!(vcx.debug_bounds("widget-tbl-0.1.t1.1-r0-src-1").is_some());
-    click_once(vcx, "widget-tbl-sort-0.1.t1.1-1");
-    assert!(vcx.debug_bounds("widget-tbl-0.1.t1.1-r0-src-0").is_some());
+    assert!(vcx.debug_bounds("widget-tbl-0.1.t1.1-r2-src-2").is_some());
 
     click_once(vcx, "widget-action-0.1.t1.2");
     let staged = vcx.read_entity(&state, |s, _| {
@@ -205,7 +189,38 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
     });
     assert_eq!(staged.as_deref(), Some("Benchmark narrow pane paint time."));
 
-    // W-3: Measure warm repaint of a ~118 KiB worst-case widget payload.
+    // W-12: Render the composite widget + all 4 charts in Light theme at 295 px width and verify
+    // every chart card and root stays inside the 295 px host with zero horizontal overflow.
+    click_once(vcx, "widget-tab-0.1-0");
+    let host = host_entity.borrow().clone().unwrap();
+    vcx.update(|_, cx| {
+        host.update(cx, |h, cx| {
+            h.palette = SagePalette::light();
+            h.width_px = 295.0;
+            cx.notify();
+        });
+    });
+    settle(vcx);
+    let host_bounds = vcx.debug_bounds("widget-test-host").expect("295px host");
+    let host_right = f32::from(host_bounds.right());
+    for sel in [
+        "rp-widget-root",
+        "widget-chart-w-1-0.1.t0.0",
+        "widget-chart-w-1-0.1.t0.1",
+        "widget-chart-w-1-0.1.t0.2",
+        "widget-chart-w-1-0.1.t0.3",
+        "widget-chart-empty",
+    ] {
+        let b = vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("missing Light/295px selector '{sel}'"));
+        assert!(
+            f32::from(b.right()) <= host_right + 1.0,
+            "selector '{sel}' overflowed 295px host: {b:?} vs {host_bounds:?}"
+        );
+    }
+
+    // Measure warm repaint of a ~110 KiB worst-case table payload (keyed parse cache hit).
     let big_rows: Vec<_> = (0..180)
         .map(|i| vec![format!("Row {i:03}"), "x".repeat(600)])
         .collect();
@@ -215,17 +230,14 @@ fn widget_render_interactions_cache_and_error_card_contract(cx: &mut TestAppCont
     })
     .to_string();
     assert!(big_json.len() > 100_000 && big_json.len() <= 131_072);
-
-    let host = host_entity.borrow().clone().unwrap();
     vcx.update(|_, cx| {
         host.update(cx, |h, cx| {
-            h.palette = SagePalette::light();
-            h.width_px = 295.0;
             h.json = big_json.clone();
             cx.notify();
         });
     });
     settle(vcx);
+    assert!(vcx.debug_bounds("rp-widget-root").is_some());
     let t0 = Instant::now();
     for _ in 0..10 {
         vcx.update(|w, cx| {

@@ -510,7 +510,19 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
     );
     assert_eq!(notices.lock().unwrap().len(), 2);
 
-    // 5. Browser/acp-core schema & Pi extension.mjs both advertise "widget".
+    // 5. All three schemas (sage-artifacts MCP, browser/acp-core MCP, Pi extension.mjs) advertise
+    // "widget" and carry the identical canonical widget JSON grammar + example (W-10).
+    let expected_grammar = sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
+    let svc_create = sage_acp_service::artifacts_mcp_tools()
+        .into_iter()
+        .find(|t| t["name"] == "sage_create_artifact")
+        .unwrap();
+    assert!(
+        svc_create["inputSchema"]["properties"]["content"]["description"]
+            .as_str()
+            .unwrap()
+            .contains(expected_grammar)
+    );
     let acp_core_tools = sage_acp_core::artifact_mcp_tools();
     let acp_create = acp_core_tools
         .iter()
@@ -523,8 +535,15 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
         .filter_map(Value::as_str)
         .collect();
     assert!(acp_kinds.contains(&"widget"));
-    let pi_ext = include_str!("../../sage-binding-pi/src/bridge/extension.mjs");
+    assert!(
+        acp_create["inputSchema"]["properties"]["content"]["description"]
+            .as_str()
+            .unwrap()
+            .contains(expected_grammar)
+    );
+    let pi_ext = include_str!("../../sage-binding-pi/src/bridge/extension.mjs").replace("\\'", "'");
     assert!(pi_ext.contains("\"widget\""));
+    assert!(pi_ext.contains(expected_grammar));
 }
 
 #[test]

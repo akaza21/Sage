@@ -258,9 +258,10 @@ pub(super) fn render_chart_node(
         }
     };
 
+    let chart_dbg = format!("widget-chart-{chart_key}");
     v_flex()
-        .id(SharedString::from(format!("widget-chart-{chart_key}")))
-        .debug_selector(|| "widget-chart-card".into())
+        .id(SharedString::from(chart_dbg.clone()))
+        .debug_selector(move || chart_dbg.clone())
         .w_full()
         .min_w_0()
         .p(px(12.0))

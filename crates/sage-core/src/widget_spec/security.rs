@@ -33,8 +33,9 @@ pub(super) fn check_safe_string(field: &'static str, value: &str) -> Result<(), 
     Ok(())
 }
 
-/// Rejects URI/code script invocations (`javascript:alert(1)`, `javascript://...`,
-/// `javascript:document.cookie`) while allowing ordinary prose like `"JavaScript: 42%"`.
+/// Rejects bare script URI invocations (`javascript:alert(1)`, `javascript://...`) while
+/// allowing ordinary prose containing a space after the colon (e.g. `"JavaScript: 42%"`,
+/// `"JavaScript: Node.js"`, `"JavaScript: React; TypeScript: Vue"`, `"JavaScript: done."`).
 fn contains_script_uri(lower: &str, scheme: &str) -> bool {
     let bytes = lower.as_bytes();
     let needle = scheme.as_bytes();
@@ -45,7 +46,7 @@ fn contains_script_uri(lower: &str, scheme: &str) -> bool {
                 || !(bytes[i - 1].is_ascii_alphanumeric()
                     || matches!(bytes[i - 1], b'_' | b'-' | b'.'));
             if prev_ok {
-                let after = lower[i + needle.len()..].trim_start();
+                let after = &lower[i + needle.len()..];
                 if after.starts_with("//") {
                     return true;
                 }
@@ -57,7 +58,7 @@ fn contains_script_uri(lower: &str, scheme: &str) -> bool {
                         .iter()
                         .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
                         .count();
-                    let rest = after[ident_len..].trim_start();
+                    let rest = &after[ident_len..];
                     if rest.starts_with(['(', '.', '=', ';', ':']) {
                         return true;
                     }
@@ -69,6 +70,8 @@ fn contains_script_uri(lower: &str, scheme: &str) -> bool {
     false
 }
 
+/// Rejects local file/SMB URI schemes (`file://...`, `file:\\...`, `smb://...`) without
+/// rejecting ordinary prose such as `"Config file: /etc/app.toml"`.
 fn contains_scheme_ref(lower: &str, scheme: &str) -> bool {
     let bytes = lower.as_bytes();
     let needle = scheme.as_bytes();
@@ -79,8 +82,8 @@ fn contains_scheme_ref(lower: &str, scheme: &str) -> bool {
                 || !(bytes[i - 1].is_ascii_alphanumeric()
                     || matches!(bytes[i - 1], b'_' | b'-' | b'.'));
             if prev_ok {
-                let after = lower[i + needle.len()..].trim_start();
-                if after.starts_with('/') || after.starts_with('\\') {
+                let after = &lower[i + needle.len()..];
+                if after.starts_with("//") || after.starts_with("\\\\") {
                     return true;
                 }
             }

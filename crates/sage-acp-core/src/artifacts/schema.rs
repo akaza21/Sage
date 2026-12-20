@@ -1,4 +1,5 @@
 use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
+use sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
 use serde_json::{Value, json};
 
 pub fn artifact_mcp_tools() -> Vec<Value> {
@@ -32,7 +33,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     },
                     "content": {
                         "type": "string",
-                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B).")
+                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B). {WIDGET_SCHEMA_SUMMARY}")
                     },
                     "summary": {
                         "type": "string",
@@ -64,7 +65,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Artifact id." },
                     "content": {
                         "type": "string",
-                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B).")
+                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B). {WIDGET_SCHEMA_SUMMARY}")
                     },
                     "summary": {
                         "type": "string",

@@ -1,8 +1,8 @@
 //! Tier 1 Pure-Rust zero-Chromium declarative native GPUI Widgets & Charts (`kind: "widget"`).
 //!
 //! Renders validated [`sage_core::widget_spec::WidgetSpec`] JSON using native GPUI elements and
-//! `gpui_component::chart` (`BarChart`, `LineChart`, `AreaChart`, `PieChart`) with a bounded
-//! 8-entry parse/validate LRU cache, keyed local interaction state, and composer-only actions.
+//! `gpui_component::chart` (`BarChart`, `LineChart`, `AreaChart`, `PieChart`) with keyed
+//! per-artifact parse caching, local interaction state, and guarded composer-only actions.
 
 pub mod charts;
 mod data_controls;
@@ -17,28 +17,21 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_core::widget_spec::WidgetSpecError;
 
-pub use self::state::{
-    CachedWidgetResult, MAX_SPEC_CACHE_ENTRIES, WidgetLocalState, WidgetSpecFingerprint,
-    clear_widget_spec_cache, parse_widget_cached, sort_table_row_indices,
-    stage_widget_action_prompt,
-};
+use self::state::WidgetLocalState;
+pub use self::state::{sort_table_row_indices, stage_widget_action_prompt};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 /// Entry point wired from `artifact_body.rs` for `ArtifactKind::Widget`.
-/// Looks up the bounded LRU parse cache before constructing the view so repaints never copy or
-/// re-parse unchanged JSON.
 pub fn render_widget_artifact(
     artifact_id: &str,
     json: &str,
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
-    let (content_fp, parsed, _) = parse_widget_cached(json);
     WidgetArtifactView {
         artifact_id: artifact_id.to_owned(),
-        content_fp,
-        parsed,
+        json: json.to_owned(),
         state,
         palette: *p,
     }
@@ -48,8 +41,7 @@ pub fn render_widget_artifact(
 #[derive(IntoElement)]
 pub struct WidgetArtifactView {
     pub artifact_id: String,
-    pub content_fp: WidgetSpecFingerprint,
-    pub parsed: CachedWidgetResult,
+    pub json: String,
     pub state: Entity<WorkbenchState>,
     pub palette: SagePalette,
 }
@@ -57,19 +49,16 @@ pub struct WidgetArtifactView {
 impl RenderOnce for WidgetArtifactView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.palette;
-        let spec = match &self.parsed {
-            Ok(spec) => spec,
-            Err(err) => return render_error_card(&self.artifact_id, err, &p),
-        };
-
         let local = window.use_keyed_state(
             SharedString::from(format!("sage-widget-state-{}", self.artifact_id)),
             cx,
             |_, _| WidgetLocalState::default(),
         );
-        if local.read(cx).content_fp != Some(self.content_fp) {
-            local.update(cx, |st, _| st.sync_for_fp(self.content_fp));
-        }
+        let parsed = local.update(cx, |st, _| st.resolve_spec(&self.json));
+        let spec = match &parsed {
+            Ok(spec) => spec,
+            Err(err) => return render_error_card(&self.artifact_id, err, &p),
+        };
 
         let header = (spec.title.is_some() || spec.subtitle.is_some()).then(|| {
             v_flex()
