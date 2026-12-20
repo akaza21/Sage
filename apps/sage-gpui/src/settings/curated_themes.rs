@@ -2,10 +2,12 @@
 //! Each theme pairs a surface palette with a harmonious accent so every preset looks
 //! intentional out of the box without raw manual accent swatch tweaking.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    rgb,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
@@ -121,33 +123,17 @@ pub fn active_curated_theme_id(
     }
 }
 
-const THEME_TILE_MIN_W: f32 = 148.0;
+/// Minimum theme card track width (`>= 96 px` mini preview + `16 px` padding + breathing room).
+const CURATED_THEME_CARD_MIN_W: f32 = 120.0;
 const THEME_GRID_GAP: f32 = 10.0;
 
-/// Computes available inner grid width for Settings Appearance from window viewport dimensions.
-pub(super) fn settings_theme_grid_width(
-    vp_w: f32,
-    vp_h: f32,
-    in_modal: bool,
-    sidebar_collapsed: bool,
-) -> f32 {
-    let host_w = if in_modal {
-        super::settings_modal_dimensions(vp_w, vp_h)
-            .0
-            .min(vp_w * 0.94)
-    } else {
-        let rail_w = if sidebar_collapsed { 48.0 } else { 300.0 };
-        (vp_w - rail_w).max(0.0)
-    };
-    ((host_w - 224.0).min(740.0) - 98.0).max(0.0)
-}
-
-/// Picks an equal-track column count (`3`, `2`, or `1`) from `available_w` so every card
-/// (including `System` on the trailing row) shares identical width and stays `>= 148 px`.
+/// Picks an equal-track column count (`3`, `2`, or `1`) from the grid's laid-out width so
+/// every card (including `System` on the trailing row) shares identical width and stays
+/// `>= CURATED_THEME_CARD_MIN_W`.
 pub(crate) fn curated_theme_grid_cols(available_w: f32) -> u16 {
-    if available_w >= THEME_TILE_MIN_W * 3.0 + THEME_GRID_GAP * 2.0 {
+    if available_w >= CURATED_THEME_CARD_MIN_W * 3.0 + THEME_GRID_GAP * 2.0 {
         3
-    } else if available_w >= THEME_TILE_MIN_W * 2.0 + THEME_GRID_GAP {
+    } else if available_w >= CURATED_THEME_CARD_MIN_W * 2.0 + THEME_GRID_GAP {
         2
     } else {
         1
@@ -155,27 +141,53 @@ pub(crate) fn curated_theme_grid_cols(available_w: f32) -> u16 {
 }
 
 /// Renders the 5 cohesive curated theme cards in a responsive equal-track grid (`3` / `2` / `1`
-/// columns) so trailing-row cards (`Light`, `System`) match row 1's exact width without clipping.
+/// columns) sized from the grid's actual laid-out width (not viewport chrome estimates).
+/// Calls `on_cols_change` on the next frame only when the column count changes (zero layout loop).
 pub(crate) fn render_curated_theme_grid(
     id_prefix: &'static str,
     active_id: &str,
-    available_w: f32,
+    cols: u16,
     palette: SagePalette,
+    on_cols_change: impl Fn(u16, &mut App) + 'static,
     on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    let cols = curated_theme_grid_cols(available_w);
+    let cols = cols.clamp(1, 3);
+    let on_cols_change = Rc::new(on_cols_change);
+    let width_probe = canvas(
+        move |bounds, _, cx| {
+            let cur_w = f32::from(bounds.size.width);
+            if cur_w <= 1.0 {
+                return;
+            }
+            let next = curated_theme_grid_cols(cur_w);
+            if next != cols {
+                let cb = Rc::clone(&on_cols_change);
+                cx.defer(move |cx| cb(next, cx));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0();
+
     div()
-        .grid()
-        .grid_cols(cols)
+        .relative()
         .w_full()
-        .gap(px(THEME_GRID_GAP))
-        .children(CURATED_THEMES.iter().copied().map(|theme| {
-            let selected = active_id == theme.id;
-            let cb = on_select.clone();
-            render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
-                cb(theme, win, cx);
-            })
-        }))
+        .child(width_probe)
+        .child(
+            div()
+                .grid()
+                .grid_cols(cols)
+                .w_full()
+                .gap(px(THEME_GRID_GAP))
+                .children(CURATED_THEMES.iter().copied().map(|theme| {
+                    let selected = active_id == theme.id;
+                    let cb = on_select.clone();
+                    render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
+                        cb(theme, win, cx);
+                    })
+                })),
+        )
         .into_any_element()
 }
 

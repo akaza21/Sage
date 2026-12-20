@@ -3,8 +3,9 @@
 //! 2. `PR06d-R1-O7` + `O3-7` + Owner directives: Overview `Artifacts` excludes `Changed Files`,
 //!    shows the true total count (`7`) past the 5-row cap, keeps a single clean titlebar Overview
 //!    icon with zero duplicate chat-header icon, renders Source Control icon + PR rows, omits the
-//!    orange `changed` text in the branch switcher, and keeps all 5 Settings Appearance theme
-//!    cards equal width with a `>= 148 px` readability floor across `1280`, `946`, and `800 px`.
+//!    orange `changed` text in the branch switcher, and keeps all 5 theme cards equal width with
+//!    a `>= 120 px` floor across Settings modal (`1280`/`946`/`800`/`640 px`) and the Editor
+//!    Settings tab beside a wide tool rail and docked review drawer.
 
 use std::path::PathBuf;
 
@@ -21,10 +22,11 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
 use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, SettingsSection, WorkbenchState};
-use sage_ui_model::ChatViewModelCache;
+use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode, EditorReviewIntent};
 use sage_workbench_store::{PullRequestRecord, PullRequestState, UiTheme};
 
 struct Host(gpui::Entity<WorkbenchView>);
@@ -455,15 +457,11 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         assert!(bench.vcx.debug_bounds("overview-panel").is_none());
     }
 
-    // Directive 6: Settings -> Appearance 5-card grid keeps equal width and >= 148 px floor
-    // across desktop (1280 px), narrow (946 px, 800 px), and ultra-narrow (640 px) viewports.
-    bench.state.update(bench.vcx, |s, cx| {
-        s.open_settings_section(SettingsSection::Appearance, cx)
-    });
-    for w in [1280.0_f32, 946.0_f32, 800.0_f32, 640.0_f32] {
-        bench.vcx.simulate_resize(size(px(w), px(760.0)));
-        settle(bench.vcx);
-        let ws: Vec<f32> = [
+    // Directive 6 (`R10` + `R11`): Theme grid measures its actual laid-out width across both
+    // Settings modal (`1280`/`946`/`800` keep 3 + 2 equal cards >= 120 px; `640` wraps cleanly)
+    // and the Editor-mode Settings tab beside a wide tool rail and docked 340 px review drawer.
+    let theme_card_bounds = |vcx: &mut VisualTestContext| -> Vec<(f32, f32)> {
+        [
             "appearance-theme-linear-charcoal",
             "appearance-theme-obsidian",
             "appearance-theme-warm-slate",
@@ -471,11 +469,82 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
             "appearance-theme-system",
         ]
         .into_iter()
-        .map(|sel| f32::from(bench.vcx.debug_bounds(sel).expect(sel).size.width))
-        .collect();
+        .map(|sel| {
+            let b = vcx.debug_bounds(sel).expect(sel);
+            (f32::from(b.size.width), f32::from(b.origin.y))
+        })
+        .collect()
+    };
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Appearance, cx)
+    });
+    for w in [1280.0_f32, 946.0_f32, 800.0_f32, 640.0_f32] {
+        bench.vcx.simulate_resize(size(px(w), px(760.0)));
+        settle(bench.vcx);
+        let cards = theme_card_bounds(bench.vcx);
+        let w0 = cards[0].0;
         assert!(
-            ws[0] >= 148.0 && ws.iter().all(|&cw| (cw - ws[0]).abs() <= 1.0),
-            "{w}px: {ws:?}"
+            w0 >= 120.0 && cards.iter().all(|&(cw, _)| (cw - w0).abs() <= 1.0),
+            "modal {w}px: {cards:?}"
         );
+        if w >= 800.0 {
+            assert!(
+                (cards[1].1 - cards[0].1).abs() <= 1.0
+                    && (cards[2].1 - cards[0].1).abs() <= 1.0
+                    && cards[3].1 > cards[0].1 + 10.0
+                    && (cards[4].1 - cards[3].1).abs() <= 1.0,
+                "modal {w}px must render 3 + 2 equal cards: {cards:?}"
+            );
+        }
     }
+
+    // Editor-mode Settings tab host (`R10`): real width beside tool rail + docked review drawer.
+    let editor_root_id = bench.state.read_with(bench.vcx, |s, _| {
+        s.active_project.as_ref().unwrap().roots[0].id.clone()
+    });
+    bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.overlay = None;
+        s.sidebar_collapsed = false;
+        s.enter_editor_review_for_file(
+            ResourceRef {
+                root_id: editor_root_id.clone(),
+                relative_path: "src/lib.rs".into(),
+            },
+            cx,
+        );
+        s.dispatch_review_intent(
+            EditorReviewIntent::SetPopoverMode {
+                popover_mode: EditorChatPopoverMode::Docked,
+            },
+            cx,
+        );
+        s.open_settings_section(SettingsSection::Appearance, cx);
+    });
+    settle(bench.vcx);
+    let docked_cards = theme_card_bounds(bench.vcx);
+    let dw0 = docked_cards[0].0;
+    assert!(
+        dw0 >= 120.0
+            && docked_cards.iter().all(|&(cw, _)| (cw - dw0).abs() <= 1.0)
+            && (docked_cards[1].1 - docked_cards[0].1).abs() <= 1.0
+            && docked_cards[2].1 > docked_cards[0].1 + 10.0,
+        "editor Settings tab beside 272px rail + 340px review drawer must wrap to 2 equal cols >= 120px: {docked_cards:?}"
+    );
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_editor_tool_rail_width(420.0, cx);
+    });
+    settle(bench.vcx);
+    let wide_rail_cards = theme_card_bounds(bench.vcx);
+    let ww0 = wide_rail_cards[0].0;
+    assert!(
+        ww0 >= 120.0
+            && wide_rail_cards
+                .iter()
+                .all(|&(cw, _)| (cw - ww0).abs() <= 1.0)
+            && wide_rail_cards[1].1 > wide_rail_cards[0].1 + 10.0,
+        "editor Settings tab beside 420px rail + 340px review drawer must wrap to 1 col >= 120px: {wide_rail_cards:?}"
+    );
 }

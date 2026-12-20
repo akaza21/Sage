@@ -135,6 +135,7 @@ pub struct SettingsView {
     pub(super) custom_acp_args_input: Entity<TextareaState>,
     pub(super) custom_acp_env_input: Entity<InputState>,
     pub(super) ui_appearance: UiAppearance,
+    pub(super) theme_grid_cols: u16,
     pub(super) editor_settings: EditorSettings,
     pub(super) title_prefs: TitlePreferences,
     pub(super) title_model_harness_id: Option<String>,
@@ -265,6 +266,7 @@ impl SettingsView {
             custom_acp_args_input,
             custom_acp_env_input,
             ui_appearance: snap.ui_appearance,
+            theme_grid_cols: 3,
             editor_settings: snap.editor_settings,
             title_prefs: snap.title_prefs,
             title_model_harness_id: None,
@@ -364,7 +366,7 @@ impl Render for SettingsView {
         let nav =
             render_settings_nav_rail(&self.search_input, &visible, section, in_modal, palette, cx)
                 .into_any_element();
-        let body = render_section_body(self, section, palette, window, cx);
+        let body = render_section_body(self, section, palette, cx);
         let content = v_flex()
             .w_full()
             .max_w(px(740.0))

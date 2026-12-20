@@ -1,20 +1,17 @@
 //! Appearance section for `SettingsView`: Curated first-class Themes,
 //! Interface Font Size & Density, Reading Layout, Local Device identity, and Sidebar Enrichment.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::input::Input;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_workbench_store::{ConversationWidth, SidebarEnrichment, UiDensity};
 
 use super::SettingsView;
-use super::curated_themes::{
-    active_curated_theme_id, render_curated_theme_grid, settings_theme_grid_width,
-};
+use super::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
 use super::ui::{
     SegmentSize, action_button, card_row, card_section, divider, linear_card, section_header,
     segment_pill, segmented_bar, setting_row, switch_control,
 };
-use crate::state::ActiveOverlay;
 use crate::theme::SagePalette;
 
 const UI_FONT_SIZES: &[u8] = &[12, 13, 14, 15, 16];
@@ -33,18 +30,9 @@ const CONV_WIDTHS: &[(ConversationWidth, &str, &str)] = &[
 pub(super) fn render_appearance(
     view: &SettingsView,
     palette: SagePalette,
-    window: &Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (
-        active_theme,
-        dark_preset,
-        detected_os,
-        enrichment,
-        keep_in_tray,
-        in_modal,
-        sidebar_collapsed,
-    ) = {
+    let (active_theme, dark_preset, detected_os, enrichment, keep_in_tray) = {
         let s = view.state.read(cx);
         (
             s.theme,
@@ -52,17 +40,8 @@ pub(super) fn render_appearance(
             s.device_prefs.detected_os_name.clone(),
             s.sidebar_enrichment,
             s.keep_in_tray,
-            s.overlay == Some(ActiveOverlay::SettingsModal),
-            s.sidebar_collapsed,
         )
     };
-    let vp = window.viewport_size();
-    let available_grid_w = settings_theme_grid_width(
-        f32::from(vp.width),
-        f32::from(vp.height),
-        in_modal,
-        sidebar_collapsed,
-    );
     let app = &view.ui_appearance;
     let active_curated_id =
         active_curated_theme_id(active_theme, dark_preset, &app.dark_theme.accent);
@@ -73,12 +52,21 @@ pub(super) fn render_appearance(
     let show_ctx = app.show_context_usage;
     let reduced_motion = app.reduced_motion;
 
+    let view_cols = cx.entity().downgrade();
     let view_entity = cx.entity().downgrade();
     let theme_card = linear_card(palette).child(card_row().child(render_curated_theme_grid(
         "appearance-theme",
         active_curated_id,
-        available_grid_w,
+        view.theme_grid_cols,
         palette,
+        move |next_cols, cx| {
+            let _ = view_cols.update(cx, |this, cx| {
+                if this.theme_grid_cols != next_cols {
+                    this.theme_grid_cols = next_cols;
+                    cx.notify();
+                }
+            });
+        },
         move |curated, win, cx| {
             let _ = view_entity.update(cx, |this, cx| {
                 this.apply_curated_theme(curated, win, cx);
