@@ -406,9 +406,18 @@ fn narrow_agent_right_pane_inline_comment_box_stays_inside_viewport(cx: &mut Tes
     .unwrap();
     let root = fx.proj_a.roots[0].id.clone();
     let vcx = mount_sized(&fx, cx, (946.0, 1040.0));
+    fx.state.update(vcx, |s, cx| s.set_overview_open(false, cx));
+    let runtime = fx.state.read_with(vcx, |s, _| s.runtime.clone());
+    let pid = fx.proj_a.id.clone();
+    let reason = sage_repo_state::RefreshReason::UserRefresh;
+    runtime
+        .tokio_handle()
+        .block_on(runtime.repo_state().refresh_and_wait(&pid, reason));
     fx.state.update(vcx, |s, cx| {
-        s.set_overview_open(false, cx);
-        s.refresh_active_repositories_if_needed(cx);
+        let event = sage_gpui::runtime::BackendEvent::RepoStateChanged {
+            project_id: Some(pid),
+        };
+        s.handle_backend_event(event, cx);
     });
     draw_settle(vcx);
     fx.state.update(vcx, |s, cx| {

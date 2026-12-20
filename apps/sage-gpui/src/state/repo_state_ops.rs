@@ -1,0 +1,151 @@
+//! Bridges the shared `RepoStateService` into `WorkbenchState`: the active
+//! project's Git snapshot (adopted under a monotone generation guard) and the
+//! in-memory pull-request links. No Git process and no SQLite read runs here.
+
+use sage_domain::repository::ProjectRepositoryStatus;
+use sage_repo_state::{RefreshReason, parse_pr_url};
+
+use super::WorkbenchState;
+
+/// At most this many pull-request URLs are collected from one chat page scan
+/// (matching `sage-repo-state`'s per-chat link cap so existing links never starve new ones).
+const MAX_PR_URLS_PER_SCAN: usize = 64;
+
+/// Canonical GitHub pull-request URLs (`https://<host>/owner/repo/pull/N`)
+/// mentioned in a chat page's prompts and replies, newest-turn-first (matching
+/// `AcpChatPage.turns`), first-seen within each turn, deduped.
+pub fn extract_github_pr_urls(page: &sage_acp_store::AcpChatPage) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for turn in page.turns.as_slice() {
+        for item in turn.items.as_slice() {
+            let text = match &item.content {
+                sage_acp_store::ItemContent::Text { text, .. }
+                | sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
+                _ => continue,
+            };
+            for token in text.split_whitespace() {
+                let clean = token.trim_matches(|c: char| "()[]<>\"'.,;".contains(c));
+                if !clean.contains("/pull/") {
+                    continue;
+                }
+                let Some(url) = parse_pr_url(clean).map(|key| key.url()) else {
+                    continue;
+                };
+                if !urls.contains(&url) {
+                    urls.push(url);
+                    if urls.len() >= MAX_PR_URLS_PER_SCAN {
+                        return urls;
+                    }
+                }
+            }
+        }
+    }
+    urls
+}
+
+impl WorkbenchState {
+    fn active_repo_project(&self) -> Option<String> {
+        if self.is_active_project_private() {
+            return None;
+        }
+        self.active_project.as_ref().map(|p| p.id.clone())
+    }
+
+    /// True while the active project's shared status run is queued or running.
+    pub(crate) fn is_git_auto_refreshing(&self) -> bool {
+        self.active_repo_project()
+            .is_some_and(|pid| self.runtime.repo_state().is_refreshing(&pid))
+    }
+
+    /// Asks the shared service for a fresh snapshot of `project_id`.
+    pub(crate) fn refresh_repo_state(&self, project_id: &str, reason: RefreshReason) {
+        if !self.is_project_private(project_id) {
+            self.runtime.repo_state().refresh(project_id, reason);
+        }
+    }
+
+    /// The active project changed: adopt its cached snapshot (or none), ask for
+    /// a fresh one, and move the single workspace watch onto it.
+    pub(crate) fn activate_repo_state(&mut self) {
+        let project = self.active_repo_project();
+        let repo_state = self.runtime.repo_state();
+        repo_state.watch_project(project.as_deref());
+        let cached = project.as_deref().and_then(|pid| repo_state.snapshot(pid));
+        self.async_refresh.repo_project = project.clone();
+        self.async_refresh.repo_generation = cached.as_ref().map_or(0, |snap| snap.generation);
+        self.repositories = cached.map_or_else(empty_repo_status, |snap| snap.status.clone());
+        self.git_revision = self.git_revision.wrapping_add(1);
+        if let Some(pid) = project {
+            repo_state.refresh(&pid, RefreshReason::ProjectActivated);
+        }
+        self.sync_branch_pull_requests();
+    }
+
+    /// Current-branch pull requests are queried only while Overview can show them.
+    pub(crate) fn sync_branch_pull_requests(&self) {
+        let shown = self.overview_open || self.overview_dock.popover_open;
+        let project = self.active_repo_project().filter(|_| shown);
+        self.runtime
+            .repo_state()
+            .subscribe_branch_pull_requests(project.as_deref());
+    }
+
+    /// Adopts the service's snapshot of `project_id` when it is the active
+    /// project and newer than the one held. Returns whether the view changed.
+    pub(crate) fn apply_repo_snapshot(&mut self, project_id: &str) -> bool {
+        if self.async_refresh.repo_project.as_deref() != Some(project_id) {
+            return false;
+        }
+        let Some(snapshot) = self.runtime.repo_state().snapshot(project_id) else {
+            return false;
+        };
+        if snapshot.generation <= self.async_refresh.repo_generation {
+            return false;
+        }
+        self.async_refresh.repo_generation = snapshot.generation;
+        self.repositories = snapshot.status.clone();
+        self.git_revision = self.git_revision.wrapping_add(1);
+        self.sync_branch_pull_requests();
+        true
+    }
+
+    /// Window focus revalidates the active project spawn-free and resumes the
+    /// pull-request tick; blur pauses the tick.
+    pub fn repo_window_focus(&self, focused: bool) {
+        let repo_state = self.runtime.repo_state();
+        if focused {
+            repo_state.window_focused(self.active_repo_project().as_deref());
+        } else {
+            repo_state.set_window_focused(false);
+        }
+    }
+
+    /// Mirrors the service's linked pull requests (memory only, bounded by its caps).
+    pub(crate) fn sync_pull_requests_from_service(&mut self) {
+        self.chat_pull_requests = self.runtime.repo_state().linked_pull_requests();
+        self.pr_revision = self.pr_revision.wrapping_add(1);
+    }
+
+    /// Links the GitHub pull requests a loaded chat page mentions; the service
+    /// fetches new ones at once and reports through `RepoStateChanged`.
+    pub(super) fn link_chat_pull_requests(
+        &self,
+        chat_id: &str,
+        page: &sage_acp_store::AcpChatPage,
+    ) {
+        let urls = extract_github_pr_urls(page);
+        if !urls.is_empty() {
+            self.runtime
+                .repo_state()
+                .link_chat_pull_requests(chat_id, &urls);
+        }
+    }
+}
+
+pub(super) fn empty_repo_status() -> ProjectRepositoryStatus {
+    ProjectRepositoryStatus {
+        roots: Vec::new(),
+        truncated: false,
+        elapsed_ms: 0,
+    }
+}

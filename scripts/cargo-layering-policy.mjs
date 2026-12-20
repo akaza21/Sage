@@ -22,6 +22,7 @@ const NO_DIRECT_SQL_CRATES = new Set([
   "sage-acp-service",
   "sage-editor",
   "sage-harness-catalog",
+  "sage-repo-state",
   "sage-terminal",
   "sage-ui-model",
 ]);
@@ -57,6 +58,7 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-binding-codex": 3,
   "sage-acp-runtime": 4,
   "sage-ui-model": 4,
+  "sage-repo-state": 4,
   "sage-acp-service": 5,
   "sage-browser": 5,
   "sage-harness-catalog": 5,

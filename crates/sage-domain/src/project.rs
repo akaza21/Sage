@@ -4,7 +4,7 @@ use crate::{
     chat::{ArchivedChatSummary, ChatMessage, ProjectLayoutRequest, WorkbenchTab},
     editor::RecoveredEditorBuffer,
     harness::HarnessDefinition,
-    repository::{FileChange, ProjectRepositoryStatus},
+    repository::FileChange,
     resource::ResourceRef,
 };
 
@@ -109,7 +109,6 @@ pub struct BootstrapSnapshot {
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
     pub messages: Vec<ChatMessage>,
-    pub repositories: ProjectRepositoryStatus,
     pub turn_changes: Vec<FileChange>,
     pub recovered_buffers: Vec<RecoveredEditorBuffer>,
     pub recovery_notice: Option<String>,

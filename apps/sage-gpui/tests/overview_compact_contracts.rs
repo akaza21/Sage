@@ -7,6 +7,8 @@
 //!    turn, live as artifacts and plan steps land; a finished plan's `Proceed` lives only inside
 //!    Overview `Tasks` (no plan bar above the composer).
 //! 3. A narrow composer model picker drills More / Older / Effort in place in one bounded card.
+//! 4. Overview `Git & GitHub` dedupes branches, caps dirty counts at `300+`, says why no repo
+//!    is shown, keeps `Unknown` PRs honest and turns a non-ready `gh` into an actionable hint.
 
 use gpui::{
     AppContext as _, IntoElement, Modifiers, ParentElement as _, Styled as _, TestAppContext,
@@ -439,4 +441,109 @@ fn narrow_model_picker_drills_in_place_in_one_bounded_card(cx: &mut TestAppConte
         state.read_with(vcx, |s, _| s.selected_effort.clone()),
         Some("high".into())
     );
+}
+
+#[test]
+fn overview_git_model_reports_repos_prs_and_gh_honestly() {
+    use sage_domain::repository::{ProjectRepositoryStatus, RootRepositoryStatus};
+    use sage_gpui::shell::overview_git_model::{build_overview_git_model, pr_state_label};
+    use sage_repo_state::ForgeStatus;
+    use sage_workbench_store::{PullRequestRecord, PullRequestState};
+
+    let repo = |id: &str, branch: &str, changes: usize, overflowed: bool| RootRepositoryStatus {
+        state: "repository".into(),
+        branch: Some(branch.into()),
+        ahead: 2,
+        changes: (0..changes)
+            .map(|i| sage_domain::repository::FileChange {
+                resource: sage_domain::resource::ResourceRef {
+                    root_id: id.into(),
+                    relative_path: format!("f{i}"),
+                },
+                original_resource: None,
+                index_status: String::new(),
+                worktree_status: "modified".into(),
+                additions: None,
+                deletions: None,
+                blob_hash: None,
+            })
+            .collect(),
+        changes_overflowed: overflowed,
+        ..RootRepositoryStatus::not_repository(id, 1)
+    };
+    let status = |roots| ProjectRepositoryStatus {
+        roots,
+        truncated: false,
+        elapsed_ms: 1,
+    };
+    let pr = |n: u64, state| PullRequestRecord {
+        host: "github.com".into(),
+        repo: "octo/sage".into(),
+        number: n,
+        url: format!("https://github.com/octo/sage/pull/{n}"),
+        state,
+        ..Default::default()
+    };
+
+    // Two roots on one branch: one chip; the capped root reads `300+`.
+    let two = status(vec![
+        repo("a", "main", 300, true),
+        repo("b", "main", 3, false),
+    ]);
+    let model = build_overview_git_model(&two, &[], &[], None, 0, false);
+    assert_eq!(model.branches, ["main"]);
+    let dirty: Vec<_> = model.repos.iter().map(|r| r.dirty_label.clone()).collect();
+    assert_eq!(dirty, [Some("300+".to_owned()), Some("3".to_owned())]);
+    assert_eq!(model.scope_message, None);
+
+    // A cold project still loading reads neutral, never "No folder attached".
+    for (roots, refreshing, expected) in [
+        (vec![], true, "Checking Git status…"),
+        (vec![], false, "No folder attached to this chat's project"),
+        (
+            vec![RootRepositoryStatus::not_repository("a", 1)],
+            true,
+            "No Git repository in this project",
+        ),
+        (
+            vec![RootRepositoryStatus::unavailable("a", "bad HEAD")],
+            false,
+            "Git status unavailable: bad HEAD",
+        ),
+    ] {
+        let model = build_overview_git_model(&status(roots), &[], &[], None, 0, refreshing);
+        assert_eq!(model.scope_message.as_deref(), Some(expected));
+    }
+
+    // Chat PRs first, branch PRs deduped by URL; Unknown never poses as a state.
+    let chat = [pr(7, PullRequestState::Unknown)];
+    let branch = [pr(7, PullRequestState::Open), pr(9, PullRequestState::Open)];
+    let model = build_overview_git_model(&status(vec![]), &chat, &branch, None, 0, false);
+    let rows: Vec<_> = model
+        .prs
+        .iter()
+        .map(|p| (p.number, pr_state_label(p.state)))
+        .collect();
+    assert_eq!(rows, [(7, "Status unavailable"), (9, "Open")]);
+
+    for (forge, hint) in [
+        (ForgeStatus::Ready, None),
+        (
+            ForgeStatus::GhMissing,
+            Some("Install GitHub CLI (gh) to see pull request status"),
+        ),
+        (
+            ForgeStatus::NotAuthenticated,
+            Some("Run `gh auth login` to see pull request status"),
+        ),
+        (
+            ForgeStatus::RateLimited {
+                reset_at_ms: 90_000,
+            },
+            Some("GitHub rate limit reached · retrying in 2 min"),
+        ),
+    ] {
+        let model = build_overview_git_model(&status(vec![]), &chat, &[], Some(&forge), 0, false);
+        assert_eq!(model.forge_hint.as_deref(), hint);
+    }
 }

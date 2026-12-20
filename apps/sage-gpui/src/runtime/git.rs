@@ -1,34 +1,19 @@
-//! Git CLI status, scoped diffs, single/batch mutations, branches, remotes, and sequence facade over `sage-git`.
+//! Git CLI scoped diffs, single/batch mutations, branches, remotes, and sequence facade over
+//! `sage-git`. Status is never read here: every mutation ends with one coalesced
+//! `sage-repo-state` refresh, whatever its outcome.
 
-use std::path::Path;
+use std::future::Future;
 
 use sage_core::error::AppResult;
 use sage_domain::editor::FileDiff;
 use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 use super::BackendRuntime;
 
 impl BackendRuntime {
-    pub fn git_status(&self, project_id: &str) -> AppResult<ProjectRepositoryStatus> {
-        let roots = self.inner.database.root_records(project_id)?;
-        let pairs: Vec<(String, Result<Workspace, String>)> = roots
-            .iter()
-            .map(|r| {
-                (
-                    r.id.clone(),
-                    Workspace::open(project_id, &r.id, Path::new(&r.absolute_path))
-                        .map_err(|e| e.to_string()),
-                )
-            })
-            .collect();
-        Ok(self.inner.tokio.block_on(sage_git::project_status(pairs)))
-    }
-
     pub fn git_file_diff(&self, project_id: &str, resource: &ResourceRef) -> AppResult<FileDiff> {
         self.git_scoped_file_diff(project_id, resource, None)
     }
@@ -45,16 +30,29 @@ impl BackendRuntime {
         ))
     }
 
+    /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
+    fn git_mutation<T, F, Fut>(&self, project_id: &str, root_id: &str, op: F) -> AppResult<T>
+    where
+        F: FnOnce(Workspace) -> Fut,
+        Fut: Future<Output = AppResult<T>>,
+    {
+        let result = self
+            .workspace_for_root(project_id, root_id)
+            .and_then(|workspace| self.inner.tokio.block_on(op(workspace)));
+        self.after_git_mutation(project_id, result)
+    }
+
     pub fn git_mutate_file(
         &self,
         project_id: &str,
         resource: &ResourceRef,
         action: GitFileMutationAction,
     ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        self.inner.tokio.block_on(sage_git::mutation::mutate_file(
-            &workspace, resource, action,
-        ))
+        let resource = resource.clone();
+        let root_id = resource.root_id.clone();
+        self.git_mutation(project_id, &root_id, |ws| async move {
+            sage_git::mutation::mutate_file(&ws, &resource, action).await
+        })
     }
 
     pub fn git_stage(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
@@ -65,18 +63,26 @@ impl BackendRuntime {
         self.git_mutate_file(project_id, resource, GitFileMutationAction::Unstage)
     }
 
+    fn git_batch(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        resources: &[ResourceRef],
+        action: GitFileMutationAction,
+    ) -> AppResult<()> {
+        let resources = resources.to_vec();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::batch::mutate_paths(&ws, &resources, action).await
+        })
+    }
+
     pub fn git_stage_paths(
         &self,
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
     ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner.tokio.block_on(sage_git::batch::mutate_paths(
-            &workspace,
-            resources,
-            GitFileMutationAction::Stage,
-        ))
+        self.git_batch(project_id, root_id, resources, GitFileMutationAction::Stage)
     }
 
     pub fn git_unstage_paths(
@@ -85,12 +91,12 @@ impl BackendRuntime {
         root_id: &str,
         resources: &[ResourceRef],
     ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner.tokio.block_on(sage_git::batch::mutate_paths(
-            &workspace,
+        self.git_batch(
+            project_id,
+            root_id,
             resources,
             GitFileMutationAction::Unstage,
-        ))
+        )
     }
 
     pub fn git_discard_paths(
@@ -99,21 +105,22 @@ impl BackendRuntime {
         root_id: &str,
         resources: &[ResourceRef],
     ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner.tokio.block_on(sage_git::batch::mutate_paths(
-            &workspace,
+        self.git_batch(
+            project_id,
+            root_id,
             resources,
             GitFileMutationAction::Discard,
-        ))
+        )
     }
 
     pub fn git_commit(&self, project_id: &str, root_id: &str, message: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::commit::commit_staged(&workspace, message))
+        let message = message.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::commit::commit_staged(&ws, &message).await
+        })
     }
 
+    /// Lists local branches (a read: no snapshot refresh).
     pub fn git_branches(
         &self,
         project_id: &str,
@@ -131,12 +138,10 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::checkout::checkout_listed_local_branch(
-                &workspace, branch,
-            ))
+        let branch = branch.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::checkout::checkout_listed_local_branch(&ws, &branch).await
+        })
     }
 
     pub fn git_create_branch(
@@ -145,69 +150,57 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::branch_create::create_unlisted_local_branch(
-                &workspace, branch,
-            ))?;
-        self.inner
-            .tokio
-            .block_on(sage_git::checkout::checkout_listed_local_branch(
-                &workspace, branch,
-            ))
+        let branch = branch.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::branch_create::create_unlisted_local_branch(&ws, &branch).await?;
+            sage_git::checkout::checkout_listed_local_branch(&ws, &branch).await
+        })
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::pull::pull_fast_forward(&workspace))
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::pull::pull_fast_forward(&ws).await
+        })
     }
 
     pub fn git_fetch_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::remote_transport::fetch_listed_remote(
-                &workspace, remote,
-            ))
+        let remote = remote.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::remote_transport::fetch_listed_remote(&ws, &remote).await
+        })
     }
 
+    /// Pushes, then lets the current branch's pull requests refresh (a push can open or update one).
     pub fn git_push_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::remote_transport::push_listed_remote(
-                &workspace, remote,
-            ))
+        let remote = remote.to_owned();
+        let result = self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::remote_transport::push_listed_remote(&ws, &remote).await
+        });
+        self.inner.repo_state.refresh_branch_pull_requests();
+        result
     }
 
     pub fn git_continue_rebase(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::conflict::continue_rebase(&workspace))
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::conflict::continue_rebase(&ws).await
+        })
     }
 
     pub fn git_continue_cherry_pick(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::conflict::continue_cherry_pick(&workspace))
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::conflict::continue_cherry_pick(&ws).await
+        })
     }
 
     pub fn git_continue_revert(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::revert::continue_revert(&workspace))
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::revert::continue_revert(&ws).await
+        })
     }
 
     pub fn git_abort_sequence(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::sequence_abort::abort_in_progress(&workspace))
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::sequence_abort::abort_in_progress(&ws).await
+        })
     }
 }

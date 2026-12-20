@@ -41,7 +41,7 @@ pub(super) struct ShellRenderSig {
 struct OverviewBadgeInputs {
     terminals: usize,
     artifacts: (usize, usize, u64),
-    prs: usize,
+    prs: (usize, u64),
     repo_changes: usize,
 }
 
@@ -58,9 +58,11 @@ impl OverviewBadgeInputs {
                 arts.older.as_ref().map_or(0, |(_, _, items)| items.len()),
                 s.artifacts_revision,
             ),
-            prs: cid
-                .and_then(|c| s.chat_pull_requests.get(c))
-                .map_or(0, Vec::len),
+            prs: (
+                cid.and_then(|c| s.chat_pull_requests.get(c))
+                    .map_or(0, Vec::len),
+                s.pr_revision,
+            ),
             repo_changes: s.repositories.roots.iter().map(|r| r.changes.len()).sum(),
         }
     }
