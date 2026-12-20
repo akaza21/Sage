@@ -340,6 +340,20 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
+    // 0. Runtime microphone permission parity and zero-idle-worker idempotent stop contracts.
+    assert_eq!(
+        runtime.microphone_permission_status(),
+        sage_voice::MicrophonePermissionStatus::Granted
+    );
+    assert_eq!(
+        runtime.request_microphone_permission(),
+        Ok(sage_voice::MicrophonePermissionStatus::Granted)
+    );
+    assert!(!runtime.has_active_voice_worker());
+    runtime.stop_voice_dictation(false);
+    runtime.stop_voice_dictation(true);
+    assert!(!runtime.has_active_voice_worker());
+
     // 1. Missing voice models deep-links directly to Settings -> Voice (not Appearance).
     vcx.update(|_, cx| {
         state.update(cx, |s, cx| {

@@ -23,22 +23,14 @@ pub enum WorkerCommand {
         model_dir: PathBuf,
         ort_lib_path: PathBuf,
     },
-    ListDevices,
     StartSession {
         session_id: String,
         device_id: Option<String>,
-    },
-    SealUtterance {
-        session_id: String,
     },
     StopSession {
         session_id: String,
         flush: bool,
     },
-    StartMicTest {
-        device_id: Option<String>,
-    },
-    StopMicTest,
     Shutdown,
 }
 
@@ -47,9 +39,6 @@ pub enum WorkerCommand {
 pub enum WorkerEvent {
     Loaded {
         model_id: String,
-    },
-    Devices {
-        devices: Vec<VoiceInputDevice>,
     },
     AudioLevel {
         rms: f32,
