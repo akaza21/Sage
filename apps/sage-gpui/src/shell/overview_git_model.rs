@@ -1,7 +1,8 @@
-//! Pure model behind Overview's `Git & GitHub` section: deduplicated branches,
+//! Pure model behind Overview's Source Control section: deduplicated branches,
 //! per-repository ahead/behind and capped dirty counts, honest scope copy, the
 //! chat's and current branch's pull requests, and an actionable `gh` hint.
 
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::ForgeStatus;
 use sage_workbench_store::{PullRequestRecord, PullRequestState};
@@ -48,14 +49,39 @@ pub fn pr_state_label(state: PullRequestState) -> &'static str {
     }
 }
 
-/// Row tint of a pull-request state.
+/// Official GitHub-style PR icon per state (Open, Merged, Closed, Draft, NotFound/Unknown).
+pub fn pr_state_icon(state: PullRequestState) -> AssetIcon {
+    match state {
+        PullRequestState::Open => AssetIcon::GitPullRequest,
+        PullRequestState::Merged => AssetIcon::GitMerge,
+        PullRequestState::Closed => AssetIcon::GitPullRequestClosed,
+        PullRequestState::Draft => AssetIcon::GitPullRequestDraft,
+        PullRequestState::NotFound | PullRequestState::Unknown => AssetIcon::CircleAlert,
+    }
+}
+
+/// Semantic icon tint of a pull-request state (GitHub green for Open, purple for Merged).
 pub fn pr_state_color(state: PullRequestState, palette: &crate::theme::SagePalette) -> gpui::Hsla {
     match state {
-        PullRequestState::Open => palette.accent,
-        PullRequestState::Merged => palette.brand_antigravity,
+        PullRequestState::Open => palette.success,
+        PullRequestState::Merged => palette.pr_merged,
         PullRequestState::Closed => palette.danger,
         PullRequestState::Draft => palette.text_dim,
         PullRequestState::NotFound | PullRequestState::Unknown => palette.text_muted,
+    }
+}
+
+/// Full hover tooltip and accessible button label for a PR row (preserves state without right-hand
+/// text clutter).
+pub fn pr_row_tooltip(pr: &PullRequestRecord) -> String {
+    let state = pr_state_label(pr.state);
+    match pr.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(title) if !pr.repo.is_empty() => {
+            format!("PR #{} · {title} · {state} ({})", pr.number, pr.repo)
+        }
+        Some(title) => format!("PR #{} · {title} · {state}", pr.number),
+        None if !pr.repo.is_empty() => format!("PR #{} · {} · {state}", pr.number, pr.repo),
+        None => format!("PR #{} · {state}", pr.number),
     }
 }
 

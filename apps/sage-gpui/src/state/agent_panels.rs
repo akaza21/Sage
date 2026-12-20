@@ -42,10 +42,21 @@ impl WorkbenchState {
     /// Titlebar / `Ctrl+Alt+O` toggle: closes from any mode, opens only in Agent mode. While
     /// the owning chat is collapsed it toggles the floating popover instead of the docked panel.
     pub fn toggle_overview(&mut self, cx: &mut Context<Self>) {
+        let open_if_collapsed = !self.overview_dock.popover_open;
+        self.toggle_overview_with(open_if_collapsed, cx);
+    }
+
+    /// Unified Overview toggle shared by `Ctrl+Alt+O` and the titlebar click (which supplies
+    /// `PopoverDismissRegistry::should_open_on_toggle` so clicking the button closes an open
+    /// floating popover cleanly instead of re-opening it on mouse-up).
+    pub fn toggle_overview_with(
+        &mut self,
+        open_popover_if_collapsed: bool,
+        cx: &mut Context<Self>,
+    ) {
         let in_agent = self.window_mode == WorkbenchWindowMode::Agent;
         if in_agent && self.overview_dock.collapsed {
-            let open = !self.overview_dock.popover_open;
-            self.set_overview_popover_open(open, cx);
+            self.set_overview_popover_open(open_popover_if_collapsed, cx);
             return;
         }
         self.set_overview_popover_open(false, cx);

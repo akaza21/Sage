@@ -8,19 +8,19 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::overview_tasks::count_pill;
-use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 
-/// One Overview `Artifacts` row: a real artifact (`artifact_id`) switches the right pane to
-/// that exact artifact; the trailing changed-files row (`None`) opens `Changes`.
+/// One Overview `Artifacts` row pointing to a real artifact in the right pane.
 pub(super) struct OverviewArtifactRow {
     pub label: String,
-    pub artifact_id: Option<String>,
+    pub artifact_id: String,
 }
 
 pub(super) fn render_artifacts_section(
     state: &Entity<WorkbenchState>,
     artifacts: &[OverviewArtifactRow],
+    total_count: usize,
     palette: SagePalette,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
@@ -43,17 +43,16 @@ pub(super) fn render_artifacts_section(
                         .text_color(palette.text_muted)
                         .child("Artifacts"),
                 )
-                .child(count_pill(artifacts.len().to_string(), palette)),
+                .child(
+                    div()
+                        .debug_selector(move || format!("ov-artifacts-count-{total_count}"))
+                        .child(count_pill(total_count.to_string(), palette)),
+                ),
         );
 
     for (idx, row) in artifacts.iter().enumerate() {
         let st = state.clone();
         let target = row.artifact_id.clone();
-        let icon = if target.is_none() {
-            Icon::new(AssetIcon::FileDiff)
-        } else {
-            Icon::new(IconName::File)
-        };
         sec = sec.child(
             h_flex()
                 .id(SharedString::from(format!("ov-art-{idx}")))
@@ -66,14 +65,16 @@ pub(super) fn render_artifacts_section(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| match target.clone() {
-                        Some(id) => {
-                            s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id(id)), cx);
-                        }
-                        None => s.open_right_pane_lens(RightPaneLens::Changes, cx),
+                    let id = target.clone();
+                    st.update(cx, |s, cx| {
+                        s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id(id)), cx);
                     });
                 })
-                .child(icon.size(px(12.5)).text_color(palette.text_muted))
+                .child(
+                    Icon::new(IconName::File)
+                        .size(px(12.5))
+                        .text_color(palette.text_muted),
+                )
                 .child(
                     div()
                         .flex_1()
