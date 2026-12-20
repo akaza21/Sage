@@ -65,13 +65,14 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
         let rerr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{eb}", eb.len()).into_bytes();
         while !s.load(Ordering::Relaxed) {
             if let Ok((mut c, _)) = l.accept() {
-                let mut b = [0u8; 64];
+                let mut b = [0u8; 1024];
                 let _ = c.set_read_timeout(Some(Duration::from_millis(200)));
                 let _ = c.read(&mut b);
                 let _ = c.write_all(match b[5] {
                     b'4' => &r401,
                     _ => &rerr,
                 });
+                let _ = c.shutdown(std::net::Shutdown::Write);
             } else {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -91,7 +92,10 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
     stop.store(true, Ordering::Relaxed);
     let _ = srv.join();
     let (raw, pm) = (err.to_string(), pub_err(&err));
-    assert!(raw.contains("https://<redacted>@host/x") && !raw.contains("ab)cd"));
+    assert!(
+        raw.contains("https://<redacted>@host/x") && !raw.contains("ab)cd"),
+        "{raw}"
+    );
     assert!(!pm.contains("ab)cd") && !pm.contains("tok1") && !pm.contains("not admitted"));
     assert!(
         !pub_err(&AppError::Git(

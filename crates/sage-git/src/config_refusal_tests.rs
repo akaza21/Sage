@@ -257,8 +257,9 @@ fn trace2_scopes_credential_helper_argv_to_remote_transport_only() {
     let port = srv.local_addr().unwrap().port();
     let th = std::thread::spawn(move || {
         if let Ok((mut c, _)) = srv.accept() {
-            let _ = std::io::Read::read(&mut c, &mut [0u8; 64]);
+            let _ = std::io::Read::read(&mut c, &mut [0u8; 1024]);
             let _ = std::io::Write::write_all(&mut c, b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"s\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = c.shutdown(std::net::Shutdown::Write);
         }
     });
     let h_url = format!("http://127.0.0.1:{port}/r");
