@@ -51,10 +51,7 @@ impl AgentSidebar {
             let probe_pids: Vec<String> = if show_branches {
                 s.projects
                     .iter()
-                    .filter(|p| {
-                        active_pid.as_deref() != Some(p.id.as_str())
-                            && !self.project_branches.contains_key(&p.id)
-                    })
+                    .filter(|p| active_pid.as_deref() != Some(p.id.as_str()))
                     .take(MAX_BRANCH_PROBED_PROJECTS)
                     .map(|p| p.id.clone())
                     .collect()
@@ -120,15 +117,12 @@ impl AgentSidebar {
                     }
                     let mut probed_branches = HashMap::new();
                     for pid in probe_pids {
-                        if let Ok(status) = runtime.git_status(&pid)
-                            && let Some(br) = status.roots.into_iter().find_map(|r| {
-                                r.branch
-                                    .map(|b| b.trim().to_owned())
-                                    .filter(|b| !b.is_empty())
-                            })
-                        {
-                            probed_branches.insert(pid, br);
-                        }
+                        // Spawn-free: reads `HEAD` only, so every refresh re-reads it.
+                        let branch = runtime
+                            .repo_state()
+                            .project_branch_hint(&pid)
+                            .and_then(|hint| hint.label().map(str::to_owned));
+                        probed_branches.insert(pid, branch);
                     }
                     (statuses, marks, created, probed_branches, pinned)
                 })
@@ -163,7 +157,12 @@ impl AgentSidebar {
                 sidebar.rail_statuses = rail_statuses;
                 sidebar.read_marks = read_marks;
                 sidebar.chat_created_at = created_at;
-                sidebar.project_branches.extend(branches);
+                for (pid, branch) in branches {
+                    match branch {
+                        Some(branch) => sidebar.project_branches.insert(pid, branch),
+                        None => sidebar.project_branches.remove(&pid),
+                    };
+                }
                 if let Some(outcome) = pinned_apps {
                     match outcome {
                         Ok((_, pinned)) => sidebar.pinned_apps = pinned,

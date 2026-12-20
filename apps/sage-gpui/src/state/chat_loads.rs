@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_repo_state::RefreshReason;
 
 use super::{CHAT_PAGE_REFRESH_MIN_INTERVAL, WorkbenchState};
 
@@ -124,9 +125,8 @@ impl WorkbenchState {
                             s.reconcile_pending_send_for_chat(&cid);
                             if was_running && !now_running {
                                 s.mark_chat_read(&pid, &cid);
-                                if !s.is_active_project_private() {
-                                    s.refresh_active_repositories_async(pid.clone(), cx);
-                                }
+                                s.refresh_repo_state(&pid, RefreshReason::TurnSettled);
+                                s.runtime.repo_state().refresh_chat_pull_requests(&cid);
                                 let ended_ok = s.chat_pages.get(&cid).is_some_and(|l| {
                                     l.page
                                         .turns

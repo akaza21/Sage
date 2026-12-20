@@ -147,6 +147,7 @@ pub struct AcpService {
     browser_attachments: sage_browser::BrowserAttachments,
     host: Option<Arc<dyn AcpHost>>,
     agents_mcp: AtomicBool,
+    delegation: crate::delegation::supervisor_handle::DelegationHandle,
     artifacts_mcp: AtomicBool,
     artifacts_notice_sink: Arc<Mutex<Option<crate::artifacts_mcp::ArtifactsNoticeSink>>>,
     browser_enabled: AtomicBool,
@@ -311,13 +312,15 @@ impl AcpService {
         intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<SessionDispatchError>>
     {
-        let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
-        self.resolve_session_binding(binding_id)
-            .map_err(|_| {
-                sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
-            })?
-            .dispatch_turn(self, intent)
-            .map_err(|failure| failure.map(SessionDispatchError::Operation))
+        self.with_user_turn_subagent_updates(intent, |intent| {
+            let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
+            self.resolve_session_binding(binding_id)
+                .map_err(|_| {
+                    sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
+                })?
+                .dispatch_turn(self, intent)
+                .map_err(|failure| failure.map(SessionDispatchError::Operation))
+        })
     }
 
     pub fn dispatch_session_cancel(

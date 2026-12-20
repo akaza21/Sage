@@ -65,16 +65,39 @@ pub use chat_queue::{
 pub use chat_rows::validate_chat_identifier;
 pub use data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore, MAX_RELEASED_CHATS};
 pub use data_cleanup_stale::{StaleChatStore, stale_scope};
+pub use delegation::lifecycle::{
+    CancelSubthreadOutcome, TransitionOutcome, TransitionRequest, acknowledge_subthread_generation,
+    cancel_descendants_in_store, cancel_subthread_cascade, flush_last_progress_at,
+    mark_descendants_orphaned, transition_subthread_state,
+};
+pub use delegation::reconcile::{
+    ReconcileReport, RedispatchChild, list_queued_redispatch, reconcile_delegation_on_startup,
+};
+pub use delegation::requests::{lookup_delegation_request, record_delegation_request};
 pub use delegation::store::{
-    CreateSubthreadInput, CreatedSubthread, chat_delegation_depth, create_delegated_subthread,
-    ensure_subthread_tab_open,
+    CreateSubthreadInput, CreateSubthreadOutcome, CreatedSubthread, chat_delegation_depth,
+    create_delegated_subthread,
 };
 pub use delegation::store_queries::{
-    active_descendant_chat_ids, list_delegated_subthreads, mark_subthread_lifecycle,
-    read_delegated_subthread, verify_parent_owns_child,
+    active_delegation_counts, active_descendant_chat_ids, chat_turn_snapshot,
+    get_delegated_subthread, is_delegated_child_or_parent, list_delegated_subthreads,
+    list_non_settled_subthreads, verify_parent_owns_child,
+};
+pub use delegation::store_read::{
+    ReadSubthreadQuery, decode_cursor, encode_cursor, read_delegated_subthread_paged,
+};
+pub use delegation::wake_attach::{commit_attached_updates, peek_pending_attached_updates};
+pub use delegation::wakes::{
+    ChildGenerationRef, OfferWakeOutcome, OfferedWakeRecord, PendingWakeChild,
+    collect_pending_wake_children, find_lost_reofferable_wake, load_deferred_wake,
+    mark_wake_accepted, mark_wake_deferred, mark_wake_lost, offer_wake,
 };
 pub use delegation::{
-    DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_DELEGATION_DEPTH, WorkspaceMode,
+    ChatTurnSnapshot, DelegatedSubthreadRead, DelegatedSubthreadSummary, DelegationStoreError,
+    DelegationToolKind, DeliveryState, MAX_ACTIVE_CHILDREN_PER_PARENT, MAX_ACTIVE_DELEGATED_GLOBAL,
+    MAX_DELEGATION_DEPTH, MAX_READ_OUTPUT_BYTES, MAX_SUBTHREADS_PER_PARENT,
+    MAX_WAKES_PER_ROOT_LIFETIME, SubthreadAnswer, SubthreadEventSummary, SubthreadState,
+    WaitReason, WakeDeliveryMode, WakeMode, WakeRecordState, WorkspaceMode,
 };
 pub use editor_persistence::replace_record::ReplaceRecordStore;
 pub use editor_persistence::store::EditorBufferStore;
@@ -118,7 +141,6 @@ pub use settings_store::browser_preferences::{BrowserPreferences, SearchEngine};
 pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 pub use settings_store::chat_access_draft::{ChatDraftAccessChoice, DraftSeedOutcome};
-pub use settings_store::chat_pull_requests::{ChatPullRequest, PullRequestState};
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use settings_store::device_preferences::{
@@ -128,6 +150,7 @@ pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
+pub use settings_store::pull_requests::{PullRequestRecord, PullRequestState};
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

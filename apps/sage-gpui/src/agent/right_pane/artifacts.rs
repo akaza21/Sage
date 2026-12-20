@@ -6,9 +6,10 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, TextRole};
 
 use sage_core::time::now_millis;
+use sage_repo_state::RefreshReason;
 
 use crate::agent::chat_pane::annotations::{
-    compose_annotations_feedback, send_annotations_feedback_to_active_composer,
+    compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };
 use crate::mermaid::{
     MarkdownSegment, detect_mermaid_kind, is_supported_mermaid_header, split_mermaid_blocks,
@@ -265,23 +266,39 @@ impl AgentRightPane {
             }
         });
         if !sent {
-            send_annotations_feedback_to_active_composer(&self.state, prompt, cx);
-            toast(
-                &self.state,
-                "Added artifact feedback to chat composer.",
-                false,
-                cx,
-            );
+            let prev = self
+                .artifact_annotations
+                .staged_composer_blocks
+                .get(&key)
+                .map(String::as_str);
+            let staged =
+                stage_annotations_feedback_in_composer(&self.state, prev, prompt.clone(), cx);
+            self.artifact_annotations
+                .record_staged_composer_block(key, prompt);
+            let msg = if staged {
+                "Added artifact feedback to chat composer (comments stay open until resolved)."
+            } else {
+                "Artifact feedback is already in the chat composer."
+            };
+            toast(&self.state, msg, false, cx);
+            self.artifact_annotations.composer = None;
+            cx.notify();
+            return;
         }
-        let now_ms = now_millis();
-        let mut db_updates = Vec::with_capacity(open_anns.len());
-        for ann in &open_anns {
-            if self.artifact_annotations.store.resolve(&ann.id, now_ms) && art.from_db {
-                db_updates.push((ann.id.clone(), true));
+        self.artifact_annotations
+            .staged_composer_blocks
+            .remove(&key);
+        if !open_anns.is_empty() && self.can_enqueue_annotation_db_op(art.from_db, cx) {
+            let now_ms = now_millis();
+            let mut db_updates = Vec::with_capacity(open_anns.len());
+            for ann in &open_anns {
+                if self.artifact_annotations.store.resolve(&ann.id, now_ms) && art.from_db {
+                    db_updates.push((ann.id.clone(), true));
+                }
             }
-        }
-        if !db_updates.is_empty() {
-            self.persist_resolve_annotations_async(art.id.clone(), db_updates, cx);
+            if !db_updates.is_empty() {
+                self.persist_resolve_annotations_async(art.id.clone(), db_updates, cx);
+            }
         }
         if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
             draft.comments.clear();
@@ -343,7 +360,7 @@ impl AgentRightPane {
             );
             return;
         };
-        let (expected_pid, rel_display) = (project_id.clone(), rel_path.clone());
+        let rel_display = rel_path.clone();
         self.artifact_editor.save_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -352,32 +369,28 @@ impl AgentRightPane {
                         .primary_workspace(&project_id)
                         .map_err(|e| e.to_string())?;
                     match write_artifact_file(ws.root(), &rel_path, &content, overwrite)? {
-                        SaveOutcome::AlreadyExists => Ok::<_, String>(None),
-                        SaveOutcome::Written => Ok(Some(runtime.git_status(&project_id).ok())),
+                        SaveOutcome::AlreadyExists => Ok::<_, String>(false),
+                        SaveOutcome::Written => {
+                            runtime
+                                .repo_state()
+                                .refresh(&project_id, RefreshReason::WorkspaceEdit);
+                            Ok(true)
+                        }
                     }
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 pane.artifact_editor.save_task = None;
                 match outcome {
-                    Ok(None) => {
+                    Ok(false) => {
                         if pane.artifact_editor.save_form_open {
                             pane.artifact_editor.pending_overwrite_path = Some(rel_display);
                         }
                     }
-                    Ok(Some(status)) => {
+                    Ok(true) => {
                         pane.artifact_editor.save_form_open = false;
                         pane.artifact_editor.pending_overwrite_path = None;
                         pane.state.update(cx, |st, cx| {
-                            if let Some(repo) = status
-                                && st
-                                    .active_project
-                                    .as_ref()
-                                    .is_some_and(|p| p.id == expected_pid)
-                            {
-                                st.repositories = repo;
-                                st.git_revision = st.git_revision.wrapping_add(1);
-                            }
                             st.push_toast(format!("Saved artifact to {rel_display}"), false);
                             cx.notify();
                         });

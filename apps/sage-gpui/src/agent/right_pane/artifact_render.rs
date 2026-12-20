@@ -155,7 +155,7 @@ pub(super) fn render_artifacts(
                 version_row: (header_model.version_chip_label.as_ref())
                     .filter(|_| folded)
                     .map(|v| format!("Version history ({v})")),
-                show_reset: folded && header_model.show_send_to_chat,
+                show_reset: folded && (is_dirty || !comments.is_empty()),
                 card_max_w: if pane_w > 0.0 {
                     (pane_w - 16.0).max(160.0)
                 } else {
@@ -191,7 +191,13 @@ pub(super) fn render_artifacts(
         } else {
             "Use Code \u{2192} Line comments to comment on specific lines."
         };
-        let ann_panel = pane.render_artifact_annotations_panel(sel, empty_hint, p, cx);
+        let ann_panel = pane.render_artifact_annotations_panel(
+            sel,
+            empty_hint,
+            header_model.send_label.as_deref(),
+            p,
+            cx,
+        );
         if comments.is_empty() {
             ann_panel
         } else {
@@ -248,6 +254,7 @@ fn sync_html_live(
                         anchor_position: s.anchor,
                         scope: SelectionScope::ArtifactPane,
                         source_range: None,
+                        occurrence: None,
                     });
                     cx.notify();
                 });

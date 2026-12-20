@@ -31,6 +31,7 @@ pub(super) struct OnboardingView {
     step: OnboardingStep,
     device_input: Entity<InputState>,
     ui_appearance: UiAppearance,
+    theme_grid_cols: u16,
     voice_probe: Option<OnboardingVoiceProbe>,
     voice_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -65,6 +66,7 @@ impl OnboardingView {
             step: OnboardingStep::Welcome,
             device_input,
             ui_appearance,
+            theme_grid_cols: 3,
             voice_probe: None,
             voice_task: None,
             _subscriptions: vec![input_sub, state_sub],
@@ -174,6 +176,7 @@ impl OnboardingView {
             let s = self.state.read(cx);
             (s.theme, s.dark_preset)
         };
+        let view_cols = cx.entity().downgrade();
         let view_theme = cx.entity().downgrade();
 
         v_flex()
@@ -184,7 +187,16 @@ impl OnboardingView {
                 active_theme,
                 dark_preset,
                 &self.ui_appearance.dark_theme.accent,
+                self.theme_grid_cols,
                 palette,
+                move |next_cols, cx| {
+                    let _ = view_cols.update(cx, |this, cx| {
+                        if this.theme_grid_cols != next_cols {
+                            this.theme_grid_cols = next_cols;
+                            cx.notify();
+                        }
+                    });
+                },
                 move |curated, win, cx| {
                     let _ = view_theme.update(cx, |this, cx| {
                         this.apply_curated_theme(curated, win, cx);

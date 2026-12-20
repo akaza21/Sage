@@ -42,7 +42,7 @@ pub(super) fn render_artifact_header(
         .border_color(p.hairline)
         .bg(p.subcard)
         .child(render_selector_pill(pane, sel, header, p, cx))
-        .child(render_header_controls(pane, header, is_dirty, p, cx))
+        .child(render_header_controls(pane, sel, header, is_dirty, p, cx))
         .into_any_element()
 }
 
@@ -288,6 +288,7 @@ pub(super) fn pane_bounds_tracker(
 /// message / Outline / Catalog live in its menu), the Comments toggle, and staged-feedback actions.
 fn render_header_controls(
     pane: &AgentRightPane,
+    sel: &ChatArtifact,
     header: &ArtifactHeaderModel,
     is_dirty: bool,
     p: &SagePalette,
@@ -354,6 +355,15 @@ fn render_header_controls(
                     .child(header.comments_count.to_string()),
             )
         });
+    let has_draft_comments = pane
+        .state
+        .read(cx)
+        .active_chat_id
+        .as_deref()
+        .and_then(|cid| pane.artifact_editor.draft_for(cid, &sel.id))
+        .is_some_and(|d| !d.comments.is_empty());
+    let can_reset = is_dirty || has_draft_comments;
+    let drawer_owns_send = comments_active && pane.artifact_annotations.open_count_for(&sel.id) > 0;
     h_flex()
         .flex_shrink_0()
         .items_center()
@@ -371,28 +381,29 @@ fn render_header_controls(
         ))
         .child(copy_split)
         .child(comments_toggle)
-        .when(
-            header.show_send_to_chat && tier != HeaderTier::UltraCompact,
-            |d| {
+        .when(can_reset && tier != HeaderTier::UltraCompact, |d| {
+            d.child(
+                ghost_icon_button("rp-art-reset", IconName::Undo2, "Reset edits and comments")
+                    .on_click(cx.listener(|t, _, _, cx| t.reset_artifact_draft(cx))),
+            )
+        })
+        .when_some(
+            header.send_label.clone().filter(|_| !drawer_owns_send),
+            |d, label| {
                 d.child(
-                    ghost_icon_button("rp-art-reset", IconName::Undo2, "Reset edits and comments")
-                        .on_click(cx.listener(|t, _, _, cx| t.reset_artifact_draft(cx))),
+                    Button::new("rp-art-send")
+                        .debug_selector(|| "rp-art-send".into())
+                        .xsmall()
+                        .primary()
+                        .icon(IconName::ArrowUp)
+                        .when(!compact, |b| {
+                            b.label(label.clone())
+                                .tooltip("Send staged comments and edits to active chat")
+                        })
+                        .when(compact, |b| b.labeled(label))
+                        .on_click(cx.listener(|t, _, _, cx| t.send_artifact_feedback_to_chat(cx))),
                 )
             },
         )
-        .when_some(header.send_label.clone(), |d, label| {
-            d.child(
-                Button::new("rp-art-send")
-                    .xsmall()
-                    .primary()
-                    .icon(IconName::ArrowUp)
-                    .when(!compact, |b| {
-                        b.label(label.clone())
-                            .tooltip("Send staged comments and edits to active chat")
-                    })
-                    .when(compact, |b| b.labeled(label))
-                    .on_click(cx.listener(|t, _, _, cx| t.send_artifact_feedback_to_chat(cx))),
-            )
-        })
         .into_any_element()
 }
