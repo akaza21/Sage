@@ -16,6 +16,10 @@ use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
 use super::highlight::ScrollbarMode;
 use super::normalize::{HOVER_GUTTER_H, compute_inline_display_size, inline_placeholder_height};
 use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
+use super::viewport_pool::{
+    ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
+    viewport_raster_for_stage,
+};
 use super::zoom_stage::{ZoomStageState, render_diagram_zoom_stage};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -76,6 +80,10 @@ impl RenderOnce for DiagramCanvasView {
         let spec = DiagramRasterSpec {
             scale_factor: window.scale_factor(),
         };
+
+        if !self.opts.frameless && (mode != DiagramMode::Diagram || !in_viewport) {
+            release_viewport_raster(&id, cx);
+        }
 
         let rendered = if mode == DiagramMode::Diagram && in_viewport {
             let res = cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx);
@@ -215,7 +223,7 @@ struct DiagramBodyCtx<'a> {
     palette: SagePalette,
 }
 
-fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
+fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
     let (opts, rendered, spec, col_w, last_height_px, cs, stage_state, wb, p) = (
         ctx.opts,
         ctx.rendered,
@@ -294,7 +302,44 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
             }
         }
         DiagramEntryState::Ready(Ok(entry)) => {
-            render_diagram_zoom_stage(id, opts.canvas_height_px, entry, stage_state, p, cx)
+            let (vp, measured_w, discrete_click) = {
+                let st = stage_state.read(cx);
+                let prev = st.last_viewport_discrete_gen.replace(st.discrete_zoom_gen);
+                (
+                    st.viewport,
+                    st.bounds.get().map(|b| f32::from(b.size.width)),
+                    st.discrete_zoom_gen != prev,
+                )
+            };
+            let (vspec, plan) = compute_artifact_stage_plan(
+                vp,
+                measured_w,
+                opts.canvas_height_px,
+                col_w,
+                (entry.width, entry.height),
+                spec.scale_factor,
+            );
+            let weak_stage = stage_state.downgrade();
+            let shown = viewport_raster_for_stage(
+                ViewportRasterRequest {
+                    stage_id: id,
+                    src: &opts.source,
+                    raw: opts.is_raw_svg,
+                    dark: p.is_dark,
+                    spec: vspec,
+                    plan,
+                    discrete_click,
+                },
+                wb,
+                move |cx| {
+                    if let Some(ent) = weak_stage.upgrade() {
+                        ent.update(cx, |_, cx| cx.notify());
+                    }
+                },
+                cx,
+            )
+            .unwrap_or(entry);
+            render_diagram_zoom_stage(id, shown, vspec, plan, stage_state, p, cx)
         }
         DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, cs, wb, p),
         DiagramEntryState::Ready(Err(reason)) => {

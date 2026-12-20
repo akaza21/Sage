@@ -4,11 +4,9 @@ use std::sync::Arc;
 
 use gpui::{RenderImage, SvgRenderer};
 
-use super::normalize::LightboxRasterSpec;
-use super::svg_safe::{
-    find_svg_open_tag, parse_svg_dimensions, parse_viewbox_rect, rasterize_svg_for_display,
-    rasterize_svg_for_lightbox,
-};
+use super::normalize::{LightboxRasterSpec, compute_inline_raster_size};
+use super::svg_safe::{find_svg_open_tag, parse_svg_dimensions, rasterize_svg_at_size};
+pub use super::viewport_raster::{CachedDiagram, rasterize_diagram_for_viewport};
 use super::{MAX_INPUT_BYTES, render_mermaid, render_mermaid_svg, render_svg_diagram};
 
 /// Computes the intrinsic SVG `(width, height)` of a Mermaid or raw SVG diagram (`T3`/`V7`).
@@ -30,77 +28,10 @@ pub(super) fn compute_diagram_natural_size(
     }
 }
 
-fn strip_open_attr(tag: &str, name: &str) -> String {
-    let lower = tag.to_ascii_lowercase();
-    let mut pos = 0usize;
-    while let Some(rel) = lower[pos..].find(name) {
-        let start = pos + rel;
-        let end = start + name.len();
-        if start > 0
-            && lower.as_bytes()[start - 1].is_ascii_whitespace()
-            && let Some(val) = tag[end..]
-                .trim_start()
-                .strip_prefix('=')
-                .map(str::trim_start)
-            && let Some(q) = val.bytes().next().filter(|&b| b == b'"' || b == b'\'')
-            && let Some(q_end) = val[1..].find(q as char)
-        {
-            let attr_end = tag.len() - val.len() + 1 + q_end + 1;
-            let mut out = String::with_capacity(tag.len());
-            out.push_str(&tag[..start - 1]);
-            out.push_str(&tag[attr_end..]);
-            return out;
-        }
-        pos = end;
-    }
-    tag.to_owned()
-}
-
-pub(super) fn crop_svg_viewbox(svg: &[u8], crop: (f32, f32, f32, f32)) -> Option<Vec<u8>> {
-    let text = std::str::from_utf8(svg).ok()?;
-    let (start, end) = find_svg_open_tag(text)?;
-    let orig_tag = &text[start..=end];
-    let (orig_w, orig_h) = parse_svg_dimensions(orig_tag);
-    let (ox, oy, sx, sy) = match parse_viewbox_rect(orig_tag) {
-        Some((vx, vy, vw, vh)) => (vx, vy, vw / orig_w.max(1.0), vh / orig_h.max(1.0)),
-        None => (0.0, 0.0, 1.0, 1.0),
-    };
-    let (cx, cy, cw, ch) = crop;
-    let vb_x = ox + cx * sx;
-    let vb_y = oy + cy * sy;
-    let vb_w = (cw * sx).max(1.0);
-    let vb_h = (ch * sy).max(1.0);
-    let cleaned = strip_open_attr(
-        &strip_open_attr(&strip_open_attr(orig_tag, "viewbox"), "width"),
-        "height",
-    );
-    let close_idx = cleaned.len().saturating_sub(1);
-    let insert = format!(
-        " width=\"{cw:.2}\" height=\"{ch:.2}\" viewBox=\"{vb_x:.2} {vb_y:.2} {vb_w:.2} {vb_h:.2}\""
-    );
-    let mut out = String::with_capacity(text.len() + insert.len());
-    out.push_str(&text[..start]);
-    out.push_str(&cleaned[..close_idx]);
-    out.push_str(&insert);
-    out.push_str(&cleaned[close_idx..]);
-    out.push_str(&text[end + 1..]);
-    Some(out.into_bytes())
-}
-
 /// Display sizing parameters for inline diagram rasterization (`V4`: independent of column width).
 #[derive(Debug, Clone, Copy)]
 pub struct DiagramRasterSpec {
     pub scale_factor: f32,
-}
-
-#[derive(Clone)]
-pub struct CachedDiagram {
-    pub render_image: Arc<RenderImage>,
-    pub width: f32,
-    pub height: f32,
-    pub byte_size: usize,
-    pub kind: &'static str,
-    pub crop: Option<(f32, f32, f32, f32)>,
 }
 
 /// Renders and rasterizes a Mermaid or raw SVG diagram at natural inline display resolution (`D1`).
@@ -116,8 +47,8 @@ pub fn rasterize_diagram_for_inline(
     } else {
         render_mermaid_svg(src, dark)?
     };
-    let (render_image, byte_size) =
-        rasterize_svg_for_display(&d.svg, d.width, d.height, spec.scale_factor, svg)?;
+    let (px_w, px_h) = compute_inline_raster_size(d.width, d.height, spec.scale_factor);
+    let (render_image, byte_size) = rasterize_svg_at_size(&d.svg, px_w, px_h, svg)?;
     Ok(CachedDiagram {
         render_image,
         width: d.width,
@@ -128,8 +59,7 @@ pub fn rasterize_diagram_for_inline(
     })
 }
 
-/// Re-rasterizes a Mermaid or raw SVG diagram at high resolution for the Lightbox viewport & zoom.
-/// Callers must release the returned `RenderImage` via `drop_render_image` when the Lightbox closes.
+/// Re-rasterizes a Mermaid or raw SVG diagram at exact viewport resolution (Artifact Pane / Lightbox).
 pub fn rasterize_diagram_for_lightbox_view(
     src: &str,
     raw: bool,
@@ -137,21 +67,7 @@ pub fn rasterize_diagram_for_lightbox_view(
     spec: LightboxRasterSpec,
     svg: &SvgRenderer,
 ) -> Result<CachedDiagram, String> {
-    let d = if raw {
-        render_svg_diagram(src)?
-    } else {
-        render_mermaid_svg(src, dark)?
-    };
-    let (render_image, byte_size, crop) =
-        rasterize_svg_for_lightbox(&d.svg, d.width, d.height, spec, svg)?;
-    Ok(CachedDiagram {
-        render_image,
-        width: d.width,
-        height: d.height,
-        byte_size,
-        kind: d.kind,
-        crop,
-    })
+    rasterize_diagram_for_viewport(src, raw, dark, spec, svg)
 }
 
 pub fn rasterize_diagram_for_lightbox(

@@ -101,18 +101,37 @@ impl ZoomPanState {
         self.set_zoom(base - ZOOM_STEP);
     }
 
-    /// Smooth multiplicative zoom for `Ctrl + Scroll Wheel` gestures (positive = zoom in).
-    pub fn apply_wheel_zoom_from(&mut self, delta_lines: f32, effective_scale: Option<f32>) {
+    /// Smooth cursor-anchored multiplicative zoom for `Ctrl + Scroll Wheel` gestures
+    /// (positive = zoom in). Keeps the diagram point under `cursor_offset` (relative to stage
+    /// center `(cursor_dx, cursor_dy)`) pinned during zoom.
+    pub fn apply_wheel_zoom_from(
+        &mut self,
+        delta_lines: f32,
+        effective_scale: Option<f32>,
+        cursor_offset: Option<(f32, f32)>,
+    ) {
         if !delta_lines.is_finite() || delta_lines.abs() < 0.001 {
             return;
         }
-        let base = if self.fit_mode {
+        let old_scale = if self.fit_mode {
             effective_scale.unwrap_or(1.0)
         } else {
             self.zoom
+        }
+        .max(0.01);
+        let (old_pan_x, old_pan_y) = if self.fit_mode {
+            (0.0, 0.0)
+        } else {
+            (self.pan_x, self.pan_y)
         };
         let factor = 1.0 + (delta_lines * 0.12).clamp(-0.35, 0.35);
-        self.set_zoom(base * factor);
+        self.set_zoom(old_scale * factor);
+        let (cdx, cdy) = cursor_offset
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+            .unwrap_or((0.0, 0.0));
+        let ratio = self.zoom / old_scale;
+        self.pan_x = cdx - (cdx - old_pan_x) * ratio;
+        self.pan_y = cdy - (cdy - old_pan_y) * ratio;
     }
 
     /// Resets zoom to 100% actual scale with centered pan.

@@ -3,9 +3,11 @@
 
 use mermaid_rs_renderer::Graph;
 
-use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
+use super::svg_safe::MAX_DISPLAY_H;
+pub use super::svg_safe::MAX_SVG_DIMENSION;
 pub use super::svg_theme::{
-    DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex, inject_mermaid_theme_css,
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex,
+    inject_mermaid_theme_css, inject_mermaid_theme_css_with_weight,
 };
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
 
@@ -13,14 +15,16 @@ pub const MAX_INLINE_RASTER_EDGE: f32 = 4096.0;
 pub const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
 pub const MAX_LIGHTBOX_RASTER_EDGE: f32 = 4096.0;
 pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 8_000_000.0;
+pub const SUPERSAMPLE_SCALE_THRESHOLD: f32 = 0.85;
 pub const HOVER_GUTTER_H: f32 = 26.0;
 pub const DIAGRAM_NATURAL_FONT_PX: f32 = 14.0;
 pub const MIN_READABLE_FONT_PX: f32 = 12.0;
-const LIGHTBOX_STAGE_PAD_PX: f32 = 12.0;
+const VIEWPORT_STAGE_PAD_PX: f32 = 12.0;
 
-/// Viewport, zoom, and pan parameters for high-resolution lightbox diagram rasterization (`O1`).
+/// Viewport, zoom, and pan parameters for exact-DPI diagram rasterization across both
+/// framed Artifact Pane (`!frameless`) and Expand Lightbox (`DIAGRAM-FIT-1`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LightboxRasterSpec {
+pub struct ViewportRasterSpec {
     pub stage_w: f32,
     pub stage_h: f32,
     pub fit_mode: bool,
@@ -30,7 +34,9 @@ pub struct LightboxRasterSpec {
     pub scale_factor: f32,
 }
 
-impl LightboxRasterSpec {
+pub type LightboxRasterSpec = ViewportRasterSpec;
+
+impl ViewportRasterSpec {
     pub fn default_fit(scale_factor: f32) -> Self {
         Self {
             stage_w: 1056.0,
@@ -54,14 +60,21 @@ pub struct LightboxOpenView {
     pub pan_y: f32,
 }
 
-/// Computed pixel target and optional SVG visible-region crop (`x, y, w, h`) when zoomed past
-/// the lightbox raster caps (`O1(c)`).
+/// Computed exact device-pixel raster target, snapped CSS display box, supersample/weight flags,
+/// and optional visible-region SVG crop (`x, y, w, h`) when zoomed past raster caps.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LightboxRasterPlan {
+pub struct ViewportRasterPlan {
     pub px_w: i32,
     pub px_h: i32,
+    pub display_w: f32,
+    pub display_h: f32,
+    pub shown_scale: f32,
+    pub supersample_2x: bool,
+    pub bold_small_text: bool,
     pub crop: Option<(f32, f32, f32, f32)>,
 }
+
+pub type LightboxRasterPlan = ViewportRasterPlan;
 
 /// Computes the initial Lightbox open state (`O1(b)`):
 /// - Picks the larger of Fit (never upscaling past 100%) and the smallest readable scale keeping
@@ -74,8 +87,8 @@ pub fn compute_lightbox_open_view(
     stage_h: f32,
 ) -> LightboxOpenView {
     let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
-    let avail_w = (stage_w - LIGHTBOX_STAGE_PAD_PX * 2.0).max(160.0);
-    let avail_h = (stage_h - LIGHTBOX_STAGE_PAD_PX * 2.0).max(120.0);
+    let avail_w = (stage_w - VIEWPORT_STAGE_PAD_PX * 2.0).max(160.0);
+    let avail_h = (stage_h - VIEWPORT_STAGE_PAD_PX * 2.0).max(120.0);
     let fit_scale = (avail_w / w).min(avail_h / h).min(1.0);
     if fit_scale * DIAGRAM_NATURAL_FONT_PX >= MIN_READABLE_FONT_PX {
         LightboxOpenView {
@@ -159,39 +172,61 @@ pub fn compute_inline_raster_size(
     )
 }
 
-/// Computes the exact raster plan for the Expand Lightbox at its shown scale × window scale
-/// factor (`O1(c)`). Within pixel caps, rasters the whole diagram at native crispness; past
-/// `MAX_LIGHTBOX_RASTER_EDGE` or `MAX_LIGHTBOX_RASTER_PIXELS`, crops to the visible stage region
-/// plus a 25% margin so zoomed text never turns into a blurry upscale.
-pub fn compute_lightbox_raster_plan(
+fn supersample_2x_eligible(shown_scale: f32, px_w: i32, px_h: i32) -> bool {
+    let (w2, h2, max_e) = (
+        px_w.max(0) as u64 * 2,
+        px_h.max(0) as u64 * 2,
+        MAX_LIGHTBOX_RASTER_EDGE as u64,
+    );
+    shown_scale < SUPERSAMPLE_SCALE_THRESHOLD
+        && px_w > 0
+        && px_h > 0
+        && w2 <= max_e
+        && h2 <= max_e
+        && w2.saturating_mul(h2) <= MAX_LIGHTBOX_RASTER_PIXELS as u64
+}
+
+/// Computes the exact 1:1 device-pixel raster plan for a viewport stage (Artifact Pane or
+/// Lightbox) at its shown scale × window scale factor. Within pixel caps, locks target device
+/// pixels to `(display * scale).round().max(1)` and returns snapped CSS display dims
+/// `(px_w / scale, px_h / scale)`; past caps, crops to the visible region plus a 25% margin.
+pub fn compute_viewport_raster_plan(
     intrinsic_w: f32,
     intrinsic_h: f32,
-    spec: LightboxRasterSpec,
-) -> LightboxRasterPlan {
+    spec: ViewportRasterSpec,
+) -> ViewportRasterPlan {
     let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
-    let (sw, sh) = (spec.stage_w.max(240.0), spec.stage_h.max(160.0));
-    let avail_w = (sw - LIGHTBOX_STAGE_PAD_PX * 2.0).max(160.0);
-    let avail_h = (sh - LIGHTBOX_STAGE_PAD_PX * 2.0).max(120.0);
+    let (sw, sh) = (spec.stage_w.max(184.0), spec.stage_h.max(120.0));
+    let avail_w = (sw - VIEWPORT_STAGE_PAD_PX * 2.0).max(160.0);
+    let avail_h = (sh - VIEWPORT_STAGE_PAD_PX * 2.0).max(96.0);
     let scale = spec.scale_factor.clamp(1.0, 3.0);
     let shown_scale = if spec.fit_mode {
         (avail_w / w).min(avail_h / h).min(1.0)
     } else {
         spec.zoom.clamp(MIN_ZOOM, MAX_ZOOM)
     };
-    let full_w = (w * shown_scale * scale).max(64.0);
-    let full_h = (h * shown_scale * scale).max(48.0);
+    let disp_w = (w * shown_scale).max(1.0);
+    let disp_h = (h * shown_scale).max(1.0);
+    let full_w = (disp_w * scale).round().max(1.0);
+    let full_h = (disp_h * scale).round().max(1.0);
+    let bold_small_text = shown_scale < BOLD_SMALL_TEXT_SCALE_THRESHOLD;
     if full_w <= MAX_LIGHTBOX_RASTER_EDGE
         && full_h <= MAX_LIGHTBOX_RASTER_EDGE
         && full_w * full_h <= MAX_LIGHTBOX_RASTER_PIXELS
     {
-        return LightboxRasterPlan {
-            px_w: full_w.round().clamp(1.0, MAX_LIGHTBOX_RASTER_EDGE) as i32,
-            px_h: full_h.round().clamp(1.0, MAX_LIGHTBOX_RASTER_EDGE) as i32,
+        let px_w = full_w.clamp(1.0, MAX_LIGHTBOX_RASTER_EDGE) as i32;
+        let px_h = full_h.clamp(1.0, MAX_LIGHTBOX_RASTER_EDGE) as i32;
+        return ViewportRasterPlan {
+            px_w,
+            px_h,
+            display_w: px_w as f32 / scale,
+            display_h: px_h as f32 / scale,
+            shown_scale,
+            supersample_2x: supersample_2x_eligible(shown_scale, px_w, px_h),
+            bold_small_text,
             crop: None,
         };
     }
-    let disp_w = w * shown_scale;
-    let disp_h = h * shown_scale;
     let ox = (sw - disp_w) * 0.5 + if spec.fit_mode { 0.0 } else { spec.pan_x };
     let oy = (sh - disp_h) * 0.5 + if spec.fit_mode { 0.0 } else { spec.pan_y };
     let (mx, my) = (sw * 0.25, sh * 0.25);
@@ -201,17 +236,24 @@ pub fn compute_lightbox_raster_plan(
     let y1 = ((sh + my - oy) / shown_scale).clamp((y0 + 1.0).min(h), h);
     let (cw, ch) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
     let (px_w, px_h) = clamp_raster_pixels(
-        (cw * shown_scale * scale).max(64.0),
-        (ch * shown_scale * scale).max(48.0),
+        (cw * shown_scale * scale).round().max(1.0),
+        (ch * shown_scale * scale).round().max(1.0),
         MAX_LIGHTBOX_RASTER_EDGE,
         MAX_LIGHTBOX_RASTER_PIXELS,
     );
-    LightboxRasterPlan {
+    ViewportRasterPlan {
         px_w,
         px_h,
+        display_w: disp_w,
+        display_h: disp_h,
+        shown_scale,
+        supersample_2x: supersample_2x_eligible(shown_scale, px_w, px_h),
+        bold_small_text,
         crop: Some((x0, y0, cw, ch)),
     }
 }
+
+pub use compute_viewport_raster_plan as compute_lightbox_raster_plan;
 
 /// Computed display sizing for a diagram inside a `DiagramCanvas` viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]

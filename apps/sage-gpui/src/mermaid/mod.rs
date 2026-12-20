@@ -14,6 +14,8 @@ mod sanitize;
 mod svg_safe;
 mod svg_theme;
 pub mod viewers;
+mod viewport_pool;
+mod viewport_raster;
 pub mod zoom_pan;
 pub mod zoom_stage;
 
@@ -44,23 +46,33 @@ pub use markdown::{
     render_markdown_with_mermaid, split_mermaid_blocks,
 };
 pub use normalize::{
-    DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout, DiagramThemeHex, LightboxOpenView,
-    LightboxRasterPlan, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
-    MIN_READABLE_FONT_PX, compute_diagram_display_layout, compute_inline_display_size,
-    compute_inline_raster_size, compute_lightbox_open_view, compute_lightbox_raster_plan,
-    diagram_theme_hex, inject_mermaid_theme_css, inline_placeholder_height,
-    normalize_mermaid_source, strip_edge_label_quotes,
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
+    DiagramThemeHex, LightboxOpenView, LightboxRasterPlan, LightboxRasterSpec,
+    MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS, MAX_SVG_DIMENSION, MIN_READABLE_FONT_PX,
+    SUPERSAMPLE_SCALE_THRESHOLD, ViewportRasterPlan, ViewportRasterSpec,
+    compute_diagram_display_layout, compute_inline_display_size, compute_inline_raster_size,
+    compute_lightbox_open_view, compute_lightbox_raster_plan, compute_viewport_raster_plan,
+    diagram_theme_hex, inject_mermaid_theme_css, inject_mermaid_theme_css_with_weight,
+    inline_placeholder_height, normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use raster::{
     CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
-    rasterize_diagram_for_lightbox_view,
+    rasterize_diagram_for_lightbox_view, rasterize_diagram_for_viewport,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
-#[cfg(test)]
-use svg_safe::MAX_SVG_DIMENSION;
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
 pub use viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
+};
+pub use viewport_pool::{
+    ViewportRasterRequest, compute_artifact_stage_plan, release_all_viewport_rasters,
+    release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
+};
+pub use viewport_raster::{
+    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey,
+    VIEWPORT_CONTINUOUS_DEBOUNCE_MS, ViewportStageKey, bgra_to_render_image,
+    clear_parsed_svg_cache, downsample_bgra_2x_premultiplied, make_viewport_stage_key,
+    parsed_svg_cache_stats, viewport_crop_bucket, viewport_raster_debounce_ms, viewport_zoom_key,
 };
 pub use zoom_pan::ZoomPanState;
 
@@ -506,8 +518,10 @@ mod tests {
                 .unwrap()
                 .contains("xmlns=\"http://www.w3.org/2000/svg\"")
         );
-        let clamped = render_svg_diagram("<svg width=\"8000\" height=\"4000\"></svg>").unwrap();
-        assert_eq!((clamped.width, clamped.height), (4096.0, 2048.0));
+        let preserved = render_svg_diagram("<svg width=\"8000\" height=\"4000\"></svg>").unwrap();
+        assert_eq!((preserved.width, preserved.height), (8000.0, 4000.0));
+        let clamped = render_svg_diagram("<svg width=\"32768\" height=\"16384\"></svg>").unwrap();
+        assert_eq!((clamped.width, clamped.height), (16384.0, 8192.0));
 
         for bad in [
             "not svg",

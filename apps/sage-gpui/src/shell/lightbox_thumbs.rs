@@ -13,7 +13,9 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::{decode_data_url_image, decode_workspace_image};
-use crate::mermaid::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
+use crate::mermaid::zoom_stage::{
+    ZoomStageOptions, ZoomStageState, render_viewport_image_box, render_zoom_stage,
+};
 use crate::popover::BoundsCell;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
@@ -22,6 +24,7 @@ pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
     pub natural_size: Option<(f32, f32)>,
     pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
+    pub last_discrete_gen: u64,
     pub menu_open: bool,
     pub modal_bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,
@@ -33,6 +36,7 @@ impl Default for LightboxKeyTrack {
             active_key: (0, String::new()),
             natural_size: None,
             hi_res_requested: None,
+            last_discrete_gen: 0,
             menu_open: false,
             modal_bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
@@ -45,6 +49,7 @@ pub(super) struct LightboxStageCtx<'a> {
     pub decoded: Option<&'a Arc<Image>>,
     pub layout: crate::mermaid::DiagramDisplayLayout,
     pub raster_crop: Option<(f32, f32, f32, f32)>,
+    pub scale_factor: f32,
     pub stage_state: &'a Entity<ZoomStageState>,
     pub default_viewport: (f32, f32),
     pub palette: SagePalette,
@@ -52,6 +57,10 @@ pub(super) struct LightboxStageCtx<'a> {
 
 pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -> AnyElement {
     let p = ctx.palette;
+    let img_px = ctx.current.render_image.as_ref().map(|ri| {
+        let sz = ri.size(0);
+        (sz.width.0, sz.height.0)
+    });
     let img_src = ctx
         .current
         .render_image
@@ -59,30 +68,15 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
         .map(|ri| ImageSource::Render(ri.clone()))
         .or_else(|| ctx.decoded.map(|im| ImageSource::Image(im.clone())));
     let content: AnyElement = if let Some(src) = img_src {
-        let scale = ctx.layout.effective_scale;
-        let pic = if let Some((cx0, cy0, cw, ch)) = ctx.raster_crop {
-            div()
-                .absolute()
-                .left(px(cx0 * scale))
-                .top(px(cy0 * scale))
-                .w(px((cw * scale).max(1.0)))
-                .h(px((ch * scale).max(1.0)))
-                .child(img(src).size_full().object_fit(ObjectFit::Contain))
-                .into_any_element()
-        } else {
-            img(src)
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element()
-        };
-        div()
-            .debug_selector(|| "lb-stage-img".to_owned())
-            .relative()
-            .w(px(ctx.layout.display_width))
-            .h(px(ctx.layout.display_height))
-            .flex_shrink_0()
-            .child(pic)
-            .into_any_element()
+        render_viewport_image_box(
+            "lb-stage-img".to_owned(),
+            src,
+            (ctx.layout.display_width, ctx.layout.display_height),
+            ctx.raster_crop,
+            ctx.layout.effective_scale,
+            ctx.scale_factor,
+            img_px,
+        )
     } else {
         v_flex()
             .size_full()

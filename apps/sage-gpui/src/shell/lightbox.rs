@@ -131,8 +131,12 @@ impl RenderOnce for LightboxView {
         let mut effective = current.clone();
         let mut diagram_intrinsic: Option<(f32, f32)> = None;
         let mut raster_crop: Option<(f32, f32, f32, f32)> = None;
+        let mut exact_plan: Option<crate::mermaid::ViewportRasterPlan> = None;
         if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
-            let vp = st_vp.read(cx).viewport;
+            let (vp, stage_discrete_gen) = {
+                let st = st_vp.read(cx);
+                (st.viewport, st.discrete_zoom_gen)
+            };
             let theme_fp = if *is_raw_svg {
                 0
             } else {
@@ -149,7 +153,7 @@ impl RenderOnce for LightboxView {
             let nat = diagram_intrinsic
                 .or_else(|| track.read(cx).natural_size)
                 .unwrap_or((1056.0, 680.0));
-            let spec = crate::mermaid::LightboxRasterSpec {
+            let spec = crate::mermaid::ViewportRasterSpec {
                 stage_w,
                 stage_h,
                 fit_mode: vp.fit_mode,
@@ -158,40 +162,34 @@ impl RenderOnce for LightboxView {
                 pan_y: vp.pan_y,
                 scale_factor: scale,
             };
-            let plan = crate::mermaid::compute_lightbox_raster_plan(nat.0, nat.1, spec);
-            let w_b = ((stage_w / 64.0).ceil() as u16 * 64).max(320);
-            let h_b = ((stage_h / 64.0).ceil() as u16 * 64).max(256);
-            let zoom_q = if vp.fit_mode {
-                0
-            } else {
-                (vp.zoom * 20.0).round() as u16
-            };
-            let (cbx, cby) = if let Some((cx0, cy0, _, _)) = plan.crop {
-                let step_x = (stage_w * 0.20).max(32.0);
-                let step_y = (stage_h * 0.20).max(32.0);
-                ((cx0 / step_x).round() as i16, (cy0 / step_y).round() as i16)
-            } else {
-                (0, 0)
-            };
+            let plan = crate::mermaid::compute_viewport_raster_plan(nat.0, nat.1, spec);
+            exact_plan = Some(plan);
+            let px_w_k = plan.px_w.clamp(1, u16::MAX as i32) as u16;
+            let px_h_k = plan.px_h.clamp(1, u16::MAX as i32) as u16;
+            let zoom_q = crate::mermaid::viewport_zoom_key(spec);
+            let (cbx, cby) = crate::mermaid::viewport_crop_bucket(spec, plan);
             let want = (
                 cur,
                 src.clone(),
                 p.is_dark,
                 theme_fp,
-                w_b,
-                h_b,
+                px_w_k,
+                px_h_k,
                 vp.fit_mode,
                 zoom_q,
                 cbx,
                 cby,
             );
             let exact_match = cached_same_diagram.is_some_and(|d| d.key == want);
+            let discrete_click = track.read(cx).last_discrete_gen != stage_discrete_gen;
+            if discrete_click {
+                track.update(cx, |t, _| t.last_discrete_gen = stage_discrete_gen);
+            }
             if !exact_match && track.read(cx).hi_res_requested.as_ref() != Some(&want) {
-                let debounce_ms = if cached_same_diagram.is_some() {
-                    120
-                } else {
-                    0
-                };
+                let debounce_ms = crate::mermaid::viewport_raster_debounce_ms(
+                    cached_same_diagram.is_some(),
+                    discrete_click,
+                );
                 track.update(cx, |t, _| t.hi_res_requested = Some(want.clone()));
                 self.state.update(cx, |s, cx| {
                     s.request_lightbox_hi_res(want, *is_raw_svg, spec, debounce_ms, cx);
@@ -216,7 +214,7 @@ impl RenderOnce for LightboxView {
             .or_else(|| decoded.and_then(|im| decoded_image_dimensions(im)))
             .unwrap_or((avail_w, avail_h));
         let vp_now = st_vp.read(cx).viewport;
-        let layout = crate::mermaid::compute_diagram_display_layout(
+        let mut layout = crate::mermaid::compute_diagram_display_layout(
             base_w,
             base_h,
             avail_w,
@@ -224,6 +222,10 @@ impl RenderOnce for LightboxView {
             vp_now.fit_mode,
             vp_now.zoom,
         );
+        if let Some(plan) = exact_plan {
+            layout.display_width = plan.display_w;
+            layout.display_height = plan.display_h;
+        }
         let (menu_open, modal_bounds) = {
             let t = track.read(cx);
             (t.menu_open, t.modal_bounds.clone())
@@ -246,6 +248,7 @@ impl RenderOnce for LightboxView {
                 decoded,
                 layout,
                 raster_crop,
+                scale_factor: scale,
                 stage_state: &st_vp,
                 default_viewport: (stage_w, stage_h),
                 palette: p,

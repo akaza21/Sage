@@ -3,15 +3,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use gpui::{DevicePixels, RenderImage, SvgRenderer, SvgSize, size};
+use gpui::{DevicePixels, ParsedSvg, RenderImage, SvgRenderer, SvgSize, size};
 
-use super::normalize::{
-    LightboxRasterSpec, compute_inline_raster_size, compute_lightbox_raster_plan,
-};
 use super::sanitize::{contains_unsafe_uri_or_path, has_inline_event_handler};
 
 const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
-pub(super) const MAX_SVG_DIMENSION: f32 = 4096.0;
+pub const MAX_SVG_DIMENSION: f32 = 16384.0;
 pub(super) const MAX_DISPLAY_H: f32 = 640.0;
 const MAX_SVG_DEPTH: usize = 48;
 const MAX_LAYER_DEPTH: usize = 1;
@@ -42,16 +39,21 @@ const BLOCKED_SVG_TAGS: &[&str] = &[
 
 fn has_layer_property(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    for prop in ["mask", "filter", "clip-path", "mix-blend-mode", "isolation"] {
+    let bytes = lower.as_bytes();
+    for prop in [
+        "mask",
+        "filter",
+        "clip-path",
+        "mix-blend-mode",
+        "isolation",
+        "opacity",
+    ] {
         let mut pos = 0;
         while let Some(rel) = lower[pos..].find(prop) {
-            let start = pos + rel;
-            let end = start + prop.len();
+            let (start, end) = (pos + rel, pos + rel + prop.len());
             let before_ok = start == 0
-                || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
-                    && lower.as_bytes()[start - 1] != b'-';
-            let after_ok = lower
-                .as_bytes()
+                || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'-');
+            let after_ok = bytes
                 .get(end)
                 .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-');
             if before_ok && after_ok {
@@ -59,22 +61,6 @@ fn has_layer_property(raw: &str) -> bool {
             }
             pos = end;
         }
-    }
-    let mut pos = 0;
-    while let Some(rel) = lower[pos..].find("opacity") {
-        let start = pos + rel;
-        let end = start + 7;
-        let before_ok = start == 0
-            || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
-                && lower.as_bytes()[start - 1] != b'-';
-        let after_ok = lower
-            .as_bytes()
-            .get(end)
-            .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-');
-        if before_ok && after_ok {
-            return true;
-        }
-        pos = end;
     }
     false
 }
@@ -324,17 +310,6 @@ pub(super) fn parse_svg_dimensions(svg: &str) -> (f32, f32) {
     }
 }
 
-pub(super) fn rasterize_svg_for_display(
-    svg: &[u8],
-    width: f32,
-    height: f32,
-    scale_factor: f32,
-    svg_renderer: &SvgRenderer,
-) -> Result<(Arc<RenderImage>, usize), String> {
-    let (px_w, px_h) = compute_inline_raster_size(width, height, scale_factor);
-    rasterize_svg_at_size(svg, px_w, px_h, svg_renderer)
-}
-
 pub(super) fn parse_viewbox_rect(tag: &str) -> Option<(f32, f32, f32, f32)> {
     let raw = extract_attr(tag, "viewbox")?;
     let mut nums = raw
@@ -360,51 +335,57 @@ pub(super) fn parse_viewbox_rect(tag: &str) -> Option<(f32, f32, f32, f32)> {
     }
 }
 
-pub(super) type LightboxRasterOutput = (Arc<RenderImage>, usize, Option<(f32, f32, f32, f32)>);
-
-pub(super) fn rasterize_svg_for_lightbox(
-    svg: &[u8],
-    width: f32,
-    height: f32,
-    spec: LightboxRasterSpec,
-    svg_renderer: &SvgRenderer,
-) -> Result<LightboxRasterOutput, String> {
-    let plan = compute_lightbox_raster_plan(width, height, spec);
-    if let Some(crop) = plan.crop
-        && let Some(cropped_svg) = super::raster::crop_svg_viewbox(svg, crop)
-    {
-        let (img, bytes) = rasterize_svg_at_size(&cropped_svg, plan.px_w, plan.px_h, svg_renderer)?;
-        return Ok((img, bytes, Some(crop)));
-    }
-    let (img, bytes) = rasterize_svg_at_size(svg, plan.px_w, plan.px_h, svg_renderer)?;
-    Ok((img, bytes, None))
+pub(super) fn render_image_byte_size(img: &RenderImage) -> usize {
+    let sz = img.size(0);
+    (sz.width.0.max(0) as usize)
+        .saturating_mul(sz.height.0.max(0) as usize)
+        .saturating_mul(4)
 }
 
-fn rasterize_svg_at_size(
+fn with_raster_lock<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let _serial = RASTER_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    catch_unwind(AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err("SVG renderer failed on malformed input.".into()))
+}
+
+pub(super) fn parse_svg_locked(
+    svg: &[u8],
+    svg_renderer: &SvgRenderer,
+) -> Result<ParsedSvg, String> {
+    with_raster_lock(|| {
+        svg_renderer
+            .parse_svg(svg)
+            .map_err(|e| format!("Failed to parse SVG: {e}"))
+    })
+}
+
+pub(super) fn render_parsed_locked(
+    parsed: &ParsedSvg,
+    px_w: i32,
+    px_h: i32,
+    svg_renderer: &SvgRenderer,
+) -> Result<(Arc<RenderImage>, usize), String> {
+    let target = SvgSize::ExactSize(size(DevicePixels(px_w.max(1)), DevicePixels(px_h.max(1))));
+    let img = with_raster_lock(|| {
+        svg_renderer
+            .render_parsed(parsed, target)
+            .map_err(|e| format!("Failed to rasterize SVG: {e}"))
+    })?;
+    let bytes = render_image_byte_size(&img);
+    Ok((img, bytes))
+}
+
+pub(super) fn rasterize_svg_at_size(
     svg: &[u8],
     px_w: i32,
     px_h: i32,
     svg_renderer: &SvgRenderer,
 ) -> Result<(Arc<RenderImage>, usize), String> {
-    let target = SvgSize::ExactSize(size(DevicePixels(px_w), DevicePixels(px_h)));
-    let _serial = RASTER_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let render_image = catch_unwind(AssertUnwindSafe(|| {
-        let parsed = svg_renderer
-            .parse_svg(svg)
-            .map_err(|e| format!("Failed to parse SVG: {e}"))?;
-        svg_renderer
-            .render_parsed(&parsed, target)
-            .map_err(|e| format!("Failed to rasterize SVG: {e}"))
-    }))
-    .unwrap_or_else(|_| Err("SVG renderer failed on malformed input.".into()))?;
-    let sz = render_image.size(0);
-    let byte_size = (sz.width.0.max(0) as usize)
-        .saturating_mul(sz.height.0.max(0) as usize)
-        .saturating_mul(4);
-    Ok((render_image, byte_size))
+    let parsed = parse_svg_locked(svg, svg_renderer)?;
+    render_parsed_locked(&parsed, px_w, px_h, svg_renderer)
 }
 
 pub(super) fn ensure_svg_xmlns(svg: &str) -> String {
