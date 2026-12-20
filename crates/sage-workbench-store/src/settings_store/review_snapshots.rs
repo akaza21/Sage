@@ -15,14 +15,15 @@ pub use super::review_authorship::{
     compute_changes_since_last_review, content_sha256_hex,
 };
 
-pub const MAX_REVIEW_CHECKPOINTS: usize = 256;
+/// Worst-case total excerpt footprint in `settings.db`: 32 x 512 KiB = 16 MiB.
+pub const MAX_REVIEW_CHECKPOINTS: usize = 32;
 pub const MAX_REVIEW_SNAPSHOT_FILES: usize = 300;
-pub const MAX_REVIEW_SNAPSHOT_FILE_BYTES: usize = 64 * 1024;
-pub const MAX_REVIEW_SNAPSHOT_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_REVIEW_SNAPSHOT_FILE_BYTES: usize = 32 * 1024;
+pub const MAX_REVIEW_SNAPSHOT_TOTAL_BYTES: usize = 512 * 1024;
 const MAX_ID_BYTES: usize = 512;
 const MAX_HASH_BYTES: usize = 128;
 
-pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
+fn ensure_schema(connection: &Connection) -> AppResult<()> {
     connection
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS review_checkpoints (
@@ -52,6 +53,16 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
         .db()
 }
 
+fn checkpoints_table_exists(connection: &Connection) -> AppResult<bool> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_checkpoints')",
+            [],
+            |row| row.get(0),
+        )
+        .db()
+}
+
 impl SettingsStore {
     pub fn mark_chat_reviewed(
         &self,
@@ -72,15 +83,29 @@ impl SettingsStore {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .db()?;
+        ensure_schema(&tx)?;
         let existing = load_checkpoint_in_conn(&tx, &project_id, &chat_id)?;
         if let Some(prev) = existing.as_ref()
             && prev.last_turn_id == last_turn_id
             && prev.files_truncated == files_truncated
             && prev.files == normalized
         {
+            // Touch `marked_at_ms` on idempotent re-mark so a recently re-reviewed chat is not
+            // evicted ahead of stale chats, without bumping `checkpoint_seq` or rewriting files.
+            let touched_ms = prev.marked_at_ms.max(marked_at_ms);
+            if touched_ms != prev.marked_at_ms {
+                tx.execute(
+                    "UPDATE review_checkpoints SET marked_at_ms = ?1
+                     WHERE project_id = ?2 AND chat_id = ?3",
+                    params![touched_ms, project_id, chat_id],
+                )
+                .db()?;
+            }
             tx.commit().db()?;
+            let mut checkpoint = prev.clone();
+            checkpoint.marked_at_ms = touched_ms;
             return Ok(MarkReviewedResult {
-                checkpoint: prev.clone(),
+                checkpoint,
                 changed: false,
             });
         }
@@ -155,6 +180,9 @@ impl SettingsStore {
         let project_id = validate_id("project_id", project_id)?;
         let chat_id = validate_id("chat_id", chat_id)?;
         let conn = self.0.lock().expect("settings lock");
+        if !checkpoints_table_exists(&conn)? {
+            return Ok(None);
+        }
         load_checkpoint_in_conn(&conn, &project_id, &chat_id)
     }
 
@@ -165,6 +193,10 @@ impl SettingsStore {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .db()?;
+        if !checkpoints_table_exists(&tx)? {
+            tx.commit().db()?;
+            return Ok(false);
+        }
         tx.execute(
             "DELETE FROM review_checkpoint_files WHERE project_id = ?1 AND chat_id = ?2",
             params![project_id, chat_id],

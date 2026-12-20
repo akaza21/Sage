@@ -36,7 +36,7 @@ mod rail_search;
 mod rail_search_filters;
 pub mod rail_search_model;
 mod rail_search_rows;
-mod review_bar;
+pub mod review_bar;
 mod review_parts;
 mod review_popover;
 mod status_bar;

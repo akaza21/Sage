@@ -1,11 +1,12 @@
 //! `"Changes since your last review"` SQLite checkpoint contracts (`PR-10b`):
-//! 1. Idempotent `mark_chat_reviewed`, file/excerpt/binary bounds, and `VACUUM INTO` backup + reopen.
-//! 2. Honest `Agent` / `User` / `Mixed` / `Unknown` authorship from checkpoint + per-turn hash pairs.
+//! 1. Lazy schema, idempotent `mark_chat_reviewed` touching `marked_at_ms` for LRU eviction (`R6`),
+//!    file/excerpt/binary bounds, and `VACUUM INTO` backup + reopen.
+//! 2. Honest `Agent` / `User` / `Mixed` / `Unknown` authorship invariant to newest-first turn order (`R8`).
 
 use sage_domain::resource::ResourceRef;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{
-    ChangeAuthorship as Auth, CurrentReviewFileState as Cur,
+    ChangeAuthorship as Auth, CurrentReviewFileState as Cur, MAX_REVIEW_CHECKPOINTS as MAX_CP,
     MAX_REVIEW_SNAPSHOT_FILE_BYTES as MAX_B, MAX_REVIEW_SNAPSHOT_FILES as MAX_F,
     ReviewSnapshotFileInput as SnapIn, SettingsStore, TurnFileEditPair as Pair,
     compute_changes_since_last_review, content_sha256_hex as sha,
@@ -28,9 +29,12 @@ fn snap(p: &str, h: Option<&str>, ex: &str) -> SnapIn {
 }
 
 #[test]
-fn review_snapshot_persistence_bounds_backup_and_authorship_contract() {
+fn review_snapshot_persistence_bounds_lru_backup_and_authorship_contract() {
     let dir = TestTempDir::new("sage-review-snap");
     let store = SettingsStore::open(&dir.path().join("settings.db")).unwrap();
+    // Lazy table creation: unopened/unused store returns None without mutating DB.
+    assert!(store.load_review_checkpoint("p1", "c1").unwrap().is_none());
+
     let (h0, h1, h2, hu) = (sha(b"v0"), sha(b"v1"), sha(b"v2"), sha(b"user"));
     let big = "x".repeat(MAX_B + 128);
     let mut inputs: Vec<SnapIn> = (0..(MAX_F + 4))
@@ -64,11 +68,16 @@ fn review_snapshot_persistence_bounds_backup_and_authorship_contract() {
             && f[2].excerpt.as_deref() == Some("deduped")
     );
 
+    // R6: Idempotent re-mark keeps seq=1 and touches marked_at_ms so c1 survives eviction ahead of stale c2.
+    let small = [snap("a.rs", Some(&h0), "ok")];
+    store
+        .mark_chat_reviewed("p1", "c2", Some("t1"), 1_500, &small)
+        .unwrap();
     let rep = store
         .mark_chat_reviewed("p1", "c1", Some("t1"), 2_000, &inputs)
         .unwrap();
     assert!(
-        !rep.changed && rep.checkpoint.checkpoint_seq == 1 && rep.checkpoint.marked_at_ms == 1_000
+        !rep.changed && rep.checkpoint.checkpoint_seq == 1 && rep.checkpoint.marked_at_ms == 2_000
     );
 
     let bak = dir.path().join("settings.bak.db");
@@ -76,13 +85,22 @@ fn review_snapshot_persistence_bounds_backup_and_authorship_contract() {
     let re = SettingsStore::open(&bak).unwrap();
     assert_eq!(
         re.load_review_checkpoint("p1", "c1").unwrap(),
-        Some(first.checkpoint)
+        Some(rep.checkpoint)
+    );
+    for i in 0..(MAX_CP - 1) {
+        re.mark_chat_reviewed("p1", &format!("f-{i}"), None, 3_000 + i as i64, &small)
+            .unwrap();
+    }
+    assert!(
+        re.load_review_checkpoint("p1", "c2").unwrap().is_none()
+            && re.load_review_checkpoint("p1", "c1").unwrap().is_some()
     );
     assert!(
         re.clear_review_checkpoint("p1", "c1").unwrap()
             && re.load_review_checkpoint("p1", "c1").unwrap().is_none()
     );
 
+    // R8: Pass t3 (ordinal 3) BEFORE t2 (ordinal 2) (Sage newest-first order) and verify Agent chain.
     let cp_files = [
         ("same.rs", Some(&*h0)),
         ("agent.rs", Some(&*h0)),
@@ -92,7 +110,7 @@ fn review_snapshot_persistence_bounds_backup_and_authorship_contract() {
     ]
     .map(|(p, h)| snap(p, h, "b"));
     let cp = store
-        .mark_chat_reviewed("p1", "c2", Some("t1"), 100, &cp_files)
+        .mark_chat_reviewed("p1", "c3", Some("t1"), 100, &cp_files)
         .unwrap()
         .checkpoint;
     let cur = |(p, h): (&str, &str)| Cur {
@@ -100,9 +118,10 @@ fn review_snapshot_persistence_bounds_backup_and_authorship_contract() {
         exists: true,
         content_sha256: Some(h.into()),
     };
-    let pair = |(p, t, b, a): (&str, &str, Option<&str>, &str)| Pair {
+    let pair = |(p, t, ord, b, a): (&str, &str, u64, Option<&str>, &str)| Pair {
         resource: r(p),
         turn_id: t.into(),
+        turn_ordinal: ord,
         before_sha256: b.map(str::to_owned),
         after_sha256: Some(a.into()),
     };
@@ -115,10 +134,10 @@ fn review_snapshot_persistence_bounds_backup_and_authorship_contract() {
     ]
     .map(cur);
     let pairs = [
-        ("agent.rs", "t2", Some(&*h0), &*h1),
-        ("agent.rs", "t3", Some(&*h1), &*h2),
-        ("mixed.rs", "t2", Some(&*h0), &*h1),
-        ("unknown.rs", "t2", None, &*h1),
+        ("agent.rs", "t3", 3, Some(&*h1), &*h2),
+        ("agent.rs", "t2", 2, Some(&*h0), &*h1),
+        ("mixed.rs", "t2", 2, Some(&*h0), &*h1),
+        ("unknown.rs", "t2", 2, None, &*h1),
     ]
     .map(pair);
     let diff = compute_changes_since_last_review(Some(&cp), &current, &pairs);

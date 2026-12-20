@@ -295,6 +295,11 @@ impl WorkbenchState {
         }
         let target_chat_id = chat_id.or_else(|| self.active_chat_id.clone());
         if let Some(cid) = target_chat_id {
+            let (latest_editing_turn_id, _) =
+                self.chat_edited_files_for(&cid, ChatTurnFilter::LatestEditingTurn);
+            let turn_pinned = turn_id
+                .as_deref()
+                .is_some_and(|tid| latest_editing_turn_id.as_deref() != Some(tid));
             let turn_filter = turn_id
                 .as_deref()
                 .map_or(ChatTurnFilter::LatestEditingTurn, ChatTurnFilter::TurnId);
@@ -308,9 +313,7 @@ impl WorkbenchState {
                 .into_iter()
                 .map(|c| EditorReviewFile::from(c.resource))
                 .collect();
-            let initial_scope = if turn_files.iter().any(|f| f.resource == resource)
-                || (turn_id.is_some() && !turn_files.is_empty())
-            {
+            let initial_scope = if turn_files.iter().any(|f| f.resource == resource) {
                 EditorReviewScope::ThisTurn
             } else if chat_files.iter().any(|f| f.resource == resource) {
                 EditorReviewScope::ThisChat
@@ -323,6 +326,7 @@ impl WorkbenchState {
                     project_id: project.id,
                     chat_id: cid,
                     turn_id: resolved_turn_id,
+                    turn_pinned,
                     scope: Some(initial_scope),
                     origin: Some(EditorReviewOrigin::Changes),
                     turn_files: Some(turn_files),

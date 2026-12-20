@@ -34,9 +34,18 @@ impl DiffHost for AgentRightPane {
 
     fn comment_path(&self, cx: &App) -> String {
         let st = self.state.read(cx);
+        let pid = st.active_project.as_ref().map_or("", |p| p.id.as_str());
         collect_changes(st, self.scope)
             .get(self.selected_change_idx)
-            .map(|c| st.disambiguated_resource_path(&c.resource))
+            .map(|c| st.agent_comment_path(pid, &c.resource))
+            .unwrap_or_else(|| "file".into())
+    }
+
+    fn comment_label(&self, cx: &App) -> String {
+        let st = self.state.read(cx);
+        collect_changes(st, self.scope)
+            .get(self.selected_change_idx)
+            .map(|c| st.disambiguated_tab_title(&c.resource, false))
             .unwrap_or_else(|| "file".into())
     }
 }

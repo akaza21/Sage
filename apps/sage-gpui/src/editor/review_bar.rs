@@ -14,6 +14,50 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewBarNavState {
+    pub total: usize,
+    pub index: Option<usize>,
+    pub counter: String,
+    pub prev: Option<ResourceRef>,
+    pub next: Option<ResourceRef>,
+}
+
+/// Pure navigation projection for `EditorReviewBar` (`R5`, `R7`): matches by full `ResourceRef`
+/// and reports `"- / N"` with Next -> index 0 whenever the active file is outside the active scope.
+pub fn review_bar_nav_state(
+    st: &WorkbenchState,
+    session: &EditorReviewSession,
+) -> ReviewBarNavState {
+    let files = scope_resources(st, session);
+    let total = files.len();
+    let index = session
+        .active_resource
+        .as_ref()
+        .and_then(|res| files.iter().position(|r| r == res));
+    let counter = match (total, index) {
+        (0, _) => "0 / 0".to_owned(),
+        (_, Some(idx)) => format!("{} / {total}", idx + 1),
+        (_, None) => format!("- / {total}"),
+    };
+    let (prev, next) = match (total, index) {
+        (0, _) => (None, None),
+        (1, Some(_)) => (None, None),
+        (_, Some(idx)) => (
+            Some(files[(idx + total - 1) % total].clone()),
+            Some(files[(idx + 1) % total].clone()),
+        ),
+        (_, None) => (files.last().cloned(), files.first().cloned()),
+    };
+    ReviewBarNavState {
+        total,
+        index,
+        counter,
+        prev,
+        next,
+    }
+}
+
 pub(super) fn render_review_bar(
     state: &Entity<WorkbenchState>,
     palette: SagePalette,
@@ -21,18 +65,8 @@ pub(super) fn render_review_bar(
 ) -> Option<AnyElement> {
     let st = state.read(cx);
     let session = st.editor_review.session.as_ref()?;
-    let files = scope_resources(st, session);
-    let total = files.len();
-    let idx = session
-        .active_resource
-        .as_ref()
-        .and_then(|res| files.iter().position(|r| r == res))
-        .unwrap_or(0);
-    let counter = if total == 0 {
-        "0 / 0".to_owned()
-    } else {
-        format!("{} / {total}", idx + 1)
-    };
+    let nav = review_bar_nav_state(st, session);
+    let counter = nav.counter;
     let (active_scope, active_mode) = (session.scope, session.popover_mode);
 
     let scope_btns = [
@@ -87,8 +121,8 @@ pub(super) fn render_review_bar(
         }
     });
 
-    let prev_res = (total > 1).then(|| files[(idx + total - 1) % total].clone());
-    let next_res = (total > 1).then(|| files[(idx + 1) % total].clone());
+    let prev_res = nav.prev;
+    let next_res = nav.next;
     let (st_prev, st_next, st_done) = (state.clone(), state.clone(), state.clone());
 
     Some(
@@ -189,7 +223,7 @@ pub(super) fn scope_resources(
     }
 }
 
-fn step_to_review_file(state: &Entity<WorkbenchState>, resource: ResourceRef, cx: &mut App) {
+pub fn step_to_review_file(state: &Entity<WorkbenchState>, resource: ResourceRef, cx: &mut App) {
     state.update(cx, |st, cx| {
         st.dispatch_review_intent(
             EditorReviewIntent::SetActiveResource {

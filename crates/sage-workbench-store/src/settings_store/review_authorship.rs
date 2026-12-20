@@ -53,11 +53,16 @@ pub struct MarkReviewedResult {
     pub changed: bool,
 }
 
+/// One agent turn's before/after digest pair for a file edited since the last review checkpoint.
+/// `turn_ordinal` orders pairs chronologically (ascending = oldest-first) regardless of whether
+/// callers pass store rows newest-first or oldest-first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnFileEditPair {
     pub resource: ResourceRef,
     pub turn_id: String,
+    #[serde(default)]
+    pub turn_ordinal: u64,
     pub before_sha256: Option<String>,
     pub after_sha256: Option<String>,
 }
@@ -93,6 +98,12 @@ pub fn content_sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Computes `"Changes since your last review"` against an optional `checkpoint` and classifies
+/// each changed file's authorship honestly (`Agent` / `User` / `Mixed` / `Unknown`).
+///
+/// `turn_pairs_since_checkpoint` may be supplied in any order (including Sage's newest-first
+/// store order): pairs for each file are stably sorted ascending by `turn_ordinal` (oldest-first)
+/// before verifying the `checkpoint -> before -> after -> ... -> current` hash chain.
 pub fn compute_changes_since_last_review(
     checkpoint: Option<&ReviewCheckpoint>,
     current_files: &[CurrentReviewFileState],
@@ -124,6 +135,9 @@ pub fn compute_changes_since_last_review(
             ))
             .or_default()
             .push(pair);
+    }
+    for pairs in pairs_by_res.values_mut() {
+        pairs.sort_by_key(|p| p.turn_ordinal);
     }
 
     let mut out = Vec::new();

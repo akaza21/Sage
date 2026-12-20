@@ -1,20 +1,33 @@
-//! PR-10b Review Foundation 3-bug contracts:
-//! 1. Bug 1: `ThisTurn` isolates targeted/latest editing turn & refreshes on `TurnSettled`.
-//! 2. Bug 2: Entering review from a turn opens per-file Diff scoped to `(chat_id, turn_id)` & focuses split chat.
-//! 3. Bug 3: Multi-root colliding paths keep distinct `ResourceRef` selection, tab titles, and paths.
+//! PR-10b Review Foundation 3-bug contracts (`R1`, `R2`, `R5`, `R7`, `R9`):
+//! 1. Bug 1 + R5 + R7 + R9: `ThisTurn` isolates turns, preserves pinned older turns on `TurnSettled`,
+//!    advances latest turn through `apply_chat_page_update`, and reports `"- / N"` when out-of-scope.
+//! 2. Bug 2 + R2: Row click stays in Agent mode right-pane (`open_diff_in_right_pane_for_chat`);
+//!    Review/Editor entry opens per-file Diff tab scoped to `(chat_id, turn_id)` and focuses split chat.
+//! 3. Bug 3 + R1 + R7: `review_bar_nav_state` + `step_to_review_file` + `select_editor_tab` step across
+//!    colliding multi-root `src/lib.rs` cleanly; `agent_comment_path` keeps primary root relative.
 
-use std::fs;
+use std::{fs, path::Path};
 
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::{contract::*, intent::*, lifecycle::*};
-use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection};
-use sage_domain::{chat::WorkbenchWindowMode, project::ProjectRootSummary, resource::ResourceRef};
+use sage_acp_store::{
+    AcpChatPage, ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection,
+};
+use sage_domain::{chat::WorkbenchWindowMode, resource::ResourceRef};
+use sage_gpui::editor::review_bar::{review_bar_nav_state, step_to_review_file};
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::state::{ChatTurnFilter, EditorTabKind, LoadedChat, WorkbenchState};
-use sage_ui_model::{ChatViewModelCache, EditorReviewIntent, EditorReviewScope};
+use sage_gpui::state::{EditorTabKind, RightPaneLens, WorkbenchState};
+use sage_ui_model::EditorReviewScope;
 use uuid::Uuid;
 
-fn turn(pid: &str, cid: &str, tid: &str, ord: u64, files: &[(&str, &str)]) -> TurnProjection {
+fn turn(
+    pid: &str,
+    cid: &str,
+    tid: &str,
+    ord: u64,
+    st: TurnState,
+    files: &[(&str, &str)],
+) -> TurnProjection {
     let (ep, rev) = (
         RuntimeEpoch::new(1).unwrap(),
         EntityRevision::new(1).unwrap(),
@@ -68,11 +81,11 @@ fn turn(pid: &str, cid: &str, tid: &str, ord: u64, files: &[(&str, &str)]) -> Tu
         session_id: SageAgentSessionId::parse("s1").unwrap(),
         runtime_epoch: ep,
         ordinal: ord,
-        state: TurnState::Completed,
+        state: st,
         revision: rev,
         created_at: 1,
         updated_at: 1,
-        terminal_at: Some(2),
+        terminal_at: (st == TurnState::Completed).then_some(2),
         usage: None,
         terminal_reason: None,
         items: BoundedVec::new("items", items).unwrap(),
@@ -83,51 +96,46 @@ fn turn(pid: &str, cid: &str, tid: &str, ord: u64, files: &[(&str, &str)]) -> Tu
     }
 }
 
-fn load(rt: &BackendRuntime, pid: &str, cid: &str, turns: Vec<TurnProjection>) -> LoadedChat {
-    let mut page = rt.load_chat_page(pid, cid).unwrap();
-    page.turns = BoundedVec::new("turns", turns).unwrap();
-    let mut cache = ChatViewModelCache::new();
-    let view = cache.apply_page(&page).clone();
-    LoadedChat { page, cache, view }
+fn page(rt: &BackendRuntime, pid: &str, cid: &str, turns: Vec<TurnProjection>) -> AcpChatPage {
+    let mut p = rt.load_chat_page(pid, cid).unwrap();
+    p.turns = BoundedVec::new("turns", turns).unwrap();
+    p
 }
 
 #[gpui::test]
 fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
     let base = std::env::temp_dir().join(format!("sage-rev10b-{}", Uuid::new_v4()));
-    let (profile, repo_a) = (base.join("p"), base.join("a"));
-    fs::create_dir_all(&profile).unwrap();
-    fs::create_dir_all(&repo_a).unwrap();
+    let (profile, repo_a, repo_b) = (base.join("p"), base.join("a"), base.join("b"));
+    for d in [&profile, &repo_a, &repo_b] {
+        fs::create_dir_all(d).unwrap();
+    }
     let rt = BackendRuntime::open_in(profile).unwrap();
     let pid = rt.create_project(&repo_a).unwrap().project.unwrap().id;
-    let (rb, c1, c2) = (
-        "root-b".to_owned(),
-        rt.create_chat(&pid).unwrap(),
-        rt.create_chat(&pid).unwrap(),
-    );
+    let proj = rt.add_project_root(&pid, &repo_b).unwrap();
+    let (ra, rb) = (proj.roots[0].id.clone(), proj.roots[1].id.clone());
+    let (c1, c2) = (rt.create_chat(&pid).unwrap(), rt.create_chat(&pid).unwrap());
     let rt2 = rt.clone();
     let ent = cx.new(|_| WorkbenchState::new(rt));
-    let mk = |tid, ord, files: &[(&str, &str)]| turn(&pid, &c2, tid, ord, files);
-    let ra = ent.update(cx, |s, cx| {
-        let p = s.active_project.as_mut().unwrap();
-        p.roots[0].name = "alpha".into();
-        let ra = p.roots[0].id.clone();
-        p.roots.push(ProjectRootSummary {
-            id: rb.clone(),
-            name: "beta".into(),
-            ordinal: 1,
-            availability: "ready".into(),
-            message: None,
-        });
+    let mk = |tid, ord, st, files: &[(&str, &str)]| turn(&pid, &c2, tid, ord, st, files);
+    ent.update(cx, |s, cx| {
         s.select_chat(c1.clone(), cx);
         s.open_chat_to_side(c2.clone(), cx);
         s.focus_visible_chat(c1.clone(), cx);
-        let turns = vec![
-            mk("t2", 2, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")]),
-            mk("t1", 1, &[(&ra, "src/a.rs")]),
-        ];
-        s.chat_pages
-            .insert(c2.clone(), load(&rt2, &pid, &c2, turns));
-        ra
+        let init = page(
+            &rt2,
+            &pid,
+            &c2,
+            vec![
+                mk(
+                    "t2",
+                    2,
+                    TurnState::Completed,
+                    &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")],
+                ),
+                mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")]),
+            ],
+        );
+        s.apply_chat_page_update(&pid, &c2, init, false, cx);
     });
     let r = |root: &str, path: &str| ResourceRef {
         root_id: root.into(),
@@ -139,28 +147,66 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         r(&rb, "src/lib.rs"),
     );
 
+    // R2: Row click stays in Agent right-pane `Changes` lens, focuses `c2`, and pins turn `t1`.
     ent.update(cx, |s, cx| {
+        s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t1".into()), res_a.clone(), cx);
+        assert!(s.window_mode == WorkbenchWindowMode::Agent && s.active_chat_id.as_deref() == Some(c2.as_str()));
+        assert!(s.right_pane_lens == RightPaneLens::Changes && s.right_pane_diff_turn_id == Some((c2.clone(), "t1".into())));
+
+        // Bug 1, 2 & R9: Opening older turn `t1` in Editor pins `t1`; settling `t3` via `apply_chat_page_update` preserves `t1`.
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), Some("t1".into()), res_a.clone(), cx);
         let sess = s.editor_review.session.as_ref().unwrap();
-        assert!(s.window_mode == WorkbenchWindowMode::Editor && s.active_chat_id.as_deref() == Some(c2.as_str()));
-        assert!(sess.turn_id.as_deref() == Some("t1") && sess.scope == EditorReviewScope::ThisTurn);
+        assert!(sess.turn_pinned && sess.turn_id.as_deref() == Some("t1") && sess.scope == EditorReviewScope::ThisTurn);
         assert!(sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(3));
         assert!(matches!(s.editor_tabs.last().map(|t| &t.kind), Some(EditorTabKind::Diff { resource, .. }) if resource == &res_a));
 
-        let turns = vec![mk("t4", 4, &[]), mk("t3", 3, &[(&rb, "src/new.rs")]), mk("t2", 2, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")]), mk("t1", 1, &[(&ra, "src/a.rs")])];
-        s.chat_pages.insert(c2.clone(), load(&rt2, &pid, &c2, turns));
-        s.sync_editor_review_for_chat(&c2, true);
+        let running = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Running, &[]), mk("t2", 2, TurnState::Completed, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")]), mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")])]);
+        s.apply_chat_page_update(&pid, &c2, running, true, cx);
+        let settled = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")]), mk("t2", 2, TurnState::Completed, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")]), mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")])]);
+        s.apply_chat_page_update(&pid, &c2, settled, true, cx);
         let sess = s.editor_review.session.as_ref().unwrap();
-        assert!(sess.turn_id.as_deref() == Some("t3") && sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(4));
-        assert_eq!(s.chat_edited_files_for(&c2, ChatTurnFilter::LatestEditingTurn).1.len(), 1);
+        assert!(sess.turn_id.as_deref() == Some("t1") && sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(4));
 
+        // R5 + R7: Following latest turn (`t3`) then settling `t4` advances `ThisTurn` and shows `"- / 1"` until stepping.
+        s.enter_editor_review_for_file_in_chat(Some(c2.clone()), None, r(&rb, "src/new.rs"), cx);
+        assert!(!s.editor_review.session.as_ref().unwrap().turn_pinned);
+        let run4 = page(&rt2, &pid, &c2, vec![mk("t4", 4, TurnState::Running, &[]), mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")])]);
+        s.apply_chat_page_update(&pid, &c2, run4, true, cx);
+        let end4 = page(&rt2, &pid, &c2, vec![mk("t4", 4, TurnState::Completed, &[(&ra, "src/end.rs")]), mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")])]);
+        s.apply_chat_page_update(&pid, &c2, end4, true, cx);
+        let nav = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
+        assert!(nav.counter == "- / 1" && nav.next == Some(r(&ra, "src/end.rs")));
+
+        // Bug 3 + R1 + R7: Multi-root review-bar Next stepping & `select_editor_tab` sync across `a:src/lib.rs` & `b:src/lib.rs`.
+        let multi = page(&rt2, &pid, &c2, vec![mk("t2", 2, TurnState::Completed, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")])]);
+        s.apply_chat_page_update(&pid, &c2, multi, false, cx);
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
-        s.dispatch_review_intent(EditorReviewIntent::SetActiveResource { active_resource: Some(lib_b.clone()) }, cx);
-        s.open_diff_tab(lib_b.clone(), cx);
-        assert_eq!(s.editor_review.session.as_ref().unwrap().active_resource.as_ref(), Some(&lib_b));
-        assert!(s.disambiguated_resource_path(&lib_a) == "alpha/src/lib.rs" && s.disambiguated_resource_path(&lib_b) == "beta/src/lib.rs");
+        let nav1 = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
+        assert!(nav1.counter == "1 / 2" && nav1.next == Some(lib_b.clone()));
+        let sec_path = s.agent_comment_path(&pid, &lib_b);
+        assert!(s.agent_comment_path(&pid, &lib_a) == "src/lib.rs" && Path::new(&sec_path).is_absolute() && sec_path.ends_with("/src/lib.rs"));
+        assert!(s.disambiguated_resource_path(&lib_a) == "a/src/lib.rs" && s.disambiguated_resource_path(&lib_b) == "b/src/lib.rs");
+    });
+
+    // Step Next via the exact review-bar handler, then click `a`'s Diff tab via `select_editor_tab`.
+    cx.update(|cx| step_to_review_file(&ent, lib_b.clone(), cx));
+    ent.update(cx, |s, cx| {
+        let nav2 = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
+        assert!(nav2.counter == "2 / 2" && nav2.prev == Some(lib_a.clone()));
         let titles: Vec<&str> = s.editor_tabs.iter().map(|t| t.title.as_str()).collect();
-        assert!(titles.contains(&"alpha/lib.rs (Diff)") && titles.contains(&"beta/lib.rs (Diff)"));
+        assert!(titles.contains(&"a/lib.rs (Diff)") && titles.contains(&"b/lib.rs (Diff)"));
+        let a_tab = s
+            .editor_tabs
+            .iter()
+            .find(|t| t.title == "a/lib.rs (Diff)")
+            .unwrap()
+            .id
+            .clone();
+        s.select_editor_tab(a_tab, cx);
+        assert_eq!(
+            review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap()).counter,
+            "1 / 2"
+        );
     });
     let _ = fs::remove_dir_all(base);
 }

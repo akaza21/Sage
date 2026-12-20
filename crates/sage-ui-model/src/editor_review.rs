@@ -103,6 +103,8 @@ pub struct EditorReviewSession {
     pub chat_id: String,
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
+    #[serde(default)]
+    pub turn_pinned: bool,
     pub scope: EditorReviewScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<EditorReviewOrigin>,
@@ -130,6 +132,8 @@ pub struct EnterEditorReviewPayload {
     pub session_id: Option<String>,
     #[serde(default)]
     pub turn_id: Option<String>,
+    #[serde(default)]
+    pub turn_pinned: bool,
     #[serde(default)]
     pub scope: Option<EditorReviewScope>,
     #[serde(default)]
@@ -219,6 +223,7 @@ pub fn reduce_editor_review(
                 chat_id,
                 session_id,
                 turn_id,
+                turn_pinned,
                 scope,
                 origin,
                 files,
@@ -256,6 +261,7 @@ pub fn reduce_editor_review(
                     chat_id,
                     session_id,
                     turn_id,
+                    turn_pinned,
                     scope,
                     origin,
                     files,
@@ -294,6 +300,20 @@ pub fn reduce_editor_review(
                 session.turn_id = turn_id;
                 session.files = bound_review_files(turn_files);
                 session.chat_files = Some(bound_review_files(chat_files));
+                if session.active_resource.is_none() {
+                    let first = match session.scope {
+                        EditorReviewScope::ThisChat => session
+                            .chat_files
+                            .as_deref()
+                            .and_then(<[_]>::first)
+                            .or_else(|| session.files.first()),
+                        EditorReviewScope::ThisTurn | EditorReviewScope::AllGit => session
+                            .files
+                            .first()
+                            .or_else(|| session.chat_files.as_deref().and_then(<[_]>::first)),
+                    };
+                    session.active_resource = first.map(|f| f.resource.clone());
+                }
             }
             next
         }

@@ -231,7 +231,13 @@ impl DiffHost for DiffTabView {
     fn comment_path(&self, cx: &App) -> String {
         self.state
             .read(cx)
-            .disambiguated_resource_path(&self.resource)
+            .agent_comment_path(&self.project_id, &self.resource)
+    }
+
+    fn comment_label(&self, cx: &App) -> String {
+        self.state
+            .read(cx)
+            .disambiguated_tab_title(&self.resource, false)
     }
 }
 

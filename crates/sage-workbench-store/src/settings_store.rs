@@ -130,7 +130,6 @@ impl SettingsStore {
             starred_models::migrate(&migration)?;
             window_placement::migrate(&migration)?;
             pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
-            review_snapshots::migrate(&migration)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;

@@ -233,7 +233,7 @@ fn render_file_edit_row(
             if let Some(res) = review_res.clone() {
                 let (cid, tid) = (row_chat_id.clone(), row_turn_id.clone());
                 review_st.update(cx, |s, cx| {
-                    s.enter_editor_review_for_file_in_chat(cid, Some(tid), res, cx);
+                    s.open_diff_in_right_pane_for_chat(cid, Some(tid), res, cx);
                 });
             }
         })

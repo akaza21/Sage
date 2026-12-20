@@ -31,6 +31,7 @@ pub(crate) async fn collect_diff_entries(
         "--name-status",
         "-z",
         diff_target,
+        "--",
     ];
     let num_args = [
         "diff",
@@ -40,6 +41,7 @@ pub(crate) async fn collect_diff_entries(
         "--numstat",
         "-z",
         diff_target,
+        "--",
     ];
     let unt_args = ["ls-files", "--others", "--exclude-standard", "-z"];
 

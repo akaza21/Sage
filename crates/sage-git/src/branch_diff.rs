@@ -311,12 +311,20 @@ async fn detect_base_ref(workspace: &Workspace, branch: Option<&str>) -> Option<
     if let Some(oh) = origin_head {
         candidates.push(oh);
     }
-    if let Some(up) = upstream {
-        candidates.push(up);
-    }
     for name in ["origin/main", "origin/master", "main", "master"] {
         if existing.contains(name) {
             candidates.push(name.to_owned());
+        }
+    }
+    if let Some(up) = upstream {
+        // Never treat a branch's own remote tracking ref (e.g. `origin/feat/x` for `feat/x`)
+        // as the base branch: that would diff branch-vs-upstream instead of branch-vs-base.
+        let tracks_self = branch.is_some_and(|b| {
+            up.split_once('/')
+                .is_some_and(|(_, remote_branch)| remote_branch == b)
+        });
+        if !tracks_self {
+            candidates.push(up);
         }
     }
     candidates

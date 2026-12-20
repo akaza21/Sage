@@ -103,7 +103,8 @@ pub struct ChatEditedFile {
 /// 3. Distinct completed writes accumulate fallback `+/-` counts only when Git `repo_changes`
 ///    does not already provide authoritative working-tree counts.
 ///
-/// `loaded.page.turns` is ordered newest-first, so `last_turn_only` inspects `turns.first()`.
+/// `loaded.page.turns` is ordered newest-first; `last_turn_only` selects `LatestEditingTurn`
+/// (the newest turn with completed file edits), never falling back to repo-wide changes.
 pub fn chat_edited_files(
     project_id: &str,
     loaded: &LoadedChat,
@@ -124,12 +125,12 @@ pub fn chat_edited_files_with_turns(
     last_turn_only: bool,
     repo_changes: &[FileChange],
 ) -> Vec<ChatEditedFile> {
-    chat_edited_files_in_turns(
-        loaded.page.turns.as_slice(),
-        last_turn_only,
-        repo_changes,
-        0,
-    )
+    let filter = if last_turn_only {
+        ChatTurnFilter::LatestEditingTurn
+    } else {
+        ChatTurnFilter::AllTurns
+    };
+    chat_edited_files_for_filter(loaded.page.turns.as_slice(), filter, repo_changes, 0).1
 }
 
 /// Selects which turns contribute to chat-scoped edited-file extraction.
@@ -138,22 +139,6 @@ pub enum ChatTurnFilter<'a> {
     AllTurns,
     TurnId(&'a str),
     LatestEditingTurn,
-}
-
-/// Extracts completed edited files from `turns` (ordered newest-first) using true chronological
-/// turn ordinals offset by `older_turns_count` (`V2`).
-pub fn chat_edited_files_in_turns(
-    turns: &[sage_acp_store::TurnProjection],
-    last_turn_only: bool,
-    repo_changes: &[FileChange],
-    older_turns_count: usize,
-) -> Vec<ChatEditedFile> {
-    let filter = if last_turn_only {
-        ChatTurnFilter::LatestEditingTurn
-    } else {
-        ChatTurnFilter::AllTurns
-    };
-    chat_edited_files_for_filter(turns, filter, repo_changes, older_turns_count).1
 }
 
 /// Extracts completed edited files for `filter`, returning `(resolved_turn_id, files)`.

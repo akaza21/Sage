@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
-use crate::agent::widgets::{OpenInEditorMode, open_in_editor_button};
+use crate::agent::widgets::open_in_editor_button;
 use crate::editor::diff_render::{DiffListChrome, render_diff_body};
 use crate::theme::SagePalette;
 
@@ -69,7 +69,6 @@ pub(super) fn render_diff_panel(
         .child(open_in_editor_button(
             "rp-open-file-editor",
             Some(editor_res),
-            OpenInEditorMode::Review,
             editor_st,
         ));
 
