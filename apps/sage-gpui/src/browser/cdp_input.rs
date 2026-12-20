@@ -35,7 +35,7 @@ impl LiveFrame {
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
         let draw_w = s.draw_width.max(1.0);
         let draw_h = s.draw_height.max(1.0);
-        let edge_bg = sample_right_edge_bg(&image);
+        let edge_bg = sample_right_edge_bg(&image, s.viewport_width);
         Ok(Self {
             image,
             title: s.title,
@@ -55,14 +55,17 @@ impl LiveFrame {
     }
 }
 
-fn sample_right_edge_bg(img: &RenderImage) -> Option<gpui::Rgba> {
+fn sample_right_edge_bg(img: &RenderImage, css_width: u32) -> Option<gpui::Rgba> {
     let sz = img.size(0);
     let (w, h) = (u32::from(sz.width) as usize, u32::from(sz.height) as usize);
     let bgra = img.as_bytes(0)?;
-    if w < 2 || h < 8 || bgra.len() < w * h * 4 {
+    if w < 4 || h < 8 || bgra.len() < w * h * 4 {
         return None;
     }
-    let x = w - 2;
+    // Inset past Chromium's ~15-17 CSS px vertical scrollbar gutter into real page content.
+    let scale = (w as f64 / f64::from(css_width.max(1))).clamp(0.5, 4.0);
+    let inset = (24.0 * scale).round() as usize;
+    let x = w.saturating_sub(inset.max(2)).min(w - 1);
     let (mut r, mut g, mut b) = ([0u8; 7], [0u8; 7], [0u8; 7]);
     for i in 0..7 {
         let y = ((i + 1) * h) / 8;

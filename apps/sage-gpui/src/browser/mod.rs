@@ -192,6 +192,7 @@ pub struct BrowserPane {
     pub(super) worker_task: Option<Task<()>>,
     pub(super) resize_task: Option<Task<()>>,
     pub(super) resize_trailing_pending: bool,
+    pub(super) pending_wake_capture: bool,
     pub(super) history_flush_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,

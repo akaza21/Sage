@@ -123,6 +123,7 @@ impl BrowserPane {
     ) {
         self.display_scale = display_scale.clamp(1.0, 4.0);
         self.sync_desktop_viewport_if_needed(cx);
+        self.flush_pending_wake_capture(cx);
     }
 
     pub(super) fn sync_desktop_viewport_if_needed(&mut self, cx: &mut Context<Self>) {
@@ -151,9 +152,7 @@ impl BrowserPane {
             return;
         }
         if self.resize_task.is_some() {
-            if !std::mem::replace(&mut self.resize_trailing_pending, true) {
-                cx.notify();
-            }
+            self.resize_trailing_pending = true;
             return;
         }
         self.send_desktop_viewport(next, cx);
@@ -167,30 +166,31 @@ impl BrowserPane {
         self.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
         self.last_synced_display_scale = vp.display_scale;
         self.resize_trailing_pending = false;
+        self.pending_wake_capture = false;
         self.send_worker(WorkerCommand::SetViewport(vp));
         self.resize_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SYNC_INTERVAL).await;
             let _ = this.update(cx, |this, cx| this.finish_resize_cooldown(cx));
         }));
-        cx.notify();
     }
 
     fn finish_resize_cooldown(&mut self, cx: &mut Context<Self>) {
         self.resize_task = None;
         let pending = std::mem::take(&mut self.resize_trailing_pending);
-        if !pending || self.viewport != DeviceViewport::Desktop || !self.visible || self.frozen {
+        if !pending
+            || self.viewport != DeviceViewport::Desktop
+            || !self.visible
+            || self.frozen
+            || self.worker.is_none()
+        {
             return;
         }
-        if self.worker.is_some() {
-            let next = self.effective_viewport();
-            let vp_diff = self.last_synced_desktop_vp != Some((next.css_width, next.css_height));
-            let scale_diff = (self.last_synced_display_scale - next.display_scale).abs() > 0.01;
-            if vp_diff || scale_diff {
-                self.send_desktop_viewport(next, cx);
-                return;
-            }
+        let next = self.effective_viewport();
+        let vp_diff = self.last_synced_desktop_vp != Some((next.css_width, next.css_height));
+        let scale_diff = (self.last_synced_display_scale - next.display_scale).abs() > 0.01;
+        if vp_diff || scale_diff {
+            self.send_desktop_viewport(next, cx);
         }
-        cx.notify();
     }
 
     pub(super) fn cleanup_on_release(&mut self, cx: &mut gpui::App) {
@@ -335,6 +335,7 @@ impl BrowserPane {
     fn apply_viewport_change(&mut self, cx: &mut Context<Self>) {
         self.resize_task = None;
         self.resize_trailing_pending = false;
+        self.pending_wake_capture = false;
         let viewport = self.effective_viewport();
         self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
             .then_some((viewport.css_width, viewport.css_height));

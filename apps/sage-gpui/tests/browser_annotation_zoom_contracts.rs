@@ -894,16 +894,22 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// PR03-P3-7 contract: continuous Desktop widen/narrow drag fills the pane with zero right-edge
-/// gap, throttles `SetViewport` (leading + bounded trailing), settles crisp 1:1 with accurate
-/// right-edge click mapping, and coalesces wake `CaptureFrame` into a queued `SetViewport`.
+/// PR03-P3-7 contract: continuous Desktop widen/narrow drag stays 1:1 left-anchored (never
+/// stretches or squishes), throttles `SetViewport` (leading + bounded trailing), samples content
+/// `edge_bg` past Chromium's vertical scrollbar, preserves right-edge click mapping, and coalesces
+/// wake `CaptureFrame` / `SetViewport` on both real right-pane wake orders with post-wake resize.
 #[gpui::test]
-fn p3_7_drag_resize_fills_pane_throttles_cdp_and_coalesces_wake_capture(
-    cx: &mut gpui::TestAppContext,
-) {
+fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui::TestAppContext) {
     let _serial = serial_shared_host();
     let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-p3-7", 71);
-    let addr = serve_loopback(|_| {
+    let addr = serve_loopback(|path| {
+        if path == "/dark-scroll" {
+            return (
+                "text/html",
+                "<!doctype html><html><head><title>DARK</title></head>\
+                 <body style='margin:0;height:3000px;background:#102030'>scroll</body></html>",
+            );
+        }
         (
             "text/html",
             concat!(
@@ -931,16 +937,22 @@ fn p3_7_drag_resize_fills_pane_throttles_cdp_and_coalesces_wake_capture(
     assert!(wait_for(&mut vcx, 10, |v| {
         nums(v).is_some_and(|(w, _)| w.abs_diff(420) <= 4)
     }));
+    let light_bg = bp.read_with(&vcx, |b, _| b.live_frame_edge_bg()).unwrap();
+    assert!(light_bg.r > 0.9 && light_bg.g > 0.9 && light_bg.b > 0.9);
     let caps0 = bp.read_with(&vcx, |b, _| b.screenshot_capture_count());
     for w in [500.0f32, 580.0, 660.0, 740.0, 820.0] {
         vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(700.0)));
         pump_frame(&mut vcx);
-        pump_frame(&mut vcx);
-        let fw = f32::from(vcx.debug_bounds("browser-live-frame").unwrap().size.width);
         let iw = f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width);
+        let px_w = u32::from(
+            bp.read_with(&vcx, |b, _| b.preview_thumbnail())
+                .unwrap()
+                .size(0)
+                .width,
+        ) as f32;
         assert!(
-            iw + 1.0 >= fw,
-            "widen {w}: img ({iw}) must cover frame ({fw})"
+            (iw - px_w).abs() <= 2.0,
+            "widen {w}: img ({iw}) must stay 1:1 with frame ({px_w})"
         );
         vcx.executor().advance_clock(Duration::from_millis(15));
     }
@@ -957,8 +969,11 @@ fn p3_7_drag_resize_fills_pane_throttles_cdp_and_coalesces_wake_capture(
         (1..=2).contains(&drag_caps),
         "5-step drag must throttle CDP (got {drag_caps})"
     );
-    let settled = bp.read_with(&vcx, |b, _| b.preview_thumbnail()).unwrap();
-    assert!(u32::from(settled.size(0).width).abs_diff(820) <= 4);
+    let settled_iw = f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width);
+    assert!(
+        (settled_iw - 820.0).abs() <= 4.0,
+        "settled 1:1 width ({settled_iw})"
+    );
     let fb = vcx.debug_bounds("browser-live-frame").unwrap();
     let pt = gpui::point(
         fb.origin.x + fb.size.width - gpui::px(24.0),
@@ -966,37 +981,62 @@ fn p3_7_drag_resize_fills_pane_throttles_cdp_and_coalesces_wake_capture(
     );
     vcx.simulate_mouse_down(pt, gpui::MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_up(pt, gpui::MouseButton::Left, Modifiers::none());
-    assert!(wait_for(&mut vcx, 10, |v| {
-        nums(v).is_some_and(|(_, h)| h == 1)
-    }));
+    assert!(wait_for(&mut vcx, 10, |v| nums(v).is_some_and(|(_, h)| h == 1)));
+    // BD-3: while stale 820 px frame sits inside narrowed 520 px pane, img stays un-squished >= 816 px.
     vcx.executor().advance_clock(Duration::from_millis(120));
     vcx.simulate_resize(gpui::size(gpui::px(520.0), gpui::px(700.0)));
     pump_frame(&mut vcx);
-    assert!(f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width) >= 519.0);
-    assert!(wait_for(&mut vcx, 10, |v| {
-        nums(v).is_some_and(|(w, _)| w.abs_diff(520) <= 4)
-    }));
-    bp.update(&mut vcx, |b, cx| {
-        b.set_visible(false, cx);
-        b.set_frozen(true, cx);
+    assert!(f32::from(vcx.debug_bounds("browser-live-frame").unwrap().size.width) <= 524.0);
+    assert!(f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width) >= 816.0);
+    assert!(wait_for(&mut vcx, 10, |v| nums(v)
+        .is_some_and(|(w, _)| w.abs_diff(520) <= 4)));
+    assert!(
+        (f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width) - 520.0).abs() <= 4.0
+    );
+    // BD-2: drive both real right-pane wake orders when the window resized while hidden behind
+    // Settings (pane not laid out while hidden, so new bounds arrive on the first post-wake draw).
+    for (wake_frozen_first, next_w) in [(true, 720.0f32), (false, 640.0f32)] {
+        bp.update(&mut vcx, |b, cx| {
+            b.set_visible(false, cx);
+            b.set_frozen(true, cx);
+        });
+        pump_frame(&mut vcx);
+        std::thread::sleep(Duration::from_millis(100));
+        let caps = bp.read_with(&vcx, |b, _| b.screenshot_capture_count());
+        // Resize window without drawing the hidden pane, matching an unmounted pane behind Settings.
+        vcx.simulate_resize(gpui::size(gpui::px(next_w), gpui::px(700.0)));
+        bp.update(&mut vcx, |b, cx| {
+            if wake_frozen_first {
+                b.set_frozen(false, cx);
+                b.set_visible(true, cx);
+            } else {
+                b.set_visible(true, cx);
+                b.set_frozen(false, cx);
+            }
+        });
+        pump_frame(&mut vcx);
+        assert!(wait_for(&mut vcx, 10, |v| {
+            nums(v).is_some_and(|(w, _)| w.abs_diff(next_w as u32) <= 4)
+        }));
+        std::thread::sleep(Duration::from_millis(150));
+        pump_frame(&mut vcx);
+        let got = bp.read_with(&vcx, |b, _| b.screenshot_capture_count()) - caps;
+        assert_eq!(
+            got, 1,
+            "wake_frozen_first={wake_frozen_first} next_w={next_w}: expected 1 capture, got {got}"
+        );
+    }
+    // BD-5: scrollable dark page with real scrollbar samples dark #102030 content, not scrollbar grey.
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/dark-scroll"), w, cx)
     });
-    pump_frame(&mut vcx);
-    std::thread::sleep(Duration::from_millis(100));
-    vcx.simulate_resize(gpui::size(gpui::px(720.0), gpui::px(700.0)));
-    pump_frame(&mut vcx);
-    let caps1 = bp.read_with(&vcx, |b, _| b.screenshot_capture_count());
-    bp.update(&mut vcx, |b, cx| {
-        b.set_visible(true, cx);
-        b.set_frozen(false, cx);
-    });
     assert!(wait_for(&mut vcx, 10, |v| {
-        nums(v).is_some_and(|(w, _)| w.abs_diff(720) <= 4)
+        bp.read_with(v, |b, _| b.tab_title().as_deref() == Some("DARK"))
     }));
-    std::thread::sleep(Duration::from_millis(150));
-    pump_frame(&mut vcx);
-    assert_eq!(
-        bp.read_with(&vcx, |b, _| b.screenshot_capture_count()) - caps1,
-        1
+    let dark_bg = bp.read_with(&vcx, |b, _| b.live_frame_edge_bg()).unwrap();
+    assert!(
+        dark_bg.r < 0.15 && dark_bg.g < 0.25 && dark_bg.b < 0.30,
+        "scrollable dark page edge_bg must skip scrollbar and match #102030 (got {dark_bg:?})"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
