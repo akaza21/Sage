@@ -2,10 +2,12 @@
 //! Each theme pairs a surface palette with a harmonious accent so every preset looks
 //! intentional out of the box without raw manual accent swatch tweaking.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    rgb,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
@@ -121,24 +123,71 @@ pub fn active_curated_theme_id(
     }
 }
 
-/// Renders the 5 cohesive curated theme cards with mini surface + accent visual swatches.
+/// Minimum theme card track width (`>= 96 px` mini preview + `16 px` padding + breathing room).
+const CURATED_THEME_CARD_MIN_W: f32 = 120.0;
+const THEME_GRID_GAP: f32 = 10.0;
+
+/// Picks an equal-track column count (`3`, `2`, or `1`) from the grid's laid-out width so
+/// every card (including `System` on the trailing row) shares identical width and stays
+/// `>= CURATED_THEME_CARD_MIN_W`.
+pub(crate) fn curated_theme_grid_cols(available_w: f32) -> u16 {
+    if available_w >= CURATED_THEME_CARD_MIN_W * 3.0 + THEME_GRID_GAP * 2.0 {
+        3
+    } else if available_w >= CURATED_THEME_CARD_MIN_W * 2.0 + THEME_GRID_GAP {
+        2
+    } else {
+        1
+    }
+}
+
+/// Renders the 5 cohesive curated theme cards in a responsive equal-track grid (`3` / `2` / `1`
+/// columns) sized from the grid's actual laid-out width (not viewport chrome estimates).
+/// Calls `on_cols_change` on the next frame only when the column count changes (zero layout loop).
 pub(crate) fn render_curated_theme_grid(
     id_prefix: &'static str,
     active_id: &str,
+    cols: u16,
     palette: SagePalette,
+    on_cols_change: impl Fn(u16, &mut App) + 'static,
     on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    h_flex()
+    let cols = cols.clamp(1, 3);
+    let on_cols_change = Rc::new(on_cols_change);
+    let width_probe = canvas(
+        move |bounds, _, cx| {
+            let cur_w = f32::from(bounds.size.width);
+            if cur_w <= 1.0 {
+                return;
+            }
+            let next = curated_theme_grid_cols(cur_w);
+            if next != cols {
+                let cb = Rc::clone(&on_cols_change);
+                cx.defer(move |cx| cb(next, cx));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0();
+
+    div()
+        .relative()
         .w_full()
-        .flex_wrap()
-        .gap(px(10.0))
-        .children(CURATED_THEMES.iter().copied().map(|theme| {
-            let selected = active_id == theme.id;
-            let cb = on_select.clone();
-            render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
-                cb(theme, win, cx);
-            })
-        }))
+        .child(width_probe)
+        .child(
+            div()
+                .grid()
+                .grid_cols(cols)
+                .w_full()
+                .gap(px(THEME_GRID_GAP))
+                .children(CURATED_THEMES.iter().copied().map(|theme| {
+                    let selected = active_id == theme.id;
+                    let cb = on_select.clone();
+                    render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
+                        cb(theme, win, cx);
+                    })
+                })),
+        )
         .into_any_element()
 }
 
@@ -263,10 +312,13 @@ fn render_theme_tile(
             .into_any_element()
     };
 
+    let tile_id = SharedString::from(format!("{id_prefix}-{}", theme.id));
+    let tile_sel = tile_id.clone();
     v_flex()
-        .id(SharedString::from(format!("{id_prefix}-{}", theme.id)))
-        .flex_1()
-        .min_w(px(148.0))
+        .id(tile_id)
+        .debug_selector(move || tile_sel.to_string())
+        .w_full()
+        .min_w_0()
         .p(px(8.0))
         .gap(px(7.0))
         .rounded(px(9.0))

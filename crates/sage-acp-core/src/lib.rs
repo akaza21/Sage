@@ -173,8 +173,8 @@ pub use host_browse::{
     admitted_browse_href_from_tool, browse_tool_summary,
 };
 pub use host_tools::{
-    AGENTS_MCP_SERVER_NAME, ARTIFACT_TOOL_NAMES, ARTIFACTS_MCP_SERVER_NAME, ArtifactCapability,
-    ArtifactToolError, HELPER_ARGUMENT, is_agents_tool,
+    AGENTS_MCP_SERVER_NAME, AGENTS_TOOL_NAMES, ARTIFACT_TOOL_NAMES, ARTIFACTS_MCP_SERVER_NAME,
+    ArtifactCapability, ArtifactToolError, HELPER_ARGUMENT, is_agents_tool,
 };
 pub use intent_validation::{IntentError, IntentSnapshot, validate_base_intent};
 pub use later_permission::{LaterPermissionError, resolve_later_permission};

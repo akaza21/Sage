@@ -9,13 +9,14 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::RailSessionStatus;
-use sage_workbench_store::{ChatPullRequest, PullRequestState};
+use sage_workbench_store::{PullRequestRecord, PullRequestState};
 
 use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::inbox_projection::resolve_chat_brand;
 use super::state_ops::SidebarSnapshot;
 use crate::agent::brand_color;
+use crate::shell::overview_git_model::{pr_state_color, pr_state_label};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) struct ThreadHoverInfo<'a> {
@@ -26,7 +27,7 @@ pub(super) struct ThreadHoverInfo<'a> {
     pub harness_name: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub age: &'a str,
-    pub pr: Option<&'a ChatPullRequest>,
+    pub pr: Option<&'a PullRequestRecord>,
     pub pr_focused: bool,
     pub left_anchor_px: f32,
     pub top_anchor_px: f32,
@@ -61,13 +62,7 @@ pub(super) fn pr_state_style(
     state: PullRequestState,
     palette: SagePalette,
 ) -> (&'static str, gpui::Hsla) {
-    match state {
-        PullRequestState::Open => ("Open", palette.success),
-        PullRequestState::Merged => ("Merged", palette.brand_antigravity),
-        PullRequestState::Draft => ("Draft", palette.text_muted),
-        PullRequestState::Closed => ("Closed", palette.danger),
-        PullRequestState::Unknown => ("PR", palette.text_secondary),
-    }
+    (pr_state_label(state), pr_state_color(state, &palette))
 }
 
 pub(super) fn render_thread_hover_popover(
@@ -235,7 +230,7 @@ pub(super) fn render_thread_hover_popover(
     .into_any_element()
 }
 
-fn render_pr_card(pr: &ChatPullRequest, palette: SagePalette) -> gpui::Div {
+fn render_pr_card(pr: &PullRequestRecord, palette: SagePalette) -> gpui::Div {
     let (st_lbl, st_col) = pr_state_style(pr.state, palette);
     let branches = match (pr.head_ref.as_deref(), pr.base_ref.as_deref()) {
         (Some(h), Some(b)) => Some(format!("{h} → {b}")),

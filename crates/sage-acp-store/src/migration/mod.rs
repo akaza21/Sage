@@ -6,6 +6,7 @@ pub(crate) mod chat_project_move_guard;
 pub(crate) mod child_thread_states;
 pub(crate) mod config_choices;
 pub(crate) mod delegation_and_limits;
+pub(crate) mod delegation_delivery;
 pub(crate) mod file_artifact;
 pub(crate) mod fingerprint;
 #[cfg(any(test, feature = "test-support"))]

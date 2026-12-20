@@ -1,0 +1,284 @@
+//! Per-project Git status snapshots. Requests for one project coalesce: while
+//! a run is queued every request joins it; while it runs, requests collapse
+//! into exactly one follow-up run. Every stored snapshot takes the next value
+//! of one global, monotone generation, so a consumer can always drop an
+//! older snapshot.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use sage_domain::repository::ProjectRepositoryStatus;
+use sage_git::change_stamp::change_stamp;
+use sage_workspace::Workspace;
+use tokio::sync::watch;
+
+use crate::{BranchHint, Inner, RepoStateEvent, RepoStateService, branch_hint};
+
+/// Matches `sage-git`'s status cache (`MAX_CACHED_REPOS`).
+const MAX_PROJECTS: usize = 32;
+/// Watcher and edit bursts settle before one status run.
+const BURST_DEBOUNCE: Duration = Duration::from_millis(250);
+/// Requests that land together (a turn ending while a rail action re-reads) share one run.
+const COALESCE_WINDOW: Duration = Duration::from_millis(10);
+
+/// One project's Git status as of `generation`.
+#[derive(Debug)]
+pub struct ProjectRepoSnapshot {
+    pub project_id: String,
+    pub generation: u64,
+    pub status: ProjectRepositoryStatus,
+    /// `change_stamp` of each root, taken just before the status run.
+    stamps: Vec<(String, u64)>,
+}
+
+/// Why a refresh was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshReason {
+    ProjectActivated,
+    TurnSettled,
+    GitMutation,
+    /// A file save or Explorer create/rename/trash inside Sage.
+    WorkspaceEdit,
+    FileWatch,
+    Focus,
+    UserRefresh,
+}
+
+impl RefreshReason {
+    fn debounce(self) -> Duration {
+        match self {
+            Self::FileWatch | Self::WorkspaceEdit => BURST_DEBOUNCE,
+            _ => COALESCE_WINDOW,
+        }
+    }
+}
+
+enum Phase {
+    Idle,
+    Queued,
+    Running { rerun: bool },
+}
+
+struct Entry {
+    snapshot: Option<Arc<ProjectRepoSnapshot>>,
+    phase: Phase,
+    used: u64,
+    runs: watch::Sender<u64>,
+}
+
+#[derive(Default)]
+pub(crate) struct GitStates {
+    entries: Mutex<HashMap<String, Entry>>,
+    generation: AtomicU64,
+    clock: AtomicU64,
+}
+
+impl GitStates {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn snapshot(&self, project_id: &str) -> Option<Arc<ProjectRepoSnapshot>> {
+        self.lock()
+            .get(project_id)
+            .and_then(|entry| entry.snapshot.clone())
+    }
+}
+
+impl RepoStateService {
+    /// The last snapshot of `project_id`. Never blocks and never starts Git.
+    pub fn snapshot(&self, project_id: &str) -> Option<Arc<ProjectRepoSnapshot>> {
+        self.inner().git.snapshot(project_id)
+    }
+
+    /// True while a status run for `project_id` is queued or running.
+    pub fn is_refreshing(&self, project_id: &str) -> bool {
+        self.inner()
+            .git
+            .lock()
+            .get(project_id)
+            .is_some_and(|entry| !matches!(entry.phase, Phase::Idle))
+    }
+
+    /// Asks for a fresh snapshot; returns at once. The result arrives as
+    /// [`RepoStateEvent::GitChanged`].
+    pub fn refresh(&self, project_id: &str, reason: RefreshReason) {
+        request(self.inner(), project_id, reason);
+    }
+
+    /// [`Self::refresh`], then waits for a run that started after this call.
+    pub async fn refresh_and_wait(
+        &self,
+        project_id: &str,
+        reason: RefreshReason,
+    ) -> Option<Arc<ProjectRepoSnapshot>> {
+        let (mut runs, target) = request(self.inner(), project_id, reason);
+        let _ = runs.wait_for(|done| *done >= target).await;
+        self.snapshot(project_id)
+    }
+
+    /// Refreshes only when a root's `change_stamp` moved since the last
+    /// snapshot (a spawn-free check). Returns whether a refresh ran.
+    pub async fn revalidate(&self, project_id: &str) -> bool {
+        let inner = Arc::clone(self.inner());
+        let id = project_id.to_owned();
+        let changed = tokio::task::spawn_blocking(move || {
+            let Some(snapshot) = inner.git.snapshot(&id) else {
+                return true;
+            };
+            let Ok(roots) = (inner.roots)(&id) else {
+                return false;
+            };
+            roots.len() != snapshot.stamps.len()
+                || roots.iter().any(|root| {
+                    let held = snapshot.stamps.iter().find(|(rid, _)| *rid == root.root_id);
+                    held.map(|(_, stamp)| *stamp) != Some(change_stamp(&root.path))
+                })
+        })
+        .await
+        .unwrap_or(false);
+        if changed {
+            self.refresh_and_wait(project_id, RefreshReason::Focus)
+                .await;
+        }
+        changed
+    }
+
+    /// [`Self::revalidate`] without waiting.
+    pub fn refresh_if_changed(&self, project_id: &str) {
+        let service = self.clone();
+        let id = project_id.to_owned();
+        self.inner().runtime.spawn(async move {
+            service.revalidate(&id).await;
+        });
+    }
+
+    /// The first root's `HEAD`, read without Git. Reads the root list, so
+    /// call it off the UI thread.
+    pub fn project_branch_hint(&self, project_id: &str) -> Option<BranchHint> {
+        let roots = (self.inner().roots)(project_id).ok()?;
+        roots.iter().find_map(|root| branch_hint(&root.path))
+    }
+}
+
+fn request(
+    inner: &Arc<Inner>,
+    project_id: &str,
+    reason: RefreshReason,
+) -> (watch::Receiver<u64>, u64) {
+    let mut entries = inner.git.lock();
+    if entries.len() >= MAX_PROJECTS && !entries.contains_key(project_id) {
+        let idle = entries
+            .iter()
+            .filter(|(_, e)| matches!(e.phase, Phase::Idle))
+            .min_by_key(|(_, e)| e.used)
+            .map(|(id, _)| id.clone());
+        if let Some(id) = idle {
+            entries.remove(&id);
+        }
+    }
+    let used = inner.git.clock.fetch_add(1, Ordering::Relaxed);
+    let entry = entries
+        .entry(project_id.to_owned())
+        .or_insert_with(|| Entry {
+            snapshot: None,
+            phase: Phase::Idle,
+            used,
+            runs: watch::channel(0).0,
+        });
+    entry.used = used;
+    let done = *entry.runs.borrow();
+    let target = match &mut entry.phase {
+        Phase::Idle => {
+            entry.phase = Phase::Queued;
+            inner.runtime.spawn(run(
+                Arc::clone(inner),
+                project_id.to_owned(),
+                reason.debounce(),
+            ));
+            done + 1
+        }
+        Phase::Queued => done + 1,
+        Phase::Running { rerun } => {
+            *rerun = true;
+            done + 2
+        }
+    };
+    (entry.runs.subscribe(), target)
+}
+
+async fn run(inner: Arc<Inner>, project_id: String, delay: Duration) {
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    loop {
+        if let Some(entry) = inner.git.lock().get_mut(&project_id) {
+            entry.phase = Phase::Running { rerun: false };
+        }
+        let computed = compute(&inner, &project_id).await;
+        let mut entries = inner.git.lock();
+        let Some(entry) = entries.get_mut(&project_id) else {
+            return;
+        };
+        let generation = computed.map(|(status, stamps)| {
+            let generation = inner.git.generation.fetch_add(1, Ordering::AcqRel) + 1;
+            entry.snapshot = Some(Arc::new(ProjectRepoSnapshot {
+                project_id: project_id.clone(),
+                generation,
+                status,
+                stamps,
+            }));
+            generation
+        });
+        entry.runs.send_modify(|done| *done += 1);
+        let rerun = matches!(entry.phase, Phase::Running { rerun: true });
+        entry.phase = if rerun { Phase::Queued } else { Phase::Idle };
+        drop(entries);
+        if let Some(generation) = generation {
+            inner.emit(RepoStateEvent::GitChanged {
+                project_id: project_id.clone(),
+                generation,
+            });
+        }
+        if !rerun {
+            return;
+        }
+    }
+}
+
+type RootPairs = Vec<(String, Result<Workspace, String>)>;
+
+async fn compute(
+    inner: &Arc<Inner>,
+    project_id: &str,
+) -> Option<(ProjectRepositoryStatus, Vec<(String, u64)>)> {
+    let resolver = Arc::clone(&inner.roots);
+    let id = project_id.to_owned();
+    let (pairs, stamps): (RootPairs, Vec<(String, u64)>) = tokio::task::spawn_blocking(move || {
+        let roots = resolver(&id).ok()?;
+        let stamps = roots
+            .iter()
+            .map(|root| (root.root_id.clone(), change_stamp(&root.path)))
+            .collect();
+        let pairs = roots
+            .into_iter()
+            .map(|root| {
+                let workspace = Workspace::open(&id, &root.root_id, &root.path)
+                    .map_err(|error| error.to_string());
+                (root.root_id, workspace)
+            })
+            .collect();
+        Some((pairs, stamps))
+    })
+    .await
+    .ok()??;
+    Some((sage_git::project_status(pairs).await, stamps))
+}

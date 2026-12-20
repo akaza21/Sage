@@ -12,6 +12,7 @@ use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
 /// unless a Sage-owned native dialog (such as a PNG/SVG save prompt) caused the blur (`T3`).
 pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
+    state.read(cx).repo_window_focus(false);
     crate::popover::PopoverDismissRegistry::dismiss_all(cx);
     if crate::native_dialog::active_native_dialog_count() == 0 {
         state.update(cx, |s, cx| {
@@ -20,9 +21,11 @@ pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
     }
 }
 
-/// On window focus, runs the metadata-only harness binary check and quietly says which harness
-/// updated; running chats keep their session until restarted (`H4`).
+/// On window focus, revalidates Git state spawn-free, runs the metadata-only harness binary
+/// check and quietly says which harness updated; running chats keep their session until
+/// restarted (`H4`).
 pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
+    state.read(cx).repo_window_focus(true);
     let updated = state.read(cx).runtime.recheck_harness_binaries();
     if updated.is_empty() {
         return;

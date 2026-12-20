@@ -6,16 +6,15 @@
 //!    when >15 changes or grouped folders exist, collapsing 297 `dist/` files into 1 collapsed
 //!    folder row while auto-expanding matching folders when filtering.
 //! 2. `filter_change_refs` performs case-insensitive, multi-token path filtering across 300+ files.
-//! 3. `format_scm_header_title`, `format_group_count`, `format_branch_changed_label`, and
+//! 3. `format_scm_header_title`, `format_group_count`, and
 //!    `format_right_pane_changes_count` display honest `300+` labels when truncated.
 
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::rail_git_tree::{
     ScmViewMode, build_folder_groups, effective_folder_collapsed, filter_change_refs,
-    format_branch_changed_label, format_group_count, format_right_pane_changes_count,
-    format_scm_header_title, resolve_scm_view_mode, truncated_cap_banner_text,
-    truncated_group_flags,
+    format_group_count, format_right_pane_changes_count, format_scm_header_title,
+    resolve_scm_view_mode, truncated_cap_banner_text, truncated_group_flags,
 };
 use sage_gpui::runtime::MAX_GIT_CHANGES;
 
@@ -188,15 +187,6 @@ fn truncated_300_plus_formatting_is_honest_across_all_surfaces() {
     assert_eq!(format_group_count(300, 300, true, false), "300+");
     assert_eq!(format_group_count(2, 297, true, true), "2 / 297+");
     assert_eq!(format_group_count(5, 12, false, true), "5 / 12");
-
-    assert_eq!(
-        format_branch_changed_label(300, MAX_GIT_CHANGES, true),
-        "300+ changed"
-    );
-    assert_eq!(
-        format_branch_changed_label(4, MAX_GIT_CHANGES, false),
-        "4 changed"
-    );
 
     assert_eq!(
         format_right_pane_changes_count(300, MAX_GIT_CHANGES, true),

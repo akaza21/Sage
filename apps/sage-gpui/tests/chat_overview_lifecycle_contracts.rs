@@ -1,8 +1,11 @@
-//! Black-box GPUI contracts for PR #722:
+//! Black-box GPUI contracts for Overview, Branch switcher, and Appearance polish:
 //! 1. `PR05-PRE-1`: Clicking toast cards or their `X` buttons never dismisses open modals.
-//! 2. `PR06d-R1-O7` + Owner directive: Overview `Artifacts` excludes `Changed Files`, and both
-//!    Overview toggle icons (`titlebar-overview` and narrow `hdr-overview-primary`) paint zero
-//!    accent-colored numeric badge quads in the rendered GPUI scene.
+//! 2. `PR06d-R1-O7` + `O3-7` + Owner directives: Overview `Artifacts` excludes `Changed Files`,
+//!    shows the true total count (`7`) past the 5-row cap, keeps a single clean titlebar Overview
+//!    icon with zero duplicate chat-header icon, renders Source Control icon + PR rows, omits the
+//!    orange `changed` text in the branch switcher, and keeps all 5 theme cards equal width with
+//!    a `>= 120 px` floor across Settings modal (`1280`/`946`/`800`/`640 px`) and the Editor
+//!    Settings tab beside a wide tool rail and docked review drawer.
 
 use std::path::PathBuf;
 
@@ -19,11 +22,12 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
 use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, WorkbenchState};
-use sage_ui_model::ChatViewModelCache;
-use sage_workbench_store::UiTheme;
+use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, SettingsSection, WorkbenchState};
+use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode, EditorReviewIntent};
+use sage_workbench_store::{PullRequestRecord, PullRequestState, UiTheme};
 
 struct Host(gpui::Entity<WorkbenchView>);
 
@@ -272,15 +276,7 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     );
     assert!(bench.vcx.debug_bounds("ov-art-0").is_none());
 
-    for (id, kind, content, now_ms) in [
-        ("art-1", ArtifactKind::Markdown, "# One", 1_000),
-        (
-            "art-2",
-            ArtifactKind::Html,
-            "<html><body>Two</body></html>",
-            2_000,
-        ),
-    ] {
+    let add_art = |id: &str, kind, content: &str, now_ms| {
         bench
             .rt
             .upsert_chat_artifact(&CreateArtifactInput {
@@ -297,29 +293,130 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
                 now_ms,
             })
             .unwrap();
-    }
-    let ev = BackendEvent::ArtifactsChanged {
-        project_id: bench.project_id.clone(),
-        chat_id: chat_a,
     };
+    add_art("art-1", ArtifactKind::Markdown, "# One", 1_000);
+    add_art("art-2", ArtifactKind::Html, "<html>Two</html>", 2_000);
+    let sync_arts = |vcx: &mut VisualTestContext| {
+        let ev = BackendEvent::ArtifactsChanged {
+            project_id: bench.project_id.clone(),
+            chat_id: chat_a.clone(),
+        };
+        bench.state.update(vcx, |s, cx| {
+            s.handle_backend_event(ev, cx);
+            s.right_pane_open = false;
+            cx.notify();
+        });
+        settle(vcx);
+    };
+    sync_arts(bench.vcx);
+    for sel in [
+        "overview-panel",
+        "ov-surf-changes-diff",
+        "ov-art-0",
+        "ov-art-1",
+    ] {
+        assert!(bench.vcx.debug_bounds(sel).is_some(), "{sel}");
+    }
+    assert!(bench.vcx.debug_bounds("ov-art-2").is_none());
+
+    // O3-7: 7 total artifacts cap rows at 5 while the header pill reports `"7"`.
+    for i in 3..=7 {
+        add_art(
+            &format!("art-{i}"),
+            ArtifactKind::Markdown,
+            "# A",
+            i * 1_000,
+        );
+    }
+    sync_arts(bench.vcx);
+    assert!(bench.vcx.debug_bounds("ov-art-4").is_some());
+    assert!(bench.vcx.debug_bounds("ov-art-5").is_none());
+    assert!(bench.vcx.debug_bounds("ov-artifacts-count-7").is_some());
+    assert!(bench.vcx.debug_bounds("ov-artifacts-count-5").is_none());
+
+    // Directives 2, 3, 4: Source Control header icon, PR icon rows without right-hand text pills,
+    // and branch switcher popover omitting the dirty-count banner (repo label keeps full width).
+    let pr = |number, title: &str, state| PullRequestRecord {
+        host: "github.com".into(),
+        repo: "octo/sage".into(),
+        number,
+        title: Some(title.into()),
+        url: format!("https://github.com/octo/sage/pull/{number}"),
+        state,
+        ..Default::default()
+    };
+    let mut clean_root = sage_domain::repository::RootRepositoryStatus::not_repository("root-a", 1);
+    clean_root.state = "repository".into();
+    clean_root.branch = Some("main".into());
     bench.state.update(bench.vcx, |s, cx| {
-        s.handle_backend_event(ev, cx);
-        s.right_pane_open = false;
+        s.repositories.roots = vec![clean_root.clone()];
+        s.repositories.truncated = false;
+        s.chat_pull_requests.insert(
+            chat_a.clone(),
+            vec![
+                pr(101, "Open fix", PullRequestState::Open),
+                pr(102, "Merged fix", PullRequestState::Merged),
+            ],
+        );
         cx.notify();
     });
     settle(bench.vcx);
+    assert!(bench.vcx.debug_bounds("ov-git-header-icon").is_some());
+    for (row_s, icon_s, title_s) in [
+        ("ov-pr-0", "ov-pr-icon-0", "ov-pr-title-0"),
+        ("ov-pr-1", "ov-pr-icon-1", "ov-pr-title-1"),
+    ] {
+        let row_b = bench.vcx.debug_bounds(row_s).expect(row_s);
+        let icon_b = bench.vcx.debug_bounds(icon_s).expect(icon_s);
+        let title_b = bench.vcx.debug_bounds(title_s).expect(title_s);
+        assert!(f32::from(icon_b.size.width) >= 12.0 && row_b.contains(&icon_b.center()));
+        assert!(
+            f32::from(row_b.right() - title_b.right()) <= 6.0,
+            "{row_s}: title must reach right padding with no trailing Open/Merged text pill"
+        );
+    }
 
-    assert!(bench.vcx.debug_bounds("overview-panel").is_some());
-    assert!(bench.vcx.debug_bounds("ov-surf-changes-diff").is_some());
-    assert!(bench.vcx.debug_bounds("ov-art-0").is_some());
-    assert!(bench.vcx.debug_bounds("ov-art-1").is_some());
-    assert!(
-        bench.vcx.debug_bounds("ov-art-2").is_none(),
-        "Artifacts section must not append a synthetic Changed Files row"
+    // Measure clean vs 300+-dirty branch popover repo header: with no dirty banner, the repo label
+    // keeps identical width and fills to the 8 px right padding (fails on base where "300+ changed"
+    // reserves ~80 px to the right of the repo label).
+    click_sel(bench.vcx, "comp-foot-branch-primary");
+    let clean_label_w = f32::from(
+        bench
+            .vcx
+            .debug_bounds("br-repo-label-primary")
+            .expect("br-repo-label-primary")
+            .size
+            .width,
     );
+    bench.vcx.simulate_keystrokes("escape");
+    settle(bench.vcx);
 
-    // 2. Owner directive: Neither Titlebar nor narrow header Overview toggle paints an accent
-    //    badge quad in either Dark or Light theme.
+    let mut dirty = clean_root;
+    dirty.changes_overflowed = true;
+    bench.state.update(bench.vcx, |s, cx| {
+        s.repositories.roots = vec![dirty];
+        s.repositories.truncated = true;
+        cx.notify();
+    });
+    settle(bench.vcx);
+    click_sel(bench.vcx, "comp-foot-branch-primary");
+    let row_b = bench
+        .vcx
+        .debug_bounds("br-repo-row-primary")
+        .expect("br-repo-row-primary");
+    let label_b = bench
+        .vcx
+        .debug_bounds("br-repo-label-primary")
+        .expect("br-repo-label-primary");
+    assert!(
+        (f32::from(label_b.size.width) - clean_label_w).abs() <= 0.5
+            && f32::from(row_b.right() - label_b.right()) <= 10.0,
+        "branch popover repo header must not reserve space for a dirty-count banner"
+    );
+    bench.vcx.simulate_keystrokes("escape");
+    settle(bench.vcx);
+
+    // Directive 1: Single clean titlebar Overview icon (no chat-header duplicate) in Dark & Light.
     for theme in [UiTheme::Dark, UiTheme::Light] {
         bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
         bench.state.update(bench.vcx, |s, cx| {
@@ -329,23 +426,18 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
             cx.notify();
         });
         settle(bench.vcx);
-
         let accent = bench.state.read_with(bench.vcx, |s, _| s.palette().accent);
-        assert!(
-            bench.vcx.update(|w, _| w
-                .painted_quads()
+        assert!(bench.vcx.update(|w, _| {
+            w.painted_quads()
                 .into_iter()
-                .any(|q| q.background == Background::from(accent))),
-            "sanity ({theme:?}): painted scene contains palette.accent quads"
-        );
+                .any(|q| q.background == Background::from(accent))
+        }));
         let tb_ov = bench
             .vcx
             .debug_bounds("titlebar-overview")
             .expect("titlebar-overview");
-        assert!(
-            !has_accent_quad_near(bench.vcx, tb_ov, accent),
-            "titlebar Overview icon must not paint an accent badge quad ({theme:?})"
-        );
+        assert!(!has_accent_quad_near(bench.vcx, tb_ov, accent));
+        assert!(bench.vcx.debug_bounds("hdr-overview-primary").is_none());
         click_sel(bench.vcx, "titlebar-overview");
         assert!(!bench.state.read_with(bench.vcx, |s, _| s.overview_open));
         click_sel(bench.vcx, "titlebar-overview");
@@ -357,16 +449,102 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
             cx.notify();
         });
         settle(bench.vcx);
-        let hdr_ov = bench
-            .vcx
-            .debug_bounds("hdr-overview-primary")
-            .expect("hdr-overview-primary");
-        assert!(
-            !has_accent_quad_near(bench.vcx, hdr_ov, accent),
-            "narrow header Overview icon must not paint an accent badge quad ({theme:?})"
-        );
-        click_sel(bench.vcx, "hdr-overview-primary");
+        assert!(bench.vcx.debug_bounds("hdr-overview-primary").is_none());
+        assert!(bench.vcx.debug_bounds("overview-panel").is_none());
+        click_sel(bench.vcx, "titlebar-overview");
         assert!(bench.vcx.debug_bounds("overview-panel").is_some());
-        click_sel(bench.vcx, "hdr-overview-primary");
+        click_sel(bench.vcx, "titlebar-overview");
+        assert!(bench.vcx.debug_bounds("overview-panel").is_none());
     }
+
+    // Directive 6 (`R10` + `R11`): Theme grid measures its actual laid-out width across both
+    // Settings modal (`1280`/`946`/`800` keep 3 + 2 equal cards >= 120 px; `640` wraps cleanly)
+    // and the Editor-mode Settings tab beside a wide tool rail and docked 340 px review drawer.
+    let theme_card_bounds = |vcx: &mut VisualTestContext| -> Vec<(f32, f32)> {
+        [
+            "appearance-theme-linear-charcoal",
+            "appearance-theme-obsidian",
+            "appearance-theme-warm-slate",
+            "appearance-theme-light",
+            "appearance-theme-system",
+        ]
+        .into_iter()
+        .map(|sel| {
+            let b = vcx.debug_bounds(sel).expect(sel);
+            (f32::from(b.size.width), f32::from(b.origin.y))
+        })
+        .collect()
+    };
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Appearance, cx)
+    });
+    for w in [1280.0_f32, 946.0_f32, 800.0_f32, 640.0_f32] {
+        bench.vcx.simulate_resize(size(px(w), px(760.0)));
+        settle(bench.vcx);
+        let cards = theme_card_bounds(bench.vcx);
+        let w0 = cards[0].0;
+        assert!(
+            w0 >= 120.0 && cards.iter().all(|&(cw, _)| (cw - w0).abs() <= 1.0),
+            "modal {w}px: {cards:?}"
+        );
+        if w >= 800.0 {
+            assert!(
+                (cards[1].1 - cards[0].1).abs() <= 1.0
+                    && (cards[2].1 - cards[0].1).abs() <= 1.0
+                    && cards[3].1 > cards[0].1 + 10.0
+                    && (cards[4].1 - cards[3].1).abs() <= 1.0,
+                "modal {w}px must render 3 + 2 equal cards: {cards:?}"
+            );
+        }
+    }
+
+    // Editor-mode Settings tab host (`R10`): real width beside tool rail + docked review drawer.
+    let editor_root_id = bench.state.read_with(bench.vcx, |s, _| {
+        s.active_project.as_ref().unwrap().roots[0].id.clone()
+    });
+    bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.overlay = None;
+        s.sidebar_collapsed = false;
+        s.enter_editor_review_for_file(
+            ResourceRef {
+                root_id: editor_root_id.clone(),
+                relative_path: "src/lib.rs".into(),
+            },
+            cx,
+        );
+        s.dispatch_review_intent(
+            EditorReviewIntent::SetPopoverMode {
+                popover_mode: EditorChatPopoverMode::Docked,
+            },
+            cx,
+        );
+        s.open_settings_section(SettingsSection::Appearance, cx);
+    });
+    settle(bench.vcx);
+    let docked_cards = theme_card_bounds(bench.vcx);
+    let dw0 = docked_cards[0].0;
+    assert!(
+        dw0 >= 120.0
+            && docked_cards.iter().all(|&(cw, _)| (cw - dw0).abs() <= 1.0)
+            && (docked_cards[1].1 - docked_cards[0].1).abs() <= 1.0
+            && docked_cards[2].1 > docked_cards[0].1 + 10.0,
+        "editor Settings tab beside 272px rail + 340px review drawer must wrap to 2 equal cols >= 120px: {docked_cards:?}"
+    );
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_editor_tool_rail_width(420.0, cx);
+    });
+    settle(bench.vcx);
+    let wide_rail_cards = theme_card_bounds(bench.vcx);
+    let ww0 = wide_rail_cards[0].0;
+    assert!(
+        ww0 >= 120.0
+            && wide_rail_cards
+                .iter()
+                .all(|&(cw, _)| (cw - ww0).abs() <= 1.0)
+            && wide_rail_cards[1].1 > wide_rail_cards[0].1 + 10.0,
+        "editor Settings tab beside 420px rail + 340px review drawer must wrap to 1 col >= 120px: {wide_rail_cards:?}"
+    );
 }

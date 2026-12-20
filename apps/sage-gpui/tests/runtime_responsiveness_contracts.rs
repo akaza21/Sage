@@ -4,11 +4,10 @@
 //! 1. `BackendRuntime::open_in` synchronizes `ProjectionNotifier.active_project` on startup, and
 //!    `ProjectionNotifier` invokes `observe_recovery_required` on `BootstrapRequired` so recovery
 //!    never wedges live streaming; `coalesce_backend_events` deduplicates burst projection updates.
-//! 2. `extract_pending_github_pr_urls` canonicalizes suffixed PR links (`/files`, `#comment`, `?q`)
-//!    and deduplicates against persisted and in-flight URLs so PR sync never loops `Resync`.
+//! 2. `extract_github_pr_urls` canonicalizes suffixed PR links (`/files`, `#comment`, `?q`),
+//!    deduplicates them and never links a known non-GitHub host.
 //! 3. Replacing a focused chat in 2-chat split view persists `split_chats` across `reload_bootstrap`.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -28,8 +27,7 @@ use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, coalesce_backend_events};
-use sage_gpui::state::{WorkbenchState, extract_pending_github_pr_urls};
-use sage_workbench_store::{ChatPullRequest, PullRequestState};
+use sage_gpui::state::{WorkbenchState, extract_github_pr_urls};
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -145,7 +143,7 @@ fn startup_syncs_acp_active_project_and_notifier_signals_recovery() {
 }
 
 #[test]
-fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
+fn pr_url_extraction_canonicalizes_suffixes_and_dedupes() {
     let pid = SageProjectId::parse("proj-pr").unwrap();
     let cid = SageChatId::parse("chat-pr").unwrap();
     let sid = SageAgentSessionId::parse("sess-pr").unwrap();
@@ -154,6 +152,7 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
         "See https://github.com/octo/sage/pull/42/files, ",
         "https://github.com/octo/sage/pull/42#issuecomment-123, ",
         "(https://github.com/octo/sage/pull/42?w=1), ",
+        "https://gitlab.com/octo/sage/pull/7 ",
         "and https://github.com/octo/sage/pull/99/commits."
     );
     let item = ItemProjection {
@@ -222,32 +221,259 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
         session_notices: Vec::new(),
     };
 
-    let empty = HashSet::new();
-    let first = extract_pending_github_pr_urls(&page, None, &empty);
     assert_eq!(
-        first,
+        extract_github_pr_urls(&page),
         vec![
             "https://github.com/octo/sage/pull/42".to_owned(),
             "https://github.com/octo/sage/pull/99".to_owned(),
         ]
     );
 
-    // Once #42 is persisted in canonical form and #99 is in-flight, re-scanning yields nothing.
-    let existing = vec![ChatPullRequest {
-        number: 42,
-        repo: "octo/sage".into(),
-        url: "https://github.com/octo/sage/pull/42".into(),
-        title: Some("Fix".into()),
-        state: PullRequestState::Open,
-        head_ref: None,
-        base_ref: None,
-        author: None,
-        body_preview: None,
-        fetched_at_ms: Some(1),
-    }];
-    let mut in_flight = HashSet::new();
-    in_flight.insert("https://github.com/octo/sage/pull/99".to_owned());
-    assert!(extract_pending_github_pr_urls(&page, Some(&existing), &in_flight).is_empty());
+    // C4: scanning past 8 distinct PR URLs in one chat does not drop the 9th+.
+    let many_text = (1..=10)
+        .map(|n| format!("https://github.com/octo/sage/pull/{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut many_page = page;
+    many_page.turns.as_mut_slice()[0].items.as_mut_slice()[0].content = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", &many_text).unwrap(),
+        phase: None,
+    };
+    let extracted = extract_github_pr_urls(&many_page);
+    assert_eq!(extracted.len(), 10, "scan must not truncate at 8 URLs");
+    assert_eq!(extracted[8], "https://github.com/octo/sage/pull/9");
+
+    // R7-N1: real extract_github_pr_urls -> RepoStateService::link_chat_pull_requests -> SQLite
+    // restart boundary on newest-turn-first 2-turn AcpChatPage (both 4-URL cold scan and 10-URL
+    // C4 continuation across 2 rescans).
+    let make_turn = |turn_id: &str, item_id: &str, ordinal: u64, body: &str| {
+        let mut t = many_page.turns.as_slice()[0].clone();
+        t.id = SageTurnId::parse(turn_id).unwrap();
+        t.ordinal = ordinal;
+        let item = &mut t.items.as_mut_slice()[0];
+        item.id = SageItemId::parse(item_id).unwrap();
+        item.turn_id = t.id.clone();
+        item.content = ItemContent::Text {
+            role: TextRole::Assistant,
+            text: SafeText::new("text", body).unwrap(),
+            phase: None,
+        };
+        t
+    };
+    let mut two_turn_page = many_page.clone();
+    // AcpChatPage.turns is ordered newest-turn-first (history.rs ORDER BY ordinal DESC).
+    two_turn_page.turns = BoundedVec::new(
+        "turns",
+        vec![
+            make_turn(
+                "turn-2",
+                "item-2",
+                2,
+                "Latest turn mentions https://github.com/octo/sage/pull/9",
+            ),
+            make_turn(
+                "turn-1",
+                "item-1",
+                1,
+                "Earlier turn mentions https://github.com/octo/sage/pull/1 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/3",
+            ),
+        ],
+    )
+    .unwrap();
+    let two_turn_urls = extract_github_pr_urls(&two_turn_page);
+    assert_eq!(
+        two_turn_urls,
+        vec![
+            "https://github.com/octo/sage/pull/9".to_owned(),
+            "https://github.com/octo/sage/pull/1".to_owned(),
+            "https://github.com/octo/sage/pull/2".to_owned(),
+            "https://github.com/octo/sage/pull/3".to_owned(),
+        ]
+    );
+
+    let mut ten_turn_page = many_page.clone();
+    ten_turn_page.turns = BoundedVec::new(
+        "turns",
+        vec![
+            make_turn(
+                "turn-b",
+                "item-b",
+                2,
+                "https://github.com/octo/sage/pull/10 https://github.com/octo/sage/pull/9 https://github.com/octo/sage/pull/8 https://github.com/octo/sage/pull/7 https://github.com/octo/sage/pull/6",
+            ),
+            make_turn(
+                "turn-a",
+                "item-a",
+                1,
+                "https://github.com/octo/sage/pull/5 https://github.com/octo/sage/pull/4 https://github.com/octo/sage/pull/3 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/1",
+            ),
+        ],
+    )
+    .unwrap();
+    let ten_turn_urls = extract_github_pr_urls(&ten_turn_page);
+    assert_eq!(ten_turn_urls.len(), 10);
+
+    let pr_dir = temp_dir("r7-n1-pr-order");
+    let settings =
+        sage_workbench_store::SettingsStore::open(&pr_dir.join("settings.db")).expect("settings");
+    let rt = tokio::runtime::Runtime::new().expect("tokio");
+    let make_svc = || {
+        sage_repo_state::RepoStateService::new(sage_repo_state::RepoStateConfig {
+            runtime: rt.handle().clone(),
+            roots: Arc::new(|_| Ok(Vec::new())),
+            settings: Some(settings.clone()),
+            gh: sage_repo_state::GhConfig {
+                program: PathBuf::from("sage-no-such-gh-binary"),
+                env_overrides: Vec::new(),
+                timeout: std::time::Duration::from_secs(5),
+            },
+            events: Arc::new(|_| {}),
+        })
+    };
+    let svc = make_svc();
+    assert!(svc.link_chat_pull_requests("two-turn", &two_turn_urls));
+    let two_turn_live: Vec<u64> = svc
+        .chat_pull_requests("two-turn")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        two_turn_live,
+        vec![9, 1, 2, 3],
+        "Turn 2 PR #9 must be first on a cold 2-turn scan"
+    );
+
+    assert!(svc.link_chat_pull_requests("ten-turn", &ten_turn_urls));
+    assert!(svc.link_chat_pull_requests("ten-turn", &ten_turn_urls));
+    let ten_turn_live: Vec<u64> = svc
+        .chat_pull_requests("ten-turn")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        ten_turn_live,
+        vec![10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+        "2-turn 10-URL C4 rescan must keep newest turn's PRs at the front"
+    );
+
+    // R8-N1: re-mentioning an older PR in the newest turn BEFORE a newly opened PR must still
+    // place the new PR at index 0 (ahead of older turns), both live and after a SQLite restart.
+    let mut remention_t1 = many_page.clone();
+    remention_t1.turns = BoundedVec::new(
+        "turns",
+        vec![make_turn(
+            "turn-rm-1",
+            "item-rm-1",
+            1,
+            "Initial PRs https://github.com/octo/sage/pull/1 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/3",
+        )],
+    )
+    .unwrap();
+    assert!(svc.link_chat_pull_requests("remention", &extract_github_pr_urls(&remention_t1)));
+    let mut remention_t2 = many_page.clone();
+    remention_t2.turns = BoundedVec::new(
+        "turns",
+        vec![
+            make_turn(
+                "turn-rm-2",
+                "item-rm-2",
+                2,
+                "Is https://github.com/octo/sage/pull/3 merged? I opened https://github.com/octo/sage/pull/9",
+            ),
+            make_turn(
+                "turn-rm-1",
+                "item-rm-1",
+                1,
+                "Initial PRs https://github.com/octo/sage/pull/1 https://github.com/octo/sage/pull/2 https://github.com/octo/sage/pull/3",
+            ),
+        ],
+    )
+    .unwrap();
+    let remention_urls = extract_github_pr_urls(&remention_t2);
+    assert_eq!(
+        remention_urls,
+        vec![
+            "https://github.com/octo/sage/pull/3".to_owned(),
+            "https://github.com/octo/sage/pull/9".to_owned(),
+            "https://github.com/octo/sage/pull/1".to_owned(),
+            "https://github.com/octo/sage/pull/2".to_owned(),
+        ]
+    );
+    assert!(svc.link_chat_pull_requests("remention", &remention_urls));
+    let remention_live: Vec<u64> = svc
+        .chat_pull_requests("remention")
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(
+        remention_live,
+        vec![9, 1, 2, 3],
+        "R8-N1: new PR #9 mentioned after re-mentioned #3 must land at index 0"
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if settings.list_chat_pull_requests("two-turn").unwrap().len() == 4
+            && settings.list_chat_pull_requests("ten-turn").unwrap().len() == 10
+            && settings.list_chat_pull_requests("remention").unwrap().len() == 4
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for R7-N1/R8-N1 links to persist"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+
+    let restarted = make_svc();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let linked = restarted.linked_pull_requests();
+        if linked.contains_key("two-turn")
+            && linked.contains_key("ten-turn")
+            && linked.contains_key("remention")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for R7-N1/R8-N1 links to restore"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(
+        restarted
+            .chat_pull_requests("two-turn")
+            .into_iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        two_turn_live,
+        "restarted 2-turn PR order must match live order"
+    );
+    assert_eq!(
+        restarted
+            .chat_pull_requests("ten-turn")
+            .into_iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        ten_turn_live,
+        "restarted 2-turn 10-URL PR order must match live order"
+    );
+    assert_eq!(
+        restarted
+            .chat_pull_requests("remention")
+            .into_iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        remention_live,
+        "R8-N1: restarted re-mention order must match live order ([9, 1, 2, 3])"
+    );
+    drop(restarted);
+    drop(svc);
+    drop(rt);
+    let _ = fs::remove_dir_all(&pr_dir);
 }
 
 #[gpui::test]

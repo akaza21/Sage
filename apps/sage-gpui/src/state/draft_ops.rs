@@ -4,6 +4,7 @@
 use gpui::Context;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOption};
 use sage_domain::project::AgentRailChat;
+use sage_repo_state::RefreshReason;
 use sage_workbench_store::NewChatDefaults;
 
 use super::{ChatComposerSelection, DRAFT_CHAT_KEY, WorkbenchState};
@@ -274,14 +275,14 @@ impl WorkbenchState {
             .is_some_and(|p| p.id == target_project_id)
             && !self.is_active_project_private()
         {
-            self.refresh_active_repositories_async(target, cx);
+            self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
             cx.notify();
             return;
         }
 
         let Some(cid) = self.active_chat_id.clone() else {
             if self.create_chat_in_project(target_project_id, cx).is_some() {
-                self.refresh_active_repositories_async(target, cx);
+                self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
             }
             return;
         };
@@ -320,7 +321,7 @@ impl WorkbenchState {
                     } else {
                         self.mark_chat_read(&target, &cid);
                     }
-                    self.refresh_active_repositories_async(target, cx);
+                    self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
                     cx.notify();
                     return;
                 }
@@ -348,7 +349,7 @@ impl WorkbenchState {
             self.chat_pages.remove(&cid);
             self.reload_bootstrap_selecting(Some(cid.clone()));
             self.select_chat_in_project(target_project_id, cid, cx);
-            self.refresh_active_repositories_async(target, cx);
+            self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
             cx.notify();
             return;
         }
@@ -364,7 +365,7 @@ impl WorkbenchState {
         }
 
         if self.ensure_project_active(target_project_id, cx) {
-            self.refresh_active_repositories_async(target, cx);
+            self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
             cx.notify();
         }
     }
@@ -415,7 +416,7 @@ impl WorkbenchState {
             self.reload_bootstrap_selecting(Some(new_cid));
         }
         self.composer_drafts.remove(DRAFT_CHAT_KEY);
-        self.refresh_active_repositories_async(target_project_id.to_owned(), cx);
+        self.refresh_repo_state(target_project_id, RefreshReason::ProjectActivated);
         cx.notify();
     }
 

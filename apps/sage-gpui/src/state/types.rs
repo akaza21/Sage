@@ -438,8 +438,9 @@ pub(super) struct AsyncRefreshState {
     pub rail_refresh_task: Option<gpui::Task<()>>,
     pub rail_refresh_gen: u64,
     pub rail_refresh_in_flight: bool,
-    pub git_refresh_gen: u64,
-    pub git_refresh_task: Option<gpui::Task<()>>,
+    /// The active project and generation of the Git snapshot held in `repositories`.
+    pub repo_project: Option<String>,
+    pub repo_generation: u64,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,

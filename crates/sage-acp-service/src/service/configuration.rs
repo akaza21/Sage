@@ -37,11 +37,22 @@ impl AcpService {
         registry: Arc<BindingRegistry>,
         host_config: ServiceHostConfig,
     ) -> Result<Self, StoreError> {
-        let notifier = Arc::new(ProjectionNotifier::start_with(sink, sage_core::rt::spawn));
+        let (supervisor, delegation) =
+            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
+        sage_core::rt::spawn(supervisor.run());
+        let observed = Arc::new(crate::delegation::observer::DelegationObserver::new(
+            sink,
+            delegation.clone(),
+        ));
+        let notifier = Arc::new(ProjectionNotifier::start_with(
+            observed,
+            sage_core::rt::spawn,
+        ));
         Self::build(
             database,
             notifier.clone(),
             Some(notifier),
+            delegation,
             ServiceConfiguration {
                 registry,
                 host_config,
@@ -56,10 +67,13 @@ impl AcpService {
         database: Database,
         registry: Arc<BindingRegistry>,
     ) -> Result<Self, StoreError> {
+        let (_supervisor, delegation) =
+            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
         Self::build(
             database,
             Arc::new(sage_acp_runtime::ProjectionMailbox::default()),
             None,
+            delegation,
             ServiceConfiguration {
                 registry,
                 host_config: ServiceHostConfig::default(),
@@ -83,10 +97,13 @@ impl AcpService {
         registry: Arc<BindingRegistry>,
         publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
     ) -> Result<Self, StoreError> {
+        let (_supervisor, delegation) =
+            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
         Self::build(
             database,
             publisher,
             None,
+            delegation,
             ServiceConfiguration {
                 registry,
                 host_config: ServiceHostConfig::default(),
@@ -104,11 +121,22 @@ impl AcpService {
         registry: Arc<BindingRegistry>,
         host_config: ServiceHostConfig,
     ) -> Result<Self, StoreError> {
-        let notifier = Arc::new(ProjectionNotifier::start_with(sink, sage_core::rt::spawn));
+        let (supervisor, delegation) =
+            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
+        sage_core::rt::spawn(supervisor.run());
+        let observed = Arc::new(crate::delegation::observer::DelegationObserver::new(
+            sink,
+            delegation.clone(),
+        ));
+        let notifier = Arc::new(ProjectionNotifier::start_with(
+            observed,
+            sage_core::rt::spawn,
+        ));
         Self::build(
             database,
             notifier.clone(),
             Some(notifier),
+            delegation,
             ServiceConfiguration {
                 registry,
                 host_config,
@@ -123,10 +151,13 @@ impl AcpService {
         binding: CharacterizationBinding,
         registry: Arc<BindingRegistry>,
     ) -> Result<Self, StoreError> {
+        let (_supervisor, delegation) =
+            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
         Self::build(
             database,
             Arc::new(sage_acp_runtime::ProjectionMailbox::default()),
             None,
+            delegation,
             ServiceConfiguration {
                 registry,
                 host_config: ServiceHostConfig::default(),

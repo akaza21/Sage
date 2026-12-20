@@ -157,7 +157,6 @@ impl DiffTabView {
             return;
         }
         let pid = self.project_id.clone();
-        let expected_pid = pid.clone();
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
         let scope = self.scope;
@@ -172,31 +171,21 @@ impl DiffTabView {
                         runtime.git_unstage(&pid, &resource)
                     };
                     op.map_err(|e| e.to_string())?;
-                    let status = runtime.git_status(&pid).ok();
-                    let diff = runtime
-                        .git_scoped_file_diff(&pid, &resource, scope)
-                        .map_err(|e| e.to_string());
-                    Ok::<_, String>((status, diff))
+                    Ok::<_, String>(
+                        runtime
+                            .git_scoped_file_diff(&pid, &resource, scope)
+                            .map_err(|e| e.to_string()),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.busy = false;
                 view.git_task = None;
                 match outcome {
-                    Ok((status, diff_res)) => {
+                    Ok(diff_res) => {
                         let action = if stage { "Staged" } else { "Unstaged" };
                         let rel = view.resource.relative_path.clone();
                         view.state.update(cx, |st, cx| {
-                            if let Some(repo) = status
-                                && st
-                                    .active_project
-                                    .as_ref()
-                                    .is_some_and(|p| p.id == expected_pid)
-                            {
-                                st.repositories = repo;
-                                st.git_revision = st.git_revision.wrapping_add(1);
-                                view.last_git_rev = st.git_revision;
-                            }
                             st.push_toast(format!("{action} {rel}"), false);
                             cx.notify();
                         });

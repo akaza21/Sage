@@ -327,7 +327,7 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         });
         s.chat_pull_requests.insert(
             "chat-a".into(),
-            vec![sage_workbench_store::ChatPullRequest {
+            vec![sage_workbench_store::PullRequestRecord {
                 repo: "org/repo".into(),
                 number: 42,
                 url: "https://github.com/org/repo/pull/42".into(),
@@ -338,6 +338,8 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
                 author: Some("dev".into()),
                 body_preview: None,
                 fetched_at_ms: Some(1),
+                host: "github.com".into(),
+                ..Default::default()
             }],
         );
         s.projects = vec![ProjectListItem {
