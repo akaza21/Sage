@@ -91,6 +91,7 @@ pub(super) fn apply_pending_diff_focus(
         }) {
             pane.scope = scope;
             pane.selected_change_idx = idx;
+            pane.last_change_count = list.len();
             pane.clear_diff_cache();
             if scope != ChangeScope::ThisTurn {
                 pane.state
