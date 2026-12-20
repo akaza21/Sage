@@ -99,7 +99,7 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         )
         .db()?;
     let has_language = has_column(connection, "chat_artifacts", "language")?;
-    let needs_rebuild = table_sql.contains("version <= 20")
+    let needs_rebuild = table_sql.contains("version <= 20)")
         || !table_sql.contains("'mermaid'")
         || !table_sql.contains("'widget'");
     if !needs_rebuild {
