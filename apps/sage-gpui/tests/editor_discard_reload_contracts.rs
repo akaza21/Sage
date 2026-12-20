@@ -20,9 +20,11 @@ use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{EditorRailTab, EditorTabKind, WorkbenchState};
+use sage_repo_state::RefreshReason;
+use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 fn settle(vcx: &mut VisualTestContext) {
@@ -98,13 +100,37 @@ fn setup_repo_workbench(
         .project
         .expect("project record");
     let (pid, root_id) = (proj.id.clone(), proj.roots[0].id.clone());
+    let mut rx = rt.subscribe();
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
-        s.active_project = Some(proj);
         s.window_mode = Editor;
         s.sidebar_collapsed = false;
         s.editor_rail_tab = EditorRailTab::Git;
         s
+    });
+    let weak_state = state.downgrade();
+    cx.update(|app| {
+        app.spawn(async move |cx| {
+            loop {
+                let ev = match rx.recv().await {
+                    Ok(ev) => ev,
+                    Err(RecvError::Lagged(_)) => BackendEvent::Resync,
+                    Err(RecvError::Closed) => break,
+                };
+                let keep_going = cx.update(|cx| {
+                    if let Some(entity) = weak_state.upgrade() {
+                        entity.update(cx, |state, cx| state.handle_backend_event(ev, cx));
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     });
     let st = state.clone();
     let window = cx.add_window(move |w, cx| WorkbenchView::new(st, w, cx));
@@ -120,11 +146,17 @@ fn refresh_git_state(
     state: &gpui::Entity<WorkbenchState>,
     vcx: &mut VisualTestContext,
 ) {
-    let status = rt.git_status(pid).expect("git status");
+    let _ = rt.tokio_handle().block_on(
+        rt.repo_state()
+            .refresh_and_wait(pid, RefreshReason::UserRefresh),
+    );
     state.update(vcx, |s, cx| {
-        s.repositories = status;
-        s.git_revision = s.git_revision.wrapping_add(1);
-        cx.notify();
+        s.handle_backend_event(
+            BackendEvent::RepoStateChanged {
+                project_id: Some(pid.to_owned()),
+            },
+            cx,
+        );
     });
     settle(vcx);
 }
