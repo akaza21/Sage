@@ -17,6 +17,7 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         | AppError::ResourceLimit(message)
         | AppError::UnsafeRepositoryConfig(message) => message.as_str(),
         AppError::RepositoryOutsideRoot(layout) => layout.public_message(),
+        AppError::GitCredentialHelper(failure) => failure.public_message(),
         AppError::Git(_) => messages.git,
         AppError::Io(_) => "Git could not access the selected repository.",
         AppError::Database(_) => messages.database,

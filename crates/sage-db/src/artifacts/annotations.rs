@@ -101,6 +101,30 @@ pub(super) fn create_annotation(
     })
 }
 
+pub(super) fn update_annotation_comment(
+    connection: &Connection,
+    project_id: &str,
+    chat_id: &str,
+    artifact_id: &str,
+    annotation_id: &str,
+    comment: &str,
+) -> AppResult<bool> {
+    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    validate_artifact_id(artifact_id)?;
+    validate_artifact_id(annotation_id)?;
+    let comment = validate_bounded_text("comment", comment, MAX_ANNOTATION_COMMENT_BYTES, false)?;
+    let updated = connection
+        .execute(
+            "UPDATE artifact_annotations
+             SET comment = ?5
+             WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3 AND id = ?4",
+            params![project_id, chat_id, artifact_id, annotation_id, &comment],
+        )
+        .db()?;
+    Ok(updated > 0)
+}
+
 pub(super) fn set_annotation_resolved(
     connection: &Connection,
     project_id: &str,

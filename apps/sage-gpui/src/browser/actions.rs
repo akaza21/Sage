@@ -13,7 +13,7 @@ use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
 use crate::ui::toast;
 
-const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
+const RESIZE_SYNC_INTERVAL: Duration = Duration::from_millis(100);
 
 impl BrowserPane {
     pub fn open_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -101,7 +101,7 @@ impl BrowserPane {
         self.sync_tab_meta(cx);
     }
 
-    fn send_worker(&self, cmd: WorkerCommand) {
+    pub(super) fn send_worker(&self, cmd: WorkerCommand) {
         if let Some(worker) = &self.worker {
             worker.submit_command(self.nav_seq, cmd);
         }
@@ -123,6 +123,7 @@ impl BrowserPane {
     ) {
         self.display_scale = display_scale.clamp(1.0, 4.0);
         self.sync_desktop_viewport_if_needed(cx);
+        self.flush_pending_wake_capture(cx);
     }
 
     pub(super) fn sync_desktop_viewport_if_needed(&mut self, cx: &mut Context<Self>) {
@@ -135,31 +136,55 @@ impl BrowserPane {
             }
             return;
         }
-        if self.measured_container_px().is_none() {
+        let vp_changed = desktop_viewport_needs_sync(
+            self.last_synced_desktop_vp,
+            (next.css_width, next.css_height),
+        );
+        if self.measured_container_px().is_none() || (!scale_changed && !vp_changed) {
             return;
         }
-        if !scale_changed
-            && !desktop_viewport_needs_sync(
-                self.last_synced_desktop_vp,
-                (next.css_width, next.css_height),
-            )
-        {
-            return;
-        }
-        self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
-        self.last_synced_display_scale = next.display_scale;
         if self.worker.is_none() {
+            self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
+            self.last_synced_display_scale = next.display_scale;
             return;
         }
+        if !self.visible || self.frozen {
+            return;
+        }
+        if self.resize_task.is_some() {
+            self.resize_trailing_pending = true;
+            return;
+        }
+        self.send_desktop_viewport(next, cx);
+    }
+
+    fn send_desktop_viewport(
+        &mut self,
+        vp: super::warm_start::ViewportSpec,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_resize_state();
+        self.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
+        self.last_synced_display_scale = vp.display_scale;
+        self.send_worker(WorkerCommand::SetViewport(vp));
         self.resize_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(RESIZE_SYNC_DEBOUNCE).await;
-            let _ = this.update(cx, |this, cx| {
-                this.resize_task = None;
-                if this.viewport == DeviceViewport::Desktop && this.worker.is_some() {
-                    this.apply_viewport_change(cx);
-                }
-            });
+            cx.background_executor().timer(RESIZE_SYNC_INTERVAL).await;
+            let _ = this.update(cx, |this, cx| this.finish_resize_cooldown(cx));
         }));
+    }
+
+    fn finish_resize_cooldown(&mut self, cx: &mut Context<Self>) {
+        self.resize_task = None;
+        let active = self.viewport == DeviceViewport::Desktop && self.visible && !self.frozen;
+        if !std::mem::take(&mut self.resize_trailing_pending) || !active || self.worker.is_none() {
+            return;
+        }
+        let next = self.effective_viewport();
+        if self.last_synced_desktop_vp != Some((next.css_width, next.css_height))
+            || (self.last_synced_display_scale - next.display_scale).abs() > 0.01
+        {
+            self.send_desktop_viewport(next, cx);
+        }
     }
 
     pub(super) fn cleanup_on_release(&mut self, cx: &mut gpui::App) {
@@ -302,7 +327,7 @@ impl BrowserPane {
     }
 
     fn apply_viewport_change(&mut self, cx: &mut Context<Self>) {
-        self.resize_task = None;
+        self.clear_resize_state();
         let viewport = self.effective_viewport();
         self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
             .then_some((viewport.css_width, viewport.css_height));

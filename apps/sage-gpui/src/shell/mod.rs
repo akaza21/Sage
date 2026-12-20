@@ -64,10 +64,7 @@ pub use self::keybindings::{
     ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 use self::overlays::OverlayHost;
-pub(crate) use self::overview::{
-    OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel, render_overview_toggle,
-};
-pub use self::overview_model::overview_unit_count;
+pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;

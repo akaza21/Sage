@@ -4,6 +4,25 @@ pub enum GitContainmentState {
     PotentiallyRunning,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitCredentialHelperFailure {
+    NotAdmitted,
+    DiscoveryFailed,
+}
+
+impl GitCredentialHelperFailure {
+    pub fn public_message(self) -> &'static str {
+        match self {
+            Self::NotAdmitted => {
+                "Your configured Git credential helper is not admitted by Sage (supported: manager, osxkeychain, libsecret, gnome-keyring, wincred, cache). Use the terminal for Git here."
+            }
+            Self::DiscoveryFailed => {
+                "Host credential helper discovery failed; Git could not authenticate with the remote. Check your Git config or use the terminal."
+            }
+        }
+    }
+}
+
 /// Refused because Git would reach repository data other than the opened
 /// folder's own `.git` directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +118,9 @@ pub enum AppError {
 
     #[error("{}", .0.public_message())]
     RepositoryOutsideRoot(RepositoryLayout),
+
+    #[error("{}", .0.public_message())]
+    GitCredentialHelper(GitCredentialHelperFailure),
 
     #[error("Git mutation effect is unknown: {0}")]
     GitEffectUnknown(String),

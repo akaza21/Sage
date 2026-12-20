@@ -365,7 +365,11 @@ impl Lane<'_> {
             guard.commit();
         }
         if let Some(guard) = prepared.agents_mcp_guard.as_mut() {
-            guard.commit();
+            if let Some(handle) = guard.take_stop_handle() {
+                self.runtime.install_agents_listener(handle);
+            } else {
+                guard.commit();
+            }
         }
         if let Some(guard) = prepared.artifacts_mcp_guard.as_mut() {
             guard.commit();

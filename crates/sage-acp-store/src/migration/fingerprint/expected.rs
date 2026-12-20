@@ -281,10 +281,17 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             mig::fork_rebind_identity_guard::VERSION,
             mig::fork_rebind_identity_guard::SQL,
         ),
+        (
+            mig::delegation_delivery::VERSION,
+            mig::delegation_delivery::SQL,
+        ),
     ] {
         if version >= migration_version {
-            let needs_legacy_alter =
-                migration_version == super::super::delegation_and_limits::VERSION;
+            let needs_legacy_alter = matches!(
+                migration_version,
+                super::super::delegation_and_limits::VERSION
+                    | super::super::delegation_delivery::VERSION
+            );
             if needs_legacy_alter {
                 expected
                     .pragma_update(None, "legacy_alter_table", true)

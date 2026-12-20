@@ -185,6 +185,8 @@ impl BrowserPane {
             find_pending_step: 0,
             worker_task: None,
             resize_task: None,
+            resize_trailing_pending: false,
+            pending_wake_capture: false,
             history_flush_task: None,
             find_task: None,
             pin_task: None,

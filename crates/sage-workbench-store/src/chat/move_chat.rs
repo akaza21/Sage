@@ -70,7 +70,16 @@ pub(crate) fn move_chat_in(
             "SELECT EXISTS(
                 SELECT 1 FROM delegated_subthreads
                 WHERE project_id=?1 AND (child_chat_id=?2 OR parent_chat_id=?2 OR root_chat_id=?2)
-            )",
+             ) OR EXISTS(
+                SELECT 1 FROM delegation_requests
+                WHERE project_id=?1 AND parent_chat_id=?2
+             ) OR EXISTS(
+                SELECT 1 FROM delegation_wakes
+                WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
+             ) OR EXISTS(
+                SELECT 1 FROM delegation_root_counters
+                WHERE project_id=?1 AND root_chat_id=?2
+             )",
             params![request.project_id, request.chat_id],
             |row| row.get(0),
         )

@@ -1,4 +1,4 @@
-//! Chat pane header (New chat, split controls, narrow-pane Overview toggle) and Find bar (`C12`).
+//! Chat pane header (New chat, split controls) and Find bar (`C12`).
 
 use gpui::{
     App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
@@ -24,8 +24,6 @@ pub(super) struct HeaderRenderProps<'a> {
     pub collapse_project_label: bool,
     pub on_toggle_overflow: OverflowToggleHandler,
     pub is_split: bool,
-    /// `Some(popover_open)` while Overview is collapsed into this header (clean icon, no count badge).
-    pub overview_popover_open: Option<bool>,
 }
 
 pub(super) fn render_header(
@@ -112,11 +110,6 @@ pub(super) fn render_header(
                             }),
                     ),
             )
-        })
-        .when_some(props.overview_popover_open, |d, open| {
-            d.child(crate::shell::render_overview_toggle(
-                state, slot_tag, 0, open, palette,
-            ))
         })
         .when(is_split, |d| {
             d.child(

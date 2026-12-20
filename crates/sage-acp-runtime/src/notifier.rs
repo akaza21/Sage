@@ -18,6 +18,7 @@ pub type NotificationSinkFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), NotificationError>> + Send + 'a>>;
 
 pub trait NotificationSink: Send + Sync + 'static {
+    fn observe_committed_projection(&self, _event: &ProjectionChangedV1) {}
     fn observe_turn_notice(&self, _event: &ProjectionChangedV1) {}
     fn observe_recovery_required(&self, _reason: NotificationRecovery) {}
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a>;
@@ -149,6 +150,7 @@ impl ProjectionNotifier {
         if event.projection_revision == ProjectionRevision::ZERO {
             return Err(PublishError::InvalidRevision);
         }
+        self.inner.sink.observe_committed_projection(&event);
         if turn_notice == TurnNotice::Possible {
             self.inner.sink.observe_turn_notice(&event);
         }

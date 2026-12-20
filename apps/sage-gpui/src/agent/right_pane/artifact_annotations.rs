@@ -3,13 +3,14 @@
 //! drawer and inline highlight marks live in `artifact_comments`.
 
 use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Task, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use sage_core::artifacts::ArtifactAnnotation;
+use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput};
 use sage_core::time::now_millis;
 
 use crate::agent::chat_pane::annotations::{
@@ -18,13 +19,28 @@ use crate::agent::chat_pane::annotations::{
     quote_selection_to_active_composer, render_selection_popover,
 };
 use crate::agent::chat_pane::selectable_md::{
-    ActiveSelectionScope, SelectionCapture, SelectionScope,
+    ActiveSelectionScope, SelectionCapture, SelectionScope, format_selection_anchor,
+    link_annotation_marks, occurrence_index_for_range,
 };
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifacts::ChatArtifact;
 use crate::ui::{copy_and_toast, toast};
+
+pub(super) enum AnnotationDbOp {
+    Add(CreateAnnotationInput),
+    UpdateComment { id: String, comment: String },
+    Resolve(Vec<(String, bool)>),
+    Delete(String),
+}
+
+pub(super) struct AnnotationDbTask {
+    pub(super) project_id: String,
+    pub(super) chat_id: String,
+    pub(super) artifact_id: String,
+    pub(super) op: AnnotationDbOp,
+}
 
 pub(super) struct ArtifactAnnotationsState {
     pub(super) store: AnnotationStore,
@@ -33,11 +49,18 @@ pub(super) struct ArtifactAnnotationsState {
     pub(super) edit_input: Entity<InputState>,
     pub(super) show_resolved: bool,
     pub(super) preview_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) persist_queue: VecDeque<AnnotationDbTask>,
     pub(super) persist_task: Option<Task<()>>,
+    /// Set when an `ArtifactsChanged` reload was deferred until `persist_queue` finishes draining.
+    pub(super) deferred_db_sync: bool,
+    /// Last feedback block staged into the composer draft per `(chat_id, artifact_id)`.
+    pub(super) staged_composer_blocks: HashMap<(String, String), String>,
     /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
     pub(super) focused_id: Option<String>,
     pub(super) focus_nonce: usize,
 }
+
+const MAX_STAGED_COMPOSER_BLOCKS: usize = 32;
 
 impl ArtifactAnnotationsState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
@@ -50,10 +73,26 @@ impl ArtifactAnnotationsState {
             edit_input,
             show_resolved: false,
             preview_bounds: Rc::new(Cell::new(Bounds::default())),
+            persist_queue: VecDeque::new(),
             persist_task: None,
+            deferred_db_sync: false,
+            staged_composer_blocks: HashMap::new(),
             focused_id: None,
             focus_nonce: 0,
         }
+    }
+
+    pub(super) fn has_pending_db_ops(&self) -> bool {
+        self.persist_task.is_some() || !self.persist_queue.is_empty()
+    }
+
+    pub(super) fn record_staged_composer_block(&mut self, key: (String, String), block: String) {
+        if !self.staged_composer_blocks.contains_key(&key)
+            && self.staged_composer_blocks.len() >= MAX_STAGED_COMPOSER_BLOCKS
+        {
+            self.staged_composer_blocks.clear();
+        }
+        self.staged_composer_blocks.insert(key, block);
     }
 
     pub(super) fn sync_from_db(&mut self, rows: &[ArtifactAnnotation]) {
@@ -65,6 +104,8 @@ impl ArtifactAnnotationsState {
         self.composer = None;
         self.editing_id = None;
         self.show_resolved = false;
+        self.deferred_db_sync = false;
+        self.staged_composer_blocks.clear();
         self.focused_id = None;
     }
 
@@ -214,20 +255,31 @@ impl AgentRightPane {
         ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
 
         let (ax, ay, _, _) = local_anchor(&capture, self.artifact_annotations.preview_bounds.get());
-        let anchor = TextSelectionAnchor {
-            source: SelectionSource::ArtifactPreview,
-            target_id: art.id.clone(),
-            quote: capture.selected_text,
-            anchor_label: format!("Selection · v{active_version}"),
-            anchor_x: ax,
-            anchor_y: ay,
-        };
         let chat_id = self
             .state
             .read(cx)
             .active_chat_id
             .clone()
             .unwrap_or_else(|| "draft".to_owned());
+        let occurrence = capture.occurrence.unwrap_or_else(|| {
+            capture.source_range.as_ref().map_or(0, |r| {
+                let md = self
+                    .artifact_editor
+                    .draft_for(&chat_id, &art.id)
+                    .map_or(art.markdown.as_str(), |d| d.edited.as_str());
+                let marks = self.artifact_annotation_marks(&art.id, cx);
+                let linked = link_annotation_marks(md, &marks.marks);
+                occurrence_index_for_range(&linked, &capture.selected_text, r.start)
+            })
+        });
+        let anchor = TextSelectionAnchor {
+            source: SelectionSource::ArtifactPreview,
+            target_id: art.id.clone(),
+            quote: capture.selected_text,
+            anchor_label: format_selection_anchor(active_version, occurrence),
+            anchor_x: ax,
+            anchor_y: ay,
+        };
         let voice_target_id = format!("artifact-{chat_id}-{}", art.id);
         let (from_db, ent, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
         let ent_save = ent.clone();
@@ -269,6 +321,9 @@ impl AgentRightPane {
         from_db: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.can_enqueue_annotation_db_op(from_db, cx) {
+            return;
+        }
         let added = match self.artifact_annotations.store.add(NewAnnotation {
             target_id: anchor.target_id,
             source: SelectionSource::ArtifactPreview,

@@ -1,98 +1,133 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::{branches, budget, conflict, remotes};
+use crate::process::credential_helpers as ch;
+use crate::workspace::run_git;
+use crate::{GitProcessPolicy, branches, budget, conflict, remotes};
 use sage_workspace::Workspace;
 
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 
-pub async fn fetch_listed_remote(workspace: &Workspace, requested: &str) -> AppResult<()> {
-    fetch_listed_remote_with_policy(
-        workspace,
-        requested,
-        crate::GitProcessPolicy::mutation(budget::REMOTE),
-    )
-    .await
+pub async fn fetch_listed_remote(ws: &Workspace, requested: &str) -> AppResult<()> {
+    let p = GitProcessPolicy::remote_transport(budget::REMOTE);
+    run_listed_remote(ws, requested, false, p).await
 }
 
-pub async fn push_listed_remote(workspace: &Workspace, requested: &str) -> AppResult<()> {
-    push_listed_remote_with_policy(
-        workspace,
-        requested,
-        crate::GitProcessPolicy::mutation(budget::REMOTE),
-    )
-    .await
+pub async fn push_listed_remote(ws: &Workspace, requested: &str) -> AppResult<()> {
+    let p = GitProcessPolicy::remote_transport(budget::REMOTE);
+    run_listed_remote(ws, requested, true, p).await
 }
 
+#[cfg(test)]
 pub(crate) async fn fetch_listed_remote_with_policy(
-    workspace: &Workspace,
+    ws: &Workspace,
     requested: &str,
-    process_policy: crate::GitProcessPolicy,
+    policy: GitProcessPolicy,
 ) -> AppResult<()> {
-    let admitted = admit_idle_listed_remote(workspace, requested, "Git fetch").await?;
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &["fetch", "-q", "--no-tags", "--", &admitted],
-        MAX_GIT_MUTATION_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)
+    run_listed_remote(ws, requested, false, policy).await
 }
 
-pub(crate) async fn push_listed_remote_with_policy(
-    workspace: &Workspace,
+async fn run_listed_remote(
+    ws: &Workspace,
     requested: &str,
-    process_policy: crate::GitProcessPolicy,
+    push: bool,
+    policy: GitProcessPolicy,
 ) -> AppResult<()> {
-    let admitted = admit_idle_listed_remote(workspace, requested, "Git push").await?;
-    let branch = current_listed_named_branch(workspace, "Git push").await?;
-    let refspec = exact_branch_refspec(&branch);
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &["push", "-q", "-u", "--", &admitted, &refspec],
-        MAX_GIT_MUTATION_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)
+    let act = if push { "Git push" } else { "Git fetch" };
+    let adm = admit_idle_listed_remote(ws, requested, act).await?;
+    let rs = if push {
+        let b = current_listed_named_branch(ws, act).await?;
+        format!("refs/heads/{b}:refs/heads/{b}")
+    } else {
+        String::new()
+    };
+    let args: &[&str] = if push {
+        &["push", "-q", "-u", "--", &adm, &rs]
+    } else {
+        &["fetch", "-q", "--no-tags", "--", &adm]
+    };
+    let out =
+        crate::cli::run_git_with_policy(ws.root(), args, MAX_GIT_MUTATION_OUTPUT_BYTES, policy)
+            .await?;
+    ensure_remote_transport_success(ws, Ok(&adm), push, &out).await
 }
 
-fn exact_branch_refspec(branch: &str) -> String {
-    format!("refs/heads/{branch}:refs/heads/{branch}")
+pub(crate) async fn ensure_remote_transport_success(
+    ws: &Workspace,
+    target: Result<&str, &str>,
+    push: bool,
+    out: &crate::cli::GitOutput,
+) -> AppResult<()> {
+    if out.status.success() {
+        return Ok(());
+    }
+    if let Some(fail) = out.credential_discovery_failure
+        && ch::is_auth_failure(&String::from_utf8_lossy(&out.stderr))
+        && remote_uses_http(ws, target, push).await
+    {
+        return Err(AppError::GitCredentialHelper(fail));
+    }
+    crate::ensure_success(out)
 }
 
-async fn admit_idle_listed_remote(
-    workspace: &Workspace,
-    requested: &str,
-    action: &str,
-) -> AppResult<String> {
+async fn remote_uses_http(ws: &Workspace, target: Result<&str, &str>, push: bool) -> bool {
+    let owned;
+    let name = match target {
+        Ok(r) => r,
+        Err(b) => {
+            let k = format!("branch.{b}.remote");
+            let Ok(o) = run_git(ws, &["config", "--local", "--get", &k], 512).await else {
+                return false;
+            };
+            owned = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+            if !o.status.success() || owned.is_empty() {
+                return false;
+            }
+            &owned
+        }
+    };
+    let args: &[&str] = if push {
+        &["remote", "get-url", "--push", "--", name]
+    } else {
+        &["remote", "get-url", "--", name]
+    };
+    matches!(run_git(ws, args, 2048).await, Ok(o) if o.status.success() && ch::is_http_url(&String::from_utf8_lossy(&o.stdout)))
+}
+
+pub(crate) async fn admit_idle_repository(ws: &Workspace, action: &str) -> AppResult<()> {
     if !matches!(
-        crate::workspace::repository_boundary(workspace).await?,
+        crate::workspace::repository_boundary(ws).await?,
         crate::RepositoryBoundary::Exact
     ) {
         return Err(AppError::InvalidRequest(format!(
             "{action} requires a Project root that equals the repository top level"
         )));
     }
-    if conflict::merge_in_progress(workspace).await?
-        || conflict::rebase_in_progress(workspace).await?
-        || conflict::cherry_pick_in_progress(workspace).await?
-        || conflict::revert_in_progress(workspace).await?
+    if conflict::merge_in_progress(ws).await?
+        || conflict::rebase_in_progress(ws).await?
+        || conflict::cherry_pick_in_progress(ws).await?
+        || conflict::revert_in_progress(ws).await?
     {
         return Err(AppError::InvalidRequest(format!(
             "{action} cannot run during an in-progress merge, rebase, cherry-pick, or revert"
         )));
     }
-    let unmerged =
-        crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
+    Ok(())
+}
+
+async fn admit_idle_listed_remote(
+    ws: &Workspace,
+    requested: &str,
+    action: &str,
+) -> AppResult<String> {
+    admit_idle_repository(ws, action).await?;
+    let unmerged = run_git(ws, &["ls-files", "--unmerged", "-z"], 1).await?;
     crate::ensure_success(&unmerged)?;
     if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
         return Err(AppError::InvalidRequest(format!(
             "{action} requires resolved conflicts"
         )));
     }
-    let listed = remotes::list_remotes(workspace).await?;
-    Ok(remotes::admit_listed_remote(&listed, requested)?.to_owned())
+    Ok(remotes::admit_listed_remote(&remotes::list_remotes(ws).await?, requested)?.to_owned())
 }
 
 async fn current_listed_named_branch(workspace: &Workspace, action: &str) -> AppResult<String> {

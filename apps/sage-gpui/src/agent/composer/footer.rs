@@ -228,6 +228,7 @@ pub(super) fn render_composer_footer(
                 row.child(
                     h_flex()
                         .id(SharedString::from(format!("comp-foot-branch-{slot_tag}")))
+                        .debug_selector(move || format!("comp-foot-branch-{slot_tag}"))
                         .h(px(25.0))
                         .min_w_0()
                         .flex_shrink(if compact { 0.0 } else { 1.0 })
