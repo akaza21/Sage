@@ -7,6 +7,21 @@ const MIN_VIEWPORT_PX: f64 = 240.0;
 const MAX_VIEWPORT_PX: f64 = 2560.0;
 const MAX_PHYSICAL_PX: f64 = 4096.0;
 const RESIZE_SYNC_THRESHOLD_PX: u32 = 4;
+pub const HOVER_MOVE_INTERVAL_MS: u128 = 36;
+
+pub fn should_forward_hover_move(
+    visible: bool,
+    frozen: bool,
+    has_worker: bool,
+    blocked: bool,
+    elapsed_ms: Option<u128>,
+) -> bool {
+    visible
+        && !frozen
+        && has_worker
+        && !blocked
+        && elapsed_ms.is_none_or(|ms| ms >= HOVER_MOVE_INTERVAL_MS)
+}
 
 /// Physical-pixel-exact CDP viewport metrics (`EE5`).
 ///
@@ -255,6 +270,16 @@ fn fragment_has_sensitive_param(fragment: &str) -> bool {
     })
 }
 
+/// One persisted open annotation mark synced into a sandboxed HTML artifact DOM.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SandboxAnnotationMark {
+    pub id: String,
+    pub quote: String,
+    pub comment: String,
+    pub meta: String,
+    pub occurrence: usize,
+}
+
 /// Isolation config for a locked-down HTML artifact preview browser context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactSandboxConfig {
@@ -391,14 +416,11 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
     freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
   }
-  if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype) {
-    freeze(HTMLFormElement.prototype, 'submit', () => {});
-    freeze(HTMLFormElement.prototype, 'requestSubmit', () => {});
-  }
-  document.addEventListener('submit', (e) => {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  }, true);
+  const fireJsSubmit = (f, s) => { if (f && (!f.reportValidity || f.reportValidity())) f.dispatchEvent(typeof SubmitEvent === 'function' ? new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: s || null }) : new Event('submit', { bubbles: true, cancelable: true })); };
+  if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype) { freeze(HTMLFormElement.prototype, 'submit', () => {}); freeze(HTMLFormElement.prototype, 'requestSubmit', function(s) { fireJsSubmit(this, s || null); }); }
+  document.addEventListener('click', (e) => { const b = !e.defaultPrevented && e.target && e.target.closest ? e.target.closest('button,input[type="submit"],input[type="image"]') : null; const t = b ? (b.getAttribute('type') || '').toLowerCase() : ''; if (b && !b.disabled && b.form && (b.tagName !== 'BUTTON' || !t || t === 'submit')) { e.preventDefault(); fireJsSubmit(b.form, b); } }, false);
+  document.addEventListener('keydown', (e) => { const el = e.target; if (!e.defaultPrevented && e.key === 'Enter' && el && el.tagName === 'INPUT' && el.form && !/^(button|checkbox|radio|reset|file|submit|image)$/i.test(el.type || '')) { e.preventDefault(); fireJsSubmit(el.form, null); } }, false);
+  window.addEventListener('submit', (e) => { e.preventDefault(); }, false);
   const blockNavClick = (e) => {
     const a = e.target && e.target.closest ? e.target.closest('a[href],area[href]') : null;
     if (!a) return;

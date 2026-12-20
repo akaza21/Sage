@@ -306,8 +306,12 @@ impl ChromiumSession {
         if !x.is_finite() || !y.is_finite() {
             return Err(cmd_err("Invalid pointer coordinates"));
         }
-        let buttons = i32::from(kind != "mouseReleased");
-        let params = json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": click_count });
+        let (button, buttons) = if kind == "mouseMoved" && click_count == 0 {
+            ("none", 0)
+        } else {
+            ("left", i32::from(kind != "mouseReleased"))
+        };
+        let params = json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": click_count });
         self.send_cdp("Input.dispatchMouseEvent", params)?;
         if !capture {
             return Ok(None);

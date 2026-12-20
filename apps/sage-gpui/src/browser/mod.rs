@@ -103,7 +103,9 @@ pub use profile::{
     prepare_browser_profile,
 };
 pub use sandbox_selection::{
-    MAX_SANDBOX_SELECTION_CHARS, SandboxSelection, SandboxSelectionHandler, clamp_sandbox_selection,
+    MAX_SANDBOX_MARKS, MAX_SANDBOX_SELECTION_CHARS, ParsedSandboxSelection, SandboxAnnotationMark,
+    SandboxSelection, SandboxSelectionHandler, build_sandbox_marks_sync_js,
+    clamp_sandbox_selection, encode_sandbox_marks_json, parse_sandbox_selection_payload,
 };
 pub use shared_host::{
     shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,

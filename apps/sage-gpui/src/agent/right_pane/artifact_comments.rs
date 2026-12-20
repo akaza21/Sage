@@ -2,6 +2,7 @@
 //! persistent inline highlight marks whose click focuses a comment in it (`PR-06c`), and the
 //! inline comment composer.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -18,8 +19,10 @@ use crate::agent::chat_pane::annotations::{
     AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus, render_annotation_panel,
 };
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
+    AnnotationMark, AnnotationMarks, SelectionCapture, SelectionScope, occurrence_from_anchor,
 };
+use crate::browser::{SandboxAnnotationMark, SandboxSelectionHandler};
+use crate::mermaid::viewers::HtmlLivePreview;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -28,6 +31,10 @@ use super::artifact_annotations::{on_pane, on_pane_id};
 use super::artifact_model::{CommentSide, comment_badge_label};
 use super::artifacts::ChatArtifact;
 
+fn mark_meta(version: Option<u64>) -> String {
+    version.map_or_else(|| "You · Open".into(), |v| format!("You · Open · v{v}"))
+}
+
 impl AgentRightPane {
     /// Marks for `artifact_id`'s open annotations; clicking one focuses it in the Comments drawer.
     pub(super) fn artifact_annotation_marks(
@@ -35,16 +42,16 @@ impl AgentRightPane {
         artifact_id: &str,
         cx: &Context<Self>,
     ) -> AnnotationMarks {
-        let open = self.artifact_annotations.store.open_items_for(artifact_id);
-        let marks = open
+        let marks = self
+            .artifact_annotations
+            .store
+            .open_items_for(artifact_id)
             .into_iter()
             .map(|i| AnnotationMark {
                 id: i.id.clone(),
                 quote: i.quote.clone(),
                 comment: i.comment.clone(),
-                meta: i
-                    .version
-                    .map_or("You · Open".into(), |v| format!("You · Open · v{v}")),
+                meta: mark_meta(i.version),
                 occurrence: occurrence_from_anchor(&i.anchor),
             })
             .collect();
@@ -55,6 +62,30 @@ impl AgentRightPane {
                 let _ = ent.update(cx, |pane, cx| pane.focus_artifact_annotation(id, cx));
             }),
         }
+    }
+
+    pub(super) fn artifact_sandbox_marks(
+        &self,
+        artifact_id: &str,
+        active_version: u32,
+        pinned_version: bool,
+    ) -> Vec<SandboxAnnotationMark> {
+        let active_v = u64::from(active_version.max(1));
+        let mut open = self.artifact_annotations.store.open_items_for(artifact_id);
+        if pinned_version {
+            open.retain(|i| i.version.is_none_or(|v| v == active_v));
+        } else {
+            open.sort_by_key(|i| u8::from(i.version != Some(active_v)));
+        }
+        open.into_iter()
+            .map(|i| SandboxAnnotationMark {
+                id: i.id.clone(),
+                quote: i.quote.clone(),
+                comment: i.comment.clone(),
+                meta: mark_meta(i.version),
+                occurrence: occurrence_from_anchor(&i.anchor),
+            })
+            .collect()
     }
 
     /// Opens the Comments drawer scrolled to the top with `id` listed first and accented.
@@ -207,6 +238,52 @@ impl AgentRightPane {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(panel)
             .into_any_element()
+    }
+}
+
+pub(super) type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
+
+pub(super) fn sync_html_live(
+    slot: &mut HtmlLiveSlot,
+    target: Option<(u64, &str, Vec<SandboxAnnotationMark>)>,
+    state: &gpui::Entity<crate::state::WorkbenchState>,
+    pane: gpui::WeakEntity<AgentRightPane>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    match target {
+        None => *slot = None,
+        Some((key, _, marks)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {
+            if let Some((_, Ok(preview))) = slot.as_mut() {
+                preview.sync_marks(marks, cx);
+            }
+        }
+        Some((key, source, marks)) => {
+            *slot = None;
+            let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
+                let _ = pane.update(cx, |pane, cx| {
+                    if let Some(id) = sel.as_ref().and_then(|s| s.clicked_mark_id.as_deref()) {
+                        pane.artifact_editor.active_selection = None;
+                        pane.focus_artifact_annotation(id, cx);
+                        return;
+                    }
+                    pane.artifact_editor.active_selection =
+                        sel.filter(|s| !s.text.is_empty())
+                            .map(|s| SelectionCapture {
+                                selected_text: s.text,
+                                anchor_position: s.anchor,
+                                scope: SelectionScope::ArtifactPane,
+                                source_range: None,
+                                occurrence: Some(s.occurrence),
+                            });
+                    cx.notify();
+                });
+            });
+            *slot = Some((
+                key,
+                HtmlLivePreview::start(source, marks, state.clone(), on_selection, window, cx),
+            ));
+        }
     }
 }
 

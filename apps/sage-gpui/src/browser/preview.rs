@@ -139,8 +139,11 @@ fn render_live_frame(
                 .when(commenting, |d| d.cursor_crosshair())
                 .when(!commenting, |d| d.cursor_pointer())
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    if !*hovered && this.annotation.hover_css_rect.take().is_some() {
-                        cx.notify();
+                    if !*hovered {
+                        if this.annotation.hover_css_rect.take().is_some() {
+                            cx.notify();
+                        }
+                        this.dispatch_hover(None);
                     }
                 }))
                 .on_mouse_down(
@@ -190,6 +193,8 @@ fn render_live_frame(
                                 this.last_pointer_move = Some(now);
                                 this.dispatch_pointer("mouseMoved", x, y, 1, false, cx);
                             }
+                        } else {
+                            this.dispatch_hover(Some((x, y)));
                         }
                     }
                 }))
