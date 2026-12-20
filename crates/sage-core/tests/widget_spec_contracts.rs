@@ -28,13 +28,13 @@ fn valid_composite_widget_spec_parses_all_node_kinds() {
                     "type": "grid",
                     "columns": 2,
                     "children": [
-                        { "type": "kpi", "label": "Sage WS", "value": "108 MB", "delta": "-4.2%", "tone": "positive" },
+                        { "type": "kpi", "label": "JavaScript: 42%", "value": "108 MB", "delta": "-4.2%", "tone": "positive" },
                         { "type": "kpi", "label": "Chromium", "value": "0 MB", "delta": "Native", "tone": "accent" }
                     ]
                 },
                 { "type": "progress", "label": "Rollout", "value": 0.75, "tone": "positive", "detail": "75%" },
                 { "type": "badge", "label": "Tier 1", "tone": "accent" },
-                { "type": "text", "content": "Rendered natively in GPUI.", "style": "muted" },
+                { "type": "text", "content": "JavaScript: 120 files · escaped \\\\n literal", "style": "mono" },
                 { "type": "divider" },
                 {
                     "type": "tabs",
@@ -135,6 +135,7 @@ fn bounds_unknown_fields_and_security_filters_fail_closed() {
         ("grid cols > 4", json!({ "root": { "type": "grid", "columns": 5, "children": [] } }).to_string()),
         ("progress > 1", json!({ "root": { "type": "progress", "label": "x", "value": 1.5 } }).to_string()),
         ("chart series > 8", json!({ "root": { "type": "chart", "chart_type": "bar", "series": too_many_series } }).to_string()),
+        ("pie series > 1", json!({ "root": { "type": "chart", "chart_type": "pie", "series": [{ "name": "a", "data": [] }, { "name": "b", "data": [] }] } }).to_string()),
         ("chart points > 200", json!({ "root": { "type": "chart", "chart_type": "line", "series": [{ "name": "s", "data": too_many_points }] } }).to_string()),
         ("table rows > 200", json!({ "root": { "type": "table", "columns": ["A"], "rows": too_many_rows } }).to_string()),
         ("table cols > 16", json!({ "root": { "type": "table", "columns": too_many_cols, "rows": [] } }).to_string()),
@@ -143,7 +144,9 @@ fn bounds_unknown_fields_and_security_filters_fail_closed() {
         ("duplicate checklist id", json!({ "root": { "type": "checklist", "items": [{ "id": "a", "label": "1" }, { "id": "a", "label": "2" }] } }).to_string()),
         ("file uri", json!({ "root": { "type": "text", "content": "See file:///etc/passwd" } }).to_string()),
         ("unc path", json!({ "root": { "type": "text", "content": "\\\\server\\share\\secret" } }).to_string()),
+        ("unc device path", json!({ "root": { "type": "text", "content": "\\\\?\\C:\\secret" } }).to_string()),
         ("javascript uri", json!({ "root": { "type": "action_button", "label": "Run", "prompt": "javascript:alert(1)" } }).to_string()),
+        ("javascript slash uri", json!({ "root": { "type": "text", "content": "javascript://comment%0aalert(1)" } }).to_string()),
     ];
 
     for (name, raw) in invalid_cases {

@@ -230,6 +230,7 @@ pub(super) fn render_checklist(
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("widget-chk-count-{done}-of-{total}"))
                         .text_size(px(11.0))
                         .font_family(MONO_FONT_FAMILY)
                         .text_color(p.text_muted)

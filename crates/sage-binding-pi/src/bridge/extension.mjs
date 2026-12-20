@@ -368,7 +368,7 @@ export default function sageBridge(pi) {
       const specs = [
         [
           "sage_create_artifact",
-          "Create a rich local artifact in Sage (markdown, mermaid, svg, html, csv, code, image, audio, video). ALWAYS use kind 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII/Unicode text boxes.",
+          "Create a rich local artifact in Sage (markdown, mermaid, svg, html, csv, code, image, audio, video, widget). Prefer kind 'widget' for native KPI dashboards/charts/tables/checklists and 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII/Unicode text boxes.",
           {
             type: "object",
             properties: {
@@ -386,6 +386,7 @@ export default function sageBridge(pi) {
                   "image",
                   "audio",
                   "video",
+                  "widget",
                 ],
               },
               language: { type: "string" },

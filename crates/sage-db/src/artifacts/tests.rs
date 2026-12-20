@@ -415,3 +415,86 @@ fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
     assert_eq!(store.list_artifacts("p1", "c1").unwrap().len(), 11);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn migrates_ten_kind_pre_widget_schema_losslessly_and_is_idempotent() {
+    let root = temp_dir("ten-kind-pre-widget");
+    fs::create_dir_all(&root).unwrap();
+    let db_path = root.join("artifacts.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE chat_artifacts (
+                id TEXT NOT NULL, project_id TEXT NOT NULL, chat_id TEXT NOT NULL, turn_id TEXT,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('markdown', 'mermaid', 'svg', 'html', 'csv', 'code', 'image', 'audio', 'video', 'diagram')),
+                language TEXT, summary TEXT NOT NULL,
+                actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
+                version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 200),
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                PRIMARY KEY (project_id, chat_id, id)
+            ) STRICT;
+            CREATE TABLE artifact_versions (
+                project_id TEXT NOT NULL, chat_id TEXT NOT NULL, artifact_id TEXT NOT NULL,
+                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
+                title TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL,
+                PRIMARY KEY (project_id, chat_id, artifact_id, version),
+                FOREIGN KEY (project_id, chat_id, artifact_id) REFERENCES chat_artifacts (project_id, chat_id, id) ON DELETE CASCADE
+            ) STRICT;
+            CREATE TABLE artifact_annotations (
+                id TEXT NOT NULL, project_id TEXT NOT NULL, chat_id TEXT NOT NULL, artifact_id TEXT NOT NULL,
+                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
+                quote TEXT NOT NULL, anchor TEXT NOT NULL, comment TEXT NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0, 1)),
+                created_at INTEGER NOT NULL, resolved_at INTEGER,
+                PRIMARY KEY (project_id, chat_id, artifact_id, id),
+                FOREIGN KEY (project_id, chat_id, artifact_id) REFERENCES chat_artifacts (project_id, chat_id, id) ON DELETE CASCADE
+            ) STRICT;
+            INSERT INTO chat_artifacts VALUES ('doc-1','p1','c1',NULL,'Spec','markdown',NULL,'S',0,2,10,20);
+            INSERT INTO artifact_versions VALUES ('p1','c1','doc-1',1,'Spec','S','v1 body',10),('p1','c1','doc-1',2,'Spec','S','v2 body',20);
+            INSERT INTO artifact_annotations VALUES ('ann-1','p1','c1','doc-1',2,'v2 body','a1','keep me',0,25,NULL);",
+        )
+        .unwrap();
+    }
+
+    let store = ArtifactStore::open_in_directory(&root).unwrap();
+    let v1 = store.read_artifact("p1", "c1", "doc-1", Some(1)).unwrap();
+    let v2 = store.read_artifact("p1", "c1", "doc-1", None).unwrap();
+    assert_eq!(v1.content, "v1 body");
+    assert_eq!(v2.content, "v2 body");
+    assert_eq!(v2.unresolved_annotations.len(), 1);
+    assert_eq!(v2.unresolved_annotations[0].comment, "keep me");
+
+    let widget = store
+        .create_artifact(&CreateArtifactInput {
+            project_id: "p1".into(),
+            chat_id: "c1".into(),
+            turn_id: None,
+            id: "w-1".into(),
+            title: "KPI".into(),
+            kind: ArtifactKind::Widget,
+            language: None,
+            content: r#"{"root":{"type":"divider"}}"#.into(),
+            summary: "w".into(),
+            actionable: false,
+            now_ms: 30,
+        })
+        .unwrap();
+    assert_eq!(widget.summary.kind, ArtifactKind::Widget);
+    drop(store);
+
+    let schema_ver_before: i64 = rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .query_row("PRAGMA schema_version", [], |r| r.get(0))
+        .unwrap();
+    let _reopened = ArtifactStore::open_in_directory(&root).unwrap();
+    let schema_ver_after: i64 = rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .query_row("PRAGMA schema_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        schema_ver_before, schema_ver_after,
+        "second open must not rebuild schema again"
+    );
+    let _ = fs::remove_dir_all(root);
+}

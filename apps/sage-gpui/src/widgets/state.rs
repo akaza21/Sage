@@ -1,19 +1,99 @@
-//! Leaf state, tone styling, table sorting, and guarded composer staging for native GPUI widgets.
+//! Leaf state, bounded parse LRU cache, tone styling, table sorting, and guarded composer staging.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 use gpui::{App, Entity, Hsla};
-use sage_core::widget_spec::{MAX_ACTION_PROMPT_CHARS, MAX_WIDGET_NODES, WidgetTone};
+use sage_core::widget_spec::{
+    MAX_ACTION_PROMPT_CHARS, MAX_WIDGET_NODES, WidgetSpec, WidgetSpecError, WidgetTone,
+    parse_and_validate_widget,
+};
 
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 const MAX_CHECKED_ENTRIES: usize = MAX_WIDGET_NODES * 16;
+/// Bounded LRU capacity for parsed `WidgetSpec` entries across repaints.
+pub const MAX_SPEC_CACHE_ENTRIES: usize = 8;
+
+/// Dual-hash + byte-length fingerprint avoiding raw 128 KiB JSON copies on GPUI repaints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WidgetSpecFingerprint {
+    pub len: usize,
+    pub siphash: u64,
+    pub fnv1a: u64,
+}
+
+impl WidgetSpecFingerprint {
+    pub fn of(raw: &str) -> Self {
+        let mut h = DefaultHasher::new();
+        raw.hash(&mut h);
+        let siphash = h.finish();
+        let mut fnv: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in raw.as_bytes() {
+            fnv ^= u64::from(b);
+            fnv = fnv.wrapping_mul(0x0100_0000_01b3);
+        }
+        Self {
+            len: raw.len(),
+            siphash,
+            fnv1a: fnv,
+        }
+    }
+}
+
+pub type CachedWidgetResult = Result<Arc<WidgetSpec>, WidgetSpecError>;
+
+static WIDGET_SPEC_CACHE: Mutex<Option<VecDeque<(WidgetSpecFingerprint, CachedWidgetResult)>>> =
+    Mutex::new(None);
+
+/// Parses and validates widget JSON through a bounded 8-entry LRU cache so repeated GPUI
+/// repaints skip copying, parsing, and re-validating unchanged payloads.
+/// Returns `(fingerprint, parsed_result, cache_hit)`.
+pub fn parse_widget_cached(raw: &str) -> (WidgetSpecFingerprint, CachedWidgetResult, bool) {
+    let fp = WidgetSpecFingerprint::of(raw);
+    {
+        let mut guard = WIDGET_SPEC_CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cache) = guard.as_mut()
+            && let Some(pos) = cache.iter().position(|(k, _)| *k == fp)
+            && let Some((k, val)) = cache.remove(pos)
+        {
+            let cloned = val.clone();
+            cache.push_back((k, val));
+            return (fp, cloned, true);
+        }
+    }
+    let parsed: CachedWidgetResult = parse_and_validate_widget(raw).map(Arc::new);
+    let mut guard = WIDGET_SPEC_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cache = guard.get_or_insert_with(|| VecDeque::with_capacity(MAX_SPEC_CACHE_ENTRIES));
+    if let Some(pos) = cache.iter().position(|(k, _)| *k == fp) {
+        cache.remove(pos);
+    } else if cache.len() >= MAX_SPEC_CACHE_ENTRIES {
+        cache.pop_front();
+    }
+    cache.push_back((fp, parsed.clone()));
+    (fp, parsed, false)
+}
+
+/// Clears the bounded widget spec parse cache (e.g. on idle or test isolation).
+pub fn clear_widget_spec_cache() {
+    let mut guard = WIDGET_SPEC_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(cache) = guard.as_mut() {
+        cache.clear();
+    }
+}
 
 /// Bounded per-widget local interactive state (active tabs, checklist toggles, table sorts).
 #[derive(Debug, Default)]
 pub struct WidgetLocalState {
-    pub(super) content_hash: u64,
+    pub(super) content_fp: Option<WidgetSpecFingerprint>,
     active_tabs: HashMap<String, usize>,
     checked_items: HashMap<String, bool>,
     table_sorts: HashMap<String, (usize, bool)>,
@@ -21,9 +101,9 @@ pub struct WidgetLocalState {
 
 impl WidgetLocalState {
     /// Resets transient overrides when the artifact switches to a different JSON payload.
-    pub fn sync_for_hash(&mut self, hash: u64) {
-        if self.content_hash != hash {
-            self.content_hash = hash;
+    pub fn sync_for_fp(&mut self, fp: WidgetSpecFingerprint) {
+        if self.content_fp != Some(fp) {
+            self.content_fp = Some(fp);
             self.active_tabs.clear();
             self.checked_items.clear();
             self.table_sorts.clear();

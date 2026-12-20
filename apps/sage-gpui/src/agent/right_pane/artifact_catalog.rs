@@ -160,7 +160,7 @@ pub fn artifact_group_for_kind(kind: &str, lang: &str) -> ArtifactGroup {
             ArtifactGroup::Diagrams
         }
         ("HTML", _) | (_, "html" | "htm") => ArtifactGroup::PagesHtml,
-        ("CSV", _) | (_, "csv" | "tsv") | ("Widget", _) | (_, "widget") => ArtifactGroup::Data,
+        ("CSV", _) | (_, "csv" | "tsv") | ("Widget", _) => ArtifactGroup::Data,
         ("Image", _) | (_, "image" | "png" | "jpg" | "jpeg" | "gif" | "webp") => {
             ArtifactGroup::Images
         }

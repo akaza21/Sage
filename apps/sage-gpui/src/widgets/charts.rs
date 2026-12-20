@@ -53,6 +53,8 @@ fn series_color(series: &ChartSeries, index: usize, palette: &[Hsla; 8], p: &Sag
 #[derive(Clone)]
 struct BarDatum {
     band: String,
+    category: String,
+    series_name: String,
     value: f64,
     color: Hsla,
 }
@@ -108,13 +110,15 @@ pub(super) fn render_chart_node(
                     };
                     bars.push(BarDatum {
                         band,
+                        category: pt.label.clone(),
+                        series_name: s.name.clone(),
                         value: pt.value,
                         color,
                     });
                 }
             }
             let series_label = non_empty[0].name.clone();
-            BarChart::new(bars)
+            let mut chart = BarChart::new(bars)
                 .id(SharedString::from(format!("widget-bar-{chart_key}")))
                 .band(|d| d.band.clone())
                 .value(|d| d.value)
@@ -123,8 +127,47 @@ pub(super) fn render_chart_node(
                 .value_axis(true)
                 .grid(true)
                 .corner_radii(Corners::all(px(3.0)))
-                .appear(false)
-                .into_any_element()
+                .appear(false);
+            if multi {
+                let (fg_title, fg_muted, fg_val) = (p.text_primary, p.text_muted, p.text_primary);
+                chart = chart.tooltip_content(move |d, _, _| {
+                    v_flex()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg_title)
+                                .child(d.category.clone()),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(div().size(px(8.0)).rounded(px(2.0)).bg(d.color))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(fg_muted)
+                                                .child(d.series_name.clone()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(fg_val)
+                                        .child(format!("{}", d.value)),
+                                ),
+                        )
+                });
+            }
+            chart.into_any_element()
         }
         ChartKind::Line if non_empty.len() == 1 => {
             let s = non_empty[0];

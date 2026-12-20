@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 
+use super::security::check_safe_string;
 use super::types::{
-    ChartSeries, ChecklistItem, MAX_ACTION_LABEL_CHARS, MAX_ACTION_PROMPT_CHARS,
+    ChartKind, ChartSeries, ChecklistItem, MAX_ACTION_LABEL_CHARS, MAX_ACTION_PROMPT_CHARS,
     MAX_BODY_TEXT_CHARS, MAX_CHART_HEIGHT_PX, MAX_CHART_POINTS, MAX_CHART_SERIES,
     MAX_CHECKLIST_ITEMS, MAX_SHORT_TEXT_CHARS, MAX_TABLE_COLS, MAX_TABLE_ROWS, MAX_TABS,
     MAX_WIDGET_DEPTH, MAX_WIDGET_JSON_BYTES, MAX_WIDGET_NODES, MIN_CHART_HEIGHT_PX, WidgetNode,
@@ -117,11 +118,12 @@ fn validate_node(
             ..
         } => validate_table(columns, rows, caption.as_deref()),
         WidgetNode::Chart {
+            chart_type,
             title,
             height,
             series,
             ..
-        } => validate_chart(title.as_deref(), *height, series),
+        } => validate_chart(*chart_type, title.as_deref(), *height, series),
         WidgetNode::Checklist { title, items } => validate_checklist(title.as_deref(), items),
         WidgetNode::ActionButton { label, prompt, .. } => {
             validate_req_text("action_button.label", label, MAX_ACTION_LABEL_CHARS)?;
@@ -207,6 +209,7 @@ fn validate_table(
 }
 
 fn validate_chart(
+    chart_type: ChartKind,
     title: Option<&str>,
     height: Option<u16>,
     series: &[ChartSeries],
@@ -218,6 +221,12 @@ fn validate_chart(
         return Err(bounds(
             "chart.height",
             format!("must be between {MIN_CHART_HEIGHT_PX} and {MAX_CHART_HEIGHT_PX}"),
+        ));
+    }
+    if chart_type == ChartKind::Pie && series.len() > 1 {
+        return Err(bounds(
+            "chart.series",
+            "pie chart supports at most 1 series",
         ));
     }
     if series.len() > MAX_CHART_SERIES {
@@ -314,71 +323,6 @@ fn validate_text(
         return Err(bounds(field, format!("exceeds {max_chars} characters")));
     }
     check_safe_string(field, value)
-}
-
-fn check_safe_string(field: &'static str, value: &str) -> Result<(), WidgetSpecError> {
-    if value.contains('\0') {
-        return Err(WidgetSpecError::UnsafeContent {
-            field,
-            reason: "NUL byte is not permitted",
-        });
-    }
-    let lower: String = value
-        .chars()
-        .filter(|c| !c.is_ascii_control())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if contains_scheme_ref(&lower, "file:")
-        || contains_scheme_ref(&lower, "smb:")
-        || lower.contains("javascript:")
-        || lower.contains("vbscript:")
-    {
-        return Err(WidgetSpecError::UnsafeContent {
-            field,
-            reason: "local file/script URI scheme is not permitted",
-        });
-    }
-    if contains_unc_path(value) || contains_unc_path(&lower) {
-        return Err(WidgetSpecError::UnsafeContent {
-            field,
-            reason: "Windows UNC path is not permitted",
-        });
-    }
-    Ok(())
-}
-
-fn contains_scheme_ref(lower: &str, scheme: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let needle = scheme.as_bytes();
-    let mut i = 0;
-    while i + needle.len() <= bytes.len() {
-        if &bytes[i..i + needle.len()] == needle {
-            let prev_ok = i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric()
-                    || matches!(bytes[i - 1], b'_' | b'-' | b'.'));
-            if prev_ok {
-                let after = lower[i + needle.len()..].trim_start();
-                if after.starts_with('/') || after.starts_with('\\') {
-                    return true;
-                }
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-fn contains_unc_path(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    for i in 0..bytes.len().saturating_sub(2) {
-        if bytes[i] == b'\\' && bytes[i + 1] == b'\\' {
-            let next = bytes[i + 2];
-            if next.is_ascii_alphanumeric() || matches!(next, b'?' | b'.' | b'_') {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn bounds(field: &'static str, message: impl Into<String>) -> WidgetSpecError {

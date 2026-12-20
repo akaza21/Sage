@@ -28,6 +28,10 @@ pub enum ArtifactKind {
 }
 
 impl ArtifactKind {
+    pub const ALL_NAMES: [&'static str; 10] = [
+        "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video", "widget",
+    ];
+
     pub fn parse(value: &str) -> AppResult<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "markdown" => Ok(Self::Markdown),

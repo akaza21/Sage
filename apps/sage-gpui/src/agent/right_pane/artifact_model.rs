@@ -365,7 +365,7 @@ pub(crate) fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
         (_, "mermaid" | "svg") | ("Diagram", _) => AssetIcon::Layers,
         ("Plan", _) => AssetIcon::ListChecks,
         ("HTML", _) | (_, "html") => AssetIcon::Globe,
-        ("CSV", _) | (_, "csv" | "tsv") | ("Widget", _) | (_, "widget") => AssetIcon::LayoutGrid,
+        ("CSV", _) | (_, "csv" | "tsv") | ("Widget", _) => AssetIcon::LayoutGrid,
         ("Code", _) | (_, "code") => AssetIcon::Terminal,
         ("Image", _) | (_, "image" | "png" | "jpg" | "webp") => AssetIcon::Images,
         _ => AssetIcon::FileText,

@@ -63,7 +63,7 @@ pub(crate) fn render_artifact_body(
     p: &SagePalette,
 ) -> AnyElement {
     let (sel, current) = (hooks.artifact, hooks.content);
-    let is_widget = sel.kind == "Widget" || sel.lang.eq_ignore_ascii_case("widget");
+    let is_widget = sel.kind == "Widget";
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
     let content_el = if is_widget {
         crate::widgets::render_widget_artifact(&sel.id, current, state, p)

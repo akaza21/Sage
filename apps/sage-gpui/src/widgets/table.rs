@@ -95,7 +95,9 @@ pub(super) fn render_table(
     let mut body = v_flex().w_full().min_w_0();
     for (display_idx, row_idx) in ordered.into_iter().enumerate() {
         let row = &rows[row_idx];
+        let row_dbg = format!("widget-tbl-{path}-r{display_idx}-src-{row_idx}");
         let mut r = h_flex()
+            .debug_selector(move || row_dbg.clone())
             .w_full()
             .border_b_1()
             .border_color(p.hairline)
