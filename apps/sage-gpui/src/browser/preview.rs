@@ -143,7 +143,7 @@ fn render_live_frame(
                         if this.annotation.hover_css_rect.take().is_some() {
                             cx.notify();
                         }
-                        this.dispatch_hover(None);
+                        this.dispatch_hover(None, cx);
                     }
                 }))
                 .on_mouse_down(
@@ -194,7 +194,7 @@ fn render_live_frame(
                                 this.dispatch_pointer("mouseMoved", x, y, 1, false, cx);
                             }
                         } else {
-                            this.dispatch_hover(Some((x, y)));
+                            this.dispatch_hover(Some((x, y)), cx);
                         }
                     }
                 }))

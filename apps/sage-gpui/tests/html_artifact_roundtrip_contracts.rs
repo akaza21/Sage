@@ -1,27 +1,33 @@
 //! Black-box contracts for `HTML-ARTIFACTS-FULL` (`ART-ROUNDTRIP-HTML` / `VQ1` + `HTML-SANDBOX-UX-1`).
 //!
 //! Contracts locked in:
-//! 1. CSP + `--sage-*` Dark/Light token injection preserves all 6 sandbox invariants and
-//!    bubble-phase `<form submit>` guard; hover throttle gates hidden/frozen/menu/rate-limited moves;
-//!    mark JSON escaping blocks `<script>` injection and parses occurrence + clicked mark IDs.
-//! 2. Live sandboxed HTML artifact in real Chromium: hover `mouseMoved` (`buttons === 0`) and JS
-//!    `<form onsubmit>` work offline; repeated-quote persistent Blue `<mark>` roundtrip covers
-//!    occurrence #2 anchoring, click-to-focus, SQLite edit persistence, send-once dedup, restart
-//!    re-hydration, live resolve removal, and 0 server/Chromium orphans on leave.
+//! 1. CSP + `--sage-*` Dark/Light token injection preserves all 6 sandbox invariants without
+//!    forcing `color-scheme`, gates hover moves (`SendNow` / `DeferTrailing` / `Ignore`), caps and
+//!    escapes mark JSON, and parses structured sandbox selection payloads.
+//! 2. Live sandboxed HTML artifact in real Chromium:
+//!    - Unstyled dark-text artifact keeps `colorScheme === "normal"` while `--sage-bg` live-switches
+//!      between Dark (`#121213`) and Light (`#ffffff`).
+//!    - Trailing hover flush delivers `mouseMoved` (`buttons === 0`) when stopping inside 36 ms.
+//!    - In-page JS `<form submit>` runs for `stopPropagation()` button clicks, `Enter` in inputs,
+//!      and `requestSubmit()`, while an unhandled `<form action="...">` never navigates.
+//!    - Unified DOM walker handles `display:none`, `text-transform:uppercase`, and `<br>`; bounded
+//!      `MutationObserver` marks late-rendered and `innerHTML`-redrawn content; XSS-like comment
+//!      payloads render as text with zero injected elements; full edit/send-once/restart/resolve
+//!      roundtrip leaves 0 live servers and 0 Chromium orphans on leave.
 
 use std::fs;
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
-use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
+use sage_core::artifacts::{ArtifactKind, CreateAnnotationInput, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode as Mode;
 use sage_domain::project::ProjectSummary;
 use sage_gpui::browser::viewport_hygiene::{
-    ARTIFACT_SANDBOX_GUARD_JS, HOVER_MOVE_INTERVAL_MS, should_forward_hover_move,
+    HOVER_MOVE_INTERVAL_MS, HoverMoveDecision, decide_hover_move,
 };
 use sage_gpui::browser::{
-    MAX_SANDBOX_MARKS, ParsedSandboxSelection, SandboxAnnotationMark, build_sandbox_marks_sync_js,
-    encode_sandbox_marks_json, parse_sandbox_selection_payload,
+    MAX_SANDBOX_MARKS, ParsedSandboxSelection, SandboxAnnotationMark, encode_sandbox_marks_json,
+    parse_sandbox_selection_payload,
 };
 use sage_gpui::mermaid::viewers::html::{
     EphemeralHtmlServer, inject_sandbox_csp_with_theme, sage_theme_tokens_css,
@@ -30,67 +36,70 @@ use sage_gpui::mermaid::viewers::html::{
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+use sage_workbench_store::UiTheme;
 
 #[test]
-fn html_sandbox_tokens_csp_hover_gate_and_mark_escaping_contracts() {
+fn html_sandbox_tokens_csp_hover_gate_and_mark_encoding_contracts() {
     let dark = inject_sandbox_csp_with_theme(
         "<html><head></head><body><iframe src='x'></iframe><p>ok</p></body></html>",
         true,
     );
     let light = inject_sandbox_csp_with_theme("<p>ok</p>", false);
-    let required = [
-        "default-src 'none'",
-        "connect-src 'none'",
-        "form-action 'none'",
-        "frame-src 'none'",
-        "--sage-bg:",
-        "--sage-surface:",
-        "--sage-fg:",
-        "--sage-muted:",
-        "--sage-border:",
-        "--sage-accent:",
-        "--sage-success:",
-        "--sage-warning:",
-        "--sage-danger:",
-        "--sage-chart-1:",
-        "--sage-chart-6:",
-        "--sage-radius:",
-        "--sage-font-sans:",
-        "--sage-font-mono:",
-    ];
     for doc in [&dark, &light] {
-        for req in required {
+        for req in [
+            "default-src 'none'",
+            "connect-src 'none'",
+            "form-action 'none'",
+            "frame-src 'none'",
+            "--sage-bg:",
+            "--sage-surface:",
+            "--sage-fg:",
+            "--sage-muted:",
+            "--sage-border:",
+            "--sage-accent:",
+            "--sage-success:",
+            "--sage-warning:",
+            "--sage-danger:",
+            "--sage-chart-1:",
+            "--sage-chart-6:",
+            "--sage-radius:",
+            "--sage-font-sans:",
+            "--sage-font-mono:",
+        ] {
             assert!(doc.contains(req), "missing {req}");
         }
         assert!(!doc.to_ascii_lowercase().contains("<iframe"));
     }
-    assert!(sage_theme_tokens_css(true).starts_with(":root{color-scheme:dark;--sage-bg:#121213;"));
-    assert!(
-        sage_theme_tokens_css(false).starts_with(":root{color-scheme:light;--sage-bg:#ffffff;")
-    );
+    for dark_mode in [true, false] {
+        let css = sage_theme_tokens_css(dark_mode);
+        assert!(!css.contains("{color-scheme:") && !css.contains(";color-scheme:"));
+    }
     assert!(validate_html_artifact("<a href='file:///etc/passwd'>x</a>").is_err());
     assert!(validate_html_artifact(r"<img src='\\server\share\a.png'>").is_err());
-    assert!(
-        ARTIFACT_SANDBOX_GUARD_JS.contains("window.addEventListener('submit'")
-            && ARTIFACT_SANDBOX_GUARD_JS.contains("false);")
-    );
     for (vis, frz, wrk, blk, ms, want) in [
-        (true, false, true, false, None, true),
-        (true, false, true, false, Some(HOVER_MOVE_INTERVAL_MS), true),
+        (true, false, true, false, None, HoverMoveDecision::SendNow),
+        (
+            true,
+            false,
+            true,
+            false,
+            Some(HOVER_MOVE_INTERVAL_MS),
+            HoverMoveDecision::SendNow,
+        ),
         (
             true,
             false,
             true,
             false,
             Some(HOVER_MOVE_INTERVAL_MS - 1),
-            false,
+            HoverMoveDecision::DeferTrailing,
         ),
-        (false, false, true, false, None, false),
-        (true, true, true, false, None, false),
-        (true, false, false, false, None, false),
-        (true, false, true, true, None, false),
+        (false, false, true, false, None, HoverMoveDecision::Ignore),
+        (true, true, true, false, None, HoverMoveDecision::Ignore),
+        (true, false, false, false, None, HoverMoveDecision::Ignore),
+        (true, false, true, true, None, HoverMoveDecision::Ignore),
     ] {
-        assert_eq!(should_forward_hover_move(vis, frz, wrk, blk, ms), want);
+        assert_eq!(decide_hover_move(vis, frz, wrk, blk, ms), want);
     }
     let evil = SandboxAnnotationMark {
         id: "m1".into(),
@@ -99,7 +108,7 @@ fn html_sandbox_tokens_csp_hover_gate_and_mark_escaping_contracts() {
         meta: "You · Open · v1".into(),
         occurrence: 1,
     };
-    let encoded = encode_sandbox_marks_json(&vec![evil.clone(); MAX_SANDBOX_MARKS + 4]);
+    let encoded = encode_sandbox_marks_json(&vec![evil; MAX_SANDBOX_MARKS + 4]);
     assert!(!encoded.contains("</script>") && encoded.contains("\\u003c"));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&encoded)
@@ -109,8 +118,6 @@ fn html_sandbox_tokens_csp_hover_gate_and_mark_escaping_contracts() {
             .len(),
         MAX_SANDBOX_MARKS
     );
-    let js = build_sandbox_marks_sync_js(&[evil]);
-    assert!(!js.contains("innerHTML") && js.contains("createElement('mark')"));
     assert_eq!(
         parse_sandbox_selection_payload(
             r#"{"text":"  hi  ","occurrence":2,"clicked_mark_id":"m1"}"#
@@ -118,7 +125,7 @@ fn html_sandbox_tokens_csp_hover_gate_and_mark_escaping_contracts() {
         ParsedSandboxSelection {
             text: "hi".into(),
             occurrence: 2,
-            clicked_mark_id: Some("m1".into())
+            clicked_mark_id: Some("m1".into()),
         }
     );
 }
@@ -145,7 +152,7 @@ fn wait_until(
             let clip = vcx.read_from_clipboard().and_then(|c| c.text());
             panic!("timed out waiting for {label} (clipboard={clip:?})");
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(80));
         settle(vcx);
     }
 }
@@ -158,6 +165,14 @@ fn click_sel(vcx: &mut VisualTestContext, sel: &'static str) {
 fn click_frame(vcx: &mut VisualTestContext, dx: f32, dy: f32) {
     let origin = vcx.debug_bounds("browser-live-frame").unwrap().origin;
     vcx.simulate_click(origin + point(px(dx), px(dy)), Modifiers::default());
+}
+
+fn copy_at(vcx: &mut VisualTestContext, dx: f32, dy: f32) -> Option<String> {
+    click_frame(vcx, dx, dy);
+    settle(vcx);
+    vcx.simulate_keystrokes("ctrl-c");
+    settle(vcx);
+    vcx.read_from_clipboard().and_then(|c| c.text())
 }
 
 fn open_dash<'a>(
@@ -203,16 +218,37 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat_id = rt.create_chat(&proj.id).unwrap();
     let html = concat!(
-        "<!doctype html><html><body style='margin:0;font:20px sans-serif'>",
-        "<p style='position:fixed;left:10px;top:10px;margin:0;user-select:all'>Target metric</p>",
-        "<p style='position:fixed;left:10px;top:70px;margin:0;user-select:all'>Target metric</p>",
-        "<form id='f' style='position:fixed;left:10px;top:130px;margin:0'><button type='submit' style='height:34px;width:90px'>Calc</button></form>",
-        "<p id='out' style='position:fixed;left:120px;top:135px;margin:0;user-select:all'>idle</p>",
-        "<div id='hv' style='position:fixed;left:10px;top:190px;width:90px;height:34px;background:#333'>Hover</div>",
-        "<p id='hout' style='position:fixed;left:120px;top:195px;margin:0;user-select:all'>none</p>",
-        "<script>document.getElementById('f').addEventListener('submit',e=>{e.preventDefault();document.getElementById('out').textContent='form-ok';});",
-        "document.getElementById('hv').addEventListener('mousemove',e=>{if(e.buttons===0)document.getElementById('hout').textContent='hover-ok';});</script>",
-        "</body></html>"
+        "<!doctype html><html><body style='margin:0;font:16px sans-serif;color:#111'>",
+        "<span style='display:none'>Target metric</span>",
+        "<p style='position:fixed;left:10px;top:8px;margin:0;user-select:all'>Target metric</p>",
+        "<p style='position:fixed;left:10px;top:36px;margin:0;user-select:all'>Target metric</p>",
+        "<h3 style='position:fixed;left:10px;top:64px;margin:0;text-transform:uppercase;user-select:all'>KPI Total</h3>",
+        "<p style='position:fixed;left:10px;top:92px;margin:0;user-select:all'>Line one<br>Line two</p>",
+        "<div id='dyn' style='position:fixed;left:10px;top:140px;margin:0'></div>",
+        "<form id='f' style='position:fixed;left:10px;top:172px;margin:0'>",
+        "<input id='fi' style='width:55px;height:24px' value='1'>",
+        "<button id='fb' type='submit' style='height:26px;width:50px'>Go</button></form>",
+        "<button id='rq' type='button' style='position:fixed;left:135px;top:172px;height:26px;width:45px'>Req</button>",
+        "<p id='out' style='position:fixed;left:190px;top:176px;margin:0;user-select:all'>idle</p>",
+        "<form action='https://evil.example/exfil' method='post' style='position:fixed;left:10px;top:208px;margin:0'>",
+        "<button type='submit' style='height:26px;width:60px'>Exfil</button></form>",
+        "<div id='hv' style='position:fixed;left:10px;top:244px;width:80px;height:28px;background:#ccc'>Hover</div>",
+        "<p id='hout' style='position:fixed;left:100px;top:248px;margin:0;user-select:all'>none</p>",
+        "<button id='pb' type='button' style='position:fixed;left:10px;top:282px;height:26px;width:60px'>Probe</button>",
+        "<p id='pout' style='position:fixed;left:80px;top:286px;margin:0;user-select:all'>p0</p>",
+        "<script>",
+        "let mode='idle';const f=document.getElementById('f'),dyn=document.getElementById('dyn');",
+        "const setDyn=()=>{dyn.innerHTML=\"<p style='margin:0;user-select:all'>Late KPI</p>\";};",
+        "setTimeout(setDyn,120);",
+        "document.getElementById('fb').addEventListener('click',e=>{mode='btn-ok';e.stopPropagation();});",
+        "document.getElementById('fi').addEventListener('keydown',e=>{if(e.key==='Enter')mode='ent-ok';});",
+        "f.addEventListener('submit',e=>{e.preventDefault();document.getElementById('out').textContent=mode;setDyn();});",
+        "document.getElementById('rq').addEventListener('click',()=>{mode='req-ok';f.requestSubmit();});",
+        "document.getElementById('hv').addEventListener('mousemove',e=>{if(e.buttons===0)document.getElementById('hout').textContent='hover-ok';});",
+        "document.getElementById('pb').addEventListener('click',()=>{const cs=getComputedStyle(document.documentElement);",
+        "const tip=document.getElementById('sage-mark-tooltip');const xss=document.getElementById('xss-probe')?'bad':'clean';",
+        "document.getElementById('pout').textContent=cs.colorScheme+'|'+cs.getPropertyValue('--sage-bg').trim()+'|'+xss+'|'+(tip?tip.textContent:'');});",
+        "</script></body></html>"
     );
     rt.upsert_chat_artifact(&CreateArtifactInput {
         id: "dash".into(),
@@ -228,62 +264,149 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         now_ms: 1000,
     })
     .unwrap();
+    rt.add_artifact_annotation(&CreateAnnotationInput {
+        id: "ann-late".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        artifact_id: "dash".into(),
+        version: Some(1),
+        quote: "Late KPI".into(),
+        anchor: "Selection · v1".into(),
+        comment: "Late rendered note".into(),
+        now_ms: 1001,
+    })
+    .unwrap();
 
     let (focus_sel, edit_sel): (&'static str, &'static str);
     {
         let (state, vcx) = open_dash(cx, rt.clone(), &proj, &chat_id);
-        wait_until(vcx, 12, "form-ok", |v| {
-            click_frame(v, 45.0, 147.0);
-            std::thread::sleep(Duration::from_millis(80));
-            click_frame(v, 145.0, 145.0);
-            settle(v);
-            v.simulate_keystrokes("ctrl-c");
-            settle(v);
-            v.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("form-ok")
+        // C1: unstyled dark-text artifact keeps `colorScheme === "normal"`, `--sage-bg` live-switches Dark -> Light -> Dark.
+        wait_until(vcx, 15, "c1-dark-tokens", |v| {
+            click_frame(v, 35.0, 295.0);
+            std::thread::sleep(Duration::from_millis(60));
+            copy_at(v, 110.0, 292.0).is_some_and(|t| t.starts_with("normal|#121213|clean|"))
         });
-        wait_until(vcx, 12, "hover-ok", |v| {
-            let origin = v.debug_bounds("browser-live-frame").unwrap().origin;
-            v.simulate_mouse_move(
-                origin + point(px(45.0), px(207.0)),
-                None,
-                Modifiers::default(),
-            );
-            std::thread::sleep(Duration::from_millis(80));
-            click_frame(v, 145.0, 205.0);
-            settle(v);
-            v.simulate_keystrokes("ctrl-c");
-            settle(v);
-            v.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("hover-ok")
+        state.update(vcx, |s, cx| {
+            s.theme = UiTheme::Light;
+            cx.notify();
         });
-        wait_until(vcx, 15, "sel-comment-occ2", |v| {
-            click_frame(v, 45.0, 80.0);
+        settle(vcx);
+        wait_until(vcx, 15, "c1-light-tokens", |v| {
+            click_frame(v, 35.0, 295.0);
+            std::thread::sleep(Duration::from_millis(60));
+            copy_at(v, 110.0, 292.0).is_some_and(|t| t.starts_with("normal|#ffffff|clean|"))
+        });
+        state.update(vcx, |s, cx| {
+            s.theme = UiTheme::Dark;
+            cx.notify();
+        });
+        settle(vcx);
+
+        // C5: immediate move outside `#hv`, then immediate move onto `#hv` inside 36ms window -> trailing flush delivers `hover-ok`.
+        wait_until(vcx, 15, "c5-trailing-hover", |v| {
+            let o = v.debug_bounds("browser-live-frame").unwrap().origin;
+            v.simulate_mouse_move(o + point(px(300.0), px(258.0)), None, Modifiers::default());
+            v.simulate_mouse_move(o + point(px(40.0), px(258.0)), None, Modifiers::default());
+            std::thread::sleep(Duration::from_millis(90));
+            settle(v);
+            copy_at(v, 120.0, 255.0).as_deref() == Some("hover-ok")
+        });
+
+        // C6: stopPropagation() button click -> btn-ok; Enter in input -> ent-ok; requestSubmit() -> req-ok; unhandled action form -> no nav.
+        wait_until(vcx, 15, "c6-stop-prop-click", |v| {
+            click_frame(v, 90.0, 184.0);
+            std::thread::sleep(Duration::from_millis(60));
+            copy_at(v, 210.0, 184.0).as_deref() == Some("btn-ok")
+        });
+        wait_until(vcx, 15, "c6-enter-submit", |v| {
+            click_frame(v, 35.0, 184.0);
+            settle(v);
+            v.simulate_keystrokes("enter");
+            std::thread::sleep(Duration::from_millis(60));
+            copy_at(v, 210.0, 184.0).as_deref() == Some("ent-ok")
+        });
+        wait_until(vcx, 15, "c6-request-submit", |v| {
+            click_frame(v, 155.0, 184.0);
+            std::thread::sleep(Duration::from_millis(60));
+            copy_at(v, 210.0, 184.0).as_deref() == Some("req-ok")
+        });
+        click_frame(vcx, 35.0, 220.0);
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(copy_at(vcx, 210.0, 184.0).as_deref(), Some("req-ok"));
+
+        // C3: late-rendered + innerHTML-redrawn `Late KPI` auto-marked by MutationObserver -> click focuses `ann-late`.
+        wait_until(vcx, 15, "c3-late-and-redrawn-mark", |v| {
+            click_frame(v, 35.0, 148.0);
+            settle(v);
+            v.debug_bounds("ann-focused-card-ann-late").is_some()
+        });
+
+        // C2: text-transform:uppercase (`KPI Total`) + `<br>` (`Line one Line two`) both save and paint clickable marks.
+        for (label, y, want_q) in [
+            ("c2-uppercase", 72.0, "KPI Total"),
+            ("c2-br", 104.0, "Line one Line two"),
+        ] {
+            wait_until(vcx, 15, label, |v| {
+                click_frame(v, 35.0, y);
+                settle(v);
+                v.debug_bounds("rp-art-sel-comment").is_some()
+            });
+            click_sel(vcx, "rp-art-sel-comment");
+            settle(vcx);
+            vcx.simulate_input(label);
+            vcx.simulate_keystrokes("enter");
+            let mut id_c2 = String::new();
+            wait_until(vcx, 15, label, |_| {
+                let anns = rt
+                    .read_artifact_with_versions(&proj.id, &chat_id, "dash", None)
+                    .unwrap()
+                    .annotations;
+                if let Some(n) = anns.iter().find(|a| a.comment == label) {
+                    assert_eq!(n.quote, want_q);
+                    id_c2 = n.id.clone();
+                    return true;
+                }
+                false
+            });
+            let f_c2: &'static str =
+                Box::leak(format!("ann-focused-card-{id_c2}").into_boxed_str());
+            wait_until(vcx, 15, label, |v| {
+                click_frame(v, 35.0, y);
+                settle(v);
+                v.debug_bounds(f_c2).is_some()
+            });
+        }
+
+        // C2 (display:none excluded) + occurrence #2 + edit with XSS-like text + live tooltip probe + send-once dedup.
+        wait_until(vcx, 15, "sel-occ2", |v| {
+            click_frame(v, 35.0, 44.0);
             settle(v);
             v.debug_bounds("rp-art-sel-comment").is_some()
         });
         click_sel(vcx, "rp-art-sel-comment");
         settle(vcx);
-        vcx.simulate_input("Second occ note");
+        vcx.simulate_input("Occ2");
         vcx.simulate_keystrokes("enter");
         let mut id_out = String::new();
-        wait_until(vcx, 15, "sqlite-save", |_| {
+        wait_until(vcx, 15, "sqlite-occ2", |_| {
             let anns = rt
                 .read_artifact_with_versions(&proj.id, &chat_id, "dash", None)
                 .unwrap()
                 .annotations;
-            if let [note] = anns.as_slice() {
+            if let Some(n) = anns.iter().find(|a| a.comment == "Occ2") {
                 assert_eq!(
-                    (note.quote.as_str(), note.anchor.as_str()),
+                    (n.quote.as_str(), n.anchor.as_str()),
                     ("Target metric", "Selection · v1 · #2")
                 );
-                id_out = note.id.clone();
+                id_out = n.id.clone();
                 return true;
             }
             false
         });
         focus_sel = Box::leak(format!("ann-focused-card-{id_out}").into_boxed_str());
         edit_sel = Box::leak(format!("rp-art-ann-edit-{id_out}").into_boxed_str());
-        wait_until(vcx, 15, "click-mark-focus", |v| {
-            click_frame(v, 45.0, 80.0);
+        wait_until(vcx, 15, "click-occ2-mark", |v| {
+            click_frame(v, 35.0, 44.0);
             settle(v);
             v.debug_bounds(focus_sel).is_some()
         });
@@ -294,15 +417,25 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         settle(vcx);
         click_sel(vcx, edit_sel);
         settle(vcx);
-        vcx.simulate_keystrokes("space v 2");
+        vcx.simulate_input(" </script><img id='xss-probe' src=x>");
         settle(vcx);
         click_sel(vcx, "ann-edit-save");
-        wait_until(vcx, 15, "sqlite-edit", |_| {
+        wait_until(vcx, 15, "sqlite-edit-xss", |_| {
             rt.read_artifact_with_versions(&proj.id, &chat_id, "dash", None)
                 .unwrap()
-                .annotations[0]
-                .comment
-                == "Second occ note v2"
+                .annotations
+                .iter()
+                .any(|a| a.id == id_out && a.comment.contains("xss-probe"))
+        });
+        // Hover edited mark -> tooltip renders raw text safely and zero `#xss-probe` element is created.
+        wait_until(vcx, 15, "c7-tooltip-no-xss", |v| {
+            let o = v.debug_bounds("browser-live-frame").unwrap().origin;
+            v.simulate_mouse_move(o + point(px(35.0), px(44.0)), None, Modifiers::default());
+            std::thread::sleep(Duration::from_millis(90));
+            click_frame(v, 35.0, 295.0);
+            std::thread::sleep(Duration::from_millis(60));
+            copy_at(v, 110.0, 292.0)
+                .is_some_and(|t| t.contains("|clean|") && t.contains("xss-probe"))
         });
         for _ in 0..2 {
             click_sel(vcx, "rp-art-ann-send");
@@ -327,12 +460,17 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         assert_eq!(EphemeralHtmlServer::live_count(), 0);
     }
 
-    // Restart simulation: reopen fresh runtime + view, verify re-hydrated mark #2 click-to-focus,
+    // Restart simulation: reopen fresh runtime + view, verify re-hydrated occ #2 & late mark,
     // live resolve removal, and 0 servers + 0 orphan Chromium on leave.
     let rt2 = BackendRuntime::open_in(profile).unwrap();
     let (state2, vcx2) = open_dash(cx, rt2.clone(), &proj, &chat_id);
-    wait_until(vcx2, 20, "restart-mark-focus", |v| {
-        click_frame(v, 45.0, 80.0);
+    wait_until(vcx2, 20, "restart-late-mark", |v| {
+        click_frame(v, 35.0, 148.0);
+        settle(v);
+        v.debug_bounds("ann-focused-card-ann-late").is_some()
+    });
+    wait_until(vcx2, 20, "restart-occ2-mark", |v| {
+        click_frame(v, 35.0, 44.0);
         settle(v);
         v.debug_bounds(focus_sel).is_some()
     });
@@ -344,11 +482,12 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
     wait_until(vcx2, 15, "sqlite-resolve", |_| {
         rt2.read_artifact_with_versions(&proj.id, &chat_id, "dash", None)
             .unwrap()
-            .annotations[0]
-            .resolved
+            .annotations
+            .iter()
+            .any(|a| a.anchor == "Selection · v1 · #2" && a.resolved)
     });
     wait_until(vcx2, 15, "resolved-mark-unwrapped", |v| {
-        click_frame(v, 45.0, 80.0);
+        click_frame(v, 35.0, 44.0);
         settle(v);
         v.debug_bounds("rp-art-sel-comment").is_some()
     });

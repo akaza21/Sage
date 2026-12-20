@@ -9,18 +9,25 @@ const MAX_PHYSICAL_PX: f64 = 4096.0;
 const RESIZE_SYNC_THRESHOLD_PX: u32 = 4;
 pub const HOVER_MOVE_INTERVAL_MS: u128 = 36;
 
-pub fn should_forward_hover_move(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoverMoveDecision {
+    Ignore,
+    SendNow,
+    DeferTrailing,
+}
+
+pub fn decide_hover_move(
     visible: bool,
     frozen: bool,
     has_worker: bool,
     blocked: bool,
     elapsed_ms: Option<u128>,
-) -> bool {
-    visible
-        && !frozen
-        && has_worker
-        && !blocked
-        && elapsed_ms.is_none_or(|ms| ms >= HOVER_MOVE_INTERVAL_MS)
+) -> HoverMoveDecision {
+    match (visible && !frozen && has_worker && !blocked, elapsed_ms) {
+        (false, _) => HoverMoveDecision::Ignore,
+        (true, Some(ms)) if ms < HOVER_MOVE_INTERVAL_MS => HoverMoveDecision::DeferTrailing,
+        (true, _) => HoverMoveDecision::SendNow,
+    }
 }
 
 /// Physical-pixel-exact CDP viewport metrics (`EE5`).
@@ -386,51 +393,18 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
   }
   if (typeof Document !== 'undefined' && Document.prototype) {
     const blockedTags = { iframe: 1, frame: 1, frameset: 1, object: 1, embed: 1 };
-    const origCreate = Document.prototype.createElement;
-    if (typeof origCreate === 'function') {
-      freeze(Document.prototype, 'createElement', function(tag, opts) {
-        if (typeof tag === 'string' && blockedTags[tag.toLowerCase()]) {
-          throw new TypeError('child frame elements are blocked in sandboxed preview');
-        }
-        return origCreate.call(this, tag, opts);
-      });
-    }
-    const origCreateNS = Document.prototype.createElementNS;
-    if (typeof origCreateNS === 'function') {
-      freeze(Document.prototype, 'createElementNS', function(ns, tag, opts) {
-        if (typeof tag === 'string' && blockedTags[tag.toLowerCase()]) {
-          throw new TypeError('child frame elements are blocked in sandboxed preview');
-        }
-        return origCreateNS.call(this, ns, tag, opts);
-      });
-    }
-    for (const m of ['write', 'writeln']) {
-      const origW = Document.prototype[m];
-      if (typeof origW === 'function') {
-        freeze(Document.prototype, m, function(...args) {
-          return origW.apply(this, args.map((a) => scrubHtml(String(a))));
-        });
-      }
-    }
+    const guardCreate = (m, ti) => { const orig = Document.prototype[m]; if (typeof orig === 'function') freeze(Document.prototype, m, function(...a) { if (typeof a[ti] === 'string' && blockedTags[a[ti].toLowerCase()]) throw new TypeError('child frame elements are blocked in sandboxed preview'); return orig.apply(this, a); }); };
+    guardCreate('createElement', 0);
+    guardCreate('createElementNS', 1);
+    for (const m of ['write', 'writeln']) { const origW = Document.prototype[m]; if (typeof origW === 'function') freeze(Document.prototype, m, function(...a) { return origW.apply(this, a.map((x) => scrubHtml(String(x)))); }); }
   }
-  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
-    freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
-  }
+  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
   const fireJsSubmit = (f, s) => { if (f && (!f.reportValidity || f.reportValidity())) f.dispatchEvent(typeof SubmitEvent === 'function' ? new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: s || null }) : new Event('submit', { bubbles: true, cancelable: true })); };
   if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype) { freeze(HTMLFormElement.prototype, 'submit', () => {}); freeze(HTMLFormElement.prototype, 'requestSubmit', function(s) { fireJsSubmit(this, s || null); }); }
-  document.addEventListener('click', (e) => { const b = !e.defaultPrevented && e.target && e.target.closest ? e.target.closest('button,input[type="submit"],input[type="image"]') : null; const t = b ? (b.getAttribute('type') || '').toLowerCase() : ''; if (b && !b.disabled && b.form && (b.tagName !== 'BUTTON' || !t || t === 'submit')) { e.preventDefault(); fireJsSubmit(b.form, b); } }, false);
-  document.addEventListener('keydown', (e) => { const el = e.target; if (!e.defaultPrevented && e.key === 'Enter' && el && el.tagName === 'INPUT' && el.form && !/^(button|checkbox|radio|reset|file|submit|image)$/i.test(el.type || '')) { e.preventDefault(); fireJsSubmit(el.form, null); } }, false);
+  window.addEventListener('click', (e) => { const b = e.target && e.target.closest ? e.target.closest('button,input[type="submit"],input[type="image"]') : null; const t = b ? (b.getAttribute('type') || '').toLowerCase() : ''; if (b && !b.disabled && b.form && (b.tagName !== 'BUTTON' || !t || t === 'submit')) queueMicrotask(() => { if (!e.defaultPrevented) fireJsSubmit(b.form, b); }); }, true);
+  window.addEventListener('keydown', (e) => { const el = e.target; if (e.key === 'Enter' && el && el.tagName === 'INPUT' && el.form && !/^(button|checkbox|radio|reset|file|submit|image)$/i.test(el.type || '')) queueMicrotask(() => { if (!e.defaultPrevented) fireJsSubmit(el.form, null); }); }, true);
   window.addEventListener('submit', (e) => { e.preventDefault(); }, false);
-  const blockNavClick = (e) => {
-    const a = e.target && e.target.closest ? e.target.closest('a[href],area[href]') : null;
-    if (!a) return;
-    const href = (a.getAttribute('href') || '').trim();
-    const target = (a.getAttribute('target') || '').trim().toLowerCase();
-    if (!href.startsWith('#') || (target && target !== '_self')) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
-  };
+  const blockNavClick = (e) => { const a = e.target && e.target.closest ? e.target.closest('a[href],area[href]') : null; if (!a) return; const href = (a.getAttribute('href') || '').trim(), target = (a.getAttribute('target') || '').trim().toLowerCase(); if (!href.startsWith('#') || (target && target !== '_self')) { e.preventDefault(); e.stopImmediatePropagation(); } };
   document.addEventListener('click', blockNavClick, true);
   document.addEventListener('auxclick', blockNavClick, true);
 })();"#;

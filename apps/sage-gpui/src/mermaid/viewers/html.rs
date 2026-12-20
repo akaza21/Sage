@@ -13,8 +13,7 @@ use gpui_component::v_flex;
 
 pub use super::html_sandbox::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, MAX_HTML_BYTES, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
-    build_sandboxed_html_data_url, inject_sandbox_csp, inject_sandbox_csp_with_theme,
-    sage_theme_tokens_css, validate_html_artifact,
+    inject_sandbox_csp_with_theme, sage_theme_tokens_css, validate_html_artifact,
 };
 use crate::browser::{BrowserPane, SandboxAnnotationMark, SandboxSelectionHandler};
 use crate::state::WorkbenchState;
