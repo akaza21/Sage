@@ -217,7 +217,9 @@ fn configured_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(helpers) = remote_helpers {
-        command.env("GCM_INTERACTIVE", "never");
+        command
+            .env("GCM_INTERACTIVE", "never")
+            .env("GCM_GUI_PROMPT", "false");
         if !helpers.is_empty() {
             command.envs(credential_helpers::env_pairs(
                 credential_helpers::REMOTE_ENV,
