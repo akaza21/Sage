@@ -19,8 +19,7 @@ impl EditorView {
             self.active_line_col = view.read(cx).cursor_line_col();
         }
         self.state.update(cx, |st, cx| {
-            st.active_editor_tab_id = Some(tab_id);
-            cx.notify();
+            st.select_editor_tab(tab_id, cx);
         });
     }
 
