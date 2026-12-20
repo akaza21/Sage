@@ -1542,9 +1542,29 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
     let send_at = vcx.debug_bounds("rp-art-ann-send").expect("send").center();
     vcx.simulate_click(send_at, Modifiers::default());
     settle(vcx);
+    // Dismiss bottom-right toasts (which occlude clicks until auto-expired/dismissed) so the
+    // follow-up click genuinely reaches rp-art-ann-send instead of hitting the toast overlay.
+    state.update(vcx, |s, cx| {
+        assert!(
+            s.toasts.iter().any(|t| t
+                .message
+                .contains("Added artifact feedback to chat composer")),
+            "first fallback Send click must report staged-in-composer toast"
+        );
+        s.toasts.clear();
+        cx.notify();
+    });
+    settle(vcx);
     vcx.simulate_click(send_at, Modifiers::default());
     settle(vcx);
     state.update(vcx, |s, cx| {
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| t.message.contains("already in the chat composer")),
+            "second fallback Send click must report already-staged toast"
+        );
+        s.toasts.clear();
         s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id("notes".into())), cx);
     });
     settle(vcx);
