@@ -6,7 +6,15 @@
 //! Invariant: a group is signalled only while its leader is unreaped. Once
 //! the leader is reaped and its group empties, the id may be reused.
 
-use std::{io, os::unix::process::CommandExt, process::Command};
+use std::{
+    io,
+    os::unix::process::CommandExt,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+
+const GRACE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Starts the command's child as the leader of a new process group.
 pub fn isolate(command: &mut Command) {
@@ -35,6 +43,29 @@ impl ProcessGroup {
         // process created, and callers hold its leader unreaped.
         let sent = unsafe { libc::killpg(self.0, libc::SIGKILL) };
         reach(sent, io::Error::last_os_error().raw_os_error()) != Reach::Refused
+    }
+
+    /// Sends `SIGTERM` to every process in the group, waits up to `grace` for
+    /// the group to empty, and escalates to `SIGKILL` if any member remains.
+    pub fn terminate_gracefully(&self, grace: Duration) -> bool {
+        // SAFETY: killpg only sends a signal to a group this process created
+        // while callers hold its leader unreaped.
+        let sent = unsafe { libc::killpg(self.0, libc::SIGTERM) };
+        match reach(sent, io::Error::last_os_error().raw_os_error()) {
+            Reach::Empty => return true,
+            Reach::Refused => return self.terminate(),
+            Reach::Members => {}
+        }
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            if self.is_empty() {
+                return true;
+            }
+            thread::sleep(
+                GRACE_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+        self.is_empty() || self.terminate()
     }
 
     /// True once the group has no member to signal. Signal 0 delivers
@@ -168,6 +199,31 @@ mod tests {
         assert_eq!(reach(-1, Some(libc::ESRCH)), Reach::Empty);
         assert_eq!(reach(-1, Some(libc::EPERM)), Reach::Refused);
         assert_eq!(reach(-1, None), Reach::Refused);
+    }
+
+    #[test]
+    fn graceful_termination_escalates_from_sigterm_to_sigkill_for_trapped_descendants() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "trap '' TERM; sleep 30 & echo $!; wait"])
+            .stdout(Stdio::piped());
+        isolate(&mut cmd);
+        let mut leader = cmd.spawn().unwrap();
+        let group = ProcessGroup::led_by(leader.id()).unwrap();
+        let mut line = String::new();
+        BufReader::new(leader.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let desc: libc::pid_t = line.trim().parse().unwrap();
+        assert!(alive(desc) && group.terminate_gracefully(Duration::from_millis(50)));
+        leader.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(desc) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !alive(desc),
+            "trapped descendant survived SIGKILL escalation"
+        );
     }
 
     #[test]

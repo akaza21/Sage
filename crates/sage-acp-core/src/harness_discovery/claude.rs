@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-#[cfg(windows)]
-use super::candidates::bounded_path_roots;
 use super::{
-    ProbeLimits, candidates::path_candidates_for_basename, validation::authentic_harness_file,
+    ProbeLimits,
+    candidates::{bounded_path_roots, path_candidates_for_basename},
+    validation::authentic_harness_file,
     version_probe::run_version_command,
 };
 
@@ -24,34 +24,17 @@ pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         let mut roots = super::candidates::known_install_roots(super::InstallLayout::NpmGlobal);
-        let mut extra = Vec::new();
-        if let Some(prefix) = std::env::var_os("NPM_CONFIG_PREFIX") {
-            extra.push(PathBuf::from(prefix));
-        }
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            extra.push(
-                PathBuf::from(local_app_data)
-                    .join("pnpm")
-                    .join("global")
-                    .join("5"),
-            );
-        }
-        if let Some(app_data) = std::env::var_os("APPDATA") {
-            extra.push(
-                PathBuf::from(app_data)
-                    .join("pnpm")
-                    .join("global")
-                    .join("5"),
-            );
-        }
-        if let Some(profile) = std::env::var_os("USERPROFILE") {
-            extra.push(
-                PathBuf::from(profile)
-                    .join(".bun")
-                    .join("install")
-                    .join("global"),
-            );
-        }
+        let extra = [
+            ("NPM_CONFIG_PREFIX", ""),
+            ("LOCALAPPDATA", r"pnpm\global\5"),
+            ("APPDATA", r"pnpm\global\5"),
+            ("USERPROFILE", r".bun\install\global"),
+        ]
+        .into_iter()
+        .filter_map(|(var, rel)| {
+            let base = PathBuf::from(std::env::var_os(var)?);
+            Some(if rel.is_empty() { base } else { base.join(rel) })
+        });
         for root in bounded_path_roots(extra) {
             if !roots.contains(&root) {
                 roots.push(root);
@@ -61,15 +44,13 @@ pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        let mut roots = Vec::new();
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = PathBuf::from(home);
-            roots.push(home.join(".npm-global").join("lib"));
-            roots.push(home.join(".local").join("lib"));
-        }
-        roots.push(PathBuf::from("/opt/homebrew/lib"));
-        roots.push(PathBuf::from("/usr/local/lib"));
-        roots
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
+        let nvm_bins = home
+            .as_deref()
+            .map(super::unix_roots::discover_nvm_node_bins)
+            .unwrap_or_default();
+        super::unix_roots::unix_npm_global_roots(home.as_deref(), npm_prefix.as_deref(), &nvm_bins)
     }
 }
 
@@ -102,30 +83,34 @@ pub(crate) fn discover_node_matching(
 }
 
 pub fn node_candidates() -> Vec<PathBuf> {
-    #[cfg_attr(
-        not(windows),
-        expect(unused_mut, reason = "only the Windows build uses it")
-    )]
     let mut candidates = path_candidates_for_basename(node_basename());
     #[cfg(windows)]
-    {
-        let mut extra_roots = Vec::new();
-        if let Some(program_files) = std::env::var_os("ProgramFiles") {
-            extra_roots.push(PathBuf::from(program_files).join("nodejs"));
-        }
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            extra_roots.push(PathBuf::from(local_app_data).join("Volta").join("bin"));
-        }
-        if let Some(profile) = std::env::var_os("USERPROFILE") {
-            extra_roots.push(PathBuf::from(profile).join(".volta").join("bin"));
-        }
-        if let Some(nvm) = std::env::var_os("NVM_SYMLINK") {
-            extra_roots.push(PathBuf::from(nvm));
-        }
-        for root in bounded_path_roots(extra_roots) {
-            candidates.push(root.join(node_basename()));
-        }
-    }
+    let extra_roots: Vec<PathBuf> = [
+        ("ProgramFiles", "nodejs"),
+        ("LOCALAPPDATA", r"Volta\bin"),
+        ("USERPROFILE", r".volta\bin"),
+        ("NVM_SYMLINK", ""),
+    ]
+    .into_iter()
+    .filter_map(|(var, rel)| {
+        let base = PathBuf::from(std::env::var_os(var)?);
+        Some(if rel.is_empty() { base } else { base.join(rel) })
+    })
+    .collect();
+    #[cfg(not(windows))]
+    let extra_roots: Vec<PathBuf> = {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let nvm_bins = home
+            .as_deref()
+            .map(super::unix_roots::discover_nvm_node_bins)
+            .unwrap_or_default();
+        super::unix_roots::unix_node_candidate_roots(home.as_deref(), &nvm_bins)
+    };
+    candidates.extend(
+        bounded_path_roots(extra_roots)
+            .into_iter()
+            .map(|r| r.join(node_basename())),
+    );
     first_occurrences(candidates)
 }
 
@@ -251,6 +236,10 @@ fn digest_cache_path() -> Option<PathBuf> {
     }
     if let Some(root) = std::env::var_os("SAGE_PROFILE_DIR") {
         return Some(PathBuf::from(root).join("claude-digest-cache-v1.json"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return Some(PathBuf::from(home).join("Library/Caches/Sage/claude-digest-cache-v1.json"));
     }
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)

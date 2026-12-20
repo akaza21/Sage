@@ -3,7 +3,12 @@
 //! an environment allowlist, a hard timeout and bounded stdout/stderr.
 //! Token values are read only to be redacted from captured output.
 
-use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 
 use sage_process::process_tree::ProcessTree;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -39,6 +44,7 @@ const ENV_ALLOWLIST: &[&str] = &[
     "SystemDrive",
     "TEMP",
     "TMP",
+    "TMPDIR",
 ];
 const TOKEN_VARS: &[&str] = &[
     "GH_TOKEN",
@@ -90,6 +96,40 @@ impl GhConfig {
     }
 }
 
+/// Ordered macOS/Unix fallback directories for locating `gh` from minimal `.app` `PATH`.
+pub fn macos_gh_fallback_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(h) = home.filter(|p| !p.as_os_str().is_empty()) {
+        dirs.push(h.join(".local/bin"));
+    }
+    dirs.push(PathBuf::from("/opt/local/bin"));
+    dirs
+}
+
+/// Resolves bare `"gh"` from `path_var`, then `fallback_dirs`; explicit paths pass through.
+pub fn resolve_gh_program_with_fallbacks(
+    program: &Path,
+    path_var: Option<&OsStr>,
+    fallback_dirs: &[PathBuf],
+    is_file: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if program != Path::new("gh") {
+        return program.to_path_buf();
+    }
+    let path_dirs: Vec<PathBuf> = path_var
+        .map(|v| std::env::split_paths(v).collect())
+        .unwrap_or_default();
+    path_dirs
+        .iter()
+        .chain(fallback_dirs.iter())
+        .map(|dir| dir.join("gh"))
+        .find(|candidate| is_file(candidate))
+        .unwrap_or_else(|| program.to_path_buf())
+}
+
 /// Runs `gh <args>` once. Arguments are passed as argv, never through a shell.
 pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOutput, ForgeError> {
     let env = config.environment();
@@ -98,7 +138,22 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
         .filter(|(name, _)| TOKEN_VARS.contains(&name.as_str()))
         .filter_map(|(_, value)| value.to_str().map(str::to_owned))
         .collect();
-    let mut command = tokio::process::Command::new(&config.program);
+    #[cfg(unix)]
+    let program = resolve_gh_program_with_fallbacks(
+        &config.program,
+        env.iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v.as_os_str()),
+        &macos_gh_fallback_dirs(
+            env.iter()
+                .find(|(k, _)| k == "HOME")
+                .map(|(_, v)| Path::new(v)),
+        ),
+        Path::is_file,
+    );
+    #[cfg(not(unix))]
+    let program = config.program.clone();
+    let mut command = tokio::process::Command::new(&program);
     command
         .args(args)
         // Outside any repository, so `gh` never reads a checkout's config.
@@ -128,10 +183,6 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
             return Err(ForgeError::Unknown("gh could not be contained".into()));
         }
     };
-    #[cfg(unix)]
-    let group = child
-        .id()
-        .and_then(|pid| sage_process::process_group::ProcessGroup::led_by(pid).ok());
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let finished = tokio::time::timeout(config.timeout, async {
@@ -145,10 +196,6 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
     .await;
     let Ok(((stdout, stdout_truncated), (stderr, _), status)) = finished else {
         tree.terminate();
-        #[cfg(unix)]
-        if let Some(group) = &group {
-            group.terminate();
-        }
         let _ = child.start_kill();
         let _ = child.wait().await;
         return Err(ForgeError::Timeout);

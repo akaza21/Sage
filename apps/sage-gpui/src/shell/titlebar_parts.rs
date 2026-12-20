@@ -16,12 +16,6 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
-pub(super) const MOD_KEY: &str = if cfg!(target_os = "macos") {
-    "Cmd"
-} else {
-    "Ctrl"
-};
-
 /// Toggles Dark / Light appearance, updates `gpui_component::Theme`, and persists via `SettingsStore`.
 pub(crate) fn toggle_theme(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
     state.update(cx, |s, cx| {
@@ -174,7 +168,7 @@ pub(super) fn render_editor_center(
                 .flex_shrink_0()
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
-                .child(format!("{MOD_KEY}+P")),
+                .child(crate::platform::label("Cmd+P", "Ctrl+P")),
         )
 }
 

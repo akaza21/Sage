@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
+use crate::platform::TargetPlatform;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -30,7 +31,19 @@ pub fn decide_window_close(
     keep_in_tray_pref: bool,
     explicit_quit: bool,
 ) -> CloseAction {
-    if explicit_quit {
+    decide_window_close_for_platform(active_turns, keep_in_tray_pref, explicit_quit, true)
+}
+
+/// Platform-aware close policy: when `has_system_tray` is `false` (macOS/Linux where no native
+/// tray icon exists), window close never returns a no-op `HideToTray`; it confirms when turns are
+/// active and quits cleanly otherwise.
+pub fn decide_window_close_for_platform(
+    active_turns: usize,
+    keep_in_tray_pref: bool,
+    explicit_quit: bool,
+    has_system_tray: bool,
+) -> CloseAction {
+    if explicit_quit || !has_system_tray {
         if active_turns == 0 {
             CloseAction::QuitNow
         } else {
@@ -115,7 +128,12 @@ pub fn handle_window_should_close(
         (s.active_turn_count(), s.keep_in_tray, s.runtime.clone())
     };
     super::window_placement::persist_window_placement(&runtime, window, None);
-    match decide_window_close(active_turns, keep_in_tray, false) {
+    match decide_window_close_for_platform(
+        active_turns,
+        keep_in_tray,
+        false,
+        TargetPlatform::CURRENT.has_system_tray(),
+    ) {
         CloseAction::HideToTray { active_turns } => {
             hide_window_to_tray(window, active_turns, cx);
             false
@@ -142,7 +160,12 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
         (s.active_turn_count(), s.keep_in_tray, s.runtime.clone())
     };
     super::window_placement::persist_window_placement(&runtime, window, None);
-    match decide_window_close(active_turns, keep_in_tray, true) {
+    match decide_window_close_for_platform(
+        active_turns,
+        keep_in_tray,
+        true,
+        TargetPlatform::CURRENT.has_system_tray(),
+    ) {
         CloseAction::QuitNow => cx.quit(),
         CloseAction::ConfirmQuit { active_turns } => {
             restore_window_from_tray(window);
@@ -180,6 +203,32 @@ pub(crate) fn render_confirm_quit_modal(
     let tray_state = state.clone();
     let danger_border = palette.danger.opacity(0.42);
 
+    let has_tray = TargetPlatform::CURRENT.has_system_tray();
+    let tray_btn = has_tray.then(|| {
+        h_flex()
+            .id("confirm-quit-tray")
+            .h(px(30.0))
+            .px(px(13.0))
+            .items_center()
+            .rounded(px(7.0))
+            .bg(palette.accent)
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text_inverse)
+            .hover(move |s| s.bg(palette.accent_hover))
+            .on_click(move |_, window, cx| {
+                let active = tray_state.update(cx, |s, cx| {
+                    s.overlay = None;
+                    let n = s.active_turn_count();
+                    cx.notify();
+                    n
+                });
+                hide_window_to_tray(window, active, cx);
+            })
+            .child("Keep in background")
+    });
+
     v_flex()
         .id("confirm-quit-modal")
         .w(px(440.0))
@@ -203,9 +252,11 @@ pub(crate) fn render_confirm_quit_modal(
                 .text_size(px(13.0))
                 .line_height(px(19.5))
                 .text_color(palette.text_secondary)
-                .child(
-                    "Closing Sage completely will stop active turns. You can keep Sage running in the system tray instead.",
-                ),
+                .child(if has_tray {
+                    "Closing Sage completely will stop active turns. You can keep Sage running in the system tray instead."
+                } else {
+                    "Closing Sage will stop active turns."
+                }),
         )
         .child(
             h_flex()
@@ -255,29 +306,6 @@ pub(crate) fn render_confirm_quit_modal(
                         })
                         .child("Stop & quit"),
                 )
-                .child(
-                    h_flex()
-                        .id("confirm-quit-tray")
-                        .h(px(30.0))
-                        .px(px(13.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .bg(palette.accent)
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_inverse)
-                        .hover(move |s| s.bg(palette.accent_hover))
-                        .on_click(move |_, window, cx| {
-                            let active = tray_state.update(cx, |s, cx| {
-                                s.overlay = None;
-                                let n = s.active_turn_count();
-                                cx.notify();
-                                n
-                            });
-                            hide_window_to_tray(window, active, cx);
-                        })
-                        .child("Keep in background"),
-                ),
+                .children(tray_btn),
         )
 }

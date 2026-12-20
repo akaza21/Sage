@@ -10,7 +10,7 @@ use crate::{
     process::TreeCapacityLease,
     redaction::{SafeDiagnostic, SafeStderrDiagnostic, StderrRing},
 };
-use sage_process::error::LaunchError;
+use sage_process::{error::LaunchError, process_group::ProcessGroup};
 
 use super::{
     super::supervisor::{TerminationRecord, TreeExit},
@@ -22,6 +22,7 @@ pub struct TreeControl(pub(super) Arc<TreeAuthority>);
 
 pub(super) struct TreeAuthority {
     pub(super) child: Mutex<Child>,
+    pub(super) group: Option<ProcessGroup>,
     pub(super) termination: Mutex<TerminationRecord>,
     pub(super) lease: Mutex<Option<TreeCapacityLease>>,
     pub(super) stderr: Arc<Mutex<StderrRing>>,
@@ -50,7 +51,7 @@ impl TreeControl {
         tracing::info!(
             checkpoint,
             pid = self.pid(),
-            "WSL Codex root-process watcher attached"
+            "Unix harness root-process watcher attached"
         );
     }
 
@@ -88,7 +89,12 @@ impl TreeControl {
         let mut child = child?;
         let status = status.ok_or(LaunchError::ContainmentFailure)?;
         if status.map_err(|_| LaunchError::Io)?.is_none() {
-            child.kill().map_err(|_| LaunchError::Io)?;
+            let group_killed = self.0.group.is_some_and(|group| group.terminate());
+            if !group_killed {
+                child.kill().map_err(|_| LaunchError::Io)?;
+            } else {
+                let _ = child.kill();
+            }
         }
         Ok(())
     }
@@ -176,6 +182,9 @@ impl Drop for TreeAuthority {
         if let Ok(child) = self.child.get_mut()
             && child.try_wait().ok().flatten().is_none()
         {
+            if let Some(group) = self.group {
+                let _ = group.terminate();
+            }
             let _ = child.kill();
         }
     }

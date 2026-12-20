@@ -220,7 +220,7 @@ pub(super) fn render_context_menu(
             item(
                 "term-ctx-copy",
                 "Copy",
-                "Ctrl+Shift+C",
+                crate::platform::label("Cmd+C", "Ctrl+Shift+C"),
                 Some(IconName::Copy),
             )
             .on_click(cx.listener(|this, _, window, cx| {
@@ -234,7 +234,7 @@ pub(super) fn render_context_menu(
             item(
                 "term-ctx-paste",
                 "Paste",
-                "Ctrl+V",
+                crate::platform::label("Cmd+V", "Ctrl+V"),
                 Some(IconName::FileText),
             )
             .on_click(cx.listener(|this, _, window, cx| {

@@ -35,6 +35,29 @@ pub(crate) fn production_present_candidates_with_overrides(
         .collect()
 }
 
+fn native_claude_candidate() -> Option<Candidate> {
+    #[cfg(unix)]
+    {
+        std::env::var_os("HOME")
+            .as_deref()
+            .and_then(|home| super::native_claude::launcher(Path::new(home)))
+            .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .as_deref()
+            .and_then(|local| {
+                super::windows_claude::discover_windows_claude_desktop_bundle(Path::new(local))
+            })
+            .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
+}
+
 pub(crate) fn production_candidate_lists_with_overrides(
     specs: &[KnownHarnessSpec],
     overrides: &HashMap<String, PathBuf>,
@@ -49,42 +72,20 @@ pub(crate) fn production_candidate_lists_with_overrides(
     }
     let path = scan_candidates_from_roots(
         &names,
-        path_roots()
-            .into_iter()
-            .map(|root| (DiscoverySource::Path, root)),
+        path_roots().into_iter().map(|r| (DiscoverySource::Path, r)),
     );
-    let antigravity = scan_candidates_from_roots(
-        &names,
-        known_install_roots(InstallLayout::Antigravity)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    let npm_global = scan_candidates_from_roots(
-        &names,
-        known_install_roots(InstallLayout::NpmGlobal)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    let cursor_agent = scan_candidates_from_roots(
-        &names,
-        known_install_roots(InstallLayout::CursorAgent)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    #[cfg(unix)]
-    let native_claude = std::env::var_os("HOME")
-        .as_deref()
-        .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
-        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
-    #[cfg(windows)]
-    let native_claude = std::env::var_os("LOCALAPPDATA")
-        .as_deref()
-        .and_then(|local| {
-            super::windows_claude::discover_windows_claude_desktop_bundle(std::path::Path::new(
-                local,
-            ))
-        })
-        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
+    let scan_known = |layout| {
+        scan_candidates_from_roots(
+            &names,
+            known_install_roots(layout)
+                .into_iter()
+                .map(|r| (DiscoverySource::KnownInstallRoot, r)),
+        )
+    };
+    let antigravity = scan_known(InstallLayout::Antigravity);
+    let npm_global = scan_known(InstallLayout::NpmGlobal);
+    let cursor_agent = scan_known(InstallLayout::CursorAgent);
+    let native_claude = native_claude_candidate();
     specs
         .iter()
         .filter_map(|spec| {
@@ -93,12 +94,13 @@ pub(crate) fn production_candidate_lists_with_overrides(
                 InstallLayout::NpmGlobal => &npm_global,
                 InstallLayout::CursorAgent => &cursor_agent,
             };
-            #[cfg(any(unix, windows))]
-            let native = native_claude.as_ref();
-            #[cfg(not(any(unix, windows)))]
-            let native: Option<&Candidate> = None;
-            let list =
-                select_spec_candidates(spec, overrides.get(spec.id), &path, fallback, native);
+            let list = select_spec_candidates(
+                spec,
+                overrides.get(spec.id),
+                &path,
+                fallback,
+                native_claude.as_ref(),
+            );
             (!list.is_empty()).then_some((spec.id, list))
         })
         .collect()
@@ -118,30 +120,9 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
             .into_iter()
             .map(|root| (DiscoverySource::KnownInstallRoot, root)),
     );
-    #[cfg(unix)]
     let native = (spec.executable == super::HarnessExecutable::Claude)
-        .then(|| {
-            std::env::var_os("HOME")
-                .as_deref()
-                .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
-                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
-        })
+        .then(native_claude_candidate)
         .flatten();
-    #[cfg(windows)]
-    let native = (spec.executable == super::HarnessExecutable::Claude)
-        .then(|| {
-            std::env::var_os("LOCALAPPDATA")
-                .as_deref()
-                .and_then(|local| {
-                    super::windows_claude::discover_windows_claude_desktop_bundle(
-                        std::path::Path::new(local),
-                    )
-                })
-                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
-        })
-        .flatten();
-    #[cfg(not(any(unix, windows)))]
-    let native: Option<Candidate> = None;
     select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
 }
 
@@ -277,48 +258,31 @@ pub(crate) fn known_install_roots_from_windows_env(
     app_data: Option<&OsStr>,
     local_app_data: Option<&OsStr>,
 ) -> Vec<PathBuf> {
+    let join = |base: Option<&OsStr>, rel: &str| base.map(|b| PathBuf::from(b).join(rel));
     let raw: Vec<PathBuf> = match install_layout {
-        InstallLayout::Antigravity => {
-            let mut roots = Vec::new();
-            if let Some(local_app_data) = local_app_data {
-                roots.push(PathBuf::from(local_app_data).join("agy").join("bin"));
-            }
-            if let Some(profile) = user_profile {
-                roots.push(PathBuf::from(profile).join(".local").join("bin"));
-            }
-            roots
-        }
-        InstallLayout::CursorAgent => local_app_data
-            .map(|root| PathBuf::from(root).join("cursor-agent"))
-            .into_iter()
-            .collect(),
-        InstallLayout::NpmGlobal => {
-            let mut roots = Vec::new();
-            if let Some(profile) = user_profile {
-                let profile = PathBuf::from(profile);
-                roots.push(profile.join(".local").join("bin"));
-            }
-            if let Some(app_data) = app_data {
-                roots.push(PathBuf::from(app_data).join("npm"));
-            }
-            if let Some(local_app_data) = local_app_data {
-                let local = PathBuf::from(local_app_data);
-                roots.push(local.join("pnpm"));
-                roots.push(local.join("Volta").join("bin"));
-            }
-            if let Some(app_data) = app_data {
-                roots.push(PathBuf::from(app_data).join("pnpm"));
-            }
-            if let Some(profile) = user_profile {
-                let profile = PathBuf::from(profile);
-                roots.push(profile.join(".bun").join("bin"));
-                roots.push(profile.join(".volta").join("bin"));
-                roots.push(profile.join("scoop").join("shims"));
-                roots.push(profile.join(".cargo").join("bin"));
-                roots.push(profile.join(".opencode").join("bin"));
-            }
-            roots
-        }
+        InstallLayout::Antigravity => [
+            join(local_app_data, r"agy\bin"),
+            join(user_profile, r".local\bin"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        InstallLayout::CursorAgent => join(local_app_data, "cursor-agent").into_iter().collect(),
+        InstallLayout::NpmGlobal => [
+            join(user_profile, r".local\bin"),
+            join(app_data, "npm"),
+            join(local_app_data, "pnpm"),
+            join(local_app_data, r"Volta\bin"),
+            join(app_data, "pnpm"),
+            join(user_profile, r".bun\bin"),
+            join(user_profile, r".volta\bin"),
+            join(user_profile, r"scoop\shims"),
+            join(user_profile, r".cargo\bin"),
+            join(user_profile, r".opencode\bin"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     };
     dedup_local_roots(raw)
 }
@@ -328,33 +292,17 @@ pub(crate) fn known_install_roots_from_home(
     install_layout: InstallLayout,
     home: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    if install_layout == InstallLayout::CursorAgent {
-        return Vec::new();
-    }
-    if install_layout == InstallLayout::Antigravity {
-        let mut raw = Vec::new();
-        if let Some(home) = home {
-            raw.push(PathBuf::from(home).join(".local").join("bin"));
-        }
-        raw.push(PathBuf::from("/opt/homebrew/bin"));
-        raw.push(PathBuf::from("/usr/local/bin"));
-        return dedup_local_roots(raw);
-    }
-    let mut raw = Vec::new();
-    if let Some(home) = home {
-        let home = PathBuf::from(home);
-        raw.push(home.join(".local").join("bin"));
-    }
-    raw.push(PathBuf::from("/opt/homebrew/bin"));
-    raw.push(PathBuf::from("/usr/local/bin"));
-    if let Some(home) = home {
-        let home = PathBuf::from(home);
-        raw.push(home.join(".npm-global").join("bin"));
-        raw.push(home.join(".bun").join("bin"));
-        raw.push(home.join(".volta").join("bin"));
-        raw.push(home.join(".cargo").join("bin"));
-        raw.push(home.join(".opencode").join("bin"));
-    }
+    let home_path = home.map(Path::new);
+    let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
+    let nvm_bins = home_path
+        .map(super::unix_roots::discover_nvm_node_bins)
+        .unwrap_or_default();
+    let raw = super::unix_roots::unix_known_install_roots(
+        install_layout,
+        home_path,
+        npm_prefix.as_deref(),
+        &nvm_bins,
+    );
     dedup_local_roots(raw)
 }
 

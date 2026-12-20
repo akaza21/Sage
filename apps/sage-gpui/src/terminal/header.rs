@@ -131,7 +131,7 @@ pub(super) fn render_header(
             ghost_icon_button(
                 "term-close-dock",
                 IconName::Close,
-                "Close Terminal (Ctrl+`)",
+                crate::platform::label("Close Terminal (Cmd+`)", "Close Terminal (Ctrl+`)"),
             )
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {

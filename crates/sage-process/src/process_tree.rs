@@ -26,6 +26,7 @@ const _: () = assert!(TREE_HEADROOM + MAX_PARALLEL_JOBS * PROCESSES_PER_JOB <= M
 
 #[cfg(not(windows))]
 use std::io;
+use std::time::Duration;
 
 #[cfg(not(windows))]
 use tokio::process::Child;
@@ -33,24 +34,31 @@ use tokio::process::Child;
 #[cfg(windows)]
 pub use windows::{CREATION_FLAGS, ProcessTree};
 
-#[cfg(not(windows))]
-pub struct ProcessTree;
+#[cfg(unix)]
+use crate::process_group::ProcessGroup;
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+pub struct ProcessTree(Option<ProcessGroup>);
+
+#[cfg(unix)]
 impl ProcessTree {
-    pub fn contain(_child: &Child) -> io::Result<Self> {
-        Ok(Self)
+    pub fn contain(child: &Child) -> io::Result<Self> {
+        Ok(Self(child.id().and_then(|p| ProcessGroup::led_by(p).ok())))
     }
-
-    /// Nothing beyond the root process is tracked here.
+    pub fn contain_blocking(child: &std::process::Child) -> io::Result<Self> {
+        Ok(Self(ProcessGroup::led_by(child.id()).ok()))
+    }
     pub fn terminate(&self) -> bool {
-        false
+        self.0.as_ref().is_some_and(ProcessGroup::terminate)
     }
-
+    pub fn terminate_gracefully(&self, grace: Duration) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|g| g.terminate_gracefully(grace))
+    }
     pub fn is_empty(&self) -> bool {
-        true
+        self.0.as_ref().is_none_or(ProcessGroup::is_empty)
     }
-
     pub fn close(self) {}
 }
 
@@ -112,6 +120,11 @@ mod windows {
         /// Terminates every process in the tree; true when the job accepted it.
         pub fn terminate(&self) -> bool {
             self.0.terminate().is_ok()
+        }
+
+        /// Terminates every process in the Job Object (Windows Jobs have no POSIX SIGTERM).
+        pub fn terminate_gracefully(&self, _grace: super::Duration) -> bool {
+            self.terminate()
         }
 
         /// Closes the job handle; kill-on-close ends anything still running.

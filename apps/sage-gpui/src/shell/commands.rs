@@ -4,65 +4,11 @@ use gpui::{App, Context, Entity, Window};
 use gpui_component::IconName;
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::platform::label as cmd_shortcut;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::overlays::OverlayHost;
 use super::titlebar;
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_AGENT_MODE: &str = "Cmd+1";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_AGENT_MODE: &str = "Ctrl+1";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_EDITOR_MODE: &str = "Cmd+2";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_EDITOR_MODE: &str = "Ctrl+2";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_NEW_CHAT: &str = "Cmd+N";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_NEW_CHAT: &str = "Ctrl+N";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SEARCH_CHATS: &str = "Cmd+K";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SEARCH_CHATS: &str = "Ctrl+K";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_QUICK_OPEN: &str = "Cmd+P";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_QUICK_OPEN: &str = "Ctrl+P";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SIDEBAR: &str = "Cmd+B";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SIDEBAR: &str = "Ctrl+B";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_OVERVIEW: &str = "Cmd+Alt+O";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_OVERVIEW: &str = "Ctrl+Alt+O";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_TERMINAL: &str = "Cmd+J";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_TERMINAL: &str = "Ctrl+J";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_FIND_CHAT: &str = "Cmd+F";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_FIND_CHAT: &str = "Ctrl+F";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_THEME: &str = "Cmd+Shift+L";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_THEME: &str = "Ctrl+Shift+L";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SETTINGS: &str = "Cmd+,";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SETTINGS: &str = "Ctrl+,";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandId {
@@ -93,37 +39,37 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::NewChat,
         label: "New Chat",
-        shortcut: SHORTCUT_NEW_CHAT,
+        shortcut: cmd_shortcut("Cmd+N", "Ctrl+N"),
         icon: IconName::Plus,
     },
     CommandSpec {
         id: CommandId::SearchChats,
         label: "Search Chats",
-        shortcut: SHORTCUT_SEARCH_CHATS,
+        shortcut: cmd_shortcut("Cmd+K", "Ctrl+K"),
         icon: IconName::Search,
     },
     CommandSpec {
         id: CommandId::QuickOpen,
         label: "Quick Open File",
-        shortcut: SHORTCUT_QUICK_OPEN,
+        shortcut: cmd_shortcut("Cmd+P", "Ctrl+P"),
         icon: IconName::FileText,
     },
     CommandSpec {
         id: CommandId::SwitchToEditor,
         label: "Switch to Editor Mode",
-        shortcut: SHORTCUT_EDITOR_MODE,
+        shortcut: cmd_shortcut("Cmd+2", "Ctrl+2"),
         icon: IconName::FileText,
     },
     CommandSpec {
         id: CommandId::SwitchToAgent,
         label: "Switch to Agent Mode",
-        shortcut: SHORTCUT_AGENT_MODE,
+        shortcut: cmd_shortcut("Cmd+1", "Ctrl+1"),
         icon: IconName::Bot,
     },
     CommandSpec {
         id: CommandId::ToggleSidebar,
         label: "Toggle Sidebar",
-        shortcut: SHORTCUT_SIDEBAR,
+        shortcut: cmd_shortcut("Cmd+B", "Ctrl+B"),
         icon: IconName::PanelLeft,
     },
     CommandSpec {
@@ -135,19 +81,19 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::ToggleOverview,
         label: "Toggle Chat Overview",
-        shortcut: SHORTCUT_OVERVIEW,
+        shortcut: cmd_shortcut("Cmd+Alt+O", "Ctrl+Alt+O"),
         icon: IconName::Inbox,
     },
     CommandSpec {
         id: CommandId::ToggleTerminal,
         label: "Toggle Terminal",
-        shortcut: SHORTCUT_TERMINAL,
+        shortcut: cmd_shortcut("Cmd+J", "Ctrl+J"),
         icon: IconName::SquareTerminal,
     },
     CommandSpec {
         id: CommandId::FindInChat,
         label: "Find in Chat",
-        shortcut: SHORTCUT_FIND_CHAT,
+        shortcut: cmd_shortcut("Cmd+F", "Ctrl+F"),
         icon: IconName::Search,
     },
     CommandSpec {
@@ -159,13 +105,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::ToggleTheme,
         label: "Toggle Theme Dark/Light",
-        shortcut: SHORTCUT_THEME,
+        shortcut: cmd_shortcut("Cmd+Shift+L", "Ctrl+Shift+L"),
         icon: IconName::Palette,
     },
     CommandSpec {
         id: CommandId::OpenSettings,
         label: "Open Settings",
-        shortcut: SHORTCUT_SETTINGS,
+        shortcut: cmd_shortcut("Cmd+,", "Ctrl+,"),
         icon: IconName::Settings,
     },
     CommandSpec {
