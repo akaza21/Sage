@@ -168,6 +168,8 @@ fn configured_command(
     command
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "core.attributesFile=/dev/null"])
+        .args(["-c", "core.excludesFile=/dev/null"])
         .args(["-c", "maintenance.auto=false"])
         .args(["-c", "gc.auto=0"])
         .args(["-c", "safe.bareRepository=explicit"]);
@@ -230,70 +232,60 @@ fn configured_command(
     command
 }
 
-async fn read_host_config_scope(scope_flag: &str) -> Result<Vec<u8>, &'static str> {
+async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, &'static str> {
     let mut cmd = Command::new("git");
-    cmd.args(["config", scope_flag, "--list", "--no-includes", "-z"])
+    cmd.args(["config", scope, "--list", "--no-includes", "-z"])
         .env_clear()
         .envs([("GIT_TERMINAL_PROMPT", "0"), ("LC_ALL", "C")])
-        .envs(credential_helpers::env_pairs(
-            credential_helpers::HOST_CONFIG_ENV,
-        ))
+        .envs(credential_helpers::env_pairs(credential_helpers::HOST_ENV))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let temp = std::env::temp_dir();
-    if temp.is_dir() {
-        cmd.current_dir(temp);
-    }
+    let _ = Some(std::env::temp_dir())
+        .filter(|p| p.is_dir())
+        .map(|p| cmd.current_dir(p));
     let mut child = sage_process::spawn::spawn_suspended_tokio(&mut cmd).map_err(|_| "spawn")?;
     let Ok(tree) = ProcessTree::contain(&child) else {
         let _ = child.start_kill();
         return Err("spawn");
     };
-    let done = match child.stdout.take().zip(child.stderr.take()) {
-        Some((o, e)) => {
-            let mut r = ReaderTasks {
-                stdout: Some(tokio::spawn(read_bounded(o, 64 * 1024))),
-                stderr: Some(tokio::spawn(read_bounded(e, 4 * 1024))),
-                failed: false,
-            };
-            timeout(budget::READ, async {
-                Some((
-                    child.wait().await.ok()?,
-                    r.stdout.take()?.await.ok()?.ok()?,
-                    r.stderr.take()?.await.ok()?.ok()?,
-                ))
-            })
+    let done = if let Some((o, e)) = child.stdout.take().zip(child.stderr.take()) {
+        let mut r = ReaderTasks {
+            stdout: Some(tokio::spawn(read_bounded(o, 64 * 1024))),
+            stderr: Some(tokio::spawn(read_bounded(e, 4 * 1024))),
+            failed: false,
+        };
+        let fut = async {
+            let st = child.wait().await.ok()?;
+            Some((
+                st,
+                r.stdout.take()?.await.ok()?.ok()?,
+                r.stderr.take()?.await.ok()?.ok()?,
+            ))
+        };
+        timeout(budget::READ, fut)
             .await
             .map_err(|_| "timeout")
-            .and_then(|res| res.ok_or("spawn"))
-        }
-        None => Err("spawn"),
+            .and_then(|v| v.ok_or("spawn"))
+    } else {
+        Err("spawn")
     };
     if done.is_err() {
-        let _ = tree.terminate();
-        let _ = child.start_kill();
+        let _ = (tree.terminate(), child.start_kill());
     }
     tree.close();
-    let (status, out, err) = done?;
+    let (st, out, err) = done?;
     if out.truncated {
         return Err("truncated");
     }
-    if status.success() || String::from_utf8_lossy(&err.bytes).contains("No such file or directory")
-    {
-        return Ok(if status.success() {
-            out.bytes
-        } else {
-            Vec::new()
-        });
+    let missing = String::from_utf8_lossy(&err.bytes).contains("No such file or directory");
+    if st.success() || missing {
+        return Ok(if st.success() { out.bytes } else { Vec::new() });
     }
-    let no_home = credential_helpers::env_pairs(credential_helpers::HOME_ENV)
-        .next()
-        .is_none();
-    Err(if scope_flag == "--global" && no_home {
-        "missing_home"
-    } else {
-        "config_error"
-    })
+    let no_home = credential_helpers::env_pairs(credential_helpers::HOME_ENV).is_empty();
+    if scope == "--global" && no_home {
+        return Err("missing_home");
+    }
+    Err("config_error")
 }

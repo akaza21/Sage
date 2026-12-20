@@ -189,59 +189,49 @@ fn push_refuses_an_ssh_command() {
 
 #[test]
 fn trace2_scopes_credential_helper_argv_to_remote_transport_only() {
-    let fixture = Fixture::new();
-    let trace_path = |name: &str| {
-        PathBuf::from(
-            fixture
-                ._base
-                .join(name)
-                .to_string_lossy()
-                .trim_start_matches(r"\\?\"),
-        )
-    };
-    let local_trace = trace_path("local.trace2");
-    let remote_trace = trace_path("remote.trace2");
-    let mut local_policy = crate::GitProcessPolicy::read(crate::budget::READ);
-    local_policy.trace2_event = Some(local_trace.clone());
-    let local_out = block_on(crate::cli::run_git_with_policy(
-        &fixture.root,
-        &["status", "--porcelain=v2"],
-        64 * 1024,
-        local_policy,
-    ))
-    .unwrap();
-    assert!(local_out.succeeded());
-    let local_log = fs::read_to_string(&local_trace).unwrap();
-    assert!(
-        !local_log.contains("credential.helper"),
-        "local argv leaked helper: {local_log}"
+    use crate::process::credential_helpers as ch;
+    for (s, g, w) in [
+        (&b""[..], &b""[..], Ok(vec![])),
+        (b"credential.helper\nmanager\0credential.helper\nwincred\0", b"credential.helper\nmanager\0credential.helper\ncache\0", Ok(vec!["manager", "wincred", "cache"])),
+        (b"credential.helper\nmanager\0", b"credential.helper\n\0credential.helper\nosxkeychain\0", Ok(vec!["osxkeychain"])),
+        (b"credential.helper\nmanager\0", b"credential.https://github.com.helper\n\0credential.https://github.com.helper\n!gh\0", Err("not_admitted")),
+        (b"credential.helper\nmanager\0", b"includeIf.gitdir:~/w/.path\nw.cfg\0", Err("not_admitted")),
+        (b"credential.helper\n!sh\0credential.helper\n/bin/h\0credential.helper\nstore\0credential.helper\nnetrc\0credential.https://x.helper\nmanager\0", b"", Err("not_admitted")),
+    ] { assert_eq!(ch::parse_host_helpers(s, g), w); }
+    let inp =
+        "fatal: 'https://u:ab)cd@host/x' 'https://u:a'b\"c#d@h/p@1'\nAuthorization: Bearer t1";
+    let exp =
+        "fatal: 'https://<redacted>@host/x' 'https://<redacted>@h/p@1'\nAuthorization: <redacted>";
+    assert_eq!(ch::scrub_credentials(inp), exp);
+    let f = Fixture::new();
+    let raw = f._base.path().to_string_lossy();
+    let base = raw.trim_start_matches(r"\\?\");
+    let (lt, rt) = (
+        PathBuf::from(format!("{base}/l")),
+        PathBuf::from(format!("{base}/r")),
     );
-
-    let remote_url = trace_path("remote.git")
-        .to_string_lossy()
-        .replace('\\', "/");
-    git(&fixture.root, &["remote", "set-url", "origin", &remote_url]);
-    let mut remote_policy = crate::GitProcessPolicy::remote_transport(crate::budget::REMOTE);
-    remote_policy.trace2_event = Some(remote_trace.clone());
-    block_on(crate::remote_transport::fetch_listed_remote_with_policy(
-        &fixture.workspace(),
-        "origin",
-        remote_policy,
-    ))
-    .unwrap();
-    let remote_log = fs::read_to_string(&remote_trace).unwrap();
-    let helpers = block_on(crate::process::credential_helpers::discover_host_credential_helpers())
-        .unwrap_or_default();
-    if let Some(first) = helpers.first() {
-        assert!(
-            remote_log.contains("\"credential.helper=\""),
-            "{remote_log}"
-        );
-        assert!(
-            remote_log.contains(&format!("\"credential.helper={first}\"")),
-            "{remote_log}"
-        );
-    } else {
-        assert!(!remote_log.contains("credential.helper"), "{remote_log}");
-    }
+    let mut lp = crate::GitProcessPolicy::read(crate::budget::READ);
+    lp.trace2_event = Some(lt.clone());
+    let run = crate::cli::run_git_with_policy;
+    let st = block_on(run(&f.root, &["status"], 65536, lp)).unwrap();
+    assert!(
+        st.succeeded()
+            && !fs::read_to_string(&lt)
+                .unwrap()
+                .contains("credential.helper")
+    );
+    let url = format!("{base}/remote.git").replace('\\', "/");
+    git(&f.root, &["remote", "set-url", "origin", &url]);
+    let mut rp = crate::GitProcessPolicy::remote_transport(crate::budget::REMOTE);
+    rp.trace2_event = Some(rt.clone());
+    let h = b"credential.helper\nstore\0credential.helper\ncache\0credential.helper\n!sh\0";
+    let ws = f.workspace();
+    let fut = crate::remote_transport::fetch_listed_remote_with_policy(&ws, "origin", rp);
+    block_on(ch::HOST_CONFIG_OVERRIDE.scope((h.to_vec(), vec![]), fut)).unwrap();
+    let log = fs::read_to_string(&rt).unwrap();
+    assert!(log.contains(
+        "\"-c\",\"core.attributesFile=/dev/null\",\"-c\",\"core.excludesFile=/dev/null\""
+    ));
+    assert!(log.contains("\"-c\",\"credential.helper=\",\"-c\",\"credential.helper=cache\""));
+    assert!(!log.contains("store") && !log.contains("!sh"));
 }

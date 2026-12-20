@@ -40,7 +40,7 @@ pub(super) async fn run_admitted(
             return Err(AppError::UnsafeRepositoryConfig(msg.to_owned()));
         }
         let res = tokio::select! {
-            found = Box::pin(credential_helpers::discover_host_credential_helpers()) => found,
+            found = Box::pin(credential_helpers::discover_host_helpers()) => found,
             () = cancellation::cancelled() => return Err(cancellation::error()),
         };
         let err = res.as_ref().err().copied();

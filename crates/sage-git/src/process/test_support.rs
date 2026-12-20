@@ -164,70 +164,25 @@ impl GitProcessPolicy {
 
     pub fn post_reap_failure(command_timeout: Duration) -> Self {
         Self {
-            stdin: None,
-            command_timeout,
-            admission_timeout: crate::budget::ADMISSION,
-            reap_timeout: Some(crate::budget::REAP),
-            mutation: true,
-            visible_effect: true,
-            high_priority: true,
-            remote_transport: false,
             post_reap_failure: true,
-            post_spawn_failure: false,
-            stdout_reader_failure: false,
-            reaper_control: None,
             containment_registry: None,
-            before_spawn_hook: None,
-            after_process_hook: None,
-            spawned_hook: None,
-            deadline_wait_gate: None,
-            trace2_event: None,
+            ..Self::mutation(command_timeout)
         }
     }
 
     pub fn post_spawn_failure(command_timeout: Duration) -> Self {
         Self {
-            stdin: None,
-            command_timeout,
-            admission_timeout: crate::budget::ADMISSION,
-            reap_timeout: Some(crate::budget::REAP),
-            mutation: true,
-            visible_effect: true,
-            high_priority: true,
-            remote_transport: false,
-            post_reap_failure: false,
             post_spawn_failure: true,
-            stdout_reader_failure: false,
-            reaper_control: None,
             containment_registry: None,
-            before_spawn_hook: None,
-            after_process_hook: None,
-            spawned_hook: None,
-            deadline_wait_gate: None,
-            trace2_event: None,
+            ..Self::mutation(command_timeout)
         }
     }
 
     pub fn stdout_reader_failure(command_timeout: Duration) -> Self {
         Self {
-            stdin: None,
-            command_timeout,
-            admission_timeout: crate::budget::ADMISSION,
-            reap_timeout: Some(crate::budget::REAP),
-            mutation: true,
-            visible_effect: true,
-            high_priority: true,
-            remote_transport: false,
-            post_reap_failure: false,
-            post_spawn_failure: false,
             stdout_reader_failure: true,
-            reaper_control: None,
             containment_registry: None,
-            before_spawn_hook: None,
-            after_process_hook: None,
-            spawned_hook: None,
-            deadline_wait_gate: None,
-            trace2_event: None,
+            ..Self::mutation(command_timeout)
         }
     }
 
@@ -331,24 +286,11 @@ impl GitProcessTestHarness {
         let control = ReaperTestControl::new(foreground, wait_mode);
         (
             GitProcessPolicy {
-                stdin: None,
-                command_timeout,
-                admission_timeout: crate::budget::ADMISSION,
                 reap_timeout: None,
-                mutation: true,
-                visible_effect: true,
-                high_priority: true,
-                remote_transport: false,
-                post_reap_failure: false,
                 post_spawn_failure: true,
-                stdout_reader_failure: false,
                 reaper_control: Some(Arc::clone(&control)),
                 containment_registry: Some(Arc::clone(&self.registry)),
-                before_spawn_hook: None,
-                after_process_hook: None,
-                spawned_hook: None,
-                deadline_wait_gate: None,
-                trace2_event: None,
+                ..GitProcessPolicy::mutation(command_timeout)
             },
             GitReaperTestHandle {
                 registry: Arc::clone(&self.registry),
