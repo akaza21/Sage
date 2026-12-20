@@ -51,21 +51,13 @@ fn run_worker_loop() -> Result<(), VoiceError> {
     std::thread::Builder::new()
         .name("sage-voice-stdin".into())
         .spawn(move || {
-            let stdin = io::stdin();
-            let mut locked = stdin.lock();
-            loop {
-                match read_frame::<WorkerCommand>(&mut locked) {
-                    Ok(Some(cmd)) => {
-                        if cmd_tx.send(Some(cmd)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) | Err(_) => {
-                        let _ = cmd_tx.send(None);
-                        break;
-                    }
+            let mut locked = io::stdin().lock();
+            while let Ok(Some(cmd)) = read_frame::<WorkerCommand>(&mut locked) {
+                if cmd_tx.send(Some(cmd)).is_err() {
+                    return;
                 }
             }
+            let _ = cmd_tx.send(None);
         })
         .map_err(VoiceError::StartStdinThread)?;
 
@@ -75,13 +67,11 @@ fn run_worker_loop() -> Result<(), VoiceError> {
     let mut last_level_emit = Instant::now();
 
     loop {
-        let active_poll = session.is_some() || loader.is_loading();
-        let cmd = if active_poll {
+        let cmd = if session.is_some() || loader.is_loading() {
             match cmd_rx.recv_timeout(TICK_INTERVAL) {
                 Ok(Some(cmd)) => Some(cmd),
-                Ok(None) => break,
                 Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
             }
         } else {
             match cmd_rx.recv() {
@@ -175,10 +165,7 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                     })?;
                 }
                 if let Some(eng) = loader.engine_mut() {
-                    let mut actions = Vec::new();
-                    if !active.pre_load.is_empty() {
-                        actions.extend(active.segmenter.push_samples(&active.pre_load.drain_all()));
-                    }
+                    let mut actions = active.segmenter.push_samples(&active.pre_load.drain_all());
                     while let read @ 1.. = active.capture.drain(&mut drain_buf) {
                         actions.extend(active.segmenter.push_samples(&drain_buf[..read]));
                     }
@@ -211,8 +198,7 @@ fn flush_session_on_stop(
     while let read @ 1.. = active.capture.drain(drain_buf) {
         active.pre_load.push_slice(&drain_buf[..read]);
     }
-    // Release the microphone hardware handle immediately before waiting on ONNX decode so
-    // CoreAudio stops and the macOS orange mic indicator turns off right away.
+    // Release mic handle before ONNX decode so CoreAudio stops immediately.
     active.capture.stop();
     if loader.is_loading() {
         let _ = loader.wait_ready_bounded(STOP_LOAD_WAIT_BUDGET)?;
@@ -220,14 +206,8 @@ fn flush_session_on_stop(
     let Some(eng) = loader.engine_mut() else {
         return Ok(());
     };
-    let mut actions = Vec::new();
-    if !active.pre_load.is_empty() {
-        let buffered = active.pre_load.drain_all();
-        actions.extend(active.segmenter.push_samples(&buffered));
-    }
-    if let Some(final_action) = active.segmenter.flush() {
-        actions.push(final_action);
-    }
+    let mut actions = active.segmenter.push_samples(&active.pre_load.drain_all());
+    actions.extend(active.segmenter.flush());
     for action in actions {
         if let SegmentAction::Final {
             utterance_id,

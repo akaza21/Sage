@@ -1,4 +1,5 @@
-//! Cross-platform microphone permission state machine and native macOS AVFoundation bindings.
+//! Cross-platform microphone permission status and native macOS AVFoundation bindings.
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::VoiceError;
@@ -13,6 +14,8 @@ pub enum MicrophonePermissionStatus {
     Denied,
     Restricted,
     Prompting,
+    /// Platform enforces mic privacy at capture open without a pre-query API (Windows/Linux).
+    SystemManaged,
 }
 
 impl MicrophonePermissionStatus {
@@ -23,6 +26,7 @@ impl MicrophonePermissionStatus {
             S::Denied => "Blocked",
             S::Restricted => "Restricted",
             S::Prompting => "Waiting for approval…",
+            S::SystemManaged => "Managed by OS",
         }
     }
 
@@ -40,120 +44,82 @@ impl MicrophonePermissionStatus {
     }
 
     pub fn actionable_message_for_os(self, os: &str) -> Option<&'static str> {
-        const MAC_DENIED: &str = "Microphone access is blocked for Sage. Allow Sage in System Settings -> Privacy & Security -> Microphone, then try again.";
-        const WIN_DENIED: &str = "Microphone access is blocked. Allow apps to use the microphone in your system privacy settings (Windows: Settings > Privacy & security > Microphone), then try again.";
-        const OTHER_DENIED: &str = "Microphone access is blocked. Allow microphone access in your system privacy settings, then try again.";
         match (self, os) {
             (S::Granted, _) => None,
-            (S::Denied, "macos") => Some(MAC_DENIED),
-            (S::Denied, "windows") => Some(WIN_DENIED),
-            (S::Denied, _) => Some(OTHER_DENIED),
-            (S::Restricted, _) => Some(
-                "Microphone access is restricted by system policy (such as Screen Time or device management).",
-            ),
-            (S::Prompting, _) => Some(
-                "Allow Sage to access the microphone in the system prompt, then start dictation again.",
-            ),
-            (S::Unknown, _) => Some(
-                "Microphone access has not been granted yet. Allow Sage when prompted, then try again.",
-            ),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct MicrophonePermissionMachine {
-    status: S,
-    prompt_in_flight: bool,
-}
-
-impl MicrophonePermissionMachine {
-    pub fn new(initial: S) -> Self {
-        Self {
-            status: initial,
-            prompt_in_flight: initial == S::Prompting,
-        }
-    }
-
-    pub fn status(&self) -> S {
-        self.status
-    }
-
-    pub fn sync_os_status(&mut self, os: S) -> S {
-        match os {
-            S::Unknown if self.prompt_in_flight => self.status = S::Prompting,
-            S::Prompting => (self.prompt_in_flight, self.status) = (true, S::Prompting),
-            other => (self.prompt_in_flight, self.status) = (false, other),
-        }
-        self.status
-    }
-
-    pub fn complete_prompt(&mut self, granted: bool) -> S {
-        self.prompt_in_flight = false;
-        self.status = if granted { S::Granted } else { S::Denied };
-        self.status
-    }
-
-    pub fn preflight_capture(
-        &mut self,
-        os: S,
-        prompt: impl FnOnce() -> Result<(), VoiceError>,
-    ) -> Result<(), VoiceError> {
-        match self.sync_os_status(os) {
-            S::Granted => Ok(()),
-            S::Denied => Err(VoiceError::MicrophonePermissionDenied),
-            S::Restricted => Err(VoiceError::MicrophonePermissionRestricted),
-            S::Prompting => Err(VoiceError::MicrophonePermissionPrompting),
-            S::Unknown => {
-                prompt()?;
-                (self.prompt_in_flight, self.status) = (true, S::Prompting);
-                Err(VoiceError::MicrophonePermissionPrompting)
+            (S::SystemManaged, "windows") => {
+                Some("Managed by Windows (Settings > Privacy & security > Microphone).")
             }
+            (S::SystemManaged, _) => Some("Microphone privacy is managed by your OS."),
+            (S::Denied, "macos") => {
+                Some("Blocked. Enable Sage in System Settings -> Privacy & Security -> Microphone.")
+            }
+            (S::Denied, "windows") => {
+                Some("Blocked. Allow apps in Settings > Privacy & security > Microphone.")
+            }
+            (S::Denied, _) => Some("Blocked. Allow microphone access in system privacy settings."),
+            (S::Restricted, _) => Some("Microphone access is restricted by system policy."),
+            (S::Prompting, _) => {
+                Some("Allow Sage in the system microphone prompt, then try again.")
+            }
+            (S::Unknown, _) => Some("Microphone access has not been granted yet."),
         }
-    }
-
-    /// Replaces any prior handle, enforces permission preflight, and opens a capture handle
-    /// only when permission is `Granted`.
-    pub fn start_guarded<H>(
-        &mut self,
-        active: &mut Option<H>,
-        os: S,
-        prompt: impl FnOnce() -> Result<(), VoiceError>,
-        open: impl FnOnce() -> Result<H, VoiceError>,
-    ) -> Result<(), VoiceError> {
-        *active = None;
-        self.preflight_capture(os, prompt)?;
-        *active = Some(open()?);
-        Ok(())
     }
 }
 
-pub fn ensure_microphone_permission_for_capture() -> Result<(), VoiceError> {
-    match query_microphone_permission() {
-        S::Granted => Ok(()),
+/// Evaluates whether capture may start for `status`, invoking `trigger_prompt` once on `Unknown`.
+pub fn preflight_microphone_permission(
+    status: S,
+    trigger_prompt: impl FnOnce() -> Result<(), VoiceError>,
+) -> Result<(), VoiceError> {
+    match status {
+        S::Granted | S::SystemManaged => Ok(()),
         S::Denied => Err(VoiceError::MicrophonePermissionDenied),
         S::Restricted => Err(VoiceError::MicrophonePermissionRestricted),
-        S::Unknown | S::Prompting => Err(VoiceError::MicrophonePermissionPrompting),
+        S::Prompting => Err(VoiceError::MicrophonePermissionPrompting),
+        S::Unknown => {
+            trigger_prompt()?;
+            Err(VoiceError::MicrophonePermissionPrompting)
+        }
     }
+}
+
+/// Refuses audio capture startup inside `--voice-worker` unless permission allows capture.
+pub fn ensure_microphone_permission_for_capture() -> Result<(), VoiceError> {
+    preflight_microphone_permission(query_microphone_permission(), || {
+        Err(VoiceError::MicrophonePermissionPrompting)
+    })
 }
 
 #[cfg(target_os = "macos")]
-mod mac {
-    use super::MicrophonePermissionStatus as S;
-    use crate::error::VoiceError;
+mod platform {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use block2::RcBlock;
     use objc2::runtime::{AnyClass, Bool};
     use objc2_foundation::{NSBundle, NSString};
-    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::MicrophonePermissionStatus as S;
+    use crate::error::VoiceError;
 
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {
         static AVMediaTypeAudio: &'static NSString;
     }
 
+    type PromptCallback = Box<dyn FnOnce(S) + Send>;
     static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    static WAITER: Mutex<Option<PromptCallback>> = Mutex::new(None);
 
-    pub(super) fn query() -> S {
+    fn finish_prompt(resolved: S) {
+        IN_FLIGHT.store(false, Ordering::Release);
+        let cb = WAITER.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(cb) = cb {
+            cb(resolved);
+        }
+    }
+
+    pub fn query_microphone_permission() -> S {
         let Some(dev) = AnyClass::get(c"AVCaptureDevice") else {
             return S::Unknown;
         };
@@ -170,7 +136,9 @@ mod mac {
         }
     }
 
-    pub(super) fn request() -> Result<(), VoiceError> {
+    pub fn request_microphone_permission(
+        on_complete: Option<PromptCallback>,
+    ) -> Result<(), VoiceError> {
         let key = NSString::from_str("NSMicrophoneUsageDescription");
         if NSBundle::mainBundle()
             .objectForInfoDictionaryKey(&key)
@@ -178,40 +146,44 @@ mod mac {
         {
             return Err(VoiceError::MissingMicrophoneUsageDescription);
         }
+        if let Some(cb) = on_complete {
+            *WAITER.lock().unwrap_or_else(|e| e.into_inner()) = Some(cb);
+        }
         if IN_FLIGHT.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
         let Some(dev) = AnyClass::get(c"AVCaptureDevice") else {
-            IN_FLIGHT.store(false, Ordering::Release);
+            finish_prompt(S::Denied);
             return Err(VoiceError::MicrophonePermissionDenied);
         };
-        let done = RcBlock::new(|_: Bool| IN_FLIGHT.store(false, Ordering::Release));
-        // SAFETY: documented AVCaptureDevice class method; AVFoundation copies block until completion.
+        let done =
+            RcBlock::new(|g: Bool| finish_prompt(if g.as_bool() { S::Granted } else { S::Denied }));
+        // SAFETY: AVCaptureDevice class method; AVFoundation copies block until completion.
         let _: () = unsafe {
-            objc2::msg_send![dev, requestAccessForMediaType: AVMediaTypeAudio, completionHandler: &*done]
+            objc2::msg_send![
+                dev,
+                requestAccessForMediaType: AVMediaTypeAudio,
+                completionHandler: &*done
+            ]
         };
         Ok(())
     }
 }
 
+#[cfg(target_os = "macos")]
+pub use platform::{query_microphone_permission, request_microphone_permission};
+
+#[cfg(not(target_os = "macos"))]
 pub fn query_microphone_permission() -> S {
-    #[cfg(target_os = "macos")]
-    {
-        mac::query()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        S::Granted
-    }
+    S::SystemManaged
 }
 
-pub fn request_microphone_permission() -> Result<(), VoiceError> {
-    #[cfg(target_os = "macos")]
-    {
-        mac::request()
+#[cfg(not(target_os = "macos"))]
+pub fn request_microphone_permission(
+    on_complete: Option<Box<dyn FnOnce(S) + Send>>,
+) -> Result<(), VoiceError> {
+    if let Some(cb) = on_complete {
+        cb(S::SystemManaged);
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(())
-    }
+    Ok(())
 }

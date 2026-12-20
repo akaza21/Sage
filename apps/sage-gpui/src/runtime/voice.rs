@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    MicrophonePermissionMachine, MicrophonePermissionStatus, VOICE_WORKER_ARG,
-    VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand, WorkerEvent,
-    current_ort_runtime_spec, delete_all_artifacts, download_all_artifacts, list_input_devices,
+    MicrophonePermissionStatus, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice,
+    VoicePaths, WorkerCommand, WorkerEvent, current_ort_runtime_spec, delete_all_artifacts,
+    download_all_artifacts, list_input_devices, preflight_microphone_permission,
     query_microphone_permission, read_frame, request_microphone_permission, write_frame,
 };
 use tokio::sync::broadcast;
@@ -64,7 +64,6 @@ pub(super) struct VoiceManager {
     dictation: Mutex<Option<ActiveDictation>>,
     telemetry: Mutex<LiveVoiceTelemetry>,
     pre_dictation_draft: Mutex<Option<(String, String)>>,
-    mic_permission: Mutex<MicrophonePermissionMachine>,
 }
 
 impl VoiceManager {
@@ -79,7 +78,6 @@ impl VoiceManager {
             dictation: Mutex::new(None),
             telemetry: Mutex::new(LiveVoiceTelemetry::default()),
             pre_dictation_draft: Mutex::new(None),
-            mic_permission: Mutex::new(MicrophonePermissionMachine::default()),
         }
     }
 
@@ -135,10 +133,10 @@ impl VoiceManager {
         if !paths.is_ready_fast(ort) {
             return Err("Download offline voice models in Settings -> Voice first.".into());
         }
-        let os_perm = query_microphone_permission();
-        lock_or_recover(&self.mic_permission)
-            .preflight_capture(os_perm, request_microphone_permission)
-            .map_err(|err| err.to_string())?;
+        preflight_microphone_permission(query_microphone_permission(), || {
+            request_microphone_permission(None)
+        })
+        .map_err(|err| err.to_string())?;
         self.stop_dictation(false);
 
         let exe = std::env::current_exe()
@@ -355,21 +353,7 @@ impl super::BackendRuntime {
     }
 
     pub fn microphone_permission_status(&self) -> MicrophonePermissionStatus {
-        let os = query_microphone_permission();
-        lock_or_recover(&self.inner.voice.mic_permission).sync_os_status(os)
-    }
-
-    pub fn request_microphone_permission(&self) -> Result<MicrophonePermissionStatus, String> {
-        let os = query_microphone_permission();
-        match lock_or_recover(&self.inner.voice.mic_permission)
-            .preflight_capture(os, request_microphone_permission)
-        {
-            Ok(()) => Ok(MicrophonePermissionStatus::Granted),
-            Err(sage_voice::VoiceError::MicrophonePermissionPrompting) => {
-                Ok(MicrophonePermissionStatus::Prompting)
-            }
-            Err(err) => Err(err.to_string()),
-        }
+        query_microphone_permission()
     }
 
     pub fn start_voice_download(&self) -> Result<(), String> {

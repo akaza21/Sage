@@ -96,7 +96,7 @@ fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, Voice
 }
 
 fn select_input_config(device: &cpal::Device) -> Result<SupportedStreamConfig, VoiceError> {
-    let ok = |f: SampleFormat| {
+    let ok = |f| {
         matches!(
             f,
             SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32
@@ -115,16 +115,17 @@ fn select_input_config(device: &cpal::Device) -> Result<SupportedStreamConfig, V
         .filter(|r| ok(r.sample_format()) && r.channels() > 0)
         .min_by_key(|r| {
             (
-                matches!(r.sample_format(), SampleFormat::U16),
+                r.sample_format() == SampleFormat::U16,
                 r.channels() > 2,
                 r.channels(),
             )
         })
         .ok_or_else(|| VoiceError::QueryMicrophoneFormat("no supported PCM input format".into()))?;
+    let (lo, hi) = (best.min_sample_rate(), best.max_sample_rate());
     let rate = [16_000, 48_000]
         .into_iter()
-        .find(|r| (best.min_sample_rate()..=best.max_sample_rate()).contains(r))
-        .unwrap_or_else(|| best.min_sample_rate());
+        .find(|r| (lo..=hi).contains(r))
+        .unwrap_or(lo);
     Ok(best.with_sample_rate(rate))
 }
 

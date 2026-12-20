@@ -23,9 +23,8 @@ pub use manifest::{
     is_allowed_download_host, total_disk_bytes, total_download_bytes, verify_file_digest,
 };
 pub use permission::{
-    MicrophonePermissionMachine, MicrophonePermissionStatus,
-    ensure_microphone_permission_for_capture, query_microphone_permission,
-    request_microphone_permission,
+    MicrophonePermissionStatus, ensure_microphone_permission_for_capture,
+    preflight_microphone_permission, query_microphone_permission, request_microphone_permission,
 };
 pub use pipeline::{
     PRE_LOAD_MAX_SAMPLES, PRE_LOAD_MAX_SECONDS, PreLoadBuffer, WAVEFORM_NOISE_FLOOR,

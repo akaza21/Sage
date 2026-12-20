@@ -1,28 +1,18 @@
-//! Black-box contract tests for `sage-voice`'s microphone permission state machine,
-//! macOS `AVAuthorizationStatus` mapping, and capture handle release guarantees.
+//! Black-box contract tests for `sage-voice`'s microphone permission status mapping,
+//! OS-specific guidance, and capture preflight decision seam.
 //!
 //! Contracts locked in:
-//! 1. macOS `AVAuthorizationStatus` (`0..=3`) maps to `MicrophonePermissionStatus` with
-//!    platform-specific recovery guidance (`System Settings -> Privacy & Security -> Microphone`).
-//! 2. `Denied`, `Restricted`, and `Prompting` refuse capture without opening an audio stream or
-//!    duplicating OS prompts; `Unknown` triggers a single non-blocking prompt.
-//! 3. `Granted` opens capture, repeat start replaces cleanly, stop/drop releases immediately, and
-//!    repeat stop is an idempotent no-op with zero leaked handles.
+//! 1. macOS `AVAuthorizationStatus` (`0..=3`) maps cleanly to `MicrophonePermissionStatus`, and
+//!    `SystemManaged` provides truthful neutral OS guidance on Windows/Linux (never "Allowed").
+//! 2. `preflight_microphone_permission` admits `Granted` and `SystemManaged`, refuses `Denied`,
+//!    `Restricted`, and `Prompting` with zero prompt calls, and triggers one prompt on `Unknown`.
 
 use std::cell::Cell;
-use std::rc::Rc;
 
-use sage_voice::{MicrophonePermissionMachine, MicrophonePermissionStatus as S, VoiceError};
-
-struct TrackedHandle(Rc<Cell<usize>>);
-impl Drop for TrackedHandle {
-    fn drop(&mut self) {
-        self.0.set(self.0.get() + 1);
-    }
-}
+use sage_voice::{MicrophonePermissionStatus as S, VoiceError, preflight_microphone_permission};
 
 #[test]
-fn permission_status_mapping_and_state_machine_capture_release_contracts() {
+fn permission_status_mapping_guidance_and_preflight_contracts() {
     let cases = [
         (
             0,
@@ -71,65 +61,41 @@ fn permission_status_mapping_and_state_machine_capture_release_contracts() {
         }
     }
 
-    let (mut machine, mut active) = (MicrophonePermissionMachine::default(), None);
-    let (prompts, opens, releases) = (Cell::new(0), Cell::new(0), Rc::new(Cell::new(0)));
-    let run = |m: &mut MicrophonePermissionMachine, slot: &mut Option<TrackedHandle>, os: S| {
-        m.start_guarded(
-            slot,
-            os,
-            || {
-                prompts.set(prompts.get() + 1);
-                Ok(())
-            },
-            || {
-                opens.set(opens.get() + 1);
-                Ok(TrackedHandle(Rc::clone(&releases)))
-            },
-        )
-    };
+    assert_eq!(S::SystemManaged.badge_label(), "Managed by OS");
+    assert!(
+        S::SystemManaged
+            .actionable_message_for_os("windows")
+            .is_some_and(|m| m.contains("Settings > Privacy & security > Microphone"))
+    );
+    assert!(
+        S::SystemManaged
+            .actionable_message_for_os("linux")
+            .is_some_and(|m| m.contains("managed by your OS"))
+    );
 
+    let prompts = Cell::new(0usize);
+    let bump = || {
+        prompts.set(prompts.get() + 1);
+        Ok(())
+    };
+    assert!(preflight_microphone_permission(S::Granted, bump).is_ok());
+    assert!(preflight_microphone_permission(S::SystemManaged, bump).is_ok());
     assert!(matches!(
-        run(&mut machine, &mut active, S::Denied),
+        preflight_microphone_permission(S::Denied, bump),
         Err(VoiceError::MicrophonePermissionDenied)
     ));
     assert!(matches!(
-        run(&mut machine, &mut active, S::Restricted),
+        preflight_microphone_permission(S::Restricted, bump),
         Err(VoiceError::MicrophonePermissionRestricted)
     ));
-    assert_eq!((prompts.get(), opens.get(), active.is_none()), (0, 0, true));
-
     assert!(matches!(
-        run(&mut machine, &mut active, S::Unknown),
+        preflight_microphone_permission(S::Prompting, bump),
         Err(VoiceError::MicrophonePermissionPrompting)
     ));
-    assert_eq!(machine.status(), S::Prompting);
+    assert_eq!(prompts.get(), 0);
     assert!(matches!(
-        run(&mut machine, &mut active, S::Unknown),
+        preflight_microphone_permission(S::Unknown, bump),
         Err(VoiceError::MicrophonePermissionPrompting)
     ));
-    assert_eq!((prompts.get(), opens.get(), active.is_none()), (1, 0, true));
-
-    assert_eq!(machine.complete_prompt(false), S::Denied);
-    assert_eq!(machine.complete_prompt(true), S::Granted);
-
-    run(&mut machine, &mut active, S::Granted).unwrap();
-    assert_eq!(
-        (opens.get(), releases.get(), active.is_some()),
-        (1, 0, true)
-    );
-    run(&mut machine, &mut active, S::Granted).unwrap();
-    assert_eq!(
-        (opens.get(), releases.get(), active.is_some()),
-        (2, 1, true)
-    );
-    assert!(active.take().is_some());
-    assert!(active.take().is_none());
-    assert_eq!((releases.get(), active.is_none()), (2, true));
-
-    {
-        let mut scoped = None;
-        run(&mut machine, &mut scoped, S::Granted).unwrap();
-        assert_eq!(releases.get(), 2);
-    }
-    assert_eq!((opens.get(), releases.get()), (3, 3));
+    assert_eq!(prompts.get(), 1);
 }
