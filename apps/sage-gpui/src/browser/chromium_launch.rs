@@ -321,16 +321,14 @@ pub(super) fn spawn_headless_target(
         display_scale,
     );
     #[cfg(windows)]
-    let spawned = spawn_with_fd34_pipes(
-        binary,
-        &args,
-        if artifact_sandbox_allowed_url.is_some() {
-            32
-        } else {
-            64
-        },
-    )
-    .map_err(|e| format!("Failed to launch {} via pipe: {e:?}", binary.display()));
+    let job_cap: u32 = if artifact_sandbox_allowed_url.is_some() {
+        32
+    } else {
+        64
+    };
+    #[cfg(windows)]
+    let spawned = spawn_with_fd34_pipes(binary, &args, job_cap)
+        .map_err(|e| format!("Failed to launch {} via pipe: {e:?}", binary.display()));
     #[cfg(unix)]
     let spawned = spawn_unix_fd34(binary, &args);
     let (process, to_child, from_child) = spawned.inspect_err(|_| {

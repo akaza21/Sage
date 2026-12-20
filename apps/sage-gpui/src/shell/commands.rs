@@ -1,14 +1,68 @@
 //! Command Palette catalog and action execution for the GPUI shell.
 
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use gpui_component::IconName;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::platform::label as cmd_shortcut;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::overlays::OverlayHost;
 use super::titlebar;
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_AGENT_MODE: &str = "Cmd+1";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_AGENT_MODE: &str = "Ctrl+1";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_EDITOR_MODE: &str = "Cmd+2";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_EDITOR_MODE: &str = "Ctrl+2";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_NEW_CHAT: &str = "Cmd+N";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_NEW_CHAT: &str = "Ctrl+N";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_SEARCH_CHATS: &str = "Cmd+K";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_SEARCH_CHATS: &str = "Ctrl+K";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_QUICK_OPEN: &str = "Cmd+P";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_QUICK_OPEN: &str = "Ctrl+P";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_SIDEBAR: &str = "Cmd+B";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_SIDEBAR: &str = "Ctrl+B";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_OVERVIEW: &str = "Cmd+Alt+O";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_OVERVIEW: &str = "Ctrl+Alt+O";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_TERMINAL: &str = "Cmd+J";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_TERMINAL: &str = "Ctrl+J";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_FIND_CHAT: &str = "Cmd+F";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_FIND_CHAT: &str = "Ctrl+F";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_THEME: &str = "Cmd+Shift+L";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_THEME: &str = "Ctrl+Shift+L";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_SETTINGS: &str = "Cmd+,";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_SETTINGS: &str = "Ctrl+,";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandId {
@@ -35,95 +89,92 @@ pub struct CommandSpec {
     pub icon: IconName,
 }
 
-const fn c(
-    id: CommandId,
-    label: &'static str,
-    mac: &'static str,
-    win: &'static str,
-    icon: IconName,
-) -> CommandSpec {
+pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
-        id,
-        label,
-        shortcut: cmd_shortcut(mac, win),
-        icon,
-    }
-}
-
-pub const COMMANDS: &[CommandSpec] = {
-    use CommandId::*;
-    use IconName as I;
-    &[
-        c(NewChat, "New Chat", "Cmd+N", "Ctrl+N", I::Plus),
-        c(SearchChats, "Search Chats", "Cmd+K", "Ctrl+K", I::Search),
-        c(QuickOpen, "Quick Open File", "Cmd+P", "Ctrl+P", I::FileText),
-        c(
-            SwitchToEditor,
-            "Switch to Editor Mode",
-            "Cmd+2",
-            "Ctrl+2",
-            I::FileText,
-        ),
-        c(
-            SwitchToAgent,
-            "Switch to Agent Mode",
-            "Cmd+1",
-            "Ctrl+1",
-            I::Bot,
-        ),
-        c(
-            ToggleSidebar,
-            "Toggle Sidebar",
-            "Cmd+B",
-            "Ctrl+B",
-            I::PanelLeft,
-        ),
-        c(ToggleRightPane, "Toggle Right Pane", "", "", I::PanelRight),
-        c(
-            ToggleOverview,
-            "Toggle Chat Overview",
-            "Cmd+Alt+O",
-            "Ctrl+Alt+O",
-            I::Inbox,
-        ),
-        c(
-            ToggleTerminal,
-            "Toggle Terminal",
-            "Cmd+J",
-            "Ctrl+J",
-            I::SquareTerminal,
-        ),
-        c(FindInChat, "Find in Chat", "Cmd+F", "Ctrl+F", I::Search),
-        c(
-            OpenProjectFolder,
-            "Open Project Folder",
-            "",
-            "",
-            I::FolderOpen,
-        ),
-        c(
-            ToggleTheme,
-            "Toggle Theme Dark/Light",
-            "Cmd+Shift+L",
-            "Ctrl+Shift+L",
-            I::Palette,
-        ),
-        c(
-            OpenSettings,
-            "Open Settings",
-            "Cmd+,",
-            "Ctrl+,",
-            I::Settings,
-        ),
-        c(
-            RediscoverHarnesses,
-            "Rediscover Harnesses",
-            "",
-            "",
-            I::RefreshCw,
-        ),
-    ]
-};
+        id: CommandId::NewChat,
+        label: "New Chat",
+        shortcut: SHORTCUT_NEW_CHAT,
+        icon: IconName::Plus,
+    },
+    CommandSpec {
+        id: CommandId::SearchChats,
+        label: "Search Chats",
+        shortcut: SHORTCUT_SEARCH_CHATS,
+        icon: IconName::Search,
+    },
+    CommandSpec {
+        id: CommandId::QuickOpen,
+        label: "Quick Open File",
+        shortcut: SHORTCUT_QUICK_OPEN,
+        icon: IconName::FileText,
+    },
+    CommandSpec {
+        id: CommandId::SwitchToEditor,
+        label: "Switch to Editor Mode",
+        shortcut: SHORTCUT_EDITOR_MODE,
+        icon: IconName::FileText,
+    },
+    CommandSpec {
+        id: CommandId::SwitchToAgent,
+        label: "Switch to Agent Mode",
+        shortcut: SHORTCUT_AGENT_MODE,
+        icon: IconName::Bot,
+    },
+    CommandSpec {
+        id: CommandId::ToggleSidebar,
+        label: "Toggle Sidebar",
+        shortcut: SHORTCUT_SIDEBAR,
+        icon: IconName::PanelLeft,
+    },
+    CommandSpec {
+        id: CommandId::ToggleRightPane,
+        label: "Toggle Right Pane",
+        shortcut: "",
+        icon: IconName::PanelRight,
+    },
+    CommandSpec {
+        id: CommandId::ToggleOverview,
+        label: "Toggle Chat Overview",
+        shortcut: SHORTCUT_OVERVIEW,
+        icon: IconName::Inbox,
+    },
+    CommandSpec {
+        id: CommandId::ToggleTerminal,
+        label: "Toggle Terminal",
+        shortcut: SHORTCUT_TERMINAL,
+        icon: IconName::SquareTerminal,
+    },
+    CommandSpec {
+        id: CommandId::FindInChat,
+        label: "Find in Chat",
+        shortcut: SHORTCUT_FIND_CHAT,
+        icon: IconName::Search,
+    },
+    CommandSpec {
+        id: CommandId::OpenProjectFolder,
+        label: "Open Project Folder",
+        shortcut: "",
+        icon: IconName::FolderOpen,
+    },
+    CommandSpec {
+        id: CommandId::ToggleTheme,
+        label: "Toggle Theme Dark/Light",
+        shortcut: SHORTCUT_THEME,
+        icon: IconName::Palette,
+    },
+    CommandSpec {
+        id: CommandId::OpenSettings,
+        label: "Open Settings",
+        shortcut: SHORTCUT_SETTINGS,
+        icon: IconName::Settings,
+    },
+    CommandSpec {
+        id: CommandId::RediscoverHarnesses,
+        label: "Rediscover Harnesses",
+        shortcut: "",
+        icon: IconName::RefreshCw,
+    },
+];
 
 pub fn filter_commands(query: &str) -> Vec<&'static CommandSpec> {
     filter_commands_for_mode(query, None)
@@ -163,49 +214,75 @@ pub(super) fn execute_command(
     window: &mut Window,
     cx: &mut Context<OverlayHost>,
 ) {
-    use CommandId::*;
     match cmd {
-        OpenProjectFolder => return pick_project_folder(state, cx),
-        ToggleTheme => return titlebar::toggle_theme(state, window, cx),
-        _ => {}
-    }
-    let mut upd = |f: fn(&mut WorkbenchState, &mut Context<WorkbenchState>)| state.update(cx, f);
-    match cmd {
-        NewChat => upd(|s, cx| drop(s.create_projectless_new_chat(cx))),
-        SearchChats => upd(|s, cx| {
-            s.overlay = Some(ActiveOverlay::ChatSearch);
-            cx.notify();
-        }),
-        QuickOpen => upd(|s, cx| {
-            s.overlay = Some(ActiveOverlay::QuickOpen);
-            cx.notify();
-        }),
-        SwitchToAgent => upd(|s, cx| s.set_window_mode(WorkbenchWindowMode::Agent, cx)),
-        SwitchToEditor => upd(|s, cx| s.set_window_mode(WorkbenchWindowMode::Editor, cx)),
-        ToggleSidebar => upd(|s, cx| {
-            s.sidebar_collapsed = !s.sidebar_collapsed;
-            cx.notify();
-        }),
-        ToggleRightPane => upd(|s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
-                let next = !s.right_pane_open;
-                s.set_right_pane(next, false, cx);
-            }
-        }),
-        ToggleOverview => upd(|s, cx| s.toggle_overview(cx)),
-        ToggleTerminal => upd(|s, cx| s.toggle_terminal(cx)),
-        FindInChat => upd(|s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
-                s.chat_find_open = !s.chat_find_open;
+        CommandId::NewChat => create_new_chat(state, cx),
+        CommandId::SearchChats => {
+            state.update(cx, |s, cx| {
+                s.overlay = Some(ActiveOverlay::ChatSearch);
                 cx.notify();
-            }
-        }),
-        OpenSettings => upd(|s, cx| s.open_settings(cx)),
-        RediscoverHarnesses => {
-            upd(|s, cx| s.start_harness_refresh_with_toast("Refreshing harnesses…", cx))
+            });
         }
-        OpenProjectFolder | ToggleTheme => {}
+        CommandId::QuickOpen => {
+            state.update(cx, |s, cx| {
+                s.overlay = Some(ActiveOverlay::QuickOpen);
+                cx.notify();
+            });
+        }
+        CommandId::SwitchToAgent => {
+            state.update(cx, |s, cx| {
+                s.set_window_mode(WorkbenchWindowMode::Agent, cx)
+            });
+        }
+        CommandId::SwitchToEditor => {
+            state.update(cx, |s, cx| {
+                s.set_window_mode(WorkbenchWindowMode::Editor, cx)
+            });
+        }
+        CommandId::ToggleSidebar => {
+            state.update(cx, |s, cx| {
+                s.sidebar_collapsed = !s.sidebar_collapsed;
+                cx.notify();
+            });
+        }
+        CommandId::ToggleRightPane => {
+            state.update(cx, |s, cx| {
+                if s.window_mode == WorkbenchWindowMode::Agent {
+                    let next = !s.right_pane_open;
+                    s.set_right_pane(next, false, cx);
+                }
+            });
+        }
+        CommandId::ToggleOverview => {
+            state.update(cx, |s, cx| s.toggle_overview(cx));
+        }
+        CommandId::ToggleTerminal => {
+            state.update(cx, |s, cx| s.toggle_terminal(cx));
+        }
+        CommandId::FindInChat => {
+            state.update(cx, |s, cx| {
+                if s.window_mode == WorkbenchWindowMode::Agent {
+                    s.chat_find_open = !s.chat_find_open;
+                    cx.notify();
+                }
+            });
+        }
+        CommandId::OpenProjectFolder => pick_project_folder(state, cx),
+        CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
+        CommandId::OpenSettings => {
+            state.update(cx, |s, cx| s.open_settings(cx));
+        }
+        CommandId::RediscoverHarnesses => {
+            state.update(cx, |s, cx| {
+                s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
+            });
+        }
     }
+}
+
+fn create_new_chat(state: &Entity<WorkbenchState>, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        s.create_projectless_new_chat(cx);
+    });
 }
 
 fn pick_project_folder(state: &Entity<WorkbenchState>, cx: &mut Context<OverlayHost>) {
@@ -224,15 +301,16 @@ fn pick_project_folder(state: &Entity<WorkbenchState>, cx: &mut Context<OverlayH
             return;
         };
         cx.update(|cx| {
-            state.update(cx, |s, cx| {
-                match s.runtime.create_project(&folder) {
-                    Ok(_) => {
-                        s.reload_bootstrap();
-                        s.push_toast(format!("Opened {}", folder.display()), false);
-                    }
-                    Err(err) => s.push_toast(format!("Open project failed: {err}"), true),
+            state.update(cx, |s, cx| match s.runtime.create_project(&folder) {
+                Ok(_) => {
+                    s.reload_bootstrap();
+                    s.push_toast(format!("Opened {}", folder.display()), false);
+                    cx.notify();
                 }
-                cx.notify();
+                Err(err) => {
+                    s.push_toast(format!("Open project failed: {err}"), true);
+                    cx.notify();
+                }
             });
         });
     })

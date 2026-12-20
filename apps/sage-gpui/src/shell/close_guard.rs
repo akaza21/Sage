@@ -192,34 +192,7 @@ pub(crate) fn render_confirm_quit_modal(
     let quit_state = state.clone();
     let tray_state = state.clone();
     let danger_border = palette.danger.opacity(0.42);
-
     let has_tray = TargetPlatform::CURRENT.has_system_tray();
-    let btn = |id: &'static str, pad: f32| {
-        h_flex()
-            .id(id)
-            .h(px(30.0))
-            .px(px(pad))
-            .items_center()
-            .rounded(px(7.0))
-            .cursor_pointer()
-            .text_size(px(12.5))
-            .font_weight(FontWeight::MEDIUM)
-    };
-    let tray_btn = has_tray.then(|| {
-        btn("confirm-quit-tray", 13.0)
-            .bg(palette.accent)
-            .text_color(palette.text_inverse)
-            .hover(move |s| s.bg(palette.accent_hover))
-            .on_click(move |_, window, cx| {
-                let active = tray_state.update(cx, |s, cx| {
-                    s.overlay = None;
-                    cx.notify();
-                    s.active_turn_count()
-                });
-                hide_window_to_tray(window, active, cx);
-            })
-            .child("Keep in background")
-    });
 
     v_flex()
         .id("confirm-quit-modal")
@@ -257,7 +230,15 @@ pub(crate) fn render_confirm_quit_modal(
                 .justify_end()
                 .gap(px(8.0))
                 .child(
-                    btn("confirm-quit-cancel", 12.0)
+                    h_flex()
+                        .id("confirm-quit-cancel")
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .items_center()
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_secondary)
                         .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
                         .on_click(move |_, _, cx| {
@@ -269,9 +250,17 @@ pub(crate) fn render_confirm_quit_modal(
                         .child("Cancel"),
                 )
                 .child(
-                    btn("confirm-quit-stop", 12.0)
+                    h_flex()
+                        .id("confirm-quit-stop")
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .items_center()
+                        .rounded(px(7.0))
                         .border_1()
                         .border_color(danger_border)
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.danger)
                         .hover(move |s| s.bg(palette.danger_surface))
                         .on_click(move |_, _, cx| {
@@ -282,6 +271,29 @@ pub(crate) fn render_confirm_quit_modal(
                         })
                         .child("Stop & quit"),
                 )
-                .children(tray_btn),
+                .children(has_tray.then(|| {
+                    h_flex()
+                        .id("confirm-quit-tray")
+                        .h(px(30.0))
+                        .px(px(13.0))
+                        .items_center()
+                        .rounded(px(7.0))
+                        .bg(palette.accent)
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text_inverse)
+                        .hover(move |s| s.bg(palette.accent_hover))
+                        .on_click(move |_, window, cx| {
+                            let active = tray_state.update(cx, |s, cx| {
+                                s.overlay = None;
+                                let n = s.active_turn_count();
+                                cx.notify();
+                                n
+                            });
+                            hide_window_to_tray(window, active, cx);
+                        })
+                        .child("Keep in background")
+                })),
         )
 }

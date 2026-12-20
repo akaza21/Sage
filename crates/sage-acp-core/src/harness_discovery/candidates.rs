@@ -18,39 +18,21 @@ pub(crate) struct Candidate {
     pub source: DiscoverySource,
 }
 
+fn candidate(executable: PathBuf, source: DiscoverySource) -> Candidate {
+    Candidate { executable, source }
+}
+
 pub(crate) fn production_present_candidates_with_overrides(
     specs: &[KnownHarnessSpec],
     overrides: &HashMap<String, PathBuf>,
 ) -> Vec<(&'static str, Candidate)> {
     production_candidate_lists_with_overrides(specs, overrides)
         .into_iter()
-        .filter_map(|(id, list)| list.into_iter().next().map(|first| (id, first)))
+        .filter_map(|(id, mut list)| {
+            let first = list.drain(..).next()?;
+            Some((id, first))
+        })
         .collect()
-}
-
-fn native_claude_candidate() -> Option<Candidate> {
-    let path = {
-        #[cfg(unix)]
-        {
-            std::env::var_os("HOME")
-                .as_deref()
-                .and_then(|h| super::native_claude::launcher(Path::new(h)))
-        }
-        #[cfg(windows)]
-        {
-            std::env::var_os("LOCALAPPDATA").as_deref().and_then(|d| {
-                super::windows_claude::discover_windows_claude_desktop_bundle(Path::new(d))
-            })
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            None
-        }
-    }?;
-    Some(Candidate {
-        executable: path,
-        source: DiscoverySource::KnownInstallRoot,
-    })
 }
 
 pub(crate) fn production_candidate_lists_with_overrides(
@@ -67,22 +49,42 @@ pub(crate) fn production_candidate_lists_with_overrides(
     }
     let path = scan_candidates_from_roots(
         &names,
-        path_roots_from(std::env::var_os("PATH").as_deref())
+        path_roots()
             .into_iter()
-            .map(|r| (DiscoverySource::Path, r)),
+            .map(|root| (DiscoverySource::Path, root)),
     );
-    let scan_known = |layout| {
-        scan_candidates_from_roots(
-            &names,
-            known_install_roots(layout)
-                .into_iter()
-                .map(|r| (DiscoverySource::KnownInstallRoot, r)),
-        )
-    };
-    let antigravity = scan_known(InstallLayout::Antigravity);
-    let npm_global = scan_known(InstallLayout::NpmGlobal);
-    let cursor_agent = scan_known(InstallLayout::CursorAgent);
-    let native_claude = native_claude_candidate();
+    let antigravity = scan_candidates_from_roots(
+        &names,
+        known_install_roots(InstallLayout::Antigravity)
+            .into_iter()
+            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
+    );
+    let npm_global = scan_candidates_from_roots(
+        &names,
+        known_install_roots(InstallLayout::NpmGlobal)
+            .into_iter()
+            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
+    );
+    let cursor_agent = scan_candidates_from_roots(
+        &names,
+        known_install_roots(InstallLayout::CursorAgent)
+            .into_iter()
+            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
+    );
+    #[cfg(unix)]
+    let native_claude = std::env::var_os("HOME")
+        .as_deref()
+        .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
+        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
+    #[cfg(windows)]
+    let native_claude = std::env::var_os("LOCALAPPDATA")
+        .as_deref()
+        .and_then(|local| {
+            super::windows_claude::discover_windows_claude_desktop_bundle(std::path::Path::new(
+                local,
+            ))
+        })
+        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
     specs
         .iter()
         .filter_map(|spec| {
@@ -91,13 +93,12 @@ pub(crate) fn production_candidate_lists_with_overrides(
                 InstallLayout::NpmGlobal => &npm_global,
                 InstallLayout::CursorAgent => &cursor_agent,
             };
-            let list = select_spec_candidates(
-                spec,
-                overrides.get(spec.id),
-                &path,
-                fallback,
-                native_claude.as_ref(),
-            );
+            #[cfg(any(unix, windows))]
+            let native = native_claude.as_ref();
+            #[cfg(not(any(unix, windows)))]
+            let native: Option<&Candidate> = None;
+            let list =
+                select_spec_candidates(spec, overrides.get(spec.id), &path, fallback, native);
             (!list.is_empty()).then_some((spec.id, list))
         })
         .collect()
@@ -107,7 +108,7 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
     let names = expected_basenames(spec.executable);
     let path = scan_candidates_from_roots(
         names,
-        path_roots_from(std::env::var_os("PATH").as_deref())
+        path_roots()
             .into_iter()
             .map(|root| (DiscoverySource::Path, root)),
     );
@@ -117,20 +118,31 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
             .into_iter()
             .map(|root| (DiscoverySource::KnownInstallRoot, root)),
     );
+    #[cfg(unix)]
     let native = (spec.executable == super::HarnessExecutable::Claude)
-        .then(native_claude_candidate)
+        .then(|| {
+            std::env::var_os("HOME")
+                .as_deref()
+                .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
+                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
+        })
         .flatten();
+    #[cfg(windows)]
+    let native = (spec.executable == super::HarnessExecutable::Claude)
+        .then(|| {
+            std::env::var_os("LOCALAPPDATA")
+                .as_deref()
+                .and_then(|local| {
+                    super::windows_claude::discover_windows_claude_desktop_bundle(
+                        std::path::Path::new(local),
+                    )
+                })
+                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
+        })
+        .flatten();
+    #[cfg(not(any(unix, windows)))]
+    let native: Option<Candidate> = None;
     select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
-}
-
-fn push_unique(seen: &mut HashSet<PathBuf>, out: &mut Vec<Candidate>, item: &Candidate) {
-    let key = item
-        .executable
-        .canonicalize()
-        .unwrap_or_else(|_| item.executable.clone());
-    if seen.insert(key) {
-        out.push(item.clone());
-    }
 }
 
 pub(crate) fn select_spec_candidates(
@@ -143,29 +155,38 @@ pub(crate) fn select_spec_candidates(
     if let Some(override_path) = override_path {
         return validate_override_file(override_path)
             .ok()
-            .map(|executable| {
-                vec![Candidate {
-                    executable,
-                    source: DiscoverySource::Override,
-                }]
-            })
+            .map(|executable| vec![candidate(executable, DiscoverySource::Override)])
             .unwrap_or_default();
     }
-    let mut seen = HashSet::new();
+    let mut seen_canonical = HashSet::new();
     let mut out = Vec::new();
     for item in path_candidates.iter().chain(fallback_candidates) {
-        if expected_basenames(spec.executable).iter().any(|name| {
+        let matches_spec = expected_basenames(spec.executable).iter().any(|name| {
             basename_matches(&item.executable, name)
                 && authentic_harness_file(&item.executable, name)
-        }) {
-            push_unique(&mut seen, &mut out, item);
+        });
+        if !matches_spec {
+            continue;
+        }
+        let dedup_key = item
+            .executable
+            .canonicalize()
+            .unwrap_or_else(|_| item.executable.clone());
+        if seen_canonical.insert(dedup_key) {
+            out.push(item.clone());
         }
     }
     #[cfg(any(unix, windows))]
     if spec.executable == super::HarnessExecutable::Claude
         && let Some(native) = native_claude
     {
-        push_unique(&mut seen, &mut out, native);
+        let dedup_key = native
+            .executable
+            .canonicalize()
+            .unwrap_or_else(|_| native.executable.clone());
+        if seen_canonical.insert(dedup_key) {
+            out.push(native.clone());
+        }
     }
     #[cfg(not(any(unix, windows)))]
     let _ = native_claude;
@@ -203,23 +224,34 @@ pub fn find_local_executable_in_path(name: &str, path_var: Option<&OsStr>) -> Op
 }
 
 pub(crate) fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
-    path_roots_from(std::env::var_os("PATH").as_deref())
+    path_roots()
         .into_iter()
         .map(|root| root.join(expected_basename))
         .collect()
 }
 
+fn path_roots() -> Vec<PathBuf> {
+    path_roots_from(std::env::var_os("PATH").as_deref())
+}
+
 pub(crate) fn path_roots_from(path: Option<&OsStr>) -> Vec<PathBuf> {
-    bounded_path_roots(path.into_iter().flat_map(std::env::split_paths))
+    let roots: Vec<PathBuf> = path
+        .map(|path| std::env::split_paths(path).collect())
+        .unwrap_or_default();
+    bounded_path_roots(roots)
 }
 
 pub(crate) fn bounded_path_roots(roots: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     roots
         .into_iter()
-        .filter_map(|r| resolve_local_dir(&r))
-        .filter(|r| seen.insert(r.clone()))
+        .filter_map(normalized_probe_root)
+        .filter(|root| seen.insert(root.clone()))
         .collect()
+}
+
+fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
+    resolve_local_dir(&root)
 }
 
 pub(crate) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
@@ -245,31 +277,48 @@ pub(crate) fn known_install_roots_from_windows_env(
     app_data: Option<&OsStr>,
     local_app_data: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    let join = |base: Option<&OsStr>, rel: &str| base.map(|b| PathBuf::from(b).join(rel));
     let raw: Vec<PathBuf> = match install_layout {
-        InstallLayout::Antigravity => [
-            join(local_app_data, r"agy\bin"),
-            join(user_profile, r".local\bin"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        InstallLayout::CursorAgent => join(local_app_data, "cursor-agent").into_iter().collect(),
-        InstallLayout::NpmGlobal => [
-            join(user_profile, r".local\bin"),
-            join(app_data, "npm"),
-            join(local_app_data, "pnpm"),
-            join(local_app_data, r"Volta\bin"),
-            join(app_data, "pnpm"),
-            join(user_profile, r".bun\bin"),
-            join(user_profile, r".volta\bin"),
-            join(user_profile, r"scoop\shims"),
-            join(user_profile, r".cargo\bin"),
-            join(user_profile, r".opencode\bin"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        InstallLayout::Antigravity => {
+            let mut roots = Vec::new();
+            if let Some(local_app_data) = local_app_data {
+                roots.push(PathBuf::from(local_app_data).join("agy").join("bin"));
+            }
+            if let Some(profile) = user_profile {
+                roots.push(PathBuf::from(profile).join(".local").join("bin"));
+            }
+            roots
+        }
+        InstallLayout::CursorAgent => local_app_data
+            .map(|root| PathBuf::from(root).join("cursor-agent"))
+            .into_iter()
+            .collect(),
+        InstallLayout::NpmGlobal => {
+            let mut roots = Vec::new();
+            if let Some(profile) = user_profile {
+                let profile = PathBuf::from(profile);
+                roots.push(profile.join(".local").join("bin"));
+            }
+            if let Some(app_data) = app_data {
+                roots.push(PathBuf::from(app_data).join("npm"));
+            }
+            if let Some(local_app_data) = local_app_data {
+                let local = PathBuf::from(local_app_data);
+                roots.push(local.join("pnpm"));
+                roots.push(local.join("Volta").join("bin"));
+            }
+            if let Some(app_data) = app_data {
+                roots.push(PathBuf::from(app_data).join("pnpm"));
+            }
+            if let Some(profile) = user_profile {
+                let profile = PathBuf::from(profile);
+                roots.push(profile.join(".bun").join("bin"));
+                roots.push(profile.join(".volta").join("bin"));
+                roots.push(profile.join("scoop").join("shims"));
+                roots.push(profile.join(".cargo").join("bin"));
+                roots.push(profile.join(".opencode").join("bin"));
+            }
+            roots
+        }
     };
     dedup_local_roots(raw)
 }
@@ -309,14 +358,13 @@ pub(crate) fn scan_candidates_from_roots(
     roots
         .into_iter()
         .filter_map(|(source, root)| {
-            let root = resolve_local_dir(&root)?;
+            let root = normalized_probe_root(root)?;
             seen.insert(root.clone()).then_some((source, root))
         })
         .flat_map(|(source, root)| {
             wanted_names.iter().filter_map(move |name| {
                 let executable = root.join(name);
-                authentic_harness_file(&executable, name)
-                    .then_some(Candidate { executable, source })
+                authentic_harness_file(&executable, name).then(|| candidate(executable, source))
             })
         })
         .collect()

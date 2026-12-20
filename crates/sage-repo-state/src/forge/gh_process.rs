@@ -195,6 +195,9 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
     })
     .await;
     let Ok(((stdout, stdout_truncated), (stderr, _), status)) = finished else {
+        if child.id().is_none() {
+            tree.mark_root_reaped();
+        }
         tree.terminate();
         let _ = child.start_kill();
         let _ = child.wait().await;

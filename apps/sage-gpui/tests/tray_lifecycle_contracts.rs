@@ -17,63 +17,24 @@ use sage_gpui::shell::single_instance::{profile_instance_hash, should_bypass_sin
 
 #[test]
 fn close_guard_decision_matrix_and_tray_labels() {
-    let cases: &[(usize, bool, bool, bool, CloseAction)] = &[
-        (0, false, false, true, CloseAction::QuitNow),
-        (
-            0,
-            true,
-            false,
-            true,
-            CloseAction::HideToTray { active_turns: 0 },
-        ),
-        (
-            2,
-            false,
-            false,
-            true,
-            CloseAction::HideToTray { active_turns: 2 },
-        ),
-        (
-            3,
-            true,
-            false,
-            true,
-            CloseAction::HideToTray { active_turns: 3 },
-        ),
-        (0, false, true, true, CloseAction::QuitNow),
-        (0, true, true, true, CloseAction::QuitNow),
-        (
-            1,
-            false,
-            true,
-            true,
-            CloseAction::ConfirmQuit { active_turns: 1 },
-        ),
-        (
-            4,
-            true,
-            true,
-            true,
-            CloseAction::ConfirmQuit { active_turns: 4 },
-        ),
-        (0, true, false, false, CloseAction::QuitNow),
-        (
-            2,
-            true,
-            false,
-            false,
-            CloseAction::ConfirmQuit { active_turns: 2 },
-        ),
-        (0, false, true, false, CloseAction::QuitNow),
-        (
-            1,
-            true,
-            true,
-            false,
-            CloseAction::ConfirmQuit { active_turns: 1 },
-        ),
+    let quit = CloseAction::QuitNow;
+    let hide = |n| CloseAction::HideToTray { active_turns: n };
+    let ask = |n| CloseAction::ConfirmQuit { active_turns: n };
+    let cases = [
+        (0, false, false, true, quit),
+        (0, true, false, true, hide(0)),
+        (2, false, false, true, hide(2)),
+        (3, true, false, true, hide(3)),
+        (0, false, true, true, quit),
+        (0, true, true, true, quit),
+        (1, false, true, true, ask(1)),
+        (4, true, true, true, ask(4)),
+        (0, true, false, false, quit),
+        (2, true, false, false, ask(2)),
+        (0, false, true, false, quit),
+        (1, true, true, false, ask(1)),
     ];
-    for &(active_turns, keep_in_tray, explicit_quit, has_system_tray, expected) in cases {
+    for (active_turns, keep_in_tray, explicit_quit, has_system_tray, expected) in cases {
         assert_eq!(
             decide_window_close_for_platform(
                 active_turns,
@@ -82,7 +43,7 @@ fn close_guard_decision_matrix_and_tray_labels() {
                 has_system_tray,
             ),
             expected,
-            "active_turns={active_turns} keep_in_tray={keep_in_tray} explicit_quit={explicit_quit} has_system_tray={has_system_tray}"
+            "turns={active_turns} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
         );
     }
 

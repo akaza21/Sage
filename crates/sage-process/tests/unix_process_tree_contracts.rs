@@ -17,8 +17,7 @@ fn alive(pid: libc::pid_t) -> bool {
 
 #[test]
 fn unix_process_tree_refuses_signalling_after_mark_root_reaped() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
         let mut cmd = tokio::process::Command::new("/bin/sleep");
         cmd.arg("30");
         let mut leader = sage_process::spawn::spawn_suspended_tokio(&mut cmd).unwrap();
@@ -28,15 +27,12 @@ fn unix_process_tree_refuses_signalling_after_mark_root_reaped() {
             .process_group(pgid)
             .spawn()
             .unwrap();
-        let peer_pid = libc::pid_t::try_from(peer.id()).unwrap();
         let tree = ProcessTree::contain(&leader).unwrap();
-
         let _ = leader.start_kill();
         let _ = leader.wait().await;
         tree.mark_root_reaped();
-
         assert!(!tree.terminate(), "reaped tree must never call killpg");
-        assert!(alive(peer_pid), "peer must remain untouched after reap");
+        assert!(peer.try_wait().unwrap().is_none(), "peer must stay alive");
         let _ = peer.kill();
         let _ = peer.wait();
     });
@@ -48,14 +44,13 @@ fn unix_process_group_graceful_stop_exits_early_and_escalates_on_trap() {
     coop.arg("30");
     isolate(&mut coop);
     let mut coop_leader = coop.spawn().unwrap();
-    let coop_group = ProcessGroup::led_by(coop_leader.id()).unwrap();
     let started = Instant::now();
-    assert!(coop_group.terminate_gracefully(Duration::from_millis(600)));
     assert!(
-        started.elapsed() < Duration::from_millis(250),
-        "cooperative group stalled for {:?}",
-        started.elapsed()
+        ProcessGroup::led_by(coop_leader.id())
+            .unwrap()
+            .terminate_gracefully(Duration::from_millis(600))
     );
+    assert!(started.elapsed() < Duration::from_millis(250));
     let _ = coop_leader.wait();
 
     let mut trapped = Command::new("/bin/sh");
@@ -64,13 +59,17 @@ fn unix_process_group_graceful_stop_exits_early_and_escalates_on_trap() {
         .stdout(Stdio::piped());
     isolate(&mut trapped);
     let mut leader = trapped.spawn().unwrap();
-    let group = ProcessGroup::led_by(leader.id()).unwrap();
     let mut line = String::new();
     BufReader::new(leader.stdout.take().unwrap())
         .read_line(&mut line)
         .unwrap();
     let desc: libc::pid_t = line.trim().parse().unwrap();
-    assert!(alive(desc) && group.terminate_gracefully(Duration::from_millis(50)));
+    assert!(
+        alive(desc)
+            && ProcessGroup::led_by(leader.id())
+                .unwrap()
+                .terminate_gracefully(Duration::from_millis(50))
+    );
     let _ = leader.wait();
     let deadline = Instant::now() + Duration::from_secs(5);
     while alive(desc) && Instant::now() < deadline {

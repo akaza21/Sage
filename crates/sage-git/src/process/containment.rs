@@ -164,11 +164,13 @@ pub(super) async fn cleanup_failure(
         tree,
     } = git;
     let cleanup_started = Instant::now();
-    if failure.reaped {
+    let root_already_reaped = failure.reaped || child.id().is_none();
+    if root_already_reaped {
         tree.mark_root_reaped();
     }
     let tree_terminated = tree.terminate();
-    let actual_kill_succeeded = tree_terminated || (!failure.reaped && child.start_kill().is_ok());
+    let actual_kill_succeeded =
+        tree_terminated || (!root_already_reaped && child.start_kill().is_ok());
     #[cfg(any(test, feature = "test-support"))]
     let foreground = policy
         .reaper_control
@@ -188,8 +190,8 @@ pub(super) async fn cleanup_failure(
     let kill_succeeded = actual_kill_succeeded;
     let already_reaped =
         foreground_is_actual && !kill_succeeded && matches!(child.try_wait(), Ok(Some(_)));
-    let termination_proven = failure.reaped || kill_succeeded || already_reaped;
-    let root_reaped = failure.reaped
+    let termination_proven = root_already_reaped || kill_succeeded || already_reaped;
+    let root_reaped = root_already_reaped
         || already_reaped
         || (foreground_is_actual
             && match policy.reap_timeout {
@@ -341,6 +343,9 @@ fn abandon(registry: &ContainmentRegistry) {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     for mut owner in owners.drain(..) {
+        if owner._child.id().is_none() {
+            owner._tree.mark_root_reaped();
+        }
         let _ = owner._tree.terminate();
         let _ = owner._child.start_kill();
         let _ = owner._child.try_wait();
@@ -511,6 +516,89 @@ mod tests {
                 registry.reaper_capacity.available_permits(),
                 GIT_REAPER_CAPACITY
             );
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_timeout_after_root_reap_never_signals_reused_pgid() {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        sage_test_support::test_wait::guarded("unix timeout after root reap", async {
+            let mut cmd = tokio::process::Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "setsid /bin/sleep 30 </dev/null 2>/dev/null & echo $!; exit 0",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+            let mut child = sage_process::spawn::spawn_suspended_tokio(&mut cmd).unwrap();
+            let pgid = libc::pid_t::try_from(child.id().unwrap()).unwrap();
+            let tree = ProcessTree::contain(&child).unwrap();
+            let mut peer = std::process::Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(pgid)
+                .spawn()
+                .unwrap();
+
+            let mut stdout = BufReader::new(child.stdout.take().unwrap());
+            let mut helper_line = String::new();
+            stdout.read_line(&mut helper_line).await.unwrap();
+            let helper_pid: libc::pid_t = helper_line.trim().parse().unwrap();
+            // Root exits and is reaped while the detached setsid helper still holds stdout.
+            let _ = child.wait().await;
+            assert!(child.id().is_none());
+
+            let readers = ReaderTasks {
+                stdout: Some(tokio::spawn(crate::process::readers::read_bounded(
+                    stdout.into_inner(),
+                    1024,
+                ))),
+                stderr: None,
+                failed: false,
+            };
+            let registry = ContainmentRegistry::isolated();
+            let lease = reserve_reaper_owner(Arc::clone(&registry), Duration::from_secs(1))
+                .await
+                .unwrap();
+            let res = cleanup_failure(
+                GitChild { root: child, tree },
+                readers,
+                lease,
+                PostSpawnFailure {
+                    message: "the post-spawn Git deadline expired".into(),
+                    reaped: false,
+                },
+                CleanupPolicy {
+                    reap_timeout: Some(Duration::from_millis(50)),
+                    visible_effect: false,
+                    reaper_control: None,
+                },
+                Arc::clone(&registry),
+                None,
+            )
+            .await;
+            assert!(matches!(res, Err(AppError::GitContainment { .. })));
+            sleep(Duration::from_millis(120)).await;
+            assert!(
+                peer.try_wait().unwrap().is_none(),
+                "peer in reaped PGID must not be killed by cleanup_failure or handoff_reaper"
+            );
+            abandon(&registry);
+            sleep(Duration::from_millis(20)).await;
+            assert!(
+                peer.try_wait().unwrap().is_none(),
+                "peer in reaped PGID must not be killed by abandon"
+            );
+            // SAFETY: clean up the detached setsid helper spawned by this test.
+            unsafe {
+                libc::kill(helper_pid, libc::SIGKILL);
+            }
+            let _ = peer.kill();
+            let _ = peer.wait();
         });
     }
 }

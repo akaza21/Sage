@@ -27,21 +27,21 @@ fn render_left(
     let collapsed = snap.sidebar_collapsed;
     let title = active_title(snap);
     let is_split = snap.split_chats.is_some();
-    let (side_st, back_st, fwd_st) = (state.clone(), state.clone(), state.clone());
-    let (search_st, new_st) = (state.clone(), state.clone());
+    let (side_st, back_st, fwd_st, search_st, new_st) = (
+        state.clone(),
+        state.clone(),
+        state.clone(),
+        state.clone(),
+        state.clone(),
+    );
+
     let left_svg = if collapsed {
         "chrome/panel-left.svg"
     } else {
         "chrome/panel-left-open-filled.svg"
     };
-    let (can_back, can_fwd) = (snap.can_navigate_back(), snap.can_navigate_forward());
-    let nav_color = |on| {
-        if on {
-            palette.text_secondary
-        } else {
-            palette.text_muted
-        }
-    };
+    let can_back = snap.can_navigate_back();
+    let can_fwd = snap.can_navigate_forward();
     h_flex()
         .flex_1()
         .min_w_0()
@@ -74,7 +74,11 @@ fn render_left(
                     chrome_icon_btn(
                         "titlebar-nav-back",
                         Icon::new(IconName::ArrowLeft).size(px(15.0)),
-                        nav_color(can_back),
+                        if can_back {
+                            palette.text_secondary
+                        } else {
+                            palette.text_muted
+                        },
                         false,
                         !can_back,
                         label("Back (Cmd+[)", "Back (Alt+Left)"),
@@ -90,7 +94,11 @@ fn render_left(
                     chrome_icon_btn(
                         "titlebar-nav-forward",
                         Icon::new(IconName::ArrowRight).size(px(15.0)),
-                        nav_color(can_fwd),
+                        if can_fwd {
+                            palette.text_secondary
+                        } else {
+                            palette.text_muted
+                        },
                         false,
                         !can_fwd,
                         label("Forward (Cmd+])", "Forward (Alt+Right)"),
@@ -174,11 +182,6 @@ fn render_right(
     } else {
         "chrome/panel-right-close.svg"
     };
-    let right_tip = if right_open {
-        "Hide files & preview"
-    } else {
-        "Show files & preview"
-    };
     let controls = h_flex()
         .flex_shrink_0()
         .h_full()
@@ -219,13 +222,17 @@ fn render_right(
                             right_svg,
                             16.0,
                             right_open,
-                            right_tip,
+                            if right_open {
+                                "Hide files & preview"
+                            } else {
+                                "Show files & preview"
+                            },
                             palette,
                         )
                         .on_click(move |_, _, cx| {
                             pane_st.update(cx, |s, cx| {
-                                let open = !s.right_pane_open;
-                                s.set_right_pane(open, false, cx);
+                                let next_open = !s.right_pane_open;
+                                s.set_right_pane(next_open, false, cx);
                             });
                         }),
                     )
@@ -312,6 +319,9 @@ pub(crate) fn render_titlebar(
                 .justify_between()
                 .window_control_area(WindowControlArea::Drag)
                 .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                    // S-032: on Windows, `WindowControlArea::Drag` (`HTCAPTION`) already toggles
+                    // maximize/restore natively on double-click; calling `zoom_window()` too would
+                    // immediately toggle it right back.
                     if !window.default_prevented() && ev.click_count == 2 {
                         if cfg!(target_os = "macos") {
                             window.titlebar_double_click();

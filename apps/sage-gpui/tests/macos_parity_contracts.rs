@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use gpui::{Action, KeyBinding, KeyContext, Keymap, Keystroke};
 use sage_gpui::platform::{
     ChromiumDiscoveryEnv, TargetPlatform as Os, back_to_chat_tooltip, chromium_binary_candidates,
     format_shortcut_for, titlebar_chrome,
@@ -16,7 +17,7 @@ use sage_gpui::platform::{
 use sage_gpui::settings::{
     BROWSER_SHORTCUTS, EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS,
 };
-use sage_gpui::shell::workbench_bindings_for;
+use sage_gpui::shell::{FindInChat, NavigateBack, NavigateForward, workbench_bindings_for};
 
 fn has(bs: &[gpui::KeyBinding], k: &str, mods: (bool, bool, bool, bool)) -> bool {
     bs.iter().any(|b| {
@@ -33,7 +34,7 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
         workbench_bindings_for(Os::MacOs),
         workbench_bindings_for(Os::Windows),
     );
-    assert_eq!(win.len(), mac.len() + 2);
+    assert_eq!(mac.len(), win.len() + 1);
     for (k, mask) in [
         ("b", 0),
         ("e", 2),
@@ -59,38 +60,7 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
                 .iter()
                 .all(|b| b.keystrokes().iter().all(|ks| !ks.modifiers().control))
     );
-    let expected_mac = [
-        "Cmd+1",
-        "Cmd+2",
-        "Cmd+Shift+E",
-        "Cmd+B",
-        "Cmd+N",
-        "Cmd+K",
-        "Cmd+F",
-        "Cmd+P",
-        "Cmd+Shift+P",
-        "Cmd+Alt+O",
-        "Cmd+` / Cmd+J",
-        "Cmd+Shift+D",
-        "Cmd+,",
-        "Cmd+Shift+L",
-        "Cmd+[",
-        "Cmd+]",
-        "Escape",
-        "Cmd+W",
-        "Cmd+F",
-        "Cmd+G",
-        "Cmd+S",
-        "Escape",
-        "Cmd+C",
-        "Cmd+V",
-        "Cmd+T",
-        "Cmd+W",
-        "Cmd+L / F6",
-        "Cmd+F",
-        "Cmd+Shift+.",
-        "Cmd+Shift+J / F12",
-    ];
+    let expected_mac = "Cmd+1|Cmd+2|Cmd+Shift+E|Cmd+B|Cmd+N|Cmd+K|Cmd+F|Cmd+P|Cmd+Shift+P|Cmd+Alt+O|Cmd+` / Cmd+J|Cmd+Shift+D|Cmd+,|Cmd+Shift+L|Cmd+[|Cmd+]|Escape|Cmd+W|Cmd+F|Cmd+G|Cmd+S|Escape|Cmd+C|Cmd+V|Cmd+T|Cmd+W|Cmd+L / F6|Cmd+F|Cmd+Shift+.|Cmd+Shift+J / F12";
     let rows: Vec<&str> = WORKBENCH_SHORTCUTS
         .iter()
         .chain(EDITOR_SHORTCUTS)
@@ -98,8 +68,9 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
         .chain(BROWSER_SHORTCUTS)
         .map(|&(k, _)| k)
         .collect();
-    assert_eq!(rows.len(), expected_mac.len());
-    for (wk, exp) in rows.into_iter().zip(expected_mac) {
+    let expected: Vec<&str> = expected_mac.split('|').collect();
+    assert_eq!(rows.len(), expected.len());
+    for (wk, exp) in rows.into_iter().zip(expected) {
         assert_eq!(format_shortcut_for(Os::MacOs, wk), exp);
         assert_eq!(format_shortcut_for(Os::Windows, wk), wk);
     }
@@ -108,6 +79,38 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
         back_to_chat_tooltip("PR", Os::Windows),
         "Back to PR (Alt+Left)"
     );
+
+    gpui::actions!(test_input_clash, [FakeOutdent, FakeIndent, FakeSearch]);
+    let mut keymap = Keymap::new(vec![
+        KeyBinding::new("cmd-[", FakeOutdent, Some("Input")),
+        KeyBinding::new("cmd-]", FakeIndent, Some("Input")),
+        KeyBinding::new("cmd-f", FakeSearch, Some("Input")),
+    ]);
+    keymap.add_bindings(mac);
+    let ctx = |names: &[&str]| -> Vec<KeyContext> {
+        names
+            .iter()
+            .map(|n| KeyContext::parse(n).unwrap())
+            .collect()
+    };
+    let top = |chord, stack: &[KeyContext]| {
+        let ks = [Keystroke::parse(chord).unwrap()];
+        keymap.bindings_for_input(&ks, stack).0[0].action().name()
+    };
+    let (composer, editor) = (
+        ctx(&["Workbench", "Input"]),
+        ctx(&["Workbench", "CodeEditor", "Input"]),
+    );
+    for (chord, stack, want) in [
+        ("cmd-[", &composer, NavigateBack.name()),
+        ("cmd-]", &composer, NavigateForward.name()),
+        ("cmd-f", &composer, FindInChat.name()),
+        ("cmd-[", &editor, NavigateBack.name()),
+        ("cmd-]", &editor, NavigateForward.name()),
+        ("cmd-f", &editor, FakeSearch.name()),
+    ] {
+        assert_eq!(top(chord, stack), want);
+    }
 }
 
 #[test]

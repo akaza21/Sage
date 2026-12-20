@@ -28,6 +28,9 @@ pub(super) fn handoff_reaper(
             let _ = timeout(TEST_RELEASE_GATE_TIMEOUT, control.release_wait.notified()).await;
         }
         for _ in 0..GIT_REAPER_ATTEMPTS {
+            if child.id().is_none() {
+                tree.mark_root_reaped();
+            }
             let _ = tree.terminate();
             let _ = child.start_kill();
             if registry.abandoning.load(Ordering::Acquire) {
@@ -121,6 +124,9 @@ fn quarantine(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if registry.abandoning.load(Ordering::Acquire) {
+        if git.root.id().is_none() {
+            git.tree.mark_root_reaped();
+        }
         let _ = git.tree.terminate();
         let mut child = git.root;
         let _ = child.start_kill();
