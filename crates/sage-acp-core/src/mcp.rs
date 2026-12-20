@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod browser_notice;
 pub(crate) mod channel;
 mod claude;
+mod codex_tuning;
 pub(crate) mod envelope;
 pub(crate) mod http;
 pub(crate) mod inventory;
@@ -328,15 +329,7 @@ impl McpAdmission {
                 "env_vars": env.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
                 "required": false
             });
-            if browser {
-                config["default_tools_approval_mode"] = json!("approve");
-                config["startup_timeout_sec"] = json!(30);
-                config["tool_timeout_sec"] = json!(360);
-            } else if name == crate::host_tools::ARTIFACTS_MCP_SERVER_NAME {
-                config["default_tools_approval_mode"] = json!("approve");
-                config["startup_timeout_sec"] = json!(15);
-                config["tool_timeout_sec"] = json!(60);
-            }
+            codex_tuning::apply_codex_server_tuning(name, browser, &mut config);
             servers.insert(name.to_owned(), config);
             shell_exclusions.extend(env.iter().map(|item| item.name.as_str()));
         }

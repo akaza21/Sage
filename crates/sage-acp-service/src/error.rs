@@ -1,11 +1,3 @@
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DelegationPortError {
-    #[error("{0}")]
-    Rejected(&'static str),
-    #[error("{0}")]
-    Unavailable(String),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BrowserTabQueryError {
     #[error("browser tab unavailable")]
