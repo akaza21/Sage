@@ -11,6 +11,7 @@ pub(crate) mod spawn_approval;
 pub(crate) mod supervisor;
 pub(crate) mod supervisor_handle;
 pub(crate) mod supervisor_ops;
+pub(crate) mod supervisor_queue;
 pub(crate) mod supervisor_turn;
 pub(crate) mod supervisor_wait;
 pub(crate) mod wake;

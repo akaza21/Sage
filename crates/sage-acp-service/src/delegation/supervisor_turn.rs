@@ -9,33 +9,22 @@ use tokio::time::Instant;
 
 use super::runner::{ChildOwnerRef, DelegationNotice};
 use super::supervisor_handle::DelegationHandle;
+pub(super) use super::supervisor_queue::apply_child_progress;
+use super::supervisor_queue::{
+    DrainOutcome, apply_watchdog_timeout, clear_child_queued_prompts,
+    drain_next_queued_child_prompt,
+};
 use super::wake::{DeliveryOutcome, execute_parent_delivery};
 use super::watchdog::{WatchdogAction, WatchdogActionKind, WatchdogTracker};
 
 pub(super) struct ChildTurnTransition {
     pub parent_chat_id: String,
     pub running: bool,
+    pub completed: bool,
     pub settled: bool,
     pub notify_waiters: bool,
     pub schedule_wake: bool,
     pub clear_stalled: bool,
-}
-
-pub(super) fn apply_child_progress(
-    database: &Database,
-    watchdog: &mut WatchdogTracker,
-    project_id: &str,
-    child_chat_id: &str,
-    now_instant: Instant,
-) -> bool {
-    let Ok(snap) = chat_turn_snapshot(database, project_id, child_chat_id) else {
-        return false;
-    };
-    let waiting_tool = snap.latest_turn_state.as_deref() == Some("waitingTool");
-    if watchdog.record_progress(project_id, child_chat_id, waiting_tool, now_instant) {
-        let _ = flush_last_progress_at(database, project_id, child_chat_id, now_millis());
-    }
-    true
 }
 
 pub(super) fn apply_child_turn_notice(
@@ -100,6 +89,7 @@ pub(super) fn apply_child_turn_notice(
         return Some(ChildTurnTransition {
             parent_chat_id: summary.parent_chat_id,
             running: true,
+            completed: false,
             settled: false,
             notify_waiters: false,
             schedule_wake: false,
@@ -159,6 +149,7 @@ pub(super) fn apply_child_turn_notice(
     Some(ChildTurnTransition {
         parent_chat_id: summary.parent_chat_id,
         running: target_state == SubthreadState::Running,
+        completed: target_state == SubthreadState::Completed,
         settled,
         notify_waiters,
         schedule_wake: trigger_wake && summary.wake_mode == WakeMode::Always,
@@ -173,6 +164,7 @@ pub(super) fn finish_cancelled_children(
     ids: &[String],
 ) {
     for id in ids {
+        clear_child_queued_prompts(&handle.database, project_id, id);
         set_stalled(handle, id, false);
         handle.untrack_active_child(id);
     }
@@ -255,28 +247,6 @@ pub(super) fn apply_watchdog_action(
             Some((action.project_id, parent_id))
         }
     }
-}
-
-pub(super) fn apply_watchdog_timeout(
-    database: &Database,
-    project_id: &str,
-    child_chat_id: &str,
-) -> Option<String> {
-    let out = transition_subthread_state(
-        database,
-        TransitionRequest {
-            project_id,
-            child_chat_id,
-            allowed_from: &[SubthreadState::Starting, SubthreadState::Running],
-            to_state: SubthreadState::TimedOut,
-            state_reason: Some("timeout"),
-            wait_reason: None,
-            increment_settle_generation: true,
-            progress_at_ms: Some(now_millis()),
-        },
-    )
-    .ok()?;
-    out.applied.then_some(out.parent_chat_id).flatten()
 }
 
 pub(super) fn set_stalled(handle: &DelegationHandle, child_chat_id: &str, stalled: bool) {
@@ -375,6 +345,26 @@ pub(super) fn reconcile_child_turn(
     now: Instant,
 ) -> Option<String> {
     let tr = apply_child_turn_notice(&handle.database, watchdog, project_id, child_chat_id, now)?;
+    if tr.completed {
+        match drain_next_queued_child_prompt(handle, watchdog, project_id, child_chat_id, now) {
+            DrainOutcome::Dispatched { parent_chat_id } => {
+                set_stalled(handle, child_chat_id, false);
+                notify_parent_ui(handle, project_id, &parent_chat_id);
+                return None;
+            }
+            DrainOutcome::Failed { parent_chat_id } => {
+                handle.untrack_active_child(child_chat_id);
+                set_stalled(handle, child_chat_id, false);
+                notify_waiters(handle, &parent_chat_id);
+                prune_waiter_if_idle(handle, project_id, &parent_chat_id);
+                notify_parent_ui(handle, project_id, &parent_chat_id);
+                return Some(parent_chat_id);
+            }
+            DrainOutcome::Empty => {}
+        }
+    } else if tr.settled {
+        clear_child_queued_prompts(&handle.database, project_id, child_chat_id);
+    }
     if tr.running {
         handle.track_active_child(child_chat_id);
     } else if tr.settled {

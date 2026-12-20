@@ -230,6 +230,8 @@ impl AgentSidebar {
                 ))
                 .when(chat.active_subagent_count > 0, |m| {
                     m.child(render_active_subagent_pill(
+                        row.scope,
+                        &chat.id,
                         chat.active_subagent_count,
                         palette,
                     ))

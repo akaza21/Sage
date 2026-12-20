@@ -287,24 +287,41 @@ impl AgentSidebar {
     }
 }
 
-pub(super) fn render_active_subagent_pill(count: u32, palette: SagePalette) -> AnyElement {
-    let label = if count == 1 {
-        "1 sub".to_owned()
+pub(super) fn render_active_subagent_pill(
+    scope: &str,
+    chat_id: &str,
+    count: u32,
+    palette: SagePalette,
+) -> AnyElement {
+    let tip = if count == 1 {
+        "1 sub-agent running".to_owned()
     } else {
-        format!("{count} subs")
+        format!("{count} sub-agents running")
     };
-    div()
+    h_flex()
+        .id(SharedString::from(format!("sub-cnt-{scope}-{chat_id}")))
         .flex_shrink_0()
         .px(px(4.5))
         .h(px(14.0))
+        .gap(px(3.0))
         .rounded(px(4.0))
         .bg(palette.accent.opacity(0.14))
-        .flex()
         .items_center()
-        .text_size(px(9.5))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(palette.accent_text)
-        .child(label)
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+        .child(
+            div()
+                .size(px(4.5))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(palette.accent),
+        )
+        .child(
+            div()
+                .text_size(px(9.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.accent_text)
+                .child(count.to_string()),
+        )
         .into_any_element()
 }
 

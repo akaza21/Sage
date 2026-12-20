@@ -2648,9 +2648,8 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
         false,
     );
     let runner = Arc::new(RecordingRunner::new());
-    // Default supervisor keeps F1 spawn approval enabled (fail-closed).
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
-    let _sup_task = rt.spawn(supervisor.run());
+    let _sup = rt.spawn(supervisor.run());
     let port = ServiceAgentsPort::new(
         db.clone(),
         make_owner(&project, &parent, "s-p"),
@@ -2659,13 +2658,216 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
         Arc::new(|| true),
         rt.handle().clone(),
     );
+    let spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
+        port.spawn_subthread(SpawnArgs {
+            client_request_id: Some(req_id.into()),
+            title: title.into(),
+            prompt: "Work".into(),
+            role: Some("research".into()),
+            harness_id: Some(hid.into()),
+            model_id: Some(mid.into()),
+            effort: None,
+            access_mode: Some(access.into()),
+            workspace_mode: Some(ws.into()),
+            wake: Some("always".into()),
+        })
+        .unwrap()
+    };
 
     // 1. First read-only spawn queues with WaitReason::SpawnApproval and starts 0 turns.
-    let first = port
+    let first = spawn(
+        "f1-1",
+        "First RO",
+        "antigravity",
+        "gemini-4-neon",
+        "readOnly",
+        "readOnly",
+    );
+    assert_eq!(
+        (first.subthread.state, first.subthread.wait_reason),
+        (SubthreadState::Queued, Some(WaitReason::SpawnApproval))
+    );
+    rt.block_on(handle.sync());
+    assert!(runner.started.lock().unwrap().is_empty());
+
+    // 2. "Allow for this chat" clears wait_reason and starts child; 3. 2nd RO dispatches immediately.
+    assert!(
+        rt.block_on(handle.approve_spawn(
+            project.clone(),
+            parent.clone(),
+            first.subthread.subthread_id,
+            true
+        ))
+        .unwrap()
+    );
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 1);
+    let second = spawn(
+        "f1-2",
+        "Second RO",
+        "codex",
+        "gpt-6.1-sol",
+        "readOnly",
+        "readOnly",
+    );
+    assert_eq!(second.subthread.wait_reason, None);
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 2);
+
+    // 4. Shared-folder write ALWAYS requires approval; 5. Decline -> Cancelled / spawnDeclined.
+    let sw = spawn(
+        "f1-3",
+        "Shared Writer",
+        "claude-code",
+        "claude-opus-5-5",
+        "acceptEdits",
+        "shared",
+    );
+    assert_eq!(sw.subthread.wait_reason, Some(WaitReason::SpawnApproval));
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 2);
+    assert!(
+        rt.block_on(handle.decline_spawn(
+            project.clone(),
+            parent,
+            sw.subthread.subthread_id.clone()
+        ))
+        .unwrap()
+    );
+    let declined = get_delegated_subthread(&db, &project, &sw.subthread.subthread_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (declined.state, declined.state_reason.as_deref()),
+        (SubthreadState::Cancelled, Some("spawnDeclined"))
+    );
+    handle.shutdown();
+}
+
+#[test]
+fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
+    use sage_acp_service::{ChatQueueStore as _, DurableQueuedPrompt, QueuedPromptStatus};
+    struct DurableQueueRunner {
+        db: Database,
+        inner: RecordingRunner,
+    }
+    impl ChildRunner for DurableQueueRunner {
+        fn start_turn(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
+            self.inner.start_turn(req)
+        }
+        fn steer(&self, req: ChildSteerRequest) -> Result<DispatchReceipt, RunnerError> {
+            self.inner.steer(req)
+        }
+        fn cancel(&self, owner: ChildOwnerRef) -> Result<(), RunnerError> {
+            self.inner.cancel(owner)
+        }
+        fn admitted_harnesses(&self) -> Vec<AdmittedHarness> {
+            self.inner.admitted_harnesses()
+        }
+        fn enqueue(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
+            let pos = self
+                .db
+                .append_chat_queued_prompt(
+                    &req.project_id,
+                    &req.chat_id,
+                    DurableQueuedPrompt {
+                        id: req.client_intent_id.clone(),
+                        text: req.prompt,
+                        attached_context: Default::default(),
+                        binding_id: req.binding_id.unwrap_or_else(|| "antigravity".into()),
+                        model_id: req.model_id,
+                        status: QueuedPromptStatus::Queued,
+                    },
+                )
+                .map_err(|_| RunnerError::QueueFull)?;
+            Ok(DispatchReceipt {
+                receipt_id: req.client_intent_id,
+                mode: DispatchMode::Queued,
+                queue_position: Some(pos),
+            })
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_dir, db, project) = open_test_db("sage-agents-q2");
+    let parent = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &parent,
+        "s-p",
+        "claude-code",
+        "claude-opus-5-5",
+        false,
+    );
+    let runner = Arc::new(DurableQueueRunner {
+        db: db.clone(),
+        inner: RecordingRunner::new(),
+    });
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
+    let _sup = rt.spawn(supervisor.run());
+    let port = ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::ReadOnly),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    );
+    let assert_queue_cleared = |cid: &str| {
+        assert!(
+            !db.project_chat_queued_prompts(&project)
+                .unwrap()
+                .contains_key(cid)
+        );
+        let rows: i64 = db
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
+                rusqlite::params![&project, cid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+        let snap = db
+            .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
+            .unwrap();
+        let arch = db.archive_chat(&ChatLifecycleRequest {
+            project_id: project.clone(),
+            chat_id: cid.to_owned(),
+            current_layout: ProjectLayoutRequest {
+                project_id: project.clone(),
+                tabs: snap.tabs,
+                active_tab_id: snap.active_tab_id,
+                selected_resource: snap.selected_resource,
+                selected_root_id: snap.selected_root_id,
+            },
+        });
+        assert!(!format!("{arch:?}").contains("queued prompts"), "{arch:?}");
+    };
+    let finish_turn = |cid: &str, tid: &str, ts: i64| {
+        db.write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE turns SET state='completed', terminal_at=?1 WHERE id=?2",
+                rusqlite::params![ts, tid],
+            )
+            .unwrap();
+        handle.notify_turn_notice(project.clone(), cid.to_owned());
+        rt.block_on(handle.sync());
+    };
+
+    // Spawn non-steering Antigravity child, mark turn 1 running, queue 2 follow-ups (auto + queue).
+    let cid = port
         .spawn_subthread(SpawnArgs {
-            client_request_id: Some("f1-first".into()),
-            title: "First ReadOnly".into(),
-            prompt: "Audit".into(),
+            client_request_id: Some("q2-s1".into()),
+            title: "Neon Worker".into(),
+            prompt: "Initial".into(),
             role: Some("research".into()),
             harness_id: Some("antigravity".into()),
             model_id: Some("gemini-4-neon".into()),
@@ -2674,79 +2876,127 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
             workspace_mode: Some("readOnly".into()),
             wake: Some("always".into()),
         })
-        .unwrap();
-    assert_eq!(first.subthread.state, SubthreadState::Queued);
-    assert_eq!(first.subthread.wait_reason, Some(WaitReason::SpawnApproval));
-    rt.block_on(handle.sync());
-    assert!(runner.started.lock().unwrap().is_empty());
-
-    // 2. "Allow for this chat" clears wait_reason and starts the child turn.
-    assert!(
-        rt.block_on(handle.approve_spawn(
-            project.clone(),
-            parent.clone(),
-            first.subthread.subthread_id.clone(),
-            true,
-        ))
         .unwrap()
-    );
+        .subthread
+        .subthread_id;
     rt.block_on(handle.sync());
-    assert_eq!(runner.started.lock().unwrap().len(), 1);
+    seed_session(
+        &db,
+        &project,
+        &cid,
+        "s-c",
+        "antigravity",
+        "gemini-4-neon",
+        false,
+    );
+    seed_turn(&db, &project, &cid, "s-c", "t-c1", 1, "spawn-c", "running");
+    handle.notify_turn_notice(project.clone(), cid.clone());
+    rt.block_on(handle.sync());
 
-    // 3. Second read-only spawn on same parent dispatches immediately without approval card.
-    let second = port
-        .spawn_subthread(SpawnArgs {
-            client_request_id: Some("f1-second".into()),
-            title: "Second ReadOnly".into(),
-            prompt: "Inspect".into(),
-            role: Some("research".into()),
-            harness_id: Some("codex".into()),
-            model_id: Some("gpt-6.1-sol".into()),
-            effort: None,
-            access_mode: Some("readOnly".into()),
-            workspace_mode: Some("readOnly".into()),
-            wake: Some("always".into()),
+    let m1 = port
+        .message_subthread(MessageArgs {
+            client_request_id: Some("q2-m1".into()),
+            subthread_id: cid.clone(),
+            prompt: "Follow-up 1".into(),
+            delivery: Some("auto".into()),
         })
         .unwrap();
-    assert_eq!(second.subthread.wait_reason, None);
-    rt.block_on(handle.sync());
-    assert_eq!(runner.started.lock().unwrap().len(), 2);
-
-    // 4. Shared-folder write spawn ALWAYS requires approval even after "Allow for this chat".
-    let shared_write = port
-        .spawn_subthread(SpawnArgs {
-            client_request_id: Some("f1-shared-write".into()),
-            title: "Shared Writer".into(),
-            prompt: "Edit files".into(),
-            role: Some("implementation".into()),
-            harness_id: Some("claude-code".into()),
-            model_id: Some("claude-opus-5-5".into()),
-            effort: None,
-            access_mode: Some("acceptEdits".into()),
-            workspace_mode: Some("shared".into()),
-            wake: Some("always".into()),
+    let m2 = port
+        .message_subthread(MessageArgs {
+            client_request_id: Some("q2-m2".into()),
+            subthread_id: cid.clone(),
+            prompt: "Follow-up 2".into(),
+            delivery: Some("queue".into()),
         })
         .unwrap();
     assert_eq!(
-        shared_write.subthread.wait_reason,
-        Some(WaitReason::SpawnApproval)
+        (m1.receipt.mode.as_str(), m1.receipt.queue_position),
+        ("queued", Some(1))
     );
-    rt.block_on(handle.sync());
-    assert_eq!(runner.started.lock().unwrap().len(), 2);
+    assert_eq!(
+        (m2.receipt.mode.as_str(), m2.receipt.queue_position),
+        ("queued", Some(2))
+    );
 
-    // 5. Declining transitions the queued spawn to Cancelled / spawnDeclined.
-    assert!(
-        rt.block_on(handle.decline_spawn(
-            project.clone(),
-            parent.clone(),
-            shared_write.subthread.subthread_id.clone(),
-        ))
-        .unwrap()
+    // Turn 1 completes -> Follow-up 1 drains FIFO; Turn 2 completes -> Follow-up 2 drains FIFO; Turn 3 settles.
+    finish_turn(&cid, "t-c1", 20);
+    assert_eq!(
+        runner.inner.started.lock().unwrap().last().unwrap().prompt,
+        "Follow-up 1"
     );
-    let declined = get_delegated_subthread(&db, &project, &shared_write.subthread.subthread_id)
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &cid)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Starting
+    );
+    seed_turn(&db, &project, &cid, "s-c", "t-c2", 2, "fu-1", "running");
+    handle.notify_turn_notice(project.clone(), cid.clone());
+    rt.block_on(handle.sync());
+    finish_turn(&cid, "t-c2", 30);
+    assert_eq!(
+        runner.inner.started.lock().unwrap().last().unwrap().prompt,
+        "Follow-up 2"
+    );
+    seed_turn(&db, &project, &cid, "s-c", "t-c3", 3, "fu-2", "running");
+    handle.notify_turn_notice(project.clone(), cid.clone());
+    rt.block_on(handle.sync());
+    finish_turn(&cid, "t-c3", 40);
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &cid)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Completed
+    );
+    assert_queue_cleared(&cid);
+
+    // Cancelling a busy child with a queued follow-up also clears chat_queued_prompts.
+    let c2 = port
+        .spawn_subthread(SpawnArgs {
+            client_request_id: Some("q2-s2".into()),
+            title: "Cancel Worker".into(),
+            prompt: "Start".into(),
+            role: Some("research".into()),
+            harness_id: Some("antigravity".into()),
+            model_id: Some("gemini-4-neon".into()),
+            effort: None,
+            access_mode: Some("readOnly".into()),
+            workspace_mode: Some("readOnly".into()),
+            wake: Some("never".into()),
+        })
         .unwrap()
-        .unwrap();
-    assert_eq!(declined.state, SubthreadState::Cancelled);
-    assert_eq!(declined.state_reason.as_deref(), Some("spawnDeclined"));
+        .subthread
+        .subthread_id;
+    rt.block_on(handle.sync());
+    seed_session(
+        &db,
+        &project,
+        &c2,
+        "s-c2",
+        "antigravity",
+        "gemini-4-neon",
+        false,
+    );
+    seed_turn(
+        &db, &project, &c2, "s-c2", "t-c2-1", 1, "spawn-c2", "running",
+    );
+    handle.notify_turn_notice(project.clone(), c2.clone());
+    rt.block_on(handle.sync());
+    port.message_subthread(MessageArgs {
+        client_request_id: Some("q2-c2-m1".into()),
+        subthread_id: c2.clone(),
+        prompt: "Cleared on cancel".into(),
+        delivery: Some("queue".into()),
+    })
+    .unwrap();
+    port.cancel_subthread(CancelArgs {
+        client_request_id: Some("q2-c2-c".into()),
+        subthread_id: c2.clone(),
+        cascade: Some(true),
+    })
+    .unwrap();
+    assert_queue_cleared(&c2);
     handle.shutdown();
 }

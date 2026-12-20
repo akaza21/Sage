@@ -160,7 +160,13 @@ pub(super) fn send_child_message(
         client_intent_id: receipt_id.clone(),
     };
     let result = match delivery {
-        "queue" => runner.enqueue(turn_req),
+        "queue" => {
+            if summary.state.is_settled() {
+                runner.start_turn(turn_req)
+            } else {
+                runner.enqueue(turn_req)
+            }
+        }
         "steer" => runner.steer(ChildSteerRequest {
             project_id: project_id.to_owned(),
             chat_id: child_chat_id.to_owned(),

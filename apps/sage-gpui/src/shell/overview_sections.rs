@@ -27,6 +27,7 @@ pub(super) struct OverviewSubagent {
     pub state_reason: Option<String>,
     pub stalled: bool,
     pub duration_tag: Option<String>,
+    pub is_shared_write: bool,
 }
 
 pub(super) struct OverviewBgTask {

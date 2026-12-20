@@ -100,6 +100,11 @@ pub(in super::super) fn render_subagents_section(
             parent_chat_id.map(str::to_owned),
             sub.child_thread_id.clone(),
         );
+        let (chat_st, chat_pid, chat_cid) = (
+            state.clone(),
+            parent_chat_id.map(str::to_owned),
+            sub.child_thread_id.clone(),
+        );
         let (dc_st, dc_pid, dc_cid) = (
             state.clone(),
             parent_chat_id.map(str::to_owned),
@@ -108,49 +113,50 @@ pub(in super::super) fn render_subagents_section(
         let cancel_st = state.clone();
         let cancel_pid = parent_chat_id.map(str::to_owned);
         let cancel_cid = sub.child_thread_id.clone();
-        sec = sec.child(
-            h_flex()
-                .id(SharedString::from(format!("ov-sub-{idx}")))
-                .h(px(27.0))
-                .px(px(6.0))
-                .gap(px(5.0))
-                .items_center()
-                .rounded(px(7.0))
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .when(clickable, |r| {
-                    r.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(move |_, _, cx| {
-                            if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
-                                st.update(cx, |s, cx| {
-                                    s.open_subagent(
-                                        crate::state::SubagentTranscriptRequest {
-                                            parent_chat_id: p,
-                                            item_id: iid.clone(),
-                                            child_thread_id: c,
-                                            role_label: role.clone(),
-                                            identity: identity.clone(),
-                                            ui_state,
-                                            state_reason: state_reason.clone(),
-                                            stalled,
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }
-                        })
-                })
-                .child(harness_mark(&sub.identity.mark, 12.5, &palette))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child(sub.role_label.clone()),
-                )
-                .when_some(model_badge, |r, model| {
+        let is_shared_write = sub.is_shared_write;
+        let row = h_flex()
+            .id(SharedString::from(format!("ov-sub-{idx}")))
+            .h(px(27.0))
+            .px(px(6.0))
+            .gap(px(5.0))
+            .items_center()
+            .rounded(px(7.0))
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .when(clickable, |r| {
+                r.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| {
+                        if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
+                            st.update(cx, |s, cx| {
+                                s.open_subagent(
+                                    crate::state::SubagentTranscriptRequest {
+                                        parent_chat_id: p,
+                                        item_id: iid.clone(),
+                                        child_thread_id: c,
+                                        role_label: role.clone(),
+                                        identity: identity.clone(),
+                                        ui_state,
+                                        state_reason: state_reason.clone(),
+                                        stalled,
+                                    },
+                                    cx,
+                                );
+                            });
+                        }
+                    })
+            })
+            .child(harness_mark(&sub.identity.mark, 12.5, &palette))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_body)
+                    .child(sub.role_label.clone()),
+            )
+            .when(!needs_approval, |r| {
+                r.when_some(model_badge, |r, model| {
                     r.child(
                         div()
                             .flex_shrink_0()
@@ -167,65 +173,103 @@ pub(in super::super) fn render_subagents_section(
                             .child(model),
                     )
                 })
-                .child(render_subagent_status_chip(
-                    format!("ov-sub-chip-{idx}"),
-                    sub.ui_state,
-                    sub.state_reason.as_deref(),
-                    sub.stalled,
-                    sub.duration_tag.as_deref(),
-                    &palette,
+            })
+            .child(render_subagent_status_chip(
+                format!("ov-sub-chip-{idx}"),
+                sub.ui_state,
+                sub.state_reason.as_deref(),
+                sub.stalled,
+                sub.duration_tag.as_deref(),
+                &palette,
+            ))
+            .when(can_cancel, |r| {
+                r.child(ov_sub_action_btn(
+                    format!("ov-sub-stop-{idx}"),
+                    "Stop",
+                    palette.danger,
+                    palette.fill_soft,
+                    hover,
+                    move |cx| {
+                        if let (Some(p), Some(c)) = (cancel_pid.clone(), cancel_cid.clone()) {
+                            cancel_st.update(cx, |s, cx| s.cancel_delegated_subthread(&p, &c, cx));
+                        }
+                    },
                 ))
-                .when(needs_approval, |r| {
-                    r.child(ov_sub_action_btn(
-                        format!("ov-sub-allow-{idx}"),
-                        "Allow",
-                        palette.accent_text,
-                        palette.accent.opacity(0.16),
-                        hover,
-                        move |cx| {
-                            if let (Some(p), Some(c)) = (ap_pid.clone(), ap_cid.clone()) {
-                                ap_st.update(cx, |s, cx| {
-                                    s.approve_delegated_spawn(&p, &c, false, cx)
-                                });
-                            }
-                        },
-                    ))
-                    .child(ov_sub_action_btn(
-                        format!("ov-sub-dec-{idx}"),
-                        "Decline",
-                        palette.danger,
-                        palette.fill_soft,
-                        hover,
-                        move |cx| {
-                            if let (Some(p), Some(c)) = (dc_pid.clone(), dc_cid.clone()) {
-                                dc_st.update(cx, |s, cx| s.decline_delegated_spawn(&p, &c, cx));
-                            }
-                        },
-                    ))
-                })
-                .when(can_cancel, |r| {
-                    r.child(ov_sub_action_btn(
-                        format!("ov-sub-stop-{idx}"),
-                        "Stop",
-                        palette.danger,
-                        palette.fill_soft,
-                        hover,
-                        move |cx| {
-                            if let (Some(p), Some(c)) = (cancel_pid.clone(), cancel_cid.clone()) {
-                                cancel_st
-                                    .update(cx, |s, cx| s.cancel_delegated_subthread(&p, &c, cx));
-                            }
-                        },
-                    ))
-                })
-                .when(clickable, |r| {
-                    r.child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(11.0))
-                            .text_color(palette.text_dim),
-                    )
-                }),
-        );
+            })
+            .when(clickable, |r| {
+                r.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(11.0))
+                        .text_color(palette.text_dim),
+                )
+            });
+
+        if needs_approval {
+            sec = sec.child(
+                v_flex()
+                    .rounded(px(7.0))
+                    .bg(palette.subcard)
+                    .border_1()
+                    .border_color(palette.hairline)
+                    .child(row)
+                    .child(
+                        h_flex()
+                            .px(px(6.0))
+                            .pb(px(5.0))
+                            .gap(px(4.0))
+                            .items_center()
+                            .flex_wrap()
+                            .child(ov_sub_action_btn(
+                                format!("ov-sub-allow-{idx}"),
+                                "Allow",
+                                palette.accent_text,
+                                palette.accent.opacity(0.16),
+                                hover,
+                                move |cx| {
+                                    if let (Some(p), Some(c)) = (ap_pid.clone(), ap_cid.clone()) {
+                                        ap_st.update(cx, |s, cx| {
+                                            s.approve_delegated_spawn(&p, &c, false, cx)
+                                        });
+                                    }
+                                },
+                            ))
+                            .when(!is_shared_write, |bar| {
+                                bar.child(ov_sub_action_btn(
+                                    format!("ov-sub-allow-chat-{idx}"),
+                                    "Allow for this chat",
+                                    palette.accent_text,
+                                    palette.accent.opacity(0.16),
+                                    hover,
+                                    move |cx| {
+                                        if let (Some(p), Some(c)) =
+                                            (chat_pid.clone(), chat_cid.clone())
+                                        {
+                                            chat_st.update(cx, |s, cx| {
+                                                s.approve_delegated_spawn(&p, &c, true, cx)
+                                            });
+                                        }
+                                    },
+                                ))
+                            })
+                            .child(ov_sub_action_btn(
+                                format!("ov-sub-dec-{idx}"),
+                                "Decline",
+                                palette.danger,
+                                palette.fill_soft,
+                                hover,
+                                move |cx| {
+                                    if let (Some(p), Some(c)) = (dc_pid.clone(), dc_cid.clone()) {
+                                        dc_st.update(cx, |s, cx| {
+                                            s.decline_delegated_spawn(&p, &c, cx)
+                                        });
+                                    }
+                                },
+                            )),
+                    ),
+            );
+        } else {
+            sec = sec.child(row);
+        }
     }
     sec
 }

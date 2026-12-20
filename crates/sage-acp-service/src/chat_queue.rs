@@ -95,6 +95,12 @@ pub trait ChatQueueStore {
         prompt: DurableQueuedPrompt,
     ) -> AppResult<usize>;
 
+    fn pop_next_chat_queued_prompt(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<Option<DurableQueuedPrompt>>;
+
     fn project_chat_queued_prompts(
         &self,
         project_id: &str,
@@ -200,6 +206,43 @@ impl ChatQueueStore for Database {
         let pos = prompts.len();
         write_chat_queued_prompts_locked(self, project_id, chat_id, &prompts)?;
         Ok(pos)
+    }
+
+    fn pop_next_chat_queued_prompt(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<Option<DurableQueuedPrompt>> {
+        if !valid_id(project_id) || !valid_id(chat_id) {
+            return Err(AppError::InvalidRequest(
+                "Queued Chat owner is invalid".into(),
+            ));
+        }
+        let _guard = queue_write_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut prompts = load_project_queued_prompts_store(
+            self,
+            project_id,
+            |_conn, _cid, json, _expected_images| {
+                if json.len() > MAX_QUEUE_BYTES {
+                    return Err(AppError::ResourceLimit(
+                        "Chat prompt queue exceeds 512 KiB".into(),
+                    ));
+                }
+                let existing: Vec<DurableQueuedPrompt> = serde_json::from_str(json)
+                    .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+                Ok(existing)
+            },
+        )?
+        .remove(chat_id)
+        .unwrap_or_default();
+        if prompts.is_empty() {
+            return Ok(None);
+        }
+        let next = prompts.remove(0);
+        write_chat_queued_prompts_locked(self, project_id, chat_id, &prompts)?;
+        Ok(Some(next))
     }
 
     fn project_chat_queued_prompts(

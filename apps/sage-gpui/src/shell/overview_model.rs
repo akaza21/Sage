@@ -136,6 +136,8 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
         let identity = snap.resolve_sagerun_subagent_identity(row);
         let ui_state =
             SubagentUiState::from_sagerun(row.state.as_str(), row.wait_reason.map(|w| w.as_str()));
+        let is_shared_write = row.workspace_mode == "shared"
+            && !matches!(row.access_mode.as_str(), "readOnly" | "plan");
         subagents.push(OverviewSubagent {
             item_id: row.subthread_id.clone(),
             child_thread_id: Some(row.subthread_id.clone()),
@@ -145,6 +147,7 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
             state_reason: row.state_reason.clone(),
             stalled: row.stalled,
             duration_tag: None,
+            is_shared_write,
         });
     }
 
@@ -211,6 +214,7 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
                         state_reason: None,
                         stalled: false,
                         duration_tag: dur,
+                        is_shared_write: false,
                     });
                 }
                 ItemContent::ToolCall {
@@ -238,21 +242,18 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
                             identity: SubagentIdentity {
                                 harness_id: None,
                                 mark: HarnessMark::from_harness(None, label.as_str(), None),
-                                harness_display_name: "Agent".to_owned(),
+                                harness_display_name: "Sub-agent".to_owned(),
                                 model_id: None,
                                 model_display_name: None,
                                 effort: None,
                                 source: IdentitySource::Requested,
                                 origin: SubagentOrigin::SageRun,
                             },
-                            ui_state: SubagentUiState::from_native(
-                                None,
-                                item.tool_state,
-                                Some(item.lifecycle),
-                            ),
+                            ui_state: SubagentUiState::Unknown,
                             state_reason: None,
                             stalled: false,
                             duration_tag: dur,
+                            is_shared_write: false,
                         });
                         continue;
                     }
@@ -295,6 +296,7 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
                         state_reason: None,
                         stalled: false,
                         duration_tag: dur,
+                        is_shared_write: false,
                     });
                 }
                 _ => {}

@@ -1064,17 +1064,50 @@ fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut Te
         )
         .unwrap();
 
-        // TS1: composer selected harness is Claude while chat_a's turn session is Codex -> Codex wins.
+        // TS1: seed real Codex + Claude sessions on chat_a (with current_session_id = Claude AND
+        // composer selected_harness_id = Claude), then query with turn_session_id = Codex and
+        // fallback_binding = None -> real turn session binding lookup wins (Codex).
+        let codex_sid = SageAgentSessionId::parse("sess-codex-1").unwrap();
+        let claude_sid = SageAgentSessionId::parse("sess-claude-2").unwrap();
+        if let Some(loaded) = s.chat_pages.get_mut(&ws.chat_a) {
+            let caps: sage_acp_protocol::intent::CapabilitySnapshotV1 = serde_json::from_str(
+                r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":true,"childTranscriptRead":true,"collaborationEventProjection":true,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#,
+            )
+            .unwrap();
+            let mk_sess = |id: SageAgentSessionId, ord: u64, binding: &str| {
+                sage_acp_store::SessionProjection {
+                    id,
+                    ordinal: ord,
+                    binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", binding)
+                        .unwrap(),
+                    model_id: None,
+                    state: sage_acp_protocol::lifecycle::SessionState::Ready,
+                    residency: sage_acp_protocol::lifecycle::Residency::Cold,
+                    runtime_epoch: None,
+                    next_runtime_epoch: None,
+                    capabilities: caps.clone(),
+                    permission_requests: false,
+                    revision: EntityRevision::new(1).unwrap(),
+                    projection_revision: sage_acp_protocol::contract::ProjectionRevision::new(1)
+                        .unwrap(),
+                    legacy: false,
+                }
+            };
+            loaded.page.sessions = BoundedVec::new(
+                "sessions",
+                vec![
+                    mk_sess(codex_sid.clone(), 1, "codex"),
+                    mk_sess(claude_sid.clone(), 2, "claude-code"),
+                ],
+            )
+            .unwrap();
+            loaded.page.current_session_id = Some(claude_sid);
+        }
         s.selected_harness_id = Some("claude-code".into());
-        let session_id = s
-            .chat_pages
-            .get(&ws.chat_a)
-            .and_then(|c| c.page.current_session_id.as_ref())
-            .map(|id| id.as_str().to_owned());
         let turn_identity = s.resolve_native_subagent_identity(
             Some(&ws.chat_a),
-            session_id.as_deref(),
-            Some("codex"),
+            Some(codex_sid.as_str()),
+            None,
             Some("gpt-6.3-astra"),
             None,
         );
