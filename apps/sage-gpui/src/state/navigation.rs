@@ -112,6 +112,13 @@ impl WorkbenchState {
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
         }
+        if self
+            .right_pane_diff_turn_id
+            .as_ref()
+            .is_some_and(|(cid, _)| cid != next_chat_id)
+        {
+            self.right_pane_diff_turn_id = None;
+        }
     }
 
     pub fn jump_to_chat_turn(

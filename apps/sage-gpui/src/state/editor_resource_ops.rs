@@ -126,8 +126,30 @@ impl WorkbenchState {
         }
     }
 
+    /// Active pinned older turn id for the right-pane `ThisTurn` lens (`R12`, `R13`).
+    pub fn active_right_pane_pinned_turn(&self) -> Option<&str> {
+        let cid = self.active_chat_id.as_deref()?;
+        self.right_pane_diff_turn_id
+            .as_ref()
+            .filter(|(pinned_cid, _)| pinned_cid == cid)
+            .map(|(_, tid)| tid.as_str())
+    }
+
+    /// Returns the active chat's right-pane `ThisTurn` files (honoring an older-turn pin, or
+    /// following `LatestEditingTurn` when unpinned) (`R12`, `R13`).
+    pub fn right_pane_this_turn_files(&self) -> Vec<sage_domain::repository::FileChange> {
+        let Some(cid) = self.active_chat_id.as_deref() else {
+            return Vec::new();
+        };
+        let filter = self
+            .active_right_pane_pinned_turn()
+            .map_or(ChatTurnFilter::LatestEditingTurn, ChatTurnFilter::TurnId);
+        self.chat_edited_files_for(cid, filter).1
+    }
+
     /// Opens a file's diff inside the Agent right-pane `Changes` lens without leaving Agent mode,
-    /// focusing `chat_id` in split mode and pinning `turn_id` for `ThisTurn` (`R2`).
+    /// focusing `chat_id` in split mode and pinning `turn_id` ONLY when older than the latest
+    /// editing turn (`R2`, `R12`).
     pub fn open_diff_in_right_pane_for_chat(
         &mut self,
         chat_id: Option<String>,
@@ -145,7 +167,16 @@ impl WorkbenchState {
             }
         }
         let target_chat = chat_id.or_else(|| self.active_chat_id.clone());
-        self.right_pane_diff_turn_id = target_chat.zip(turn_id);
+        let latest_turn = target_chat.as_deref().and_then(|cid| {
+            self.chat_edited_files_for(cid, ChatTurnFilter::LatestEditingTurn)
+                .0
+        });
+        let older_turn = turn_id
+            .as_deref()
+            .filter(|tid| latest_turn.as_deref() != Some(*tid))
+            .map(str::to_owned);
+        self.right_pane_diff_turn_id = target_chat.zip(older_turn);
+        self.pending_right_pane_prefer_turn = turn_id.is_some();
         self.pending_right_pane_diff = Some(resource);
         self.open_right_pane_lens(RightPaneLens::Changes, cx);
     }
@@ -153,6 +184,18 @@ impl WorkbenchState {
     /// Keeps an active `EditorReviewSession` in sync with chat page reloads and `TurnSettled`.
     /// Preserves an explicitly pinned older turn (`turn_pinned == true`) even on `TurnSettled` (`R9`).
     pub fn sync_editor_review_for_chat(&mut self, chat_id: &str, advance_turn: bool) {
+        if let Some((pinned_cid, pinned_tid)) = self.right_pane_diff_turn_id.as_ref()
+            && pinned_cid == chat_id
+            && !self.chat_pages.get(chat_id).is_some_and(|l| {
+                l.page
+                    .turns
+                    .as_slice()
+                    .iter()
+                    .any(|t| t.id.as_str() == pinned_tid)
+            })
+        {
+            self.right_pane_diff_turn_id = None;
+        }
         let Some((current_turn_id, turn_pinned)) = self
             .editor_review
             .session

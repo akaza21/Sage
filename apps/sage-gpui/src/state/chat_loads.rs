@@ -81,16 +81,11 @@ impl WorkbenchState {
     ) {
         let is_live = |l: &super::LoadedChat| {
             l.view.cancellable_turn_id.is_some()
-                || l.page.turns.as_slice().iter().any(|t| {
-                    !matches!(
-                        t.state,
-                        TurnState::Completed
-                            | TurnState::Cancelled
-                            | TurnState::Failed
-                            | TurnState::Interrupted
-                            | TurnState::DeliveryUnknown
-                    )
-                })
+                || l.page
+                    .turns
+                    .as_slice()
+                    .iter()
+                    .any(|t| !t.state.is_terminal())
         };
         let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);

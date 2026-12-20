@@ -56,7 +56,11 @@ pub(crate) fn open_in_editor_button(
             cx.stop_propagation();
             let res = resource.clone();
             state.update(cx, |s, cx| match res {
-                Some(r) => s.enter_editor_review_for_file(r, cx),
+                Some(r) => {
+                    let chat = s.active_chat_id.clone();
+                    let turn = s.active_right_pane_pinned_turn().map(str::to_owned);
+                    s.enter_editor_review_for_file_in_chat(chat, turn, r, cx);
+                }
                 None => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
             });
         })

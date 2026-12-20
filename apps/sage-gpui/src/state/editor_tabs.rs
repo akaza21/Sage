@@ -379,6 +379,13 @@ impl WorkbenchState {
         {
             self.editor_review.session = None;
         }
+        if self
+            .right_pane_diff_turn_id
+            .as_ref()
+            .is_some_and(|(cid, _)| cid == chat_id)
+        {
+            self.right_pane_diff_turn_id = None;
+        }
     }
 
     pub fn dispatch_review_intent(&mut self, intent: EditorReviewIntent, cx: &mut Context<Self>) {

@@ -11,7 +11,7 @@ use sage_domain::repository::FileChange;
 use crate::editor::rail_git_tree::{format_right_pane_changes_count, is_root_truncated};
 use crate::loading::render_list_skeleton;
 use crate::runtime::MAX_GIT_CHANGES;
-use crate::state::{ChatTurnFilter, WorkbenchState, git_status_is_staged, git_status_is_unstaged};
+use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
 
 use super::diff_view::render_diff_panel;
@@ -29,14 +29,7 @@ pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<Fil
     let repo_iter = s.repositories.roots.iter().flat_map(|r| r.changes.iter());
     match scope {
         ChangeScope::ThisTurn => {
-            let mut edited = if let Some(cid) = s.active_chat_id.as_deref()
-                && let Some((pinned_cid, tid)) = s.right_pane_diff_turn_id.as_ref()
-                && pinned_cid == cid
-            {
-                s.chat_edited_files_for(cid, ChatTurnFilter::TurnId(tid)).1
-            } else {
-                s.active_chat_edited_files(true)
-            };
+            let mut edited = s.right_pane_this_turn_files();
             edited.truncate(MAX_GIT_CHANGES);
             edited
         }
@@ -66,10 +59,8 @@ pub(super) fn apply_pending_diff_focus(
 ) {
     let (target, prioritize_turn) = pane.state.update(cx, |s, _| {
         let target = s.pending_right_pane_diff.take();
-        let prio = s
-            .right_pane_diff_turn_id
-            .as_ref()
-            .is_some_and(|(cid, _)| s.active_chat_id.as_deref() == Some(cid.as_str()));
+        let prio = std::mem::take(&mut s.pending_right_pane_prefer_turn)
+            || s.active_right_pane_pinned_turn().is_some();
         (target, prio)
     });
     let Some(target) = target else {
@@ -192,11 +183,8 @@ fn render_changes_toolbar(
                     || st.repositories.roots.iter().any(is_root_truncated)
                     || count >= MAX_GIT_CHANGES
             }
-            ChangeScope::ThisTurn | ChangeScope::ThisChat => {
-                st.active_chat_edited_files(pane.scope == ChangeScope::ThisTurn)
-                    .len()
-                    > MAX_GIT_CHANGES
-            }
+            ChangeScope::ThisTurn => st.right_pane_this_turn_files().len() > MAX_GIT_CHANGES,
+            ChangeScope::ThisChat => st.active_chat_edited_files(false).len() > MAX_GIT_CHANGES,
         }
     };
     let count_label = format_right_pane_changes_count(count, MAX_GIT_CHANGES, is_truncated);

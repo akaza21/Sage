@@ -173,7 +173,9 @@ pub struct WorkbenchState {
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
-    /// Optional `(chat_id, turn_id)` pinned for Agent right-pane `ThisTurn` diff focus.
+    /// True when `pending_right_pane_diff` came from a turn card row so `ThisTurn` is checked first.
+    pub pending_right_pane_prefer_turn: bool,
+    /// Optional `(chat_id, turn_id)` pinned only when viewing an older turn in right-pane `ThisTurn`.
     pub right_pane_diff_turn_id: Option<(String, String)>,
     pub chat_find_open: bool,
     pub queued_prompts: HashMap<String, Vec<QueuedPrompt>>,
@@ -345,6 +347,7 @@ impl WorkbenchState {
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,
+            pending_right_pane_prefer_turn: false,
             right_pane_diff_turn_id: None,
             chat_find_open: false,
             queued_prompts: HashMap::new(),

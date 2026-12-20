@@ -147,13 +147,22 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         r(&rb, "src/lib.rs"),
     );
 
-    // R2: Row click stays in Agent right-pane `Changes` lens, focuses `c2`, and pins turn `t1`.
+    // R2 + R12 + R13: Older turn `t1` pins right-pane `ThisTurn` and clears on chat switch;
+    // latest turn `t2` stays unpinned so right-pane `ThisTurn` updates when follow-up `t3` settles.
     ent.update(cx, |s, cx| {
         s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t1".into()), res_a.clone(), cx);
         assert!(s.window_mode == WorkbenchWindowMode::Agent && s.active_chat_id.as_deref() == Some(c2.as_str()));
-        assert!(s.right_pane_lens == RightPaneLens::Changes && s.right_pane_diff_turn_id == Some((c2.clone(), "t1".into())));
+        assert!(s.right_pane_lens == RightPaneLens::Changes && s.active_right_pane_pinned_turn() == Some("t1"));
+        assert_eq!(s.right_pane_this_turn_files().len(), 1);
+        s.focus_visible_chat(c1.clone(), cx);
+        assert!(s.right_pane_diff_turn_id.is_none());
 
-        // Bug 1, 2 & R9: Opening older turn `t1` in Editor pins `t1`; settling `t3` via `apply_chat_page_update` preserves `t1`.
+        s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
+        assert!(s.right_pane_diff_turn_id.is_none() && s.pending_right_pane_prefer_turn);
+        assert_eq!(s.right_pane_this_turn_files().len(), 2);
+
+        // Bug 1, 2 & R9: Opening older turn `t1` in Editor pins `t1`; settling `t3` via `apply_chat_page_update`
+        // preserves Editor's pinned `t1` while unpinned right-pane `ThisTurn` advances to `t3`.
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), Some("t1".into()), res_a.clone(), cx);
         let sess = s.editor_review.session.as_ref().unwrap();
         assert!(sess.turn_pinned && sess.turn_id.as_deref() == Some("t1") && sess.scope == EditorReviewScope::ThisTurn);
@@ -166,14 +175,22 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         s.apply_chat_page_update(&pid, &c2, settled, true, cx);
         let sess = s.editor_review.session.as_ref().unwrap();
         assert!(sess.turn_id.as_deref() == Some("t1") && sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(4));
+        assert_eq!(s.right_pane_this_turn_files().iter().map(|c| c.resource.relative_path.as_str()).collect::<Vec<_>>(), ["src/new.rs"]);
 
-        // R5 + R7: Following latest turn (`t3`) then settling `t4` advances `ThisTurn` and shows `"- / 1"` until stepping.
+        // R5 + R7 + R14: Following latest turn (`t3`) then settling `t4` advances `ThisTurn` (`- / 1`) and drains a queued prompt without `cancellable_turn_id`.
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), None, r(&rb, "src/new.rs"), cx);
         assert!(!s.editor_review.session.as_ref().unwrap().turn_pinned);
+        if let Some(h) = s.harnesses.first_mut() {
+            h.install_state = "available".into();
+            h.binding_id = Some("test-nocancel".into());
+            s.selected_harness_id = Some(h.id.clone());
+        }
         let run4 = page(&rt2, &pid, &c2, vec![mk("t4", 4, TurnState::Running, &[]), mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")])]);
         s.apply_chat_page_update(&pid, &c2, run4, true, cx);
+        assert!(s.queue_prompt(&c2, "queued".into(), cx) && s.queued_prompts.get(&c2).map(Vec::len) == Some(1));
         let end4 = page(&rt2, &pid, &c2, vec![mk("t4", 4, TurnState::Completed, &[(&ra, "src/end.rs")]), mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")])]);
         s.apply_chat_page_update(&pid, &c2, end4, true, cx);
+        assert!(s.queued_prompts.get(&c2).is_none_or(Vec::is_empty) && s.pending_sends.contains_key(&c2));
         let nav = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
         assert!(nav.counter == "- / 1" && nav.next == Some(r(&ra, "src/end.rs")));
 
