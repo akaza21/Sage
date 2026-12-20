@@ -5,7 +5,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use sage_repo_state::forge::{macos_gh_fallback_dirs, resolve_gh_program_with_fallbacks};
+use sage_repo_state::forge::{macos_gh_fallback_dirs, resolve_gh_program_with_fallbacks as res};
 
 #[test]
 fn macos_app_bundle_gh_fallback_resolution_contract() {
@@ -24,7 +24,6 @@ fn macos_app_bundle_gh_fallback_resolution_contract() {
         PathBuf::from("/opt/homebrew/bin/gh"),
         PathBuf::from("/usr/bin/gh"),
     );
-    let res = resolve_gh_program_with_fallbacks;
     assert_eq!(
         res(&explicit, Some(OsStr::new("/usr/bin")), &fb, |_| true),
         explicit
