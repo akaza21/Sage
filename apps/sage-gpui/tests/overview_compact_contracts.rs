@@ -1,12 +1,12 @@
 //! PR-06d compact Overview + narrow model picker contracts:
 //! 1. A wide chat docks a <= 270 px Overview; when the right pane or a narrow window leaves the
-//!    chat too thin it collapses to a header toggle whose popover is <= 270 px and dismissible,
-//!    and an Artifact row there focuses that artifact in the right pane (B3). A docked Overview
-//!    collapses below a 708 px pane and re-docks only at >= 732 px (hysteresis on re-dock).
-//! 2. The Overview badge counts only real work units: 0 on a fresh chat and on a new thinking
-//!    turn, live as artifacts and plan steps land; a finished plan's `Proceed` lives only inside
-//!    Overview `Tasks` (no plan bar above the composer).
+//!    chat too thin it auto-hides the docked card without adding a duplicate chat-header icon,
+//!    and the single titlebar Overview toggle opens/closes the <= 270 px floating popover.
+//!    Artifact rows focus that artifact in the right pane (B3); hysteresis re-docks at >= 732 px.
+//! 2. A finished plan's `Proceed` lives only inside Overview `Tasks` (no plan bar above composer).
 //! 3. A narrow composer model picker drills More / Older / Effort in place in one bounded card.
+//! 4. Overview Source Control dedupes branches, caps dirty counts at `300+`, says why no repo
+//!    is shown, maps GitHub PR state icons/colors/tooltips honestly, and gives actionable `gh` hints.
 
 use gpui::{
     AppContext as _, IntoElement, Modifiers, ParentElement as _, Styled as _, TestAppContext,
@@ -16,7 +16,7 @@ use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::{WorkbenchView, overview_unit_count};
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
 
 struct Host(gpui::Entity<WorkbenchView>);
@@ -100,11 +100,9 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
         chat,
         vcx,
     } = open_workbench(cx, 1280.0);
-    // A fresh chat with no work has a zero badge.
-    assert_eq!(state.read_with(vcx, |s, _| overview_unit_count(s)), 0);
-
-    // Wide: docked inline, compact, no header toggle.
+    // Wide: docked inline, compact, single titlebar Overview icon (no duplicate chat-header icon).
     assert!(width(vcx, "overview-panel") <= 270.0);
+    assert!(vcx.debug_bounds("titlebar-overview").is_some());
     assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
 
     // Artifacts landing update the badge live: an older HTML page and a newer Markdown spec.
@@ -138,40 +136,47 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
     };
     state.update(vcx, |s, cx| s.handle_backend_event(event, cx));
     settle(vcx);
-    assert_eq!(state.read_with(vcx, |s, _| overview_unit_count(s)), 2);
     const PAGE_LIVE: &str = "rp-art-v-art-page-html-live";
     assert!(
         vcx.debug_bounds(PAGE_LIVE).is_none(),
         "newest artifact shown first"
     );
 
-    // The artifact auto-opens the right pane, leaving the chat too thin: Overview collapses to
-    // the header toggle instead of squeezing the transcript or becoming a banner.
+    // The artifact auto-opens the right pane, leaving the chat too thin: docked Overview
+    // auto-hides without rendering a duplicate chat-header Overview icon, and overview_visible()
+    // flips cleanly across docked -> collapsed -> docked transitions (R9).
     assert!(state.read_with(vcx, |s, _| s.right_pane_open));
     assert!(
         vcx.debug_bounds("overview-panel").is_none(),
         "no inline Overview"
     );
-    assert!(vcx.debug_bounds("hdr-overview-primary").is_some());
+    assert!(!state.read_with(vcx, |s, _| s.overview_visible()));
+    assert!(vcx.debug_bounds("titlebar-overview").is_some());
+    assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
     state.update(vcx, |s, cx| {
         s.right_pane_open = false;
         cx.notify();
     });
     settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.overview_visible()));
     assert!(
         width(vcx, "overview-panel") <= 270.0,
         "re-docks when room returns"
     );
 
-    // Narrow windows collapse it too; the header popover is compact and closes on Escape and X
-    // without changing the persisted docked preference.
+    // Narrow windows auto-hide docked Overview too; the single titlebar Overview button opens
+    // the compact popover and closes it cleanly via titlebar toggle, Escape, or X without
+    // changing the persisted docked preference.
     vcx.simulate_resize(size(gpui::px(640.0), gpui::px(760.0)));
     settle(vcx);
     assert!(vcx.debug_bounds("overview-panel").is_none());
-    for close in ["escape", "x"] {
-        click(vcx, "hdr-overview-primary");
+    assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
+    for close in ["titlebar", "escape", "x"] {
+        click(vcx, "titlebar-overview");
         assert!(width(vcx, "overview-panel") <= 270.0, "popover is compact");
-        if close == "escape" {
+        if close == "titlebar" {
+            click(vcx, "titlebar-overview");
+        } else if close == "escape" {
             vcx.simulate_keystrokes("escape");
             settle(vcx);
         } else {
@@ -188,7 +193,7 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
     }
 
     // B3: an Artifact row switches the right pane to that artifact, not just the lens.
-    click(vcx, "hdr-overview-primary");
+    click(vcx, "titlebar-overview");
     let page_row = state.read_with(vcx, |s, _| {
         let catalog = s.active_chat_artifact_catalog();
         catalog.iter().position(|a| a.id == "art-page").unwrap()
@@ -280,23 +285,17 @@ fn project_turn(
 }
 
 #[gpui::test]
-fn badge_ignores_thinking_and_plan_proceed_lives_in_overview(cx: &mut TestAppContext) {
+fn plan_proceed_lives_in_overview_and_hysteresis_keeps_single_toggle(cx: &mut TestAppContext) {
     use sage_acp_protocol::contract::{BoundedVec, SafeText};
     use sage_acp_protocol::lifecycle::TurnState;
     use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 
     let mut bench = open_workbench(cx, 1280.0);
-    // A new turn that is only thinking is not Overview work.
+    // A new turn that is only thinking renders no plan Proceed action.
     project_turn(&mut bench, TurnState::Running, Vec::new());
-    assert_eq!(
-        bench
-            .state
-            .read_with(bench.vcx, |s, _| overview_unit_count(s)),
-        0
-    );
+    assert!(bench.vcx.debug_bounds("ov-plan-proceed").is_none());
 
-    // A finished turn whose plan still has an open step counts it and offers Proceed — inside
-    // the docked Overview panel only.
+    // A finished turn whose plan still has an open step offers Proceed inside Overview only.
     let step = |label: &str, state| PlanEntry {
         label: SafeText::new("planStep", label).unwrap(),
         state,
@@ -314,7 +313,6 @@ fn badge_ignores_thinking_and_plan_proceed_lives_in_overview(cx: &mut TestAppCon
     };
     project_turn(&mut bench, TurnState::Completed, vec![plan]);
     let vcx = &mut *bench.vcx;
-    assert_eq!(bench.state.read_with(vcx, |s, _| overview_unit_count(s)), 1);
     let panel = vcx.debug_bounds("overview-panel").expect("docked Overview");
     let proceed = vcx
         .debug_bounds("ov-plan-proceed")
@@ -324,8 +322,8 @@ fn badge_ignores_thinking_and_plan_proceed_lives_in_overview(cx: &mut TestAppCon
         "Proceed sits inside Overview Tasks"
     );
 
-    // Hysteresis sits on the re-dock side: a docked Overview collapses as soon as the pane is
-    // under 708 px (never squeezing the transcript below 440 px) and re-docks only at >= 732 px.
+    // Hysteresis sits on the re-dock side: docked Overview auto-hides under 708 px and re-docks
+    // only at >= 732 px, with zero duplicate chat-header icon and synced overview_visible() (R9).
     let chrome = 1280.0 - width(vcx, "chat-pane-primary");
     for (pane_w, docked) in [(700.0, false), (720.0, false), (740.0, true)] {
         vcx.simulate_resize(size(gpui::px(chrome + pane_w), gpui::px(760.0)));
@@ -335,7 +333,13 @@ fn badge_ignores_thinking_and_plan_proceed_lives_in_overview(cx: &mut TestAppCon
             docked,
             "{pane_w} px pane"
         );
-        assert_eq!(vcx.debug_bounds("hdr-overview-primary").is_none(), docked);
+        assert_eq!(
+            bench.state.read_with(vcx, |s, _| s.overview_visible()),
+            docked,
+            "overview_visible() synced at {pane_w} px"
+        );
+        assert!(vcx.debug_bounds("titlebar-overview").is_some());
+        assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
     }
 }
 
@@ -438,5 +442,123 @@ fn narrow_model_picker_drills_in_place_in_one_bounded_card(cx: &mut TestAppConte
     assert_eq!(
         state.read_with(vcx, |s, _| s.selected_effort.clone()),
         Some("high".into())
+    );
+}
+
+#[test]
+fn overview_git_model_reports_repos_prs_and_gh_honestly() {
+    use sage_domain::repository::{ProjectRepositoryStatus, RootRepositoryStatus};
+    use sage_gpui::shell::overview_git_model::{
+        build_overview_git_model, pr_row_tooltip, pr_state_label,
+    };
+    use sage_repo_state::ForgeStatus;
+    use sage_workbench_store::{PullRequestRecord, PullRequestState};
+
+    let repo = |id: &str, branch: &str, changes: usize, overflowed: bool| RootRepositoryStatus {
+        state: "repository".into(),
+        branch: Some(branch.into()),
+        ahead: 2,
+        changes: (0..changes)
+            .map(|i| sage_domain::repository::FileChange {
+                resource: sage_domain::resource::ResourceRef {
+                    root_id: id.into(),
+                    relative_path: format!("f{i}"),
+                },
+                original_resource: None,
+                index_status: String::new(),
+                worktree_status: "modified".into(),
+                additions: None,
+                deletions: None,
+                blob_hash: None,
+            })
+            .collect(),
+        changes_overflowed: overflowed,
+        ..RootRepositoryStatus::not_repository(id, 1)
+    };
+    let status = |roots| ProjectRepositoryStatus {
+        roots,
+        truncated: false,
+        elapsed_ms: 1,
+    };
+    let pr = |n: u64, state| PullRequestRecord {
+        host: "github.com".into(),
+        repo: "octo/sage".into(),
+        number: n,
+        url: format!("https://github.com/octo/sage/pull/{n}"),
+        state,
+        ..Default::default()
+    };
+
+    // Two roots on one branch: one chip; the capped root reads `300+`.
+    let two = status(vec![
+        repo("a", "main", 300, true),
+        repo("b", "main", 3, false),
+    ]);
+    let model = build_overview_git_model(&two, &[], &[], None, 0, false);
+    assert_eq!(model.branches, ["main"]);
+    let dirty: Vec<_> = model.repos.iter().map(|r| r.dirty_label.clone()).collect();
+    assert_eq!(dirty, [Some("300+".to_owned()), Some("3".to_owned())]);
+    assert_eq!(model.scope_message, None);
+
+    // A cold project still loading reads neutral, never "No folder attached".
+    for (roots, refreshing, expected) in [
+        (vec![], true, "Checking Git status…"),
+        (vec![], false, "No folder attached to this chat's project"),
+        (
+            vec![RootRepositoryStatus::not_repository("a", 1)],
+            true,
+            "No Git repository in this project",
+        ),
+        (
+            vec![RootRepositoryStatus::unavailable("a", "bad HEAD")],
+            false,
+            "Git status unavailable: bad HEAD",
+        ),
+    ] {
+        let model = build_overview_git_model(&status(roots), &[], &[], None, 0, refreshing);
+        assert_eq!(model.scope_message.as_deref(), Some(expected));
+    }
+
+    // Chat PRs first, branch PRs deduped by URL; Unknown never poses as a state.
+    let chat = [pr(7, PullRequestState::Unknown)];
+    let branch = [pr(7, PullRequestState::Open), pr(9, PullRequestState::Open)];
+    let model = build_overview_git_model(&status(vec![]), &chat, &branch, None, 0, false);
+    let rows: Vec<_> = model
+        .prs
+        .iter()
+        .map(|p| (p.number, pr_state_label(p.state)))
+        .collect();
+    assert_eq!(rows, [(7, "Status unavailable"), (9, "Open")]);
+
+    for (forge, hint) in [
+        (ForgeStatus::Ready, None),
+        (
+            ForgeStatus::GhMissing,
+            Some("Install GitHub CLI (gh) to see pull request status"),
+        ),
+        (
+            ForgeStatus::NotAuthenticated,
+            Some("Run `gh auth login` to see pull request status"),
+        ),
+        (
+            ForgeStatus::RateLimited {
+                reset_at_ms: 90_000,
+            },
+            Some("GitHub rate limit reached · retrying in 2 min"),
+        ),
+    ] {
+        let model = build_overview_git_model(&status(vec![]), &chat, &[], Some(&forge), 0, false);
+        assert_eq!(model.forge_hint.as_deref(), hint);
+    }
+
+    let mut open_pr = pr(42, PullRequestState::Open);
+    open_pr.title = Some("Polish overview".into());
+    assert_eq!(
+        pr_row_tooltip(&open_pr),
+        "PR #42 · Polish overview · Open (octo/sage)"
+    );
+    assert_eq!(
+        pr_row_tooltip(&pr(7, PullRequestState::Merged)),
+        "PR #7 · octo/sage · Merged"
     );
 }

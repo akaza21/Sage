@@ -52,11 +52,21 @@ pub(super) fn render_appearance(
     let show_ctx = app.show_context_usage;
     let reduced_motion = app.reduced_motion;
 
+    let view_cols = cx.entity().downgrade();
     let view_entity = cx.entity().downgrade();
     let theme_card = linear_card(palette).child(card_row().child(render_curated_theme_grid(
         "appearance-theme",
         active_curated_id,
+        view.theme_grid_cols,
         palette,
+        move |next_cols, cx| {
+            let _ = view_cols.update(cx, |this, cx| {
+                if this.theme_grid_cols != next_cols {
+                    this.theme_grid_cols = next_cols;
+                    cx.notify();
+                }
+            });
+        },
         move |curated, win, cx| {
             let _ = view_entity.update(cx, |this, cx| {
                 this.apply_curated_theme(curated, win, cx);

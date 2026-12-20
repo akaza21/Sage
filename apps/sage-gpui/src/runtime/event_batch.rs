@@ -68,7 +68,8 @@ impl NotificationSink for GpuiProjectionSink {
 ///
 /// - Deduplicates `ProjectionChanged` by `(project_id, chat_id)`.
 /// - Collapses repeated `Resync`, `HarnessesUpdated`, `CommandsChanged`, and `PinnedAppsChanged`.
-/// - Keeps only the newest `QuotaUpdated`, `VoiceProgress`, and per-harness `HarnessModelsReady`.
+/// - Keeps only the newest `QuotaUpdated`, `VoiceProgress`, per-harness `HarnessModelsReady`,
+///   and per-project `RepoStateChanged` (the handler re-reads the service snapshot).
 pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
     if events.len() <= 1 {
         return events;
@@ -76,6 +77,7 @@ pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
     let mut seen_projections: HashSet<(String, String)> = HashSet::new();
     let mut seen_artifacts: HashSet<(String, String)> = HashSet::new();
     let mut seen_models: HashSet<String> = HashSet::new();
+    let mut seen_repo_state: HashSet<Option<String>> = HashSet::new();
     let mut seen_resync = false;
     let mut seen_harnesses = false;
     let mut seen_commands = false;
@@ -128,8 +130,10 @@ pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
                 seen_voice_progress = true;
                 first
             }
-            BackendEvent::ChatPullRequestsUpdated { .. }
-            | BackendEvent::HarnessRefreshFinished { .. }
+            BackendEvent::RepoStateChanged { project_id } => {
+                seen_repo_state.insert(project_id.clone())
+            }
+            BackendEvent::HarnessRefreshFinished { .. }
             | BackendEvent::QuotaProbeFinished { .. }
             | BackendEvent::VoiceDownloadFinished(_)
             | BackendEvent::VoiceDictationEvent { .. }

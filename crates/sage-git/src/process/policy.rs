@@ -21,6 +21,7 @@ pub struct GitProcessPolicy {
     pub(super) mutation: bool,
     pub(super) visible_effect: bool,
     pub(super) high_priority: bool,
+    pub(super) remote_transport: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) post_reap_failure: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -40,7 +41,7 @@ pub struct GitProcessPolicy {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) deadline_wait_gate: Option<Arc<test_support::DeadlineWaitGate>>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) trace2_event: Option<std::path::PathBuf>,
+    pub(crate) trace2_event: Option<std::path::PathBuf>,
 }
 
 impl GitProcessPolicy {
@@ -58,6 +59,7 @@ impl GitProcessPolicy {
             mutation: true,
             visible_effect: true,
             high_priority: true,
+            remote_transport: false,
             #[cfg(any(test, feature = "test-support"))]
             post_reap_failure: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -78,76 +80,39 @@ impl GitProcessPolicy {
             deadline_wait_gate: None,
             #[cfg(any(test, feature = "test-support"))]
             trace2_event: None,
+        }
+    }
+
+    pub(crate) fn remote_transport(command_timeout: Duration) -> Self {
+        Self {
+            remote_transport: true,
+            ..Self::mutation(command_timeout)
         }
     }
 
     pub(crate) fn read(command_timeout: Duration) -> Self {
         Self {
-            stdin: None,
-            command_timeout,
-            admission_timeout: budget::ADMISSION,
-            reap_timeout: Some(budget::REAP),
             mutation: false,
             visible_effect: false,
             high_priority: false,
-            #[cfg(any(test, feature = "test-support"))]
-            post_reap_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            post_spawn_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            stdout_reader_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            reaper_control: None,
-            #[cfg(any(test, feature = "test-support"))]
-            containment_registry: Some(containment::ContainmentRegistry::isolated()),
-            #[cfg(any(test, feature = "test-support"))]
-            before_spawn_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            after_process_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            spawned_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            deadline_wait_gate: None,
-            #[cfg(any(test, feature = "test-support"))]
-            trace2_event: None,
+            ..Self::mutation(command_timeout)
         }
     }
 
     pub(crate) fn user_read(command_timeout: Duration) -> Self {
-        let mut policy = Self::read(command_timeout);
-        policy.high_priority = true;
-        policy
+        Self {
+            high_priority: true,
+            ..Self::read(command_timeout)
+        }
     }
 
     pub(crate) fn pre_ref_mutation(&self, command_timeout: Duration) -> Self {
         Self {
-            stdin: None,
-            command_timeout,
             admission_timeout: self.admission_timeout,
-            reap_timeout: Some(budget::REAP),
-            mutation: true,
             visible_effect: false,
-            high_priority: true,
-            #[cfg(any(test, feature = "test-support"))]
-            post_reap_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            post_spawn_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            stdout_reader_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            reaper_control: None,
             #[cfg(any(test, feature = "test-support"))]
             containment_registry: self.containment_registry.clone(),
-            #[cfg(any(test, feature = "test-support"))]
-            before_spawn_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            after_process_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            spawned_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            deadline_wait_gate: None,
-            #[cfg(any(test, feature = "test-support"))]
-            trace2_event: None,
+            ..Self::mutation(command_timeout)
         }
     }
 

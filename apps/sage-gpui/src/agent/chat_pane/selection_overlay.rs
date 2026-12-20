@@ -381,6 +381,7 @@ fn render_chat_notes_panel(
             editing_id: pane_ref.selection.editing_id.as_deref(),
             edit_input: Some(&pane_ref.selection.edit_input),
             focused_id: None,
+            send_label: None,
         },
         p,
         cb,

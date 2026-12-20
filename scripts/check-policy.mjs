@@ -71,8 +71,8 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "Validated HTTPS system browser opener on macOS and Linux",
   ],
   [
-    "crates/sage-acp-service/src/pull_requests.rs",
-    "Bounded fixed-argv gh pr view metadata cache",
+    "crates/sage-repo-state/src/forge/gh_process.rs",
+    "Contained gh launcher: suspended spawn + Job Object/process group, env allowlist, 10s timeout, bounded stdout/stderr, token redaction",
   ],
   [
     "crates/sage-binding-claude/src/sdk/probe.rs",

@@ -150,7 +150,6 @@ impl CodeTabView {
         cx: &mut Context<Self>,
     ) {
         let (pid, runtime) = self.project_and_runtime(cx);
-        let expected_pid = pid.clone();
         let content = self.editor.read(cx).value().to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
@@ -161,7 +160,7 @@ impl CodeTabView {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let saved = if rebase_overwrite {
+                    if rebase_overwrite {
                         runtime.rebase_and_save_editor_document(
                             &pid,
                             &resource,
@@ -180,17 +179,13 @@ impl CodeTabView {
                             content,
                         )
                     }
-                    .map_err(|e| e.to_string())?;
-                    let status = (saved.outcome != "conflict")
-                        .then(|| runtime.git_status(&pid).ok())
-                        .flatten();
-                    Ok::<_, String>((saved, status))
+                    .map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
-                view.apply_save_outcome(outcome, &expected_pid, saved_edit_seq, close_after, cx);
+                view.apply_save_outcome(outcome, saved_edit_seq, close_after, cx);
                 cx.notify();
             });
         }));
@@ -199,20 +194,13 @@ impl CodeTabView {
 
     fn apply_save_outcome(
         &mut self,
-        outcome: Result<
-            (
-                EditorSaveResult,
-                Option<sage_domain::repository::ProjectRepositoryStatus>,
-            ),
-            String,
-        >,
-        expected_pid: &str,
+        outcome: Result<EditorSaveResult, String>,
         saved_edit_seq: u64,
         close_after: bool,
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok((saved, _)) if saved.outcome == "conflict" => {
+            Ok(saved) if saved.outcome == "conflict" => {
                 self.conflict_disk = Some(saved.document.disk);
                 self.conflict_message = Some(CONFLICT_SAVE_MSG.into());
                 toast(
@@ -222,7 +210,7 @@ impl CodeTabView {
                     cx,
                 );
             }
-            Ok((saved, status)) => {
+            Ok(saved) => {
                 let saved_text = saved.document.buffer.content;
                 let current_text = self.editor.read(cx).value();
                 let still_dirty = resolve_post_save_dirty(
@@ -244,15 +232,6 @@ impl CodeTabView {
                 let tab_id = self.tab_id.clone();
                 let should_close = close_after && !still_dirty;
                 self.state.update(cx, |st, cx| {
-                    if let Some(repo) = status
-                        && st
-                            .active_project
-                            .as_ref()
-                            .is_some_and(|p| p.id == expected_pid)
-                    {
-                        st.repositories = repo;
-                        st.git_revision = st.git_revision.wrapping_add(1);
-                    }
                     st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
                     st.push_toast(format!("Saved {name}"), false);
                     if should_close {

@@ -19,12 +19,19 @@ pub(crate) fn render_theme_preview_card(
     active_theme: UiTheme,
     dark_preset: DarkThemePreset,
     dark_accent_hex: &str,
+    theme_grid_cols: u16,
     palette: SagePalette,
+    on_cols_change: impl Fn(u16, &mut App) + 'static,
     on_curated: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let active_id = active_curated_theme_id(active_theme, dark_preset, dark_accent_hex);
     let card = linear_card(palette).child(card_row().child(render_curated_theme_grid(
-        "ob-theme", active_id, palette, on_curated,
+        "ob-theme",
+        active_id,
+        theme_grid_cols,
+        palette,
+        on_cols_change,
+        on_curated,
     )));
     card_section(
         "Choose a Theme",

@@ -6,6 +6,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::repository::FileChange;
 use sage_git::diff::GitDiffScope;
+use sage_repo_state::RefreshReason;
 
 use crate::editor::diff_model::PreparedDiff;
 use crate::theme::SagePalette;
@@ -184,48 +185,10 @@ impl AgentRightPane {
     pub(super) fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         self.clear_diff_cache();
         self.open_popover = None;
-        let (pid, runtime) = {
-            let s = self.state.read(cx);
-            (
-                s.active_project.as_ref().map(|p| p.id.clone()),
-                s.runtime.clone(),
-            )
-        };
-        let Some(pid) = pid else {
-            cx.notify();
-            return;
-        };
-        let expected_pid = pid.clone();
-        self.git_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { runtime.git_status(&pid) })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.git_task = None;
-                pane.state.update(cx, |s, cx| {
-                    let same_project = s
-                        .active_project
-                        .as_ref()
-                        .is_some_and(|p| p.id == expected_pid);
-                    if !same_project {
-                        return;
-                    }
-                    match result {
-                        Ok(status) => {
-                            s.repositories = status;
-                            s.git_revision = s.git_revision.wrapping_add(1);
-                            s.projection_revision = s.projection_revision.wrapping_add(1);
-                        }
-                        Err(err) => {
-                            s.push_toast(format!("Git refresh failed: {err}"), true);
-                        }
-                    }
-                    cx.notify();
-                });
-                cx.notify();
-            });
-        }));
+        let s = self.state.read(cx);
+        if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
+            s.refresh_repo_state(&pid, RefreshReason::UserRefresh);
+        }
         cx.notify();
     }
 
@@ -235,10 +198,6 @@ impl AgentRightPane {
 
     pub(super) fn is_diff_loading(&self) -> bool {
         self.diff_loading || self.diff_task.is_some()
-    }
-
-    pub(super) fn is_git_refreshing(&self) -> bool {
-        self.git_task.is_some()
     }
 
     pub(super) fn open_browser_url(

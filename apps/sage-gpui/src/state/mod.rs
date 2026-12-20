@@ -22,6 +22,7 @@ mod nav_history;
 mod navigation;
 mod overview_ops;
 mod pending_send;
+mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
 mod selection_access;
@@ -45,9 +46,8 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
-    AgentPanelPreferences, AgentRailOrdering, AgentRailOrganize, ChatPullRequest,
-    DevicePreferences, EditorSettings, EditorValue, SidebarEnrichment, TranscriptDisplayPrefs,
-    UiTheme,
+    AgentPanelPreferences, AgentRailOrdering, AgentRailOrganize, DevicePreferences, EditorSettings,
+    EditorValue, PullRequestRecord, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
 use self::types::OverviewArtifactsState;
@@ -74,10 +74,10 @@ pub use layout::{
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
-pub use overview_ops::extract_pending_github_pr_urls;
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
 };
+pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
 pub use types::*;
@@ -102,8 +102,9 @@ pub struct WorkbenchState {
     pub transcript_display: TranscriptDisplayPrefs,
     pub disabled_harnesses: Vec<String>,
     pub done_tray_height: f32,
-    pub chat_pull_requests: HashMap<String, Vec<ChatPullRequest>>,
-    pub(super) in_flight_pr_urls: HashMap<String, HashSet<String>>,
+    pub chat_pull_requests: HashMap<String, Vec<PullRequestRecord>>,
+    /// Bumped whenever pull-request records or forge status change.
+    pub pr_revision: u64,
     pub subagent_stack: Vec<SubagentTranscriptView>,
     pub right_pane_subagents: RightPaneSubagents,
     pub overview_open: bool,
@@ -266,7 +267,7 @@ impl WorkbenchState {
             disabled_harnesses,
             done_tray_height,
             chat_pull_requests: HashMap::new(),
-            in_flight_pr_urls: HashMap::new(),
+            pr_revision: 0,
             subagent_stack: Vec::new(),
             right_pane_subagents: RightPaneSubagents::default(),
             overview_open: agent_panel_prefs.overview_default_open,
@@ -302,11 +303,7 @@ impl WorkbenchState {
             starred_models,
             models_fetch_tasks: HashMap::new(),
             models_auto_attempted: HashSet::new(),
-            repositories: ProjectRepositoryStatus {
-                roots: Vec::new(),
-                truncated: false,
-                elapsed_ms: 0,
-            },
+            repositories: repo_state_ops::empty_repo_status(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
             editor_rail_tab: EditorRailTab::Explorer,

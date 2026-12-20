@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
+use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 
@@ -41,8 +41,6 @@ pub(super) struct OverviewModel {
     pub changed_count: usize,
     pub total_add: u64,
     pub total_del: u64,
-    pub pending_approvals: usize,
-    pub pr_count: usize,
 }
 
 impl OverviewModel {
@@ -54,22 +52,6 @@ impl OverviewModel {
         let mut model = Self::default();
         model.collect_plan(chat);
         model.subagents = collect_subagents(chat, chat_harness_brand(snap, chat));
-        model.pending_approvals = chat
-            .page
-            .turns
-            .as_slice()
-            .iter()
-            .flat_map(|t| t.items.as_slice())
-            .filter(|item| {
-                matches!(
-                    item.content,
-                    ItemContent::PermissionRequest {
-                        state: ServerRequestState::Received | ServerRequestState::Asked,
-                        ..
-                    }
-                )
-            })
-            .count();
         let terminals = if snap.overview_terminals_chat_id.as_deref() == active_cid {
             snap.overview_terminals.as_slice()
         } else {
@@ -89,12 +71,9 @@ impl OverviewModel {
             .take(MAX_ARTIFACT_ROWS)
             .map(|a| OverviewArtifactRow {
                 label: format!("{} · {}", a.kind, a.title),
-                artifact_id: Some(a.id),
+                artifact_id: a.id,
             })
             .collect();
-        model.pr_count = active_cid
-            .and_then(|cid| snap.chat_pull_requests.get(cid))
-            .map_or(0, Vec::len);
         model
     }
 
@@ -141,38 +120,6 @@ impl OverviewModel {
             prompt: build_plan_proceed_prompt(entries),
         });
     }
-
-    /// Meaningful real-time units of work: pending approvals, live or awaiting-`Proceed` plan
-    /// steps, running subagents and background tasks, artifacts, changed files, and linked PRs.
-    /// A freshly started (thinking) turn with none of these counts `0`.
-    pub(super) fn unit_count(&self) -> usize {
-        let open_steps = if !self.plan_turn_ended || self.plan_proceed.is_some() {
-            self.plan_steps
-                .iter()
-                .filter(|s| {
-                    matches!(
-                        s.state,
-                        PlanEntryState::Pending | PlanEntryState::InProgress
-                    )
-                })
-                .count()
-        } else {
-            0
-        };
-        self.pending_approvals
-            + open_steps
-            + self.subagents.iter().filter(|s| s.running).count()
-            + self.bg_tasks.iter().filter(|t| t.running).count()
-            + self.artifact_count
-            + self.changed_count
-            + self.pr_count
-    }
-}
-
-/// Live Overview work-unit count for the active chat (retained for `overview_compact_contracts`
-/// until post-PR-#719 Overview cleanup removes the legacy toggle badge parameter).
-pub fn overview_unit_count(snap: &WorkbenchState) -> usize {
-    OverviewModel::collect(snap).unit_count()
 }
 
 fn chat_harness_brand(snap: &WorkbenchState, chat: &LoadedChat) -> Option<HarnessBrand> {

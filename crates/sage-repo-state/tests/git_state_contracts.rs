@@ -1,0 +1,177 @@
+//! Contracts (real Git CLI, real `RepoStateService`, no mocks):
+//! 1. Concurrent refreshes of one project coalesce into one `git status`, and
+//!    every stored snapshot carries a strictly greater generation.
+//! 2. Focus revalidation spawns no Git while `change_stamp` is unchanged and
+//!    picks up an external commit/checkout once it moves.
+//! 3. Branch hints read `HEAD` without Git for normal, detached and linked
+//!    worktree checkouts, and give none for a folder nested in a repository.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use sage_git::{
+    process::GitCommandCounts,
+    test_fixture::{committed_repository, git, git_stdout},
+};
+use sage_repo_state::{
+    GhConfig, RefreshReason, RepoStateConfig, RepoStateEvent, RepoStateService, RootSpec,
+    branch_hint,
+};
+
+fn service(
+    runtime: &tokio::runtime::Runtime,
+    roots: HashMap<String, PathBuf>,
+) -> (RepoStateService, Arc<Mutex<Vec<RepoStateEvent>>>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let service = RepoStateService::new(RepoStateConfig {
+        runtime: runtime.handle().clone(),
+        roots: Arc::new(move |project_id: &str| {
+            Ok(roots
+                .get(project_id)
+                .map(|path| {
+                    vec![RootSpec {
+                        root_id: "root".into(),
+                        path: path.clone(),
+                    }]
+                })
+                .unwrap_or_default())
+        }),
+        settings: None,
+        gh: GhConfig::default(),
+        events: Arc::new(move |event| sink.lock().unwrap().push(event)),
+    });
+    (service, events)
+}
+
+fn repo(prefix: &str) -> PathBuf {
+    let root = committed_repository(prefix, "initial");
+    git(&root, &["branch", "-M", "main"]);
+    root.canonicalize().unwrap()
+}
+
+#[test]
+fn concurrent_refreshes_coalesce_and_generations_only_grow() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-coalesce");
+    std::fs::write(root.join("readme.txt"), "edited\n").unwrap();
+    let (service, events) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let counts = GitCommandCounts::observe(&root);
+
+    let waits: Vec<_> = (0..8)
+        .map(|_| {
+            let service = service.clone();
+            runtime.spawn(async move {
+                service
+                    .refresh_and_wait("p", RefreshReason::UserRefresh)
+                    .await
+            })
+        })
+        .collect();
+    let first = runtime.block_on(async {
+        let mut snapshots = Vec::new();
+        for wait in waits {
+            snapshots.push(wait.await.unwrap().expect("snapshot"));
+        }
+        snapshots
+    });
+    assert_eq!(
+        counts.count("status"),
+        1,
+        "eight concurrent refreshes run one git status"
+    );
+    assert!(first.iter().all(|s| s.generation == first[0].generation));
+    assert_eq!(first[0].status.roots[0].branch.as_deref(), Some("main"));
+    assert_eq!(first[0].status.roots[0].changes.len(), 1);
+
+    let second = runtime
+        .block_on(service.refresh_and_wait("p", RefreshReason::GitMutation))
+        .unwrap();
+    assert!(second.generation > first[0].generation);
+    let generations: Vec<u64> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|event| match event {
+            RepoStateEvent::GitChanged { generation, .. } => Some(*generation),
+            RepoStateEvent::PullRequestsChanged => None,
+        })
+        .collect();
+    assert!(
+        generations.windows(2).all(|pair| pair[0] < pair[1]),
+        "{generations:?}"
+    );
+    assert!(!service.is_refreshing("p"));
+}
+
+#[test]
+fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-stamp");
+    let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
+    let counts = GitCommandCounts::observe(&root);
+
+    assert!(!runtime.block_on(service.revalidate("p")));
+    assert_eq!(counts.total(), 0, "an unchanged stamp starts no Git");
+
+    // A checkout made outside Sage (the fixture spawns its own Git, uncounted).
+    drop(counts);
+    git(&root, &["checkout", "-q", "-b", "feature/outside"]);
+    let counts = GitCommandCounts::observe(&root);
+    assert!(runtime.block_on(service.revalidate("p")));
+    assert_eq!(counts.count("status"), 1);
+    let snapshot = service.snapshot("p").unwrap();
+    assert_eq!(
+        snapshot.status.roots[0].branch.as_deref(),
+        Some("feature/outside")
+    );
+    assert_eq!(
+        service.project_branch_hint("p").unwrap().branch.as_deref(),
+        Some("feature/outside")
+    );
+}
+
+#[test]
+fn branch_hints_read_head_without_git() {
+    let normal = repo("repo-state-hint");
+    let detached = repo("repo-state-detached");
+    let oid = git_stdout(&detached, &["rev-parse", "HEAD"]);
+    git(&detached, &["checkout", "-q", "--detach"]);
+    let linked = std::env::temp_dir().join(format!(
+        "{}-wt",
+        normal.file_name().unwrap().to_string_lossy()
+    ));
+    git(
+        &normal,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-branch",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let nested = normal.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let cases: [(&Path, Option<&str>, Option<String>); 4] = [
+        (&normal, Some("main"), None),
+        (&detached, None, Some(oid.trim()[..7].to_owned())),
+        (&linked, Some("wt-branch"), None),
+        (&nested, None, None),
+    ];
+    for (root, branch, detached_at) in cases {
+        let hint = branch_hint(root);
+        assert_eq!(
+            hint.as_ref().and_then(|h| h.branch.as_deref()),
+            branch,
+            "{root:?}"
+        );
+        assert_eq!(hint.and_then(|h| h.detached_at), detached_at, "{root:?}");
+    }
+}

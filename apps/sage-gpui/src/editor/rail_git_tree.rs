@@ -311,10 +311,6 @@ pub fn format_group_count(
     }
 }
 
-pub fn format_branch_changed_label(count: usize, cap: usize, truncated: bool) -> String {
-    format!("{} changed", format_capped_count(count, cap, truncated))
-}
-
 pub fn format_right_pane_changes_count(count: usize, cap: usize, truncated: bool) -> String {
     format!("({})", format_capped_count(count, cap, truncated))
 }

@@ -8,7 +8,6 @@ mod delegation;
 mod error;
 mod ipc;
 mod prompt_mentions;
-pub mod pull_requests;
 mod service;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -29,14 +28,40 @@ pub use attached_context::{
 };
 pub use attached_context_artifact::{ArtifactAnnotationContext, ArtifactAnnotationKind};
 pub use chat_queue::{ChatQueueStore, DurableQueuedPrompt, QueuedPromptStatus};
-pub use delegation::mcp::{
-    AgentsMcpServer, AgentsOrchestrationPort, DelegationPortError, HarnessListing, MessageArgs,
-    SpawnArgs, WaitArgs,
+pub use delegation::mcp::{AgentsMcpServer, AgentsOrchestrationPort, SERVER_INSTRUCTIONS};
+pub use delegation::mcp_transport::{
+    AgentsMcpStopHandle, AgentsMcpTcpHost, run_agents_mcp_bridge_if_requested,
 };
-pub use delegation::mcp_transport::{AgentsMcpTcpHost, run_agents_mcp_bridge_if_requested};
+pub use delegation::observer::DelegationObserver;
+pub use delegation::port::ServiceAgentsPort;
+pub use delegation::runner::{
+    AdmittedHarness, AdmittedModel, ChildOwnerRef, ChildRunner, ChildSteerRequest,
+    ChildTurnRequest, DelegationNotice, DelegationNoticeSink, DispatchMode, DispatchReceipt,
+    RunnerError,
+};
+pub use delegation::schema::agents_mcp_tools;
+pub use delegation::supervisor::DelegationSupervisor;
+pub use delegation::supervisor_handle::DelegationHandle;
+pub use delegation::supervisor_wait::WaitCancelToken;
+pub use delegation::wake::{
+    DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, build_notice_items,
+    commit_pending_subagent_updates, execute_parent_delivery, format_attached_updates,
+    format_wake_notice, prepare_pending_subagent_updates,
+};
+pub use delegation::watchdog::{
+    MODEL_TIMEOUT_SECS, PROGRESS_FLUSH_INTERVAL_SECS, STALL_NOTICE_SECS, TOOL_TIMEOUT_SECS,
+    WatchdogAction, WatchdogActionKind, WatchdogTracker,
+};
+pub use delegation::wire::{
+    AGENTS_PROTOCOL_VERSION, CallerInfo, CancelArgs, CancelResult, CapabilitiesResult,
+    DelegationError, DelegationErrorCode, DelegationLimitsView, DeliveryReceipt,
+    HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities, ListSubthreadsArgs,
+    ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
+    SPAWN_NEXT_GUIDANCE, SpawnArgs, SpawnResult, SubthreadDeliveryView, SubthreadIdentityView,
+    SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
+};
 pub use delegation::{
-    AGENTS_MCP_BRIDGE_ARG, DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadsChangedV1,
-    access_mode_wire, clamp_access_mode, parse_access_mode,
+    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, clamp_access_mode, parse_access_mode,
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
 pub use ipc::{

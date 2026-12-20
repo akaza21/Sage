@@ -199,8 +199,16 @@ fn render_right(
                         format!("Overview ({MOD_KEY}+Alt+O)"),
                         palette,
                     )
-                    .on_click(move |_, _, cx| {
-                        ov_st.update(cx, |s, cx| s.toggle_overview(cx));
+                    .on_click(move |_, window, cx| {
+                        let was_open = ov_st.read(cx).overview_dock.popover_open;
+                        let open_if_collapsed =
+                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                "overview-popover",
+                                was_open,
+                                window,
+                                cx,
+                            );
+                        ov_st.update(cx, |s, cx| s.toggle_overview_with(open_if_collapsed, cx));
                     }),
                 ),
             )

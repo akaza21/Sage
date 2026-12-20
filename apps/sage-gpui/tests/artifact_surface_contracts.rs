@@ -40,9 +40,10 @@ use sage_gpui::agent::artifact_surface::{
     validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, AnnotationMark, ChatScopeSlot, SelectableMarkdown, SelectionCapture,
-    SelectionScope, annotation_mark_ranges, link_annotation_marks, mark_index_from_url,
-    scope_container,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
+    SelectionCapture, SelectionScope, annotation_mark_ranges, format_selection_anchor,
+    link_annotation_marks, link_annotation_marks_with_spans, mark_index_from_url,
+    occurrence_from_anchor, occurrence_index_for_range, scope_container, slice_marks_for_segment,
 };
 
 struct SplitSelectionHarness {
@@ -1239,12 +1240,14 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
     use sage_gpui::shell::WorkbenchView;
     use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 
-    let mark = |quote: &str| AnnotationMark {
-        id: "a1".into(),
+    let mark_occ = |id: &str, quote: &str, occurrence: usize| AnnotationMark {
+        id: id.into(),
         quote: quote.into(),
         comment: "Confirm with QA".into(),
         meta: "You · Open".into(),
+        occurrence,
     };
+    let mark = |quote: &str| mark_occ("a1", quote, 0);
     // (source, quote, linked source): only plain-prose occurrences become hoverable links.
     let cases = [
         (
@@ -1266,6 +1269,76 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         let out = link_annotation_marks(source, &[mark(quote)]);
         assert_eq!(out, linked.unwrap_or(source), "{source:?}");
     }
+    // Repeated quotes target their own occurrence independently, and inline code / bold / prior
+    // mark links share one plain-prose counting domain across capture, linking, and highlighting.
+    assert_eq!(format_selection_anchor(1, 0), "Selection · v1");
+    assert_eq!(format_selection_anchor(2, 1), "Selection · v2 · #2");
+    assert_eq!(occurrence_from_anchor("Selection · v1"), 0);
+    assert_eq!(occurrence_from_anchor("Selection · v2 · #2"), 1);
+    let rep_marks = [
+        mark_occ("a1", "annotation", 0),
+        mark_occ("a2", "annotation", 1),
+    ];
+    let rep_linked = link_annotation_marks("annotation and annotation", &rep_marks);
+    assert_eq!(
+        rep_linked,
+        "[annotation](sage-annotation:0) and [annotation](sage-annotation:1)"
+    );
+    assert_eq!(
+        occurrence_index_for_range(
+            "[annotation](sage-annotation:0) and annotation",
+            "annotation",
+            36
+        ),
+        1
+    );
+    // R2 Repro 1: inline code before two plain-prose occurrences.
+    let code_first = "Use `Review session` here.\n\nReview session one.\n\nReview session two.";
+    let p2_pos = code_first.find("Review session one").unwrap();
+    assert_eq!(
+        occurrence_index_for_range(code_first, "Review session", p2_pos),
+        0
+    );
+    let (linked_one, _) =
+        link_annotation_marks_with_spans(code_first, &[mark_occ("r1", "Review session", 0)]);
+    let p3_pos = linked_one.find("Review session two").unwrap();
+    assert_eq!(
+        occurrence_index_for_range(&linked_one, "Review session", p3_pos),
+        1
+    );
+    let (linked_both, spans_both) = link_annotation_marks_with_spans(
+        code_first,
+        &[
+            mark_occ("r1", "Review session", 0),
+            mark_occ("r2", "Review session", 1),
+        ],
+    );
+    assert!(linked_both.contains("Use `Review session` here."));
+    assert!(linked_both.contains("[Review session](sage-annotation:0) one."));
+    assert!(linked_both.contains("[Review session](sage-annotation:1) two."));
+    // R2 Repro 2: bold-split text before plain-prose occurrence highlights the plain one, not bold.
+    let bold_first = "**Review** session a.\n\nReview session b.";
+    let b_pos = bold_first.find("Review session b").unwrap();
+    assert_eq!(
+        occurrence_index_for_range(bold_first, "Review session", b_pos),
+        0
+    );
+    let (bold_linked, bold_spans) =
+        link_annotation_marks_with_spans(bold_first, &[mark_occ("b1", "Review session", 0)]);
+    assert!(
+        bold_linked.contains("**Review** session a.\n\n[Review session](sage-annotation:0) b.")
+    );
+    let sliced = slice_marks_for_segment(
+        &AnnotationMarks {
+            marks: std::sync::Arc::new(rep_marks.to_vec()),
+            on_click: std::sync::Arc::new(|_, _, _| {}),
+        },
+        "second annotation",
+        "first annotation\n",
+    );
+    assert_eq!(sliced.marks.len(), 1);
+    assert_eq!(sliced.marks[0].id, "a2");
+    assert_eq!(sliced.marks[0].occurrence, 0);
     // Highlight-only quotes still mark the rendered text; overlapping marks never double-paint.
     let rendered = "Ship it Friday and launch";
     let marks = [
@@ -1283,11 +1356,32 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
 
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
+    // Verify RenderedText::range_for_source aligns highlights with linked spans for both R2 repros.
+    {
+        use gpui_component::text::TextViewState;
+        let tv_code = cx.new(|cx| TextViewState::markdown(&linked_both, cx));
+        let tv_bold = cx.new(|cx| TextViewState::markdown(&bold_linked, cx));
+        cx.run_until_parked();
+        let rt_code = tv_code.read_with(cx, |tv, _| tv.rendered_text());
+        let r0 = rt_code
+            .range_for_source(spans_both[0].clone().unwrap())
+            .unwrap();
+        let r1 = rt_code
+            .range_for_source(spans_both[1].clone().unwrap())
+            .unwrap();
+        assert!(rt_code.as_str()[r0.start..].starts_with("Review session one."));
+        assert!(rt_code.as_str()[r1.start..].starts_with("Review session two."));
+        let rt_bold = tv_bold.read_with(cx, |tv, _| tv.rendered_text());
+        let rb = rt_bold
+            .range_for_source(bold_spans[0].clone().unwrap())
+            .unwrap();
+        assert!(rt_bold.as_str()[rb.start..].starts_with("Review session b."));
+    }
     let base = std::env::temp_dir().join(format!("sage-marks-{}", uuid::Uuid::new_v4()));
     let (profile, repo) = (base.join("profile"), base.join("repo"));
     fs::create_dir_all(&profile).unwrap();
     fs::create_dir_all(&repo).unwrap();
-    let rt = BackendRuntime::open_in(profile).unwrap();
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat_id = rt.create_chat(&proj.id).unwrap();
     let quote = "Ship the Friday launch checklist";
@@ -1300,7 +1394,7 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         kind: ArtifactKind::Markdown,
         language: None,
         summary: String::new(),
-        content: format!("{quote} today.\n\nSecond paragraph."),
+        content: format!("{quote} today.\n\n{quote} tomorrow."),
         actionable: false,
         now_ms: 1000,
     })
@@ -1315,6 +1409,44 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         anchor: "Selection · v1".into(),
         comment: "Confirm the date with QA".into(),
         now_ms: 1001,
+    })
+    .unwrap();
+    rt.add_artifact_annotation(&CreateAnnotationInput {
+        id: "note-2".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        artifact_id: "plan".into(),
+        version: Some(1),
+        quote: quote.into(),
+        anchor: "Selection · v1 · #2".into(),
+        comment: "Second occurrence note".into(),
+        now_ms: 1002,
+    })
+    .unwrap();
+    rt.upsert_chat_artifact(&CreateArtifactInput {
+        id: "notes".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        turn_id: None,
+        title: "Release notes".into(),
+        kind: ArtifactKind::Markdown,
+        language: None,
+        summary: String::new(),
+        content: "Keep release notes concise.".into(),
+        actionable: false,
+        now_ms: 1003,
+    })
+    .unwrap();
+    rt.add_artifact_annotation(&CreateAnnotationInput {
+        id: "notes-1".into(),
+        project_id: proj.id.clone(),
+        chat_id: chat_id.clone(),
+        artifact_id: "notes".into(),
+        version: Some(1),
+        quote: "release notes".into(),
+        anchor: "Selection · v1".into(),
+        comment: "Mention migration step".into(),
+        now_ms: 1004,
     })
     .unwrap();
     let state = cx.new(|_| {
@@ -1355,6 +1487,10 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         "hovering the mark shows its comment card"
     );
     assert!(vcx.debug_bounds("rp-art-comments-drawer").is_none());
+    assert!(
+        vcx.debug_bounds("rp-art-send").is_some(),
+        "header Send to Chat is visible while Comments drawer is closed"
+    );
     vcx.simulate_click(on_mark, Modifiers::default());
     settle(vcx);
     assert!(
@@ -1362,8 +1498,172 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         "clicking a mark opens the Comments drawer"
     );
     assert!(
-        vcx.debug_bounds("ann-focused-card").is_some(),
-        "and focuses that comment"
+        vcx.debug_bounds("ann-focused-card").is_some()
+            && vcx.debug_bounds("ann-focused-card-note-1").is_some(),
+        "clicking mark #1 focuses note-1"
+    );
+    assert!(
+        vcx.debug_bounds("rp-art-send").is_none() && vcx.debug_bounds("rp-art-ann-send").is_some(),
+        "VQ2: opening Comments hides duplicate header Send CTA while drawer owns Send"
+    );
+    // Hovering and clicking mark #2 on paragraph 2 shows its hover card and focuses note-2.
+    let on_mark_2 = preview.origin + point(px(14.0 + 40.0), px(14.0 + 42.0));
+    vcx.simulate_mouse_move(on_mark_2, None, Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("annotation-mark-tooltip").is_some(),
+        "hovering mark #2 shows its comment card"
+    );
+    vcx.simulate_click(on_mark_2, Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("ann-focused-card-note-2").is_some()
+            && vcx.debug_bounds("ann-focused-card-note-1").is_none(),
+        "clicking mark #2 must focus specifically note-2"
+    );
+    // Edit note-2 through the real drawer Edit -> Save UI so save_edit_artifact_annotation and
+    // the serialized DB queue are exercised end to end, then verify survival after reopen.
+    let edit_at = vcx
+        .debug_bounds("rp-art-ann-edit-note-2")
+        .expect("edit btn")
+        .center();
+    vcx.simulate_click(edit_at, Modifiers::default());
+    settle(vcx);
+    vcx.simulate_keystrokes("space u p d a t e d");
+    settle(vcx);
+    let save_at = vcx
+        .debug_bounds("ann-edit-save")
+        .expect("save btn")
+        .center();
+    vcx.simulate_click(save_at, Modifiers::default());
+    settle(vcx);
+    // Re-hovering mark #2 after an in-place edit re-renders the URL-cached tooltip from live marks.
+    vcx.simulate_mouse_move(on_mark_2, None, Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("annotation-mark-tooltip").is_some(),
+        "re-hovering mark #2 after editing shows updated hover card"
+    );
+    // Double-clicking Send with no live harness stages feedback ONCE in composer; sending a
+    // second artifact appends its block without overwriting the first artifact's staged feedback.
+    let send_at = vcx.debug_bounds("rp-art-ann-send").expect("send").center();
+    vcx.simulate_click(send_at, Modifiers::default());
+    settle(vcx);
+    // Dismiss bottom-right toasts (which occlude clicks until auto-expired/dismissed) so the
+    // follow-up click genuinely reaches rp-art-ann-send instead of hitting the toast overlay.
+    state.update(vcx, |s, cx| {
+        assert!(
+            s.toasts.iter().any(|t| t
+                .message
+                .contains("Added artifact feedback to chat composer")),
+            "first fallback Send click must report staged-in-composer toast"
+        );
+        s.toasts.clear();
+        cx.notify();
+    });
+    settle(vcx);
+    vcx.simulate_click(send_at, Modifiers::default());
+    settle(vcx);
+    state.update(vcx, |s, cx| {
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| t.message.contains("already in the chat composer")),
+            "second fallback Send click must report already-staged toast"
+        );
+        s.toasts.clear();
+        s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id("notes".into())), cx);
+    });
+    settle(vcx);
+    let send_b = vcx
+        .debug_bounds("rp-art-ann-send")
+        .or_else(|| vcx.debug_bounds("rp-art-send"))
+        .expect("notes send")
+        .center();
+    vcx.simulate_click(send_b, Modifiers::default());
+    settle(vcx);
+    let draft = state.read_with(vcx, |s, _| {
+        s.composer_drafts.get(&chat_id).cloned().unwrap_or_default()
+    });
+    assert_eq!(
+        draft.matches("Review feedback on \"Launch plan\"").count(),
+        1,
+        "double-clicking Send on fallback must keep artifact A staged once: {draft:?}"
+    );
+    assert_eq!(
+        draft
+            .matches("Review feedback on \"Release notes\"")
+            .count(),
+        1,
+        "sending artifact B on fallback must append without replacing artifact A: {draft:?}"
+    );
+    // Poll briefly for the background SQLite persist queue to flush, then reopen BackendRuntime
+    // and rebuild WorkbenchView to confirm both occurrence marks and the edit survive restart.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let reopened = loop {
+        let reopened = BackendRuntime::open_in(profile.clone()).unwrap();
+        let loaded = reopened
+            .read_artifact_with_versions(&proj.id, &chat_id, "plan", None)
+            .unwrap();
+        assert_eq!(
+            loaded.unresolved_annotations.len(),
+            2,
+            "composer fallback must not prematurely resolve open annotations"
+        );
+        if loaded
+            .annotations
+            .iter()
+            .any(|a| a.id == "note-2" && a.comment == "Second occurrence note updated")
+        {
+            assert_eq!(
+                loaded
+                    .annotations
+                    .iter()
+                    .find(|a| a.id == "note-2")
+                    .unwrap()
+                    .anchor,
+                "Selection · v1 · #2"
+            );
+            break reopened;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "UI edit did not persist to SQLite: {:?}",
+            loaded.annotations
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    let state2 = cx.new(|_| {
+        let mut s = WorkbenchState::new(reopened);
+        s.window_mode = Mode::Agent;
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.sidebar_collapsed = true;
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Artifacts;
+        s.right_pane_tabs = vec![RightPaneLens::Artifacts];
+        s
+    });
+    let st_win2 = state2.clone();
+    let (_view2, vcx2) = cx.add_window_view(move |w, cx| WorkbenchView::new(st_win2, w, cx));
+    let wh2 = vcx2.update(|w, _| w.window_handle());
+    vcx2.simulate_window_resize(wh2, gpui::size(px(1280.0), px(720.0)));
+    state2.update(vcx2, |s, cx| {
+        s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id("plan".into())), cx);
+    });
+    settle(vcx2);
+    let preview2 = vcx2.debug_bounds("rp-artifact-preview").expect("preview2");
+    let mark1_2 = preview2.origin + point(px(14.0 + 40.0), px(14.0 + 11.0));
+    let mark2_2 = preview2.origin + point(px(14.0 + 40.0), px(14.0 + 42.0));
+    vcx2.simulate_click(mark1_2, Modifiers::default());
+    settle(vcx2);
+    assert!(vcx2.debug_bounds("ann-focused-card-note-1").is_some());
+    vcx2.simulate_click(mark2_2, Modifiers::default());
+    settle(vcx2);
+    assert!(
+        vcx2.debug_bounds("ann-focused-card-note-2").is_some()
+            && vcx2.debug_bounds("ann-focused-card-note-1").is_none(),
+        "rebuilt WorkbenchView after restart must restore both occurrence marks"
     );
     let _ = fs::remove_dir_all(&base);
 }

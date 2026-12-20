@@ -18,6 +18,8 @@ mod overlays;
 mod overview;
 mod overview_actions;
 mod overview_git;
+pub mod overview_git_model;
+mod overview_git_section;
 mod overview_goal;
 mod overview_model;
 mod overview_sections;
@@ -62,10 +64,7 @@ pub use self::keybindings::{
     ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 use self::overlays::OverlayHost;
-pub(crate) use self::overview::{
-    OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel, render_overview_toggle,
-};
-pub use self::overview_model::overview_unit_count;
+pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
@@ -91,7 +90,6 @@ pub struct WorkbenchView {
     pub(super) last_overlay: Option<ActiveOverlay>,
     last_overview_chat_id: Option<String>,
     last_overview_proj_rev: u64,
-    last_active_project_id: Option<String>,
     pub(super) last_composer_focus_seq: u64,
     pub(super) last_mode: WorkbenchWindowMode,
     last_shell_sig: ShellRenderSig,
@@ -110,7 +108,6 @@ impl WorkbenchView {
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
-        let last_active_project_id = initial.active_project.as_ref().map(|p| p.id.clone());
         let last_composer_focus_seq = initial.composer_focus_seq;
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
@@ -151,7 +148,6 @@ impl WorkbenchView {
                 chat_find_open,
                 lightbox_open,
                 mode,
-                active_proj_id,
                 overview_chat,
                 proj_rev,
                 tray_turn_sig,
@@ -166,7 +162,6 @@ impl WorkbenchView {
                     snap.chat_find_open,
                     snap.lightbox.is_some(),
                     snap.window_mode,
-                    snap.active_project.as_ref().map(|p| p.id.clone()),
                     (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
@@ -192,17 +187,11 @@ impl WorkbenchView {
                     }
                 }
             }
-            if this.last_active_project_id != active_proj_id {
-                this.last_active_project_id = active_proj_id;
-                state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
-            }
-
             if overview_chat.is_some()
                 && (this.last_overview_chat_id != overview_chat
                     || this.last_overview_proj_rev != proj_rev)
             {
                 overview_actions::refresh_overview_terminals(&state, cx);
-                state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
                 this.last_overview_proj_rev = proj_rev;
             }
             this.sync_focus_transitions(
@@ -233,10 +222,7 @@ impl WorkbenchView {
         window.focus(&focus_handle, cx);
         let root_fh = focus_handle.clone();
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
-        state.update(cx, |s, cx| {
-            s.root_focus_handle = Some(root_fh);
-            s.refresh_active_repositories_if_needed(cx);
-        });
+        state.update(cx, |s, _| s.root_focus_handle = Some(root_fh));
         cx.spawn(async move |this, cx| {
             let removed = cx
                 .background_executor()
@@ -276,7 +262,6 @@ impl WorkbenchView {
             last_overlay,
             last_overview_chat_id: None,
             last_overview_proj_rev: 0,
-            last_active_project_id,
             last_composer_focus_seq,
             last_mode,
             last_shell_sig,

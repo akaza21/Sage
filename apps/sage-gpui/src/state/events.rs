@@ -75,9 +75,8 @@ impl WorkbenchState {
             self.overview_terminals_chat_id = None;
             self.sync_right_pane_browser_tabs_for_active_project();
         }
-        if !same_project || !snap.repositories.roots.is_empty() {
-            self.repositories = snap.repositories;
-            self.git_revision = self.git_revision.wrapping_add(1);
+        if !same_project {
+            self.activate_repo_state();
         }
         self.async_refresh.last_rail_refresh = Some(Instant::now());
         self.rail_revision = self.rail_revision.wrapping_add(1);
@@ -167,7 +166,7 @@ impl WorkbenchState {
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
-        self.refresh_chat_pull_requests_cache();
+        self.sync_pull_requests_from_service();
     }
 
     pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
@@ -281,18 +280,12 @@ impl WorkbenchState {
             BackendEvent::PinnedAppsChanged => {
                 self.pinned_apps_rev = self.pinned_apps_rev.wrapping_add(1);
             }
-            BackendEvent::ChatPullRequestsUpdated {
-                chat_id,
-                prs,
-                synced_urls,
-            } => {
-                self.clear_in_flight_pr_urls(&chat_id, &synced_urls);
-                if prs.is_empty() {
-                    self.chat_pull_requests.remove(&chat_id);
-                } else {
-                    self.chat_pull_requests.insert(chat_id, prs);
+            BackendEvent::RepoStateChanged { project_id } => match project_id {
+                Some(project_id) => {
+                    self.apply_repo_snapshot(&project_id);
                 }
-            }
+                None => self.sync_pull_requests_from_service(),
+            },
             BackendEvent::QuotaUpdated(summary) => {
                 self.provider_usage = Some(summary);
             }
