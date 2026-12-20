@@ -68,7 +68,7 @@ impl ChatPurgeStore for Database {
     ) -> AppResult<()> {
         admit(&self.connection())?;
         history_guards(&self.connection())?;
-        let images = {
+        let (images, deleted_chats) = {
             let mut connection = self.write_connection()?;
             let transaction = connection.transaction().db()?;
             admit(&transaction)?;
@@ -81,17 +81,36 @@ impl ChatPurgeStore for Database {
                     .execute_batch(&format!("DROP TRIGGER \"{name}\""))
                     .db()?;
             }
-            let images = take_chat_images(&transaction, project, chat, IMAGE_BATCH)?;
+            let descendants = delegated_descendants(&transaction, project, chat)?;
+            ensure_no_active_descendants(&transaction, project, chat)?;
+            let mut images = Vec::new();
+            for child in &descendants {
+                transaction
+                    .execute(
+                        "UPDATE delegated_subthreads
+                         SET lifecycle='orphaned', state_reason='parentDeleted', wait_reason=NULL,
+                             offered_wake_id=NULL, initial_prompt=NULL
+                         WHERE project_id=?1 AND child_chat_id=?2",
+                        params![project, child],
+                    )
+                    .db()?;
+                images.extend(take_chat_images(&transaction, project, child, IMAGE_BATCH)?);
+                delete_chat_rows(&transaction, project, child)?;
+            }
+            images.extend(take_chat_images(&transaction, project, chat, IMAGE_BATCH)?);
             delete_chat_rows(&transaction, project, chat)?;
             for (_, sql) in guards {
                 transaction.execute_batch(&sql).db()?;
             }
 
             transaction.commit().db()?;
-            images
+            (images, descendants)
         };
 
         remove_image_files(self, &images);
+        for child in &deleted_chats {
+            let _ = self.chat_search_index().delete_chat(project, child);
+        }
         let _ = self.chat_search_index().delete_chat(project, chat);
         crate::private_chat::cleanup_empty(self);
         Ok(())
@@ -179,6 +198,32 @@ fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) ->
     transaction
         .execute(
             "DELETE FROM workbench_tabs WHERE project_id=?1 AND (id=?2 OR (kind='browser' AND json_extract(metadata_json,'$.ownerChatId')=?2))",
+            params![project, chat],
+        )
+        .db()?;
+    transaction
+        .execute(
+            "DELETE FROM delegated_subthreads
+             WHERE project_id=?1 AND (child_chat_id=?2 OR parent_chat_id=?2 OR root_chat_id=?2)",
+            params![project, chat],
+        )
+        .db()?;
+    transaction
+        .execute(
+            "DELETE FROM delegation_requests WHERE project_id=?1 AND parent_chat_id=?2",
+            params![project, chat],
+        )
+        .db()?;
+    transaction
+        .execute(
+            "DELETE FROM delegation_wakes
+             WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)",
+            params![project, chat],
+        )
+        .db()?;
+    transaction
+        .execute(
+            "DELETE FROM delegation_root_counters WHERE project_id=?1 AND root_chat_id=?2",
             params![project, chat],
         )
         .db()?;
@@ -273,6 +318,58 @@ fn release_usage(
         ));
     }
     Ok(())
+}
+
+fn ensure_no_active_descendants(
+    transaction: &Transaction<'_>,
+    project: &str,
+    chat: &str,
+) -> AppResult<()> {
+    let has_active: bool = transaction
+        .query_row(
+            "SELECT EXISTS(
+               SELECT 1 FROM delegated_subthreads d
+               WHERE d.project_id=?1 AND (d.parent_chat_id=?2 OR d.root_chat_id=?2)
+                 AND (
+                   d.lifecycle IN ('queued','starting','running','waiting')
+                   OR (
+                     d.lifecycle <> 'orphaned'
+                     AND EXISTS(
+                       SELECT 1 FROM turns t
+                       WHERE t.project_id=d.project_id AND t.chat_id=d.child_chat_id
+                         AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
+                     )
+                   )
+                 )
+             )",
+            params![project, chat],
+            |row| row.get(0),
+        )
+        .db()?;
+    if has_active {
+        return Err(AppError::InvalidRequest(
+            "Cancel active delegated sub-agents before deleting this Chat".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn delegated_descendants(
+    transaction: &Transaction<'_>,
+    project: &str,
+    chat: &str,
+) -> AppResult<Vec<String>> {
+    let mut stmt = transaction
+        .prepare(
+            "SELECT child_chat_id FROM delegated_subthreads
+             WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
+             ORDER BY depth DESC, created_at DESC",
+        )
+        .db()?;
+    let rows = stmt
+        .query_map(params![project, chat], |row| row.get::<_, String>(0))
+        .db()?;
+    rows.collect::<Result<Vec<_>, _>>().db()
 }
 
 fn history_guards(connection: &Connection) -> AppResult<Vec<(&'static str, String)>> {
