@@ -39,21 +39,16 @@ const BLOCKED_SVG_TAGS: &[&str] = &[
 
 fn has_layer_property(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    for prop in [
-        "mask",
-        "filter",
-        "clip-path",
-        "mix-blend-mode",
-        "isolation",
-        "opacity",
-    ] {
+    for prop in ["mask", "filter", "clip-path", "mix-blend-mode", "isolation"] {
         let mut pos = 0;
         while let Some(rel) = lower[pos..].find(prop) {
-            let (start, end) = (pos + rel, pos + rel + prop.len());
+            let start = pos + rel;
+            let end = start + prop.len();
             let before_ok = start == 0
-                || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'-');
-            let after_ok = bytes
+                || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
+                    && lower.as_bytes()[start - 1] != b'-';
+            let after_ok = lower
+                .as_bytes()
                 .get(end)
                 .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-');
             if before_ok && after_ok {
@@ -61,6 +56,22 @@ fn has_layer_property(raw: &str) -> bool {
             }
             pos = end;
         }
+    }
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("opacity") {
+        let start = pos + rel;
+        let end = start + 7;
+        let before_ok = start == 0
+            || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
+                && lower.as_bytes()[start - 1] != b'-';
+        let after_ok = lower
+            .as_bytes()
+            .get(end)
+            .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-');
+        if before_ok && after_ok {
+            return true;
+        }
+        pos = end;
     }
     false
 }

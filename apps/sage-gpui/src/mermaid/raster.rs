@@ -4,10 +4,142 @@ use std::sync::Arc;
 
 use gpui::{RenderImage, SvgRenderer};
 
-use super::normalize::{LightboxRasterSpec, compute_inline_raster_size};
-use super::svg_safe::{find_svg_open_tag, parse_svg_dimensions, rasterize_svg_at_size};
-pub use super::viewport_raster::{CachedDiagram, rasterize_diagram_for_viewport};
+use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_inline_raster_size};
+use super::svg_safe::{
+    find_svg_open_tag, parse_svg_dimensions, rasterize_svg_at_size, render_image_byte_size,
+    render_parsed_locked,
+};
+pub use super::viewport_raster::CachedDiagram;
+use super::viewport_raster::{
+    bgra_to_render_image, content_hash, downsample_bgra_2x_premultiplied, resolve_parsed_tree,
+};
 use super::{MAX_INPUT_BYTES, render_mermaid, render_mermaid_svg, render_svg_diagram};
+use crate::state::LightboxHiResKey;
+
+pub const VIEWPORT_CONTINUOUS_DEBOUNCE_MS: u64 = 90;
+pub type ViewportStageKey = (u64, usize, bool, bool, u32, u16, u16, bool, u16, i16, i16);
+
+pub const fn viewport_raster_debounce_ms(has_cached: bool, discrete_click: bool) -> u64 {
+    if !has_cached || discrete_click {
+        0
+    } else {
+        VIEWPORT_CONTINUOUS_DEBOUNCE_MS
+    }
+}
+
+pub fn viewport_zoom_key(spec: ViewportRasterSpec) -> u16 {
+    if spec.fit_mode {
+        0
+    } else {
+        (spec.zoom * 100.0).round().clamp(1.0, 4000.0) as u16
+    }
+}
+
+pub fn viewport_crop_bucket(spec: ViewportRasterSpec, plan: ViewportRasterPlan) -> (i16, i16) {
+    if let Some((cx0, cy0, _, _)) = plan.crop {
+        (
+            (cx0 / (spec.stage_w * 0.20).max(32.0)).round() as i16,
+            (cy0 / (spec.stage_h * 0.20).max(32.0)).round() as i16,
+        )
+    } else {
+        (0, 0)
+    }
+}
+
+pub fn make_viewport_stage_key(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    theme_fp: u32,
+    spec: ViewportRasterSpec,
+    plan: ViewportRasterPlan,
+) -> ViewportStageKey {
+    let (cbx, cby) = viewport_crop_bucket(spec, plan);
+    (
+        content_hash(src),
+        src.len(),
+        !raw && dark,
+        raw,
+        theme_fp,
+        plan.px_w.clamp(1, u16::MAX as i32) as u16,
+        plan.px_h.clamp(1, u16::MAX as i32) as u16,
+        spec.fit_mode,
+        viewport_zoom_key(spec),
+        cbx,
+        cby,
+    )
+}
+
+/// Shared exact-pixel Lightbox hi-res key (zero 64 px Fit bucket quantization, `F9`).
+pub fn make_lightbox_hi_res_key(
+    index: usize,
+    src: &str,
+    dark: bool,
+    theme_fp: u32,
+    spec: ViewportRasterSpec,
+    plan: ViewportRasterPlan,
+) -> LightboxHiResKey {
+    let (cbx, cby) = viewport_crop_bucket(spec, plan);
+    (
+        index,
+        src.to_owned(),
+        dark,
+        theme_fp,
+        plan.px_w.clamp(1, u16::MAX as i32) as u16,
+        plan.px_h.clamp(1, u16::MAX as i32) as u16,
+        spec.fit_mode,
+        viewport_zoom_key(spec),
+        cbx,
+        cby,
+    )
+}
+
+/// Unified exact-DPI diagram rasterizer for both framed Artifact Pane and Lightbox viewports.
+pub fn rasterize_diagram_for_viewport(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    spec: ViewportRasterSpec,
+    svg_renderer: &SvgRenderer,
+) -> Result<CachedDiagram, String> {
+    let (tree, width, height, kind, plan) =
+        resolve_parsed_tree(src, raw, dark, spec, svg_renderer)?;
+    let (rw, rh) = if plan.supersample_2x {
+        (plan.px_w.saturating_mul(2), plan.px_h.saturating_mul(2))
+    } else {
+        (plan.px_w, plan.px_h)
+    };
+    let (raw_img, raw_bytes) = render_parsed_locked(&tree, rw, rh, svg_renderer)?;
+    let (render_image, byte_size) = if plan.supersample_2x {
+        let down = raw_img.as_bytes(0).and_then(|bgra| {
+            downsample_bgra_2x_premultiplied(bgra, plan.px_w as usize, plan.px_h as usize)
+        });
+        drop(raw_img);
+        if let Some(bgra) = down
+            && let Some(img) = bgra_to_render_image(
+                plan.px_w as u32,
+                plan.px_h as u32,
+                &bgra,
+                svg_renderer.clone(),
+            )
+        {
+            let bytes = render_image_byte_size(&img);
+            (img, bytes)
+        } else {
+            render_parsed_locked(&tree, plan.px_w, plan.px_h, svg_renderer)?
+        }
+    } else {
+        (raw_img, raw_bytes)
+    };
+    Ok(CachedDiagram {
+        render_image,
+        width,
+        height,
+        byte_size,
+        kind,
+        crop: plan.crop,
+    })
+}
 
 /// Computes the intrinsic SVG `(width, height)` of a Mermaid or raw SVG diagram (`T3`/`V7`).
 pub(super) fn compute_diagram_natural_size(
@@ -59,17 +191,6 @@ pub fn rasterize_diagram_for_inline(
     })
 }
 
-/// Re-rasterizes a Mermaid or raw SVG diagram at exact viewport resolution (Artifact Pane / Lightbox).
-pub fn rasterize_diagram_for_lightbox_view(
-    src: &str,
-    raw: bool,
-    dark: bool,
-    spec: LightboxRasterSpec,
-    svg: &SvgRenderer,
-) -> Result<CachedDiagram, String> {
-    rasterize_diagram_for_viewport(src, raw, dark, spec, svg)
-}
-
 pub fn rasterize_diagram_for_lightbox(
     src: &str,
     raw: bool,
@@ -77,11 +198,11 @@ pub fn rasterize_diagram_for_lightbox(
     scale_factor: f32,
     svg: &SvgRenderer,
 ) -> Result<Arc<RenderImage>, String> {
-    rasterize_diagram_for_lightbox_view(
+    rasterize_diagram_for_viewport(
         src,
         raw,
         dark,
-        LightboxRasterSpec::default_fit(scale_factor),
+        ViewportRasterSpec::default_fit(scale_factor),
         svg,
     )
     .map(|d| d.render_image)

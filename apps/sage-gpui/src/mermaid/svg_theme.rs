@@ -154,7 +154,7 @@ fn style_node_rect_radius(elem: &str) -> String {
     out
 }
 
-fn insert_text_font_weight_tag(tag: &str, weight: &str, out: &mut String) -> bool {
+fn insert_text_font_weight_tag(tag: &str, out: &mut String) -> bool {
     if tag.contains("font-weight=") {
         out.push_str(tag);
         return false;
@@ -166,14 +166,12 @@ fn insert_text_font_weight_tag(tag: &str, weight: &str, out: &mut String) -> boo
         gt
     };
     out.push_str(&tag[..insert_at]);
-    out.push_str(" font-weight=\"");
-    out.push_str(weight);
-    out.push('"');
+    out.push_str(" font-weight=\"500\"");
     out.push_str(&tag[insert_at..]);
     true
 }
 
-fn ensure_text_font_weight(slice: &str, weight: &str) -> (String, bool) {
+fn ensure_text_font_weight(slice: &str) -> (String, bool) {
     if !slice.contains("<text ") {
         return (slice.to_owned(), false);
     }
@@ -187,7 +185,7 @@ fn ensure_text_font_weight(slice: &str, weight: &str) -> (String, bool) {
             out.push_str(after);
             return (out, changed);
         };
-        changed |= insert_text_font_weight_tag(&after[..=gt], weight, &mut out);
+        changed |= insert_text_font_weight_tag(&after[..=gt], &mut out);
         rest = &after[gt + 1..];
     }
     out.push_str(rest);
@@ -199,11 +197,7 @@ fn ensure_text_font_weight(slice: &str, weight: &str) -> (String, bool) {
 /// top of both edges and nodes with a unified borderless page-background knock-out (`D1`).
 /// Labels inside a `<g transform=...>` are upgraded in place and preserved even when no root label
 /// is hoisted.
-fn hoist_edge_labels_with_node_theme(
-    svg: &str,
-    node_theme: Option<(&str, &str)>,
-    weight: &str,
-) -> String {
+fn hoist_edge_labels_with_node_theme(svg: &str, node_theme: Option<(&str, &str)>) -> String {
     let Some(close_svg) = svg.rfind("</svg>") else {
         return svg.to_owned();
     };
@@ -226,8 +220,7 @@ fn hoist_edge_labels_with_node_theme(
                 && head[i..].starts_with("<g class=\"edgeLabel\"")
                 && let Some(close_rel) = find_matching_group_close(&head[i..])
             {
-                let (styled_grp, grp_changed) =
-                    ensure_text_font_weight(&head[i..i + close_rel], weight);
+                let (styled_grp, grp_changed) = ensure_text_font_weight(&head[i..i + close_rel]);
                 hoisted.push_str(&styled_grp);
                 modified |= grp_changed;
                 i += close_rel;
@@ -280,7 +273,7 @@ fn hoist_edge_labels_with_node_theme(
         if head[i..].starts_with("<text ")
             && let Some(gt_rel) = head[i..].find('>')
         {
-            modified |= insert_text_font_weight_tag(&head[i..=i + gt_rel], weight, &mut kept);
+            modified |= insert_text_font_weight_tag(&head[i..=i + gt_rel], &mut kept);
             i += gt_rel + 1;
             continue;
         }
@@ -381,20 +374,9 @@ fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
 /// `<image>` tags with safe inline vector person icons (`P3-3`), and hoists edge labels above
 /// nodes so labels never get clipped beneath adjacent node boxes.
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
-    inject_mermaid_theme_css_with_weight(svg, dark, false)
-}
-
-/// Variant of [`inject_mermaid_theme_css`] selecting Semibold (`600`, resolving to native
-/// `Segoe UI Semibold` on Windows) when `bold_small_text` is enabled (`shown_scale < 0.75`).
-pub fn inject_mermaid_theme_css_with_weight(
-    svg: &str,
-    dark: bool,
-    bold_small_text: bool,
-) -> String {
     let t = diagram_theme_hex(dark);
-    let weight = if bold_small_text { "600" } else { "500" };
     let css = format!(
-        "<style>.node rect{{fill:{};stroke:{};}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:{weight};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
+        "<style>.node rect{{fill:{};stroke:{};}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
         t.node_fill, t.node_border, t.edge, t.edge, t.text, t.edge_label_bg,
     );
     let Some(gt) = svg.find('>') else {
@@ -405,10 +387,11 @@ pub fn inject_mermaid_theme_css_with_weight(
     out.push_str(&css);
     out.push_str(&svg[gt + 1..]);
     let cleaned = replace_mermaid_image_tags(&out, &t.text);
-    hoist_edge_labels_with_node_theme(&cleaned, Some((&t.node_fill, &t.node_border)), weight)
+    hoist_edge_labels_with_node_theme(&cleaned, Some((&t.node_fill, &t.node_border)))
 }
 
-/// Switches injected Mermaid text weight between `500` and `600` without re-running Mermaid layout.
+/// Switches injected Mermaid text weight between `500` and `600` (Semibold, native
+/// `Segoe UI Semibold` on Windows when `shown_scale < 0.75`) without re-running Mermaid layout.
 pub(super) fn apply_mermaid_text_weight(svg: &[u8], bold_small_text: bool) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(svg) else {
         return svg.to_vec();

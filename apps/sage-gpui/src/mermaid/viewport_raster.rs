@@ -11,14 +11,13 @@ use gpui::{Image, ImageFormat, ParsedSvg, RenderImage, SvgRenderer};
 use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_viewport_raster_plan};
 use super::svg_safe::{
     find_svg_open_tag, parse_svg_dimensions, parse_svg_locked, parse_viewbox_rect,
-    rasterize_svg_at_size, render_image_byte_size, render_parsed_locked,
 };
 use super::svg_theme::apply_mermaid_text_weight;
 use super::{render_mermaid_svg, render_svg_diagram};
 
 pub const PARSED_SVG_LRU_CAP: usize = 4;
 pub const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
-pub const VIEWPORT_CONTINUOUS_DEBOUNCE_MS: u64 = 90;
+const BYTES_PER_SHAPED_GLYPH: usize = 1536;
 
 #[derive(Clone)]
 pub struct CachedDiagram {
@@ -40,9 +39,12 @@ pub struct ParsedSvgCacheKey {
     pub bold_small_text: bool,
 }
 
+type CropKey = (i32, i32, i32, i32);
+
 #[derive(Clone)]
 struct ParsedSvgEntry {
-    parsed: Arc<ParsedSvg>,
+    parsed: Option<Arc<ParsedSvg>>,
+    last_crop: Option<(CropKey, Arc<ParsedSvg>)>,
     svg: Arc<Vec<u8>>,
     width: f32,
     height: f32,
@@ -70,7 +72,6 @@ impl ParsedSvgLru {
         let item = self.entries.remove(pos)?;
         let out = item.1.clone();
         self.entries.push_back(item);
-        self.hits = self.hits.saturating_add(1);
         Some(out)
     }
 
@@ -107,11 +108,74 @@ impl ParsedSvgLru {
     }
 }
 
+/// Estimates `usvg::Tree` + SVG byte footprint from source size and shaped `<text>` glyph count
+/// (`usvg` expands every glyph into vector paths) so label-heavy diagrams stay bounded (`F6`).
+fn estimate_parsed_svg_bytes(svg: &[u8]) -> usize {
+    let text_chars = std::str::from_utf8(svg).map_or(0usize, |s| {
+        let mut count = 0usize;
+        let mut rest = s;
+        while let Some(pos) = rest.find("<text") {
+            let after = &rest[pos + 5..];
+            let Some(end) = after.find("</text>") else {
+                break;
+            };
+            let mut in_tag = true;
+            for ch in after[..end].chars() {
+                if ch == '<' {
+                    in_tag = true;
+                } else if ch == '>' {
+                    in_tag = false;
+                } else if !in_tag && !ch.is_whitespace() {
+                    count += 1;
+                }
+            }
+            rest = &after[end + 7..];
+        }
+        count
+    });
+    svg.len()
+        .saturating_mul(6)
+        .saturating_add(text_chars.saturating_mul(BYTES_PER_SHAPED_GLYPH))
+        .max(64 * 1024)
+}
+
+/// Returns `(entries, estimated_bytes, hits, misses)` for the bounded `ParsedSvg` LRU cache.
 pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
     let g = parsed_lru().lock().unwrap_or_else(|e| e.into_inner());
     (g.entries.len(), g.total_bytes, g.hits, g.misses)
 }
 
+/// Returns the exact SVG bytes cached and parsed by the viewport rasterizer for `(src, raw, dark, bold)`.
+pub fn cached_parsed_svg_bytes(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    bold_small_text: bool,
+) -> Option<Vec<u8>> {
+    let theme_fp = if raw {
+        0
+    } else {
+        crate::theme::active_diagram_theme_fingerprint(dark)
+    };
+    let key = ParsedSvgCacheKey {
+        content_hash: content_hash(src),
+        content_len: src.len(),
+        dark: !raw && dark,
+        raw,
+        theme_fp,
+        bold_small_text: !raw && bold_small_text,
+    };
+    parsed_lru()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entries
+        .iter()
+        .rev()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.svg.as_ref().clone())
+}
+
+/// Clears the bounded `ParsedSvg` LRU cache and resets hit/miss counters.
 pub fn clear_parsed_svg_cache() {
     *parsed_lru().lock().unwrap_or_else(|e| e.into_inner()) = ParsedSvgLru::default();
 }
@@ -217,7 +281,7 @@ fn strip_open_attr(tag: &str, name: &str) -> String {
     tag.to_owned()
 }
 
-pub(super) fn crop_svg_viewbox(svg: &[u8], crop: (f32, f32, f32, f32)) -> Option<Vec<u8>> {
+fn crop_svg_viewbox(svg: &[u8], crop: (f32, f32, f32, f32)) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(svg).ok()?;
     let (start, end) = find_svg_open_tag(text)?;
     let orig_tag = &text[start..=end];
@@ -246,19 +310,29 @@ pub(super) fn crop_svg_viewbox(svg: &[u8], crop: (f32, f32, f32, f32)) -> Option
             &cleaned[..close_idx],
             insert,
             &cleaned[close_idx..],
-            &text[end + 1..]
+            &text[end + 1..],
         )
         .into_bytes(),
     )
 }
 
-fn resolve_parsed_svg(
+fn quantize_crop(c: (f32, f32, f32, f32)) -> CropKey {
+    (
+        (c.0 * 100.0).round() as i32,
+        (c.1 * 100.0).round() as i32,
+        (c.2 * 100.0).round() as i32,
+        (c.3 * 100.0).round() as i32,
+    )
+}
+
+/// Resolves cached SVG + `ParsedSvg` without double-parsing cropped cold misses (`F7`).
+pub(super) fn resolve_parsed_tree(
     src: &str,
     raw: bool,
     dark: bool,
     spec: ViewportRasterSpec,
     svg_renderer: &SvgRenderer,
-) -> Result<(ParsedSvgEntry, ViewportRasterPlan), String> {
+) -> Result<(Arc<ParsedSvg>, f32, f32, &'static str, ViewportRasterPlan), String> {
     let theme_fp = if raw {
         0
     } else {
@@ -291,135 +365,52 @@ fn resolve_parsed_svg(
         bold_small_text: !raw && plan.bold_small_text,
         ..probe
     };
-    if let Some(hit) = parsed_lru()
+    let mut entry = parsed_lru()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_exact(key)
-    {
-        return Ok((hit, plan));
-    }
-    let svg_bytes = if raw {
-        base_svg
+        .unwrap_or_else(|| {
+            let svg = if raw {
+                base_svg
+            } else {
+                Arc::new(apply_mermaid_text_weight(&base_svg, key.bold_small_text))
+            };
+            ParsedSvgEntry {
+                parsed: None,
+                last_crop: None,
+                estimated_bytes: estimate_parsed_svg_bytes(&svg),
+                svg,
+                width,
+                height,
+                kind,
+            }
+        });
+    let (tree, hit) = if let Some(crop) = plan.crop {
+        let qk = quantize_crop(crop);
+        if let Some((ck, ref cached_tree)) = entry.last_crop
+            && ck == qk
+        {
+            (Arc::clone(cached_tree), true)
+        } else {
+            let cropped = crop_svg_viewbox(&entry.svg, crop);
+            let bytes = cropped.as_deref().unwrap_or(&entry.svg);
+            let parsed = Arc::new(parse_svg_locked(bytes, svg_renderer)?);
+            entry.last_crop = Some((qk, Arc::clone(&parsed)));
+            (parsed, false)
+        }
+    } else if let Some(ref cached_tree) = entry.parsed {
+        (Arc::clone(cached_tree), true)
     } else {
-        Arc::new(apply_mermaid_text_weight(&base_svg, key.bold_small_text))
-    };
-    let entry = ParsedSvgEntry {
-        parsed: Arc::new(parse_svg_locked(&svg_bytes, svg_renderer)?),
-        estimated_bytes: svg_bytes.len().saturating_mul(5).max(64 * 1024),
-        svg: svg_bytes,
-        width,
-        height,
-        kind,
+        let parsed = Arc::new(parse_svg_locked(&entry.svg, svg_renderer)?);
+        entry.parsed = Some(Arc::clone(&parsed));
+        (parsed, false)
     };
     let mut g = parsed_lru().lock().unwrap_or_else(|e| e.into_inner());
-    g.misses = g.misses.saturating_add(1);
-    g.insert(key, entry.clone());
-    Ok((entry, plan))
-}
-
-/// Unified exact-DPI diagram rasterizer for both framed Artifact Pane and Lightbox viewports.
-pub fn rasterize_diagram_for_viewport(
-    src: &str,
-    raw: bool,
-    dark: bool,
-    spec: ViewportRasterSpec,
-    svg_renderer: &SvgRenderer,
-) -> Result<CachedDiagram, String> {
-    let (entry, plan) = resolve_parsed_svg(src, raw, dark, spec, svg_renderer)?;
-    let (rw, rh) = if plan.supersample_2x {
-        (plan.px_w.saturating_mul(2), plan.px_h.saturating_mul(2))
+    if hit {
+        g.hits = g.hits.saturating_add(1);
     } else {
-        (plan.px_w, plan.px_h)
-    };
-    let (raw_img, raw_bytes, applied_crop) = if let Some(crop) = plan.crop
-        && let Some(cropped_svg) = crop_svg_viewbox(&entry.svg, crop)
-    {
-        let (img, bytes) = rasterize_svg_at_size(&cropped_svg, rw, rh, svg_renderer)?;
-        (img, bytes, Some(crop))
-    } else {
-        let (img, bytes) = render_parsed_locked(&entry.parsed, rw, rh, svg_renderer)?;
-        (img, bytes, None)
-    };
-    let (render_image, byte_size) = if plan.supersample_2x {
-        let down = raw_img.as_bytes(0).and_then(|bgra| {
-            downsample_bgra_2x_premultiplied(bgra, plan.px_w as usize, plan.px_h as usize)
-        });
-        drop(raw_img);
-        if let Some(bgra) = down
-            && let Some(img) = bgra_to_render_image(
-                plan.px_w as u32,
-                plan.px_h as u32,
-                &bgra,
-                svg_renderer.clone(),
-            )
-        {
-            let bytes = render_image_byte_size(&img);
-            (img, bytes)
-        } else {
-            render_parsed_locked(&entry.parsed, plan.px_w, plan.px_h, svg_renderer)?
-        }
-    } else {
-        (raw_img, raw_bytes)
-    };
-    Ok(CachedDiagram {
-        render_image,
-        width: entry.width,
-        height: entry.height,
-        byte_size,
-        kind: entry.kind,
-        crop: applied_crop,
-    })
-}
-
-pub const fn viewport_raster_debounce_ms(has_cached: bool, discrete_click: bool) -> u64 {
-    if !has_cached || discrete_click {
-        0
-    } else {
-        VIEWPORT_CONTINUOUS_DEBOUNCE_MS
+        g.misses = g.misses.saturating_add(1);
     }
-}
-
-pub fn viewport_zoom_key(spec: ViewportRasterSpec) -> u16 {
-    if spec.fit_mode {
-        0
-    } else {
-        (spec.zoom * 100.0).round().clamp(1.0, 4000.0) as u16
-    }
-}
-
-pub fn viewport_crop_bucket(spec: ViewportRasterSpec, plan: ViewportRasterPlan) -> (i16, i16) {
-    if let Some((cx0, cy0, _, _)) = plan.crop {
-        (
-            (cx0 / (spec.stage_w * 0.20).max(32.0)).round() as i16,
-            (cy0 / (spec.stage_h * 0.20).max(32.0)).round() as i16,
-        )
-    } else {
-        (0, 0)
-    }
-}
-
-pub type ViewportStageKey = (u64, usize, bool, bool, u32, u16, u16, bool, u16, i16, i16);
-
-pub fn make_viewport_stage_key(
-    src: &str,
-    raw: bool,
-    dark: bool,
-    theme_fp: u32,
-    spec: ViewportRasterSpec,
-    plan: ViewportRasterPlan,
-) -> ViewportStageKey {
-    let (cbx, cby) = viewport_crop_bucket(spec, plan);
-    (
-        content_hash(src),
-        src.len(),
-        !raw && dark,
-        raw,
-        theme_fp,
-        plan.px_w.clamp(1, u16::MAX as i32) as u16,
-        plan.px_h.clamp(1, u16::MAX as i32) as u16,
-        spec.fit_mode,
-        viewport_zoom_key(spec),
-        cbx,
-        cby,
-    )
+    g.insert(key, entry);
+    Ok((tree, width, height, kind, plan))
 }

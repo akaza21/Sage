@@ -9,9 +9,10 @@ pub mod markdown;
 pub mod media;
 mod media_av;
 
-use gpui::{AnyElement, Entity};
+use gpui::{AnyElement, App, Entity, IntoElement, RenderOnce, ViewElement, Window};
 
 use super::canvas::{DiagramCanvasOptions, render_diagram_canvas_with_options};
+use super::viewport_pool::{release_all_viewport_rasters, viewport_raster_pool_bytes};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -161,6 +162,23 @@ impl ArtifactViewerOptions {
     }
 }
 
+struct ReleaseViewportRastersOnRender(AnyElement);
+
+impl RenderOnce for ReleaseViewportRastersOnRender {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        release_all_viewport_rasters(cx);
+        self.0
+    }
+}
+
+fn maybe_release_artifact_viewport(inline_in_chat: bool, el: AnyElement) -> AnyElement {
+    if !inline_in_chat && viewport_raster_pool_bytes() > 0 {
+        ViewElement::new(ReleaseViewportRastersOnRender(el)).into_any_element()
+    } else {
+        el
+    }
+}
+
 /// Dispatches `ArtifactViewerInput` to its dedicated pure/modular GPUI viewer.
 pub fn render_artifact_viewer(
     input: ArtifactViewerInput<'_>,
@@ -168,9 +186,10 @@ pub fn render_artifact_viewer(
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
+    let inline = opts.inline_in_chat;
     match input {
         ArtifactViewerInput::Mermaid { source } => {
-            let canvas_opts = if opts.inline_in_chat {
+            let canvas_opts = if inline {
                 DiagramCanvasOptions::inline_chat(opts.id, source, false)
             } else {
                 DiagramCanvasOptions::artifact_pane(opts.id, source, false, &opts.title)
@@ -178,44 +197,53 @@ pub fn render_artifact_viewer(
             render_diagram_canvas_with_options(canvas_opts, state, p)
         }
         ArtifactViewerInput::Svg { source } => {
-            let canvas_opts = if opts.inline_in_chat {
+            let canvas_opts = if inline {
                 DiagramCanvasOptions::inline_chat(opts.id, source, true)
             } else {
                 DiagramCanvasOptions::artifact_pane(opts.id, source, true, &opts.title)
             };
             render_diagram_canvas_with_options(canvas_opts, state, p)
         }
-        ArtifactViewerInput::Markdown { source } => {
-            render_markdown_viewer(opts.id, opts.title, source, state, p)
-        }
-        ArtifactViewerInput::Csv { source, delimiter } => {
-            render_csv_viewer(opts.id, opts.title, source, delimiter, state, p)
-        }
-        ArtifactViewerInput::Code { source, language } => {
-            render_code_viewer(opts.id, opts.title, source, language, Some(480.0), state, p)
-        }
+        ArtifactViewerInput::Markdown { source } => maybe_release_artifact_viewport(
+            inline,
+            render_markdown_viewer(opts.id, opts.title, source, state, p),
+        ),
+        ArtifactViewerInput::Csv { source, delimiter } => maybe_release_artifact_viewport(
+            inline,
+            render_csv_viewer(opts.id, opts.title, source, delimiter, state, p),
+        ),
+        ArtifactViewerInput::Code { source, language } => maybe_release_artifact_viewport(
+            inline,
+            render_code_viewer(opts.id, opts.title, source, language, Some(480.0), state, p),
+        ),
         ArtifactViewerInput::Image {
             label,
             bytes,
             data_url,
             mime,
             dimensions,
-        } => render_image_viewer(opts.id, label, bytes, data_url, mime, dimensions, state, p),
+        } => maybe_release_artifact_viewport(
+            inline,
+            render_image_viewer(opts.id, label, bytes, data_url, mime, dimensions, state, p),
+        ),
         ArtifactViewerInput::Audio {
             title,
             format,
             duration_secs,
             byte_len,
             source_url,
-        } => render_audio_viewer(
-            opts.id,
-            title,
-            format,
-            duration_secs,
-            byte_len,
-            source_url,
-            state,
-            p,
+        } => maybe_release_artifact_viewport(
+            inline,
+            render_audio_viewer(
+                opts.id,
+                title,
+                format,
+                duration_secs,
+                byte_len,
+                source_url,
+                state,
+                p,
+            ),
         ),
         ArtifactViewerInput::Video {
             title,
@@ -224,16 +252,19 @@ pub fn render_artifact_viewer(
             dimensions,
             byte_len,
             source_url,
-        } => render_video_viewer(
-            opts.id,
-            title,
-            format,
-            duration_secs,
-            dimensions,
-            byte_len,
-            source_url,
-            state,
-            p,
+        } => maybe_release_artifact_viewport(
+            inline,
+            render_video_viewer(
+                opts.id,
+                title,
+                format,
+                duration_secs,
+                dimensions,
+                byte_len,
+                source_url,
+                state,
+                p,
+            ),
         ),
     }
 }

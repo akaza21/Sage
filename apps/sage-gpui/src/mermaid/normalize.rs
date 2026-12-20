@@ -1,17 +1,21 @@
 //! Mermaid source normalization (edge-label quote stripping), high-contrast theme SVG styling,
 //! and readable minimum display-scale math for wide flowcharts (`S-21`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use mermaid_rs_renderer::Graph;
 
 use super::svg_safe::MAX_DISPLAY_H;
 pub use super::svg_safe::MAX_SVG_DIMENSION;
 pub use super::svg_theme::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex,
-    inject_mermaid_theme_css, inject_mermaid_theme_css_with_weight,
+    inject_mermaid_theme_css,
 };
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
 
+pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_INLINE_RASTER_EDGE: f32 = 4096.0;
+pub const MAX_INLINE_DISPLAY_EDGE: f32 = MAX_INLINE_RASTER_EDGE;
 pub const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
 pub const MAX_LIGHTBOX_RASTER_EDGE: f32 = 4096.0;
 pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 8_000_000.0;
@@ -20,6 +24,16 @@ pub const HOVER_GUTTER_H: f32 = 26.0;
 pub const DIAGRAM_NATURAL_FONT_PX: f32 = 14.0;
 pub const MIN_READABLE_FONT_PX: f32 = 12.0;
 const VIEWPORT_STAGE_PAD_PX: f32 = 12.0;
+
+static SHARED_VIEWPORT_POOL_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn shared_viewport_pool_bytes() -> usize {
+    SHARED_VIEWPORT_POOL_BYTES.load(Ordering::Acquire)
+}
+
+pub(super) fn set_shared_viewport_pool_bytes(bytes: usize) {
+    SHARED_VIEWPORT_POOL_BYTES.store(bytes, Ordering::Release);
+}
 
 /// Viewport, zoom, and pan parameters for exact-DPI diagram rasterization across both
 /// framed Artifact Pane (`!frameless`) and Expand Lightbox (`DIAGRAM-FIT-1`).
@@ -33,8 +47,6 @@ pub struct ViewportRasterSpec {
     pub pan_y: f32,
     pub scale_factor: f32,
 }
-
-pub type LightboxRasterSpec = ViewportRasterSpec;
 
 impl ViewportRasterSpec {
     pub fn default_fit(scale_factor: f32) -> Self {
@@ -73,8 +85,6 @@ pub struct ViewportRasterPlan {
     pub bold_small_text: bool,
     pub crop: Option<(f32, f32, f32, f32)>,
 }
-
-pub type LightboxRasterPlan = ViewportRasterPlan;
 
 /// Computes the initial Lightbox open state (`O1(b)`):
 /// - Picks the larger of Fit (never upscaling past 100%) and the smallest readable scale keeping
@@ -135,20 +145,25 @@ fn clamp_raster_pixels(mut px_w: f32, mut px_h: f32, max_edge: f32, max_pixels: 
     )
 }
 
-/// Computes inline CSS display dimensions `(disp_w, disp_h)` at natural 1.0 scale (never
-/// shrinking below 1.0 and never upscaling, matching ChatGPT diagrams) (`D1`).
+/// Computes inline CSS display dimensions `(disp_w, disp_h)` at natural 1.0 scale while
+/// clamping proportionally to `MAX_INLINE_DISPLAY_EDGE` (4096 px) so uncropped inline rasters
+/// never upscale past 1:1 or inflate chat height (`F2`).
 pub fn compute_inline_display_size(intrinsic_w: f32, intrinsic_h: f32) -> (f32, f32) {
-    (
-        intrinsic_w.clamp(1.0, MAX_SVG_DIMENSION),
-        intrinsic_h.clamp(1.0, MAX_SVG_DIMENSION),
-    )
+    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
+    let max_side = w.max(h);
+    if max_side > MAX_INLINE_DISPLAY_EDGE {
+        let s = MAX_INLINE_DISPLAY_EDGE / max_side;
+        ((w * s).max(1.0), (h * s).max(1.0))
+    } else {
+        (w, h)
+    }
 }
 
 /// Returns the exact off-viewport placeholder height matching the live rendered body plus the
 /// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`D1`/`L3`).
 pub fn inline_placeholder_height(intrinsic_h: f32, max_display_h: f32, frameless: bool) -> f32 {
     if frameless {
-        intrinsic_h.clamp(1.0, MAX_SVG_DIMENSION) + HOVER_GUTTER_H
+        intrinsic_h.clamp(1.0, MAX_INLINE_DISPLAY_EDGE) + HOVER_GUTTER_H
     } else {
         let cap = max_display_h.clamp(200.0, MAX_DISPLAY_H);
         (intrinsic_h + 24.0).clamp(120.0, cap) + HOVER_GUTTER_H
@@ -173,16 +188,12 @@ pub fn compute_inline_raster_size(
 }
 
 fn supersample_2x_eligible(shown_scale: f32, px_w: i32, px_h: i32) -> bool {
-    let (w2, h2, max_e) = (
-        px_w.max(0) as u64 * 2,
-        px_h.max(0) as u64 * 2,
-        MAX_LIGHTBOX_RASTER_EDGE as u64,
-    );
+    let (w2, h2) = (px_w.max(0) as u64 * 2, px_h.max(0) as u64 * 2);
     shown_scale < SUPERSAMPLE_SCALE_THRESHOLD
         && px_w > 0
         && px_h > 0
-        && w2 <= max_e
-        && h2 <= max_e
+        && w2 <= MAX_LIGHTBOX_RASTER_EDGE as u64
+        && h2 <= MAX_LIGHTBOX_RASTER_EDGE as u64
         && w2.saturating_mul(h2) <= MAX_LIGHTBOX_RASTER_PIXELS as u64
 }
 
@@ -253,8 +264,6 @@ pub fn compute_viewport_raster_plan(
     }
 }
 
-pub use compute_viewport_raster_plan as compute_lightbox_raster_plan;
-
 /// Computed display sizing for a diagram inside a `DiagramCanvas` viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DiagramDisplayLayout {
@@ -279,31 +288,22 @@ pub fn compute_diagram_display_layout(
 ) -> DiagramDisplayLayout {
     let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
     let (aw, ah) = (avail_w.max(160.0), avail_h.max(96.0));
-    let raw_fit = (aw / w).min(ah / h).min(1.0);
-    if fit_mode {
-        let display_width = (w * raw_fit).max(1.0);
-        let display_height = (h * raw_fit).max(1.0);
-        DiagramDisplayLayout {
-            base_width: w,
-            base_height: h,
-            display_width,
-            display_height,
-            effective_scale: raw_fit,
-            overflows_viewport: false,
-        }
+    let effective_scale = if fit_mode {
+        (aw / w).min(ah / h).min(1.0)
     } else {
-        let effective_scale = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        let display_width = (w * effective_scale).max(1.0);
-        let display_height = (h * effective_scale).max(1.0);
-        let overflows_viewport = display_width > aw + 1.0 || display_height > ah + 1.0;
-        DiagramDisplayLayout {
-            base_width: w,
-            base_height: h,
-            display_width,
-            display_height,
-            effective_scale,
-            overflows_viewport,
-        }
+        zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    };
+    let (display_width, display_height) = (
+        (w * effective_scale).max(1.0),
+        (h * effective_scale).max(1.0),
+    );
+    DiagramDisplayLayout {
+        base_width: w,
+        base_height: h,
+        display_width,
+        display_height,
+        effective_scale,
+        overflows_viewport: !fit_mode && (display_width > aw + 1.0 || display_height > ah + 1.0),
     }
 }
 

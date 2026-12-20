@@ -47,17 +47,19 @@ pub use markdown::{
 };
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
-    DiagramThemeHex, LightboxOpenView, LightboxRasterPlan, LightboxRasterSpec,
-    MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS, MAX_SVG_DIMENSION, MIN_READABLE_FONT_PX,
+    DiagramThemeHex, LightboxOpenView, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS,
+    MAX_LIGHTBOX_RASTER_PIXELS, MAX_SVG_DIMENSION, MIN_READABLE_FONT_PX,
     SUPERSAMPLE_SCALE_THRESHOLD, ViewportRasterPlan, ViewportRasterSpec,
     compute_diagram_display_layout, compute_inline_display_size, compute_inline_raster_size,
-    compute_lightbox_open_view, compute_lightbox_raster_plan, compute_viewport_raster_plan,
-    diagram_theme_hex, inject_mermaid_theme_css, inject_mermaid_theme_css_with_weight,
-    inline_placeholder_height, normalize_mermaid_source, strip_edge_label_quotes,
+    compute_lightbox_open_view, compute_viewport_raster_plan, diagram_theme_hex,
+    inject_mermaid_theme_css, inline_placeholder_height, normalize_mermaid_source,
+    strip_edge_label_quotes,
 };
 pub use raster::{
-    CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
-    rasterize_diagram_for_lightbox_view, rasterize_diagram_for_viewport,
+    CachedDiagram, DiagramRasterSpec, VIEWPORT_CONTINUOUS_DEBOUNCE_MS, ViewportStageKey,
+    make_lightbox_hi_res_key, make_viewport_stage_key, rasterize_diagram_for_inline,
+    rasterize_diagram_for_lightbox, rasterize_diagram_for_viewport, viewport_crop_bucket,
+    viewport_raster_debounce_ms, viewport_zoom_key,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
@@ -69,10 +71,9 @@ pub use viewport_pool::{
     release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
 };
 pub use viewport_raster::{
-    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey,
-    VIEWPORT_CONTINUOUS_DEBOUNCE_MS, ViewportStageKey, bgra_to_render_image,
-    clear_parsed_svg_cache, downsample_bgra_2x_premultiplied, make_viewport_stage_key,
-    parsed_svg_cache_stats, viewport_crop_bucket, viewport_raster_debounce_ms, viewport_zoom_key,
+    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, bgra_to_render_image,
+    cached_parsed_svg_bytes, clear_parsed_svg_cache, downsample_bgra_2x_premultiplied,
+    parsed_svg_cache_stats,
 };
 pub use zoom_pan::ZoomPanState;
 

@@ -164,22 +164,8 @@ impl RenderOnce for LightboxView {
             };
             let plan = crate::mermaid::compute_viewport_raster_plan(nat.0, nat.1, spec);
             exact_plan = Some(plan);
-            let px_w_k = plan.px_w.clamp(1, u16::MAX as i32) as u16;
-            let px_h_k = plan.px_h.clamp(1, u16::MAX as i32) as u16;
-            let zoom_q = crate::mermaid::viewport_zoom_key(spec);
-            let (cbx, cby) = crate::mermaid::viewport_crop_bucket(spec, plan);
-            let want = (
-                cur,
-                src.clone(),
-                p.is_dark,
-                theme_fp,
-                px_w_k,
-                px_h_k,
-                vp.fit_mode,
-                zoom_q,
-                cbx,
-                cby,
-            );
+            let want =
+                crate::mermaid::make_lightbox_hi_res_key(cur, src, p.is_dark, theme_fp, spec, plan);
             let exact_match = cached_same_diagram.is_some_and(|d| d.key == want);
             let discrete_click = track.read(cx).last_discrete_gen != stage_discrete_gen;
             if discrete_click {

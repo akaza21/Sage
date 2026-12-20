@@ -594,7 +594,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         fit_pct < 85,
         "O1(a): wide sequence Fit must show real scale %, got {fit_pct}%"
     );
-    let lb_spec = sage_gpui::mermaid::LightboxRasterSpec {
+    let lb_spec = sage_gpui::mermaid::ViewportRasterSpec {
         stage_w: 1056.0,
         stage_h: 680.0,
         fit_mode: true,
@@ -603,7 +603,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         pan_y: 0.0,
         scale_factor: 1.5,
     };
-    let wide_lb = sage_gpui::mermaid::rasterize_diagram_for_lightbox_view(
+    let wide_lb = sage_gpui::mermaid::rasterize_diagram_for_viewport(
         wide_seq, false, true, lb_spec, &renderer,
     )
     .expect("wide sequence lightbox raster");
@@ -613,14 +613,14 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         "O1(c): wide sequence lightbox raster width ({}) must match avail_w * scale",
         wide_lb.render_image.size(0).width.0
     );
-    let zoomed_spec = sage_gpui::mermaid::LightboxRasterSpec {
+    let zoomed_spec = sage_gpui::mermaid::ViewportRasterSpec {
         fit_mode: false,
         zoom: 4.0,
         pan_x: 400.0,
         pan_y: 120.0,
         ..lb_spec
     };
-    let zoomed_lb = sage_gpui::mermaid::rasterize_diagram_for_lightbox_view(
+    let zoomed_lb = sage_gpui::mermaid::rasterize_diagram_for_viewport(
         wide_seq,
         false,
         true,

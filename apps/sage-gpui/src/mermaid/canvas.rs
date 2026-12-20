@@ -14,8 +14,10 @@ use super::canvas_header::{
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
 use super::highlight::ScrollbarMode;
-use super::normalize::{HOVER_GUTTER_H, compute_inline_display_size, inline_placeholder_height};
-use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
+use super::normalize::{
+    HOVER_GUTTER_H, MAX_INLINE_DISPLAY_EDGE, compute_inline_display_size, inline_placeholder_height,
+};
+use super::svg_safe::MAX_DISPLAY_H;
 use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
@@ -110,9 +112,10 @@ impl RenderOnce for DiagramCanvasView {
             ),
             DiagramMode::Diagram if !in_viewport => div()
                 .w_full()
-                .h(px(
-                    last_height_px.clamp(HOVER_GUTTER_H, MAX_SVG_DIMENSION + HOVER_GUTTER_H)
-                ))
+                .h(px(last_height_px.clamp(
+                    HOVER_GUTTER_H,
+                    MAX_INLINE_DISPLAY_EDGE + HOVER_GUTTER_H,
+                )))
                 .into_any_element(),
             DiagramMode::Diagram => render_diagram_body(
                 DiagramBodyCtx {
@@ -244,7 +247,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
             })
             .w_full()
             .h(px(
-                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_SVG_DIMENSION)
+                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_INLINE_DISPLAY_EDGE)
             ))
             .justify_center()
             .items_center()
