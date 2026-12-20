@@ -349,6 +349,8 @@ pub(super) fn render_turn(
                 expanded,
                 slot_tag,
                 item_id: turn.id.as_str(),
+                chat_id: ctx.chat_id,
+                turn_id: turn.id.as_str(),
             },
             pane,
             &pane_ref.state,

@@ -33,8 +33,16 @@ pub(super) fn render_file_list(
             d.max_h(px(128.0)).border_b_1().border_color(p.hairline)
         });
 
+    let st = pane.state.read(cx);
+    let multi_root = st.has_multiple_roots();
     for (idx, ch) in changes.iter().enumerate() {
         let (name, dir) = split_path(&ch.resource.relative_path);
+        let root_badge = multi_root
+            .then(|| {
+                st.root_display_name(&ch.resource.root_id)
+                    .map(str::to_owned)
+            })
+            .flatten();
         let (badge, tone) = crate::state::git_status_badge(&ch.worktree_status, &ch.index_status);
         let badge_fg = tone.color(p);
         let ent = cx.entity();
@@ -70,6 +78,19 @@ pub(super) fn render_file_list(
                         .text_color(badge_fg)
                         .child(badge),
                 )
+                .when_some(root_badge, |d, rn| {
+                    d.child(
+                        div()
+                            .px(px(4.0))
+                            .py(px(1.0))
+                            .flex_shrink_0()
+                            .rounded(px(4.0))
+                            .bg(p.fill_soft)
+                            .text_size(px(10.0))
+                            .text_color(p.text_muted)
+                            .child(rn),
+                    )
+                })
                 .child(
                     h_flex()
                         .flex_1()

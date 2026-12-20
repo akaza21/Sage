@@ -17,11 +17,10 @@ use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
-use super::worker_dispatch::WorkerCtx;
+use super::worker_dispatch::{WorkerCtx, enqueue_worker_command};
 
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
-const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 500;
 
 #[derive(Default)]
@@ -99,51 +98,8 @@ impl SessionWorker {
         if s.shutdown {
             return;
         }
-        use WorkerCommand as C;
-        if matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload) {
-            (s.pending_scroll.dx, s.pending_scroll.dy) = (0.0, 0.0);
-            s.pending_cmds.retain(|(_, e)| {
-                matches!(
-                    e,
-                    C::Autofill { .. }
-                        | C::SetScreencast(_)
-                        | C::SetViewport(_)
-                        | C::SetColorScheme(_)
-                )
-            });
-        } else if matches!(
-            &cmd,
-            C::CommentPickElement { .. } | C::CommentPickArea { .. }
-        ) {
-            s.pending_cmds
-                .retain(|(_, c)| !matches!(c, C::CommentHover(_, _)));
-        } else if is_pointer_move(&cmd) {
-            s.pending_cmds.retain(|(_, c)| !is_pointer_move(c));
-        } else if matches!(
-            &cmd,
-            C::SetViewport(_)
-                | C::SetColorScheme(_)
-                | C::Find { step: 0, .. }
-                | C::ClearFind
-                | C::SetScreencast(_)
-                | C::SetFrozen(_)
-                | C::SetMuted(_)
-                | C::CommentHover(_, _)
-                | C::SetConsoleSubscribed(_)
-        ) {
-            let tag = std::mem::discriminant(&cmd);
-            s.pending_cmds
-                .retain(|(_, c)| std::mem::discriminant(c) != tag);
-        }
-        if s.pending_cmds.len() >= MAX_QUEUED_CMDS
-            && let Some(pos) = s
-                .pending_cmds
-                .iter()
-                .position(|(_, c)| !matches!(c, C::Autofill { .. } | C::SetScreencast(_)))
-        {
-            s.pending_cmds.remove(pos);
-        }
-        s.pending_cmds.push_back((seq, cmd));
+        let s_ref = &mut *s;
+        enqueue_worker_command(&mut s_ref.pending_cmds, &mut s_ref.pending_scroll, seq, cmd);
         drop(s);
         self.wake();
     }
@@ -182,16 +138,6 @@ impl SessionWorker {
 }
 
 struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, LiveBusSlot, WorkerOutbox);
-
-fn is_pointer_move(cmd: &WorkerCommand) -> bool {
-    matches!(
-        cmd,
-        WorkerCommand::Pointer {
-            kind: "mouseMoved",
-            ..
-        }
-    )
-}
 
 fn clamp_title_wait(session: &ChromiumSession, base: Duration) -> Duration {
     session.title_poll_wait().map_or(base, |tw| base.min(tw))

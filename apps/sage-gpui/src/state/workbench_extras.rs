@@ -344,21 +344,40 @@ impl WorkbenchState {
             .collect()
     }
 
+    /// Returns `(resolved_turn_id, edited_files)` strictly scoped to `chat_id` and `filter`.
+    pub fn chat_edited_files_for(
+        &self,
+        chat_id: &str,
+        filter: super::ChatTurnFilter<'_>,
+    ) -> (Option<String>, Vec<sage_domain::repository::FileChange>) {
+        if self.active_project.is_none() {
+            return (None, Vec::new());
+        }
+        let Some(loaded) = self.chat_pages.get(chat_id) else {
+            return (None, Vec::new());
+        };
+        let (turn_id, entries) = super::chat_edited_files_for_filter(
+            loaded.page.turns.as_slice(),
+            filter,
+            &self.flattened_repo_changes(),
+            0,
+        );
+        (turn_id, entries.into_iter().map(|e| e.change).collect())
+    }
+
     /// Returns file edits strictly belonging to the active chat, enriched with live Git line stats.
     pub fn active_chat_edited_files(
         &self,
         last_turn_only: bool,
     ) -> Vec<sage_domain::repository::FileChange> {
-        let Some(pid) = self.active_project.as_ref().map(|p| p.id.as_str()) else {
+        let Some(cid) = self.active_chat_id.as_deref() else {
             return Vec::new();
         };
-        let Some(loaded) = self
-            .active_chat_id
-            .as_deref()
-            .and_then(|cid| self.chat_pages.get(cid))
-        else {
-            return Vec::new();
+        let filter = if last_turn_only {
+            super::ChatTurnFilter::LatestEditingTurn
+        } else {
+            super::ChatTurnFilter::AllTurns
         };
-        super::chat_edited_files(pid, loaded, last_turn_only, &self.flattened_repo_changes())
+        self.chat_edited_files_for(cid, filter).1
     }
 }

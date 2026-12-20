@@ -1,7 +1,7 @@
 //! Live GPU PNG preview surface (click, scroll, DOM Annotate), idle, and loading renderers.
 
 use gpui::{
-    AnyElement, Bounds, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
+    AnyElement, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
     Point, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled, Window, canvas, div,
     img, prelude::FluentBuilder as _, px,
@@ -10,6 +10,7 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
 use crate::theme::SagePalette;
 
+use super::notify_bounds_change;
 use super::preview_fallback::render_browser_error_page;
 use super::warm_start::SelectionIntent;
 use super::{BrowserPane, EngineSurface, LiveFrame};
@@ -56,8 +57,10 @@ pub(super) fn render_preview_surface(
             .into_any_element();
     }
 
+    let is_live = matches!(pane.surface, EngineSurface::Live(_));
     let surface_bounds = pane.surface_bounds.clone();
     let measured_layout = pane.measured_layout.clone();
+    let pending_wake = pane.pending_wake_capture;
     let entity = cx.entity();
     let base = v_flex()
         .id("browser-preview-scroll")
@@ -70,14 +73,23 @@ pub(super) fn render_preview_surface(
             canvas(
                 move |bounds, window, cx| {
                     surface_bounds.set(Some(bounds));
-                    notify_bounds_change(bounds, window, &measured_layout, &entity, cx);
+                    if !is_live {
+                        notify_bounds_change(
+                            bounds,
+                            window,
+                            &measured_layout,
+                            &entity,
+                            pending_wake,
+                            cx,
+                        );
+                    }
                 },
                 |_, _, _, _| {},
             )
             .absolute()
             .inset_0(),
         );
-    if matches!(pane.surface, EngineSurface::Live(_)) {
+    if is_live {
         base.child(content).into_any_element()
     } else {
         base.overflow_y_scrollbar()
@@ -94,12 +106,14 @@ fn render_live_frame(
 ) -> AnyElement {
     let bounds_cell = pane.frame_bounds.clone();
     let measured_layout = pane.measured_layout.clone();
+    let pending_wake = pane.pending_wake_capture;
     let preview_focus = pane.preview_focus.clone();
     let entity = cx.entity();
     let prepaint_entity = entity.clone();
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
     let draw_w = frame.draw_width.max(1.0);
     let draw_h = frame.draw_height.max(1.0);
+    let frame_bg = pane.live_frame_backdrop(frame, p.window);
     let hit = FrameHitMap {
         draw: (draw_w, draw_h),
         vp: (vw, vh),
@@ -120,7 +134,7 @@ fn render_live_frame(
                 .flex_1()
                 .min_h(px(260.0))
                 .w_full()
-                .bg(p.window)
+                .bg(frame_bg)
                 .overflow_hidden()
                 .when(commenting, |d| d.cursor_crosshair())
                 .when(!commenting, |d| d.cursor_pointer())
@@ -289,6 +303,7 @@ fn render_live_frame(
                                 window,
                                 &measured_layout,
                                 &prepaint_entity,
+                                pending_wake,
                                 cx,
                             );
                         },
@@ -336,32 +351,6 @@ fn render_live_frame(
                 }),
         )
         .into_any_element()
-}
-
-type MeasuredLayoutCell = std::rc::Rc<std::cell::Cell<Option<(u32, u32, u32)>>>;
-
-fn notify_bounds_change(
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    measured_layout: &MeasuredLayoutCell,
-    entity: &gpui::Entity<BrowserPane>,
-    cx: &mut gpui::App,
-) {
-    let w = f32::from(bounds.size.width).round().max(0.0) as u32;
-    let h = f32::from(bounds.size.height).round().max(0.0) as u32;
-    let scale_x100 = (window.scale_factor() * 100.0).round().max(100.0) as u32;
-    if w < 160 || h < 160 {
-        return;
-    }
-    let key = (w, h, scale_x100);
-    if measured_layout.get() != Some(key) {
-        measured_layout.set(Some(key));
-        let ent = entity.clone();
-        let scale = f64::from(scale_x100) / 100.0;
-        window.defer(cx, move |_, cx| {
-            ent.update(cx, |pane, cx| pane.on_measured_bounds_changed(scale, cx));
-        });
-    }
 }
 
 #[derive(Clone, Copy)]
