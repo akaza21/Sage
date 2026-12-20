@@ -1537,6 +1537,13 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         .center();
     vcx.simulate_click(save_at, Modifiers::default());
     settle(vcx);
+    // Re-hovering mark #2 after an in-place edit re-renders the URL-cached tooltip from live marks.
+    vcx.simulate_mouse_move(on_mark_2, None, Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("annotation-mark-tooltip").is_some(),
+        "re-hovering mark #2 after editing shows updated hover card"
+    );
     // Double-clicking Send with no live harness stages feedback ONCE in composer; sending a
     // second artifact appends its block without overwriting the first artifact's staged feedback.
     let send_at = vcx.debug_bounds("rp-art-ann-send").expect("send").center();

@@ -370,18 +370,25 @@ pub(crate) fn sync_annotation_mark_highlights(
     applied.update(cx, |a, _| *a = Some(next));
 }
 
-/// Hover card for a mark link: comment text above its author/status line.
+/// Hover card for a mark link: comment text above its author/status line. Reads from `live_marks`
+/// on each paint so `TextView`'s URL-cached tooltip reflects in-place comment edits immediately.
 pub(crate) fn mark_tooltip(
     url: &SharedString,
-    marks: &[AnnotationMark],
+    live_marks: &Entity<Arc<Vec<AnnotationMark>>>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let Some(mark) = mark_index_from_url(url).and_then(|i| marks.get(i)).cloned() else {
+    let Some(idx) = mark_index_from_url(url) else {
         return Tooltip::new(url.clone()).build(window, cx);
     };
+    let live_marks = live_marks.clone();
     Tooltip::element(move |_, cx| {
         let muted = cx.theme().muted_foreground;
+        let mark = live_marks.read(cx).get(idx).cloned();
+        let (comment, meta) = mark.map_or_else(
+            || (String::new(), String::new()),
+            |m| (m.comment, format!("{} · Click to open in Comments", m.meta)),
+        );
         v_flex()
             .debug_selector(|| "annotation-mark-tooltip".into())
             .max_w(px(240.0))
@@ -391,14 +398,9 @@ pub(crate) fn mark_tooltip(
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_normal()
-                    .child(mark.comment.clone()),
+                    .child(comment),
             )
-            .child(
-                div()
-                    .text_size(px(10.5))
-                    .text_color(muted)
-                    .child(format!("{} · Click to open in Comments", mark.meta)),
-            )
+            .child(div().text_size(px(10.5)).text_color(muted).child(meta))
     })
     .build(window, cx)
 }

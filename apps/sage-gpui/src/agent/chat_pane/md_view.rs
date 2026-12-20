@@ -3,6 +3,7 @@
 //! annotation marks (`annotations::marks`).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
@@ -11,8 +12,8 @@ use gpui::{
 use gpui_component::text::{TextView, TextViewState};
 
 use super::annotations::marks::{
-    AnnotationMarks, link_annotation_marks_with_spans, mark_index_from_url, mark_tooltip,
-    occurrence_index_for_range, sync_annotation_mark_highlights,
+    AnnotationMark, AnnotationMarks, link_annotation_marks_with_spans, mark_index_from_url,
+    mark_tooltip, occurrence_index_for_range, sync_annotation_mark_highlights,
 };
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{
@@ -169,6 +170,17 @@ impl RenderOnce for SelectableMarkdown {
                 cx,
             );
         }
+        let live_marks = self.marks.as_ref().map(|m| {
+            let slot = window.use_keyed_state(
+                SharedString::from(format!("smd-mark-live/{}", self.id)),
+                cx,
+                |_, _| Arc::<Vec<AnnotationMark>>::default(),
+            );
+            if *slot.read(cx) != m.marks {
+                slot.update(cx, |cur, _| *cur = Arc::clone(&m.marks));
+            }
+            slot
+        });
         if let Some(m) = &self.marks {
             sync_annotation_mark_highlights(
                 &self.id,
@@ -190,6 +202,7 @@ impl RenderOnce for SelectableMarkdown {
                 self.reveal_scroll,
                 self.state,
                 self.marks,
+                live_marks,
             ))
     }
 }
@@ -205,9 +218,9 @@ fn build_markdown_text_view(
     reveal_scroll: Option<ScrollHandle>,
     state: Option<Entity<WorkbenchState>>,
     marks: Option<AnnotationMarks>,
+    live_marks: Option<Entity<Arc<Vec<AnnotationMark>>>>,
 ) -> AnyElement {
     let link_state = state.clone();
-    let tip_marks = marks.as_ref().map(|m| m.marks.clone());
     let routes_clicks = state.is_some() || marks.is_some();
     TextView::new(tv_state)
         .selectable(selectable)
@@ -234,7 +247,7 @@ fn build_markdown_text_view(
                 }
             })
         })
-        .when_some(tip_marks, |tv, marks| {
+        .when_some(live_marks, |tv, marks| {
             tv.link_tooltip(move |url, window, cx| mark_tooltip(url, &marks, window, cx))
         })
         .when_some(reveal_scroll, |tv, handle| {
