@@ -12,9 +12,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+use sage_acp_core::authentic_descendant_file;
 use sage_acp_core::{
-    DiscoverySource, DisplayVersionCache, InstalledHarness, authentic_descendant_file,
-    authentic_harness_file, discover_installed_harness_presence_with_overrides,
+    DiscoverySource, DisplayVersionCache, InstalledHarness, authentic_harness_file,
+    discover_installed_harness_presence_with_overrides,
     enrich_installed_harness_versions_each_with_sources, revalidate_harness_version,
     validate_override_file,
 };
@@ -266,4 +268,60 @@ fn local_path_lookup_rejects_unc_and_traversal_while_resolving_local_binary() {
         );
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
+    use sage_acp_core::{
+        InstallLayout, discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
+        unix_npm_global_roots,
+    };
+
+    let tmp = temp_dir("nvm-roots");
+    for major in 10..46u32 {
+        fs::create_dir_all(tmp.join(format!(".nvm/versions/node/v{major}.0.0/bin"))).unwrap();
+    }
+    fs::create_dir_all(tmp.join(".nvm/alias")).unwrap();
+    fs::write(tmp.join(".nvm/alias/default"), "v20\n").unwrap();
+    let nvm = discover_nvm_node_bins(&tmp);
+    let v20 = tmp.join(".nvm/versions/node/v20.0.0/bin");
+    let v45 = tmp.join(".nvm/versions/node/v45.0.0/bin");
+    assert_eq!(nvm.len(), 4);
+    assert_eq!(nvm[0], v20, "alias/default must take priority");
+    assert_eq!(
+        nvm[1], v45,
+        "newest semver must not be dropped past 32 dirs"
+    );
+
+    let h = Path::new("/Users/tester");
+    let roots = unix_known_install_roots(
+        InstallLayout::NpmGlobal,
+        Some(h),
+        Some(Path::new("/opt/npm")),
+        &nvm,
+    );
+    for rel in [
+        ".local/bin",
+        ".npm-global/bin",
+        "Library/pnpm",
+        ".volta/bin",
+        ".bun/bin",
+        ".cargo/bin",
+    ] {
+        assert!(roots.contains(&h.join(rel)));
+    }
+    assert!(
+        ["/opt/homebrew/bin", "/usr/local/bin", "/opt/npm/bin"]
+            .iter()
+            .all(|p| roots.contains(&PathBuf::from(p)))
+    );
+    assert!(roots.contains(&v20));
+    assert_eq!(
+        unix_node_candidate_roots(Some(h), &nvm)[0],
+        PathBuf::from("/opt/homebrew/bin")
+    );
+    assert!(
+        unix_npm_global_roots(Some(h), None, &nvm).contains(&v20.parent().unwrap().join("lib"))
+    );
+    let _ = fs::remove_dir_all(&tmp);
 }

@@ -26,7 +26,8 @@ const _: () = assert!(TREE_HEADROOM + MAX_PARALLEL_JOBS * PROCESSES_PER_JOB <= M
 
 #[cfg(not(windows))]
 use std::io;
-use std::time::Duration;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(windows))]
 use tokio::process::Child;
@@ -38,26 +39,32 @@ pub use windows::{CREATION_FLAGS, ProcessTree};
 use crate::process_group::ProcessGroup;
 
 #[cfg(unix)]
-pub struct ProcessTree(Option<ProcessGroup>);
+pub struct ProcessTree {
+    group: Option<ProcessGroup>,
+    root_reaped: AtomicBool,
+}
 
 #[cfg(unix)]
 impl ProcessTree {
     pub fn contain(child: &Child) -> io::Result<Self> {
-        Ok(Self(child.id().and_then(|p| ProcessGroup::led_by(p).ok())))
+        Ok(Self {
+            group: child.id().and_then(|p| ProcessGroup::led_by(p).ok()),
+            root_reaped: AtomicBool::new(false),
+        })
     }
-    pub fn contain_blocking(child: &std::process::Child) -> io::Result<Self> {
-        Ok(Self(ProcessGroup::led_by(child.id()).ok()))
+    /// Disarms group signalling once the root process has been reaped so a
+    /// recycled PGID can never be signalled.
+    pub fn mark_root_reaped(&self) {
+        self.root_reaped.store(true, Ordering::Release);
     }
     pub fn terminate(&self) -> bool {
-        self.0.as_ref().is_some_and(ProcessGroup::terminate)
-    }
-    pub fn terminate_gracefully(&self, grace: Duration) -> bool {
-        self.0
-            .as_ref()
-            .is_some_and(|g| g.terminate_gracefully(grace))
+        if self.root_reaped.load(Ordering::Acquire) {
+            return false;
+        }
+        self.group.as_ref().is_some_and(ProcessGroup::terminate)
     }
     pub fn is_empty(&self) -> bool {
-        self.0.as_ref().is_none_or(ProcessGroup::is_empty)
+        self.group.as_ref().is_none_or(ProcessGroup::is_empty)
     }
     pub fn close(self) {}
 }
@@ -117,14 +124,12 @@ mod windows {
             Ok(Self(job))
         }
 
+        /// No-op on Windows: Job Object handles are kernel-owned and immune to PID reuse.
+        pub fn mark_root_reaped(&self) {}
+
         /// Terminates every process in the tree; true when the job accepted it.
         pub fn terminate(&self) -> bool {
             self.0.terminate().is_ok()
-        }
-
-        /// Terminates every process in the Job Object (Windows Jobs have no POSIX SIGTERM).
-        pub fn terminate_gracefully(&self, _grace: super::Duration) -> bool {
-            self.terminate()
         }
 
         /// Closes the job handle; kill-on-close ends anything still running.

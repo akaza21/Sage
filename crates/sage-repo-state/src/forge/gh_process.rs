@@ -98,10 +98,9 @@ impl GhConfig {
 
 /// Ordered macOS/Unix fallback directories for locating `gh` from minimal `.app` `PATH`.
 pub fn macos_gh_fallback_dirs(home: Option<&Path>) -> Vec<PathBuf> {
-    let mut dirs = vec![
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
+    let mut dirs = ["/opt/homebrew/bin", "/usr/local/bin"]
+        .map(PathBuf::from)
+        .to_vec();
     if let Some(h) = home.filter(|p| !p.as_os_str().is_empty()) {
         dirs.push(h.join(".local/bin"));
     }
@@ -119,12 +118,13 @@ pub fn resolve_gh_program_with_fallbacks(
     if program != Path::new("gh") {
         return program.to_path_buf();
     }
-    let path_dirs: Vec<PathBuf> = path_var
-        .map(|v| std::env::split_paths(v).collect())
-        .unwrap_or_default();
-    path_dirs
-        .iter()
-        .chain(fallback_dirs.iter())
+    path_var
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|d| {
+            !d.as_os_str().is_empty() && (d.is_absolute() || d.to_string_lossy().starts_with('/'))
+        })
+        .chain(fallback_dirs.iter().cloned())
         .map(|dir| dir.join("gh"))
         .find(|candidate| is_file(candidate))
         .unwrap_or_else(|| program.to_path_buf())

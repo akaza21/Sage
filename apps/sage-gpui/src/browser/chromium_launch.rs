@@ -39,8 +39,10 @@ impl PipedProcess {
             if let Some(group) = self.group.take() {
                 group.terminate_gracefully(UNIX_GROUP_TERM_GRACE);
             }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            if self.child.try_wait().ok().flatten().is_none() {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
         }
     }
 }

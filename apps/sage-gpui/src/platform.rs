@@ -27,20 +27,13 @@ impl TargetPlatform {
 }
 
 pub const MOD_KEY: &str = label("Cmd", "Ctrl");
-
-pub const fn choose(
-    platform: TargetPlatform,
-    mac: &'static str,
-    other: &'static str,
-) -> &'static str {
-    if platform.is_macos() { mac } else { other }
+pub const fn choose(p: TargetPlatform, mac: &'static str, other: &'static str) -> &'static str {
+    if p.is_macos() { mac } else { other }
 }
-
 pub const fn label(mac: &'static str, other: &'static str) -> &'static str {
     choose(TargetPlatform::CURRENT, mac, other)
 }
 
-/// Formats a shortcut label for `platform` (`Ctrl+` -> `Cmd+`, `Alt+Left/Right` -> `Cmd+[/]`).
 pub fn format_shortcut_for(platform: TargetPlatform, windows_label: &str) -> String {
     if !platform.is_macos() {
         return windows_label.to_owned();
@@ -59,8 +52,10 @@ pub fn format_shortcut_for(platform: TargetPlatform, windows_label: &str) -> Str
 }
 
 pub fn back_to_chat_tooltip(chat_title: &str, platform: TargetPlatform) -> String {
-    let chord = choose(platform, "Cmd+[", "Alt+Left");
-    format!("Back to {chat_title} ({chord})")
+    format!(
+        "Back to {chat_title} ({})",
+        choose(platform, "Cmd+[", "Alt+Left")
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,7 +70,7 @@ pub const fn titlebar_chrome(platform: TargetPlatform) -> TitlebarChrome {
     let mac = platform.is_macos();
     TitlebarChrome {
         height_px: 40.0,
-        traffic_light_position: if mac { Some((12.0, 14.0)) } else { None },
+        traffic_light_position: if mac { Some((12.0, 12.0)) } else { None },
         left_inset_px: if mac { 74.0 } else { 0.0 },
         show_custom_window_controls: !mac,
     }
@@ -92,80 +87,67 @@ pub struct ChromiumDiscoveryEnv {
 impl ChromiumDiscoveryEnv {
     pub fn from_process_env() -> Self {
         let env = |k| std::env::var_os(k).map(PathBuf::from);
-        let windows_roots = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
-            .into_iter()
-            .filter_map(env)
-            .collect();
-        let path_dirs = std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).collect())
-            .unwrap_or_default();
         Self {
             override_path: env("SAGE_CHROMIUM_PATH"),
             home: env("HOME"),
-            windows_roots,
-            path_dirs,
+            windows_roots: ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+                .into_iter()
+                .filter_map(env)
+                .collect(),
+            path_dirs: std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).collect())
+                .unwrap_or_default(),
         }
     }
 }
+
+const MAC_BUNDLES: &[&str] = &[
+    "Google Chrome.app/Contents/MacOS/Google Chrome",
+    "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "Brave Browser.app/Contents/MacOS/Brave Browser",
+    "Chromium.app/Contents/MacOS/Chromium",
+    "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+];
+const WIN_CHROMIUM: &[&str] = &[
+    r"Google\Chrome\Application\chrome.exe",
+    r"Chromium\Application\chrome.exe",
+    r"Microsoft\Edge\Application\msedge.exe",
+];
+const LINUX_CHROMIUM: &[&str] = &[
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+];
 
 pub fn chromium_binary_candidates(
     platform: TargetPlatform,
     env: &ChromiumDiscoveryEnv,
 ) -> Vec<PathBuf> {
-    let non_empty = |p: &&PathBuf| !p.as_os_str().is_empty();
-    let mut out: Vec<PathBuf> = env
-        .override_path
-        .iter()
-        .filter(non_empty)
-        .cloned()
-        .collect();
+    let ok = |p: &&PathBuf| !p.as_os_str().is_empty();
+    let mut out: Vec<PathBuf> = env.override_path.iter().filter(ok).cloned().collect();
     match platform {
         TargetPlatform::MacOs => {
-            let user = env
-                .home
-                .as_ref()
-                .filter(non_empty)
-                .map(|h| h.join("Applications"));
-            for b in [
-                "Google Chrome.app/Contents/MacOS/Google Chrome",
-                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                "Brave Browser.app/Contents/MacOS/Brave Browser",
-                "Chromium.app/Contents/MacOS/Chromium",
-                "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-            ] {
+            let user = env.home.as_ref().filter(ok).map(|h| h.join("Applications"));
+            for b in MAC_BUNDLES {
                 out.push(PathBuf::from("/Applications").join(b));
                 out.extend(user.iter().map(|d| d.join(b)));
             }
         }
         TargetPlatform::Windows => {
-            for rel in [
-                r"Google\Chrome\Application\chrome.exe",
-                r"Chromium\Application\chrome.exe",
-                r"Microsoft\Edge\Application\msedge.exe",
-            ] {
-                out.extend(
-                    env.windows_roots
-                        .iter()
-                        .filter(non_empty)
-                        .map(|r| r.join(rel)),
-                );
+            for rel in WIN_CHROMIUM {
+                out.extend(env.windows_roots.iter().filter(ok).map(|r| r.join(rel)));
             }
         }
         TargetPlatform::Linux => {
-            let bins = [
-                "chromium",
-                "chromium-browser",
-                "google-chrome",
-                "google-chrome-stable",
-                "microsoft-edge",
-                "microsoft-edge-stable",
-            ];
             for dir in env
                 .path_dirs
                 .iter()
                 .filter(|d| d.is_absolute() || d.to_string_lossy().starts_with('/'))
             {
-                out.extend(bins.iter().map(|n| dir.join(n)));
+                out.extend(LINUX_CHROMIUM.iter().map(|n| dir.join(n)));
             }
         }
     }

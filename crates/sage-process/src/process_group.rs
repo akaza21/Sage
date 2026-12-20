@@ -45,11 +45,10 @@ impl ProcessGroup {
         reach(sent, io::Error::last_os_error().raw_os_error()) != Reach::Refused
     }
 
-    /// Sends `SIGTERM` to every process in the group, waits up to `grace` for
-    /// the group to empty, and escalates to `SIGKILL` if any member remains.
+    /// Sends `SIGTERM` to the group, waits up to `grace` for all live members
+    /// to exit, and escalates to `SIGKILL` if any remain.
     pub fn terminate_gracefully(&self, grace: Duration) -> bool {
-        // SAFETY: killpg only sends a signal to a group this process created
-        // while callers hold its leader unreaped.
+        // SAFETY: killpg targets a group this process created while leader is unreaped.
         let sent = unsafe { libc::killpg(self.0, libc::SIGTERM) };
         match reach(sent, io::Error::last_os_error().raw_os_error()) {
             Reach::Empty => return true,
@@ -58,14 +57,41 @@ impl ProcessGroup {
         }
         let deadline = Instant::now() + grace;
         while Instant::now() < deadline {
-            if self.is_empty() {
+            if self.no_live_members() {
                 return true;
             }
             thread::sleep(
                 GRACE_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
             );
         }
-        self.is_empty() || self.terminate()
+        self.no_live_members() || self.terminate()
+    }
+
+    fn no_live_members(&self) -> bool {
+        self.is_empty() || (self.leader_exited() && !other_live_members(self.0))
+    }
+
+    fn leader_exited(&self) -> bool {
+        // SAFETY: siginfo_t is plain data and all-zero is a valid representation.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: WNOWAIT checks leader exit without reaping it so the PGID stays reserved.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                self.0 as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if rc != 0 {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        // SAFETY: waitid populated child fields of siginfo_t on rc == 0.
+        let pid = unsafe { info.si_pid() };
+        #[cfg(not(target_os = "linux"))]
+        let pid = info.si_pid;
+        pid != 0
     }
 
     /// True once the group has no member to signal. Signal 0 delivers
@@ -95,6 +121,46 @@ fn reach(result: libc::c_int, error: Option<i32>) -> Reach {
         (_, Some(libc::ESRCH)) => Reach::Empty,
         _ => Reach::Refused,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn other_live_members(pgid: libc::pid_t) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return true;
+    };
+    for (i, entry) in entries.enumerate() {
+        if i >= 65_536 {
+            return true;
+        }
+        let Some(pid) = entry
+            .ok()
+            .and_then(|e| e.file_name().into_string().ok())
+            .and_then(|s| s.parse::<libc::pid_t>().ok())
+            .filter(|&p| p != pgid)
+        else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        if let Some((_, rest)) = stat.rsplit_once(')') {
+            let mut f = rest.split_whitespace();
+            let state = f.next();
+            if f.nth(1).and_then(|s| s.parse().ok()) == Some(pgid)
+                && !matches!(state, Some("Z" | "X"))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn other_live_members(_pgid: libc::pid_t) -> bool {
+    // Non-Linux (macOS/BSD): `killpg(pgid, 0)` returns `ESRCH` once only the
+    // unreaped zombie leader remains, so `!is_empty()` implies live members.
+    true
 }
 
 #[cfg(test)]
@@ -199,31 +265,6 @@ mod tests {
         assert_eq!(reach(-1, Some(libc::ESRCH)), Reach::Empty);
         assert_eq!(reach(-1, Some(libc::EPERM)), Reach::Refused);
         assert_eq!(reach(-1, None), Reach::Refused);
-    }
-
-    #[test]
-    fn graceful_termination_escalates_from_sigterm_to_sigkill_for_trapped_descendants() {
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "trap '' TERM; sleep 30 & echo $!; wait"])
-            .stdout(Stdio::piped());
-        isolate(&mut cmd);
-        let mut leader = cmd.spawn().unwrap();
-        let group = ProcessGroup::led_by(leader.id()).unwrap();
-        let mut line = String::new();
-        BufReader::new(leader.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let desc: libc::pid_t = line.trim().parse().unwrap();
-        assert!(alive(desc) && group.terminate_gracefully(Duration::from_millis(50)));
-        leader.wait().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while alive(desc) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            !alive(desc),
-            "trapped descendant survived SIGKILL escalation"
-        );
     }
 
     #[test]

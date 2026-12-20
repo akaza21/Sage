@@ -24,16 +24,6 @@ pub enum CloseAction {
     ConfirmQuit { active_turns: usize },
 }
 
-/// Decides whether closing or quitting should exit immediately, hide to the system tray,
-/// or prompt the user with the quit confirmation modal.
-pub fn decide_window_close(
-    active_turns: usize,
-    keep_in_tray_pref: bool,
-    explicit_quit: bool,
-) -> CloseAction {
-    decide_window_close_for_platform(active_turns, keep_in_tray_pref, explicit_quit, true)
-}
-
 /// Platform-aware close policy: when `has_system_tray` is `false` (macOS/Linux where no native
 /// tray icon exists), window close never returns a no-op `HideToTray`; it confirms when turns are
 /// active and quits cleanly otherwise.
@@ -204,25 +194,27 @@ pub(crate) fn render_confirm_quit_modal(
     let danger_border = palette.danger.opacity(0.42);
 
     let has_tray = TargetPlatform::CURRENT.has_system_tray();
-    let tray_btn = has_tray.then(|| {
+    let btn = |id: &'static str, pad: f32| {
         h_flex()
-            .id("confirm-quit-tray")
+            .id(id)
             .h(px(30.0))
-            .px(px(13.0))
+            .px(px(pad))
             .items_center()
             .rounded(px(7.0))
-            .bg(palette.accent)
             .cursor_pointer()
             .text_size(px(12.5))
             .font_weight(FontWeight::MEDIUM)
+    };
+    let tray_btn = has_tray.then(|| {
+        btn("confirm-quit-tray", 13.0)
+            .bg(palette.accent)
             .text_color(palette.text_inverse)
             .hover(move |s| s.bg(palette.accent_hover))
             .on_click(move |_, window, cx| {
                 let active = tray_state.update(cx, |s, cx| {
                     s.overlay = None;
-                    let n = s.active_turn_count();
                     cx.notify();
-                    n
+                    s.active_turn_count()
                 });
                 hide_window_to_tray(window, active, cx);
             })
@@ -265,15 +257,7 @@ pub(crate) fn render_confirm_quit_modal(
                 .justify_end()
                 .gap(px(8.0))
                 .child(
-                    h_flex()
-                        .id("confirm-quit-cancel")
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
+                    btn("confirm-quit-cancel", 12.0)
                         .text_color(palette.text_secondary)
                         .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
                         .on_click(move |_, _, cx| {
@@ -285,17 +269,9 @@ pub(crate) fn render_confirm_quit_modal(
                         .child("Cancel"),
                 )
                 .child(
-                    h_flex()
-                        .id("confirm-quit-stop")
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .items_center()
-                        .rounded(px(7.0))
+                    btn("confirm-quit-stop", 12.0)
                         .border_1()
                         .border_color(danger_border)
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.danger)
                         .hover(move |s| s.bg(palette.danger_surface))
                         .on_click(move |_, _, cx| {

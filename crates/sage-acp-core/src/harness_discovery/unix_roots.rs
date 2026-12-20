@@ -1,18 +1,12 @@
 //! Cross-platform Unix/macOS install-root and Node/npm fallback discovery helpers.
 
-#![cfg_attr(
-    all(windows, not(test)),
-    expect(
-        dead_code,
-        reason = "compiled on Windows for cross-platform macOS tests"
-    )
-)]
-
 use std::path::{Path, PathBuf};
 
 use super::InstallLayout;
 
 const NVM_CAP: usize = 4;
+const NVM_SCAN_CAP: usize = 256;
+const NVM_ALIAS_MAX_BYTES: u64 = 256;
 const HOME_NODE_BINS: &[&str] = &[
     ".volta/bin",
     "Library/Application Support/fnm/aliases/default/bin",
@@ -28,31 +22,71 @@ const HOME_NPM_BINS: &[&str] = &[
     ".cargo/bin",
     ".opencode/bin",
 ];
+const HOME_NPM_LIBS: &[&str] = &[
+    ".npm-global/lib",
+    ".local/lib",
+    "Library/pnpm/global/5",
+    ".bun/install/global",
+];
 
-pub(crate) fn discover_nvm_node_bins(home: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) else {
+fn read_nvm_alias_target(nvm_dir: &Path) -> Option<String> {
+    let mut name = "default".to_owned();
+    for _ in 0..4 {
+        let path = nvm_dir.join("alias").join(&name);
+        if std::fs::metadata(&path).ok()?.len() > NVM_ALIAS_MAX_BYTES {
+            return None;
+        }
+        let target = std::fs::read_to_string(&path).ok()?.trim().to_owned();
+        if target.is_empty() || target.contains("..") || Path::new(&target).is_absolute() {
+            return None;
+        }
+        if !nvm_dir.join("alias").join(&target).is_file() {
+            return Some(target);
+        }
+        name = target;
+    }
+    None
+}
+
+pub fn discover_nvm_node_bins(home: &Path) -> Vec<PathBuf> {
+    let nvm_dir = home.join(".nvm");
+    let Ok(entries) = std::fs::read_dir(nvm_dir.join("versions/node")) else {
         return Vec::new();
     };
-    let mut versions: Vec<((u32, u32, u32), PathBuf)> = entries
-        .take(32)
+    let mut versions: Vec<((u32, u32, u32), String, PathBuf)> = entries
+        .take(NVM_SCAN_CAP)
         .flatten()
         .filter_map(|e| {
-            let name = e.file_name();
-            let mut p = name.to_str()?.strip_prefix('v')?.split('.');
+            let name = e.file_name().into_string().ok()?;
+            let mut p = name.strip_prefix('v')?.split('.');
             let key = (
                 p.next()?.parse().ok()?,
                 p.next()?.parse().ok()?,
                 p.next()?.split(['-', '+']).next()?.parse().ok()?,
             );
             let bin = e.path().join("bin");
-            bin.is_dir().then_some((key, bin))
+            bin.is_dir().then_some((key, name, bin))
         })
         .collect();
-    versions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    versions.into_iter().map(|(_, bin)| bin).collect()
+    versions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+    if let Some(t) = read_nvm_alias_target(&nvm_dir).filter(|t| t != "node") {
+        let tv = t.strip_prefix('v').unwrap_or(&t);
+        if let Some(i) = versions.iter().position(|(_, n, _)| {
+            let dv = n.strip_prefix('v').unwrap_or(n);
+            dv == tv || dv.strip_prefix(tv).is_some_and(|r| r.starts_with('.'))
+        }) {
+            let preferred = versions.remove(i);
+            versions.insert(0, preferred);
+        }
+    }
+    versions
+        .into_iter()
+        .take(NVM_CAP)
+        .map(|(_, _, b)| b)
+        .collect()
 }
 
-pub(crate) fn unix_known_install_roots(
+pub fn unix_known_install_roots(
     layout: InstallLayout,
     home: Option<&Path>,
     npm_prefix: Option<&Path>,
@@ -70,95 +104,44 @@ pub(crate) fn unix_known_install_roots(
     if let Some(p) = npm_prefix.filter(|p| !p.as_os_str().is_empty()) {
         out.insert(3.min(out.len()), p.join("bin"));
     }
-    if let Some(h) = home {
-        out.extend(HOME_NPM_BINS.iter().map(|r| h.join(r)));
-    }
+    out.extend(
+        home.into_iter()
+            .flat_map(|h| HOME_NPM_BINS.iter().map(move |r| h.join(r))),
+    );
     out
 }
 
-pub(crate) fn unix_node_candidate_roots(home: Option<&Path>, nvm_bins: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin"]
+pub fn unix_node_candidate_roots(home: Option<&Path>, nvm_bins: &[PathBuf]) -> Vec<PathBuf> {
+    ["/opt/homebrew/bin", "/usr/local/bin"]
+        .into_iter()
         .map(PathBuf::from)
-        .into();
-    if let Some(h) = home {
-        out.extend(HOME_NODE_BINS.iter().map(|r| h.join(r)));
-    }
-    out.extend(nvm_bins.iter().take(NVM_CAP).cloned());
-    out
+        .chain(
+            home.into_iter()
+                .flat_map(|h| HOME_NODE_BINS.iter().map(move |r| h.join(r))),
+        )
+        .chain(nvm_bins.iter().take(NVM_CAP).cloned())
+        .collect()
 }
 
-pub(crate) fn unix_npm_global_roots(
+pub fn unix_npm_global_roots(
     home: Option<&Path>,
     npm_prefix: Option<&Path>,
     nvm_bins: &[PathBuf],
 ) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(p) = npm_prefix.filter(|p| !p.as_os_str().is_empty()) {
-        out.push(p.join("lib"));
-    }
-    if let Some(h) = home {
-        for r in [
-            ".npm-global/lib",
-            ".local/lib",
-            "Library/pnpm/global/5",
-            ".bun/install/global",
-        ] {
-            out.push(h.join(r));
-        }
-    }
-    out.extend(["/opt/homebrew/lib", "/usr/local/lib"].map(PathBuf::from));
-    for b in nvm_bins.iter().take(NVM_CAP) {
-        if let Some(d) = b.parent() {
-            out.push(d.join("lib"));
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn macos_app_bundle_install_and_node_roots_cover_homebrew_nvm_volta_bun_cargo() {
-        let tmp = std::env::temp_dir().join(format!("sage-nvm-{}", uuid::Uuid::new_v4()));
-        let v18 = tmp.join(".nvm/versions/node/v18.20.1/bin");
-        let v22 = tmp.join(".nvm/versions/node/v22.14.0/bin");
-        std::fs::create_dir_all(&v18).unwrap();
-        std::fs::create_dir_all(&v22).unwrap();
-        let nvm = discover_nvm_node_bins(&tmp);
-        assert_eq!(nvm, vec![v22.clone(), v18]);
-
-        let h = Path::new("/Users/tester");
-        let roots = unix_known_install_roots(
-            InstallLayout::NpmGlobal,
-            Some(h),
-            Some(Path::new("/opt/npm")),
-            &nvm,
-        );
-        let rels = [
-            ".local/bin",
-            ".npm-global/bin",
-            "Library/pnpm",
-            ".volta/bin",
-            ".bun/bin",
-            ".cargo/bin",
-        ];
-        assert!(rels.iter().all(|r| roots.contains(&h.join(r))));
-        assert!(
-            ["/opt/homebrew/bin", "/usr/local/bin", "/opt/npm/bin"]
+    npm_prefix
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join("lib"))
+        .into_iter()
+        .chain(
+            home.into_iter()
+                .flat_map(|h| HOME_NPM_LIBS.iter().map(move |r| h.join(r))),
+        )
+        .chain(["/opt/homebrew/lib", "/usr/local/lib"].map(PathBuf::from))
+        .chain(
+            nvm_bins
                 .iter()
-                .all(|p| roots.contains(&PathBuf::from(p)))
-        );
-        assert!(roots.contains(&v22));
-        let cur = unix_known_install_roots(InstallLayout::CursorAgent, Some(h), None, &[]);
-        assert!(cur.contains(&h.join(".local/bin")));
-        assert_eq!(
-            unix_node_candidate_roots(Some(h), &nvm)[0],
-            PathBuf::from("/opt/homebrew/bin")
-        );
-        let libs = unix_npm_global_roots(Some(h), None, &nvm);
-        assert!(libs.contains(&v22.parent().unwrap().join("lib")));
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
+                .take(NVM_CAP)
+                .filter_map(|b| Some(b.parent()?.join("lib"))),
+        )
+        .collect()
 }

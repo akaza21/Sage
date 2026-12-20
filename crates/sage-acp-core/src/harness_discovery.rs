@@ -39,6 +39,10 @@ use parsing::parse_harness_display_version;
 pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
+pub use unix_roots::{
+    discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
+    unix_npm_global_roots,
+};
 use validation::authentic_harness_file as validate_harness_file;
 pub use validation::{clean_display_path, is_local_probe_root, validate_override_file};
 use version_probe::run_version_command;

@@ -40,4 +40,11 @@ fn macos_app_bundle_gh_fallback_resolution_contract() {
             || p == hb),
         usr
     );
+    let rel = std::env::join_paths([Path::new(""), Path::new("."), Path::new("bin")]).unwrap();
+    assert_eq!(
+        resolve_gh_program_with_fallbacks(Path::new("gh"), Some(&rel), &fb, |p| {
+            p == Path::new("gh") || p == Path::new("./gh") || p == Path::new("bin/gh") || p == hb
+        }),
+        hb
+    );
 }

@@ -164,6 +164,9 @@ pub(super) async fn cleanup_failure(
         tree,
     } = git;
     let cleanup_started = Instant::now();
+    if failure.reaped {
+        tree.mark_root_reaped();
+    }
     let tree_terminated = tree.terminate();
     let actual_kill_succeeded = tree_terminated || (!failure.reaped && child.start_kill().is_ok());
     #[cfg(any(test, feature = "test-support"))]
@@ -193,6 +196,9 @@ pub(super) async fn cleanup_failure(
                 Some(deadline) => matches!(timeout(deadline, child.wait()).await, Ok(Ok(_))),
                 None => false,
             });
+    if root_reaped {
+        tree.mark_root_reaped();
+    }
     // The root's exit proves nothing about what it started: the tree must be
     // empty as well.
     let reaped = root_reaped

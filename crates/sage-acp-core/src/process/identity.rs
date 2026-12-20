@@ -87,7 +87,7 @@ impl ProcessIdentityReceipt {
 /// stays attached to the retained process authority, so a collector cannot
 /// accidentally combine a start anchor from one epoch with another process.
 #[cfg_attr(
-    not(any(windows, test)),
+    not(windows),
     expect(
         dead_code,
         reason = "only the Windows fixture characterization reads spawn timing"
@@ -106,7 +106,7 @@ pub struct SpawnTimingReceipt {
 
 impl SpawnTimingReceipt {
     #[cfg_attr(
-        not(any(windows, test)),
+        not(windows),
         expect(dead_code, reason = "only the Windows supervisor measures a launch")
     )]
     pub(super) fn new(
@@ -139,7 +139,7 @@ impl SpawnTimingReceipt {
         self.process_ready_tick
     }
 
-    #[cfg(test)]
+    #[cfg(all(windows, test))]
     pub(super) fn duration_micros(&self) -> u64 {
         let ticks = self.process_ready_tick - self.spawn_started_tick;
         u64::try_from(

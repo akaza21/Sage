@@ -33,12 +33,16 @@ pub(super) fn handoff_reaper(
             if registry.abandoning.load(Ordering::Acquire) {
                 break;
             }
-            if wait_for_exit(
+            let exited = wait_for_exit(
                 &mut child,
                 #[cfg(any(test, feature = "test-support"))]
                 control.as_deref(),
             )
-            .await
+            .await;
+            if exited {
+                tree.mark_root_reaped();
+            }
+            if exited
                 && wait_until_empty(&tree, REAPER_WAIT_TIMEOUT).await
                 && readers.wait_for_eof(REAPER_WAIT_TIMEOUT).await
             {

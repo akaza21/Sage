@@ -18,44 +18,39 @@ pub(crate) struct Candidate {
     pub source: DiscoverySource,
 }
 
-fn candidate(executable: PathBuf, source: DiscoverySource) -> Candidate {
-    Candidate { executable, source }
-}
-
 pub(crate) fn production_present_candidates_with_overrides(
     specs: &[KnownHarnessSpec],
     overrides: &HashMap<String, PathBuf>,
 ) -> Vec<(&'static str, Candidate)> {
     production_candidate_lists_with_overrides(specs, overrides)
         .into_iter()
-        .filter_map(|(id, mut list)| {
-            let first = list.drain(..).next()?;
-            Some((id, first))
-        })
+        .filter_map(|(id, list)| list.into_iter().next().map(|first| (id, first)))
         .collect()
 }
 
 fn native_claude_candidate() -> Option<Candidate> {
-    #[cfg(unix)]
-    {
-        std::env::var_os("HOME")
-            .as_deref()
-            .and_then(|home| super::native_claude::launcher(Path::new(home)))
-            .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
-    }
-    #[cfg(windows)]
-    {
-        std::env::var_os("LOCALAPPDATA")
-            .as_deref()
-            .and_then(|local| {
-                super::windows_claude::discover_windows_claude_desktop_bundle(Path::new(local))
+    let path = {
+        #[cfg(unix)]
+        {
+            std::env::var_os("HOME")
+                .as_deref()
+                .and_then(|h| super::native_claude::launcher(Path::new(h)))
+        }
+        #[cfg(windows)]
+        {
+            std::env::var_os("LOCALAPPDATA").as_deref().and_then(|d| {
+                super::windows_claude::discover_windows_claude_desktop_bundle(Path::new(d))
             })
-            .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        None
-    }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            None
+        }
+    }?;
+    Some(Candidate {
+        executable: path,
+        source: DiscoverySource::KnownInstallRoot,
+    })
 }
 
 pub(crate) fn production_candidate_lists_with_overrides(
@@ -72,7 +67,9 @@ pub(crate) fn production_candidate_lists_with_overrides(
     }
     let path = scan_candidates_from_roots(
         &names,
-        path_roots().into_iter().map(|r| (DiscoverySource::Path, r)),
+        path_roots_from(std::env::var_os("PATH").as_deref())
+            .into_iter()
+            .map(|r| (DiscoverySource::Path, r)),
     );
     let scan_known = |layout| {
         scan_candidates_from_roots(
@@ -110,7 +107,7 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
     let names = expected_basenames(spec.executable);
     let path = scan_candidates_from_roots(
         names,
-        path_roots()
+        path_roots_from(std::env::var_os("PATH").as_deref())
             .into_iter()
             .map(|root| (DiscoverySource::Path, root)),
     );
@@ -126,6 +123,16 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
     select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
 }
 
+fn push_unique(seen: &mut HashSet<PathBuf>, out: &mut Vec<Candidate>, item: &Candidate) {
+    let key = item
+        .executable
+        .canonicalize()
+        .unwrap_or_else(|_| item.executable.clone());
+    if seen.insert(key) {
+        out.push(item.clone());
+    }
+}
+
 pub(crate) fn select_spec_candidates(
     spec: &KnownHarnessSpec,
     override_path: Option<&PathBuf>,
@@ -136,38 +143,29 @@ pub(crate) fn select_spec_candidates(
     if let Some(override_path) = override_path {
         return validate_override_file(override_path)
             .ok()
-            .map(|executable| vec![candidate(executable, DiscoverySource::Override)])
+            .map(|executable| {
+                vec![Candidate {
+                    executable,
+                    source: DiscoverySource::Override,
+                }]
+            })
             .unwrap_or_default();
     }
-    let mut seen_canonical = HashSet::new();
+    let mut seen = HashSet::new();
     let mut out = Vec::new();
     for item in path_candidates.iter().chain(fallback_candidates) {
-        let matches_spec = expected_basenames(spec.executable).iter().any(|name| {
+        if expected_basenames(spec.executable).iter().any(|name| {
             basename_matches(&item.executable, name)
                 && authentic_harness_file(&item.executable, name)
-        });
-        if !matches_spec {
-            continue;
-        }
-        let dedup_key = item
-            .executable
-            .canonicalize()
-            .unwrap_or_else(|_| item.executable.clone());
-        if seen_canonical.insert(dedup_key) {
-            out.push(item.clone());
+        }) {
+            push_unique(&mut seen, &mut out, item);
         }
     }
     #[cfg(any(unix, windows))]
     if spec.executable == super::HarnessExecutable::Claude
         && let Some(native) = native_claude
     {
-        let dedup_key = native
-            .executable
-            .canonicalize()
-            .unwrap_or_else(|_| native.executable.clone());
-        if seen_canonical.insert(dedup_key) {
-            out.push(native.clone());
-        }
+        push_unique(&mut seen, &mut out, native);
     }
     #[cfg(not(any(unix, windows)))]
     let _ = native_claude;
@@ -205,34 +203,23 @@ pub fn find_local_executable_in_path(name: &str, path_var: Option<&OsStr>) -> Op
 }
 
 pub(crate) fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
-    path_roots()
+    path_roots_from(std::env::var_os("PATH").as_deref())
         .into_iter()
         .map(|root| root.join(expected_basename))
         .collect()
 }
 
-fn path_roots() -> Vec<PathBuf> {
-    path_roots_from(std::env::var_os("PATH").as_deref())
-}
-
 pub(crate) fn path_roots_from(path: Option<&OsStr>) -> Vec<PathBuf> {
-    let roots: Vec<PathBuf> = path
-        .map(|path| std::env::split_paths(path).collect())
-        .unwrap_or_default();
-    bounded_path_roots(roots)
+    bounded_path_roots(path.into_iter().flat_map(std::env::split_paths))
 }
 
 pub(crate) fn bounded_path_roots(roots: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     roots
         .into_iter()
-        .filter_map(normalized_probe_root)
-        .filter(|root| seen.insert(root.clone()))
+        .filter_map(|r| resolve_local_dir(&r))
+        .filter(|r| seen.insert(r.clone()))
         .collect()
-}
-
-fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
-    resolve_local_dir(&root)
 }
 
 pub(crate) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
@@ -322,13 +309,14 @@ pub(crate) fn scan_candidates_from_roots(
     roots
         .into_iter()
         .filter_map(|(source, root)| {
-            let root = normalized_probe_root(root)?;
+            let root = resolve_local_dir(&root)?;
             seen.insert(root.clone()).then_some((source, root))
         })
         .flat_map(|(source, root)| {
             wanted_names.iter().filter_map(move |name| {
                 let executable = root.join(name);
-                authentic_harness_file(&executable, name).then(|| candidate(executable, source))
+                authentic_harness_file(&executable, name)
+                    .then_some(Candidate { executable, source })
             })
         })
         .collect()
