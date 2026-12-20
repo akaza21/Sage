@@ -12,6 +12,8 @@ impl BrowserPane {
         }
         self.visible = visible;
         if !visible {
+            self.resize_task = None;
+            self.resize_trailing_pending = false;
             self.flush_pending_history_title(cx);
         }
         if !visible && self.url_dirty {
@@ -22,25 +24,17 @@ impl BrowserPane {
                 self.pending_url_sync = Some(super::omnibox::format_display_url(&url, show_full));
             }
         }
-        if let Some(worker) = &self.worker
-            && !self.standby
-        {
+        if self.worker.is_some() && !self.standby {
             if visible {
-                let vp = self.effective_viewport();
-                let vp_stale = (self.viewport == DeviceViewport::Desktop
-                    && super::viewport_hygiene::desktop_viewport_needs_sync(
-                        self.last_synced_desktop_vp,
-                        (vp.css_width, vp.css_height),
-                    ))
-                    || (self.last_synced_display_scale - vp.display_scale).abs() > 0.01;
-                if vp_stale {
-                    self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
-                        .then_some((vp.css_width, vp.css_height));
-                    self.last_synced_display_scale = vp.display_scale;
-                    worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(vp));
+                if !self.frozen {
+                    if let Some(w) = &self.worker {
+                        w.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
+                    }
+                    self.sync_stale_viewport_immediately(cx);
                 }
+            } else if let Some(w) = &self.worker {
+                w.submit_command(self.nav_seq, WorkerCommand::SetScreencast(false));
             }
-            worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
         }
         cx.notify();
     }
@@ -54,10 +48,38 @@ impl BrowserPane {
             worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
             if !frozen && self.visible && !self.standby {
                 worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
-                worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
+                if !self.sync_stale_viewport_immediately(cx)
+                    && let Some(w) = &self.worker
+                {
+                    w.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
+                }
             }
         }
         cx.notify();
+    }
+
+    fn sync_stale_viewport_immediately(&mut self, _cx: &mut Context<Self>) -> bool {
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        let vp = self.effective_viewport();
+        let vp_stale = (self.viewport == DeviceViewport::Desktop
+            && self.measured_container_px().is_some()
+            && super::viewport_hygiene::desktop_viewport_needs_sync(
+                self.last_synced_desktop_vp,
+                (vp.css_width, vp.css_height),
+            ))
+            || (self.last_synced_display_scale - vp.display_scale).abs() > 0.01;
+        if !vp_stale {
+            return false;
+        }
+        self.resize_task = None;
+        self.resize_trailing_pending = false;
+        self.last_synced_desktop_vp =
+            (self.viewport == DeviceViewport::Desktop).then_some((vp.css_width, vp.css_height));
+        self.last_synced_display_scale = vp.display_scale;
+        worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(vp));
+        true
     }
 
     pub(crate) fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {

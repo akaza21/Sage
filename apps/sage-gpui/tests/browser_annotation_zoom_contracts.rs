@@ -58,6 +58,59 @@ fn serve_loopback(route: fn(&str) -> (&'static str, &'static str)) -> std::net::
     addr
 }
 
+fn pump_frame(vcx: &mut VisualTestContext) {
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+}
+
+fn wait_for(
+    vcx: &mut VisualTestContext,
+    secs: u64,
+    mut pred: impl FnMut(&mut VisualTestContext) -> bool,
+) -> bool {
+    let dl = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < dl {
+        pump_frame(vcx);
+        if pred(vcx) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn mount_browser_tab(
+    cx: &mut gpui::TestAppContext,
+    prefix: &str,
+    tab_id: u64,
+) -> (
+    std::path::PathBuf,
+    BackendRuntime,
+    gpui::Entity<WorkbenchState>,
+    VisualTestContext,
+    gpui::Entity<BrowserPane>,
+) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let mut slot = None;
+    let win = cx.add_window(|w, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), tab_id, w, cx));
+        slot = Some(bp.clone());
+        Root::new(bp, w, cx)
+    });
+    (
+        dir,
+        rt,
+        state,
+        VisualTestContext::from_window(win.into(), cx),
+        slot.unwrap(),
+    )
+}
+
 /// Real-Chromium GPUI end-to-end contract test. Run outside the sandbox with:
 /// `cargo test -p sage-gpui --test browser_annotation_zoom_contracts w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_clear -- --nocapture`
 #[gpui::test]
@@ -65,8 +118,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
     cx: &mut gpui::TestAppContext,
 ) {
     let _serial = serial_shared_host();
-    cx.background_executor.allow_parking();
-    cx.update(gpui_component::init);
+    let (dir, rt, state, mut vcx, bp) = mount_browser_tab(cx, "sage-w51-a", 51);
     let addr = serve_loopback(|path| match path {
         "/nav-replace" => (
             "text/html",
@@ -103,23 +155,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                      </body></html>",
         ),
     });
-
-    let dir = std::env::temp_dir().join(format!("sage-w51-a-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
-    let mut slot = None;
-    let win = cx.add_window(|w, cx| {
-        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 51, w, cx));
-        slot = Some(bp.clone());
-        Root::new(bp, w, cx)
-    });
-    let mut vcx = VisualTestContext::from_window(win.into(), cx);
-    let bp = slot.unwrap();
-    let pump = |vcx: &mut VisualTestContext| {
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-    };
+    let pump = pump_frame;
     let read_scroll_y = |vcx: &VisualTestContext| -> Option<f32> {
         bp.read_with(vcx, |b, _| {
             b.tab_title()
@@ -458,8 +494,7 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
 #[gpui::test]
 fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
     let _serial = serial_shared_host();
-    cx.background_executor.allow_parking();
-    cx.update(gpui_component::init);
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-w53-r4", 53);
     let addr = serve_loopback(|path| {
         let body = if path == "/zoom-anim" {
             "<!doctype html><html><head><title>ZoomAnim</title></head>\
@@ -475,23 +510,7 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
         };
         ("text/html", body)
     });
-
-    let dir = std::env::temp_dir().join(format!("sage-w53-r4-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-    let state = cx.new(|_| WorkbenchState::new(rt));
-    let mut slot = None;
-    let win = cx.add_window(|w, cx| {
-        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 53, w, cx));
-        slot = Some(bp.clone());
-        Root::new(bp, w, cx)
-    });
-    let mut vcx = VisualTestContext::from_window(win.into(), cx);
-    let bp = slot.unwrap();
-    let pump = |vcx: &mut VisualTestContext| {
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-    };
+    let pump = pump_frame;
 
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/zoom-static"), w, cx);
@@ -675,8 +694,7 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
     use sage_gpui::theme::DarkThemePreset;
     use sage_workbench_store::UiTheme;
     let _serial = serial_shared_host();
-    cx.background_executor.allow_parking();
-    cx.update(gpui_component::init);
+    let (dir, _rt, state, mut vcx, bp) = mount_browser_tab(cx, "sage-d1", 61);
     let addr = serve_loopback(|path| {
         let body = match path {
             "/tab-a" => "<!doctype html><title>TabA</title><body>a</body>",
@@ -693,35 +711,7 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
         };
         ("text/html", body)
     });
-    let dir = std::env::temp_dir().join(format!("sage-d1-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-    let state = cx.new(|_| WorkbenchState::new(rt));
-    let mut slot = None;
-    let win = cx.add_window(|w, cx| {
-        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 61, w, cx));
-        slot = Some(bp.clone());
-        Root::new(bp, w, cx)
-    });
-    let mut vcx = VisualTestContext::from_window(win.into(), cx);
-    let bp = slot.unwrap();
-    let pump = |vcx: &mut VisualTestContext| {
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-    };
-    let wait = |vcx: &mut VisualTestContext,
-                secs: u64,
-                mut done: Box<dyn FnMut(&mut VisualTestContext) -> bool + '_>| {
-        let dl = Instant::now() + Duration::from_secs(secs);
-        while Instant::now() < dl {
-            pump(vcx);
-            if done(vcx) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
-    };
+    let pump = pump_frame;
     // Host scale 1.0, so the emulated surface in host DIPs is `inner x devicePixelRatio`.
     vcx.simulate_scale_factor_change(1.0);
     vcx.simulate_resize(gpui::size(gpui::px(850.0), gpui::px(900.0)));
@@ -738,11 +728,9 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
         o.update_in(&mut vcx, |b, w, cx| {
             b.load_url(format!("http://{addr}/{path}"), w, cx)
         });
-        let loaded = wait(
-            &mut vcx,
-            20,
-            Box::new(|v| o.read_with(v, |b, _| b.tab_title().as_deref() == Some(title))),
-        );
+        let loaded = wait_for(&mut vcx, 20, |v| {
+            o.read_with(v, |b, _| b.tab_title().as_deref() == Some(title))
+        });
         assert!(loaded, "background tab {title} must load");
         o.update(&mut vcx, |b, cx| b.set_visible(false, cx));
         others.push(o);
@@ -763,7 +751,7 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
     let dpr_is =
         |v: &VisualTestContext, dpr: f64| metrics(v).is_some_and(|m| (m[0] - dpr).abs() < 0.01);
     assert!(
-        wait(&mut vcx, 20, Box::new(|v| dpr_is(v, 1.0))),
+        wait_for(&mut vcx, 20, |v| dpr_is(v, 1.0)),
         "marker page must load at 100%"
     );
     let menu_pt = vcx
@@ -779,7 +767,7 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
             .center();
         vcx.simulate_click(plus, Modifiers::none());
         assert!(
-            wait(&mut vcx, 10, Box::new(|v| dpr_is(v, dpr))),
+            wait_for(&mut vcx, 10, |v| dpr_is(v, dpr)),
             "zoom step must reach dpr {dpr}"
         );
     }
@@ -846,11 +834,9 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
             pump(&mut vcx);
             vcx.executor().advance_clock(Duration::from_millis(150));
             // The page's own resize handler must run: a wedged page keeps its old `innerWidth`.
-            let resized = wait(
-                &mut vcx,
-                8,
-                Box::new(|v| captures(v) > caps_before && metrics(v).map(|m| m[1]) != inner_before),
-            );
+            let resized = wait_for(&mut vcx, 8, |v| {
+                captures(v) > caps_before && metrics(v).map(|m| m[1]) != inner_before
+            });
             assert!(
                 resized,
                 "cycle {cycle} width {width}: the page must re-layout to the new pane; metrics = {:?}",
@@ -886,14 +872,10 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
                     touch_phase: gpui::TouchPhase::Moved,
                     ..Default::default()
                 });
-                let scrolled = wait(
-                    &mut vcx,
-                    6,
-                    Box::new(|v| {
-                        metrics(v).zip(sy0).is_some_and(|(m, s)| m[2] >= s)
-                            && frame(v).is_some_and(|f| f.2)
-                    }),
-                );
+                let scrolled = wait_for(&mut vcx, 6, |v| {
+                    metrics(v).zip(sy0).is_some_and(|(m, s)| m[2] >= s)
+                        && frame(v).is_some_and(|f| f.2)
+                });
                 assert!(
                     scrolled,
                     "cycle {cycle}: wheel scroll must move the page by 120 px and paint a full frame; metrics = {:?}, toasts = {:?}",
@@ -909,5 +891,112 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
         }
     }
     drop(others);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// PR03-P3-7 contract: continuous Desktop widen/narrow drag fills the pane with zero right-edge
+/// gap, throttles `SetViewport` (leading + bounded trailing), settles crisp 1:1 with accurate
+/// right-edge click mapping, and coalesces wake `CaptureFrame` into a queued `SetViewport`.
+#[gpui::test]
+fn p3_7_drag_resize_fills_pane_throttles_cdp_and_coalesces_wake_capture(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _serial = serial_shared_host();
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-p3-7", 71);
+    let addr = serve_loopback(|_| {
+        (
+            "text/html",
+            concat!(
+                "<!doctype html><html><head><title>D:0:0</title><style>",
+                "html{scrollbar-width:none}body{margin:0;background:#fff}",
+                "#hit{position:fixed;top:8px;right:8px;width:48px;height:48px;border:0;background:#2563eb}",
+                "</style></head><body><button id='hit'></button><script>",
+                "let h=0;const s=()=>{document.title='D:'+Math.round(innerWidth)+':'+h;};",
+                "document.getElementById('hit').onclick=()=>{h++;s();};s();addEventListener('resize',s);",
+                "</script></body></html>"
+            ),
+        )
+    });
+    let nums = |v: &VisualTestContext| -> Option<(u32, u32)> {
+        let t = bp.read_with(v, |b, _| b.tab_title())?;
+        let mut p = t.strip_prefix("D:")?.split(':');
+        Some((p.next()?.parse().ok()?, p.next()?.parse().ok()?))
+    };
+    vcx.simulate_scale_factor_change(1.0);
+    vcx.simulate_resize(gpui::size(gpui::px(420.0), gpui::px(700.0)));
+    pump_frame(&mut vcx);
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/drag"), w, cx)
+    });
+    assert!(wait_for(&mut vcx, 10, |v| {
+        nums(v).is_some_and(|(w, _)| w.abs_diff(420) <= 4)
+    }));
+    let caps0 = bp.read_with(&vcx, |b, _| b.screenshot_capture_count());
+    for w in [500.0f32, 580.0, 660.0, 740.0, 820.0] {
+        vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(700.0)));
+        pump_frame(&mut vcx);
+        pump_frame(&mut vcx);
+        let fw = f32::from(vcx.debug_bounds("browser-live-frame").unwrap().size.width);
+        let iw = f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width);
+        assert!(
+            iw + 1.0 >= fw,
+            "widen {w}: img ({iw}) must cover frame ({fw})"
+        );
+        vcx.executor().advance_clock(Duration::from_millis(15));
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.synced_desktop_viewport().map(|(w, _)| w)),
+        Some(500)
+    );
+    vcx.executor().advance_clock(Duration::from_millis(50));
+    assert!(wait_for(&mut vcx, 10, |v| {
+        nums(v).is_some_and(|(w, _)| w.abs_diff(820) <= 4)
+    }));
+    let drag_caps = bp.read_with(&vcx, |b, _| b.screenshot_capture_count()) - caps0;
+    assert!(
+        (1..=2).contains(&drag_caps),
+        "5-step drag must throttle CDP (got {drag_caps})"
+    );
+    let settled = bp.read_with(&vcx, |b, _| b.preview_thumbnail()).unwrap();
+    assert!(u32::from(settled.size(0).width).abs_diff(820) <= 4);
+    let fb = vcx.debug_bounds("browser-live-frame").unwrap();
+    let pt = gpui::point(
+        fb.origin.x + fb.size.width - gpui::px(24.0),
+        fb.origin.y + gpui::px(24.0),
+    );
+    vcx.simulate_mouse_down(pt, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(pt, gpui::MouseButton::Left, Modifiers::none());
+    assert!(wait_for(&mut vcx, 10, |v| {
+        nums(v).is_some_and(|(_, h)| h == 1)
+    }));
+    vcx.executor().advance_clock(Duration::from_millis(120));
+    vcx.simulate_resize(gpui::size(gpui::px(520.0), gpui::px(700.0)));
+    pump_frame(&mut vcx);
+    assert!(f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width) >= 519.0);
+    assert!(wait_for(&mut vcx, 10, |v| {
+        nums(v).is_some_and(|(w, _)| w.abs_diff(520) <= 4)
+    }));
+    bp.update(&mut vcx, |b, cx| {
+        b.set_visible(false, cx);
+        b.set_frozen(true, cx);
+    });
+    pump_frame(&mut vcx);
+    std::thread::sleep(Duration::from_millis(100));
+    vcx.simulate_resize(gpui::size(gpui::px(720.0), gpui::px(700.0)));
+    pump_frame(&mut vcx);
+    let caps1 = bp.read_with(&vcx, |b, _| b.screenshot_capture_count());
+    bp.update(&mut vcx, |b, cx| {
+        b.set_visible(true, cx);
+        b.set_frozen(false, cx);
+    });
+    assert!(wait_for(&mut vcx, 10, |v| {
+        nums(v).is_some_and(|(w, _)| w.abs_diff(720) <= 4)
+    }));
+    std::thread::sleep(Duration::from_millis(150));
+    pump_frame(&mut vcx);
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.screenshot_capture_count()) - caps1,
+        1
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

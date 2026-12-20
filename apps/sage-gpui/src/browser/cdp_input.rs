@@ -21,6 +21,7 @@ pub(super) struct LiveFrame {
     pub viewport_height: u32,
     pub draw_width: f32,
     pub draw_height: f32,
+    pub edge_bg: Option<gpui::Rgba>,
     pub is_error_page: bool,
     pub same_document: bool,
     pub scroll_offset: Option<(f64, f64)>,
@@ -32,6 +33,9 @@ impl LiveFrame {
         let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
+        let draw_w = s.draw_width.max(1.0);
+        let draw_h = s.draw_height.max(1.0);
+        let edge_bg = sample_right_edge_bg(&image);
         Ok(Self {
             image,
             title: s.title,
@@ -40,14 +44,40 @@ impl LiveFrame {
             can_go_forward: s.can_go_forward,
             viewport_width: s.viewport_width,
             viewport_height: s.viewport_height,
-            draw_width: s.draw_width.max(1.0),
-            draw_height: s.draw_height.max(1.0),
+            draw_width: draw_w,
+            draw_height: draw_h,
+            edge_bg,
             is_error_page: s.is_error_page,
             same_document: s.same_document,
             scroll_offset: s.scroll_offset,
             nav_gen: s.nav_gen,
         })
     }
+}
+
+fn sample_right_edge_bg(img: &RenderImage) -> Option<gpui::Rgba> {
+    let sz = img.size(0);
+    let (w, h) = (u32::from(sz.width) as usize, u32::from(sz.height) as usize);
+    let bgra = img.as_bytes(0)?;
+    if w < 2 || h < 8 || bgra.len() < w * h * 4 {
+        return None;
+    }
+    let x = w - 2;
+    let (mut r, mut g, mut b) = ([0u8; 7], [0u8; 7], [0u8; 7]);
+    for i in 0..7 {
+        let y = ((i + 1) * h) / 8;
+        let o = (y * w + x) * 4;
+        (b[i], g[i], r[i]) = (bgra[o], bgra[o + 1], bgra[o + 2]);
+    }
+    r.sort_unstable();
+    g.sort_unstable();
+    b.sort_unstable();
+    Some(gpui::Rgba {
+        r: f32::from(r[3]) / 255.0,
+        g: f32::from(g[3]) / 255.0,
+        b: f32::from(b[3]) / 255.0,
+        a: 1.0,
+    })
 }
 
 #[derive(Debug, Clone)]

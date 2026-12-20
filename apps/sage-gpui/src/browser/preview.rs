@@ -2,9 +2,9 @@
 
 use gpui::{
     AnyElement, Bounds, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled, Window, canvas, div,
-    img, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
+    Styled, StyledImage as _, Window, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
@@ -98,8 +98,7 @@ fn render_live_frame(
     let entity = cx.entity();
     let prepaint_entity = entity.clone();
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
-    let draw_w = frame.draw_width.max(1.0);
-    let draw_h = frame.draw_height.max(1.0);
+    let (draw_w, draw_h, fill_desktop, frame_bg) = pane.live_frame_layout(frame, p.window);
     let hit = FrameHitMap {
         draw: (draw_w, draw_h),
         vp: (vw, vh),
@@ -120,7 +119,7 @@ fn render_live_frame(
                 .flex_1()
                 .min_h(px(260.0))
                 .w_full()
-                .bg(p.window)
+                .bg(frame_bg)
                 .overflow_hidden()
                 .when(commenting, |d| d.cursor_crosshair())
                 .when(!commenting, |d| d.cursor_pointer())
@@ -307,8 +306,11 @@ fn render_live_frame(
                     img(ImageSource::Render(frame.image.clone()))
                         .id("browser-live-img")
                         .debug_selector(|| "browser-live-img".into())
-                        .w(px(draw_w))
-                        .h(px(draw_h))
+                        .w(px(frame.draw_width.max(1.0)))
+                        .h(px(frame.draw_height.max(1.0)))
+                        .when(fill_desktop, |el| {
+                            el.min_w_full().min_h_full().object_fit(ObjectFit::Fill)
+                        })
                         .flex_shrink_0(),
                 )
                 .when_some(pane.comment_drag, |el, drag| {

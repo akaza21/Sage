@@ -63,6 +63,30 @@ impl BrowserPane {
         self.last_synced_desktop_vp
     }
 
+    pub(super) fn live_frame_layout(
+        &self,
+        frame: &super::LiveFrame,
+        fallback_bg: gpui::Hsla,
+    ) -> (f32, f32, bool, gpui::Hsla) {
+        let (base_w, base_h) = (frame.draw_width.max(1.0), frame.draw_height.max(1.0));
+        if self.viewport != DeviceViewport::Desktop {
+            return (base_w, base_h, false, fallback_bg);
+        }
+        let target = self.effective_viewport();
+        let frame_stale = super::viewport_hygiene::desktop_viewport_needs_sync(
+            Some((frame.viewport_width, frame.viewport_height)),
+            (target.css_width, target.css_height),
+        );
+        let fill = frame_stale || self.resize_trailing_pending;
+        let (draw_w, draw_h) = if fill && let Some((cw, ch)) = self.measured_container_px() {
+            (base_w.max(cw), base_h.max(ch))
+        } else {
+            (base_w, base_h)
+        };
+        let bg = frame.edge_bg.map(gpui::Hsla::from).unwrap_or(fallback_bg);
+        (draw_w, draw_h, fill, bg)
+    }
+
     pub(super) fn bump_nav_seq(&mut self) -> u64 {
         self.nav_seq = self.nav_seq.wrapping_add(1);
         self.nav_seq
@@ -122,6 +146,7 @@ impl BrowserPane {
         }
         self.worker_task = None;
         self.resize_task = None;
+        self.resize_trailing_pending = false;
         self.worker_seq = self.worker_seq.wrapping_add(1);
         let worker_id = self.worker_seq;
         self.last_dark_mode = self.state.read(cx).palette().is_dark;
@@ -339,6 +364,7 @@ impl BrowserPane {
         self.bump_nav_seq();
         self.find_seq = self.find_seq.wrapping_add(1);
         self.resize_task = None;
+        self.resize_trailing_pending = false;
         self.history_flush_task = None;
         self.find_task = None;
         self.last_synced_desktop_vp = None;
