@@ -300,6 +300,7 @@ pub(super) fn render_surfaces(
                 .when(total_add > 0 || total_del > 0, |r| {
                     r.child(
                         h_flex()
+                            .debug_selector(|| "ov-surf-changes-diff".into())
                             .gap(px(5.0))
                             .text_size(px(11.5))
                             .child(

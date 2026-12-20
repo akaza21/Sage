@@ -7,6 +7,8 @@
 
 #[path = "annotation_composer.rs"]
 pub mod composer;
+#[path = "annotation_format.rs"]
+pub mod format;
 #[path = "annotation_marks.rs"]
 pub mod marks;
 #[path = "annotation_panel.rs"]
@@ -16,18 +18,17 @@ pub mod popover;
 #[path = "annotation_voice_strip.rs"]
 pub mod voice_strip;
 
-use gpui::{App, Entity};
 use sage_core::artifacts::ArtifactAnnotation;
-
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 
 pub use self::composer::{
     AnnotationComposerCallbacks, AnnotationComposerView, render_annotation_voice_strip,
 };
-pub use self::panel::{
-    AnnotationPanelCallbacks, AnnotationPanelProps, compose_annotations_feedback,
-    compose_transcript_quotes_feedback, render_annotation_panel,
+pub use self::format::{
+    compose_annotations_feedback, compose_transcript_quotes_feedback, format_ask_sage_quote,
+    quote_selection_to_active_composer, send_annotations_feedback_to_active_composer,
+    stage_annotations_feedback_in_composer,
 };
+pub use self::panel::{AnnotationPanelCallbacks, AnnotationPanelProps, render_annotation_panel};
 pub use self::popover::{
     SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH, SelectionPopoverCallbacks,
     clamp_selection_popover, render_selection_popover,
@@ -298,66 +299,6 @@ pub fn truncate_quote_preview(quote: &str, max_chars: usize) -> String {
             .collect();
         format!("{prefix}…")
     }
-}
-
-/// Formats an exact highlighted selection as a Markdown blockquote ready for `Ask Sage`.
-pub fn format_ask_sage_quote(quote: &str, source_label: Option<&str>) -> String {
-    let trimmed = quote.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let quoted = trimmed
-        .lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    match source_label.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(label) => format!("Regarding `{label}`:\n{quoted}\n\n"),
-        None => format!("{quoted}\n\n"),
-    }
-}
-
-/// Inserts a quoted highlight directly into the active chat's Composer draft (`Ask Sage`).
-pub fn quote_selection_to_active_composer(
-    state: &Entity<WorkbenchState>,
-    quote: &str,
-    source_label: Option<&str>,
-    cx: &mut App,
-) {
-    let block = format_ask_sage_quote(quote, source_label);
-    if block.is_empty() {
-        return;
-    }
-    append_block_to_active_composer(state, block, cx);
-}
-
-/// Inserts formatted annotation feedback directly into the active chat's Composer draft.
-pub fn send_annotations_feedback_to_active_composer(
-    state: &Entity<WorkbenchState>,
-    feedback_markdown: String,
-    cx: &mut App,
-) {
-    if feedback_markdown.trim().is_empty() {
-        return;
-    }
-    append_block_to_active_composer(state, feedback_markdown, cx);
-}
-
-fn append_block_to_active_composer(state: &Entity<WorkbenchState>, block: String, cx: &mut App) {
-    state.update(cx, |s, cx| {
-        let key = s
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        let next = match s.composer_drafts.get(&key) {
-            Some(existing) if !existing.trim().is_empty() => {
-                format!("{}\n\n{block}", existing.trim_end())
-            }
-            _ => block,
-        };
-        s.composer_drafts.insert(key, next);
-        cx.notify();
-    });
 }
 
 fn sanitize_bounded_multiline(raw: &str, max_bytes: usize) -> String {

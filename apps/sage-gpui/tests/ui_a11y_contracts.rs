@@ -55,6 +55,23 @@ fn main() {
                 s.overlay = None;
                 s.set_window_mode(WorkbenchWindowMode::Agent, cx);
                 s.active_project = Some(proj);
+                use sage_workbench_store::{PullRequestRecord, PullRequestState as S};
+                let pr = |number, title: &str, state| PullRequestRecord {
+                    host: "github.com".into(),
+                    repo: "octo/sage".into(),
+                    number,
+                    title: Some(title.into()),
+                    url: format!("https://github.com/octo/sage/pull/{number}"),
+                    state,
+                    ..Default::default()
+                };
+                s.chat_pull_requests.insert(
+                    chat.clone(),
+                    vec![
+                        pr(101, "Fix overview", S::Open),
+                        pr(102, "Ship polish", S::Merged),
+                    ],
+                );
                 s.select_chat(chat, cx);
                 s
             });
@@ -86,6 +103,31 @@ fn main() {
                         cx.background_executor()
                             .timer(Duration::from_millis(250))
                             .await;
+                    }
+                    if surface == "agent" {
+                        use gpui::AssetSource as _;
+                        use sage_gpui::shell::overview_git_model::pr_state_icon;
+                        use sage_workbench_store::PullRequestState as S;
+                        for st in [
+                            S::Open,
+                            S::Merged,
+                            S::Closed,
+                            S::Draft,
+                            S::NotFound,
+                            S::Unknown,
+                        ] {
+                            let path = pr_state_icon(st).path();
+                            if sage_gpui::theme_icons::SageAssets
+                                .load(path.as_ref())
+                                .ok()
+                                .flatten()
+                                .is_none()
+                            {
+                                unnamed.push(format!(
+                                    "{surface}: missing PR state SVG asset {path} for {st:?}"
+                                ));
+                            }
+                        }
                     }
                     unnamed.extend(unnamed_buttons(&surface, &json));
                 }
@@ -186,6 +228,32 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
         "Save, export, and more",
     ];
     let mut missing: Vec<String> = Vec::new();
+    if surface == "agent" {
+        let ov_n = labels
+            .iter()
+            .filter(|l| l.starts_with("Overview ("))
+            .count();
+        if ov_n != 1 {
+            missing.push(format!("{surface}: expected 1 Overview button, got {ov_n}"));
+        }
+        let has_sc = nodes
+            .values()
+            .any(|n| n["aria"]["label"].as_str() == Some("Source Control"));
+        if !has_sc || json.contains("Git & GitHub") {
+            missing.push(format!(
+                "{surface}: expected Source Control header without Git & GitHub"
+            ));
+        }
+        missing.extend(
+            [
+                "PR #101 · Fix overview · Open (octo/sage)",
+                "PR #102 · Ship polish · Merged (octo/sage)",
+            ]
+            .into_iter()
+            .filter(|e| !labels.contains(e))
+            .map(|e| format!("{surface}: missing PR label {e:?}")),
+        );
+    }
     if surface == "agent/artifacts" {
         missing.extend(
             header

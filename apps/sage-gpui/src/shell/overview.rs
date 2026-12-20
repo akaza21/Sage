@@ -7,12 +7,11 @@
 //! 4. `Background Tasks`
 //! 5. `Artifacts`
 //! 6. `Referenced Threads` (clickable -> jump with return pill)
-//! 7. `Git & GitHub` (repos, branches, linked PRs).
+//! 7. Source Control (repos, branches, linked PRs).
 
 use gpui::{
     App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -21,21 +20,19 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::overview_git::{
-    render_artifacts_section, render_git_github_section, render_referenced_threads_section,
-};
+use super::overview_git::{render_artifacts_section, render_referenced_threads_section};
+use super::overview_git_model::overview_git_model_for;
+use super::overview_git_section::render_git_section;
 use super::overview_goal::{extract_overview_goal, render_goal_section};
 use super::overview_model::OverviewModel;
 use super::overview_sections::{render_bg_tasks_section, render_subagents_section};
 use super::overview_tasks::{render_surfaces, render_tasks_stepper};
 
-/// Width of the compact Overview card, docked beside the transcript or floating under the
-/// narrow chat header's Overview toggle.
+/// Width of the compact Overview card, docked beside the transcript or floating when narrow.
 pub(crate) const OVERVIEW_PANEL_W: f32 = 260.0;
 
 /// Where the Overview card renders: docked beside a wide chat column (persistent; its `X`
-/// turns Overview off) or as a floating popover under a narrow chat's header toggle (its `X`
-/// only dismisses the popover).
+/// turns Overview off) or as a floating popover when narrow (its `X` only dismisses the popover).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum OverviewSurface {
     Docked,
@@ -74,9 +71,7 @@ pub(crate) fn render_overview_panel(
         }
     }
 
-    let prs = active_cid
-        .and_then(|cid| snap.chat_pull_requests.get(cid))
-        .map_or(&[][..], Vec::as_slice);
+    let git_model = overview_git_model_for(snap);
 
     let goal_view = extract_overview_goal(active_chat);
     let hover = palette.row_hover;
@@ -205,6 +200,7 @@ pub(crate) fn render_overview_panel(
                     el.child(render_artifacts_section(
                         state,
                         &model.artifact_rows,
+                        model.artifact_count,
                         palette,
                     ))
                 })
@@ -215,74 +211,6 @@ pub(crate) fn render_overview_panel(
                         palette,
                     ))
                 })
-                .child(render_git_github_section(
-                    state,
-                    &snap.repositories,
-                    prs,
-                    snap.has_in_flight_prs_for_chat(active_cid),
-                    palette,
-                )),
+                .child(render_git_section(state, &git_model, palette)),
         )
-}
-
-/// Header Overview toggle shown while the chat column is too narrow to dock Overview; it opens
-/// the compact floating Overview popover anchored just below it.
-pub(crate) fn render_overview_toggle(
-    state: &Entity<WorkbenchState>,
-    slot_tag: &str,
-    count: usize,
-    open: bool,
-    palette: &SagePalette,
-) -> impl IntoElement {
-    let id = SharedString::from(format!("hdr-overview-{slot_tag}"));
-    let sel = id.clone();
-    let st = state.clone();
-    let label = if cfg!(target_os = "macos") {
-        "Overview (Cmd+Alt+O)"
-    } else {
-        "Overview (Ctrl+Alt+O)"
-    };
-    let icon = Icon::empty()
-        .path("chrome/chat-resources.svg")
-        .size(px(15.0))
-        .text_color(palette.text_secondary);
-    div()
-        .relative()
-        .flex_shrink_0()
-        .debug_selector(move || sel.to_string())
-        .child(
-            crate::ui::ghost_icon_button(id, icon, label)
-                .when(open, |b| b.bg(palette.row_hover))
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let was_open = st.read(cx).overview_dock.popover_open;
-                    let next = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                        "overview-popover",
-                        was_open,
-                        window,
-                        cx,
-                    );
-                    st.update(cx, |s, cx| s.set_overview_popover_open(next, cx));
-                }),
-        )
-        .when(count > 0, |wrap| {
-            wrap.child(
-                div()
-                    .absolute()
-                    .top(px(-3.0))
-                    .right(px(-4.0))
-                    .min_w(px(14.0))
-                    .h(px(14.0))
-                    .px(px(3.0))
-                    .rounded_full()
-                    .bg(palette.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(9.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_inverse)
-                    .child(count.to_string()),
-            )
-        })
 }

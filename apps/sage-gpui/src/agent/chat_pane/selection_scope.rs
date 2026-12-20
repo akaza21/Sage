@@ -60,6 +60,8 @@ pub struct SelectionCapture {
     pub anchor_position: Point<Pixels>,
     pub scope: SelectionScope,
     pub source_range: Option<Range<usize>>,
+    /// Zero-based occurrence index of `selected_text` in the rendered Markdown source.
+    pub occurrence: Option<usize>,
 }
 
 /// Callback invoked when a selection gesture finishes or clears in a scope.
@@ -260,6 +262,7 @@ impl ActiveSelectionScope {
             anchor_position: position,
             scope,
             source_range,
+            occurrence: None,
         });
         let (changed, listener) = {
             let state = Self::ensure(cx);

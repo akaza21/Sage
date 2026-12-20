@@ -85,7 +85,12 @@ impl AgentRightPane {
                 self.db_artifacts.db_versions.clear();
             }
             if !next_ids.is_empty() || chat_switched || live_update {
-                self.artifact_annotations.sync_from_db(&anns);
+                if chat_switched || !self.artifact_annotations.has_pending_db_ops() {
+                    self.artifact_annotations.deferred_db_sync = false;
+                    self.artifact_annotations.sync_from_db(&anns);
+                } else {
+                    self.artifact_annotations.deferred_db_sync = true;
+                }
             }
             if live_update
                 && let Some(newest) = newest_id

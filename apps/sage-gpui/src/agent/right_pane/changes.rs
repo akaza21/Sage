@@ -94,7 +94,7 @@ pub(super) fn render_changes_view(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let toolbar = render_changes_toolbar(pane, changes, expanded, p, cx);
-    let refreshing = pane.is_git_refreshing() || pane.state.read(cx).is_git_auto_refreshing();
+    let refreshing = pane.state.read(cx).is_git_auto_refreshing();
     let body = if changes.is_empty() && refreshing {
         div()
             .debug_selector(|| "rp-changes-loading-skeleton".to_owned())

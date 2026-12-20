@@ -10,7 +10,6 @@ use sage_domain::{
     chat::WorkbenchTab,
     harness::HarnessDefinition,
     project::{BootstrapSnapshot, ProjectListItem},
-    repository::ProjectRepositoryStatus,
 };
 use sage_project::MAX_PROJECTS;
 
@@ -102,11 +101,6 @@ pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapsho
         selected_harness_id: None,
         selected_model_id: None,
         messages: Vec::new(),
-        repositories: ProjectRepositoryStatus {
-            roots: Vec::new(),
-            truncated: false,
-            elapsed_ms: 0,
-        },
         turn_changes: Vec::new(),
         recovered_buffers: Vec::new(),
         recovery_notice: None,

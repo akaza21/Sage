@@ -42,7 +42,6 @@ fn switching_back_to_a_project_without_roots_or_chats_restores_its_empty_layout(
     assert!(restored.selected_resource.is_none());
     assert!(restored.session_id.is_none());
     assert!(restored.messages.is_empty());
-    assert!(restored.repositories.roots.is_empty());
 }
 
 #[test]

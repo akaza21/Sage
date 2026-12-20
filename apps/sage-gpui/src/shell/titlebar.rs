@@ -171,7 +171,6 @@ fn render_right(
     let mode = snap.window_mode;
     let is_agent = mode == WorkbenchWindowMode::Agent;
     let ov_open = snap.overview_visible();
-    let ov_count = super::overview_unit_count(snap);
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
     let terminal_open = snap.terminal_open;
@@ -191,41 +190,27 @@ fn render_right(
         .occlude()
         .when(is_agent, |this| {
             this.child(
-                div()
-                    .relative()
-                    .child(
-                        svg_chrome_btn(
-                            "titlebar-overview",
-                            "chrome/chat-resources.svg",
-                            16.0,
-                            ov_open,
-                            format!("Overview ({MOD_KEY}+Alt+O)"),
-                            palette,
-                        )
-                        .on_click(move |_, _, cx| {
-                            ov_st.update(cx, |s, cx| s.toggle_overview(cx));
-                        }),
+                div().debug_selector(|| "titlebar-overview".into()).child(
+                    svg_chrome_btn(
+                        "titlebar-overview",
+                        "chrome/chat-resources.svg",
+                        16.0,
+                        ov_open,
+                        format!("Overview ({MOD_KEY}+Alt+O)"),
+                        palette,
                     )
-                    .when(ov_count > 0, |wrap| {
-                        wrap.child(
-                            div()
-                                .absolute()
-                                .top(px(1.0))
-                                .right(px(1.0))
-                                .min_w(px(14.0))
-                                .h(px(14.0))
-                                .px(px(3.0))
-                                .rounded_full()
-                                .bg(palette.accent)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(9.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text_inverse)
-                                .child(ov_count.to_string()),
-                        )
+                    .on_click(move |_, window, cx| {
+                        let was_open = ov_st.read(cx).overview_dock.popover_open;
+                        let open_if_collapsed =
+                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                "overview-popover",
+                                was_open,
+                                window,
+                                cx,
+                            );
+                        ov_st.update(cx, |s, cx| s.toggle_overview_with(open_if_collapsed, cx));
                     }),
+                ),
             )
             .child(
                 div()

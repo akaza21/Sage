@@ -260,6 +260,30 @@ fn annotation_lifecycle_filters_unresolved_and_tracks_resolved() {
 
     assert!(
         store
+            .update_annotation_comment("p1", "c1", "plan", "ann-1", "Enforce STRICT + WAL")
+            .unwrap()
+    );
+    assert!(
+        !store
+            .update_annotation_comment("p1", "c1", "plan", "missing", "No-op")
+            .unwrap()
+    );
+    assert!(
+        store
+            .update_annotation_comment("p1", "c1", "plan", "ann-1", "   ")
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .read_artifact("p1", "c1", "plan", None)
+            .unwrap()
+            .annotations[0]
+            .comment,
+        "Enforce STRICT + WAL"
+    );
+
+    assert!(
+        store
             .set_annotation_resolved("p1", "c1", "plan", "ann-1", true, 30)
             .unwrap()
     );

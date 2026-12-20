@@ -74,7 +74,6 @@ impl ComposerView {
         };
         self.close_popover(window, cx);
         let br_label = branch.clone();
-        let refresh_pid = pid.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
@@ -84,7 +83,6 @@ impl ComposerView {
                 c.branch_list = None;
                 c.state.update(cx, |s, cx| match res {
                     Ok(()) => {
-                        s.refresh_active_repositories_async(refresh_pid, cx);
                         s.push_toast(format!("Switched to branch {br_label}"), false);
                         cx.notify();
                     }
@@ -121,7 +119,6 @@ impl ComposerView {
         self.creating_branch = false;
         self.close_popover(window, cx);
         let br_label = name.clone();
-        let refresh_pid = pid.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
@@ -131,7 +128,6 @@ impl ComposerView {
                 c.branch_list = None;
                 c.state.update(cx, |s, cx| match res {
                     Ok(()) => {
-                        s.refresh_active_repositories_async(refresh_pid, cx);
                         s.push_toast(format!("Created and switched to {br_label}"), false);
                         cx.notify();
                     }

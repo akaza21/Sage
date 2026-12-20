@@ -175,7 +175,15 @@ fn multi_root_commit_targets_root_two_and_search_respects_gitignore() {
         .git_commit(&project.id, &root2_id, "commit root 2 only")
         .expect("commit root 2");
 
-    let status = runtime.git_status(&project.id).expect("git status");
+    let snapshot = runtime
+        .tokio_handle()
+        .block_on(
+            runtime
+                .repo_state()
+                .refresh_and_wait(&project.id, sage_repo_state::RefreshReason::UserRefresh),
+        )
+        .expect("git status");
+    let status = &snapshot.status;
     let st1 = status
         .roots
         .iter()

@@ -31,6 +31,7 @@ sage-harness-catalog = { path = "crates/sage-harness-catalog" }
 sage-images = { path = "crates/sage-images" }
 sage-process = { path = "crates/sage-process" }
 sage-resource-monitor = { path = "crates/sage-resource-monitor" }
+sage-repo-state = { path = "crates/sage-repo-state" }
 sage-project = { path = "crates/sage-project" }
 sage-terminal = { path = "crates/sage-terminal" }
 sage-test-fixtures = { path = "crates/sage-test-fixtures" }

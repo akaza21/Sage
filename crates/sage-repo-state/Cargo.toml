@@ -1,0 +1,35 @@
+[package]
+name = "sage-repo-state"
+description = "Shared repository state: single-flight Git status snapshots with monotone generations, spawn-free branch hints, watcher and change-stamp invalidation, and the contained gh GraphQL pull-request adapter."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+sage-core.workspace = true
+sage-domain.workspace = true
+sage-git.workspace = true
+sage-process.workspace = true
+sage-workbench-store.workspace = true
+sage-workspace.workspace = true
+sage-workspace-notify.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+sage-git = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+
+[[test]]
+name = "forge_contracts"
+harness = false

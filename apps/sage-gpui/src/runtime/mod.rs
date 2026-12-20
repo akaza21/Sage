@@ -27,6 +27,7 @@ mod model_discovery;
 mod passwords;
 mod preferences;
 mod quota_and_activity;
+mod repo_state;
 mod session_lifecycle;
 mod slash_catalog;
 mod turn_access;
@@ -53,9 +54,7 @@ use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{
-    ChatPullRequest, ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore,
-};
+use sage_workbench_store::{ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore};
 use sage_workspace::Workspace;
 use tokio::sync::broadcast;
 
@@ -93,10 +92,9 @@ pub enum BackendEvent {
     },
     CommandsChanged,
     PinnedAppsChanged,
-    ChatPullRequestsUpdated {
-        chat_id: String,
-        prs: Vec<ChatPullRequest>,
-        synced_urls: Vec<String>,
+    /// `sage-repo-state` changed: a project's Git snapshot, or pull requests (`None`).
+    RepoStateChanged {
+        project_id: Option<String>,
     },
     QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
     QuotaProbeFinished {
@@ -159,6 +157,7 @@ pub(super) struct RuntimeInner {
     _tokio_rt: BackgroundTokioRuntime,
     pub database: Database,
     pub settings: SettingsStore,
+    pub repo_state: sage_repo_state::RepoStateService,
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
@@ -254,12 +253,14 @@ impl BackendRuntime {
         );
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
         let tokio_handle = tokio.handle().clone();
+        let repo_state = repo_state::build(&database, &settings, &tokio_handle, &events);
         let inner = Arc::new(RuntimeInner {
             profile_dir,
             tokio: tokio_handle,
             _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
             database,
             settings,
+            repo_state,
             acp,
             harnesses,
             harness_version_cache,

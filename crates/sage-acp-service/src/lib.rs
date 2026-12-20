@@ -8,7 +8,6 @@ mod delegation;
 mod error;
 mod ipc;
 mod prompt_mentions;
-pub mod pull_requests;
 mod service;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
