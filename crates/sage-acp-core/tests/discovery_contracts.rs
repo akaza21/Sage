@@ -316,6 +316,18 @@ fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
             .all(|p| roots.contains(&PathBuf::from(p)))
     );
     assert!(roots.contains(&v20));
+    let expected_direct = [
+        h.join(".local/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    for layout in [InstallLayout::Antigravity, InstallLayout::CursorAgent] {
+        assert_eq!(
+            unix_known_install_roots(layout, Some(h), Some(Path::new("/opt/npm")), &nvm),
+            expected_direct,
+            "layout={layout:?}"
+        );
+    }
     assert_eq!(
         unix_node_candidate_roots(Some(h), &nvm)[0],
         PathBuf::from("/opt/homebrew/bin")

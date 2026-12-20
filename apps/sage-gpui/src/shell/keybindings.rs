@@ -95,12 +95,12 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
     ];
     if platform.is_macos() {
         // Override gpui-base's macOS `Input` bindings (Outdent/Indent/Search) at `Input` depth
-        // so Cmd+[/] navigate from focused inputs and Cmd+F opens Find in Chat from the composer
-        // without shadowing CodeEditor or BrowserPage.
-        let in_input = Some("Workbench > Input");
+        // so Cmd+[/] navigate from focused non-editor inputs and Cmd+F opens Find in Chat from
+        // the composer without shadowing CodeEditor (or BrowserPage for Cmd+F).
+        let nav_in_input = Some("Workbench > (Input && !CodeEditor)");
         let find_in_input = Some("Workbench > (Input && !BrowserPage && !CodeEditor)");
-        bindings.push(KeyBinding::new("cmd-[", NavigateBack, in_input));
-        bindings.push(KeyBinding::new("cmd-]", NavigateForward, in_input));
+        bindings.push(KeyBinding::new("cmd-[", NavigateBack, nav_in_input));
+        bindings.push(KeyBinding::new("cmd-]", NavigateForward, nav_in_input));
         bindings.push(KeyBinding::new("cmd-f", FindInChat, find_in_input));
     } else {
         bindings.push(KeyBinding::new("ctrl-f4", BrowserCloseTab, br));

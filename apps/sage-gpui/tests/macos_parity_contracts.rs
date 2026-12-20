@@ -105,8 +105,8 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
         ("cmd-[", &composer, NavigateBack.name()),
         ("cmd-]", &composer, NavigateForward.name()),
         ("cmd-f", &composer, FindInChat.name()),
-        ("cmd-[", &editor, NavigateBack.name()),
-        ("cmd-]", &editor, NavigateForward.name()),
+        ("cmd-[", &editor, FakeOutdent.name()),
+        ("cmd-]", &editor, FakeIndent.name()),
         ("cmd-f", &editor, FakeSearch.name()),
     ] {
         assert_eq!(top(chord, stack), want);

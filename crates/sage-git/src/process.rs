@@ -256,6 +256,9 @@ async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, GitCredentialHel
         None => Err(err),
     };
     if done.is_err() {
+        if child.id().is_none() {
+            tree.mark_root_reaped();
+        }
         let _ = (tree.terminate(), child.start_kill());
     }
     tree.close();
