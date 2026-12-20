@@ -10,18 +10,12 @@ use sage_domain::resource::ResourceRef;
 
 use super::SettingsStore;
 pub use super::review_authorship::{
-    ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MarkReviewedResult,
-    ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput, TurnFileEditPair,
-    compute_changes_since_last_review, content_sha256_hex,
+    ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MAX_REVIEW_CHECKPOINTS,
+    MAX_REVIEW_SNAPSHOT_FILE_BYTES, MAX_REVIEW_SNAPSHOT_FILES, MAX_REVIEW_SNAPSHOT_TOTAL_BYTES,
+    MarkReviewedResult, ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput,
+    TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
 };
-
-/// Worst-case total excerpt footprint in `settings.db`: 32 x 512 KiB = 16 MiB.
-pub const MAX_REVIEW_CHECKPOINTS: usize = 32;
-pub const MAX_REVIEW_SNAPSHOT_FILES: usize = 300;
-pub const MAX_REVIEW_SNAPSHOT_FILE_BYTES: usize = 32 * 1024;
-pub const MAX_REVIEW_SNAPSHOT_TOTAL_BYTES: usize = 512 * 1024;
-const MAX_ID_BYTES: usize = 512;
-const MAX_HASH_BYTES: usize = 128;
+use super::review_authorship::{bound_excerpt, validate_hash, validate_id, validate_relative_path};
 
 fn ensure_schema(connection: &Connection) -> AppResult<()> {
     connection
@@ -375,58 +369,4 @@ fn normalize_files(
         });
     }
     Ok((out, truncated))
-}
-
-fn bound_excerpt(raw: Option<&str>, remaining_total: &mut usize) -> (Option<String>, bool) {
-    let Some(text) = raw else {
-        return (None, false);
-    };
-    if text.as_bytes().contains(&0) {
-        return (None, true);
-    }
-    let cap = MAX_REVIEW_SNAPSHOT_FILE_BYTES.min(*remaining_total);
-    if cap == 0 {
-        return (None, !text.is_empty());
-    }
-    if text.len() <= cap {
-        *remaining_total -= text.len();
-        return (Some(text.to_owned()), false);
-    }
-    let mut end = cap;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    *remaining_total -= end;
-    (Some(text[..end].to_owned()), true)
-}
-
-fn validate_id(field: &str, value: &str) -> AppResult<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_ID_BYTES || trimmed.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(format!("invalid {field}")));
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn validate_relative_path(value: &str) -> AppResult<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_ID_BYTES
-        || trimmed.starts_with('/')
-        || trimmed.contains('\\')
-        || trimmed.chars().any(char::is_control)
-        || trimmed.split('/').any(|seg| seg == ".." || seg.is_empty())
-    {
-        return Err(AppError::InvalidRequest("invalid relative_path".into()));
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn validate_hash(value: &str) -> AppResult<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_HASH_BYTES || trimmed.chars().any(char::is_control)
-    {
-        return Err(AppError::InvalidRequest("invalid content_sha256".into()));
-    }
-    Ok(trimmed.to_owned())
 }
