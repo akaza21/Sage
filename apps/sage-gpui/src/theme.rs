@@ -30,10 +30,29 @@ pub use self::presets::{
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
-    harness_brand_icon, harness_brand_svg_path, list_embedded_harness_svgs,
-    load_embedded_harness_svg, sage_mark_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
-    split_ring_track_svg_path,
+    harness_brand_icon, list_embedded_harness_svgs, load_embedded_harness_svg, sage_mark_icon,
+    split_ring_bot_svg_path, split_ring_top_svg_path, split_ring_track_svg_path,
 };
+
+/// Canonical harness mark renderer (`CROSS-HARNESS-MCP-SPEC` §3.3 R0): renders official brand
+/// logos (preserving full-color Antigravity PNG) or an AA-contrast monogram tile for custom
+/// bindings — never a robot glyph.
+pub fn harness_mark(
+    mark: &sage_ui_model::HarnessMark,
+    size_px: f32,
+    palette: &SagePalette,
+) -> gpui::AnyElement {
+    use sage_domain::harness::HarnessBrand;
+    let color = match *mark {
+        sage_ui_model::HarnessMark::Brand(HarnessBrand::Claude) => palette.brand_claude,
+        sage_ui_model::HarnessMark::Brand(HarnessBrand::Codex) => palette.brand_codex,
+        sage_ui_model::HarnessMark::Brand(HarnessBrand::Pi) => palette.brand_pi,
+        sage_ui_model::HarnessMark::Brand(HarnessBrand::OpenCode) => palette.accent,
+        sage_ui_model::HarnessMark::Brand(HarnessBrand::Antigravity) => palette.brand_antigravity,
+        sage_ui_model::HarnessMark::Monogram { .. } => palette.text_muted,
+    };
+    crate::theme_icons::render_harness_mark(mark, size_px, color, palette.is_dark)
+}
 
 /// Bundled variable-weight Google Sans Flex (`wght` 1..1000, OFL-1.1).
 pub const UI_FONT_FAMILY: &str = "Google Sans Flex";

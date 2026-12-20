@@ -387,3 +387,227 @@ fn w56_title_attempt_summarizes_only_first_user_message() {
         "W56: title input must summarize only the user's first message, never assistant refusals"
     );
 }
+
+#[test]
+fn sage_agents_spawn_and_message_tools_project_as_sagerun_subagent_rows() {
+    let db = open_migrated_database(
+        Path::new(":memory:"),
+        sage_db::database::DatabaseOptions {
+            reader_busy_timeout: std::time::Duration::from_millis(500),
+            storage_limits: sage_db::physical_storage::StorageLimits::production(),
+        },
+    )
+    .unwrap();
+    let proj = SageProjectId::new();
+    let chat = SageChatId::new();
+    let session = SageAgentSessionId::new();
+    let turn = SageTurnId::new();
+    let hex64 = "c".repeat(64);
+    {
+        let mut conn = db.write_connection().unwrap();
+        let tx = conn.transaction().unwrap();
+        insert_project_row(&tx, proj.as_str(), "Sage", 1).unwrap();
+        seed_empty_project(&tx, proj.as_str(), None, 1).unwrap();
+        insert_chat_records(&tx, proj.as_str(), chat.as_str(), "Parent", "{}", 1).unwrap();
+        tx.execute(
+            "UPDATE chats SET projection_revision = 1 WHERE project_id = ?1 AND id = ?2",
+            rusqlite::params![proj.as_str(), chat.as_str()],
+        )
+        .unwrap();
+        let caps_json = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":true,"childTranscriptRead":true,"collaborationEventProjection":true,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
+        tx.execute(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               harness_version,model_id,external_session_id,capabilities_json,state,residency,
+               legacy,revision,projection_revision,created_at,updated_at,terminal_at,resumes_session_id)
+             VALUES(?1,?2,?3,1,'claude-code-sdk',?4,NULL,NULL,'ext-ag',?5,'active','hot',0,1,1,1,1,NULL,NULL)",
+            rusqlite::params![session.as_str(), proj.as_str(), chat.as_str(), hex64, caps_json],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at)
+             VALUES(?1,?2,?3,1,1)",
+            rusqlite::params![proj.as_str(), chat.as_str(), session.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
+               item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+             VALUES(?1,?2,?3,1,4,256,0,0,256,1)",
+            rusqlite::params![proj.as_str(), chat.as_str(), session.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR IGNORE INTO acp_project_usage(project_id,chat_count,session_count,
+               turn_count,item_count,fact_count,payload_bytes,revision)
+             VALUES(?1,1,1,1,4,0,256,1)",
+            rusqlite::params![proj.as_str()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+               artifact_digest,started_at,terminal_at,exit_kind)
+             VALUES(?1,?2,?3,1,'running',?4,1,NULL,NULL)",
+            rusqlite::params![proj.as_str(), chat.as_str(), session.as_str(), hex64],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             VALUES(?1,?2,?3,?4,1,1,'ci-ag-1','completed','correlated',1,1,1,2)",
+            rusqlite::params![
+                turn.as_str(),
+                proj.as_str(),
+                chat.as_str(),
+                session.as_str()
+            ],
+        )
+        .unwrap();
+        use sage_acp_protocol::{
+            contract::BoundedVec,
+            declared_test::CommandActivity,
+            intent::{ToolCategory, ToolDetail, ToolExecution},
+        };
+        let mk_mcp = |tool: &str, server: &str, inp: Option<&str>, out: Option<&str>| {
+            NormalizedPayload::ToolCall {
+                category: ToolCategory::Mcp,
+                label: SafeText::new("label", tool).unwrap(),
+                input_summary: inp.map(|s| SafeText::new("in", s).unwrap()),
+                output_summary: out.map(|s| SafeText::new("out", s).unwrap()),
+                locations: BoundedVec::default(),
+                command_activity: CommandActivity::default(),
+                execution: ToolExecution {
+                    detail: Some(Box::new(ToolDetail::Mcp {
+                        server: SafeText::new("srv", server).unwrap(),
+                        tool: SafeText::new("tool", tool).unwrap(),
+                        display_title: None,
+                        read_only: false,
+                    })),
+                    ..ToolExecution::default()
+                },
+            }
+        };
+        let rows = [
+            (
+                "item-claude-spawn",
+                0i64,
+                mk_mcp(
+                    "mcp__sage-agents__sage_spawn_subthread",
+                    "sage-agents",
+                    Some(r#"{"title":"Neon Audit","harnessId":"antigravity-acp"}"#),
+                    Some(
+                        r#"{"structuredContent":{"subthread":{"subthreadId":"sub-claude-1","title":"Neon Audit"}}}"#,
+                    ),
+                ),
+            ),
+            (
+                "item-codex-msg",
+                1i64,
+                mk_mcp(
+                    "sage-agents/sage_message_subthread",
+                    "sage-agents",
+                    Some(r#"{"subthreadId":"sub-codex-2","prompt":"Check edge case"}"#),
+                    None,
+                ),
+            ),
+            (
+                "item-pi-spawn",
+                2i64,
+                NormalizedPayload::ToolCall {
+                    category: ToolCategory::Extension,
+                    label: SafeText::new("label", "sage_spawn_subthread").unwrap(),
+                    input_summary: Some(SafeText::new("in", r#"{"title":"Pi Worker"}"#).unwrap()),
+                    output_summary: Some(
+                        SafeText::new("out", r#"{"subthread":{"subthreadId":"sub-pi-3"}}"#)
+                            .unwrap(),
+                    ),
+                    locations: BoundedVec::default(),
+                    command_activity: CommandActivity::default(),
+                    execution: ToolExecution::default(),
+                },
+            ),
+            (
+                "item-other-mcp",
+                3i64,
+                mk_mcp("list_prs", "github", None, None),
+            ),
+        ];
+        for (id, ord, payload) in rows {
+            let json_str = serde_json::to_string(&payload).unwrap();
+            let digest = format!(
+                "{:064x}",
+                0u128 // replaced below with real sha256
+            );
+            let _ = digest;
+            use sha2::Digest as _;
+            let real_digest: String = sha2::Sha256::digest(json_str.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            tx.execute(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+                   origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,
+                   payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+                 VALUES(?1,?2,?3,?4,?5,1,?6,'primary',NULL,'toolCall','completed','completed',NULL,?7,?8,?9,1,1,1,2)",
+                rusqlite::params![
+                    id,
+                    proj.as_str(),
+                    chat.as_str(),
+                    session.as_str(),
+                    turn.as_str(),
+                    ord,
+                    json_str,
+                    json_str.len() as i64,
+                    real_digest
+                ],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    let conn = db.connection();
+    let page = sage_acp_store::load_chat_page(&conn, proj, chat, None).unwrap();
+    let items = page.turns.as_slice()[0].items.as_slice();
+    for (id, expected_child, expected_label) in [
+        ("item-claude-spawn", "sub-claude-1", "Neon Audit"),
+        (
+            "item-codex-msg",
+            "sub-codex-2",
+            "sage-agents/sage_message_subthread",
+        ),
+        ("item-pi-spawn", "sub-pi-3", "Pi Worker"),
+    ] {
+        let item = items.iter().find(|it| it.id.as_str() == id).unwrap();
+        match &item.content {
+            sage_acp_store::ItemContent::ToolCall {
+                presentation:
+                    sage_acp_store::ToolPresentation::Subagent {
+                        label,
+                        activity_id,
+                        origin,
+                        ..
+                    },
+                ..
+            } => {
+                assert_eq!(*origin, sage_acp_store::SubagentPresentationOrigin::SageRun);
+                assert_eq!(
+                    activity_id.as_ref().map(|a| a.as_str()),
+                    Some(expected_child)
+                );
+                assert_eq!(label.as_str(), expected_label);
+            }
+            other => panic!("{id}: expected SageRun Subagent presentation, got {other:?}"),
+        }
+    }
+    let other = items
+        .iter()
+        .find(|it| it.id.as_str() == "item-other-mcp")
+        .unwrap();
+    assert!(matches!(
+        other.content,
+        sage_acp_store::ItemContent::ToolCall {
+            presentation: sage_acp_store::ToolPresentation::Mcp { .. },
+            ..
+        }
+    ));
+}

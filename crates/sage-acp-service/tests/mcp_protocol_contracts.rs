@@ -2034,20 +2034,28 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     .unwrap();
     cancel_client.flush().unwrap();
     let mut cancel_reader = BufReader::new(cancel_client);
-    let mut wait_reply_line = String::new();
-    let mut ping_reply_line = String::new();
-    assert!(cancel_reader.read_line(&mut wait_reply_line).unwrap() > 0);
-    assert!(cancel_reader.read_line(&mut ping_reply_line).unwrap() > 0);
+    let mut line_a = String::new();
+    let mut line_b = String::new();
+    assert!(cancel_reader.read_line(&mut line_a).unwrap() > 0);
+    assert!(cancel_reader.read_line(&mut line_b).unwrap() > 0);
     assert!(
         cancel_start.elapsed() < Duration::from_secs(3),
         "mid-wait cancel took too long: {:?}",
         cancel_start.elapsed()
     );
-    let wait_reply: Value = serde_json::from_str(&wait_reply_line).unwrap();
-    assert_eq!(wait_reply["id"], 2);
+    let replies = [
+        serde_json::from_str::<Value>(&line_a).unwrap(),
+        serde_json::from_str::<Value>(&line_b).unwrap(),
+    ];
+    let wait_reply = replies
+        .iter()
+        .find(|v| v["id"] == 2)
+        .expect("wait reply id 2");
     assert_eq!(wait_reply["result"]["structuredContent"]["timedOut"], true);
-    let ping_reply: Value = serde_json::from_str(&ping_reply_line).unwrap();
-    assert_eq!(ping_reply["id"], 3);
+    let ping_reply = replies
+        .iter()
+        .find(|v| v["id"] == 3)
+        .expect("ping reply id 3");
     assert_eq!(ping_reply["result"], json!({}));
 
     // N2 coalesced same-segment cancel (BufReader buffer + pre-select latch):
@@ -2073,16 +2081,24 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     burst_client.write_all(coalesced.as_bytes()).unwrap();
     burst_client.flush().unwrap();
     let mut burst_reader = BufReader::new(burst_client);
-    let mut b_wait = String::new();
-    let mut b_ping = String::new();
-    assert!(burst_reader.read_line(&mut b_wait).unwrap() > 0);
-    assert!(burst_reader.read_line(&mut b_ping).unwrap() > 0);
+    let mut b_a = String::new();
+    let mut b_b = String::new();
+    assert!(burst_reader.read_line(&mut b_a).unwrap() > 0);
+    assert!(burst_reader.read_line(&mut b_b).unwrap() > 0);
     assert!(burst_start.elapsed() < Duration::from_secs(3));
-    let bw: Value = serde_json::from_str(&b_wait).unwrap();
-    assert_eq!(bw["id"], 20);
+    let burst_replies = [
+        serde_json::from_str::<Value>(&b_a).unwrap(),
+        serde_json::from_str::<Value>(&b_b).unwrap(),
+    ];
+    let bw = burst_replies
+        .iter()
+        .find(|v| v["id"] == 20)
+        .expect("burst wait reply 20");
     assert_eq!(bw["result"]["structuredContent"]["timedOut"], true);
-    let bp: Value = serde_json::from_str(&b_ping).unwrap();
-    assert_eq!(bp["id"], 21);
+    let bp = burst_replies
+        .iter()
+        .find(|v| v["id"] == 21)
+        .expect("burst ping reply 21");
     assert_eq!(bp["result"], json!({}));
 
     // F3: stopping the host wakes accept and joins the listener thread cleanly.
@@ -2439,5 +2455,169 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
     })
     .unwrap();
 
+    handle.shutdown();
+}
+
+#[test]
+fn tcp_transport_s1_split_frame_and_s2_concurrent_requests_during_wait() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+
+    let (_dir, db, project) = open_test_db("sage-agents-s1-s2");
+    let parent = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &parent,
+        "s-p",
+        "codex",
+        "gpt-6.3-astra",
+        false,
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner), None);
+    let _sup = rt.spawn(supervisor.run());
+
+    let sage_workbench_store::CreateSubthreadOutcome::Created(child) = create_delegated_subthread(
+        &db,
+        CreateSubthreadInput {
+            project_id: &project,
+            parent_chat_id: &parent,
+            parent_turn_id: None,
+            title: "Long wait child",
+            initial_prompt: "Work",
+            role: "research",
+            binding_id: Some("codex"),
+            model_id: Some("gpt-6.3-astra"),
+            effort: None,
+            access_mode: "readOnly",
+            workspace_mode: WorkspaceMode::ReadOnly,
+            wake_mode: WakeMode::Always,
+            wait_reason: None,
+            client_request: None,
+        },
+        |_| "{}".into(),
+    )
+    .unwrap() else {
+        panic!("expected Created");
+    };
+    let port = Arc::new(ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::Ask),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    ));
+    let server = Arc::new(AgentsMcpServer::new(port));
+    let host = AgentsMcpTcpHost::bind().unwrap();
+    let addr = host.addr().to_owned();
+    let token = host.token().to_owned();
+    let stop_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_handle = host.stop_handle(Arc::clone(&stop_flag));
+    let serve_handle = stop_handle.clone();
+    let server_thread = std::thread::spawn(move || {
+        host.serve_with_handle(server, serve_handle, || true);
+    });
+
+    let mut writer = TcpStream::connect(&addr).unwrap();
+    writer
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(writer.try_clone().unwrap());
+    writeln!(writer, "{token}").unwrap();
+
+    // Start a 30s wait on child (id = 1).
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"sage_wait_subthread","arguments":{{"subthreadIds":["{}"],"timeoutSecs":30}}}}}}"#,
+        child.child_chat_id
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    assert_eq!(handle.waiter_count(), 1);
+
+    // S1: write a ping frame in two TCP halves 100ms apart during the active wait.
+    writer
+        .write_all(br#"{"jsonrpc":"2.0","id":200,"meth"#)
+        .unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    writer.write_all(b"od\":\"ping\"}\n").unwrap();
+    writer.flush().unwrap();
+
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let split_reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        split_reply["id"], 200,
+        "S1 split frame must reply intact: {split_reply}"
+    );
+    assert!(split_reply["error"].is_null(), "{split_reply}");
+
+    // S2: send 33 parallel requests during the active wait (32 pings + 1 second concurrent wait).
+    // Every request must get a reply immediately while wait #1 is still active.
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":300,"method":"tools/call","params":{{"name":"sage_wait_subthread","arguments":{{"subthreadIds":["{}"],"timeoutSecs":30}}}}}}"#,
+        child.child_chat_id
+    )
+    .unwrap();
+    for i in 1..=32 {
+        writeln!(
+            writer,
+            r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#,
+            300 + i
+        )
+        .unwrap();
+    }
+    writer.flush().unwrap();
+
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut second_wait_err = None;
+    for _ in 0..33 {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let val: Value = serde_json::from_str(&line).unwrap();
+        let id = val["id"].as_i64().unwrap();
+        seen_ids.insert(id);
+        if id == 300 {
+            second_wait_err = val["error"]["code"].as_i64();
+        }
+    }
+    assert_eq!(
+        seen_ids.len(),
+        33,
+        "S2: all 33 requests during wait must receive replies"
+    );
+    assert_eq!(
+        second_wait_err,
+        Some(-32000),
+        "second concurrent wait must fail fast with -32000"
+    );
+
+    // Cancel wait #1 and confirm it replies cleanly.
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":1}}}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    line.clear();
+    reader.read_line(&mut line).unwrap();
+    let wait_reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(wait_reply["id"], 1);
+    assert_eq!(wait_reply["result"]["structuredContent"]["timedOut"], true);
+
+    drop(reader);
+    drop(writer);
+    stop_handle.stop();
+    let _ = server_thread.join();
     handle.shutdown();
 }

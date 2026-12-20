@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   crateUntypedResultErrors,
+  noRobotSubagentErrors,
   rustProductionCapLineCount,
   sourceSecurityErrors,
   testDoubleStructErrors,
@@ -115,4 +116,35 @@ test("manifest hygiene and production line cap strip cfg(test) blocks", () => {
   );
   const src = "fn live() {}\n#[cfg(test)]\nmod tests {\n  fn t() {}\n}\n";
   assert.equal(rustProductionCapLineCount(src), 1);
+});
+
+test("R0 no-robot policy fails on Bot icons or generic.svg in subagent surfaces", () => {
+  assert.notEqual(
+    noRobotSubagentErrors(
+      "apps/sage-gpui/src/agent/right_pane/header_model.rs",
+      "fn icon() { let _ = IconName::Bot; }",
+    ).length,
+    0,
+  );
+  assert.notEqual(
+    noRobotSubagentErrors(
+      "apps/sage-gpui/src/agent/chat_pane/display_prefs.rs",
+      "fn icon() { let _ = AssetIcon::Bot; }",
+    ).length,
+    0,
+  );
+  assert.notEqual(
+    noRobotSubagentErrors(
+      "apps/sage-gpui/src/agent/chat_pane/subagent_row.rs",
+      'const P: &str = "harnesses/generic.svg";',
+    ).length,
+    0,
+  );
+  assert.deepEqual(
+    noRobotSubagentErrors(
+      "apps/sage-gpui/src/agent/chat_pane/subagent_row.rs",
+      "fn icon() { harness_mark(&mark, 14.0, palette); }",
+    ),
+    [],
+  );
 });

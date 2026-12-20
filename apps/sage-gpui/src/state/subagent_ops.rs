@@ -1,34 +1,45 @@
-//! Subagent transcript breadcrumb stack navigation and child-transcript loading (`F2`).
+//! Subagent transcript breadcrumb stack navigation, child-transcript loading (`F2`),
+//! and live `ProjectionChanged` frame refresh (`PR-16b` R6).
+
+#[path = "delegation_view.rs"]
+mod delegation_view;
 
 use gpui::Context;
 use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_acp_service::ChildTranscriptRead;
-use sage_domain::harness::HarnessBrand;
+use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
 use super::{
     ChatScrollMemory, MAX_SUBAGENT_DEPTH, SavedChatScroll, SubagentTranscriptView, WorkbenchState,
-    resolve_harness_id_for_binding,
 };
 
-/// Parameters for opening a read-only subagent child transcript view (`F2`).
+/// Parameters for opening a read-only subagent child transcript view (`F2`, `PR-16b`).
 #[derive(Debug, Clone)]
 pub struct SubagentTranscriptRequest {
     pub parent_chat_id: String,
     pub item_id: String,
     pub child_thread_id: String,
     pub role_label: String,
-    pub harness_id: Option<String>,
-    pub brand: Option<HarnessBrand>,
+    pub identity: SubagentIdentity,
+    pub ui_state: SubagentUiState,
+    pub state_reason: Option<String>,
+    pub stalled: bool,
 }
 
 /// Backend coordinates for one async child-transcript read.
-pub(super) struct ChildLoad {
-    project_id: String,
-    chat_id: String,
-    session_id: String,
-    epoch: RuntimeEpoch,
-    item_id: String,
-    child_thread_id: String,
+pub(super) enum ChildLoad {
+    Native {
+        project_id: String,
+        chat_id: String,
+        session_id: String,
+        epoch: RuntimeEpoch,
+        item_id: String,
+        child_thread_id: String,
+    },
+    SageRun {
+        project_id: String,
+        child_chat_id: String,
+    },
 }
 
 /// Where a loaded child transcript lands: the center breadcrumb stack or a right-pane tab.
@@ -96,98 +107,101 @@ impl WorkbenchState {
         }
     }
 
-    /// Builds a loading subagent frame plus the backend lookup needed to fetch its transcript.
+    fn resolve_child_load(
+        &self,
+        origin: SubagentOrigin,
+        parent_chat_id: &str,
+        item_id: &str,
+        child_thread_id: &str,
+        project_hint: Option<&str>,
+    ) -> (Option<String>, Option<ChildLoad>) {
+        let project_id = project_hint
+            .map(str::to_owned)
+            .or_else(|| {
+                self.chat_pages
+                    .get(parent_chat_id)
+                    .map(|c| c.view.project_id.as_str().to_owned())
+            })
+            .or_else(|| self.active_project.as_ref().map(|p| p.id.clone()));
+        if origin == SubagentOrigin::SageRun {
+            let load = project_id.clone().map(|pid| ChildLoad::SageRun {
+                project_id: pid,
+                child_chat_id: child_thread_id.to_owned(),
+            });
+            return (project_id, load);
+        }
+        let lookup = self.chat_pages.get(parent_chat_id).and_then(|loaded| {
+            if let Some(found) = loaded.page.turns.as_slice().iter().find_map(|t| {
+                t.items
+                    .as_slice()
+                    .iter()
+                    .find(|it| it.id.as_str() == item_id)
+            }) {
+                return Some((
+                    found.project_id.as_str().to_owned(),
+                    found.session_id.as_str().to_owned(),
+                    found.runtime_epoch,
+                ));
+            }
+            let sid = loaded.page.current_session_id.as_ref()?;
+            let session = loaded
+                .page
+                .sessions
+                .as_slice()
+                .iter()
+                .find(|s| &s.id == sid)?;
+            let epoch = session.runtime_epoch?;
+            Some((
+                loaded.view.project_id.as_str().to_owned(),
+                sid.as_str().to_owned(),
+                epoch,
+            ))
+        });
+        let pid = lookup.as_ref().map(|l| l.0.clone()).or(project_id);
+        let load = lookup.map(|(pid, session_id, epoch)| ChildLoad::Native {
+            project_id: pid,
+            chat_id: parent_chat_id.to_owned(),
+            session_id,
+            epoch,
+            item_id: item_id.to_owned(),
+            child_thread_id: child_thread_id.to_owned(),
+        });
+        (pid, load)
+    }
+
+    /// Builds a loading subagent frame directly from `req.identity` (zero parent-binding inference).
     pub(super) fn build_subagent_frame(
         &self,
         req: SubagentTranscriptRequest,
         saved_scroll: Option<SavedChatScroll>,
     ) -> (SubagentTranscriptView, Option<ChildLoad>) {
-        let SubagentTranscriptRequest {
-            parent_chat_id,
-            item_id,
-            child_thread_id,
-            role_label,
-            harness_id,
-            brand,
-        } = req;
-        let lookup: Option<(String, String, RuntimeEpoch, Option<String>)> =
-            self.chat_pages.get(&parent_chat_id).and_then(|loaded| {
-                let binding_for_session = |sid: &str| {
-                    loaded
-                        .page
-                        .sessions
-                        .as_slice()
-                        .iter()
-                        .find(|s| s.id.as_str() == sid)
-                        .and_then(|s| {
-                            resolve_harness_id_for_binding(&self.harnesses, s.binding_id.as_str())
-                        })
-                };
-                if let Some(found) = loaded.page.turns.as_slice().iter().find_map(|t| {
-                    t.items
-                        .as_slice()
-                        .iter()
-                        .find(|it| it.id.as_str() == item_id)
-                }) {
-                    let hid = binding_for_session(found.session_id.as_str());
-                    return Some((
-                        found.project_id.as_str().to_owned(),
-                        found.session_id.as_str().to_owned(),
-                        found.runtime_epoch,
-                        hid,
-                    ));
-                }
-                let sid = loaded.page.current_session_id.as_ref()?;
-                let session = loaded
-                    .page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|s| &s.id == sid)?;
-                let epoch = session.runtime_epoch?;
-                let hid =
-                    resolve_harness_id_for_binding(&self.harnesses, session.binding_id.as_str());
-                Some((
-                    loaded.view.project_id.as_str().to_owned(),
-                    sid.as_str().to_owned(),
-                    epoch,
-                    hid,
-                ))
-            });
-
-        let resolved_harness_id = harness_id.or_else(|| lookup.as_ref().and_then(|l| l.3.clone()));
-        let resolved_brand = resolved_harness_id
-            .as_deref()
-            .and_then(|hid| {
-                self.harnesses
-                    .iter()
-                    .find(|h| h.id == hid)
-                    .and_then(|h| h.brand)
-            })
-            .or(brand);
+        let (project_id, load) = self.resolve_child_load(
+            req.identity.origin,
+            &req.parent_chat_id,
+            &req.item_id,
+            &req.child_thread_id,
+            None,
+        );
         let frame = SubagentTranscriptView {
-            parent_chat_id: parent_chat_id.clone(),
-            child_thread_id: child_thread_id.clone(),
-            role_label,
-            harness_id: resolved_harness_id,
-            brand: resolved_brand,
+            project_id,
+            parent_chat_id: req.parent_chat_id,
+            item_id: req.item_id,
+            child_thread_id: req.child_thread_id,
+            role_label: req.role_label,
+            identity: req.identity,
+            ui_state: req.ui_state,
+            state_reason: req.state_reason,
+            stalled: req.stalled,
             saved_parent_scroll_y: saved_scroll.map(|s| s.scroll_y),
             saved_parent_following: saved_scroll.is_none_or(|s| s.following),
-            loading: lookup.is_some(),
-            error: lookup
+            loading: load.is_some(),
+            error: load
                 .is_none()
                 .then(|| "No active or stored subagent transcript for this session.".to_owned()),
             snapshot: None,
+            sagerun_page: None,
             snapshot_rev: 0,
         };
-        let load = lookup.map(|(project_id, session_id, epoch, _)| ChildLoad {
-            project_id,
-            chat_id: parent_chat_id,
-            session_id,
-            epoch,
-            item_id,
-            child_thread_id,
-        });
         (frame, load)
     }
 
@@ -209,6 +223,57 @@ impl WorkbenchState {
         }
     }
 
+    /// Re-reads any open subagent frames (breadcrumb stack or right-pane tabs) affected by
+    /// a `ProjectionChanged` event (`PR-16b` R6 live updates).
+    pub(super) fn refresh_open_subagent_frames_for_projection(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut to_reload: Vec<(ChildLoad, SubagentFrameSlot)> = Vec::new();
+        for frame in &self.subagent_stack {
+            let matches = match frame.identity.origin {
+                SubagentOrigin::Native => frame.parent_chat_id == chat_id,
+                SubagentOrigin::SageRun => frame.child_thread_id == chat_id,
+            };
+            if matches
+                && let (_, Some(load)) = self.resolve_child_load(
+                    frame.identity.origin,
+                    &frame.parent_chat_id,
+                    &frame.item_id,
+                    &frame.child_thread_id,
+                    Some(project_id),
+                )
+            {
+                to_reload.push((
+                    load,
+                    SubagentFrameSlot::Stack(frame.child_thread_id.clone()),
+                ));
+            }
+        }
+        for (id, frame) in &self.right_pane_subagents.tabs {
+            let matches = match frame.identity.origin {
+                SubagentOrigin::Native => frame.parent_chat_id == chat_id,
+                SubagentOrigin::SageRun => frame.child_thread_id == chat_id,
+            };
+            if matches
+                && let (_, Some(load)) = self.resolve_child_load(
+                    frame.identity.origin,
+                    &frame.parent_chat_id,
+                    &frame.item_id,
+                    &frame.child_thread_id,
+                    Some(project_id),
+                )
+            {
+                to_reload.push((load, SubagentFrameSlot::RightPane(*id)));
+            }
+        }
+        for (load, slot) in to_reload {
+            self.spawn_child_transcript_load(load, slot, cx);
+        }
+    }
+
     /// Reads the child transcript off-thread and applies it to the frame at `slot` (if still open).
     pub(super) fn spawn_child_transcript_load(
         &self,
@@ -217,45 +282,80 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rt.read_child_transcript(&crate::runtime::ChildTranscriptRequest {
-                        project_id: &load.project_id,
-                        chat_id: &load.chat_id,
-                        session_id: &load.session_id,
-                        runtime_epoch: load.epoch,
-                        item_id: &load.item_id,
-                        child_thread_id: &load.child_thread_id,
+        cx.spawn(async move |this, cx| match load {
+            ChildLoad::Native {
+                project_id,
+                chat_id,
+                session_id,
+                epoch,
+                item_id,
+                child_thread_id,
+            } => {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        rt.read_child_transcript(&crate::runtime::ChildTranscriptRequest {
+                            project_id: &project_id,
+                            chat_id: &chat_id,
+                            session_id: &session_id,
+                            runtime_epoch: epoch,
+                            item_id: &item_id,
+                            child_thread_id: &child_thread_id,
+                        })
                     })
-                })
-                .await;
-            let _ = this.update(cx, |state, cx| {
-                let Some(view) = state.subagent_frame_mut(&slot) else {
-                    return;
-                };
-                view.loading = false;
-                match result {
-                    Ok(
-                        ChildTranscriptRead::Current(s)
-                        | ChildTranscriptRead::FromEarlierSession(s),
-                    ) => {
-                        view.snapshot = Some(s);
-                        view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
-                        view.error = None;
+                    .await;
+                let _ = this.update(cx, |state, cx| {
+                    let Some(view) = state.subagent_frame_mut(&slot) else {
+                        return;
+                    };
+                    view.loading = false;
+                    match result {
+                        Ok(
+                            ChildTranscriptRead::Current(s)
+                            | ChildTranscriptRead::FromEarlierSession(s),
+                        ) => {
+                            view.snapshot = Some(s);
+                            view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
+                            view.error = None;
+                        }
+                        Ok(ChildTranscriptRead::TooLarge) => {
+                            view.error = Some(
+                                "Subagent transcript exceeded Sage's bounded retention cap.".into(),
+                            );
+                        }
+                        Err(err) => {
+                            view.error = Some(format!("Subagent transcript unavailable: {err}"));
+                        }
                     }
-                    Ok(ChildTranscriptRead::TooLarge) => {
-                        view.error = Some(
-                            "Subagent transcript exceeded Sage's bounded retention cap.".into(),
-                        );
+                    cx.notify();
+                });
+            }
+            ChildLoad::SageRun {
+                project_id,
+                child_chat_id,
+            } => {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { rt.load_chat_page(&project_id, &child_chat_id) })
+                    .await;
+                let _ = this.update(cx, |state, cx| {
+                    let Some(view) = state.subagent_frame_mut(&slot) else {
+                        return;
+                    };
+                    view.loading = false;
+                    match result {
+                        Ok(page) => {
+                            view.sagerun_page = Some(page);
+                            view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
+                            view.error = None;
+                        }
+                        Err(err) => {
+                            view.error = Some(format!("Subagent chat page unavailable: {err}"));
+                        }
                     }
-                    Err(err) => {
-                        view.error = Some(format!("Subagent transcript unavailable: {err}"));
-                    }
-                }
-                cx.notify();
-            });
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }

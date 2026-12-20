@@ -175,6 +175,43 @@ export function rustProductionCapLineCount(source) {
   return productionLineCount(splitRustCfgTestItems(source).production);
 }
 
+const SUBAGENT_NO_ROBOT_FILES = new Set([
+  "apps/sage-gpui/src/agent/right_pane/header_model.rs",
+  "apps/sage-gpui/src/agent/right_pane/tab_strip.rs",
+  "apps/sage-gpui/src/shell/overview.rs",
+  "apps/sage-gpui/src/shell/overview_model.rs",
+  "apps/sage-gpui/src/shell/overview_sections.rs",
+  "apps/sage-gpui/src/agent/chat_pane/header_breadcrumb.rs",
+  "apps/sage-gpui/src/agent/chat_pane/tool_groups.rs",
+  "apps/sage-gpui/src/agent/chat_pane/display_prefs.rs",
+  "apps/sage-gpui/src/theme_icons.rs",
+]);
+
+const SUBAGENT_ROBOT_PATTERN =
+  /\b(?:IconName|AssetIcon)\s*::\s*Bot\b|generic\.svg/u;
+
+export function noRobotSubagentErrors(file, source, testOnly = new Set()) {
+  const relative = canonicalRelative(file);
+  if (
+    TEST_SOURCE_PATH.test(relative) ||
+    isRustTestPath(relative) ||
+    testOnly.has(relative)
+  ) {
+    return [];
+  }
+  const isSubagentPath =
+    SUBAGENT_NO_ROBOT_FILES.has(relative) ||
+    /^apps\/sage-gpui\/src\/.*subagent[^/]*\.rs$/u.test(relative);
+  if (!isSubagentPath) return [];
+  const raw = splitRustCfgTestItems(source).production;
+  if (SUBAGENT_ROBOT_PATTERN.test(raw)) {
+    return [
+      `${relative} references a forbidden robot icon (IconName::Bot / AssetIcon::Bot / generic.svg) in a subagent surface (R0).`,
+    ];
+  }
+  return [];
+}
+
 export function sourceSecurityErrors(file, source, testOnly = new Set()) {
   const relative = canonicalRelative(file);
   if (
@@ -462,6 +499,9 @@ async function runPolicyChecks(root = process.cwd()) {
 
   for (const [file, source] of scannedRustSources) {
     for (const error of sourceSecurityErrors(file, source, rustTestOnly)) {
+      fail(error);
+    }
+    for (const error of noRobotSubagentErrors(file, source, rustTestOnly)) {
       fail(error);
     }
     for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {

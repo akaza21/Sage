@@ -12,12 +12,11 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 
-use crate::agent::brand_color;
 use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,
 };
 use crate::state::{SubagentTranscriptView, WorkbenchState};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
 
 pub const MAX_INLINE_SUBAGENT_CRUMBS: usize = 3;
@@ -213,7 +212,6 @@ pub(super) fn render_header_breadcrumb(
                 let st_jump = state.clone();
                 let close_ov = props.on_toggle_overflow.clone();
                 let pop_id_item = pop_id.clone();
-                let bcol = brand_color(sub.brand, palette);
                 let label = sub.role_label.clone();
                 menu = menu.child(
                     popover_menu_row_shell(
@@ -226,7 +224,7 @@ pub(super) fn render_header_breadcrumb(
                         close_ov(false, cx);
                         st_jump.update(cx, |s, cx| s.truncate_subagent_stack(idx + 1, cx));
                     })
-                    .child(harness_brand_icon(sub.brand, 13.0, bcol))
+                    .child(harness_mark(&sub.identity.mark, 13.0, palette))
                     .child(
                         div()
                             .flex_1()
@@ -263,8 +261,8 @@ pub(super) fn render_header_breadcrumb(
     for idx in visible_indices {
         let sub = &props.subagent_stack[idx];
         let is_current = idx == last_idx;
-        let bcol = brand_color(sub.brand, palette);
-        let tip = sub.role_label.clone();
+        let tip = sub.identity.tooltip();
+        let leaf_model = sub.identity.model_display_name.clone();
         let crumb_id = SharedString::from(format!("hdr-crumb-sub-{slot_tag}-{idx}"));
         let crumb_sel = crumb_id.clone();
         trail = trail.child(crumb_separator(palette));
@@ -280,11 +278,11 @@ pub(super) fn render_header_breadcrumb(
                     .gap(px(6.0))
                     .items_center()
                     .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .child(harness_brand_icon(sub.brand, 13.0, bcol)),
-                    )
+                    .child(div().flex_shrink_0().child(harness_mark(
+                        &sub.identity.mark,
+                        13.0,
+                        palette,
+                    )))
                     .child(
                         div()
                             .min_w_0()
@@ -293,7 +291,24 @@ pub(super) fn render_header_breadcrumb(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text_primary)
                             .child(sub.role_label.clone()),
-                    ),
+                    )
+                    .when_some(leaf_model, |crumb, model| {
+                        crumb.child(
+                            div()
+                                .flex_shrink_0()
+                                .max_w(px(150.0))
+                                .truncate()
+                                .h(px(18.0))
+                                .px(px(6.0))
+                                .rounded(px(5.0))
+                                .bg(palette.fill_soft)
+                                .flex()
+                                .items_center()
+                                .text_size(px(10.5))
+                                .text_color(palette.text_muted)
+                                .child(model),
+                        )
+                    }),
             );
         } else {
             let st_jump = state.clone();
@@ -320,11 +335,11 @@ pub(super) fn render_header_breadcrumb(
                         close_ov(false, cx);
                         st_jump.update(cx, |s, cx| s.truncate_subagent_stack(idx + 1, cx));
                     })
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .child(harness_brand_icon(sub.brand, 13.0, bcol)),
-                    )
+                    .child(div().flex_shrink_0().child(harness_mark(
+                        &sub.identity.mark,
+                        13.0,
+                        palette,
+                    )))
                     .child(
                         div()
                             .min_w_0()

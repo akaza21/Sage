@@ -1,21 +1,29 @@
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc::{self, RecvTimeoutError, TrySendError},
 };
 use std::time::Duration;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+#[path = "mcp_bridge.rs"]
+mod mcp_bridge;
+pub use mcp_bridge::run_agents_mcp_bridge_if_requested;
+use mcp_bridge::{
+    is_cancel_notification, is_matching_cancel_notification, jsonrpc_error_frame, parse_request_id,
+    parse_wait_subthread_request_id,
+};
+
 use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::supervisor_wait::WaitCancelToken;
-use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_BRIDGE_ARG, AGENTS_MCP_TOKEN_ENV};
+use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV};
 
 const MAX_AUTH_LINE_BYTES: usize = 256;
-const MAX_LINE_BYTES: usize = 131_072 + 1024;
+pub(super) const MAX_LINE_BYTES: usize = 131_072 + 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 8;
 const MAX_QUEUED_FRAMES: usize = 32;
 
@@ -158,21 +166,63 @@ impl AgentsMcpTcpHost {
     }
 }
 
-fn read_bounded_line<R: BufRead>(
+pub(super) fn read_bounded_line<R: BufRead>(
     reader: &mut R,
     buf: &mut String,
     limit: usize,
 ) -> std::io::Result<Option<usize>> {
     buf.clear();
-    let mut limited = reader.take(limit as u64 + 1);
-    let read = limited.read_line(buf)?;
-    if read == 0 {
-        return Ok(Some(0));
+    let mut total = 0usize;
+    loop {
+        let remaining = (limit + 1).saturating_sub(total);
+        if remaining == 0 {
+            return Ok(None);
+        }
+        let mut limited = reader.take(remaining as u64);
+        match limited.read_line(buf) {
+            Ok(0) => return Ok(Some(total)),
+            Ok(n) => {
+                total += n;
+                if total > limit {
+                    return Ok(None);
+                }
+                if buf.ends_with('\n') {
+                    return Ok(Some(total));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
     }
-    if buf.len() > limit {
-        return Ok(None);
+}
+
+fn write_reply(writer: &Arc<Mutex<TcpStream>>, reply: &[u8]) -> bool {
+    let mut g = writer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    g.write_all(reply).is_ok() && g.write_all(b"\n").is_ok() && g.flush().is_ok()
+}
+
+enum ReaderEvent {
+    Frame(String),
+    Eof,
+}
+
+struct ActiveWait {
+    request_id: Value,
+    token: Arc<WaitCancelToken>,
+    done: Arc<AtomicBool>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+fn reap_finished_wait(active_wait: &mut Option<ActiveWait>) {
+    if active_wait
+        .as_ref()
+        .is_some_and(|wait| wait.done.load(Ordering::Acquire))
+        && let Some(wait) = active_wait.take()
+    {
+        let _ = wait.handle.join();
     }
-    Ok(Some(read))
 }
 
 fn handle_tcp_connection<P: AgentsOrchestrationPort>(
@@ -184,7 +234,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
-    let Ok(mut writer) = stream.try_clone() else {
+    let Ok(writer_stream) = stream.try_clone() else {
         return;
     };
     let mut reader = BufReader::new(stream);
@@ -197,215 +247,142 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     if got != expected_digest {
         return;
     }
-    let mut pending_frames: VecDeque<String> = VecDeque::new();
-    let mut peer_closed = false;
-    let mut line = String::new();
-    while !stop.load(Ordering::Acquire) {
-        let frame = if let Some(queued) = pending_frames.pop_front() {
-            queued
-        } else if peer_closed {
-            break;
-        } else {
-            match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
-                Ok(Some(0)) | Ok(None) => break,
-                Ok(Some(_)) => line.trim_end_matches(['\r', '\n']).to_owned(),
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    continue;
-                }
-                Err(_) => break,
-            }
-        };
-        if frame.is_empty() {
-            continue;
-        }
-        let reply = if let Some(req_id) = parse_wait_subthread_request_id(&frame) {
-            let (reply, reader_back, closed) = handle_wait_frame(
-                reader,
-                &mut pending_frames,
-                &server,
-                &frame,
-                req_id,
-                &stop,
-                peer_closed,
-            );
-            reader = reader_back;
-            peer_closed = closed;
-            reply
-        } else {
-            server.handle_with_disconnect(frame.as_bytes(), Arc::clone(&disconnect))
-        };
-        if let Some(reply) = reply
-            && (writer.write_all(&reply).is_err()
-                || writer.write_all(b"\n").is_err()
-                || writer.flush().is_err())
-        {
-            break;
-        }
-    }
-}
-
-fn parse_wait_subthread_request_id(trimmed: &str) -> Option<Value> {
-    let val = serde_json::from_str::<Value>(trimmed).ok()?;
-    if val.get("method").and_then(|m| m.as_str()) == Some("tools/call")
-        && val
-            .get("params")
-            .and_then(|p| p.get("name"))
-            .and_then(|n| n.as_str())
-            == Some("sage_wait_subthread")
-    {
-        return val.get("id").cloned();
-    }
-    None
-}
-
-fn is_matching_cancel_notification(trimmed: &str, wait_request_id: &Value) -> bool {
-    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-        return false;
-    };
-    if val.get("method").and_then(|m| m.as_str()) != Some("notifications/cancelled") {
-        return false;
-    }
-    match val.get("params").and_then(|p| p.get("requestId")) {
-        None | Some(Value::Null) => true,
-        Some(id) => id == wait_request_id,
-    }
-}
-
-fn handle_wait_frame<P: AgentsOrchestrationPort>(
-    mut reader: BufReader<TcpStream>,
-    pending_frames: &mut VecDeque<String>,
-    server: &AgentsMcpServer<P>,
-    trimmed: &str,
-    wait_request_id: Value,
-    stop: &Arc<AtomicBool>,
-    mut peer_closed: bool,
-) -> (Option<Vec<u8>>, BufReader<TcpStream>, bool) {
-    let conn_disconnect = Arc::new(WaitCancelToken::new());
-    if let Some(pos) = pending_frames
-        .iter()
-        .position(|f| is_matching_cancel_notification(f, &wait_request_id))
-    {
-        pending_frames.remove(pos);
-        conn_disconnect.cancel();
-    } else if peer_closed {
-        conn_disconnect.cancel();
-    }
-
-    let done = Arc::new(AtomicBool::new(false));
-    let done_watch = Arc::clone(&done);
-    let stop_watch = Arc::clone(stop);
-    let disconnect_watch = Arc::clone(&conn_disconnect);
-    let mut queued = std::mem::take(pending_frames);
-    let watcher = std::thread::Builder::new()
-        .name("sage-agents-mcp-watch".into())
+    // Clear SO_RCVTIMEO after auth so the blocking reader thread never hits partial-read
+    // timeouts or Winsock timeout hazards (S1).
+    let _ = reader.get_ref().set_read_timeout(None);
+    let writer = Arc::new(Mutex::new(writer_stream));
+    let (tx, rx) = mpsc::sync_channel::<ReaderEvent>(MAX_QUEUED_FRAMES);
+    let reader_writer = Arc::clone(&writer);
+    let Ok(reader_handle) = std::thread::Builder::new()
+        .name("sage-agents-mcp-read".into())
         .spawn(move || {
-            let _ = reader
-                .get_ref()
-                .set_read_timeout(Some(Duration::from_millis(25)));
-            let mut buf = String::new();
-            while !done_watch.load(Ordering::Acquire) && !disconnect_watch.is_cancelled() {
-                if stop_watch.load(Ordering::Acquire) {
-                    disconnect_watch.cancel();
-                    break;
-                }
-                match read_bounded_line(&mut reader, &mut buf, MAX_LINE_BYTES) {
-                    Ok(Some(0)) | Ok(None) => {
-                        peer_closed = true;
-                        disconnect_watch.cancel();
+            let mut line = String::new();
+            loop {
+                match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
+                    Ok(Some(0)) | Err(_) => {
+                        let _ = tx.send(ReaderEvent::Eof);
+                        break;
+                    }
+                    Ok(None) => {
+                        let err = jsonrpc_error_frame(&Value::Null, -32600, "Frame exceeds limit");
+                        let _ = write_reply(&reader_writer, &err);
+                        let _ = tx.send(ReaderEvent::Eof);
                         break;
                     }
                     Ok(Some(_)) => {
-                        let frame = buf.trim_end_matches(['\r', '\n']);
+                        let frame = line.trim_end_matches(['\r', '\n']).to_owned();
                         if frame.is_empty() {
                             continue;
                         }
-                        if is_matching_cancel_notification(frame, &wait_request_id) {
-                            disconnect_watch.cancel();
-                            break;
-                        }
-                        if queued.len() < MAX_QUEUED_FRAMES {
-                            queued.push_back(frame.to_owned());
+                        match tx.try_send(ReaderEvent::Frame(frame)) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(ReaderEvent::Frame(dropped))) => {
+                                if let Some(id) = parse_request_id(&dropped) {
+                                    let err = jsonrpc_error_frame(
+                                        &id,
+                                        -32000,
+                                        "Server busy: request queue full",
+                                    );
+                                    if !write_reply(&reader_writer, &err) {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(TrySendError::Full(ReaderEvent::Eof))
+                            | Err(TrySendError::Disconnected(_)) => break,
                         }
                     }
-                    Err(err)
-                        if matches!(
-                            err.kind(),
-                            std::io::ErrorKind::WouldBlock
-                                | std::io::ErrorKind::TimedOut
-                                | std::io::ErrorKind::Interrupted
-                        ) => {}
-                    Err(_) => {
-                        peer_closed = true;
-                        disconnect_watch.cancel();
+                }
+            }
+        })
+    else {
+        return;
+    };
+
+    let mut active_wait: Option<ActiveWait> = None;
+    while !stop.load(Ordering::Acquire) {
+        reap_finished_wait(&mut active_wait);
+        let frame = match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(ReaderEvent::Frame(frame)) => frame,
+            Ok(ReaderEvent::Eof) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => continue,
+        };
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        reap_finished_wait(&mut active_wait);
+
+        if is_cancel_notification(&frame) {
+            if let Some(wait) = &active_wait
+                && is_matching_cancel_notification(&frame, &wait.request_id)
+            {
+                wait.token.cancel();
+            }
+            continue;
+        }
+
+        if let Some(req_id) = parse_wait_subthread_request_id(&frame) {
+            if active_wait.is_some() {
+                let err = jsonrpc_error_frame(
+                    &req_id,
+                    -32000,
+                    "Another sage_wait_subthread call is already active on this connection",
+                );
+                if !write_reply(&writer, &err) {
+                    break;
+                }
+                continue;
+            }
+            let wait_token = Arc::new(WaitCancelToken::new());
+            let done = Arc::new(AtomicBool::new(false));
+            let srv = Arc::clone(&server);
+            let out = Arc::clone(&writer);
+            let tok = Arc::clone(&wait_token);
+            let done_flag = Arc::clone(&done);
+            let frame_owned = frame;
+            match std::thread::Builder::new()
+                .name("sage-agents-mcp-wait".into())
+                .spawn(move || {
+                    if let Some(reply) = srv.handle_with_disconnect(frame_owned.as_bytes(), tok) {
+                        let _ = write_reply(&out, &reply);
+                    }
+                    done_flag.store(true, Ordering::Release);
+                }) {
+                Ok(handle) => {
+                    active_wait = Some(ActiveWait {
+                        request_id: req_id,
+                        token: wait_token,
+                        done,
+                        handle,
+                    });
+                }
+                Err(_) => {
+                    let err = jsonrpc_error_frame(&req_id, -32000, "Wait worker unavailable");
+                    if !write_reply(&writer, &err) {
                         break;
                     }
                 }
             }
-            let _ = reader
-                .get_ref()
-                .set_read_timeout(Some(Duration::from_secs(35)));
-            (reader, queued, peer_closed)
-        });
-
-    match watcher {
-        Ok(handle) => {
-            let reply = server.handle_with_disconnect(trimmed.as_bytes(), conn_disconnect);
-            done.store(true, Ordering::Release);
-            let (reader_back, queued_back, closed) = handle
-                .join()
-                .expect("sage-agents-mcp-watch thread panicked");
-            *pending_frames = queued_back;
-            (reply, reader_back, closed)
+            continue;
         }
-        Err(_) => unreachable!("failed to spawn wait watcher"),
-    }
-}
 
-pub fn run_agents_mcp_bridge_if_requested() {
-    if !std::env::args().any(|arg| arg == AGENTS_MCP_BRIDGE_ARG) {
-        return;
-    }
-    let code = run_bridge_inner().map_or(1, |_| 0);
-    std::process::exit(code);
-}
-
-fn run_bridge_inner() -> std::io::Result<()> {
-    let addr = std::env::var(AGENTS_MCP_ADDR_ENV)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing addr"))?;
-    let token = std::env::var(AGENTS_MCP_TOKEN_ENV)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing token"))?;
-    let mut tcp_write = TcpStream::connect(addr)?;
-    tcp_write.write_all(token.as_bytes())?;
-    tcp_write.write_all(b"\n")?;
-    tcp_write.flush()?;
-    let tcp_read = tcp_write.try_clone()?;
-
-    let reader_thread = std::thread::spawn(move || {
-        let mut reader = BufReader::new(tcp_read);
-        let stdout = std::io::stdout();
-        let mut out = stdout.lock();
-        let mut line = String::new();
-        while matches!(read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES), Ok(Some(n)) if n > 0)
+        // Answer non-wait frames immediately while any wait is in flight (S2).
+        if let Some(reply) =
+            server.handle_with_disconnect(frame.as_bytes(), Arc::clone(&disconnect))
+            && !write_reply(&writer, &reply)
         {
-            if out.write_all(line.as_bytes()).is_err() || out.flush().is_err() {
-                break;
-            }
+            break;
         }
-    });
-
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
-    let mut line = String::new();
-    while matches!(read_bounded_line(&mut input, &mut line, MAX_LINE_BYTES)?, Some(n) if n > 0) {
-        tcp_write.write_all(line.as_bytes())?;
-        tcp_write.flush()?;
     }
-    let _ = tcp_write.shutdown(std::net::Shutdown::Write);
-    let _ = reader_thread.join();
-    Ok(())
+
+    if let Some(wait) = active_wait.take() {
+        wait.token.cancel();
+        let _ = wait.handle.join();
+    }
+    let _ = writer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .shutdown(Shutdown::Both);
+    drop(rx);
+    let _ = reader_handle.join();
 }

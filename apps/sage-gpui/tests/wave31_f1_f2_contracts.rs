@@ -363,8 +363,19 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
                 item_id: "item-sub-1".into(),
                 child_thread_id: "child-1".into(),
                 role_label: "App RS File Counter".into(),
-                harness_id: Some("claude-code-sdk".into()),
-                brand: Some(HarnessBrand::Claude),
+                identity: sage_ui_model::SubagentIdentity {
+                    harness_id: Some("claude-code-sdk".into()),
+                    mark: sage_ui_model::HarnessMark::Brand(HarnessBrand::Claude),
+                    harness_display_name: "Claude Code".into(),
+                    model_id: None,
+                    model_display_name: None,
+                    effort: None,
+                    source: sage_ui_model::IdentitySource::Inherited,
+                    origin: sage_ui_model::SubagentOrigin::Native,
+                },
+                ui_state: sage_ui_model::SubagentUiState::Completed,
+                state_reason: None,
+                stalled: false,
             },
             cx,
         );
@@ -379,8 +390,14 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
 
     ws.state.read_with(vcx, |s, _| {
         let frame = s.subagent_stack.last().expect("subagent frame pushed");
-        assert_eq!(frame.harness_id.as_deref(), Some("claude-code-sdk"));
-        assert_eq!(frame.brand, Some(HarnessBrand::Claude));
+        assert_eq!(
+            frame.identity.harness_id.as_deref(),
+            Some("claude-code-sdk")
+        );
+        assert_eq!(
+            frame.identity.mark,
+            sage_ui_model::HarnessMark::Brand(HarnessBrand::Claude)
+        );
     });
     assert!(vcx.debug_bounds("hdr-crumb-chat-primary").is_some());
     assert!(
@@ -439,8 +456,19 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
                     item_id: format!("item-sub-{}", idx + 2),
                     child_thread_id: child_id.into(),
                     role_label: role.into(),
-                    harness_id: None,
-                    brand: Some(brand),
+                    identity: sage_ui_model::SubagentIdentity {
+                        harness_id: None,
+                        mark: sage_ui_model::HarnessMark::Brand(brand),
+                        harness_display_name: "Agent".into(),
+                        model_id: None,
+                        model_display_name: None,
+                        effort: None,
+                        source: sage_ui_model::IdentitySource::Inherited,
+                        origin: sage_ui_model::SubagentOrigin::Native,
+                    },
+                    ui_state: sage_ui_model::SubagentUiState::Completed,
+                    state_reason: None,
+                    stalled: false,
                 },
                 cx,
             );
@@ -834,8 +862,19 @@ fn u5_narrow_360px_breadcrumb_and_u7_external_open_safety(cx: &mut TestAppContex
                     item_id: format!("u5-sub-{idx}"),
                     child_thread_id: format!("u5-child-{idx}"),
                     role_label: role.into(),
-                    harness_id: None,
-                    brand: Some(HarnessBrand::Codex),
+                    identity: sage_ui_model::SubagentIdentity {
+                        harness_id: None,
+                        mark: sage_ui_model::HarnessMark::Brand(HarnessBrand::Codex),
+                        harness_display_name: "Codex".into(),
+                        model_id: None,
+                        model_display_name: None,
+                        effort: None,
+                        source: sage_ui_model::IdentitySource::Inherited,
+                        origin: sage_ui_model::SubagentOrigin::Native,
+                    },
+                    ui_state: sage_ui_model::SubagentUiState::Completed,
+                    state_reason: None,
+                    stalled: false,
                 },
                 cx,
             );

@@ -1,4 +1,4 @@
-use crate::projection::ToolPresentation;
+use crate::projection::{SubagentPresentationOrigin, ToolPresentation};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText, SageActivityId},
     declared_test::CommandActivity,
@@ -8,6 +8,10 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
 use super::super::StoreError;
+
+#[path = "agents_tool.rs"]
+mod agents_tool;
+use agents_tool::{extract_subthread_id, extract_subthread_title, is_agents_spawn_or_message};
 
 fn contract(_: sage_acp_protocol::contract::ContractError) -> StoreError {
     StoreError::Corrupt("projection contract")
@@ -28,13 +32,56 @@ pub(super) fn retain_live_progress(
     }
 }
 
-pub(super) struct PresentationInput {
+pub(super) struct ToolCallDecodeInput {
+    pub category: ToolCategory,
+    pub label: SafeText<512>,
+    pub input_summary: Option<SafeText<65536>>,
+    pub output_summary: Option<SafeText<65536>>,
+    pub locations: BoundedVec<SafeResourceLocation, { COMMAND_RESOURCE_LIMIT }>,
+    pub command_activity: CommandActivity,
+    pub execution: ToolExecution,
+    pub activity_id: Option<SageActivityId>,
+}
+
+pub(super) fn decode_tool_call(
+    input: ToolCallDecodeInput,
+) -> Result<crate::projection::ItemContent, StoreError> {
+    let ToolCallDecodeInput {
+        category,
+        label,
+        input_summary,
+        output_summary,
+        locations,
+        command_activity,
+        execution,
+        activity_id,
+    } = input;
+    let pres = presentation(PresentationInput {
+        category,
+        label,
+        locations,
+        command_activity,
+        execution,
+        activity_id,
+        input_summary: input_summary.as_ref().map(SafeText::as_str),
+        output_summary: output_summary.as_ref().map(SafeText::as_str),
+    })?;
+    Ok(crate::projection::ItemContent::ToolCall {
+        presentation: pres,
+        input_summary,
+        output_summary,
+    })
+}
+
+pub(super) struct PresentationInput<'a> {
     pub category: ToolCategory,
     pub label: SafeText<512>,
     pub locations: BoundedVec<SafeResourceLocation, { COMMAND_RESOURCE_LIMIT }>,
     pub command_activity: CommandActivity,
     pub execution: ToolExecution,
     pub activity_id: Option<SageActivityId>,
+    pub input_summary: Option<&'a str>,
+    pub output_summary: Option<&'a str>,
 }
 
 struct FileChangeFields {
@@ -67,7 +114,7 @@ fn extract_file_change(detail: Option<ToolDetail>) -> FileChangeFields {
     }
 }
 
-pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation, StoreError> {
+pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentation, StoreError> {
     let PresentationInput {
         category,
         label,
@@ -75,8 +122,33 @@ pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation,
         command_activity,
         execution,
         activity_id,
+        input_summary,
+        output_summary,
     } = input;
     let detail = execution.detail.map(|boxed| *boxed);
+    if matches!(
+        category,
+        ToolCategory::Mcp | ToolCategory::Extension | ToolCategory::Other
+    ) {
+        let candidate_name = match &detail {
+            Some(ToolDetail::Mcp { tool, .. }) => tool.as_str(),
+            _ => label.as_str(),
+        };
+        if is_agents_spawn_or_message(candidate_name) {
+            let child_id = extract_subthread_id(output_summary, input_summary)
+                .and_then(|id| SageActivityId::parse(id).ok())
+                .or(activity_id);
+            let display_label = extract_subthread_title(input_summary, output_summary)
+                .and_then(|t| SafeText::new("label", t).ok())
+                .unwrap_or(label);
+            return Ok(ToolPresentation::Subagent {
+                label: display_label,
+                activity_id: child_id,
+                task_lifecycle: execution.task_lifecycle,
+                origin: SubagentPresentationOrigin::SageRun,
+            });
+        }
+    }
     Ok(match category {
         ToolCategory::Read => {
             let (line_start, line_end) = match detail {
@@ -297,6 +369,7 @@ pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation,
             label,
             activity_id,
             task_lifecycle: execution.task_lifecycle,
+            origin: SubagentPresentationOrigin::Native,
         },
         ToolCategory::Extension => ToolPresentation::Other {
             label,

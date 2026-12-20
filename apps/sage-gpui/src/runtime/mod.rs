@@ -7,6 +7,7 @@
 mod acp;
 mod artifacts;
 mod chats;
+mod delegation;
 mod discovery;
 mod event_batch;
 mod fork_rewind;
@@ -32,9 +33,11 @@ mod session_lifecycle;
 mod slash_catalog;
 mod turn_access;
 mod turn_ops;
+mod turn_steer;
 mod voice;
 mod workspace;
 
+pub use self::preferences::resolve_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
@@ -81,6 +84,10 @@ pub enum BackendEvent {
     ArtifactsChanged {
         project_id: String,
         chat_id: String,
+    },
+    SubthreadsChanged {
+        project_id: String,
+        parent_chat_id: String,
     },
     HarnessesUpdated,
     HarnessRefreshFinished {
@@ -235,7 +242,6 @@ impl BackendRuntime {
                 "bounded ACP restart recovery failed; history preserved".into(),
             )
         })?;
-        acp.enable_agents_mcp();
         artifacts::wire_artifacts_mcp(&acp, &events);
         acp.acknowledge_projection_bootstrap();
 
@@ -300,6 +306,7 @@ impl BackendRuntime {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
         turn_access::install_harness_turn_access(&inner);
+        delegation::wire_agents_mcp(&inner);
         let runtime = Self { inner };
         runtime.sync_active_project_to_acp();
         Ok(runtime)
@@ -415,34 +422,4 @@ impl BackendRuntime {
             .ok_or_else(|| AppError::InvalidRequest("project has no roots".into()))?;
         Workspace::open(project_id, &first.id, Path::new(&first.absolute_path))
     }
-}
-
-pub fn resolve_profile_dir() -> PathBuf {
-    if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
-        return PathBuf::from(explicit);
-    }
-    #[cfg(windows)]
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata).join("Sage").join("profile");
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("Sage")
-            .join("profile");
-    }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(xdg).join("sage").join("profile");
-    }
-    std::env::var_os("HOME")
-        .map(|h| {
-            PathBuf::from(h)
-                .join(".local")
-                .join("share")
-                .join("sage")
-                .join("profile")
-        })
-        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
 }

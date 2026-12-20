@@ -151,13 +151,28 @@ export default function sageBridge(pi) {
     "sage_read_artifact",
     "sage_list_artifacts",
   ];
+  const agentTools = [
+    "sage_list_harnesses",
+    "sage_spawn_subthread",
+    "sage_message_subthread",
+    "sage_list_subthreads",
+    "sage_read_subthread",
+    "sage_wait_subthread",
+    "sage_cancel_subthread",
+  ];
   pi.on("tool_call", async (event, ctx) => {
     const tool = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (
       (tool?.sourceInfo?.path === source &&
-        ["read", "write", "edit", "bash", "todo", ...artifactTools].includes(
-          event.toolName,
-        )) ||
+        [
+          "read",
+          "write",
+          "edit",
+          "bash",
+          "todo",
+          ...artifactTools,
+          ...agentTools,
+        ].includes(event.toolName)) ||
       (["read", "grep", "find", "ls"].includes(event.toolName) &&
         tool?.sourceInfo?.path === `builtin:${event.toolName}`)
     )
@@ -465,6 +480,154 @@ export default function sageBridge(pi) {
           parameters,
           execute: (toolCallId, args, signal, _u, ctx) =>
             invokeArtifact(name, args, toolCallId, signal, ctx),
+        });
+      }
+    }
+    if (process.env.SAGE_AGENTS_TOOLS === "1") {
+      const invokeAgent = async (tool, args, toolCallId, signal, ctx) => {
+        if (signal?.aborted) throw new Error("Cancelled");
+        const request = JSON.stringify({
+          version: 1,
+          toolCallId,
+          tool,
+          args: args ?? {},
+        });
+        if (Buffer.byteLength(request) > 131072)
+          throw new Error("Sage sub-agent request exceeds the byte limit");
+        const raw = await ctx.ui.input("sage.pi.agents.v1", request, {
+          signal,
+          timeout: APPROVAL_TIMEOUT_MS,
+        });
+        if (!raw) throw new Error("Sage did not answer the sub-agent request");
+        const parsed = JSON.parse(raw);
+        if (!parsed.ok)
+          throw new Error(parsed.error || "Sage sub-agent operation failed");
+        return { content: [{ type: "text", text: parsed.text }], details: {} };
+      };
+      const agentSpecs = [
+        [
+          "sage_list_harnesses",
+          "List admitted Sage harnesses, their models, caller limits, and allowed access/workspace modes.",
+          { type: "object", properties: {}, additionalProperties: false },
+        ],
+        [
+          "sage_spawn_subthread",
+          "Spawn a child sub-agent chat on any admitted Sage harness. Completion wakes this chat automatically; do not poll.",
+          {
+            type: "object",
+            properties: {
+              clientRequestId: { type: "string" },
+              title: { type: "string" },
+              prompt: { type: "string" },
+              role: {
+                type: "string",
+                enum: [
+                  "implementation",
+                  "research",
+                  "review",
+                  "design",
+                  "test",
+                  "general",
+                ],
+              },
+              harnessId: { type: "string" },
+              modelId: { type: "string" },
+              effort: { type: "string" },
+              accessMode: { type: "string" },
+              workspaceMode: {
+                type: "string",
+                enum: ["readOnly", "shared", "worktree"],
+              },
+              wake: { type: "string", enum: ["always", "never"] },
+            },
+            required: ["title", "prompt"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_message_subthread",
+          "Send a follow-up prompt to a child sub-agent (starts a turn, steers, or queues).",
+          {
+            type: "object",
+            properties: {
+              clientRequestId: { type: "string" },
+              subthreadId: { type: "string" },
+              prompt: { type: "string" },
+              delivery: { type: "string", enum: ["auto", "steer", "queue"] },
+            },
+            required: ["subthreadId", "prompt"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_list_subthreads",
+          "List delegated child sub-agents owned by this chat.",
+          {
+            type: "object",
+            properties: {
+              filter: { type: "string", enum: ["active", "all"] },
+            },
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_read_subthread",
+          "Read a child sub-agent's latest settled answer, paginated events, changed files, and artifacts.",
+          {
+            type: "object",
+            properties: {
+              subthreadId: { type: "string" },
+              cursor: { type: ["string", "null"] },
+              maxBytes: { type: "integer" },
+              include: {
+                type: "array",
+                items: {
+                  type: "string",
+                  enum: ["answer", "events", "files", "artifacts"],
+                },
+              },
+            },
+            required: ["subthreadId"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_wait_subthread",
+          "Block until child sub-agents settle or need attention (only when this turn needs the result synchronously; never poll).",
+          {
+            type: "object",
+            properties: {
+              subthreadIds: { type: "array", items: { type: "string" } },
+              waitFor: { type: "string", enum: ["any", "all"] },
+              until: { type: "string", enum: ["settled", "attention"] },
+              timeoutSecs: { type: "integer" },
+            },
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_cancel_subthread",
+          "Cancel a running child sub-agent and optionally its descendants.",
+          {
+            type: "object",
+            properties: {
+              clientRequestId: { type: "string" },
+              subthreadId: { type: "string" },
+              cascade: { type: "boolean" },
+            },
+            required: ["subthreadId"],
+            additionalProperties: false,
+          },
+        ],
+      ];
+      for (const [name, description, parameters] of agentSpecs) {
+        register({
+          name,
+          label: name,
+          description,
+          parameters,
+          execute: (toolCallId, args, signal, _u, ctx) =>
+            invokeAgent(name, args, toolCallId, signal, ctx),
         });
       }
     }

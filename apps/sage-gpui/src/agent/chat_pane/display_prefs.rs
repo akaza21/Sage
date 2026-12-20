@@ -100,15 +100,15 @@ impl ToolRowEnv<'_> {
     }
 }
 
-pub(super) fn family_icon(family: ToolFamily) -> AssetIcon {
+pub(super) fn family_icon(family: ToolFamily) -> Option<AssetIcon> {
     match family {
-        ToolFamily::Shell => AssetIcon::Terminal,
-        ToolFamily::Explored => AssetIcon::Eye,
-        ToolFamily::Edited => AssetIcon::FileDiff,
-        ToolFamily::Web => AssetIcon::Globe,
-        ToolFamily::Mcp => AssetIcon::Plug,
-        ToolFamily::Other => AssetIcon::Wrench,
-        ToolFamily::Subagents => AssetIcon::Bot,
+        ToolFamily::Shell => Some(AssetIcon::Terminal),
+        ToolFamily::Explored => Some(AssetIcon::Eye),
+        ToolFamily::Edited => Some(AssetIcon::FileDiff),
+        ToolFamily::Web => Some(AssetIcon::Globe),
+        ToolFamily::Mcp => Some(AssetIcon::Plug),
+        ToolFamily::Other => Some(AssetIcon::Wrench),
+        ToolFamily::Subagents => None,
     }
 }
 

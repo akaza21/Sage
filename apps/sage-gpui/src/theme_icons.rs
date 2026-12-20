@@ -6,10 +6,12 @@ use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, AssetSource, Hsla, Image, ImageFormat, ImageSource, IntoElement as _, ObjectFit,
-    SharedString, Styled as _, StyledImage as _, Svg, img, px, svg,
+    AnyElement, AssetSource, FontWeight, Hsla, Image, ImageFormat, ImageSource, IntoElement as _,
+    ObjectFit, ParentElement as _, SharedString, Styled as _, StyledImage as _, Svg, div, hsla,
+    img, px, svg,
 };
 use sage_domain::harness::HarnessBrand;
+use sage_ui_model::HarnessMark;
 
 gpui_kit_assets::icon_assets!(
     SageExtraIcons,
@@ -95,7 +97,7 @@ impl AssetSource for SageAssets {
 const ANTIGRAVITY_OFFICIAL_PNG: &[u8] =
     include_bytes!("../assets/harnesses/antigravity-official.png");
 
-const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 13] = [
+const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
     (
         "harnesses/claude.svg",
         include_bytes!("../assets/harnesses/harness-claude.svg"),
@@ -111,10 +113,6 @@ const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 13] = [
     (
         "harnesses/opencode.svg",
         include_bytes!("../assets/harnesses/harness-opencode.svg"),
-    ),
-    (
-        "harnesses/generic.svg",
-        include_bytes!("../assets/harnesses/harness-generic.svg"),
     ),
     (
         "harnesses/sage-mark.svg",
@@ -227,35 +225,98 @@ pub fn split_ring_bot_svg_path(weekly_used: u8) -> SharedString {
     SharedString::from(format!("split-ring/bot-{}.svg", weekly_used.min(100)))
 }
 
-/// Canonical asset path for a monochrome harness brand mark SVG.
-pub fn harness_brand_svg_path(brand: Option<HarnessBrand>) -> &'static str {
+fn curated_svg_path(brand: HarnessBrand) -> Option<&'static str> {
     match brand {
-        Some(HarnessBrand::Claude) => "harnesses/claude.svg",
-        Some(HarnessBrand::Codex) => "harnesses/codex.svg",
-        Some(HarnessBrand::Pi) => "harnesses/pi.svg",
-        Some(HarnessBrand::OpenCode) => "harnesses/opencode.svg",
-        Some(HarnessBrand::Antigravity) | None => "harnesses/generic.svg",
+        HarnessBrand::Claude => Some("harnesses/claude.svg"),
+        HarnessBrand::Codex => Some("harnesses/codex.svg"),
+        HarnessBrand::Pi => Some("harnesses/pi.svg"),
+        HarnessBrand::OpenCode => Some("harnesses/opencode.svg"),
+        HarnessBrand::Antigravity => None,
     }
 }
 
-/// Renders an official harness brand mark at `size_px`.
-///
-/// Antigravity always renders its full-color multi-gradient PNG via `gpui::img`
-/// so its gradients are never flattened to monochrome.
+fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool) -> AnyElement {
+    const HUES: [f32; 8] = [0.58, 0.44, 0.76, 0.08, 0.92, 0.34, 0.65, 0.14];
+    let hue = HUES[(hue_seed as usize) % HUES.len()];
+    let (bg, border, fg) = if is_dark {
+        (
+            hsla(hue, 0.42, 0.21, 1.0),
+            hsla(hue, 0.48, 0.36, 0.85),
+            hsla(hue, 0.70, 0.86, 1.0),
+        )
+    } else {
+        (
+            hsla(hue, 0.46, 0.91, 1.0),
+            hsla(hue, 0.40, 0.72, 0.9),
+            hsla(hue, 0.58, 0.24, 1.0),
+        )
+    };
+    let radius = (size_px * 0.28).max(3.0);
+    let font_px = (size_px * 0.62).max(7.5);
+    div()
+        .size(px(size_px))
+        .rounded(px(radius))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(px(font_px))
+        .line_height(px(size_px))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .child(letter.to_string())
+        .into_any_element()
+}
+
+/// Canonical low-level harness mark renderer (`CROSS-HARNESS-MCP-SPEC` §3.3 R0): renders official
+/// brand logos (preserving full-color Antigravity PNG) or an AA-contrast monogram tile for custom
+/// bindings — never a robot glyph.
+pub fn render_harness_mark(
+    mark: &HarnessMark,
+    size_px: f32,
+    brand_color: Hsla,
+    is_dark: bool,
+) -> AnyElement {
+    match *mark {
+        HarnessMark::Brand(HarnessBrand::Antigravity) => {
+            img(ImageSource::Image(antigravity_logo_image()))
+                .size(px(size_px))
+                .object_fit(ObjectFit::Contain)
+                .flex_shrink_0()
+                .into_any_element()
+        }
+        HarnessMark::Brand(brand) => svg()
+            .path(curated_svg_path(brand).unwrap_or("harnesses/sage-mark.svg"))
+            .size(px(size_px))
+            .text_color(brand_color)
+            .flex_shrink_0()
+            .into_any_element(),
+        HarnessMark::Monogram { letter, hue_seed } => {
+            render_monogram_tile(letter, hue_seed, size_px, is_dark)
+        }
+    }
+}
+
+/// Renders an official harness brand mark at `size_px`, or an AA-contrast monogram tile when
+/// unbranded (never a robot glyph). Preserved for non-subagent chrome callers.
 pub fn harness_brand_icon(brand: Option<HarnessBrand>, size_px: f32, color: Hsla) -> AnyElement {
-    if brand == Some(HarnessBrand::Antigravity) {
-        return img(ImageSource::Image(antigravity_logo_image()))
+    match brand {
+        Some(HarnessBrand::Antigravity) => img(ImageSource::Image(antigravity_logo_image()))
             .size(px(size_px))
             .object_fit(ObjectFit::Contain)
             .flex_shrink_0()
-            .into_any_element();
+            .into_any_element(),
+        Some(b) => svg()
+            .path(curated_svg_path(b).unwrap_or("harnesses/sage-mark.svg"))
+            .size(px(size_px))
+            .text_color(color)
+            .flex_shrink_0()
+            .into_any_element(),
+        None => render_monogram_tile('A', 0, size_px, color.l > 0.5),
     }
-    svg()
-        .path(harness_brand_svg_path(brand))
-        .size(px(size_px))
-        .text_color(color)
-        .flex_shrink_0()
-        .into_any_element()
 }
 
 /// Renders the Sage brand mark SVG at `size_px`.

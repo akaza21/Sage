@@ -163,6 +163,7 @@ impl WorkbenchState {
             self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
         }
         self.queue_visible_chat_loads();
+        self.refresh_visible_delegated_subthreads();
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
@@ -206,12 +207,21 @@ impl WorkbenchState {
                     .as_ref()
                     .is_some_and(|p| p.id == project_id);
                 if active_matches && self.visible_chat_ids().iter().any(|id| id == &chat_id) {
-                    self.schedule_visible_chat_reload(project_id, chat_id, cx);
+                    self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
                 } else {
                     self.pending_send_turns.remove(&chat_id);
                     self.pending_sends.remove(&chat_id);
                     self.drain_background_queued_chat(&project_id, &chat_id, cx);
                 }
+                self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
+                self.schedule_rail_refresh(cx);
+            }
+            BackendEvent::SubthreadsChanged {
+                project_id,
+                parent_chat_id,
+            } => {
+                self.refresh_delegated_subthreads(&project_id, &parent_chat_id);
+                self.projection_revision = self.projection_revision.wrapping_add(1);
                 self.schedule_rail_refresh(cx);
             }
             BackendEvent::ArtifactsChanged {
