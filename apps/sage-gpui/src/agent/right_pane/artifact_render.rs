@@ -106,20 +106,24 @@ pub(super) fn render_artifacts(
         };
     let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
     let is_html = viewer_kind == ArtifactViewerKind::Html;
+    let pinned_version = pane.artifact_editor.selected_version.is_some();
     let html_target = (is_html && effective_mode == ArtifactViewMode::Preview).then(|| {
         let mut h = DefaultHasher::new();
         (&chat_id, &sel.id, active_version, current).hash(&mut h);
-        let marks = pane.artifact_sandbox_marks(
+        let marks_key = AgentRightPane::sandbox_marks_key(
+            &pane.artifact_annotations,
             &sel.id,
             active_version,
-            pane.artifact_editor.selected_version.is_some(),
+            pinned_version,
         );
-        (h.finish(), current, marks)
+        (h.finish(), current, marks_key)
     });
     let ent = cx.entity().downgrade();
+    let annotations = &pane.artifact_annotations;
     sync_html_live(
         &mut pane.html_live,
         html_target,
+        || AgentRightPane::sandbox_marks(annotations, &sel.id, active_version, pinned_version),
         &pane.state,
         ent,
         window,
@@ -271,6 +275,7 @@ fn render_preview_mode(
     let entity = cx.entity().downgrade();
     let on_selection: SelectionCaptureCallback = Rc::new(move |capture, _, cx| {
         let _ = entity.update(cx, |this, cx| {
+            this.artifact_annotations.sandbox_copy_text = None;
             this.artifact_editor.active_selection = capture;
             cx.notify();
         });

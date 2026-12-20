@@ -206,39 +206,26 @@ fn handle_preview_request(
     let n = stream.read(&mut req_buf).unwrap_or(0);
     let req_text = String::from_utf8_lossy(&req_buf[..n]);
     let mut lines = req_text.lines();
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let target = parts.next().unwrap_or("");
+    let mut parts = lines.next().unwrap_or("").split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     if !method.eq_ignore_ascii_case("GET") {
-        write_error_response(stream, "405 Method Not Allowed");
-        return;
+        return write_error_response(stream, "405 Method Not Allowed");
     }
     if target != expected_path {
-        write_error_response(stream, "404 Not Found");
-        return;
+        return write_error_response(stream, "404 Not Found");
     }
-    let mut token_ok = false;
-    let mut cross_site = false;
-    for line in lines {
-        if line.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim();
-            let val = v.trim();
-            if key.eq_ignore_ascii_case(ARTIFACT_TOKEN_HEADER) && val == expected_token {
-                token_ok = true;
-            } else if key.eq_ignore_ascii_case("Sec-Fetch-Site")
-                && val.eq_ignore_ascii_case("cross-site")
-            {
-                cross_site = true;
-            }
-        }
+    let (mut token_ok, mut cross_site) = (false, false);
+    for (k, v) in lines
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+    {
+        let (key, val) = (k.trim(), v.trim());
+        token_ok |= key.eq_ignore_ascii_case(ARTIFACT_TOKEN_HEADER) && val == expected_token;
+        cross_site |=
+            key.eq_ignore_ascii_case("Sec-Fetch-Site") && val.eq_ignore_ascii_case("cross-site");
     }
     if !token_ok || cross_site {
-        write_error_response(stream, "403 Forbidden");
-        return;
+        return write_error_response(stream, "403 Forbidden");
     }
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: {SANDBOX_HTTP_CSP}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

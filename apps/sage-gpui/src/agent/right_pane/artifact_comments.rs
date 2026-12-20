@@ -2,6 +2,7 @@
 //! persistent inline highlight marks whose click focuses a comment in it (`PR-06c`), and the
 //! inline comment composer.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -27,12 +28,28 @@ use crate::theme::SagePalette;
 use crate::ui::toast;
 
 use super::AgentRightPane;
-use super::artifact_annotations::{on_pane, on_pane_id};
+use super::artifact_annotations::{ArtifactAnnotationsState, on_pane, on_pane_id};
 use super::artifact_model::{CommentSide, comment_badge_label};
 use super::artifacts::ChatArtifact;
 
 fn mark_meta(version: Option<u64>) -> String {
     version.map_or_else(|| "You · Open".into(), |v| format!("You · Open · v{v}"))
+}
+
+fn ordered_sandbox_items<'a>(
+    annotations: &'a ArtifactAnnotationsState,
+    artifact_id: &str,
+    active_version: u32,
+    pinned_version: bool,
+) -> Vec<&'a crate::agent::chat_pane::annotations::AnnotationItem> {
+    let active_v = u64::from(active_version.max(1));
+    let mut open = annotations.store.open_items_for(artifact_id);
+    if pinned_version {
+        open.retain(|i| i.version.is_none_or(|v| v == active_v));
+    } else {
+        open.sort_by_key(|i| u8::from(i.version != Some(active_v)));
+    }
+    open
 }
 
 impl AgentRightPane {
@@ -64,20 +81,34 @@ impl AgentRightPane {
         }
     }
 
-    pub(super) fn artifact_sandbox_marks(
-        &self,
+    /// Cheap borrowed fingerprint of active sandbox marks (`0` when empty) so steady-state
+    /// repaints skip allocating or cloning `SandboxAnnotationMark` entries.
+    pub(super) fn sandbox_marks_key(
+        annotations: &ArtifactAnnotationsState,
+        artifact_id: &str,
+        active_version: u32,
+        pinned_version: bool,
+    ) -> u64 {
+        let open = ordered_sandbox_items(annotations, artifact_id, active_version, pinned_version);
+        if open.is_empty() {
+            return 0;
+        }
+        let mut h = DefaultHasher::new();
+        (active_version.max(1), pinned_version).hash(&mut h);
+        for i in open {
+            (&i.id, i.version, &i.anchor, &i.quote, &i.comment).hash(&mut h);
+        }
+        h.finish().max(1)
+    }
+
+    pub(super) fn sandbox_marks(
+        annotations: &ArtifactAnnotationsState,
         artifact_id: &str,
         active_version: u32,
         pinned_version: bool,
     ) -> Vec<SandboxAnnotationMark> {
-        let active_v = u64::from(active_version.max(1));
-        let mut open = self.artifact_annotations.store.open_items_for(artifact_id);
-        if pinned_version {
-            open.retain(|i| i.version.is_none_or(|v| v == active_v));
-        } else {
-            open.sort_by_key(|i| u8::from(i.version != Some(active_v)));
-        }
-        open.into_iter()
+        ordered_sandbox_items(annotations, artifact_id, active_version, pinned_version)
+            .into_iter()
             .map(|i| SandboxAnnotationMark {
                 id: i.id.clone(),
                 quote: i.quote.clone(),
@@ -245,7 +276,8 @@ pub(super) type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
 
 pub(super) fn sync_html_live(
     slot: &mut HtmlLiveSlot,
-    target: Option<(u64, &str, Vec<SandboxAnnotationMark>)>,
+    target: Option<(u64, &str, u64)>,
+    build_marks: impl FnOnce() -> Vec<SandboxAnnotationMark>,
     state: &gpui::Entity<crate::state::WorkbenchState>,
     pane: gpui::WeakEntity<AgentRightPane>,
     window: &mut gpui::Window,
@@ -253,35 +285,55 @@ pub(super) fn sync_html_live(
 ) {
     match target {
         None => *slot = None,
-        Some((key, _, marks)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {
-            if let Some((_, Ok(preview))) = slot.as_mut() {
-                preview.sync_marks(marks, cx);
+        Some((key, _, marks_key)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {
+            if let Some((_, Ok(preview))) = slot.as_mut()
+                && preview.marks_key() != marks_key
+            {
+                preview.sync_marks(build_marks(), marks_key, cx);
             }
         }
-        Some((key, source, marks)) => {
+        Some((key, source, marks_key)) => {
             *slot = None;
             let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
                 let _ = pane.update(cx, |pane, cx| {
+                    pane.artifact_annotations.sandbox_copy_text = None;
                     if let Some(id) = sel.as_ref().and_then(|s| s.clicked_mark_id.as_deref()) {
                         pane.artifact_editor.active_selection = None;
                         pane.focus_artifact_annotation(id, cx);
                         return;
                     }
-                    pane.artifact_editor.active_selection =
-                        sel.filter(|s| !s.text.is_empty())
-                            .map(|s| SelectionCapture {
-                                selected_text: s.text,
+                    pane.artifact_editor.active_selection = sel
+                        .filter(|s| !s.quote.is_empty() || !s.text.is_empty())
+                        .map(|s| {
+                            let selected_text = if s.quote.is_empty() {
+                                s.text.clone()
+                            } else {
+                                s.quote
+                            };
+                            pane.artifact_annotations.sandbox_copy_text =
+                                (!s.text.is_empty()).then_some(s.text);
+                            SelectionCapture {
+                                selected_text,
                                 anchor_position: s.anchor,
                                 scope: SelectionScope::ArtifactPane,
                                 source_range: None,
                                 occurrence: Some(s.occurrence),
-                            });
+                            }
+                        });
                     cx.notify();
                 });
             });
             *slot = Some((
                 key,
-                HtmlLivePreview::start(source, marks, state.clone(), on_selection, window, cx),
+                HtmlLivePreview::start(
+                    source,
+                    build_marks(),
+                    marks_key,
+                    state.clone(),
+                    on_selection,
+                    window,
+                    cx,
+                ),
             ));
         }
     }

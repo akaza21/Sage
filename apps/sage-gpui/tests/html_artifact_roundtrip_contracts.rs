@@ -120,10 +120,11 @@ fn html_sandbox_tokens_csp_hover_gate_and_mark_encoding_contracts() {
     );
     assert_eq!(
         parse_sandbox_selection_payload(
-            r#"{"text":"  hi  ","occurrence":2,"clicked_mark_id":"m1"}"#
+            r#"{"text":"Line one\nLine two","quote":"Line one Line two","occurrence":2,"clicked_mark_id":"m1"}"#
         ),
         ParsedSandboxSelection {
-            text: "hi".into(),
+            text: "Line one\nLine two".into(),
+            quote: "Line one Line two".into(),
             occurrence: 2,
             clicked_mark_id: Some("m1".into()),
         }
@@ -165,6 +166,22 @@ fn click_sel(vcx: &mut VisualTestContext, sel: &'static str) {
 fn click_frame(vcx: &mut VisualTestContext, dx: f32, dy: f32) {
     let origin = vcx.debug_bounds("browser-live-frame").unwrap().origin;
     vcx.simulate_click(origin + point(px(dx), px(dy)), Modifiers::default());
+}
+
+fn add_comment_at(vcx: &mut VisualTestContext, dx: f32, dy: f32, label: &str, body: &str) {
+    wait_until(vcx, 15, label, |v| {
+        if let Some(b) = v.debug_bounds("rp-art-sel-comment") {
+            v.simulate_click(b.center(), Modifiers::default());
+            settle(v);
+            return v.debug_bounds("rp-art-sel-comment").is_none();
+        }
+        click_frame(v, dx, dy);
+        std::thread::sleep(Duration::from_millis(60));
+        settle(v);
+        false
+    });
+    vcx.simulate_input(body);
+    vcx.simulate_keystrokes("enter");
 }
 
 fn copy_at(vcx: &mut VisualTestContext, dx: f32, dy: f32) -> Option<String> {
@@ -236,10 +253,13 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         "<p id='hout' style='position:fixed;left:100px;top:248px;margin:0;user-select:all'>none</p>",
         "<button id='pb' type='button' style='position:fixed;left:10px;top:282px;height:26px;width:60px'>Probe</button>",
         "<p id='pout' style='position:fixed;left:80px;top:286px;margin:0;user-select:all'>p0</p>",
+        "<span id='clk' style='position:fixed;left:280px;top:8px;margin:0'>0</span>",
         "<script>",
-        "let mode='idle';const f=document.getElementById('f'),dyn=document.getElementById('dyn');",
+        "let mode='idle',ticks=0,tipOk=0;const f=document.getElementById('f'),dyn=document.getElementById('dyn'),clk=document.getElementById('clk');",
         "const setDyn=()=>{dyn.innerHTML=\"<p style='margin:0;user-select:all'>Late KPI</p>\";};",
         "setTimeout(setDyn,120);",
+        "setInterval(()=>{clk.textContent=String(++ticks);const tip=document.getElementById('sage-mark-tooltip');",
+        "if(tip&&tip.style.display==='block'&&tip.textContent.includes('xss-probe'))tipOk++;},15);",
         "document.getElementById('fb').addEventListener('click',e=>{mode='btn-ok';e.stopPropagation();});",
         "document.getElementById('fi').addEventListener('keydown',e=>{if(e.key==='Enter')mode='ent-ok';});",
         "f.addEventListener('submit',e=>{e.preventDefault();document.getElementById('out').textContent=mode;setDyn();});",
@@ -247,7 +267,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         "document.getElementById('hv').addEventListener('mousemove',e=>{if(e.buttons===0)document.getElementById('hout').textContent='hover-ok';});",
         "document.getElementById('pb').addEventListener('click',()=>{const cs=getComputedStyle(document.documentElement);",
         "const tip=document.getElementById('sage-mark-tooltip');const xss=document.getElementById('xss-probe')?'bad':'clean';",
-        "document.getElementById('pout').textContent=cs.colorScheme+'|'+cs.getPropertyValue('--sage-bg').trim()+'|'+xss+'|'+(tip?tip.textContent:'');});",
+        "document.getElementById('pout').textContent=cs.colorScheme+'|'+cs.getPropertyValue('--sage-bg').trim()+'|'+xss+'|'+ticks+'|'+tipOk+'|'+(tip?tip.textContent:'');});",
         "</script></body></html>"
     );
     rt.upsert_chat_artifact(&CreateArtifactInput {
@@ -341,22 +361,47 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             v.debug_bounds("ann-focused-card-ann-late").is_some()
         });
 
+        // N1: multi-line `<br>` selection preserves `\n` on both popover Copy and Ctrl+C while anchoring the walked quote.
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
+        wait_until(vcx, 15, "n1-br-popover-open", |v| {
+            click_frame(v, 35.0, 104.0);
+            settle(v);
+            v.debug_bounds("rp-art-sel-comment").is_some()
+        });
+        let cb = vcx.debug_bounds("rp-art-sel-comment").unwrap();
+        vcx.simulate_click(
+            point(cb.right() + cb.size.width * 1.15 + px(30.0), cb.center().y),
+            Modifiers::default(),
+        );
+        settle(vcx);
+        wait_until(vcx, 5, "n1-br-popover-copy", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_none()
+                && v.read_from_clipboard().and_then(|c| c.text()).as_deref()
+                    == Some("Line one\nLine two")
+        });
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
+        wait_until(vcx, 15, "n1-br-ctrl-c", |v| {
+            copy_at(v, 35.0, 104.0).as_deref() == Some("Line one\nLine two")
+        });
+        wait_until(vcx, 5, "n1-dismiss-popover", |v| {
+            click_frame(v, 350.0, 20.0);
+            settle(v);
+            v.debug_bounds("rp-art-sel-comment").is_none()
+        });
+
         // C2: text-transform:uppercase (`KPI Total`) + `<br>` (`Line one Line two`) both save and paint clickable marks.
         for (label, y, want_q) in [
             ("c2-uppercase", 72.0, "KPI Total"),
             ("c2-br", 104.0, "Line one Line two"),
         ] {
-            wait_until(vcx, 15, label, |v| {
-                click_frame(v, 35.0, y);
-                settle(v);
-                v.debug_bounds("rp-art-sel-comment").is_some()
-            });
-            click_sel(vcx, "rp-art-sel-comment");
-            settle(vcx);
-            vcx.simulate_input(label);
-            vcx.simulate_keystrokes("enter");
+            let (l_pop, l_db, l_mk) = (
+                format!("{label}-pop"),
+                format!("{label}-db"),
+                format!("{label}-mark"),
+            );
+            add_comment_at(vcx, 35.0, y, &l_pop, label);
             let mut id_c2 = String::new();
-            wait_until(vcx, 15, label, |_| {
+            wait_until(vcx, 15, &l_db, |_| {
                 let anns = rt
                     .read_artifact_with_versions(&proj.id, &chat_id, "dash", None)
                     .unwrap()
@@ -370,7 +415,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             });
             let f_c2: &'static str =
                 Box::leak(format!("ann-focused-card-{id_c2}").into_boxed_str());
-            wait_until(vcx, 15, label, |v| {
+            wait_until(vcx, 15, &l_mk, |v| {
                 click_frame(v, 35.0, y);
                 settle(v);
                 v.debug_bounds(f_c2).is_some()
@@ -378,15 +423,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         }
 
         // C2 (display:none excluded) + occurrence #2 + edit with XSS-like text + live tooltip probe + send-once dedup.
-        wait_until(vcx, 15, "sel-occ2", |v| {
-            click_frame(v, 35.0, 44.0);
-            settle(v);
-            v.debug_bounds("rp-art-sel-comment").is_some()
-        });
-        click_sel(vcx, "rp-art-sel-comment");
-        settle(vcx);
-        vcx.simulate_input("Occ2");
-        vcx.simulate_keystrokes("enter");
+        add_comment_at(vcx, 35.0, 44.0, "sel-occ2", "Occ2");
         let mut id_out = String::new();
         wait_until(vcx, 15, "sqlite-occ2", |_| {
             let anns = rt
@@ -427,15 +464,30 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
                 .iter()
                 .any(|a| a.id == id_out && a.comment.contains("xss-probe"))
         });
-        // Hover edited mark -> tooltip renders raw text safely and zero `#xss-probe` element is created.
-        wait_until(vcx, 15, "c7-tooltip-no-xss", |v| {
+        // Hover edited mark -> tooltip renders raw text safely with zero `#xss-probe` element and
+        // stays visible across >= 5 ticking-clock mutations (`tipOk >= 5`, C3) + ticks >= 70.
+        wait_until(vcx, 15, "c3-c7-tooltip-and-clock", |v| {
             let o = v.debug_bounds("browser-live-frame").unwrap().origin;
             v.simulate_mouse_move(o + point(px(35.0), px(44.0)), None, Modifiers::default());
-            std::thread::sleep(Duration::from_millis(90));
+            std::thread::sleep(Duration::from_millis(220));
             click_frame(v, 35.0, 295.0);
             std::thread::sleep(Duration::from_millis(60));
-            copy_at(v, 110.0, 292.0)
-                .is_some_and(|t| t.contains("|clean|") && t.contains("xss-probe"))
+            copy_at(v, 110.0, 292.0).is_some_and(|t| {
+                let parts: Vec<&str> = t.split('|').collect();
+                parts.len() >= 6
+                    && parts[2] == "clean"
+                    && parts[3].parse::<u32>().unwrap_or(0) >= 70
+                    && parts[4].parse::<u32>().unwrap_or(0) >= 5
+                    && parts[5].contains("xss-probe")
+            })
+        });
+        // C3: even after >70 clock ticks, triggering an innerHTML redraw via `#rq` still restores `ann-late`.
+        click_frame(vcx, 155.0, 184.0);
+        std::thread::sleep(Duration::from_millis(140));
+        wait_until(vcx, 15, "c3-post-clock-redraw-mark", |v| {
+            click_frame(v, 35.0, 148.0);
+            settle(v);
+            v.debug_bounds("ann-focused-card-ann-late").is_some()
         });
         for _ in 0..2 {
             click_sel(vcx, "rp-art-ann-send");
