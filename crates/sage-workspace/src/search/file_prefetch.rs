@@ -30,7 +30,7 @@ use super::{
 
 const FOLDERS_AHEAD_PER_WORKER: u64 = 5;
 const MAX_LISTED_ENTRIES: usize = 4_096;
-const SCANS_AHEAD_PER_FOLDER: usize = 32;
+const SCANS_AHEAD_PER_FOLDER: usize = 64;
 
 pub(super) struct QueuedFolder {
     pub(super) path: PathBuf,
@@ -114,7 +114,7 @@ pub(super) fn search_threads() -> usize {
     std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1)
-        .min(4)
+        .min(8)
 }
 
 impl Prefetch {
@@ -229,6 +229,7 @@ fn read_folder(
 ) {
     let stopped = || {
         stop.load(Ordering::Relaxed)
+            || context.engine.control.is_cancelled()
             || job
                 .phase_deadline
                 .is_some_and(|deadline| context.engine.now() >= deadline)
@@ -292,15 +293,10 @@ fn read_folder(
     let max_results = context.engine.limits.max_results;
     let (mut found, mut bytes) = (0_usize, 0_u64);
     for (name, entry) in named {
-        if stop.load(Ordering::Relaxed) {
+        if stopped() {
             return;
         }
-        if found >= max_results
-            || bytes > reads.bytes_left
-            || job
-                .phase_deadline
-                .is_some_and(|deadline| context.engine.now() >= deadline)
-        {
+        if found >= max_results || bytes > reads.bytes_left {
             break;
         }
         let Some(relative) = searchable_file(entry, &name, &job.relative, &context, &folder_rules)
@@ -338,11 +334,11 @@ fn searchable_file(
     let admitted = relative.len() <= MAX_RESOURCE_PATH_BYTES
         && file_type.is_file()
         && !context.excluded.matches(&relative)
-        && !context.rules.is_ignored(folder_rules, &relative, false)
         && path_is_admitted(
             &relative,
             context.include_patterns,
             context.exclude_patterns,
-        );
+        )
+        && !context.rules.is_ignored(folder_rules, &relative, false);
     admitted.then_some(relative)
 }

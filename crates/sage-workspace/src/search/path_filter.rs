@@ -36,6 +36,33 @@ pub(super) fn path_is_admitted(path: &str, includes: &[String], excludes: &[Stri
             .any(|pattern| matches_path_or_folder(pattern, path))
 }
 
+/// A directory is pruned when an exclude pattern already matches it (or an
+/// ancestor) or when no include pattern can match it or any descendant.
+/// Unanchored patterns (`**/apps/**`) still traverse sibling folders to keep
+/// VS Code glob parity; root-anchored patterns (`./apps/**` -> `apps/**`) prune.
+pub(super) fn directory_is_admitted(path: &str, includes: &[String], excludes: &[String]) -> bool {
+    if excludes
+        .iter()
+        .any(|pattern| matches_path_or_folder(pattern, path))
+    {
+        return false;
+    }
+    includes.is_empty()
+        || includes
+            .iter()
+            .any(|pattern| include_may_match_directory(pattern, path))
+}
+
+fn include_may_match_directory(pattern: &str, path: &str) -> bool {
+    // Assumes `path_glob` has whole-segment `**` and no brace alternation.
+    if pattern == "**" || pattern.starts_with("**/") || matches_path_or_folder(pattern, path) {
+        return true;
+    }
+    pattern
+        .match_indices('/')
+        .any(|(end, _)| path_glob_matches(&pattern[..end], path))
+}
+
 fn matches_path_or_folder(pattern: &str, path: &str) -> bool {
     let mut ends = path.match_indices('/').map(|(end, _)| end);
     path_glob_matches(pattern, path) || ends.any(|end| path_glob_matches(pattern, &path[..end]))

@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
+use sage_repo_state::RefreshReason;
 
 use crate::state::WorkbenchState;
 
@@ -22,7 +22,6 @@ pub(super) fn discard_key(res: &ResourceRef) -> String {
 }
 
 pub(super) struct GitWorkMeta {
-    pub(super) expected_pid: String,
     pub(super) success_toast: Option<String>,
     pub(super) err_prefix: &'static str,
     pub(super) clear_commit_root: Option<String>,
@@ -139,10 +138,7 @@ impl GitRailState {
     pub(super) fn spawn_git_work(
         &mut self,
         meta: GitWorkMeta,
-        work: impl FnOnce()
-            -> Result<ProjectRepositoryStatus, (String, Option<ProjectRepositoryStatus>)>
-        + Send
-        + 'static,
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
         cx: &mut Context<EditorRail>,
     ) {
         self.busy = true;
@@ -154,35 +150,18 @@ impl GitRailState {
                 rail.git.committing = false;
                 rail.git.git_task = None;
                 match outcome {
-                    Ok(status) => {
+                    Ok(()) => {
                         if let Some(rid) = meta.clear_commit_root {
                             rail.git.clear_commit_pending.push(rid);
                         }
                         rail.state.update(cx, |st, cx| {
-                            if st
-                                .active_project
-                                .as_ref()
-                                .is_some_and(|p| p.id == meta.expected_pid)
-                            {
-                                st.repositories = status;
-                                st.git_revision = st.git_revision.wrapping_add(1);
-                            }
                             if let Some(msg) = meta.success_toast {
                                 st.push_toast(msg, false);
                             }
                             cx.notify();
                         });
                     }
-                    Err((err, maybe_status)) => rail.state.update(cx, |st, cx| {
-                        if let Some(status) = maybe_status
-                            && st
-                                .active_project
-                                .as_ref()
-                                .is_some_and(|p| p.id == meta.expected_pid)
-                        {
-                            st.repositories = status;
-                            st.git_revision = st.git_revision.wrapping_add(1);
-                        }
+                    Err(err) => rail.state.update(cx, |st, cx| {
                         st.push_toast(format!("{}: {err}", meta.err_prefix), true);
                         cx.notify();
                     }),
@@ -202,20 +181,11 @@ impl GitRailState {
         self.confirm_discard_folder = None;
         self.confirm_discard_all_root = None;
         self.confirm_smart_commit_root = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            expected_pid: pid.clone(),
-            success_toast: None,
-            err_prefix: "Git status failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || runtime.git_status(&pid).map_err(|e| (e.to_string(), None)),
-            cx,
-        );
+        let st = state.read(cx);
+        if let Some(pid) = st.active_project.as_ref().map(|p| p.id.clone()) {
+            st.refresh_repo_state(&pid, RefreshReason::UserRefresh);
+        }
+        cx.notify();
     }
 
     pub(super) fn commit_root(
@@ -267,7 +237,6 @@ impl GitRailState {
         self.confirm_smart_commit_root = None;
         self.confirm_discard = None;
         let meta = GitWorkMeta {
-            expected_pid: pid.clone(),
             success_toast: Some("Committed staged changes".into()),
             err_prefix: "Commit failed",
             clear_commit_root: Some(root_id.clone()),
@@ -279,15 +248,11 @@ impl GitRailState {
                     && !stageable_resources.is_empty()
                     && let Err(err) = runtime.git_stage_paths(&pid, &root_id, &stageable_resources)
                 {
-                    return Err((err.to_string(), runtime.git_status(&pid).ok()));
+                    return Err(err.to_string());
                 }
-                if let Err(err) = runtime.git_commit(&pid, &root_id, &message) {
-                    return Err((
-                        sage_git::public_error::commit(&err),
-                        runtime.git_status(&pid).ok(),
-                    ));
-                }
-                runtime.git_status(&pid).map_err(|e| (e.to_string(), None))
+                runtime
+                    .git_commit(&pid, &root_id, &message)
+                    .map_err(|err| sage_git::public_error::commit(&err))
             },
             cx,
         );
@@ -308,7 +273,6 @@ impl GitRailState {
             return;
         };
         let meta = GitWorkMeta {
-            expected_pid: pid.clone(),
             success_toast: None,
             err_prefix: "Git action failed",
             clear_commit_root: None,
@@ -316,10 +280,9 @@ impl GitRailState {
         self.spawn_git_work(
             meta,
             move || {
-                if let Err(err) = runtime.git_mutate_file(&pid, &resource, action) {
-                    return Err((err.to_string(), runtime.git_status(&pid).ok()));
-                }
-                runtime.git_status(&pid).map_err(|e| (e.to_string(), None))
+                runtime
+                    .git_mutate_file(&pid, &resource, action)
+                    .map_err(|err| err.to_string())
             },
             cx,
         );
@@ -343,7 +306,6 @@ impl GitRailState {
             return;
         };
         let meta = GitWorkMeta {
-            expected_pid: pid.clone(),
             success_toast: None,
             err_prefix: "Git batch action failed",
             clear_commit_root: None,
@@ -361,12 +323,9 @@ impl GitRailState {
                     GitFileMutationAction::Discard => {
                         runtime.git_discard_paths(&pid, &root_id, &resources)
                     }
-                    _ => return Err(("Unsupported batch action".into(), None)),
+                    _ => return Err("Unsupported batch action".into()),
                 };
-                if let Err(err) = res {
-                    return Err((err.to_string(), runtime.git_status(&pid).ok()));
-                }
-                runtime.git_status(&pid).map_err(|e| (e.to_string(), None))
+                res.map_err(|err| err.to_string())
             },
             cx,
         );

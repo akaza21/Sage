@@ -43,6 +43,7 @@ crates/
   sage-acp-core/          ACP adapter contract, transport, host intents, harness discovery
   sage-acp-store/         ACP SQLite stores, projections, migrations, session config
   sage-workbench-store/   Workbench SQLite stores (projects, layout, chats, settings, recovery, browser history/credentials/pinned apps, image artifacts)
+  sage-repo-state/        Shared Git status snapshots (single-flight, monotone generations), spawn-free branch hints, watcher invalidation, contained gh GraphQL PR refresh
   sage-binding-claude/    Claude Code harness binding
   sage-binding-codex/     Codex harness binding
   sage-binding-pi/        Pi harness binding
@@ -104,6 +105,7 @@ Layer 3 (Store & Bindings): sage-acp-store, sage-workbench-store,
                             sage-binding-acp, sage-binding-codex
 Layer 4 (Session Runtime & UI Model): sage-acp-runtime (pumps, journal, process driver, runtime host),
                             sage-ui-model (pure-Rust UI view models; grows slice-by-slice as TS reducers are deleted)
+                            sage-repo-state (shared Git + pull-request state; the only gh launcher)
 Layer 5 (Service & Domain): sage-acp-service, sage-browser, sage-harness-catalog, sage-dev-bridge (feature-gated)
 Layer 6 (Tauri Shell):      sage (src-tauri: Tauri commands, AppState, windows, wiring)
 Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional test-support),

@@ -11,7 +11,7 @@ use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
-use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
+use sage_workbench_store::{PullRequestRecord, SidebarEnrichment};
 
 use super::AgentSidebar;
 use super::hover_popover::pr_state_style;
@@ -113,7 +113,7 @@ pub(super) fn render_branch_pill(
 pub(super) fn render_row_pr_pill(
     scope: &'static str,
     chat_id: &str,
-    pr: &ChatPullRequest,
+    pr: &PullRequestRecord,
     state: Entity<crate::state::WorkbenchState>,
     palette: SagePalette,
     cx: &mut Context<AgentSidebar>,

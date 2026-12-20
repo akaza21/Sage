@@ -145,8 +145,20 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
     let _ = runtime.switch_project(&project.id);
     let _ = fs::remove_dir_all(&other_repo);
 
-    let git = runtime.git_status(&project.id).expect("git status");
-    assert!(git.roots.iter().all(|r| r.changes.len() <= MAX_GIT_CHANGES));
+    let git = runtime
+        .tokio_handle()
+        .block_on(
+            runtime
+                .repo_state()
+                .refresh_and_wait(&project.id, sage_repo_state::RefreshReason::UserRefresh),
+        )
+        .expect("git status");
+    assert!(
+        git.status
+            .roots
+            .iter()
+            .all(|r| r.changes.len() <= MAX_GIT_CHANGES)
+    );
 
     // P1-3 security regression: SVG preview must reject external href / <image> file/SMB reads.
     fs::write(

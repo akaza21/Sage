@@ -14,7 +14,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_git::LocalBranchList;
-use sage_workbench_store::ChatPullRequest;
+use sage_workbench_store::PullRequestRecord;
 
 use super::ComposerView;
 use super::location_menus::popover_header;
@@ -31,7 +31,7 @@ pub(super) struct BranchPopoverProps<'a> {
     pub branch_loading: bool,
     pub branch_filter: &'a str,
     pub creating_branch: bool,
-    pub prs: &'a [ChatPullRequest],
+    pub prs: &'a [PullRequestRecord],
     pub slot_tag: &'a str,
 }
 

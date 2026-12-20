@@ -83,7 +83,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             is_projectless,
             project_label,
             harness_label,
-            overview_badge,
+            overview_popover_open,
         ) = {
             let state = state_entity.read(cx);
             let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
@@ -115,7 +115,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 harness_label,
                 match args.overview {
                     super::pending_turn::OverviewPlacement::Collapsed { popover_open } => {
-                        Some((crate::shell::overview_unit_count(state), popover_open))
+                        Some(popover_open)
                     }
                     _ => None,
                 },
@@ -136,7 +136,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 collapse_project_label: args.collapse_project_label,
                 on_toggle_overflow: args.on_toggle_overflow,
                 is_split: args.is_split,
-                overview_badge,
+                overview_popover_open,
             },
             &hdr_palette,
             cx,

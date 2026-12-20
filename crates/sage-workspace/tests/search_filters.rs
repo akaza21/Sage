@@ -8,6 +8,7 @@
 
 use std::fs;
 
+use sage_core::error::AppError;
 use sage_test_support::temp_dir::TestTempDir as TempDir;
 use sage_workspace::{
     Workspace,
@@ -19,7 +20,11 @@ use sage_workspace::{
 
 const FIXTURE: &[&str] = &[
     "apps/web/main.rs",
+    "apps/web/src/search/panel.rs",
     "apps/web/tests/unit.rs",
+    "crates/core/lib.rs",
+    "src/lib.rs",
+    "src/nested/mod.rs",
     "tests/e2e.rs",
     "docs/guide.md",
     "build/out.rs",
@@ -30,7 +35,7 @@ fn fixture() -> TempDir {
     for path in FIXTURE {
         let file = dir.path().join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "let needle = 1;\n").unwrap();
+        fs::write(file, "let needle = 1; // needle\n").unwrap();
     }
     fs::write(dir.path().join(".gitignore"), "build/\n").unwrap();
     dir
@@ -46,7 +51,6 @@ fn search(
     let (hits, truncated) =
         search_workspaces("project-filters", vec![workspace], query, options, control)?;
     let mut paths: Vec<String> = hits.into_iter().map(|h| h.resource.relative_path).collect();
-    paths.dedup();
     paths.sort();
     Ok((paths, truncated))
 }
@@ -56,8 +60,12 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
     let dir = fixture();
     let all_tracked = [
         "apps/web/main.rs",
+        "apps/web/src/search/panel.rs",
         "apps/web/tests/unit.rs",
+        "crates/core/lib.rs",
         "docs/guide.md",
+        "src/lib.rs",
+        "src/nested/mod.rs",
         "tests/e2e.rs",
     ];
     let cases: &[(&str, &str, bool, &[&str])] = &[
@@ -66,26 +74,82 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
             "apps/**",
             "",
             true,
-            &["apps/web/main.rs", "apps/web/tests/unit.rs"],
+            &[
+                "apps/web/main.rs",
+                "apps/web/src/search/panel.rs",
+                "apps/web/tests/unit.rs",
+            ],
         ),
-        ("apps", "tests", true, &["apps/web/main.rs"]),
-        ("*.rs, !tests/**", "", true, &["apps/web/main.rs"]),
-        ("apps/**", "tests/**", true, &["apps/web/main.rs"]),
+        (
+            "apps",
+            "tests",
+            true,
+            &["apps/web/main.rs", "apps/web/src/search/panel.rs"],
+        ),
+        (
+            "*.rs, !tests/**",
+            "",
+            true,
+            &[
+                "apps/web/main.rs",
+                "apps/web/src/search/panel.rs",
+                "crates/core/lib.rs",
+                "src/lib.rs",
+                "src/nested/mod.rs",
+            ],
+        ),
+        (
+            "apps/**",
+            "tests/**",
+            true,
+            &["apps/web/main.rs", "apps/web/src/search/panel.rs"],
+        ),
+        ("./crates/**", "", true, &["crates/core/lib.rs"]),
+        (
+            "apps/**/search/*.rs",
+            "",
+            true,
+            &["apps/web/src/search/panel.rs"],
+        ),
+        (
+            "./apps/*/src/**",
+            "",
+            true,
+            &["apps/web/src/search/panel.rs"],
+        ),
+        (
+            "./apps/**/panel.rs",
+            "",
+            true,
+            &["apps/web/src/search/panel.rs"],
+        ),
+        ("./src/*.rs", "", true, &["src/lib.rs"]),
         (
             "",
             "./tests/**",
             true,
             &[
                 "apps/web/main.rs",
+                "apps/web/src/search/panel.rs",
                 "apps/web/tests/unit.rs",
+                "crates/core/lib.rs",
                 "docs/guide.md",
+                "src/lib.rs",
+                "src/nested/mod.rs",
             ],
         ),
         (
             "",
             "*.md, apps/web/main.rs",
             true,
-            &["apps/web/tests/unit.rs", "tests/e2e.rs"],
+            &[
+                "apps/web/src/search/panel.rs",
+                "apps/web/tests/unit.rs",
+                "crates/core/lib.rs",
+                "src/lib.rs",
+                "src/nested/mod.rs",
+                "tests/e2e.rs",
+            ],
         ),
         (
             "",
@@ -93,9 +157,13 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
             false,
             &[
                 "apps/web/main.rs",
+                "apps/web/src/search/panel.rs",
                 "apps/web/tests/unit.rs",
                 "build/out.rs",
+                "crates/core/lib.rs",
                 "docs/guide.md",
+                "src/lib.rs",
+                "src/nested/mod.rs",
                 "tests/e2e.rs",
             ],
         ),
@@ -142,5 +210,8 @@ fn results_cap_with_live_count_and_cancelled_search_returns_nothing() {
 
     let cancelled = SearchControl::default();
     cancelled.cancel();
-    assert!(search(&dir, "needle", &options, &cancelled).is_err());
+    assert!(matches!(
+        search(&dir, "needle", &options, &cancelled),
+        Err(AppError::TaskInterrupted(_))
+    ));
 }

@@ -1,7 +1,8 @@
 //! A cheap fingerprint of the Git files that change when a commit, checkout,
-//! stage, merge, fetch or push happens outside Sage. The Workbench
-//! asks for it every second while it is visible, so it only reads metadata of
-//! a few files per root and never runs Git.
+//! stage, merge, fetch or push happens outside Sage. `sage-repo-state`
+//! compares it on window focus and on background-turn activity to decide
+//! whether a Git status run is needed, so it only reads metadata of a few
+//! files per root and never runs Git.
 
 use std::{
     collections::hash_map::DefaultHasher,
@@ -184,6 +185,21 @@ fn hash_metadata(hasher: &mut DefaultHasher, path: &Path) {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|time| time.as_nanos())
         .hash(hasher);
+}
+
+/// The checkout's Git directory and its common directory (they differ in a
+/// linked worktree), resolved from `.git` without running Git. `None` when
+/// `root` has no usable `.git` entry or it points at a network share.
+pub fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let git_dir = git_dir(root, &root.join(".git"))?;
+    let common = common_dir(&git_dir);
+    Some((git_dir, common))
+}
+
+/// The first line of a small Git pointer file such as `HEAD`, bounded to
+/// 1 KiB and never opening a pipe.
+pub fn read_pointer_line(path: &Path) -> Option<String> {
+    read_pointer(path)
 }
 
 fn git_dir(root: &Path, dot_git: &Path) -> Option<PathBuf> {

@@ -6511,6 +6511,7 @@ dependencies = [
  "sage-harness-catalog",
  "sage-process",
  "sage-project",
+ "sage-repo-state",
  "sage-resource-monitor",
  "sage-terminal",
  "sage-ui-model",
@@ -6580,6 +6581,24 @@ dependencies = [
  "sage-workspace",
  "thiserror 2.0.19",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-repo-state"
+version = "0.1.0"
+dependencies = [
+ "sage-core",
+ "sage-domain",
+ "sage-git",
+ "sage-process",
+ "sage-test-support",
+ "sage-workbench-store",
+ "sage-workspace",
+ "sage-workspace-notify",
+ "serde_json",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

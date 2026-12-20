@@ -21,9 +21,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::overview_git::{
-    render_artifacts_section, render_git_github_section, render_referenced_threads_section,
-};
+use super::overview_git::{render_artifacts_section, render_referenced_threads_section};
+use super::overview_git_model::overview_git_model_for;
+use super::overview_git_section::render_git_github_section;
 use super::overview_goal::{extract_overview_goal, render_goal_section};
 use super::overview_model::OverviewModel;
 use super::overview_sections::{render_bg_tasks_section, render_subagents_section};
@@ -74,9 +74,7 @@ pub(crate) fn render_overview_panel(
         }
     }
 
-    let prs = active_cid
-        .and_then(|cid| snap.chat_pull_requests.get(cid))
-        .map_or(&[][..], Vec::as_slice);
+    let git_model = overview_git_model_for(snap);
 
     let goal_view = extract_overview_goal(active_chat);
     let hover = palette.row_hover;
@@ -215,13 +213,7 @@ pub(crate) fn render_overview_panel(
                         palette,
                     ))
                 })
-                .child(render_git_github_section(
-                    state,
-                    &snap.repositories,
-                    prs,
-                    snap.has_in_flight_prs_for_chat(active_cid),
-                    palette,
-                )),
+                .child(render_git_github_section(state, &git_model, palette)),
         )
 }
 
