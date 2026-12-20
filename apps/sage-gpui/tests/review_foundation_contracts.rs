@@ -14,9 +14,11 @@ use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection,
 };
 use sage_domain::{chat::WorkbenchWindowMode, resource::ResourceRef};
+use sage_gpui::agent::AgentRightPane;
 use sage_gpui::editor::review_bar::{review_bar_nav_state, step_to_review_file};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{EditorTabKind, RightPaneLens, WorkbenchState};
+use sage_gpui::terminal::TerminalDock;
 use sage_ui_model::EditorReviewScope;
 use uuid::Uuid;
 
@@ -28,9 +30,10 @@ fn turn(
     st: TurnState,
     files: &[(&str, &str)],
 ) -> TurnProjection {
-    let (ep, rev) = (
+    let (ep, rev, s1) = (
         RuntimeEpoch::new(1).unwrap(),
         EntityRevision::new(1).unwrap(),
+        SageAgentSessionId::parse("s1").unwrap(),
     );
     let resources: Vec<_> = files
         .iter()
@@ -46,7 +49,7 @@ fn turn(
             id: SageItemId::parse(format!("i-{tid}")).unwrap(),
             project_id: SageProjectId::parse(pid).unwrap(),
             chat_id: SageChatId::parse(cid).unwrap(),
-            session_id: SageAgentSessionId::parse("s1").unwrap(),
+            session_id: s1.clone(),
             turn_id: SageTurnId::parse(tid).unwrap(),
             runtime_epoch: ep,
             ordinal: 1,
@@ -78,7 +81,7 @@ fn turn(
         session_action: None,
         command: None,
         id: SageTurnId::parse(tid).unwrap(),
-        session_id: SageAgentSessionId::parse("s1").unwrap(),
+        session_id: s1,
         runtime_epoch: ep,
         ordinal: ord,
         state: st,
@@ -117,25 +120,26 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
     let rt2 = rt.clone();
     let ent = cx.new(|_| WorkbenchState::new(rt));
     let mk = |tid, ord, st, files: &[(&str, &str)]| turn(&pid, &c2, tid, ord, st, files);
+    let t2 = || {
+        mk(
+            "t2",
+            2,
+            TurnState::Completed,
+            &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")],
+        )
+    };
+    let t1 = || mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")]);
     ent.update(cx, |s, cx| {
         s.select_chat(c1.clone(), cx);
         s.open_chat_to_side(c2.clone(), cx);
         s.focus_visible_chat(c1.clone(), cx);
-        let init = page(
-            &rt2,
+        s.apply_chat_page_update(
             &pid,
             &c2,
-            vec![
-                mk(
-                    "t2",
-                    2,
-                    TurnState::Completed,
-                    &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")],
-                ),
-                mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")]),
-            ],
+            page(&rt2, &pid, &c2, vec![t2(), t1()]),
+            false,
+            cx,
         );
-        s.apply_chat_page_update(&pid, &c2, init, false, cx);
     });
     let r = |root: &str, path: &str| ResourceRef {
         root_id: root.into(),
@@ -152,14 +156,12 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
     ent.update(cx, |s, cx| {
         s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t1".into()), res_a.clone(), cx);
         assert!(s.window_mode == WorkbenchWindowMode::Agent && s.active_chat_id.as_deref() == Some(c2.as_str()));
-        assert!(s.right_pane_lens == RightPaneLens::Changes && s.active_right_pane_pinned_turn() == Some("t1"));
-        assert_eq!(s.right_pane_this_turn_files().len(), 1);
+        assert!(s.right_pane_lens == RightPaneLens::Changes && s.active_right_pane_pinned_turn() == Some("t1") && s.right_pane_this_turn_files().len() == 1);
         s.focus_visible_chat(c1.clone(), cx);
         assert!(s.right_pane_diff_turn_id.is_none());
 
         s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
-        assert!(s.right_pane_diff_turn_id.is_none() && s.pending_right_pane_prefer_turn);
-        assert_eq!(s.right_pane_this_turn_files().len(), 2);
+        assert!(s.right_pane_diff_turn_id.is_none() && s.pending_right_pane_prefer_turn && s.right_pane_this_turn_files().len() == 2);
 
         // Bug 1, 2 & R9: Opening older turn `t1` in Editor pins `t1`; settling `t3` via `apply_chat_page_update`
         // preserves Editor's pinned `t1` while unpinned right-pane `ThisTurn` advances to `t3`.
@@ -169,9 +171,9 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         assert!(sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(3));
         assert!(matches!(s.editor_tabs.last().map(|t| &t.kind), Some(EditorTabKind::Diff { resource, .. }) if resource == &res_a));
 
-        let running = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Running, &[]), mk("t2", 2, TurnState::Completed, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")]), mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")])]);
+        let running = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Running, &[]), t2(), t1()]);
         s.apply_chat_page_update(&pid, &c2, running, true, cx);
-        let settled = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")]), mk("t2", 2, TurnState::Completed, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")]), mk("t1", 1, TurnState::Completed, &[(&ra, "src/a.rs")])]);
+        let settled = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Completed, &[(&rb, "src/new.rs")]), t2(), t1()]);
         s.apply_chat_page_update(&pid, &c2, settled, true, cx);
         let sess = s.editor_review.session.as_ref().unwrap();
         assert!(sess.turn_id.as_deref() == Some("t1") && sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(4));
@@ -195,8 +197,7 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         assert!(nav.counter == "- / 1" && nav.next == Some(r(&ra, "src/end.rs")));
 
         // Bug 3 + R1 + R7: Multi-root review-bar Next stepping & `select_editor_tab` sync across `a:src/lib.rs` & `b:src/lib.rs`.
-        let multi = page(&rt2, &pid, &c2, vec![mk("t2", 2, TurnState::Completed, &[(&ra, "src/lib.rs"), (&rb, "src/lib.rs")])]);
-        s.apply_chat_page_update(&pid, &c2, multi, false, cx);
+        s.apply_chat_page_update(&pid, &c2, page(&rt2, &pid, &c2, vec![t2()]), false, cx);
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
         let nav1 = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
         assert!(nav1.counter == "1 / 2" && nav1.next == Some(lib_b.clone()));
@@ -220,10 +221,26 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
             .id
             .clone();
         s.select_editor_tab(a_tab, cx);
-        assert_eq!(
-            review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap()).counter,
-            "1 / 2"
+        assert!(
+            review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap()).counter == "1 / 2"
         );
     });
+
+    // R16: With `follow_latest = true`, first right-pane open for row 0 (`lib_a`) stays on `lib_a` (not `lib_b`).
+    cx.update(gpui_component::init);
+    let st_pane = ent.clone();
+    let (pane, vcx) = cx.add_window_view(move |w, cx| {
+        let td = cx.new(|cx| TerminalDock::new(st_pane.clone(), w, cx));
+        AgentRightPane::new(st_pane, td, w, cx)
+    });
+    vcx.run_until_parked();
+    ent.update(vcx, |s, cx| {
+        s.apply_chat_page_update(&pid, &c2, page(&rt2, &pid, &c2, vec![t2()]), false, cx);
+        s.right_pane_follow_latest = true;
+        s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
+    });
+    pane.update(vcx, |_, cx| cx.notify());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(pane.read_with(vcx, |p, cx| p.selected_change_resource(cx)) == Some(lib_a));
     let _ = fs::remove_dir_all(base);
 }
