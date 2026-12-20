@@ -25,10 +25,11 @@ pub(super) fn render_section_body(
     view: &SettingsView,
     display_section: Option<SettingsSection>,
     palette: SagePalette,
+    window: &Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     match display_section {
-        Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
+        Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, window, cx),
         Some(SettingsSection::Editor) => general_pages::render_editor(view, palette, cx),
         Some(SettingsSection::Shortcuts) => shortcuts::render_shortcuts(view, palette, cx),
         Some(SettingsSection::Harnesses) => harnesses::render_harnesses(view, palette, cx),

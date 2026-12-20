@@ -154,10 +154,10 @@ pub(super) fn render_git_section(
                     st.update(cx, |s, cx| s.open_or_focus_browser_url(target, cx));
                 })
                 .child(
-                    Icon::new(icon)
-                        .size(px(13.0))
+                    div()
+                        .debug_selector(move || format!("ov-pr-icon-{idx}"))
                         .flex_shrink_0()
-                        .text_color(color),
+                        .child(Icon::new(icon).size(px(13.0)).text_color(color)),
                 )
                 .child(
                     div()
@@ -168,6 +168,7 @@ pub(super) fn render_git_section(
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("ov-pr-title-{idx}"))
                         .flex_1()
                         .min_w_0()
                         .truncate()

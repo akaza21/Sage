@@ -66,7 +66,7 @@ pub use self::keybindings::{
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
-pub use self::shell_sig::ShellRenderSig;
+use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,

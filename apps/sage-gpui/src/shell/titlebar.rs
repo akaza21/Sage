@@ -200,26 +200,15 @@ fn render_right(
                         palette,
                     )
                     .on_click(move |_, window, cx| {
-                        let (in_agent, collapsed, was_open) = {
-                            let s = ov_st.read(cx);
-                            (
-                                s.window_mode == WorkbenchWindowMode::Agent,
-                                s.overview_dock.collapsed,
-                                s.overview_dock.popover_open,
-                            )
-                        };
-                        if in_agent && collapsed {
-                            let next =
-                                crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                                    "overview-popover",
-                                    was_open,
-                                    window,
-                                    cx,
-                                );
-                            ov_st.update(cx, |s, cx| s.set_overview_popover_open(next, cx));
-                        } else {
-                            ov_st.update(cx, |s, cx| s.toggle_overview(cx));
-                        }
+                        let was_open = ov_st.read(cx).overview_dock.popover_open;
+                        let open_if_collapsed =
+                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                "overview-popover",
+                                was_open,
+                                window,
+                                cx,
+                            );
+                        ov_st.update(cx, |s, cx| s.toggle_overview_with(open_if_collapsed, cx));
                     }),
                 ),
             )

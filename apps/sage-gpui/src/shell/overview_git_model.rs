@@ -64,7 +64,7 @@ pub fn pr_state_icon(state: PullRequestState) -> AssetIcon {
 pub fn pr_state_color(state: PullRequestState, palette: &crate::theme::SagePalette) -> gpui::Hsla {
     match state {
         PullRequestState::Open => palette.success,
-        PullRequestState::Merged => palette.brand_antigravity,
+        PullRequestState::Merged => palette.pr_merged,
         PullRequestState::Closed => palette.danger,
         PullRequestState::Draft => palette.text_dim,
         PullRequestState::NotFound | PullRequestState::Unknown => palette.text_muted,

@@ -8,8 +8,8 @@ use sage_workbench_store::UiTheme;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct ShellRenderSig {
+#[derive(PartialEq, Eq)]
+pub(super) struct ShellRenderSig {
     mode: WorkbenchWindowMode,
     theme: UiTheme,
     dark_preset: DarkThemePreset,
@@ -34,7 +34,7 @@ pub struct ShellRenderSig {
 }
 
 impl ShellRenderSig {
-    pub fn capture(s: &WorkbenchState) -> Self {
+    pub(super) fn capture(s: &WorkbenchState) -> Self {
         Self {
             mode: s.window_mode,
             theme: s.theme,

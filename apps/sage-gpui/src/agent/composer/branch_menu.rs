@@ -72,6 +72,7 @@ pub(super) fn render_branch_popover(
 
         pop = pop.child(
             h_flex()
+                .debug_selector(move || format!("br-repo-row-{slot_tag}"))
                 .px(px(8.0))
                 .py(px(5.0))
                 .gap(px(6.0))
@@ -85,6 +86,7 @@ pub(super) fn render_branch_popover(
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("br-repo-label-{slot_tag}"))
                         .flex_1()
                         .min_w_0()
                         .truncate()

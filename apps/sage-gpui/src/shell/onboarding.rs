@@ -169,7 +169,12 @@ impl OnboardingView {
         });
     }
 
-    fn render_step_welcome(&self, palette: SagePalette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_step_welcome(
+        &self,
+        available_grid_w: f32,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (active_theme, dark_preset) = {
             let s = self.state.read(cx);
             (s.theme, s.dark_preset)
@@ -184,6 +189,7 @@ impl OnboardingView {
                 active_theme,
                 dark_preset,
                 &self.ui_appearance.dark_theme.accent,
+                available_grid_w,
                 palette,
                 move |curated, win, cx| {
                     let _ = view_theme.update(cx, |this, cx| {
@@ -322,8 +328,10 @@ impl OnboardingView {
 }
 
 impl Render for OnboardingView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
+        let vp_w = f32::from(window.viewport_size().width);
+        let onboarding_grid_w = (700.0_f32.min(vp_w * 0.94) - 84.0).max(0.0);
         let current = self.step;
         let view_step = cx.entity().downgrade();
         let header = render_onboarding_header(
@@ -379,7 +387,9 @@ impl Render for OnboardingView {
                         .px(px(22.0))
                         .py(px(16.0))
                         .child(match current {
-                            OnboardingStep::Welcome => self.render_step_welcome(palette, cx),
+                            OnboardingStep::Welcome => {
+                                self.render_step_welcome(onboarding_grid_w, palette, cx)
+                            }
                             OnboardingStep::Harnesses => self.render_step_harnesses(palette, cx),
                             OnboardingStep::Launch => self.render_step_launch(palette, cx),
                         }),

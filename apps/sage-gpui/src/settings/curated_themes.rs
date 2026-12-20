@@ -121,19 +121,54 @@ pub fn active_curated_theme_id(
     }
 }
 
-/// Renders the 5 cohesive curated theme cards in a uniform 3-column grid so row 2 cards
-/// (`Light`, `System`) match row 1's exact width at both desktop and narrow viewports.
+const THEME_TILE_MIN_W: f32 = 148.0;
+const THEME_GRID_GAP: f32 = 10.0;
+
+/// Computes available inner grid width for Settings Appearance from window viewport dimensions.
+pub(super) fn settings_theme_grid_width(
+    vp_w: f32,
+    vp_h: f32,
+    in_modal: bool,
+    sidebar_collapsed: bool,
+) -> f32 {
+    let host_w = if in_modal {
+        super::settings_modal_dimensions(vp_w, vp_h)
+            .0
+            .min(vp_w * 0.94)
+    } else {
+        let rail_w = if sidebar_collapsed { 48.0 } else { 300.0 };
+        (vp_w - rail_w).max(0.0)
+    };
+    ((host_w - 224.0).min(740.0) - 98.0).max(0.0)
+}
+
+/// Picks an equal-track column count (`3`, `2`, or `1`) from `available_w` so every card
+/// (including `System` on the trailing row) shares identical width and stays `>= 148 px`.
+pub(crate) fn curated_theme_grid_cols(available_w: f32) -> u16 {
+    if available_w >= THEME_TILE_MIN_W * 3.0 + THEME_GRID_GAP * 2.0 {
+        3
+    } else if available_w >= THEME_TILE_MIN_W * 2.0 + THEME_GRID_GAP {
+        2
+    } else {
+        1
+    }
+}
+
+/// Renders the 5 cohesive curated theme cards in a responsive equal-track grid (`3` / `2` / `1`
+/// columns) so trailing-row cards (`Light`, `System`) match row 1's exact width without clipping.
 pub(crate) fn render_curated_theme_grid(
     id_prefix: &'static str,
     active_id: &str,
+    available_w: f32,
     palette: SagePalette,
     on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
+    let cols = curated_theme_grid_cols(available_w);
     div()
         .grid()
-        .grid_cols(3)
+        .grid_cols(cols)
         .w_full()
-        .gap(px(10.0))
+        .gap(px(THEME_GRID_GAP))
         .children(CURATED_THEMES.iter().copied().map(|theme| {
             let selected = active_id == theme.id;
             let cb = on_select.clone();

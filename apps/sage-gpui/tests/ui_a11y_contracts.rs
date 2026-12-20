@@ -104,6 +104,31 @@ fn main() {
                             .timer(Duration::from_millis(250))
                             .await;
                     }
+                    if surface == "agent" {
+                        use gpui::AssetSource as _;
+                        use sage_gpui::shell::overview_git_model::pr_state_icon;
+                        use sage_workbench_store::PullRequestState as S;
+                        for st in [
+                            S::Open,
+                            S::Merged,
+                            S::Closed,
+                            S::Draft,
+                            S::NotFound,
+                            S::Unknown,
+                        ] {
+                            let path = pr_state_icon(st).path();
+                            if sage_gpui::theme_icons::SageAssets
+                                .load(path.as_ref())
+                                .ok()
+                                .flatten()
+                                .is_none()
+                            {
+                                unnamed.push(format!(
+                                    "{surface}: missing PR state SVG asset {path} for {st:?}"
+                                ));
+                            }
+                        }
+                    }
                     unnamed.extend(unnamed_buttons(&surface, &json));
                 }
                 if unnamed.is_empty() {

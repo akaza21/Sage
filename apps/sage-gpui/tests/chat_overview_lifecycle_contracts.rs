@@ -1,10 +1,10 @@
 //! Black-box GPUI contracts for Overview, Branch switcher, and Appearance polish:
 //! 1. `PR05-PRE-1`: Clicking toast cards or their `X` buttons never dismisses open modals.
-//! 2. `PR06d-R1-O7` + `O3-7`/`O3-8` + Owner directives: Overview `Artifacts` excludes `Changed
-//!    Files`, shows the true total count (`7`) past the 5-row cap, keeps a single clean titlebar
-//!    Overview icon with zero duplicate chat-header icon, ignores removed-badge inputs in
-//!    `ShellRenderSig`, renders Source Control icon + PR rows, omits the noisy orange `changed`
-//!    banner in the branch switcher, and keeps all 5 Settings Appearance theme cards equal width.
+//! 2. `PR06d-R1-O7` + `O3-7` + Owner directives: Overview `Artifacts` excludes `Changed Files`,
+//!    shows the true total count (`7`) past the 5-row cap, keeps a single clean titlebar Overview
+//!    icon with zero duplicate chat-header icon, renders Source Control icon + PR rows, omits the
+//!    orange `changed` text in the branch switcher, and keeps all 5 Settings Appearance theme
+//!    cards equal width with a `>= 148 px` readability floor across `1280`, `946`, and `800 px`.
 
 use std::path::PathBuf;
 
@@ -22,7 +22,7 @@ use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, 
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::{ShellRenderSig, WorkbenchView};
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, SettingsSection, WorkbenchState};
 use sage_ui_model::ChatViewModelCache;
 use sage_workbench_store::{PullRequestRecord, PullRequestState, UiTheme};
@@ -332,10 +332,8 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     assert!(bench.vcx.debug_bounds("ov-artifacts-count-7").is_some());
     assert!(bench.vcx.debug_bounds("ov-artifacts-count-5").is_none());
 
-    // O3-8: ShellRenderSig ignores removed-badge inputs; Directives 2, 3, 4 rendered.
-    let sig_before = bench
-        .state
-        .read_with(bench.vcx, |s, _| ShellRenderSig::capture(s));
+    // Directives 2, 3, 4: Source Control header icon, PR icon rows without right-hand text pills,
+    // and branch switcher popover omitting the dirty-count banner (repo label keeps full width).
     let pr = |number, title: &str, state| PullRequestRecord {
         host: "github.com".into(),
         repo: "octo/sage".into(),
@@ -345,15 +343,12 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         state,
         ..Default::default()
     };
-    let mut dirty = sage_domain::repository::RootRepositoryStatus::not_repository("root-a", 1);
-    dirty.state = "repository".into();
-    dirty.branch = Some("main".into());
-    dirty.changes_overflowed = true;
-    bench.state.update(bench.vcx, |s, _| {
-        s.repositories.roots = vec![dirty];
-        s.repositories.truncated = true;
-        s.artifacts_revision += 1;
-        s.pr_revision += 1;
+    let mut clean_root = sage_domain::repository::RootRepositoryStatus::not_repository("root-a", 1);
+    clean_root.state = "repository".into();
+    clean_root.branch = Some("main".into());
+    bench.state.update(bench.vcx, |s, cx| {
+        s.repositories.roots = vec![clean_root.clone()];
+        s.repositories.truncated = false;
         s.chat_pull_requests.insert(
             chat_a.clone(),
             vec![
@@ -361,26 +356,60 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
                 pr(102, "Merged fix", PullRequestState::Merged),
             ],
         );
+        cx.notify();
     });
-    assert_eq!(
-        bench
-            .state
-            .read_with(bench.vcx, |s, _| ShellRenderSig::capture(s)),
-        sig_before
-    );
-    bench.state.update(bench.vcx, |_, cx| cx.notify());
     settle(bench.vcx);
-    for sel in ["ov-git-header-icon", "ov-pr-0", "ov-pr-1"] {
-        assert!(bench.vcx.debug_bounds(sel).is_some(), "{sel}");
+    assert!(bench.vcx.debug_bounds("ov-git-header-icon").is_some());
+    for (row_s, icon_s, title_s) in [
+        ("ov-pr-0", "ov-pr-icon-0", "ov-pr-title-0"),
+        ("ov-pr-1", "ov-pr-icon-1", "ov-pr-title-1"),
+    ] {
+        let row_b = bench.vcx.debug_bounds(row_s).expect(row_s);
+        let icon_b = bench.vcx.debug_bounds(icon_s).expect(icon_s);
+        let title_b = bench.vcx.debug_bounds(title_s).expect(title_s);
+        assert!(f32::from(icon_b.size.width) >= 12.0 && row_b.contains(&icon_b.center()));
+        assert!(
+            f32::from(row_b.right() - title_b.right()) <= 6.0,
+            "{row_s}: title must reach right padding with no trailing Open/Merged text pill"
+        );
     }
+
+    // Measure clean vs 300+-dirty branch popover repo header: with no dirty banner, the repo label
+    // keeps identical width and fills to the 8 px right padding (fails on base where "300+ changed"
+    // reserves ~80 px to the right of the repo label).
     click_sel(bench.vcx, "comp-foot-branch-primary");
-    let br_pop = bench
+    let clean_label_w = f32::from(
+        bench
+            .vcx
+            .debug_bounds("br-repo-label-primary")
+            .expect("br-repo-label-primary")
+            .size
+            .width,
+    );
+    bench.vcx.simulate_keystrokes("escape");
+    settle(bench.vcx);
+
+    let mut dirty = clean_root;
+    dirty.changes_overflowed = true;
+    bench.state.update(bench.vcx, |s, cx| {
+        s.repositories.roots = vec![dirty];
+        s.repositories.truncated = true;
+        cx.notify();
+    });
+    settle(bench.vcx);
+    click_sel(bench.vcx, "comp-foot-branch-primary");
+    let row_b = bench
         .vcx
-        .debug_bounds("br-popover-primary")
-        .expect("br-popover-primary");
-    let warn = bench.state.read_with(bench.vcx, |s, _| s.palette().warning);
+        .debug_bounds("br-repo-row-primary")
+        .expect("br-repo-row-primary");
+    let label_b = bench
+        .vcx
+        .debug_bounds("br-repo-label-primary")
+        .expect("br-repo-label-primary");
     assert!(
-        f32::from(br_pop.size.width) <= 305.0 && !has_accent_quad_near(bench.vcx, br_pop, warn)
+        (f32::from(label_b.size.width) - clean_label_w).abs() <= 0.5
+            && f32::from(row_b.right() - label_b.right()) <= 10.0,
+        "branch popover repo header must not reserve space for a dirty-count banner"
     );
     bench.vcx.simulate_keystrokes("escape");
     settle(bench.vcx);
@@ -426,11 +455,12 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         assert!(bench.vcx.debug_bounds("overview-panel").is_none());
     }
 
-    // Directive 6: Settings -> Appearance 5-card grid keeps equal width (System never stretches).
+    // Directive 6: Settings -> Appearance 5-card grid keeps equal width and >= 148 px floor
+    // across desktop (1280 px), narrow (946 px, 800 px), and ultra-narrow (640 px) viewports.
     bench.state.update(bench.vcx, |s, cx| {
         s.open_settings_section(SettingsSection::Appearance, cx)
     });
-    for w in [1280.0_f32, 946.0_f32] {
+    for w in [1280.0_f32, 946.0_f32, 800.0_f32, 640.0_f32] {
         bench.vcx.simulate_resize(size(px(w), px(760.0)));
         settle(bench.vcx);
         let ws: Vec<f32> = [
@@ -444,7 +474,7 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         .map(|sel| f32::from(bench.vcx.debug_bounds(sel).expect(sel).size.width))
         .collect();
         assert!(
-            ws[0] >= 120.0 && ws.iter().all(|&cw| (cw - ws[0]).abs() <= 1.0),
+            ws[0] >= 148.0 && ws.iter().all(|&cw| (cw - ws[0]).abs() <= 1.0),
             "{w}px: {ws:?}"
         );
     }

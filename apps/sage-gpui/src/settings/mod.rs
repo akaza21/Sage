@@ -364,7 +364,7 @@ impl Render for SettingsView {
         let nav =
             render_settings_nav_rail(&self.search_input, &visible, section, in_modal, palette, cx)
                 .into_any_element();
-        let body = render_section_body(self, section, palette, cx);
+        let body = render_section_body(self, section, palette, window, cx);
         let content = v_flex()
             .w_full()
             .max_w(px(740.0))

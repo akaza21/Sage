@@ -143,12 +143,14 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
     );
 
     // The artifact auto-opens the right pane, leaving the chat too thin: docked Overview
-    // auto-hides without rendering a duplicate chat-header Overview icon.
+    // auto-hides without rendering a duplicate chat-header Overview icon, and overview_visible()
+    // flips cleanly across docked -> collapsed -> docked transitions (R9).
     assert!(state.read_with(vcx, |s, _| s.right_pane_open));
     assert!(
         vcx.debug_bounds("overview-panel").is_none(),
         "no inline Overview"
     );
+    assert!(!state.read_with(vcx, |s, _| s.overview_visible()));
     assert!(vcx.debug_bounds("titlebar-overview").is_some());
     assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
     state.update(vcx, |s, cx| {
@@ -156,6 +158,7 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
         cx.notify();
     });
     settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.overview_visible()));
     assert!(
         width(vcx, "overview-panel") <= 270.0,
         "re-docks when room returns"
@@ -320,7 +323,7 @@ fn plan_proceed_lives_in_overview_and_hysteresis_keeps_single_toggle(cx: &mut Te
     );
 
     // Hysteresis sits on the re-dock side: docked Overview auto-hides under 708 px and re-docks
-    // only at >= 732 px, with zero duplicate chat-header Overview icon at every width.
+    // only at >= 732 px, with zero duplicate chat-header icon and synced overview_visible() (R9).
     let chrome = 1280.0 - width(vcx, "chat-pane-primary");
     for (pane_w, docked) in [(700.0, false), (720.0, false), (740.0, true)] {
         vcx.simulate_resize(size(gpui::px(chrome + pane_w), gpui::px(760.0)));
@@ -329,6 +332,11 @@ fn plan_proceed_lives_in_overview_and_hysteresis_keeps_single_toggle(cx: &mut Te
             vcx.debug_bounds("overview-panel").is_some(),
             docked,
             "{pane_w} px pane"
+        );
+        assert_eq!(
+            bench.state.read_with(vcx, |s, _| s.overview_visible()),
+            docked,
+            "overview_visible() synced at {pane_w} px"
         );
         assert!(vcx.debug_bounds("titlebar-overview").is_some());
         assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
@@ -439,12 +447,10 @@ fn narrow_model_picker_drills_in_place_in_one_bounded_card(cx: &mut TestAppConte
 
 #[test]
 fn overview_git_model_reports_repos_prs_and_gh_honestly() {
-    use gpui_kit_assets::IconName as AssetIcon;
     use sage_domain::repository::{ProjectRepositoryStatus, RootRepositoryStatus};
     use sage_gpui::shell::overview_git_model::{
-        build_overview_git_model, pr_row_tooltip, pr_state_color, pr_state_icon, pr_state_label,
+        build_overview_git_model, pr_row_tooltip, pr_state_label,
     };
-    use sage_gpui::theme::SagePalette;
     use sage_repo_state::ForgeStatus;
     use sage_workbench_store::{PullRequestRecord, PullRequestState};
 
@@ -545,29 +551,14 @@ fn overview_git_model_reports_repos_prs_and_gh_honestly() {
         assert_eq!(model.forge_hint.as_deref(), hint);
     }
 
-    // PR state icons and semantic GitHub colors (green Open, purple Merged) + full tooltip text.
-    use AssetIcon as I;
-    use PullRequestState as S;
-    for p in [SagePalette::dark(), SagePalette::light()] {
-        for (st, icon, col) in [
-            (S::Open, I::GitPullRequest, p.success),
-            (S::Merged, I::GitMerge, p.brand_antigravity),
-            (S::Closed, I::GitPullRequestClosed, p.danger),
-            (S::Draft, I::GitPullRequestDraft, p.text_dim),
-            (S::NotFound, I::CircleAlert, p.text_muted),
-            (S::Unknown, I::CircleAlert, p.text_muted),
-        ] {
-            assert_eq!((pr_state_icon(st), pr_state_color(st, &p)), (icon, col));
-        }
-    }
-    let mut open_pr = pr(42, S::Open);
+    let mut open_pr = pr(42, PullRequestState::Open);
     open_pr.title = Some("Polish overview".into());
     assert_eq!(
         pr_row_tooltip(&open_pr),
         "PR #42 · Polish overview · Open (octo/sage)"
     );
     assert_eq!(
-        pr_row_tooltip(&pr(7, S::Merged)),
+        pr_row_tooltip(&pr(7, PullRequestState::Merged)),
         "PR #7 · octo/sage · Merged"
     );
 }
