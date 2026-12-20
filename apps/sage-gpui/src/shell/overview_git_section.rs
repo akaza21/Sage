@@ -1,20 +1,22 @@
-//! Renders Overview's `Git & GitHub` section from [`OverviewGitModel`]. Open pull
-//! requests and the primary branch use the blue accent; green stays reserved for
-//! semantic Git additions.
+//! Renders Overview's Source Control section from [`OverviewGitModel`]. Uses Editor's
+//! Source Control icon (`AssetIcon::GitBranch`) as the section header and GitHub-style semantic
+//! PR state icons (green Open, purple Merged) without right-hand text pills.
 
 use gpui::{
     Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::overview_git_model::{
-    OverviewGitModel, OverviewRepoLine, pr_state_color, pr_state_label,
+    OverviewGitModel, OverviewRepoLine, pr_row_tooltip, pr_state_color, pr_state_icon,
 };
 use super::overview_tasks::count_pill;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 fn note(text: impl Into<SharedString>, palette: SagePalette) -> impl IntoElement {
     div()
@@ -52,7 +54,7 @@ fn repo_line(repo: &OverviewRepoLine, palette: SagePalette) -> impl IntoElement 
         .when_some(repo_stats(repo), |row, stats| row.child(stats))
 }
 
-pub(super) fn render_git_github_section(
+pub(super) fn render_git_section(
     state: &Entity<WorkbenchState>,
     model: &OverviewGitModel,
     palette: SagePalette,
@@ -60,14 +62,24 @@ pub(super) fn render_git_github_section(
     let n = model.branches.len();
     let mut sec = v_flex().px(px(12.0)).py(px(7.0)).gap(px(5.0)).child(
         h_flex()
-            .gap(px(7.0))
+            .gap(px(6.0))
             .items_center()
             .child(
-                div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_muted)
-                    .child("Git & GitHub"),
+                h_flex()
+                    .id("ov-git-header-icon")
+                    .debug_selector(|| "ov-git-header-icon".into())
+                    .size(px(18.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .role(gpui::Role::Heading)
+                    .aria_label("Source Control")
+                    .tooltip(|window, cx| Tooltip::new("Source Control").build(window, cx))
+                    .child(
+                        Icon::new(AssetIcon::GitBranch)
+                            .size(px(13.5))
+                            .text_color(palette.text_muted),
+                    ),
             )
             .when(n > 0, |r| {
                 r.child(count_pill(
@@ -84,11 +96,7 @@ pub(super) fn render_git_github_section(
             sec = sec.child(repo_line(repo, palette));
         }
     } else if !model.branches.is_empty() {
-        let mut row = h_flex().gap(px(6.0)).flex_wrap().items_center().child(
-            Icon::new(AssetIcon::GitBranch)
-                .size(px(12.5))
-                .text_color(palette.text_muted),
-        );
+        let mut row = h_flex().gap(px(6.0)).flex_wrap().items_center();
         for (i, br) in model.branches.iter().enumerate() {
             row = row.child(
                 div()
@@ -126,11 +134,14 @@ pub(super) fn render_git_github_section(
         let url = pr.url.clone();
         let hover = palette.row_hover;
         let color = pr_state_color(pr.state, &palette);
+        let icon = pr_state_icon(pr.state);
         let title = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
+        let tip = pr_row_tooltip(pr);
         sec = sec.child(
             h_flex()
                 .id(SharedString::from(format!("ov-pr-{idx}")))
                 .debug_selector(move || format!("ov-pr-{idx}"))
+                .labeled(tip)
                 .h(px(24.0))
                 .px(px(4.0))
                 .gap(px(6.0))
@@ -143,8 +154,9 @@ pub(super) fn render_git_github_section(
                     st.update(cx, |s, cx| s.open_or_focus_browser_url(target, cx));
                 })
                 .child(
-                    Icon::new(AssetIcon::GitPullRequest)
-                        .size(px(12.5))
+                    Icon::new(icon)
+                        .size(px(13.0))
+                        .flex_shrink_0()
                         .text_color(color),
                 )
                 .child(
@@ -162,13 +174,6 @@ pub(super) fn render_git_github_section(
                         .text_size(px(11.5))
                         .text_color(palette.text_body)
                         .child(title),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.0))
-                        .text_color(color)
-                        .child(pr_state_label(pr.state)),
                 ),
         );
     }

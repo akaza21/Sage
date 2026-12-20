@@ -199,8 +199,27 @@ fn render_right(
                         format!("Overview ({MOD_KEY}+Alt+O)"),
                         palette,
                     )
-                    .on_click(move |_, _, cx| {
-                        ov_st.update(cx, |s, cx| s.toggle_overview(cx));
+                    .on_click(move |_, window, cx| {
+                        let (in_agent, collapsed, was_open) = {
+                            let s = ov_st.read(cx);
+                            (
+                                s.window_mode == WorkbenchWindowMode::Agent,
+                                s.overview_dock.collapsed,
+                                s.overview_dock.popover_open,
+                            )
+                        };
+                        if in_agent && collapsed {
+                            let next =
+                                crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                    "overview-popover",
+                                    was_open,
+                                    window,
+                                    cx,
+                                );
+                            ov_st.update(cx, |s, cx| s.set_overview_popover_open(next, cx));
+                        } else {
+                            ov_st.update(cx, |s, cx| s.toggle_overview(cx));
+                        }
                     }),
                 ),
             )

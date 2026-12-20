@@ -200,8 +200,8 @@ pub(super) enum OverviewPlacement {
     Hidden,
     /// Persistent non-modal card docked right of the transcript column.
     Docked,
-    /// Too narrow to dock: transcript + composer keep the full width, and Overview lives
-    /// behind the chat header toggle as a floating popover.
+    /// Too narrow to dock: transcript + composer keep the full width, and Overview opens
+    /// as a floating popover from the single titlebar Overview toggle or `Ctrl+Alt+O`.
     Collapsed { popover_open: bool },
 }
 
@@ -240,8 +240,10 @@ pub(super) fn resolve_overview_dock(
         popover_open: dock.popover_open && !fits,
     };
     if next != dock {
-        // Plain field write mid-render: the placement below already reflects it.
+        // Plain field write mid-render; defer a notify so the titlebar toggle active state syncs.
         pane.state.update(cx, |s, _| s.overview_dock = next);
+        let st = pane.state.clone();
+        cx.defer(move |cx| st.update(cx, |_, cx| cx.notify()));
     }
     match (fits, open) {
         (false, _) => OverviewPlacement::Collapsed {

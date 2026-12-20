@@ -18,9 +18,7 @@ use sage_workbench_store::PullRequestRecord;
 
 use super::ComposerView;
 use super::location_menus::popover_header;
-use crate::editor::rail_git_tree::{format_branch_changed_label, is_root_truncated};
 use crate::popover::{popover_menu_row_shell, popover_surface};
-use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -47,6 +45,7 @@ pub(super) fn render_branch_popover(
     let slot_tag = props.slot_tag;
     let (ed_st, ed_c) = (state.clone(), composer.clone());
     let mut pop = popover_surface(palette)
+        .debug_selector(move || format!("br-popover-{slot_tag}"))
         .w(px(304.0))
         .max_w_full()
         .gap(px(3.0))
@@ -68,9 +67,6 @@ pub(super) fn render_branch_popover(
         );
     } else if let Some(primary) = props.repositories.roots.first() {
         let cur_branch = primary.branch.as_deref().unwrap_or("detached");
-        let dirty = primary.changes.len();
-        let dirty_truncated = props.repositories.truncated || is_root_truncated(primary);
-        let dirty_label = format_branch_changed_label(dirty, MAX_GIT_CHANGES, dirty_truncated);
         let repo_label = resolve_repo_name(props.active_project, &primary.root_id);
         let root_id = primary.root_id.clone();
 
@@ -96,16 +92,7 @@ pub(super) fn render_branch_popover(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_primary)
                         .child(repo_label),
-                )
-                .when(dirty > 0 || dirty_truncated, |r| {
-                    r.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(11.0))
-                            .text_color(palette.warning)
-                            .child(dirty_label),
-                    )
-                }),
+                ),
         );
 
         pop = pop.child(branch_input_box(filter_input, true, true, palette));

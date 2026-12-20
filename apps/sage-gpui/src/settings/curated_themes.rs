@@ -121,16 +121,18 @@ pub fn active_curated_theme_id(
     }
 }
 
-/// Renders the 5 cohesive curated theme cards with mini surface + accent visual swatches.
+/// Renders the 5 cohesive curated theme cards in a uniform 3-column grid so row 2 cards
+/// (`Light`, `System`) match row 1's exact width at both desktop and narrow viewports.
 pub(crate) fn render_curated_theme_grid(
     id_prefix: &'static str,
     active_id: &str,
     palette: SagePalette,
     on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    h_flex()
+    div()
+        .grid()
+        .grid_cols(3)
         .w_full()
-        .flex_wrap()
         .gap(px(10.0))
         .children(CURATED_THEMES.iter().copied().map(|theme| {
             let selected = active_id == theme.id;
@@ -263,10 +265,13 @@ fn render_theme_tile(
             .into_any_element()
     };
 
+    let tile_id = SharedString::from(format!("{id_prefix}-{}", theme.id));
+    let tile_sel = tile_id.clone();
     v_flex()
-        .id(SharedString::from(format!("{id_prefix}-{}", theme.id)))
-        .flex_1()
-        .min_w(px(148.0))
+        .id(tile_id)
+        .debug_selector(move || tile_sel.to_string())
+        .w_full()
+        .min_w_0()
         .p(px(8.0))
         .gap(px(7.0))
         .rounded(px(9.0))

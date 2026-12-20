@@ -1,8 +1,10 @@
-//! Black-box GPUI contracts for PR #722:
+//! Black-box GPUI contracts for Overview, Branch switcher, and Appearance polish:
 //! 1. `PR05-PRE-1`: Clicking toast cards or their `X` buttons never dismisses open modals.
-//! 2. `PR06d-R1-O7` + Owner directive: Overview `Artifacts` excludes `Changed Files`, and both
-//!    Overview toggle icons (`titlebar-overview` and narrow `hdr-overview-primary`) paint zero
-//!    accent-colored numeric badge quads in the rendered GPUI scene.
+//! 2. `PR06d-R1-O7` + `O3-7`/`O3-8` + Owner directives: Overview `Artifacts` excludes `Changed
+//!    Files`, shows the true total count (`7`) past the 5-row cap, keeps a single clean titlebar
+//!    Overview icon with zero duplicate chat-header icon, ignores removed-badge inputs in
+//!    `ShellRenderSig`, renders Source Control icon + PR rows, omits the noisy orange `changed`
+//!    banner in the branch switcher, and keeps all 5 Settings Appearance theme cards equal width.
 
 use std::path::PathBuf;
 
@@ -20,10 +22,10 @@ use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, 
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, WorkbenchState};
+use sage_gpui::shell::{ShellRenderSig, WorkbenchView};
+use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, SettingsSection, WorkbenchState};
 use sage_ui_model::ChatViewModelCache;
-use sage_workbench_store::UiTheme;
+use sage_workbench_store::{PullRequestRecord, PullRequestState, UiTheme};
 
 struct Host(gpui::Entity<WorkbenchView>);
 
@@ -272,15 +274,7 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     );
     assert!(bench.vcx.debug_bounds("ov-art-0").is_none());
 
-    for (id, kind, content, now_ms) in [
-        ("art-1", ArtifactKind::Markdown, "# One", 1_000),
-        (
-            "art-2",
-            ArtifactKind::Html,
-            "<html><body>Two</body></html>",
-            2_000,
-        ),
-    ] {
+    let add_art = |id: &str, kind, content: &str, now_ms| {
         bench
             .rt
             .upsert_chat_artifact(&CreateArtifactInput {
@@ -297,29 +291,101 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
                 now_ms,
             })
             .unwrap();
-    }
-    let ev = BackendEvent::ArtifactsChanged {
-        project_id: bench.project_id.clone(),
-        chat_id: chat_a,
     };
-    bench.state.update(bench.vcx, |s, cx| {
-        s.handle_backend_event(ev, cx);
-        s.right_pane_open = false;
-        cx.notify();
+    add_art("art-1", ArtifactKind::Markdown, "# One", 1_000);
+    add_art("art-2", ArtifactKind::Html, "<html>Two</html>", 2_000);
+    let sync_arts = |vcx: &mut VisualTestContext| {
+        let ev = BackendEvent::ArtifactsChanged {
+            project_id: bench.project_id.clone(),
+            chat_id: chat_a.clone(),
+        };
+        bench.state.update(vcx, |s, cx| {
+            s.handle_backend_event(ev, cx);
+            s.right_pane_open = false;
+            cx.notify();
+        });
+        settle(vcx);
+    };
+    sync_arts(bench.vcx);
+    for sel in [
+        "overview-panel",
+        "ov-surf-changes-diff",
+        "ov-art-0",
+        "ov-art-1",
+    ] {
+        assert!(bench.vcx.debug_bounds(sel).is_some(), "{sel}");
+    }
+    assert!(bench.vcx.debug_bounds("ov-art-2").is_none());
+
+    // O3-7: 7 total artifacts cap rows at 5 while the header pill reports `"7"`.
+    for i in 3..=7 {
+        add_art(
+            &format!("art-{i}"),
+            ArtifactKind::Markdown,
+            "# A",
+            i * 1_000,
+        );
+    }
+    sync_arts(bench.vcx);
+    assert!(bench.vcx.debug_bounds("ov-art-4").is_some());
+    assert!(bench.vcx.debug_bounds("ov-art-5").is_none());
+    assert!(bench.vcx.debug_bounds("ov-artifacts-count-7").is_some());
+    assert!(bench.vcx.debug_bounds("ov-artifacts-count-5").is_none());
+
+    // O3-8: ShellRenderSig ignores removed-badge inputs; Directives 2, 3, 4 rendered.
+    let sig_before = bench
+        .state
+        .read_with(bench.vcx, |s, _| ShellRenderSig::capture(s));
+    let pr = |number, title: &str, state| PullRequestRecord {
+        host: "github.com".into(),
+        repo: "octo/sage".into(),
+        number,
+        title: Some(title.into()),
+        url: format!("https://github.com/octo/sage/pull/{number}"),
+        state,
+        ..Default::default()
+    };
+    let mut dirty = sage_domain::repository::RootRepositoryStatus::not_repository("root-a", 1);
+    dirty.state = "repository".into();
+    dirty.branch = Some("main".into());
+    dirty.changes_overflowed = true;
+    bench.state.update(bench.vcx, |s, _| {
+        s.repositories.roots = vec![dirty];
+        s.repositories.truncated = true;
+        s.artifacts_revision += 1;
+        s.pr_revision += 1;
+        s.chat_pull_requests.insert(
+            chat_a.clone(),
+            vec![
+                pr(101, "Open fix", PullRequestState::Open),
+                pr(102, "Merged fix", PullRequestState::Merged),
+            ],
+        );
     });
+    assert_eq!(
+        bench
+            .state
+            .read_with(bench.vcx, |s, _| ShellRenderSig::capture(s)),
+        sig_before
+    );
+    bench.state.update(bench.vcx, |_, cx| cx.notify());
+    settle(bench.vcx);
+    for sel in ["ov-git-header-icon", "ov-pr-0", "ov-pr-1"] {
+        assert!(bench.vcx.debug_bounds(sel).is_some(), "{sel}");
+    }
+    click_sel(bench.vcx, "comp-foot-branch-primary");
+    let br_pop = bench
+        .vcx
+        .debug_bounds("br-popover-primary")
+        .expect("br-popover-primary");
+    let warn = bench.state.read_with(bench.vcx, |s, _| s.palette().warning);
+    assert!(
+        f32::from(br_pop.size.width) <= 305.0 && !has_accent_quad_near(bench.vcx, br_pop, warn)
+    );
+    bench.vcx.simulate_keystrokes("escape");
     settle(bench.vcx);
 
-    assert!(bench.vcx.debug_bounds("overview-panel").is_some());
-    assert!(bench.vcx.debug_bounds("ov-surf-changes-diff").is_some());
-    assert!(bench.vcx.debug_bounds("ov-art-0").is_some());
-    assert!(bench.vcx.debug_bounds("ov-art-1").is_some());
-    assert!(
-        bench.vcx.debug_bounds("ov-art-2").is_none(),
-        "Artifacts section must not append a synthetic Changed Files row"
-    );
-
-    // 2. Owner directive: Neither Titlebar nor narrow header Overview toggle paints an accent
-    //    badge quad in either Dark or Light theme.
+    // Directive 1: Single clean titlebar Overview icon (no chat-header duplicate) in Dark & Light.
     for theme in [UiTheme::Dark, UiTheme::Light] {
         bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
         bench.state.update(bench.vcx, |s, cx| {
@@ -329,23 +395,18 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
             cx.notify();
         });
         settle(bench.vcx);
-
         let accent = bench.state.read_with(bench.vcx, |s, _| s.palette().accent);
-        assert!(
-            bench.vcx.update(|w, _| w
-                .painted_quads()
+        assert!(bench.vcx.update(|w, _| {
+            w.painted_quads()
                 .into_iter()
-                .any(|q| q.background == Background::from(accent))),
-            "sanity ({theme:?}): painted scene contains palette.accent quads"
-        );
+                .any(|q| q.background == Background::from(accent))
+        }));
         let tb_ov = bench
             .vcx
             .debug_bounds("titlebar-overview")
             .expect("titlebar-overview");
-        assert!(
-            !has_accent_quad_near(bench.vcx, tb_ov, accent),
-            "titlebar Overview icon must not paint an accent badge quad ({theme:?})"
-        );
+        assert!(!has_accent_quad_near(bench.vcx, tb_ov, accent));
+        assert!(bench.vcx.debug_bounds("hdr-overview-primary").is_none());
         click_sel(bench.vcx, "titlebar-overview");
         assert!(!bench.state.read_with(bench.vcx, |s, _| s.overview_open));
         click_sel(bench.vcx, "titlebar-overview");
@@ -357,16 +418,34 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
             cx.notify();
         });
         settle(bench.vcx);
-        let hdr_ov = bench
-            .vcx
-            .debug_bounds("hdr-overview-primary")
-            .expect("hdr-overview-primary");
-        assert!(
-            !has_accent_quad_near(bench.vcx, hdr_ov, accent),
-            "narrow header Overview icon must not paint an accent badge quad ({theme:?})"
-        );
-        click_sel(bench.vcx, "hdr-overview-primary");
+        assert!(bench.vcx.debug_bounds("hdr-overview-primary").is_none());
+        assert!(bench.vcx.debug_bounds("overview-panel").is_none());
+        click_sel(bench.vcx, "titlebar-overview");
         assert!(bench.vcx.debug_bounds("overview-panel").is_some());
-        click_sel(bench.vcx, "hdr-overview-primary");
+        click_sel(bench.vcx, "titlebar-overview");
+        assert!(bench.vcx.debug_bounds("overview-panel").is_none());
+    }
+
+    // Directive 6: Settings -> Appearance 5-card grid keeps equal width (System never stretches).
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Appearance, cx)
+    });
+    for w in [1280.0_f32, 946.0_f32] {
+        bench.vcx.simulate_resize(size(px(w), px(760.0)));
+        settle(bench.vcx);
+        let ws: Vec<f32> = [
+            "appearance-theme-linear-charcoal",
+            "appearance-theme-obsidian",
+            "appearance-theme-warm-slate",
+            "appearance-theme-light",
+            "appearance-theme-system",
+        ]
+        .into_iter()
+        .map(|sel| f32::from(bench.vcx.debug_bounds(sel).expect(sel).size.width))
+        .collect();
+        assert!(
+            ws[0] >= 120.0 && ws.iter().all(|&cw| (cw - ws[0]).abs() <= 1.0),
+            "{w}px: {ws:?}"
+        );
     }
 }
