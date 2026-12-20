@@ -69,6 +69,54 @@ impl WorkbenchState {
         self.reload_chat_page_inner(project_id, chat_id, false, cx);
     }
 
+    /// Applies a loaded `AcpChatPage`, reconciling running -> settled transitions (`TurnSettled`),
+    /// active review session live sync, repo refresh, and queued prompt draining.
+    pub fn apply_chat_page_update(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        page: sage_acp_store::AcpChatPage,
+        from_projection: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let is_live = |l: &super::LoadedChat| {
+            l.view.cancellable_turn_id.is_some()
+                || l.page
+                    .turns
+                    .as_slice()
+                    .iter()
+                    .any(|t| !t.state.is_terminal())
+        };
+        let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
+        self.chat_load_errors.remove(chat_id);
+        self.apply_loaded_chat_page(chat_id, page);
+        self.async_refresh
+            .last_chat_page_refresh
+            .insert(chat_id.to_owned(), Instant::now());
+        if from_projection {
+            let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
+            self.reconcile_pending_send_for_chat(chat_id);
+            if was_running && !now_running {
+                self.mark_chat_read(project_id, chat_id);
+                self.sync_editor_review_for_chat(chat_id, true);
+                self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
+                self.runtime
+                    .repo_state()
+                    .refresh_chat_pull_requests(chat_id);
+                let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
+                    l.page
+                        .turns
+                        .as_slice()
+                        .first()
+                        .is_none_or(|t| t.state == TurnState::Completed)
+                });
+                if ended_ok {
+                    self.drain_queued_prompt_if_idle(chat_id, cx);
+                }
+            }
+        }
+    }
+
     fn reload_chat_page_inner(
         &mut self,
         project_id: &str,
@@ -76,11 +124,6 @@ impl WorkbenchState {
         from_projection: bool,
         cx: &mut Context<Self>,
     ) {
-        let was_running = from_projection
-            && self
-                .chat_pages
-                .get(chat_id)
-                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
         let load_gen = {
             let slot = self
                 .async_refresh
@@ -111,35 +154,7 @@ impl WorkbenchState {
                     return;
                 }
                 match res {
-                    Ok(page) => {
-                        s.chat_load_errors.remove(&cid);
-                        s.apply_loaded_chat_page(&cid, page);
-                        s.async_refresh
-                            .last_chat_page_refresh
-                            .insert(cid.clone(), Instant::now());
-                        if from_projection {
-                            let now_running = s
-                                .chat_pages
-                                .get(&cid)
-                                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-                            s.reconcile_pending_send_for_chat(&cid);
-                            if was_running && !now_running {
-                                s.mark_chat_read(&pid, &cid);
-                                s.refresh_repo_state(&pid, RefreshReason::TurnSettled);
-                                s.runtime.repo_state().refresh_chat_pull_requests(&cid);
-                                let ended_ok = s.chat_pages.get(&cid).is_some_and(|l| {
-                                    l.page
-                                        .turns
-                                        .as_slice()
-                                        .first()
-                                        .is_none_or(|t| t.state == TurnState::Completed)
-                                });
-                                if ended_ok {
-                                    s.drain_queued_prompt_if_idle(&cid, cx);
-                                }
-                            }
-                        }
-                    }
+                    Ok(page) => s.apply_chat_page_update(&pid, &cid, page, from_projection, cx),
                     Err(err) => {
                         s.chat_load_errors.insert(cid, err.to_string());
                     }

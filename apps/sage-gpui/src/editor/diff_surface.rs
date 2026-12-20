@@ -62,13 +62,28 @@ pub fn attach_line_comment(
     dest: CommentDestination,
     cx: &mut App,
 ) -> bool {
+    let base = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    attach_line_comment_with_label(state, base, rel_path, line_no, body, dest, cx)
+}
+
+/// Attaches `body` using a human-readable display `chip_name` (e.g. `alpha/lib.rs`) while keeping
+/// `payload_path` strictly agent-resolvable (`src/lib.rs` on primary root or absolute path on
+/// secondary roots) (`R1`).
+pub fn attach_line_comment_with_label(
+    state: &Entity<WorkbenchState>,
+    chip_name: &str,
+    payload_path: &str,
+    line_no: u32,
+    body: &str,
+    dest: CommentDestination,
+    cx: &mut App,
+) -> bool {
     let body = body.trim();
     if body.is_empty() {
         return false;
     }
-    let base = rel_path.rsplit('/').next().unwrap_or(rel_path);
-    let label = format!("Comment · {base}:{line_no}");
-    let payload = format!("{rel_path}:{line_no}\n{body}");
+    let label = format!("Comment · {chip_name}:{line_no}");
+    let payload = format!("{payload_path}:{line_no}\n{body}");
     state.update(cx, |st, cx| {
         let chat_key = dest.chat_key(st);
         let ok = st.push_context_chip(&chat_key, label.clone(), payload, cx);
@@ -161,8 +176,13 @@ pub(crate) trait DiffHost: 'static + Sized {
     fn diff_surface_mut(&mut self) -> &mut DiffSurface;
     fn workbench(&self) -> &Entity<WorkbenchState>;
     fn comment_destination(&self) -> CommentDestination;
-    /// Workspace-relative path line comments refer to.
+    /// Agent-resolvable path included in the prompt payload sent to harnesses.
     fn comment_path(&self, cx: &App) -> String;
+    /// Display-only short label for the composer context chip (may carry a multi-root prefix).
+    fn comment_label(&self, cx: &App) -> String {
+        let path = self.comment_path(cx);
+        path.rsplit('/').next().unwrap_or(&path).to_owned()
+    }
 }
 
 /// Submits the host's inline line comment when Enter is pressed in its input.
@@ -196,9 +216,18 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
         .read(cx)
         .value()
         .to_string();
-    let rel = host.comment_path(cx);
+    let payload_path = host.comment_path(cx);
+    let chip_name = host.comment_label(cx);
     let state = host.workbench().clone();
-    if attach_line_comment(&state, &rel, line_no, &body, host.comment_destination(), cx) {
+    if attach_line_comment_with_label(
+        &state,
+        &chip_name,
+        &payload_path,
+        line_no,
+        &body,
+        host.comment_destination(),
+        cx,
+    ) {
         let surface = host.diff_surface_mut();
         surface
             .comment_input

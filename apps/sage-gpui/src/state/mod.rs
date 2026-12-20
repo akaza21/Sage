@@ -55,7 +55,7 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub use changes::{
-    ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_in_turns,
+    ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
@@ -173,6 +173,10 @@ pub struct WorkbenchState {
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
+    /// True when `pending_right_pane_diff` came from a turn card row so `ThisTurn` is checked first.
+    pub pending_right_pane_prefer_turn: bool,
+    /// Optional `(chat_id, turn_id)` pinned only when viewing an older turn in right-pane `ThisTurn`.
+    pub right_pane_diff_turn_id: Option<(String, String)>,
     pub chat_find_open: bool,
     pub queued_prompts: HashMap<String, Vec<QueuedPrompt>>,
     pub composer_context_chips: HashMap<String, Vec<ComposerContextChip>>,
@@ -343,6 +347,8 @@ impl WorkbenchState {
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,
+            pending_right_pane_prefer_turn: false,
+            right_pane_diff_turn_id: None,
             chat_find_open: false,
             queued_prompts: HashMap::new(),
             composer_context_chips: HashMap::new(),
