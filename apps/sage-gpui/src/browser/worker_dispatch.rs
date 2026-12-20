@@ -67,21 +67,15 @@ pub(super) fn enqueue_worker_command(
     pending_cmds.push_back((seq, cmd));
 }
 
-fn pending_viewport_covers_capture(
-    pending_cmds: &VecDeque<(u64, WorkerCommand)>,
-    seq: u64,
-) -> bool {
+fn pending_viewport_covers_capture(cmds: &VecDeque<(u64, WorkerCommand)>, seq: u64) -> bool {
     use WorkerCommand as C;
-    let Some(vp_idx) = pending_cmds
-        .iter()
+    cmds.iter()
         .rposition(|(s, c)| *s == seq && matches!(c, C::SetViewport(_)))
-    else {
-        return false;
-    };
-    pending_cmds
-        .iter()
-        .skip(vp_idx + 1)
-        .all(|(_, c)| matches!(c, C::SetFrozen(_) | C::SetScreencast(_) | C::SetMuted(_)))
+        .is_some_and(|i| {
+            cmds.iter()
+                .skip(i + 1)
+                .all(|(_, c)| matches!(c, C::SetFrozen(_) | C::SetScreencast(_) | C::SetMuted(_)))
+        })
 }
 
 fn is_pointer_move(cmd: &WorkerCommand) -> bool {

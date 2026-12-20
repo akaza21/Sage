@@ -5,37 +5,6 @@ use gpui::Context;
 use super::worker::WorkerCommand;
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
 
-pub(super) type MeasuredLayoutCell = std::rc::Rc<std::cell::Cell<Option<(u32, u32, u32)>>>;
-
-pub(super) fn notify_bounds_change(
-    bounds: gpui::Bounds<gpui::Pixels>,
-    window: &mut gpui::Window,
-    measured_layout: &MeasuredLayoutCell,
-    entity: &gpui::Entity<BrowserPane>,
-    pending_wake: bool,
-    cx: &mut gpui::App,
-) {
-    let w = f32::from(bounds.size.width).round().max(0.0) as u32;
-    let h = f32::from(bounds.size.height).round().max(0.0) as u32;
-    let scale_x100 = (window.scale_factor() * 100.0).round().max(100.0) as u32;
-    if w < 160 || h < 160 {
-        return;
-    }
-    let key = (w, h, scale_x100);
-    let ent = entity.clone();
-    if measured_layout.get() != Some(key) {
-        measured_layout.set(Some(key));
-        let scale = f64::from(scale_x100) / 100.0;
-        window.defer(cx, move |_, cx| {
-            ent.update(cx, |p, cx| p.on_measured_bounds_changed(scale, cx));
-        });
-    } else if pending_wake {
-        window.defer(cx, move |_, cx| {
-            ent.update(cx, |p, cx| p.flush_pending_wake_capture(cx));
-        });
-    }
-}
-
 impl BrowserPane {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.visible == visible {
@@ -43,29 +12,22 @@ impl BrowserPane {
         }
         self.visible = visible;
         if !visible {
-            self.resize_task = None;
-            self.resize_trailing_pending = false;
-            self.pending_wake_capture = false;
+            self.clear_resize_state();
             self.flush_pending_history_title(cx);
-        }
-        if !visible && self.url_dirty {
-            self.url_dirty = false;
-            self.url_focused = false;
-            if let Some(url) = self.current_url.clone() {
-                let show_full = self.state.read(cx).browser_prefs.show_full_url;
-                self.pending_url_sync = Some(super::omnibox::format_display_url(&url, show_full));
+            if self.url_dirty {
+                (self.url_dirty, self.url_focused) = (false, false);
+                if let Some(url) = self.current_url.clone() {
+                    let full = self.state.read(cx).browser_prefs.show_full_url;
+                    self.pending_url_sync = Some(super::omnibox::format_display_url(&url, full));
+                }
             }
         }
-        if self.worker.is_some() && !self.standby {
-            if visible {
-                if !self.frozen {
-                    if let Some(w) = &self.worker {
-                        w.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
-                    }
-                    self.sync_stale_viewport_immediately(cx);
-                }
-            } else if let Some(w) = &self.worker {
-                w.submit_command(self.nav_seq, WorkerCommand::SetScreencast(false));
+        if !self.standby {
+            if visible && !self.frozen {
+                self.send_worker(WorkerCommand::SetScreencast(true));
+                self.sync_stale_viewport_immediately();
+            } else if !visible {
+                self.send_worker(WorkerCommand::SetScreencast(false));
             }
         }
         cx.notify();
@@ -79,13 +41,11 @@ impl BrowserPane {
         if frozen {
             self.pending_wake_capture = false;
         }
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
-            if !frozen && self.visible && !self.standby {
-                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
-                if !self.sync_stale_viewport_immediately(cx) {
-                    self.pending_wake_capture = true;
-                }
+        self.send_worker(WorkerCommand::SetFrozen(frozen));
+        if !frozen && self.visible && !self.standby && self.worker.is_some() {
+            self.send_worker(WorkerCommand::SetScreencast(true));
+            if !self.sync_stale_viewport_immediately() {
+                self.pending_wake_capture = true;
             }
         }
         cx.notify();
@@ -96,16 +56,15 @@ impl BrowserPane {
             && self.visible
             && !self.frozen
             && !self.standby
-            && let Some(worker) = &self.worker
         {
-            worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
+            self.send_worker(WorkerCommand::CaptureFrame);
         }
     }
 
-    fn sync_stale_viewport_immediately(&mut self, _cx: &mut Context<Self>) -> bool {
-        let Some(worker) = &self.worker else {
+    fn sync_stale_viewport_immediately(&mut self) -> bool {
+        if self.worker.is_none() {
             return false;
-        };
+        }
         let vp = self.effective_viewport();
         let vp_stale = (self.viewport == DeviceViewport::Desktop
             && self.measured_container_px().is_some()
@@ -117,13 +76,11 @@ impl BrowserPane {
         if !vp_stale {
             return false;
         }
-        self.resize_task = None;
-        self.resize_trailing_pending = false;
-        self.pending_wake_capture = false;
+        self.clear_resize_state();
         self.last_synced_desktop_vp =
             (self.viewport == DeviceViewport::Desktop).then_some((vp.css_width, vp.css_height));
         self.last_synced_display_scale = vp.display_scale;
-        worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(vp));
+        self.send_worker(WorkerCommand::SetViewport(vp));
         true
     }
 
@@ -143,6 +100,9 @@ impl BrowserPane {
     }
 
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
+        if !matches!(next, EngineSurface::Live(_)) {
+            self.pending_wake_capture = false;
+        }
         if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
             && !self
                 .last_live_frame

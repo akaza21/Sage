@@ -10,8 +10,8 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
 use crate::theme::SagePalette;
 
+use super::notify_bounds_change;
 use super::preview_fallback::render_browser_error_page;
-use super::session_sync::notify_bounds_change;
 use super::warm_start::SelectionIntent;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
@@ -57,25 +57,23 @@ pub(super) fn render_preview_surface(
             .into_any_element();
     }
 
+    let is_live = matches!(pane.surface, EngineSurface::Live(_));
+    let surface_bounds = pane.surface_bounds.clone();
+    let measured_layout = pane.measured_layout.clone();
+    let pending_wake = pane.pending_wake_capture;
+    let entity = cx.entity();
     let base = v_flex()
         .id("browser-preview-scroll")
         .relative()
         .flex_1()
         .min_h_0()
         .w_full()
-        .bg(p.window);
-    if matches!(pane.surface, EngineSurface::Live(_)) {
-        base.child(content).into_any_element()
-    } else {
-        let surface_bounds = pane.surface_bounds.clone();
-        let measured_layout = pane.measured_layout.clone();
-        let pending_wake = pane.pending_wake_capture;
-        let entity = cx.entity();
-        base.overflow_y_scrollbar()
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        surface_bounds.set(Some(bounds));
+        .bg(p.window)
+        .child(
+            canvas(
+                move |bounds, window, cx| {
+                    surface_bounds.set(Some(bounds));
+                    if !is_live {
                         notify_bounds_change(
                             bounds,
                             window,
@@ -84,12 +82,17 @@ pub(super) fn render_preview_surface(
                             pending_wake,
                             cx,
                         );
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
+                    }
+                },
+                |_, _, _, _| {},
             )
+            .absolute()
+            .inset_0(),
+        );
+    if is_live {
+        base.child(content).into_any_element()
+    } else {
+        base.overflow_y_scrollbar()
             .child(content)
             .into_any_element()
     }

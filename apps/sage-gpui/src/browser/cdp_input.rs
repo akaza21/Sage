@@ -56,25 +56,23 @@ impl LiveFrame {
 }
 
 fn sample_right_edge_bg(img: &RenderImage, css_width: u32) -> Option<gpui::Rgba> {
-    let sz = img.size(0);
+    let (sz, bgra) = (img.size(0), img.as_bytes(0)?);
     let (w, h) = (u32::from(sz.width) as usize, u32::from(sz.height) as usize);
-    let bgra = img.as_bytes(0)?;
     if w < 4 || h < 8 || bgra.len() < w * h * 4 {
         return None;
     }
-    // Inset past Chromium's ~15-17 CSS px vertical scrollbar gutter into real page content.
     let scale = (w as f64 / f64::from(css_width.max(1))).clamp(0.5, 4.0);
-    let inset = (24.0 * scale).round() as usize;
-    let x = w.saturating_sub(inset.max(2)).min(w - 1);
+    let x = w
+        .saturating_sub(((24.0 * scale).round() as usize).max(2))
+        .min(w - 1);
     let (mut r, mut g, mut b) = ([0u8; 7], [0u8; 7], [0u8; 7]);
     for i in 0..7 {
-        let y = ((i + 1) * h) / 8;
-        let o = (y * w + x) * 4;
+        let o = (((i + 1) * h) / 8 * w + x) * 4;
         (b[i], g[i], r[i]) = (bgra[o], bgra[o + 1], bgra[o + 2]);
     }
-    r.sort_unstable();
-    g.sort_unstable();
-    b.sort_unstable();
+    for ch in [&mut r, &mut g, &mut b] {
+        ch.sort_unstable();
+    }
     Some(gpui::Rgba {
         r: f32::from(r[3]) / 255.0,
         g: f32::from(g[3]) / 255.0,

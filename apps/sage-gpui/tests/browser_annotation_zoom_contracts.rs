@@ -894,14 +894,55 @@ fn d1_zoom_150_resize_cycles_keep_window_covering_and_frames_full(cx: &mut gpui:
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+struct SplitPaneHost {
+    left_w: f32,
+    bp: gpui::Entity<BrowserPane>,
+}
+
+impl gpui::Render for SplitPaneHost {
+    fn render(
+        &mut self,
+        _w: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _, div, px};
+        div()
+            .flex()
+            .size_full()
+            .child(div().w(px(self.left_w)).h_full().flex_shrink_0())
+            .child(div().flex_1().min_w_0().h_full().child(self.bp.clone()))
+    }
+}
+
 /// PR03-P3-7 contract: continuous Desktop widen/narrow drag stays 1:1 left-anchored (never
 /// stretches or squishes), throttles `SetViewport` (leading + bounded trailing), samples content
-/// `edge_bg` past Chromium's vertical scrollbar, preserves right-edge click mapping, and coalesces
-/// wake `CaptureFrame` / `SetViewport` on both real right-pane wake orders with post-wake resize.
+/// `edge_bg` past Chromium's vertical scrollbar, preserves right-edge click & post-drag context
+/// menu placement (`BD-6`), and coalesces/flushes wake captures across both real wake orders
+/// with and without post-wake resize (`BD-2`, `BD-7`).
 #[gpui::test]
 fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui::TestAppContext) {
     let _serial = serial_shared_host();
-    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-p3-7", 71);
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let dir = std::env::temp_dir().join(format!("sage-p3-7-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    let (mut bp_slot, mut host_slot) = (None, None);
+    let win = cx.add_window(|w, cx| {
+        let bp = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), 71, w, cx));
+        let host = cx.new(|_| SplitPaneHost {
+            left_w: 0.0,
+            bp: bp.clone(),
+        });
+        (bp_slot, host_slot) = (Some(bp), Some(host.clone()));
+        Root::new(host, w, cx)
+    });
+    let (mut vcx, bp, host) = (
+        VisualTestContext::from_window(win.into(), cx),
+        bp_slot.unwrap(),
+        host_slot.unwrap(),
+    );
     let addr = serve_loopback(|path| {
         if path == "/dark-scroll" {
             return (
@@ -993,9 +1034,12 @@ fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui
     assert!(
         (f32::from(vcx.debug_bounds("browser-live-img").unwrap().size.width) - 520.0).abs() <= 4.0
     );
-    // BD-2: drive both real right-pane wake orders when the window resized while hidden behind
-    // Settings (pane not laid out while hidden, so new bounds arrive on the first post-wake draw).
-    for (wake_frozen_first, next_w) in [(true, 720.0f32), (false, 640.0f32)] {
+    // BD-2 + BD-7: drive both real right-pane wake orders with post-wake resize AND no-resize wake.
+    for (wake_frozen_first, next_w) in [
+        (true, Some(720.0f32)),
+        (false, Some(640.0f32)),
+        (false, None),
+    ] {
         bp.update(&mut vcx, |b, cx| {
             b.set_visible(false, cx);
             b.set_frozen(true, cx);
@@ -1003,8 +1047,10 @@ fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui
         pump_frame(&mut vcx);
         std::thread::sleep(Duration::from_millis(100));
         let caps = bp.read_with(&vcx, |b, _| b.screenshot_capture_count());
-        // Resize window without drawing the hidden pane, matching an unmounted pane behind Settings.
-        vcx.simulate_resize(gpui::size(gpui::px(next_w), gpui::px(700.0)));
+        if let Some(w) = next_w {
+            // Resize window without drawing the hidden pane, matching an unmounted pane behind Settings.
+            vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(700.0)));
+        }
         bp.update(&mut vcx, |b, cx| {
             if wake_frozen_first {
                 b.set_frozen(false, cx);
@@ -1016,16 +1062,49 @@ fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui
         });
         pump_frame(&mut vcx);
         assert!(wait_for(&mut vcx, 10, |v| {
-            nums(v).is_some_and(|(w, _)| w.abs_diff(next_w as u32) <= 4)
+            if let Some(w) = next_w {
+                nums(v).is_some_and(|(iw, _)| iw.abs_diff(w as u32) <= 4)
+            } else {
+                bp.read_with(v, |b, _| b.screenshot_capture_count()) > caps
+            }
         }));
         std::thread::sleep(Duration::from_millis(150));
         pump_frame(&mut vcx);
         let got = bp.read_with(&vcx, |b, _| b.screenshot_capture_count()) - caps;
         assert_eq!(
             got, 1,
-            "wake_frozen_first={wake_frozen_first} next_w={next_w}: expected 1 capture, got {got}"
+            "wake_frozen_first={wake_frozen_first} next_w={next_w:?}: expected 1 capture, got {got}"
         );
     }
+    // BD-6: shifting the live pane's origin right inside a fixed window (exact divider drag) keeps
+    // surface_bounds synced so the right-click context menu anchors at the cursor with zero offset.
+    vcx.executor().advance_clock(Duration::from_millis(120));
+    host.update(&mut vcx, |h, cx| {
+        h.left_w = 240.0;
+        cx.notify();
+    });
+    pump_frame(&mut vcx);
+    assert!(wait_for(&mut vcx, 10, |v| {
+        nums(v).is_some_and(|(w, _)| w.abs_diff(400) <= 4)
+    }));
+    let shifted_fb = vcx.debug_bounds("browser-live-frame").unwrap();
+    assert!((f32::from(shifted_fb.origin.x) - 240.0).abs() <= 2.0);
+    let rclick = gpui::point(
+        shifted_fb.origin.x + gpui::px(40.0),
+        shifted_fb.origin.y + gpui::px(40.0),
+    );
+    vcx.simulate_mouse_down(rclick, gpui::MouseButton::Right, Modifiers::none());
+    assert!(wait_for(&mut vcx, 6, |v| {
+        v.debug_bounds("browser-page-context-menu").is_some()
+    }));
+    let menu = vcx.debug_bounds("browser-page-context-menu").unwrap();
+    assert!(
+        (f32::from(menu.origin.x) - f32::from(rclick.x)).abs() <= 12.0
+            && f32::from(menu.origin.y) >= f32::from(shifted_fb.origin.y) + 30.0,
+        "BD-6: context menu ({menu:?}) must anchor at cursor ({rclick:?}) after pane origin shift"
+    );
+    vcx.simulate_keystrokes("escape");
+    pump_frame(&mut vcx);
     // BD-5: scrollable dark page with real scrollbar samples dark #102030 content, not scrollbar grey.
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/dark-scroll"), w, cx)

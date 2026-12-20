@@ -176,7 +176,7 @@ pub struct BrowserPane {
     pub(super) worker_seq: u64,
     pub(super) frame_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) surface_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(super) measured_layout: Rc<Cell<Option<(u32, u32, u32)>>>,
+    pub(super) measured_layout: MeasuredLayoutCell,
     pub(super) display_scale: f64,
     pub(super) last_synced_desktop_vp: Option<(u32, u32)>,
     pub(super) last_synced_display_scale: f64,
@@ -231,6 +231,42 @@ pub struct BrowserPane {
     sandbox_selection: Option<SandboxSelectionHandler>,
     pub(super) browser_tab_id: Option<u64>,
     _subscriptions: Vec<Subscription>,
+}
+
+pub(super) type MeasuredLayoutCell = Rc<Cell<Option<(u32, u32, u32)>>>;
+
+pub(super) fn notify_bounds_change(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    measured_layout: &MeasuredLayoutCell,
+    entity: &Entity<BrowserPane>,
+    pending_wake: bool,
+    cx: &mut gpui::App,
+) {
+    let w = f32::from(bounds.size.width).round().max(0.0) as u32;
+    let h = f32::from(bounds.size.height).round().max(0.0) as u32;
+    let scale_x100 = (window.scale_factor() * 100.0).round().max(100.0) as u32;
+    let ent = entity.clone();
+    let key = (w, h, scale_x100);
+    if w < 160 || h < 160 {
+        if pending_wake {
+            window.defer(cx, move |_, cx| {
+                ent.update(cx, |p, _| p.pending_wake_capture = false)
+            });
+        }
+        return;
+    }
+    if measured_layout.get() != Some(key) {
+        measured_layout.set(Some(key));
+        let scale = f64::from(scale_x100) / 100.0;
+        window.defer(cx, move |_, cx| {
+            ent.update(cx, |p, cx| p.on_measured_bounds_changed(scale, cx))
+        });
+    } else if pending_wake {
+        window.defer(cx, move |_, cx| {
+            ent.update(cx, |p, cx| p.flush_pending_wake_capture(cx))
+        });
+    }
 }
 
 impl Render for BrowserPane {

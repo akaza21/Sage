@@ -127,6 +127,12 @@ impl BrowserPane {
         cx.notify();
     }
 
+    pub(super) fn clear_resize_state(&mut self) {
+        self.resize_task = None;
+        self.resize_trailing_pending = false;
+        self.pending_wake_capture = false;
+    }
+
     pub(super) fn start_worker(
         &mut self,
         seq: u64,
@@ -140,9 +146,7 @@ impl BrowserPane {
             old.shutdown();
         }
         self.worker_task = None;
-        self.resize_task = None;
-        self.resize_trailing_pending = false;
-        self.pending_wake_capture = false;
+        self.clear_resize_state();
         self.worker_seq = self.worker_seq.wrapping_add(1);
         let worker_id = self.worker_seq;
         self.last_dark_mode = self.state.read(cx).palette().is_dark;
@@ -359,9 +363,7 @@ impl BrowserPane {
         self.flush_pending_history_title(cx);
         self.bump_nav_seq();
         self.find_seq = self.find_seq.wrapping_add(1);
-        self.resize_task = None;
-        self.resize_trailing_pending = false;
-        self.pending_wake_capture = false;
+        self.clear_resize_state();
         self.history_flush_task = None;
         self.find_task = None;
         self.last_synced_desktop_vp = None;
