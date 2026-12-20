@@ -48,7 +48,9 @@ pub(super) use layout::AdmittedRepository;
 use discovery::{Location, discovery_path};
 use fingerprint::{Fingerprint, watch};
 pub(super) use paths::os_path;
-use policy::{path_protection_keys, path_protection_refusal, refusal_message};
+use policy::{
+    path_protection_keys, path_protection_refusal, refusal_message, transport_refusal_message,
+};
 
 const GIT_DIR_NAME: &str = ".git";
 const POINTER_FILES: [&str; 2] = ["commondir", "gitdir"];
@@ -253,6 +255,7 @@ impl Probe {
                 )
                 .await?;
                 if refusal.is_none() {
+                    repository.transport_refusal = transport_refusal_message(&listing.stdout);
                     repository.parallel = Some(if parallel_limits::lists_any(&listing.stdout) {
                         read_parallel_caps(root, authority, &repository).await
                     } else {
