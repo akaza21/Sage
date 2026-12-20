@@ -15,6 +15,8 @@ use super::{ARTIFACTS_MCP_ADDR_ENV, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_TOKE
 const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 const MAX_AUTH_LINE_BYTES: usize = 256;
 const MAX_LINE_BYTES: usize = ARTIFACT_MCP_FRAME_BYTES + 1024;
+const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(2);
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(35);
 
 struct ActiveConnectionGuard {
     active: Arc<AtomicUsize>,
@@ -160,7 +162,7 @@ fn handle_tcp_connection<P: ArtifactsMcpPort>(
     stop: Arc<AtomicBool>,
 ) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
+    let _ = stream.set_read_timeout(Some(AUTH_READ_TIMEOUT));
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -174,6 +176,7 @@ fn handle_tcp_connection<P: ArtifactsMcpPort>(
     if !ct_eq_digest(&got, &expected_digest) {
         return;
     }
+    let _ = reader.get_ref().set_read_timeout(Some(IDLE_READ_TIMEOUT));
     let mut line = String::new();
     while !stop.load(Ordering::Acquire) {
         match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {

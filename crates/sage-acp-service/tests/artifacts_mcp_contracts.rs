@@ -336,9 +336,33 @@ fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() 
     );
     assert_eq!(captured.last().unwrap().version, 2);
 
-    stop.store(true, Ordering::Release);
     drop(reader);
     drop(tcp);
+    // Cap concurrent connections at 16 and reuse slots cleanly across >16 sequential connections.
+    let req = json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/list" });
+    let open = || {
+        let mut s = TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(format!("{token}\n").as_bytes()).unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        assert!(tcp_rpc(&mut s, &mut r, &req)["result"]["tools"].is_array());
+        (s, r)
+    };
+    let held: Vec<_> = (0..16).map(|_| open()).collect();
+    let mut extra = TcpStream::connect(&addr).unwrap();
+    let _ = extra.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = extra.write_all(format!("{token}\n{req}\n").as_bytes());
+    let res = BufReader::new(extra).read_line(&mut String::new());
+    use std::io::ErrorKind as EK;
+    assert!(
+        matches!(res, Ok(0))
+            || matches!(&res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe)),
+        "17th conn must close cleanly, got {res:?}"
+    );
+    drop(held);
+    (0..20).for_each(|_| drop(open()));
+
+    stop.store(true, Ordering::Release);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -496,49 +520,4 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
         1
     );
     assert_eq!(notices.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn mcp_tcp_bounds_concurrency_at_16_and_serves_over_16_sequential_connections() {
-    let store = ArtifactStore::open_in_memory().unwrap();
-    let port = Arc::new(StoreArtifactsPort::new(
-        store,
-        "p",
-        "c",
-        Arc::new(Mutex::new(None)),
-    ));
-    let server = Arc::new(ArtifactsMcpServer::new(port));
-    let host = ArtifactsMcpTcpHost::bind().unwrap();
-    let (addr, token) = (host.addr().to_owned(), host.token().to_owned());
-    let stop = Arc::new(AtomicBool::new(false));
-    let (stop_t, srv_t) = (Arc::clone(&stop), Arc::clone(&server));
-    let handle = std::thread::spawn(move || host.serve(srv_t, stop_t, || true));
-    let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
-    let open_authed = || {
-        let mut s = TcpStream::connect(&addr).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        s.write_all(format!("{token}\n").as_bytes()).unwrap();
-        s.flush().unwrap();
-        let mut r = BufReader::new(s.try_clone().unwrap());
-        assert!(tcp_rpc(&mut s, &mut r, &req)["result"]["tools"].is_array());
-        (s, r)
-    };
-    let held: Vec<_> = (0..16).map(|_| open_authed()).collect();
-    let mut overflow = TcpStream::connect(&addr).unwrap();
-    overflow
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
-    let _ = overflow.write_all(format!("{token}\n{req}\n").as_bytes());
-    assert_eq!(
-        BufReader::new(overflow)
-            .read_line(&mut String::new())
-            .unwrap_or(0),
-        0
-    );
-    drop(held);
-    for _ in 0..20 {
-        let _conn = open_authed();
-    }
-    stop.store(true, Ordering::Release);
-    handle.join().unwrap();
 }

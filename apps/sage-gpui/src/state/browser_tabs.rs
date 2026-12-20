@@ -336,7 +336,14 @@ impl WorkbenchState {
         url: String,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let key = validate_and_normalize_url(&url).ok()?.to_string();
+        let key = match validate_and_normalize_url(&url) {
+            Ok(parsed) => parsed.to_string(),
+            Err(err) => {
+                self.push_toast(err, true);
+                cx.notify();
+                return None;
+            }
+        };
         let pid = self.active_project.as_ref().map(|p| p.id.as_str());
         if let Some(id) = self.browser_tabs.iter().find_map(|t| {
             (t.project_id.as_deref() == pid

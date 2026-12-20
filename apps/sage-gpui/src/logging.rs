@@ -29,15 +29,10 @@ fn is_symlink_path(path: &Path) -> bool {
 
 fn open_log_file(path: &Path, truncate: bool) -> io::Result<File> {
     if let Some(parent) = path.parent() {
-        if is_symlink_path(parent) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "log directory must not be a symbolic link",
-            ));
-        }
         fs::create_dir_all(parent)?;
     }
     if is_symlink_path(path) {
+        let _ = io::stderr().write_all(b"Sage warning: refusing symlinked log file.\n");
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "log file must not be a symbolic link",
@@ -197,6 +192,7 @@ pub fn install_logging_and_panic_hook(logs_dir: &Path) {
 
 pub fn append_panic_log(path: &Path, entry: &str) {
     if is_symlink_path(path) {
+        let _ = io::stderr().write_all(b"Sage warning: refusing symlinked log file.\n");
         return;
     }
     let rotated_path = rotated(path, 1);

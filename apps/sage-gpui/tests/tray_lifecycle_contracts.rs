@@ -69,22 +69,11 @@ fn single_instance_bypass_and_profile_hash_contracts() {
         );
     }
 
-    let (path_a, path_b, path_other) = if cfg!(windows) {
-        (
-            Path::new("C:\\Users\\Sage\\profile"),
-            Path::new("C:\\Users\\Sage\\profile\\"),
-            Path::new("C:\\Users\\Sage\\other"),
-        )
-    } else {
-        (
-            Path::new("/tmp/sage/profile"),
-            Path::new("/tmp/sage/profile/"),
-            Path::new("/tmp/sage/other"),
-        )
-    };
-    let hash_a = profile_instance_hash(path_a);
-    let hash_b = profile_instance_hash(path_b);
-    let hash_other = profile_instance_hash(path_other);
+    let p = if cfg!(windows) { r"C:\a\p" } else { "/a/p" };
+    let p_slash = format!("{p}{}", std::path::MAIN_SEPARATOR);
+    let hash_a = profile_instance_hash(Path::new(p));
+    let hash_b = profile_instance_hash(Path::new(&p_slash));
+    let hash_other = profile_instance_hash(Path::new("/a/other"));
     assert_eq!(hash_a.len(), 16);
     assert_eq!(hash_a, hash_b);
     assert_ne!(hash_a, hash_other);
@@ -108,67 +97,43 @@ fn keep_in_tray_preference_persists_and_active_turns_starts_zero() {
 
 #[test]
 fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
-    let dir = std::env::temp_dir().join(format!("sage-inst-lock-{}", uuid::Uuid::new_v4()));
-    let SingleInstanceStatus::Acquired(guard) = try_acquire_profile_lock(&dir) else {
-        panic!("first lock must succeed");
+    use SingleInstanceStatus as S;
+    use std::fs::{self, read_to_string as read};
+    let dir = std::env::temp_dir().join(format!("sage-inst-{}", uuid::Uuid::new_v4()));
+    let got = |p: &Path| matches!(try_acquire_profile_lock(p), S::Acquired(_));
+    let S::Acquired(g) = try_acquire_profile_lock(&dir) else {
+        panic!()
     };
-    assert!(matches!(
-        try_acquire_profile_lock(&dir),
-        SingleInstanceStatus::ActivatedExisting
-    ));
-    drop(guard);
-    assert!(matches!(
-        try_acquire_profile_lock(&dir),
-        SingleInstanceStatus::Acquired(_)
-    ));
-
-    let redacted = redact_panic_payload(
-        "Bearer tok_secret_12345 Authorization: Bearer hdr_secret_99 \
-         https://alice:hunter2@api.example.com/v1 sk-live-secret1234567890 \
-         ghp_1234567890abcdef1234567890abcdef1234 AIzaSyD1234567890abcdef1234567890abcdef1 \
-         SAGE_ARTIFACTS_MCP_TOKEN=deadbeef9876543210",
-    );
-    for secret in [
-        "tok_secret_12345",
-        "hdr_secret_99",
-        "hunter2",
-        "sk-live-secret1234567890",
-        "ghp_1234567890abcdef1234567890abcdef1234",
-        "AIzaSyD1234567890abcdef1234567890abcdef1",
-        "deadbeef9876543210",
-    ] {
-        assert!(!redacted.contains(secret), "secret leaked: {secret}");
-    }
-    let benign = "index out of bounds: the len is 3 but the index is 5";
-    assert_eq!(redact_panic_payload(benign), benign);
-
-    let log_path = dir.join("logs").join("sage-panic.log");
-    append_panic_log(&log_path, "test panic line\n");
-    assert!(
-        std::fs::read_to_string(&log_path)
-            .unwrap()
-            .contains("test panic line")
-    );
+    assert!(!got(&dir));
+    drop(g);
+    assert!(got(&dir));
+    let raw = "Bearer tok_s1 Authorization: Bearer hdr_s2 https://a:hunter2@e.co \
+        sk-live-secret123 ghp_1234567890abcdef1234567890abcdef1234 \
+        AIzaSyD1234567890abcdef1234567890abcdef1 SAGE_X_TOKEN=deadbeef98";
+    let red = redact_panic_payload(raw);
+    let leaks = "tok_s1 hdr_s2 hunter2 sk-live-secret123 ghp_1234 AIzaSyD1234 deadbeef98";
+    assert!(leaks.split(' ').all(|s| !red.contains(s)));
+    assert_eq!(redact_panic_payload("index: 3"), "index: 3");
+    let log = dir.join("logs/sage-panic.log");
+    append_panic_log(&log, "panic-ok\n");
+    assert!(read(&log).unwrap().contains("panic-ok"));
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        for p in [dir.join("sage-instance.lock"), log_path] {
-            let mode = std::fs::symlink_metadata(&p).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-        let decoy = dir.join("decoy.txt");
-        std::fs::write(&decoy, "safe").unwrap();
-        let sym_log = dir.join("logs").join("sym-panic.log");
-        std::os::unix::fs::symlink(&decoy, &sym_log).unwrap();
-        append_panic_log(&sym_log, "must-not-write\n");
-        assert_eq!(std::fs::read_to_string(&decoy).unwrap(), "safe");
-        let sym_dir = dir.join("sym-inst");
-        std::fs::create_dir_all(&sym_dir).unwrap();
-        std::os::unix::fs::symlink(&decoy, sym_dir.join("sage-instance.lock")).unwrap();
-        assert!(matches!(
-            try_acquire_profile_lock(&sym_dir),
-            SingleInstanceStatus::ActivatedExisting
-        ));
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = |p: &Path| fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.join("sage-instance.lock")), 0o600);
+        assert_eq!(mode(&log), 0o600);
+        let decoy = dir.join("d");
+        fs::write(&decoy, "safe").unwrap();
+        let (sl, sld, si) = (dir.join("logs/s"), dir.join("sl"), dir.join("si"));
+        symlink(&decoy, &sl).unwrap();
+        append_panic_log(&sl, "nope\n");
+        symlink(dir.join("logs"), &sld).unwrap();
+        append_panic_log(&sld.join("v.log"), "ok\n");
+        fs::create_dir_all(&si).unwrap();
+        symlink(&decoy, si.join("sage-instance.lock")).unwrap();
+        assert!(got(&si) && got(&decoy) && read(&decoy).unwrap() == "safe");
+        assert!(read(dir.join("logs/v.log")).unwrap().contains("ok"));
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&dir);
 }

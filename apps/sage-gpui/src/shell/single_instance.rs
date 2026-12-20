@@ -139,12 +139,14 @@ pub fn try_acquire_profile_lock(profile_dir: &Path) -> SingleInstanceStatus {
 }
 
 #[cfg(not(windows))]
+fn warn_lock_stderr(msg: &str) {
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+}
+
+#[cfg(not(windows))]
 fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
     use std::fs::{self, OpenOptions, TryLockError};
 
-    if fs::symlink_metadata(profile_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return SingleInstanceStatus::ActivatedExisting;
-    }
     #[cfg(unix)]
     let dir_res = {
         use std::os::unix::fs::DirBuilderExt;
@@ -156,12 +158,18 @@ fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
     #[cfg(not(unix))]
     let dir_res = fs::create_dir_all(profile_dir);
     if dir_res.is_err() {
-        return SingleInstanceStatus::ActivatedExisting;
+        warn_lock_stderr(
+            "Sage warning: could not prepare profile directory for single-instance lock; continuing.\n",
+        );
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
     }
 
     let lock_path = profile_dir.join("sage-instance.lock");
     if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return SingleInstanceStatus::ActivatedExisting;
+        warn_lock_stderr(
+            "Sage warning: refusing symlinked single-instance lockfile; continuing without lock.\n",
+        );
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
     }
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -171,10 +179,16 @@ fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let Ok(file) = options.open(&lock_path) else {
-        return SingleInstanceStatus::ActivatedExisting;
+        warn_lock_stderr(
+            "Sage warning: could not open single-instance lockfile; continuing without lock.\n",
+        );
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
     };
     if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return SingleInstanceStatus::ActivatedExisting;
+        warn_lock_stderr(
+            "Sage warning: single-instance lock path is not a regular file; continuing without lock.\n",
+        );
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
     }
     #[cfg(unix)]
     {
@@ -185,8 +199,15 @@ fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
         Ok(()) => SingleInstanceStatus::Acquired(SingleInstanceGuard {
             _lock_file: Some(file),
         }),
-        Err(TryLockError::WouldBlock | TryLockError::Error(_)) => {
+        Err(TryLockError::WouldBlock) => {
+            warn_lock_stderr("Sage is already running for this profile.\n");
             SingleInstanceStatus::ActivatedExisting
+        }
+        Err(TryLockError::Error(_)) => {
+            warn_lock_stderr(
+                "Sage warning: single-instance lock unavailable on this filesystem; continuing.\n",
+            );
+            SingleInstanceStatus::Acquired(SingleInstanceGuard::noop())
         }
     }
 }
