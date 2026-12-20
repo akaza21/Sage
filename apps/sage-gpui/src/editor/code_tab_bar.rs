@@ -4,9 +4,9 @@
 use std::ops::Range;
 use std::path::Path;
 
-use gpui::{AnyElement, Context, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Editor, GutterDecoration};
+use gpui_component::input::{Editor, GutterDecoration, TabSize};
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use sage_domain::editor::FileDiff;
 use sage_workbench_store::{EditorSettings, EditorValue};
@@ -24,9 +24,16 @@ pub(super) fn render_toolbar(
 ) -> AnyElement {
     let eid = cx.entity_id();
     let is_dirty = view.dirty;
+    let (cursor_ln, cursor_col) = view.last_cursor;
+    let gutter_dbg = if view.last_diff.as_ref().is_some_and(|d| !d.hunks.is_empty()) {
+        "code-tab-gutter-dirty"
+    } else {
+        "code-tab-gutter-clean"
+    };
     let disabled = !is_dirty || view.load_error.is_some() || view.saving;
 
     h_flex()
+        .debug_selector(move || gutter_dbg.into())
         .h(px(36.0))
         .w_full()
         .px_3()
@@ -52,6 +59,7 @@ pub(super) fn render_toolbar(
                 })
                 .child(
                     div()
+                        .debug_selector(move || format!("code-tab-cursor-{cursor_ln}-{cursor_col}"))
                         .px_1p5()
                         .py(px(1.0))
                         .rounded(px(4.0))
@@ -144,6 +152,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette) -> AnyE
             .into_any_element()
     } else {
         div()
+            .debug_selector(|| "code-tab-editor-body".into())
             .flex_1()
             .min_h_0()
             .w_full()
@@ -339,6 +348,41 @@ pub(super) fn infer_language(relative_path: &str) -> &'static str {
 
 pub(super) fn file_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+pub(super) fn sync_editor_settings_and_line(
+    view: &mut CodeTabView,
+    window: &mut Window,
+    cx: &mut Context<CodeTabView>,
+) {
+    if !view.loading
+        && let Some(line) = view.state.update(cx, |s, _| {
+            s.editor_pending_line
+                .take_if(|(r, _)| r == &view.resource)
+                .map(|(_, l)| l)
+        })
+    {
+        view.go_to_line(line, window, cx);
+    }
+    let settings_rev = view.state.read(cx).editor_settings_revision;
+    if view.applied_settings_rev == settings_rev {
+        return;
+    }
+    let (font, tab_size, spaces, wrap, nums, guides) =
+        read_editor_prefs(&view.state.read(cx).editor_settings);
+    (view.applied_settings_rev, view.editor_font_size) = (settings_rev, font);
+    view.editor.update(cx, |ed, cx| {
+        ed.set_line_number(nums, window, cx);
+        ed.set_soft_wrap(wrap, window, cx);
+        ed.set_indent_guides(guides, window, cx);
+        ed.set_tab_size(
+            TabSize {
+                tab_size,
+                hard_tabs: !spaces,
+            },
+            cx,
+        );
+    });
 }
 
 pub(super) fn read_editor_prefs(settings: &EditorSettings) -> (f32, usize, bool, bool, bool, bool) {
