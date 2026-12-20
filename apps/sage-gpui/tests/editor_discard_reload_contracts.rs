@@ -1,0 +1,553 @@
+//! PR08-O2 black-box contracts for Editor Git Discard clean-file reload and dirty-edit preservation.
+//!
+//! Contracts locked in:
+//! 1. Clicking Source Control Discard reloads an active clean Editor File tab, clears its Git
+//!    gutter diff, and refreshes `doc_base` so a subsequent edit + Save succeeds without conflict.
+//! 2. Clicking Source Control Discard reloads an already-mounted inactive clean File tab on
+//!    activation (and when waking from Agent mode) while leaving a mounted unrelated clean tab's
+//!    content, clean state, and cursor position untouched.
+//! 3. Clicking Source Control Discard preserves unsaved edits with `dirty = true` and save-conflict
+//!    protection; cancelling a sync by typing then undoing back to clean retries the reload (`N1`);
+//!    and a save completing before an older sync drains preserves both the saved text and a clean
+//!    follow-up Save (`F4`/`N2`).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
+use sage_domain::file_operations::GitFileMutationAction;
+use sage_domain::resource::ResourceRef;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{EditorRailTab, EditorTabKind, WorkbenchState};
+use sage_repo_state::RefreshReason;
+use tokio::sync::broadcast::error::RecvError;
+use uuid::Uuid;
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..5 {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+}
+
+fn wait_until(
+    vcx: &mut VisualTestContext,
+    why: &str,
+    mut cond: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !cond(vcx) {
+        assert!(Instant::now() < deadline, "timed out waiting for: {why}");
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    settle(vcx);
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn setup_repo_workbench(
+    cx: &mut TestAppContext,
+    tag: &str,
+    files: &[(&str, &str)],
+) -> (
+    PathBuf,
+    PathBuf,
+    BackendRuntime,
+    String,
+    String,
+    gpui::Entity<WorkbenchState>,
+    VisualTestContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-pr08-o2-{tag}-{}", Uuid::new_v4()));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).expect("create repo dir");
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Sage Discard Test"]);
+    git(&repo, &["config", "user.email", "discard@sage.local"]);
+    for (rel, body) in files {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).expect("create parent");
+        }
+        fs::write(&p, body).expect("write seed");
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "initial commit"]);
+
+    let rt = BackendRuntime::open_in(base.join("profile")).expect("open runtime");
+    let proj = rt
+        .create_project(&repo)
+        .expect("create project")
+        .project
+        .expect("project record");
+    let (pid, root_id) = (proj.id.clone(), proj.roots[0].id.clone());
+    let mut rx = rt.subscribe();
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Editor;
+        s.sidebar_collapsed = false;
+        s.editor_rail_tab = EditorRailTab::Git;
+        s
+    });
+    let weak_state = state.downgrade();
+    cx.update(|app| {
+        app.spawn(async move |cx| {
+            loop {
+                let ev = match rx.recv().await {
+                    Ok(ev) => ev,
+                    Err(RecvError::Lagged(_)) => BackendEvent::Resync,
+                    Err(RecvError::Closed) => break,
+                };
+                let keep_going = cx.update(|cx| {
+                    if let Some(entity) = weak_state.upgrade() {
+                        entity.update(cx, |state, cx| state.handle_backend_event(ev, cx));
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    });
+    let st = state.clone();
+    let window = cx.add_window(move |w, cx| WorkbenchView::new(st, w, cx));
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    settle(&mut vcx);
+    (base, repo, rt, pid, root_id, state, vcx)
+}
+
+fn refresh_git_state(
+    rt: &BackendRuntime,
+    pid: &str,
+    state: &gpui::Entity<WorkbenchState>,
+    vcx: &mut VisualTestContext,
+) {
+    let _ = rt.tokio_handle().block_on(
+        rt.repo_state()
+            .refresh_and_wait(pid, RefreshReason::UserRefresh),
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_event(
+            BackendEvent::RepoStateChanged {
+                project_id: Some(pid.to_owned()),
+            },
+            cx,
+        );
+    });
+    settle(vcx);
+}
+
+fn focus_code_editor(vcx: &mut VisualTestContext) {
+    wait_until(vcx, "code editor body visible", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    let body = vcx
+        .debug_bounds("code-tab-editor-body")
+        .expect("code editor body bounds");
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+}
+
+#[cfg(target_os = "macos")]
+const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
+#[cfg(not(target_os = "macos"))]
+const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
+
+fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
+    focus_code_editor(vcx);
+    vcx.simulate_keystrokes(CHORDS.0);
+    vcx.simulate_keystrokes(CHORDS.1);
+    settle(vcx);
+    vcx.read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default()
+}
+
+fn click_discard_row(vcx: &mut VisualTestContext, disc_id: &'static str, ok_id: &'static str) {
+    wait_until(vcx, "discard icon button visible", |vcx| {
+        vcx.debug_bounds(disc_id).is_some()
+    });
+    let disc = vcx.debug_bounds(disc_id).expect("discard icon bounds");
+    vcx.simulate_click(disc.center(), Modifiers::default());
+    wait_until(vcx, "discard confirm button visible", |vcx| {
+        vcx.debug_bounds(ok_id).is_some()
+    });
+    let ok = vcx.debug_bounds(ok_id).expect("confirm button bounds");
+    vcx.simulate_click(ok.center(), Modifiers::default());
+    settle(vcx);
+}
+
+fn tab_is_dirty(
+    state: &gpui::Entity<WorkbenchState>,
+    vcx: &mut VisualTestContext,
+    rel_path: &str,
+) -> bool {
+    state.read_with(vcx, |s, _| {
+        s.editor_tabs
+            .iter()
+            .find_map(|t| match &t.kind {
+                EditorTabKind::File {
+                    resource, dirty, ..
+                } if resource.relative_path == rel_path => Some(*dirty),
+                _ => None,
+            })
+            .expect("file tab present")
+    })
+}
+
+#[gpui::test]
+fn git_discard_reloads_active_clean_tab_and_clears_gutter(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "active-clean", &[("alpha.txt", "alpha committed\n")]);
+    fs::write(repo.join("alpha.txt"), "alpha modified on disk\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+
+    let alpha = ResourceRef {
+        root_id,
+        relative_path: "alpha.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    wait_until(&mut vcx, "alpha mounted with pre-discard text", |vcx| {
+        read_active_editor_text(vcx) == "alpha modified on disk\n"
+    });
+    wait_until(&mut vcx, "alpha gutter shows diff before discard", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-dirty").is_some()
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "alpha.txt"));
+
+    let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
+    click_discard_row(&mut vcx, "scm-0-unstaged-0-disc", "scm-0-unstaged-0-ok");
+    wait_until(
+        &mut vcx,
+        "git revision advanced after alpha discard",
+        |vcx| state.read_with(vcx, |s, _| s.git_revision != prev_rev),
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("alpha.txt")).unwrap(),
+        "alpha committed\n"
+    );
+    wait_until(&mut vcx, "active clean tab reloads reverted text", |vcx| {
+        read_active_editor_text(vcx) == "alpha committed\n"
+    });
+    wait_until(&mut vcx, "alpha gutter cleared after discard", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-clean").is_some()
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "alpha.txt"));
+
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("end ! ");
+    settle(&mut vcx);
+    assert!(tab_is_dirty(&state, &mut vcx, "alpha.txt"));
+    let prev_save_rev = state.read_with(&vcx, |s, _| s.editor_save_revision);
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "save succeeds after discard reload", |vcx| {
+        state.read_with(vcx, |s, _| s.editor_save_revision != prev_save_rev)
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "alpha.txt"));
+    assert!(
+        !state.read_with(&vcx, |s, _| s.toasts.iter().any(|t| t.is_error)),
+        "reloaded clean tab must save without conflict error"
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor(
+    cx: &mut TestAppContext,
+) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(
+        cx,
+        "inactive-clean",
+        &[
+            ("alpha.txt", "alpha committed\n"),
+            ("beta.txt", "beta committed\n"),
+            ("keep.txt", "keep line 1\nkeep line 2\n"),
+        ],
+    );
+    fs::write(repo.join("beta.txt"), "beta modified on disk\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+
+    let alpha = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "alpha.txt".into(),
+    };
+    let beta = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "beta.txt".into(),
+    };
+    let keep = ResourceRef {
+        root_id,
+        relative_path: "keep.txt".into(),
+    };
+
+    // Mount and render `keep.txt` first; jump cursor to line 2 so we can prove it is not reset.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(keep.clone(), cx));
+    wait_until(&mut vcx, "keep mounted and loaded", |vcx| {
+        read_active_editor_text(vcx) == "keep line 1\nkeep line 2\n"
+    });
+    state.update(&mut vcx, |s, cx| {
+        s.editor_pending_line = Some((keep.clone(), 2));
+        cx.notify();
+    });
+    wait_until(&mut vcx, "keep cursor at Ln 2, Col 1", |vcx| {
+        vcx.debug_bounds("code-tab-cursor-2-1").is_some()
+    });
+
+    // Mount and render `beta.txt` BEFORE discarding so its `CodeTabView` is live in `code_tabs`.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(beta.clone(), cx));
+    wait_until(&mut vcx, "beta mounted with pre-discard text", |vcx| {
+        read_active_editor_text(vcx) == "beta modified on disk\n"
+    });
+    wait_until(&mut vcx, "beta gutter shows diff before discard", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-dirty").is_some()
+    });
+
+    // Switch to `alpha.txt` so both `beta.txt` and `keep.txt` are mounted hidden tabs.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    wait_until(&mut vcx, "alpha active while beta hidden", |vcx| {
+        read_active_editor_text(vcx) == "alpha committed\n"
+    });
+
+    // Discard `beta.txt` (row 0 in unstaged) while its mounted `CodeTabView` is hidden.
+    let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
+    click_discard_row(&mut vcx, "scm-0-unstaged-0-disc", "scm-0-unstaged-0-ok");
+    wait_until(
+        &mut vcx,
+        "git revision advanced after beta discard",
+        |vcx| state.read_with(vcx, |s, _| s.git_revision != prev_rev),
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("beta.txt")).unwrap(),
+        "beta committed\n"
+    );
+
+    // Activate `beta.txt`: the mounted tab must reload reverted text and clear its Git gutter.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(beta.clone(), cx));
+    wait_until(
+        &mut vcx,
+        "mounted inactive clean tab reloads on activation",
+        |vcx| read_active_editor_text(vcx) == "beta committed\n",
+    );
+    wait_until(&mut vcx, "beta gutter cleared after discard", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-clean").is_some()
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "beta.txt"));
+
+    // Discard `beta.txt` while Editor is hidden in Agent mode, then return to Editor.
+    fs::write(repo.join("beta.txt"), "beta agent edit\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "beta shows agent edit", |vcx| {
+        read_active_editor_text(vcx) == "beta agent edit\n"
+    });
+    state.update(&mut vcx, |s, cx| s.set_window_mode(Agent, cx));
+    settle(&mut vcx);
+    rt.git_mutate_file(&pid, &beta, GitFileMutationAction::Discard)
+        .expect("discard beta while in Agent mode");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    state.update(&mut vcx, |s, cx| s.set_window_mode(Editor, cx));
+    wait_until(&mut vcx, "beta reloads on return from Agent mode", |vcx| {
+        read_active_editor_text(vcx) == "beta committed\n"
+    });
+
+    // Activate `keep.txt`: unrelated clean tab must keep its line-2 cursor, text, and clean state.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(keep, cx));
+    settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("code-tab-cursor-2-1").is_some(),
+        "unrelated clean tab must not be reloaded or have its cursor reset"
+    );
+    assert_eq!(
+        read_active_editor_text(&mut vcx),
+        "keep line 1\nkeep line 2\n"
+    );
+    assert!(!tab_is_dirty(&state, &mut vcx, "keep.txt"));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
+    cx: &mut TestAppContext,
+) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(
+        cx,
+        "dirty-preserve",
+        &[
+            ("notes.txt", "committed line\n"),
+            ("race.txt", "race committed\n"),
+            ("save_race.txt", "base\n"),
+        ],
+    );
+    fs::write(repo.join("notes.txt"), "disk modified line\n").unwrap();
+    fs::write(repo.join("race.txt"), "race modified\n").unwrap();
+    fs::write(repo.join("save_race.txt"), "v1").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+
+    let notes = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "notes.txt".into(),
+    };
+    let race = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "race.txt".into(),
+    };
+    let save_race = ResourceRef {
+        root_id,
+        relative_path: "save_race.txt".into(),
+    };
+
+    // Part A: pre-existing dirty edits survive Source Control Discard and keep Save conflict protection.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(notes, cx));
+    wait_until(&mut vcx, "notes initial disk edit loaded", |vcx| {
+        read_active_editor_text(vcx) == "disk modified line\n"
+    });
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("home U N S A V E D _ ");
+    settle(&mut vcx);
+    let dirty_text = read_active_editor_text(&mut vcx);
+    assert!(dirty_text.contains("UNSAVED_"));
+    assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
+    click_discard_row(&mut vcx, "scm-0-unstaged-0-disc", "scm-0-unstaged-0-ok");
+    wait_until(
+        &mut vcx,
+        "git revision advanced after dirty discard",
+        |vcx| state.read_with(vcx, |s, _| s.git_revision != prev_rev),
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "committed line\n"
+    );
+    for _ in 0..8 {
+        settle(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(read_active_editor_text(&mut vcx), dirty_text);
+    assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    state.update(&mut vcx, |s, _| s.toasts.clear());
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(
+        &mut vcx,
+        "save conflict toast on dirty post-discard save",
+        |vcx| {
+            state.read_with(vcx, |s, _| {
+                s.toasts
+                    .iter()
+                    .any(|t| t.is_error && t.message.contains("Save conflict"))
+            })
+        },
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "committed line\n"
+    );
+    assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    // Part B (N1): typing mid-sync cancels the sync and preserves the edit while dirty, then
+    // undoing back to clean retries the stale sync and reloads the reverted disk content.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(race.clone(), cx));
+    wait_until(&mut vcx, "race initial disk edit loaded", |vcx| {
+        read_active_editor_text(vcx) == "race modified\n"
+    });
+    focus_code_editor(&mut vcx);
+    rt.git_mutate_file(&pid, &race, GitFileMutationAction::Discard)
+        .expect("discard race on disk");
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("end X");
+    for _ in 0..8 {
+        settle(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let race_dirty = read_active_editor_text(&mut vcx);
+    assert_eq!(
+        race_dirty, "race modified\nX",
+        "in-flight sync must not clobber edit started mid-sync"
+    );
+    assert!(tab_is_dirty(&state, &mut vcx, "race.txt"));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("end backspace");
+    wait_until(&mut vcx, "undo back to clean retries stale reload", |vcx| {
+        read_active_editor_text(vcx) == "race committed\n"
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "race.txt"));
+
+    // Part C (F4/N2): a save completing before an older in-flight sync drains preserves the saved
+    // buffer and `doc_base` so both the saved text and a follow-up clean Save survive.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(save_race, cx));
+    wait_until(&mut vcx, "save_race initial content loaded", |vcx| {
+        read_active_editor_text(vcx) == "v1"
+    });
+    focus_code_editor(&mut vcx);
+    state.update(&mut vcx, |s, cx| {
+        s.toasts.clear();
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    // Spawn sync reading D0 ("v1"), then edit and Save D1 ("v1_v2") before draining tasks.
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("end _ v 2");
+    let prev_save_rev = state.read_with(&vcx, |s, _| s.editor_save_revision);
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "save_race D1 saved", |vcx| {
+        state.read_with(vcx, |s, _| s.editor_save_revision != prev_save_rev)
+    });
+    for _ in 0..8 {
+        settle(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(read_active_editor_text(&mut vcx), "v1_v2");
+    assert_eq!(
+        fs::read_to_string(repo.join("save_race.txt")).unwrap(),
+        "v1_v2"
+    );
+    assert!(!tab_is_dirty(&state, &mut vcx, "save_race.txt"));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("end _ v 3");
+    let prev_save_rev = state.read_with(&vcx, |s, _| s.editor_save_revision);
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "follow-up clean save succeeds after D1", |vcx| {
+        state.read_with(vcx, |s, _| s.editor_save_revision != prev_save_rev)
+    });
+    assert_eq!(
+        fs::read_to_string(repo.join("save_race.txt")).unwrap(),
+        "v1_v2_v3"
+    );
+    assert!(
+        !state.read_with(&vcx, |s, _| s.toasts.iter().any(|t| t.is_error)),
+        "follow-up Save after sync-vs-save race must succeed without false conflict"
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}

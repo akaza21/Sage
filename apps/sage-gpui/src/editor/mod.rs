@@ -8,6 +8,7 @@ mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
 mod code_tab_io;
+mod code_tab_sync;
 pub(crate) mod diff_inline;
 pub mod diff_model;
 pub(crate) mod diff_render;
