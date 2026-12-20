@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, GitCredentialHelperFailure};
 use tokio::{process::Command, time::timeout};
 
 use crate::budget;
@@ -52,7 +52,7 @@ pub struct GitOutput {
     pub stdout: Vec<u8>,
     pub(crate) stderr: Vec<u8>,
     pub stdout_truncated: bool,
-    pub(crate) credential_discovery_failure: Option<&'static str>,
+    pub(crate) credential_discovery_failure: Option<GitCredentialHelperFailure>,
 }
 
 struct BoundedBytes {
@@ -165,22 +165,18 @@ fn configured_command(
     {
         command.arg("--literal-pathspecs");
     }
-    command
-        .args(["-c", "core.hooksPath=/dev/null"])
-        .args(["-c", "core.fsmonitor=false"])
-        .args(["-c", "core.attributesFile=/dev/null"])
-        .args(["-c", "core.excludesFile=/dev/null"])
-        .args(["-c", "maintenance.auto=false"])
-        .args(["-c", "gc.auto=0"])
-        .args(["-c", "safe.bareRepository=explicit"]);
-    for setting in submodule_isolation::CONFIG {
-        command.arg("-c").arg(setting);
-    }
-    for setting in repository
-        .into_iter()
-        .flat_map(repository_config::AdmittedRepository::parallel_overrides)
+    const BASE_CFG: &str = "core.hooksPath=/dev/null core.fsmonitor=false core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
+    const BASE_ENV: &str = "GIT_ALLOW_PROTOCOL=file:git:http:https:ssh GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 LC_ALL=C";
+    for setting in BASE_CFG
+        .split(' ')
+        .chain(submodule_isolation::CONFIG)
+        .chain(
+            repository
+                .into_iter()
+                .flat_map(repository_config::AdmittedRepository::parallel_overrides),
+        )
     {
-        command.arg("-c").arg(setting);
+        command.args(["-c", setting]);
     }
     if let Some(helpers) = remote_helpers
         && !helpers.is_empty()
@@ -198,43 +194,32 @@ fn configured_command(
     command
         .args(submodule_isolation::arguments(args))
         .env_clear()
-        .env("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_PAGER", "cat")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
+        .envs(BASE_ENV.split(' ').filter_map(|kv| kv.split_once('=')))
         .envs(
             INHERITED_ENV
                 .iter()
-                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+                .filter_map(|&n| std::env::var_os(n).map(|v| (n, v))),
         )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(helpers) = remote_helpers {
-        command
-            .env("GCM_INTERACTIVE", "never")
-            .env("GCM_GUI_PROMPT", "false");
+        command.envs([("GCM_INTERACTIVE", "never"), ("GCM_GUI_PROMPT", "false")]);
         if !helpers.is_empty() {
             command.envs(credential_helpers::env_pairs(
                 credential_helpers::REMOTE_ENV,
             ));
         }
     }
-    if let Some(repository) = repository {
-        command
-            .env("GIT_DIR", repository.git_dir())
-            .env("GIT_WORK_TREE", repository.work_tree());
+    if let Some(r) = repository {
+        command.envs([("GIT_DIR", r.git_dir()), ("GIT_WORK_TREE", r.work_tree())]);
     }
     command
 }
 
-async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, &'static str> {
+async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, GitCredentialHelperFailure> {
+    let err = GitCredentialHelperFailure::DiscoveryFailed;
     let mut cmd = Command::new("git");
     cmd.args(["config", scope, "--list", "--no-includes", "-z"])
         .env_clear()
@@ -244,50 +229,46 @@ async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, &'static str> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let _ = Some(std::env::temp_dir())
-        .filter(|p| p.is_dir())
-        .map(|p| cmd.current_dir(p));
-    let mut child = sage_process::spawn::spawn_suspended_tokio(&mut cmd).map_err(|_| "spawn")?;
+    if let Some(p) = Some(std::env::temp_dir()).filter(|p| p.is_dir()) {
+        cmd.current_dir(p);
+    }
+    let mut child = sage_process::spawn::spawn_suspended_tokio(&mut cmd).map_err(|_| err)?;
     let Ok(tree) = ProcessTree::contain(&child) else {
         let _ = child.start_kill();
-        return Err("spawn");
+        return Err(err);
     };
-    let done = if let Some((o, e)) = child.stdout.take().zip(child.stderr.take()) {
-        let mut r = ReaderTasks {
-            stdout: Some(tokio::spawn(read_bounded(o, 64 * 1024))),
-            stderr: Some(tokio::spawn(read_bounded(e, 4 * 1024))),
-            failed: false,
-        };
-        let fut = async {
-            let st = child.wait().await.ok()?;
-            Some((
-                st,
-                r.stdout.take()?.await.ok()?.ok()?,
-                r.stderr.take()?.await.ok()?.ok()?,
-            ))
-        };
-        timeout(budget::READ, fut)
+    let done = match child.stdout.take().zip(child.stderr.take()) {
+        Some((o, e)) => {
+            let (ot, et) = (
+                tokio::spawn(read_bounded(o, 64 * 1024)),
+                tokio::spawn(read_bounded(e, 4 * 1024)),
+            );
+            timeout(budget::READ, async {
+                Some((
+                    child.wait().await.ok()?,
+                    ot.await.ok()?.ok()?,
+                    et.await.ok()?.ok()?,
+                ))
+            })
             .await
-            .map_err(|_| "timeout")
-            .and_then(|v| v.ok_or("spawn"))
-    } else {
-        Err("spawn")
+            .ok()
+            .flatten()
+            .ok_or(err)
+        }
+        None => Err(err),
     };
     if done.is_err() {
         let _ = (tree.terminate(), child.start_kill());
     }
     tree.close();
-    let (st, out, err) = done?;
-    if out.truncated {
-        return Err("truncated");
+    let (st, out, e) = done?;
+    if !out.truncated && st.success() {
+        Ok(out.bytes)
+    } else if !out.truncated
+        && String::from_utf8_lossy(&e.bytes).contains("No such file or directory")
+    {
+        Ok(Vec::new())
+    } else {
+        Err(err)
     }
-    let missing = String::from_utf8_lossy(&err.bytes).contains("No such file or directory");
-    if st.success() || missing {
-        return Ok(if st.success() { out.bytes } else { Vec::new() });
-    }
-    let no_home = credential_helpers::env_pairs(credential_helpers::HOME_ENV).is_empty();
-    if scope == "--global" && no_home {
-        return Err("missing_home");
-    }
-    Err("config_error")
 }

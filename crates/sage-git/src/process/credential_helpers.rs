@@ -1,5 +1,6 @@
+use sage_core::error::GitCredentialHelperFailure as Fail;
+
 const ALLOWED: &str = "manager manager-core wincred osxkeychain libsecret gnome-keyring cache";
-pub(super) const HOME_ENV: &str = "HOME USERPROFILE XDG_CONFIG_HOME GIT_CONFIG_GLOBAL";
 pub(super) const HOST_ENV: &str = "HOME USERPROFILE HOMEDRIVE HOMEPATH XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM PATH SystemRoot";
 #[cfg(windows)]
 pub(super) const REMOTE_ENV: &str =
@@ -14,10 +15,7 @@ pub(super) fn env_pairs(k: &'static str) -> Vec<(&'static str, std::ffi::OsStrin
         .collect()
 }
 
-pub(crate) fn parse_host_helpers(
-    sys: &[u8],
-    glob: &[u8],
-) -> Result<Vec<&'static str>, &'static str> {
+pub(crate) fn parse_host_helpers(sys: &[u8], glob: &[u8]) -> Result<Vec<&'static str>, Fail> {
     let has = |k: &[u8], p: &[u8], s: &[u8]| {
         k.len() >= p.len() + s.len() - 1
             && k[..p.len()].eq_ignore_ascii_case(p)
@@ -32,7 +30,7 @@ pub(crate) fn parse_host_helpers(
         if k.eq_ignore_ascii_case(b"include.path")
             || (k.len() > 15 && has(k, b"includeif.", b".path"))
         {
-            return Err("not_admitted");
+            return Err(Fail::NotAdmitted);
         }
         if k.len() == 18 || !has(k, b"credential.", b".helper") {
             continue;
@@ -49,7 +47,7 @@ pub(crate) fn parse_host_helpers(
     }
     (!saw || !out.is_empty())
         .then_some(out)
-        .ok_or("not_admitted")
+        .ok_or(Fail::NotAdmitted)
 }
 
 #[cfg(test)]
@@ -57,7 +55,7 @@ tokio::task_local! {
     pub(crate) static HOST_CONFIG_OVERRIDE: (Vec<u8>, Vec<u8>);
 }
 
-pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, &'static str> {
+pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, Fail> {
     #[cfg(test)]
     if let Ok(r) = HOST_CONFIG_OVERRIDE.try_with(|(s, g)| parse_host_helpers(s, g)) {
         return r;
@@ -74,13 +72,28 @@ pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, &'stati
     parse_host_helpers(&sys, &super::read_host_config_scope("--global").await?)
 }
 
+pub(crate) fn is_http_url(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("http://") || u.starts_with("https://")
+}
+
+pub(crate) fn is_auth_failure(stderr: &str) -> bool {
+    const M: &str = "could not read username|could not read password|authentication failed|terminal prompts disabled|returned error: 401|returned error: 403|http 401|http 403|user interactivity has been disabled";
+    stderr.lines().any(|l| {
+        let low = l.trim_start().to_ascii_lowercase();
+        !low.starts_with("remote:") && M.split('|').any(|m| low.contains(m))
+    })
+}
+
 pub(crate) fn scrub_credentials(text: &str) -> String {
-    const SCHEMES: [&str; 4] = ["https://", "http://", "ssh://", "git://"];
     let ci = |s: &str, p: &str| s.get(..p.len()).is_some_and(|x| x.eq_ignore_ascii_case(p));
     let (mut out, mut i) = (String::with_capacity(text.len()), 0);
     while i < text.len() {
         let r = &text[i..];
-        if let Some(s) = SCHEMES.into_iter().find(|s| ci(r, s)) {
+        if let Some(s) = ["https://", "http://", "ssh://", "git://"]
+            .into_iter()
+            .find(|s| ci(r, s))
+        {
             let a = &r[s.len()..];
             let end = a
                 .find(|c: char| c.is_whitespace() || "/?".contains(c))

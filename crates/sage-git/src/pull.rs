@@ -17,7 +17,7 @@ pub(crate) async fn pull_fast_forward_with_policy(
     workspace: &Workspace,
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
-    admit_fast_forward_pull(workspace).await?;
+    let branch = admit_fast_forward_pull(workspace).await?;
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
         &["pull", "-q", "--ff-only"],
@@ -25,10 +25,10 @@ pub(crate) async fn pull_fast_forward_with_policy(
         process_policy,
     )
     .await?;
-    crate::ensure_success(&output)
+    remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output).await
 }
 
-async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<()> {
+async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<String> {
     remote_transport::admit_idle_repository(workspace, "Git pull").await?;
 
     let status = crate::status(workspace).await?;
@@ -37,16 +37,19 @@ async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<()> {
             "Git pull requires no local changes and a complete repository projection".into(),
         ));
     }
-    if branches::named_branch(status.branch.as_deref()).is_none() || status.upstream.is_none() {
-        return Err(AppError::InvalidRequest(
-            "Git pull requires a current named branch with an upstream".into(),
-        ));
-    }
+    let branch = branches::named_branch(status.branch.as_deref())
+        .filter(|_| status.upstream.is_some())
+        .ok_or_else(|| {
+            AppError::InvalidRequest(
+                "Git pull requires a current named branch with an upstream".into(),
+            )
+        })?
+        .to_owned();
     if status.behind == 0 || status.ahead != 0 {
         return Err(AppError::InvalidRequest(
             "Git pull requires a branch that is behind its upstream without local divergence"
                 .into(),
         ));
     }
-    Ok(())
+    Ok(branch)
 }

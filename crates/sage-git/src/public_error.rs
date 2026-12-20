@@ -17,12 +17,7 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         | AppError::ResourceLimit(message)
         | AppError::UnsafeRepositoryConfig(message) => message.as_str(),
         AppError::RepositoryOutsideRoot(layout) => layout.public_message(),
-        AppError::Git(raw) if raw.contains("[host credential helper not admitted]") => {
-            "Your configured Git credential helper is not admitted by Sage (supported: manager, osxkeychain, libsecret, gnome-keyring, wincred, cache). Use the terminal for Git here."
-        }
-        AppError::Git(raw) if raw.contains("[host credential helper discovery failed:") => {
-            "Host credential helper discovery failed; Git could not authenticate with the remote. Check your Git config or use the terminal."
-        }
+        AppError::GitCredentialHelper(failure) => failure.public_message(),
         AppError::Git(_) => messages.git,
         AppError::Io(_) => "Git could not access the selected repository.",
         AppError::Database(_) => messages.database,

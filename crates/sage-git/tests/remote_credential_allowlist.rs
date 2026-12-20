@@ -1,4 +1,4 @@
-use sage_core::error::AppError;
+use sage_core::error::{AppError, GitCredentialHelperFailure};
 use sage_git::remote_transport::{fetch_listed_remote as fetch, push_listed_remote as push};
 use sage_git::{public_error::remote_transport as pub_err, pull::pull_fast_forward as pull};
 use sage_test_support::factories::{TestFolders, init_fixture_git_repo, run_fixture_git as git};
@@ -60,7 +60,7 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
     );
     let s = stop.clone();
     let srv = std::thread::spawn(move || {
-        let eb = "001e# service=git-upload-pack\n0000003aERR https://u:ab)cd@host/x Authorization: Bearer tok1\n";
+        let eb = "001e# service=git-upload-pack\n00000060ERR https://u:ab)cd@host/x Authorization: Bearer tok1 [host credential helper not admitted]\n";
         let r401 = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"s\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
         let rerr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{eb}", eb.len()).into_bytes();
         while !s.load(Ordering::Relaxed) {
@@ -82,15 +82,33 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
     g(&["remote", "add", "e", &u("e")]);
     let t0 = Instant::now();
     let e4 = push(&ws, "a").await.unwrap_err().to_string();
-    let ok4 = e4.contains("terminal prompts disabled") || e4.contains("401") || e4.contains("Auth");
+    let ok4 = e4.contains("terminal prompts disabled")
+        || e4.contains("401")
+        || e4.contains("Auth")
+        || e4.contains("not admitted");
     assert!(t0.elapsed() < Duration::from_secs(5) && ok4, "{e4}");
     let err = fetch(&ws, "e").await.unwrap_err();
     stop.store(true, Ordering::Relaxed);
     let _ = srv.join();
     let (raw, pm) = (err.to_string(), pub_err(&err));
-    let msg = |s: &str| pub_err(&AppError::Git(s.into()));
     assert!(raw.contains("https://<redacted>@host/x") && !raw.contains("ab)cd"));
-    assert!(!pm.contains("ab)cd") && !pm.contains("tok1"));
-    assert!(msg("[host credential helper discovery failed: timeout]").contains("discovery failed"));
-    assert!(msg("[host credential helper not admitted]").contains("supported: manager"));
+    assert!(!pm.contains("ab)cd") && !pm.contains("tok1") && !pm.contains("not admitted"));
+    assert!(
+        !pub_err(&AppError::Git(
+            "[host credential helper not admitted]".into()
+        ))
+        .contains("not admitted")
+    );
+    assert!(
+        pub_err(&AppError::GitCredentialHelper(
+            GitCredentialHelperFailure::DiscoveryFailed
+        ))
+        .contains("discovery failed")
+    );
+    assert!(
+        pub_err(&AppError::GitCredentialHelper(
+            GitCredentialHelperFailure::NotAdmitted
+        ))
+        .contains("supported: manager")
+    );
 }

@@ -76,7 +76,9 @@ pub(super) async fn run_admitted(
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(trace) = &policy.trace2_event {
-        command.env("GIT_TRACE2_EVENT", trace);
+        command
+            .env("GIT_TRACE2_EVENT", trace)
+            .env("GIT_TRACE2_ENV_VARS", "GCM_INTERACTIVE,GCM_GUI_PROMPT");
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(hook) = &policy.before_spawn_hook {
