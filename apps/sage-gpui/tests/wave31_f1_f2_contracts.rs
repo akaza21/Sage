@@ -986,3 +986,126 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         }
     }
 }
+
+fn relative_luminance(c: gpui::Hsla) -> f32 {
+    let rgb = c.to_rgb();
+    let lin = |ch: f32| {
+        if ch <= 0.03928 {
+            ch / 12.92
+        } else {
+            ((ch + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+#[gpui::test]
+fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut TestAppContext) {
+    // M1/H1: every Blue-ramp monogram tint meets WCAG AA (>= 4.5:1) in Dark & Light with no green.
+    for is_dark in [true, false] {
+        for seed in 0..6u32 {
+            let (bg, _border, fg) = sage_gpui::theme::monogram_tile_colors(seed, is_dark);
+            assert!(
+                (0.55..=0.70).contains(&bg.h),
+                "seed {seed} hue {} escaped Sage Blue accent ramp",
+                bg.h
+            );
+            let l1 = relative_luminance(fg);
+            let l2 = relative_luminance(bg);
+            let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+            assert!(
+                ratio >= 4.5,
+                "monogram contrast ratio {ratio:.2} < 4.5 (seed={seed}, is_dark={is_dark})"
+            );
+        }
+    }
+
+    // TS1 & D1: drive real WorkbenchState with composer != turn binding and chat switch to B.
+    let ws = setup_workspace(cx);
+    ws.state.update(cx, |s, cx| {
+        // Seed a persisted running Antigravity Sage-run child on chat_b while chat_a is active.
+        let created = sage_workbench_store::create_delegated_subthread(
+            s.runtime.database(),
+            sage_workbench_store::CreateSubthreadInput {
+                project_id: &ws.pid,
+                parent_chat_id: &ws.chat_b,
+                parent_turn_id: None,
+                title: "Neon Review",
+                initial_prompt: "Audit PR",
+                role: "review",
+                binding_id: Some("antigravity"),
+                model_id: Some("gemini-4-neon"),
+                effort: Some("high"),
+                access_mode: "readOnly",
+                workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
+                wake_mode: sage_workbench_store::WakeMode::Always,
+                wait_reason: None,
+                client_request: None,
+            },
+            |_| "{}".into(),
+        )
+        .unwrap();
+        let child_id = match created {
+            sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
+            _ => panic!("expected Created"),
+        };
+        let _ = sage_workbench_store::transition_subthread_state(
+            s.runtime.database(),
+            sage_workbench_store::TransitionRequest {
+                project_id: &ws.pid,
+                child_chat_id: &child_id,
+                allowed_from: &[sage_workbench_store::SubthreadState::Queued],
+                to_state: sage_workbench_store::SubthreadState::Running,
+                state_reason: None,
+                wait_reason: None,
+                increment_settle_generation: false,
+                progress_at_ms: Some(1_000),
+            },
+        )
+        .unwrap();
+
+        // TS1: composer selected harness is Claude while chat_a's turn session is Codex -> Codex wins.
+        s.selected_harness_id = Some("claude-code".into());
+        let session_id = s
+            .chat_pages
+            .get(&ws.chat_a)
+            .and_then(|c| c.page.current_session_id.as_ref())
+            .map(|id| id.as_str().to_owned());
+        let turn_identity = s.resolve_native_subagent_identity(
+            Some(&ws.chat_a),
+            session_id.as_deref(),
+            Some("codex"),
+            Some("gpt-6.3-astra"),
+            None,
+        );
+        assert_eq!(
+            turn_identity.mark,
+            sage_ui_model::HarnessMark::Brand(HarnessBrand::Codex)
+        );
+
+        // D1: switching to chat_b refreshes delegated subthreads and exposes Brand(Antigravity) + Running.
+        s.select_chat(ws.chat_b.clone(), cx);
+    });
+    cx.run_until_parked();
+    ws.state.read_with(cx, |s, _| {
+        let rows = s.delegated_subthreads_for(&ws.chat_b);
+        assert_eq!(
+            rows.len(),
+            1,
+            "switching to chat_b must load its persisted child"
+        );
+        let id = s.resolve_sagerun_subagent_identity(&rows[0]);
+        assert_eq!(
+            id.mark,
+            sage_ui_model::HarnessMark::Brand(HarnessBrand::Antigravity)
+        );
+        assert_eq!(
+            sage_ui_model::SubagentUiState::from_sagerun(
+                rows[0].state.as_str(),
+                rows[0].wait_reason.map(|w| w.as_str()),
+            ),
+            sage_ui_model::SubagentUiState::Running
+        );
+    });
+    let _ = std::fs::remove_dir_all(&ws.base);
+}

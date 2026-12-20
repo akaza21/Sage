@@ -45,7 +45,10 @@ impl PiRuntime {
         &mut self,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         let expired = self.expire_queued_questions()?;
-        let agent_replies = self.pending_agents.drain_ready()?;
+        let active_turn = self.active_turn.as_ref();
+        let agent_replies = self
+            .pending_agents
+            .drain_ready(|tcid| active_turn.is_some_and(|t| t.tools.contains_key(tcid)))?;
         let chrome = self.chrome_snapshot();
         if expired.is_none() && chrome.is_none() && agent_replies.is_empty() {
             return Ok(None);

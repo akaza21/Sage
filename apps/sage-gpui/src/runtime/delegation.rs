@@ -47,11 +47,9 @@ impl GpuiChildRunner {
         {
             return Ok(sess.binding_id.as_str().to_owned());
         }
-        rt.harness_definitions()
-            .into_iter()
-            .find(|h| h.install_state == "available" && h.binding_id.is_some())
-            .and_then(|h| h.binding_id)
-            .ok_or_else(|| RunnerError::Unavailable("No admitted harness available".into()))
+        Err(RunnerError::Unavailable(
+            "No harness binding attached to chat".into(),
+        ))
     }
 }
 
@@ -139,28 +137,21 @@ impl ChildRunner for GpuiChildRunner {
             &req.chat_id,
             req.binding_id.as_deref(),
         )?;
-        let mut prompts = rt
+        let queue_pos = rt
             .inner
             .database
-            .project_chat_queued_prompts(&req.project_id)
-            .unwrap_or_default()
-            .remove(&req.chat_id)
-            .unwrap_or_default();
-        if prompts.len() >= 8 {
-            return Err(RunnerError::QueueFull);
-        }
-        prompts.push(DurableQueuedPrompt {
-            id: req.client_intent_id.clone(),
-            text: req.prompt,
-            attached_context: Default::default(),
-            binding_id,
-            model_id: req.model_id,
-            status: QueuedPromptStatus::Queued,
-        });
-        let queue_pos = prompts.len();
-        rt.inner
-            .database
-            .replace_chat_queued_prompts(&req.project_id, &req.chat_id, &prompts)
+            .append_chat_queued_prompt(
+                &req.project_id,
+                &req.chat_id,
+                DurableQueuedPrompt {
+                    id: req.client_intent_id.clone(),
+                    text: req.prompt,
+                    attached_context: Default::default(),
+                    binding_id,
+                    model_id: req.model_id,
+                    status: QueuedPromptStatus::Queued,
+                },
+            )
             .map_err(|_| RunnerError::QueueFull)?;
         Ok(DispatchReceipt {
             receipt_id: req.client_intent_id,
@@ -286,6 +277,8 @@ pub(super) fn wire_agents_mcp(inner: &Arc<RuntimeInner>) {
 
 impl BackendRuntime {
     /// Lists delegated Sage-run subthreads owned by `parent_chat_id` (bounded at 64 in SQLite).
+    /// Runs cheap SQLite + in-memory definition lookup only; full display identity is resolved
+    /// in the UI catalog so this stays fast off the UI thread with zero binding resolution.
     pub fn list_delegated_subthreads(
         &self,
         project_id: &str,
@@ -299,7 +292,9 @@ impl BackendRuntime {
         ) else {
             return Vec::new();
         };
-        let harnesses = admitted_harnesses_for(self);
+        if rows.is_empty() {
+            return Vec::new();
+        }
         let defs = self.harness_definitions();
         rows.into_iter()
             .map(|summary| {
@@ -309,28 +304,78 @@ impl BackendRuntime {
                     .delegation()
                     .is_stalled(&summary.child_chat_id);
                 let brand = summary.binding_id.as_deref().and_then(|bid| {
-                    harnesses
-                        .iter()
-                        .find(|h| h.harness_id == bid)
-                        .and_then(|h| h.brand)
-                        .or_else(|| {
-                            defs.iter()
-                                .find(|d| d.binding_id.as_deref() == Some(bid) || d.id == bid)
-                                .and_then(|d| d.brand)
-                        })
+                    defs.iter()
+                        .find(|d| d.binding_id.as_deref() == Some(bid) || d.id == bid)
+                        .and_then(|d| d.brand)
                 });
-                let model_name = summary.model_id.as_deref().and_then(|mid| {
-                    summary.binding_id.as_deref().and_then(|bid| {
-                        harnesses
-                            .iter()
-                            .find(|h| h.harness_id == bid)
-                            .and_then(|h| h.models.iter().find(|m| m.model_id == mid))
-                            .map(|m| m.display_name.clone())
-                    })
-                });
-                summary_to_view(summary, brand, model_name, stalled)
+                summary_to_view(summary, brand, None, stalled)
             })
             .collect()
+    }
+
+    /// F1: approves a queued `spawnApproval` sub-agent (optionally allowing future non-write
+    /// spawns on the same parent chat) off the UI thread.
+    pub fn approve_delegated_spawn_async(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+        allow_for_chat: bool,
+    ) {
+        let rt = self.clone();
+        self.inner.tokio.spawn(async move {
+            let res = rt
+                .inner
+                .acp
+                .delegation()
+                .approve_spawn(
+                    project_id.clone(),
+                    parent_chat_id.clone(),
+                    child_chat_id,
+                    allow_for_chat,
+                )
+                .await;
+            if let Err(err) = res {
+                rt.emit(BackendEvent::Toast {
+                    message: format!("Approve sub-agent failed: {}", err.message),
+                    is_error: true,
+                });
+            } else {
+                rt.emit(BackendEvent::SubthreadsChanged {
+                    project_id,
+                    parent_chat_id,
+                });
+            }
+        });
+    }
+
+    /// F1: declines a queued `spawnApproval` sub-agent (`cancelled` / `spawnDeclined`) off the UI thread.
+    pub fn decline_delegated_spawn_async(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+    ) {
+        let rt = self.clone();
+        self.inner.tokio.spawn(async move {
+            let res = rt
+                .inner
+                .acp
+                .delegation()
+                .decline_spawn(project_id.clone(), parent_chat_id.clone(), child_chat_id)
+                .await;
+            if let Err(err) = res {
+                rt.emit(BackendEvent::Toast {
+                    message: format!("Decline sub-agent failed: {}", err.message),
+                    is_error: true,
+                });
+            } else {
+                rt.emit(BackendEvent::SubthreadsChanged {
+                    project_id,
+                    parent_chat_id,
+                });
+            }
+        });
     }
 
     /// Cancels a delegated Sage-run child subthread (and descendants) off the UI thread.

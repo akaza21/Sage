@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{
@@ -26,6 +27,7 @@ const MAX_AUTH_LINE_BYTES: usize = 256;
 pub(super) const MAX_LINE_BYTES: usize = 131_072 + 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 8;
 const MAX_QUEUED_FRAMES: usize = 32;
+const MAX_QUEUED_WAITS: usize = 4;
 
 #[derive(Clone)]
 pub struct AgentsMcpStopHandle {
@@ -205,6 +207,7 @@ fn write_reply(writer: &Arc<Mutex<TcpStream>>, reply: &[u8]) -> bool {
 
 enum ReaderEvent {
     Frame(String),
+    WaitFinished,
     Eof,
 }
 
@@ -215,13 +218,64 @@ struct ActiveWait {
     handle: std::thread::JoinHandle<()>,
 }
 
-fn reap_finished_wait(active_wait: &mut Option<ActiveWait>) {
+fn spawn_wait_worker<P: AgentsOrchestrationPort>(
+    server: &Arc<AgentsMcpServer<P>>,
+    writer: &Arc<Mutex<TcpStream>>,
+    tx: &mpsc::SyncSender<ReaderEvent>,
+    req_id: Value,
+    frame: String,
+) -> Option<ActiveWait> {
+    let wait_token = Arc::new(WaitCancelToken::new());
+    let done = Arc::new(AtomicBool::new(false));
+    let (srv, out, tok, done_flag, notify_tx) = (
+        Arc::clone(server),
+        Arc::clone(writer),
+        Arc::clone(&wait_token),
+        Arc::clone(&done),
+        tx.clone(),
+    );
+    match std::thread::Builder::new()
+        .name("sage-agents-mcp-wait".into())
+        .spawn(move || {
+            if let Some(reply) = srv.handle_with_disconnect(frame.as_bytes(), tok) {
+                let _ = write_reply(&out, &reply);
+            }
+            done_flag.store(true, Ordering::Release);
+            let _ = notify_tx.try_send(ReaderEvent::WaitFinished);
+        }) {
+        Ok(handle) => Some(ActiveWait {
+            request_id: req_id,
+            token: wait_token,
+            done,
+            handle,
+        }),
+        Err(_) => {
+            let err = jsonrpc_error_frame(&req_id, -32000, "Wait worker unavailable");
+            let _ = write_reply(writer, &err);
+            None
+        }
+    }
+}
+
+fn reap_and_advance_wait<P: AgentsOrchestrationPort>(
+    active_wait: &mut Option<ActiveWait>,
+    pending_waits: &mut VecDeque<(Value, String)>,
+    server: &Arc<AgentsMcpServer<P>>,
+    writer: &Arc<Mutex<TcpStream>>,
+    tx: &mpsc::SyncSender<ReaderEvent>,
+) {
     if active_wait
         .as_ref()
         .is_some_and(|wait| wait.done.load(Ordering::Acquire))
         && let Some(wait) = active_wait.take()
     {
         let _ = wait.handle.join();
+    }
+    while active_wait.is_none() {
+        let Some((next_id, next_frame)) = pending_waits.pop_front() else {
+            break;
+        };
+        *active_wait = spawn_wait_worker(server, writer, tx, next_id, next_frame);
     }
 }
 
@@ -252,6 +306,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     let _ = reader.get_ref().set_read_timeout(None);
     let writer = Arc::new(Mutex::new(writer_stream));
     let (tx, rx) = mpsc::sync_channel::<ReaderEvent>(MAX_QUEUED_FRAMES);
+    let reader_tx = tx.clone();
     let reader_writer = Arc::clone(&writer);
     let Ok(reader_handle) = std::thread::Builder::new()
         .name("sage-agents-mcp-read".into())
@@ -260,13 +315,13 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
             loop {
                 match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
                     Ok(Some(0)) | Err(_) => {
-                        let _ = tx.send(ReaderEvent::Eof);
+                        let _ = reader_tx.send(ReaderEvent::Eof);
                         break;
                     }
                     Ok(None) => {
                         let err = jsonrpc_error_frame(&Value::Null, -32600, "Frame exceeds limit");
                         let _ = write_reply(&reader_writer, &err);
-                        let _ = tx.send(ReaderEvent::Eof);
+                        let _ = reader_tx.send(ReaderEvent::Eof);
                         break;
                     }
                     Ok(Some(_)) => {
@@ -274,7 +329,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
                         if frame.is_empty() {
                             continue;
                         }
-                        match tx.try_send(ReaderEvent::Frame(frame)) {
+                        match reader_tx.try_send(ReaderEvent::Frame(frame)) {
                             Ok(()) => {}
                             Err(TrySendError::Full(ReaderEvent::Frame(dropped))) => {
                                 if let Some(id) = parse_request_id(&dropped) {
@@ -288,8 +343,9 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
                                     }
                                 }
                             }
-                            Err(TrySendError::Full(ReaderEvent::Eof))
-                            | Err(TrySendError::Disconnected(_)) => break,
+                            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+                                break;
+                            }
                         }
                     }
                 }
@@ -300,17 +356,18 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     };
 
     let mut active_wait: Option<ActiveWait> = None;
+    let mut pending_waits: VecDeque<(Value, String)> = VecDeque::new();
     while !stop.load(Ordering::Acquire) {
-        reap_finished_wait(&mut active_wait);
-        let frame = match rx.recv_timeout(Duration::from_millis(50)) {
+        reap_and_advance_wait(&mut active_wait, &mut pending_waits, &server, &writer, &tx);
+        let frame = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(ReaderEvent::Frame(frame)) => frame,
+            Ok(ReaderEvent::WaitFinished) | Err(RecvTimeoutError::Timeout) => continue,
             Ok(ReaderEvent::Eof) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => continue,
         };
         if stop.load(Ordering::Acquire) {
             break;
         }
-        reap_finished_wait(&mut active_wait);
+        reap_and_advance_wait(&mut active_wait, &mut pending_waits, &server, &writer, &tx);
 
         if is_cancel_notification(&frame) {
             if let Some(wait) = &active_wait
@@ -318,51 +375,27 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
             {
                 wait.token.cancel();
             }
+            pending_waits.retain(|(id, _)| !is_matching_cancel_notification(&frame, id));
             continue;
         }
 
         if let Some(req_id) = parse_wait_subthread_request_id(&frame) {
             if active_wait.is_some() {
-                let err = jsonrpc_error_frame(
-                    &req_id,
-                    -32000,
-                    "Another sage_wait_subthread call is already active on this connection",
-                );
-                if !write_reply(&writer, &err) {
-                    break;
-                }
-                continue;
-            }
-            let wait_token = Arc::new(WaitCancelToken::new());
-            let done = Arc::new(AtomicBool::new(false));
-            let srv = Arc::clone(&server);
-            let out = Arc::clone(&writer);
-            let tok = Arc::clone(&wait_token);
-            let done_flag = Arc::clone(&done);
-            let frame_owned = frame;
-            match std::thread::Builder::new()
-                .name("sage-agents-mcp-wait".into())
-                .spawn(move || {
-                    if let Some(reply) = srv.handle_with_disconnect(frame_owned.as_bytes(), tok) {
-                        let _ = write_reply(&out, &reply);
-                    }
-                    done_flag.store(true, Ordering::Release);
-                }) {
-                Ok(handle) => {
-                    active_wait = Some(ActiveWait {
-                        request_id: req_id,
-                        token: wait_token,
-                        done,
-                        handle,
-                    });
-                }
-                Err(_) => {
-                    let err = jsonrpc_error_frame(&req_id, -32000, "Wait worker unavailable");
+                if pending_waits.len() >= MAX_QUEUED_WAITS {
+                    let err = jsonrpc_error_frame(
+                        &req_id,
+                        -32000,
+                        "Too many concurrent sage_wait_subthread calls queued on this connection",
+                    );
                     if !write_reply(&writer, &err) {
                         break;
                     }
+                } else {
+                    pending_waits.push_back((req_id, frame));
                 }
+                continue;
             }
+            active_wait = spawn_wait_worker(&server, &writer, &tx, req_id, frame);
             continue;
         }
 

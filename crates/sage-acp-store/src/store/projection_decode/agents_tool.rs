@@ -10,6 +10,11 @@ pub(super) fn is_agents_spawn_or_message(raw_name: &str) -> bool {
             || trimmed.ends_with("sage_message_subthread"))
 }
 
+pub(super) fn is_agents_message(raw_name: &str) -> bool {
+    let trimmed = raw_name.trim();
+    is_agents_tool(trimmed) && trimmed.ends_with("sage_message_subthread")
+}
+
 fn extract_json_str(raw: Option<&str>, paths: &[&[&str]]) -> Option<String> {
     let text = raw?.trim();
     if !text.starts_with('{') {
@@ -46,8 +51,12 @@ pub(super) fn extract_subthread_id(output: Option<&str>, input: Option<&str>) ->
     .or_else(|| extract_json_str(input, &[&["subthreadId"]]))
 }
 
-pub(super) fn extract_subthread_title(input: Option<&str>, output: Option<&str>) -> Option<String> {
-    extract_json_str(input, &[&["title"]]).or_else(|| {
+pub(super) fn extract_subthread_title(
+    raw_name: &str,
+    input: Option<&str>,
+    output: Option<&str>,
+) -> Option<String> {
+    let title = extract_json_str(input, &[&["title"]]).or_else(|| {
         extract_json_str(
             output,
             &[
@@ -55,5 +64,10 @@ pub(super) fn extract_subthread_title(input: Option<&str>, output: Option<&str>)
                 &["subthread", "title"],
             ],
         )
-    })
+    });
+    if is_agents_message(raw_name) {
+        let target = title.as_deref().unwrap_or("sub-agent");
+        return Some(format!("Sent follow-up to {target}"));
+    }
+    title
 }

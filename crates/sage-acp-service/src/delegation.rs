@@ -7,6 +7,7 @@ pub(crate) mod port;
 pub(crate) mod port_ops;
 pub(crate) mod runner;
 pub(crate) mod schema;
+pub(crate) mod spawn_approval;
 pub(crate) mod supervisor;
 pub(crate) mod supervisor_handle;
 pub(crate) mod supervisor_ops;

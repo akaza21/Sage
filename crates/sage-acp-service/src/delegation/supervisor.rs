@@ -10,22 +10,23 @@ use std::time::Duration;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    RedispatchChild, chat_turn_snapshot, is_delegated_child_or_parent, list_non_settled_subthreads,
+    RedispatchChild, is_delegated_child_or_parent, list_non_settled_subthreads,
     list_queued_redispatch, reconcile_delegation_on_startup,
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
 use super::runner::{ChildRunner, DelegationNoticeSink};
+use super::spawn_approval::{SpawnApprovalPolicy, approve_spawn_in_store};
 use super::supervisor_handle::{DelegationHandle, SUPERVISOR_CHANNEL_CAPACITY, SupervisorCmd};
 use super::supervisor_ops::{
     CancelSubthreadOp, SendMessageOp, cancel_child_subthread, cancel_parent_descendants,
     dispatch_queued_child, send_child_message,
 };
 use super::supervisor_turn::{
-    apply_child_progress, apply_child_turn_notice, apply_watchdog_action, deliver_parent_wake,
-    finish_cancelled_children, handle_parent_terminal_turn, notify_parent_ui, notify_waiters,
-    prune_waiter_if_idle, set_stalled,
+    apply_child_progress, deliver_parent_wake, finish_cancelled_children,
+    handle_parent_terminal_turn, notify_parent_ui, notify_waiters, poll_watchdog_deadlines,
+    reconcile_child_turn, set_stalled,
 };
 use super::wake::WAKE_BATCH_WINDOW;
 use super::watchdog::WatchdogTracker;
@@ -65,6 +66,7 @@ impl DelegationSupervisor {
             active_children: Arc::new(Mutex::new(HashSet::new())),
             runner: Arc::new(Mutex::new(runner)),
             notice_sink: Arc::new(Mutex::new(notice_sink)),
+            spawn_approval: Arc::new(SpawnApprovalPolicy::default()),
             #[cfg(any(test, debug_assertions, feature = "test-support"))]
             clock_offset_ms: Arc::new(AtomicU64::new(0)),
         };
@@ -236,6 +238,27 @@ impl DelegationSupervisor {
                 }
                 let _ = reply.send(cancelled);
             }
+            SupervisorCmd::ApproveSpawn {
+                project_id,
+                parent_chat_id,
+                child_chat_id,
+                allow_for_chat,
+                reply,
+            } => {
+                let res = approve_spawn_in_store(
+                    &self.handle.database,
+                    &self.handle.spawn_approval,
+                    &project_id,
+                    &parent_chat_id,
+                    &child_chat_id,
+                    allow_for_chat,
+                );
+                if matches!(res, Ok(true)) {
+                    self.resync_non_settled();
+                    notify_parent_ui(&self.handle, &project_id, &parent_chat_id);
+                }
+                let _ = reply.send(res);
+            }
             SupervisorCmd::Reconcile {
                 missing_bindings,
                 reply,
@@ -339,34 +362,14 @@ impl DelegationSupervisor {
 
     fn reconcile_child_from_turn(&mut self, project_id: &str, child_chat_id: &str) {
         let now = self.now();
-        let Some(tr) = apply_child_turn_notice(
-            &self.handle.database,
+        if let Some(parent_chat_id) = reconcile_child_turn(
+            &self.handle,
             &mut self.watchdog,
             project_id,
             child_chat_id,
             now,
-        ) else {
-            return;
-        };
-        if tr.running {
-            self.handle.track_active_child(child_chat_id);
-        } else if tr.settled {
-            self.handle.untrack_active_child(child_chat_id);
-        }
-        if tr.clear_stalled {
-            set_stalled(&self.handle, child_chat_id, false);
-        }
-        if tr.notify_waiters {
-            notify_waiters(&self.handle, &tr.parent_chat_id);
-        }
-        if tr.settled {
-            prune_waiter_if_idle(&self.handle, project_id, &tr.parent_chat_id);
-        }
-        if tr.schedule_wake {
-            self.schedule_parent_wake(project_id, &tr.parent_chat_id);
-        }
-        if tr.notify_waiters || tr.settled || tr.schedule_wake {
-            notify_parent_ui(&self.handle, project_id, &tr.parent_chat_id);
+        ) {
+            self.schedule_parent_wake(project_id, &parent_chat_id);
         }
     }
 
@@ -390,15 +393,10 @@ impl DelegationSupervisor {
                 }
             }
         }
-        let db = self.handle.database.clone();
-        for action in self.watchdog.poll_expired_with_state(now, |pid, cid| {
-            chat_turn_snapshot(&db, pid, cid)
-                .ok()
-                .map(|snap| snap.latest_turn_state.as_deref() == Some("waitingTool"))
-        }) {
-            if let Some((project_id, parent_id)) = apply_watchdog_action(&self.handle, action) {
-                self.schedule_parent_wake(&project_id, &parent_id);
-            }
+        for (project_id, parent_id) in
+            poll_watchdog_deadlines(&self.handle, &mut self.watchdog, now)
+        {
+            self.schedule_parent_wake(&project_id, &parent_id);
         }
     }
 }

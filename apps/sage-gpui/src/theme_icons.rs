@@ -235,22 +235,29 @@ fn curated_svg_path(brand: HarnessBrand) -> Option<&'static str> {
     }
 }
 
-fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool) -> AnyElement {
-    const HUES: [f32; 8] = [0.58, 0.44, 0.76, 0.08, 0.92, 0.34, 0.65, 0.14];
-    let hue = HUES[(hue_seed as usize) % HUES.len()];
-    let (bg, border, fg) = if is_dark {
+/// Returns `(bg, border, fg)` for a custom-harness monogram tile derived strictly from Sage's
+/// cool Blue/Indigo accent ramp (no green/teal/orange/pink chrome) with verified WCAG AA+
+/// contrast (>= 4.5:1) in both Dark and Light themes (`M1`, `H1`).
+pub fn monogram_tile_colors(hue_seed: u32, is_dark: bool) -> (Hsla, Hsla, Hsla) {
+    const ACCENT_BLUE_HUES: [f32; 6] = [0.57, 0.59, 0.61, 0.63, 0.65, 0.67];
+    let hue = ACCENT_BLUE_HUES[(hue_seed as usize) % ACCENT_BLUE_HUES.len()];
+    if is_dark {
         (
-            hsla(hue, 0.42, 0.21, 1.0),
-            hsla(hue, 0.48, 0.36, 0.85),
-            hsla(hue, 0.70, 0.86, 1.0),
+            hsla(hue, 0.46, 0.22, 1.0),
+            hsla(hue, 0.50, 0.36, 0.85),
+            hsla(hue, 0.82, 0.88, 1.0),
         )
     } else {
         (
-            hsla(hue, 0.46, 0.91, 1.0),
-            hsla(hue, 0.40, 0.72, 0.9),
-            hsla(hue, 0.58, 0.24, 1.0),
+            hsla(hue, 0.54, 0.88, 1.0),
+            hsla(hue, 0.44, 0.72, 0.90),
+            hsla(hue, 0.64, 0.22, 1.0),
         )
-    };
+    }
+}
+
+fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool) -> AnyElement {
+    let (bg, border, fg) = monogram_tile_colors(hue_seed, is_dark);
     let radius = (size_px * 0.28).max(3.0);
     let font_px = (size_px * 0.62).max(7.5);
     div()

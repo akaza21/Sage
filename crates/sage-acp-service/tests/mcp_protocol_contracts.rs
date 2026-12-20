@@ -722,6 +722,7 @@ fn sage_agents_v2_spawn_idempotency_caps_and_ownership_contracts() {
         .unwrap();
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let _task = rt.spawn(supervisor.run());
 
     let p1_active = Arc::new(AtomicBool::new(true));
@@ -997,6 +998,7 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk_child = |parent: &str, title: &str| {
@@ -1346,6 +1348,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk = |title: &str, wait_reason: Option<WaitReason>| {
@@ -1711,6 +1714,7 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
     // R1 + N3: use the REAL production 5-second throttle observer with zero bypass.
     let observer = Arc::new(DelegationObserver::new(
@@ -1898,6 +1902,7 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
         .unwrap();
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let _sup = rt.spawn(supervisor.run());
 
     let port = Arc::new(ServiceAgentsPort::new(
@@ -2115,6 +2120,7 @@ async fn default_wait_ignores_already_settled_sibling_and_cleans_waiters() {
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk = |title: &str| {
@@ -2230,6 +2236,7 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
         .unwrap();
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let _sup = rt.spawn(supervisor.run());
 
     // F6: an approved queued row persisted before a restart is re-dispatched with its
@@ -2561,11 +2568,11 @@ fn tcp_transport_s1_split_frame_and_s2_concurrent_requests_during_wait() {
     );
     assert!(split_reply["error"].is_null(), "{split_reply}");
 
-    // S2: send 33 parallel requests during the active wait (32 pings + 1 second concurrent wait).
-    // Every request must get a reply immediately while wait #1 is still active.
+    // S2/T1: send 32 parallel pings + 1 second concurrent wait during active wait #1.
+    // Pings reply immediately; second wait queues cleanly and runs once wait #1 finishes.
     writeln!(
         writer,
-        r#"{{"jsonrpc":"2.0","id":300,"method":"tools/call","params":{{"name":"sage_wait_subthread","arguments":{{"subthreadIds":["{}"],"timeoutSecs":30}}}}}}"#,
+        r#"{{"jsonrpc":"2.0","id":300,"method":"tools/call","params":{{"name":"sage_wait_subthread","arguments":{{"subthreadIds":["{}"],"timeoutSecs":1}}}}}}"#,
         child.child_chat_id
     )
     .unwrap();
@@ -2580,44 +2587,166 @@ fn tcp_transport_s1_split_frame_and_s2_concurrent_requests_during_wait() {
     writer.flush().unwrap();
 
     let mut seen_ids = std::collections::HashSet::new();
-    let mut second_wait_err = None;
-    for _ in 0..33 {
+    for _ in 0..32 {
         line.clear();
         reader.read_line(&mut line).unwrap();
         let val: Value = serde_json::from_str(&line).unwrap();
-        let id = val["id"].as_i64().unwrap();
-        seen_ids.insert(id);
-        if id == 300 {
-            second_wait_err = val["error"]["code"].as_i64();
-        }
+        seen_ids.insert(val["id"].as_i64().unwrap());
     }
     assert_eq!(
         seen_ids.len(),
-        33,
-        "S2: all 33 requests during wait must receive replies"
-    );
-    assert_eq!(
-        second_wait_err,
-        Some(-32000),
-        "second concurrent wait must fail fast with -32000"
+        32,
+        "S2: all 32 parallel pings during wait must receive immediate replies"
     );
 
-    // Cancel wait #1 and confirm it replies cleanly.
+    // Cancel wait #1 and confirm both wait #1 and queued wait #2 reply cleanly.
     writeln!(
         writer,
         r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":1}}}}"#
     )
     .unwrap();
     writer.flush().unwrap();
-    line.clear();
-    reader.read_line(&mut line).unwrap();
-    let wait_reply: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(wait_reply["id"], 1);
-    assert_eq!(wait_reply["result"]["structuredContent"]["timedOut"], true);
+    let mut wait_replies = std::collections::HashMap::new();
+    for _ in 0..2 {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let val: Value = serde_json::from_str(&line).unwrap();
+        wait_replies.insert(val["id"].as_i64().unwrap(), val);
+    }
+    assert_eq!(
+        wait_replies[&1]["result"]["structuredContent"]["timedOut"],
+        true
+    );
+    assert_eq!(
+        wait_replies[&300]["result"]["structuredContent"]["timedOut"], true,
+        "T1: queued second wait must execute and reply cleanly after wait #1 finishes"
+    );
 
     drop(reader);
     drop(writer);
     stop_handle.stop();
     let _ = server_thread.join();
+    handle.shutdown();
+}
+
+#[test]
+fn f1_first_spawn_approval_and_shared_write_card_contract() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_dir, db, project) = open_test_db("sage-agents-f1");
+    let parent = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &parent,
+        "s-p",
+        "claude-code",
+        "claude-opus-5-5",
+        false,
+    );
+    let runner = Arc::new(RecordingRunner::new());
+    // Default supervisor keeps F1 spawn approval enabled (fail-closed).
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    let _sup_task = rt.spawn(supervisor.run());
+    let port = ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::AcceptEdits),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    );
+
+    // 1. First read-only spawn queues with WaitReason::SpawnApproval and starts 0 turns.
+    let first = port
+        .spawn_subthread(SpawnArgs {
+            client_request_id: Some("f1-first".into()),
+            title: "First ReadOnly".into(),
+            prompt: "Audit".into(),
+            role: Some("research".into()),
+            harness_id: Some("antigravity".into()),
+            model_id: Some("gemini-4-neon".into()),
+            effort: None,
+            access_mode: Some("readOnly".into()),
+            workspace_mode: Some("readOnly".into()),
+            wake: Some("always".into()),
+        })
+        .unwrap();
+    assert_eq!(first.subthread.state, SubthreadState::Queued);
+    assert_eq!(first.subthread.wait_reason, Some(WaitReason::SpawnApproval));
+    rt.block_on(handle.sync());
+    assert!(runner.started.lock().unwrap().is_empty());
+
+    // 2. "Allow for this chat" clears wait_reason and starts the child turn.
+    assert!(
+        rt.block_on(handle.approve_spawn(
+            project.clone(),
+            parent.clone(),
+            first.subthread.subthread_id.clone(),
+            true,
+        ))
+        .unwrap()
+    );
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 1);
+
+    // 3. Second read-only spawn on same parent dispatches immediately without approval card.
+    let second = port
+        .spawn_subthread(SpawnArgs {
+            client_request_id: Some("f1-second".into()),
+            title: "Second ReadOnly".into(),
+            prompt: "Inspect".into(),
+            role: Some("research".into()),
+            harness_id: Some("codex".into()),
+            model_id: Some("gpt-6.1-sol".into()),
+            effort: None,
+            access_mode: Some("readOnly".into()),
+            workspace_mode: Some("readOnly".into()),
+            wake: Some("always".into()),
+        })
+        .unwrap();
+    assert_eq!(second.subthread.wait_reason, None);
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 2);
+
+    // 4. Shared-folder write spawn ALWAYS requires approval even after "Allow for this chat".
+    let shared_write = port
+        .spawn_subthread(SpawnArgs {
+            client_request_id: Some("f1-shared-write".into()),
+            title: "Shared Writer".into(),
+            prompt: "Edit files".into(),
+            role: Some("implementation".into()),
+            harness_id: Some("claude-code".into()),
+            model_id: Some("claude-opus-5-5".into()),
+            effort: None,
+            access_mode: Some("acceptEdits".into()),
+            workspace_mode: Some("shared".into()),
+            wake: Some("always".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        shared_write.subthread.wait_reason,
+        Some(WaitReason::SpawnApproval)
+    );
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 2);
+
+    // 5. Declining transitions the queued spawn to Cancelled / spawnDeclined.
+    assert!(
+        rt.block_on(handle.decline_spawn(
+            project.clone(),
+            parent.clone(),
+            shared_write.subthread.subthread_id.clone(),
+        ))
+        .unwrap()
+    );
+    let declined = get_delegated_subthread(&db, &project, &shared_write.subthread.subthread_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(declined.state, SubthreadState::Cancelled);
+    assert_eq!(declined.state_reason.as_deref(), Some("spawnDeclined"));
     handle.shutdown();
 }

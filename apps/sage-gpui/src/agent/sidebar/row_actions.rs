@@ -287,6 +287,27 @@ impl AgentSidebar {
     }
 }
 
+pub(super) fn render_active_subagent_pill(count: u32, palette: SagePalette) -> AnyElement {
+    let label = if count == 1 {
+        "1 sub".to_owned()
+    } else {
+        format!("{count} subs")
+    };
+    div()
+        .flex_shrink_0()
+        .px(px(4.5))
+        .h(px(14.0))
+        .rounded(px(4.0))
+        .bg(palette.accent.opacity(0.14))
+        .flex()
+        .items_center()
+        .text_size(px(9.5))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(palette.accent_text)
+        .child(label)
+        .into_any_element()
+}
+
 pub(super) fn render_inbox_empty_state(
     state: Entity<crate::state::WorkbenchState>,
     filtered: bool,

@@ -533,11 +533,6 @@ fn sage_agents_spawn_and_message_tools_project_as_sagerun_subagent_rows() {
         ];
         for (id, ord, payload) in rows {
             let json_str = serde_json::to_string(&payload).unwrap();
-            let digest = format!(
-                "{:064x}",
-                0u128 // replaced below with real sha256
-            );
-            let _ = digest;
             use sha2::Digest as _;
             let real_digest: String = sha2::Sha256::digest(json_str.as_bytes())
                 .iter()
@@ -573,7 +568,7 @@ fn sage_agents_spawn_and_message_tools_project_as_sagerun_subagent_rows() {
         (
             "item-codex-msg",
             "sub-codex-2",
-            "sage-agents/sage_message_subthread",
+            "Sent follow-up to sub-agent",
         ),
         ("item-pi-spawn", "sub-pi-3", "Pi Worker"),
     ] {

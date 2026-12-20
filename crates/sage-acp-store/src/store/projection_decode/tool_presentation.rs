@@ -138,9 +138,10 @@ pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentat
             let child_id = extract_subthread_id(output_summary, input_summary)
                 .and_then(|id| SageActivityId::parse(id).ok())
                 .or(activity_id);
-            let display_label = extract_subthread_title(input_summary, output_summary)
-                .and_then(|t| SafeText::new("label", t).ok())
-                .unwrap_or(label);
+            let display_label =
+                extract_subthread_title(candidate_name, input_summary, output_summary)
+                    .and_then(|t| SafeText::new("label", t).ok())
+                    .unwrap_or(label);
             return Ok(ToolPresentation::Subagent {
                 label: display_label,
                 activity_id: child_id,

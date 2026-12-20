@@ -14,11 +14,11 @@ use super::bridge::reply;
 
 const AGENTS_PI_FRAME_BYTES: usize = 131_072;
 const MAX_IN_FLIGHT_AGENT_CALLS: usize = 8;
-const AGENTS_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const AGENTS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(in crate::runtime) struct PendingAgentCalls {
-    tx: SyncSender<(String, String)>,
-    rx: Receiver<(String, String)>,
+    tx: SyncSender<(String, String, String)>,
+    rx: Receiver<(String, String, String)>,
     in_flight: usize,
 }
 
@@ -43,10 +43,16 @@ impl PendingAgentCalls {
             .then(|| Instant::now() + AGENTS_POLL_INTERVAL)
     }
 
-    pub(super) fn drain_ready(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
+    pub(super) fn drain_ready(
+        &mut self,
+        is_tool_active: impl Fn(&str) -> bool,
+    ) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
         let mut egress = Vec::new();
-        while let Ok((id, payload)) = self.rx.try_recv() {
+        while let Ok((id, tool_call_id, payload)) = self.rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
+            if !is_tool_active(&tool_call_id) {
+                continue;
+            }
             egress.push(reply(&id, &payload, EgressToken::protocol_notification())?);
         }
         Ok(egress)
@@ -102,6 +108,7 @@ impl PiRuntime {
         }
         let tx = self.pending_agents.tx.clone();
         let reply_id = id.to_owned();
+        let tool_call_id = request.tool_call_id;
         let tool = request.tool;
         let args = request.args;
         if std::thread::Builder::new()
@@ -119,7 +126,7 @@ impl PiRuntime {
                     }))
                     .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"agent call failed\"}".into()),
                 };
-                let _ = tx.send((reply_id, payload));
+                let _ = tx.send((reply_id, tool_call_id, payload));
             })
             .is_err()
         {

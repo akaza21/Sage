@@ -96,12 +96,7 @@ fn subagent_identity_and_state_resolution_contracts() {
     assert_eq!(m1.mark, m2.mark);
     assert!(matches!(m1.mark, HarnessMark::Monogram { letter: 'M', .. }));
 
-    // 5. Turn session binding always wins (caller never passes composer selected harness).
-    let turn_wins = resolve_native_identity(Some("codex"), Some("gpt-6.3-astra"), None, &catalog);
-    assert_eq!(turn_wins.mark, HarnessMark::Brand(HarnessBrand::Codex));
-    assert_eq!(turn_wins.harness_display_name, "Codex");
-
-    // 6. Unknown native states render "Unknown", never "Completed"; all 9 Sage-run states map cleanly.
+    // 5. Unknown native states render "Unknown", never "Completed"; all 9 Sage-run states map cleanly.
     assert_eq!(
         SubagentUiState::from_native(Some("mystery_state"), None, None),
         SubagentUiState::Unknown

@@ -1,16 +1,18 @@
 //! Subagent transcript view types and bounded per-parent delegated subthread cache
 //! extracted from `state/types.rs` so `types.rs` stays under 400 non-comment lines.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use sage_acp_service::SubthreadView;
 use sage_acp_store::AcpChatPage;
-use sage_ui_model::{SubagentIdentity, SubagentUiState};
+use sage_ui_model::{ChatViewModel, SubagentIdentity, SubagentUiState};
 
 pub const MAX_SUBAGENT_DEPTH: usize = 16;
 pub const MAX_RIGHT_PANE_SUBAGENTS: usize = 8;
-pub const MAX_CACHED_DELEGATION_PARENTS: usize = 8;
+pub const MAX_CACHED_DELEGATION_PARENTS: usize = 32;
 pub const MAX_CACHED_SUBTHREADS_PER_PARENT: usize = 64;
+pub const SAGERUN_PAGE_TURNS: usize = 12;
 
 /// Active read-only subagent child transcript frame in `WorkbenchState::subagent_stack`
 /// or `WorkbenchState::right_pane_subagents` (`F2`, `PR-16b`).
@@ -28,20 +30,32 @@ pub struct SubagentTranscriptView {
     pub saved_parent_scroll_y: Option<f32>,
     pub saved_parent_following: bool,
     pub loading: bool,
+    pub load_in_flight: bool,
+    pub load_dirty: bool,
+    pub load_gen: u64,
     pub error: Option<String>,
     pub snapshot: Option<sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot>,
-    pub sagerun_page: Option<AcpChatPage>,
+    pub sagerun_page: Option<Arc<AcpChatPage>>,
+    pub sagerun_vm: Option<Arc<ChatViewModel>>,
+    pub sagerun_visible_turns: usize,
     pub snapshot_rev: u64,
 }
 
-/// Bounded per-parent cache of Sage-run `SubthreadView` rows (at most 8 parents x 64 rows),
-/// refreshed from SQLite on `BackendEvent::SubthreadsChanged` and visible-chat bootstrap.
+/// Bounded LRU per-parent cache of Sage-run `SubthreadView` rows (at most 32 parents x 64 rows),
+/// refreshed asynchronously off the UI thread on chat switch, bootstrap, and `SubthreadsChanged`.
 #[derive(Debug, Clone, Default)]
 pub struct DelegationViewCache {
     entries: VecDeque<(String, Vec<SubthreadView>)>,
+    in_flight: HashSet<String>,
+    dirty: HashSet<String>,
+    gens: HashMap<String, u64>,
 }
 
 impl DelegationViewCache {
+    pub fn contains(&self, parent_chat_id: &str) -> bool {
+        self.entries.iter().any(|(pid, _)| pid == parent_chat_id)
+    }
+
     pub fn get(&self, parent_chat_id: &str) -> &[SubthreadView] {
         self.entries
             .iter()
@@ -58,10 +72,34 @@ impl DelegationViewCache {
         {
             self.entries.remove(pos);
         }
-        if self.entries.len() >= MAX_CACHED_DELEGATION_PARENTS {
-            self.entries.pop_front();
+        if self.entries.len() >= MAX_CACHED_DELEGATION_PARENTS
+            && let Some((evicted, _)) = self.entries.pop_front()
+        {
+            self.gens.remove(&evicted);
         }
         self.entries.push_back((parent_chat_id, rows));
+    }
+
+    pub fn begin_load(&mut self, parent_chat_id: &str) -> Option<u64> {
+        if self.in_flight.contains(parent_chat_id) {
+            self.dirty.insert(parent_chat_id.to_owned());
+            return None;
+        }
+        self.in_flight.insert(parent_chat_id.to_owned());
+        self.dirty.remove(parent_chat_id);
+        let load_gen = self
+            .gens
+            .entry(parent_chat_id.to_owned())
+            .and_modify(|g| *g = g.wrapping_add(1))
+            .or_insert(1);
+        Some(*load_gen)
+    }
+
+    pub fn finish_load(&mut self, parent_chat_id: &str, load_gen: u64) -> (bool, bool) {
+        self.in_flight.remove(parent_chat_id);
+        let needs_follow_up = self.dirty.remove(parent_chat_id);
+        let is_latest = self.gens.get(parent_chat_id).copied() == Some(load_gen);
+        (is_latest, needs_follow_up)
     }
 
     pub fn find_child(&self, parent_chat_id: &str, child_chat_id: &str) -> Option<&SubthreadView> {

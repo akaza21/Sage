@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use sage_core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
@@ -11,10 +12,16 @@ use sage_workbench_store::{
     verify_queued_image_identity,
 };
 
-const MAX_PROMPTS: usize = 8;
+pub const MAX_DURABLE_QUEUED_PROMPTS: usize = 8;
+const MAX_PROMPTS: usize = MAX_DURABLE_QUEUED_PROMPTS;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
 const MAX_QUEUE_BYTES: usize = 512 * 1024;
 const MAX_ID_BYTES: usize = 512;
+
+fn queue_write_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -81,10 +88,64 @@ pub trait ChatQueueStore {
         prompts: &[DurableQueuedPrompt],
     ) -> AppResult<()>;
 
+    fn append_chat_queued_prompt(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        prompt: DurableQueuedPrompt,
+    ) -> AppResult<usize>;
+
     fn project_chat_queued_prompts(
         &self,
         project_id: &str,
     ) -> AppResult<HashMap<String, Vec<DurableQueuedPrompt>>>;
+}
+
+fn write_chat_queued_prompts_locked(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+    prompts: &[DurableQueuedPrompt],
+) -> AppResult<()> {
+    if !valid_id(project_id) || !valid_id(chat_id) {
+        return Err(AppError::InvalidRequest(
+            "Queued Chat owner is invalid".into(),
+        ));
+    }
+    let json = admitted_prompts(prompts)?;
+    let mut images = HashMap::new();
+    for prompt in prompts {
+        for context in prompt.attached_context.as_slice() {
+            if let AttachedContext::Image(image) = context
+                && images
+                    .insert(image.artifact_id.clone(), (prompt.id.as_str(), image))
+                    .is_some()
+            {
+                return Err(AppError::InvalidRequest(
+                    "Image artifact occurs in multiple queued prompts".into(),
+                ));
+            }
+        }
+    }
+    replace_chat_queued_prompts_store(
+        database,
+        project_id,
+        chat_id,
+        (!prompts.is_empty()).then_some(json.as_str()),
+        &images,
+        |stored| {
+            for prompt in prompts {
+                let unchanged = stored.get(&prompt.id).is_some_and(|before| {
+                    serde_json::to_value(prompt).is_ok_and(|now| &now == before)
+                });
+                if !unchanged {
+                    crate::attached_context::admit_browser_elements(&prompt.attached_context)
+                        .map_err(|refusal| AppError::InvalidRequest(refusal.message().into()))?;
+                }
+            }
+            Ok(())
+        },
+    )
 }
 
 impl ChatQueueStore for Database {
@@ -94,45 +155,51 @@ impl ChatQueueStore for Database {
         chat_id: &str,
         prompts: &[DurableQueuedPrompt],
     ) -> AppResult<()> {
+        let _guard = queue_write_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write_chat_queued_prompts_locked(self, project_id, chat_id, prompts)
+    }
+
+    fn append_chat_queued_prompt(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        prompt: DurableQueuedPrompt,
+    ) -> AppResult<usize> {
         if !valid_id(project_id) || !valid_id(chat_id) {
             return Err(AppError::InvalidRequest(
                 "Queued Chat owner is invalid".into(),
             ));
         }
-        let json = admitted_prompts(prompts)?;
-        let mut images = HashMap::new();
-        for prompt in prompts {
-            for context in prompt.attached_context.as_slice() {
-                if let AttachedContext::Image(image) = context
-                    && images
-                        .insert(image.artifact_id.clone(), (prompt.id.as_str(), image))
-                        .is_some()
-                {
-                    return Err(AppError::InvalidRequest(
-                        "Image artifact occurs in multiple queued prompts".into(),
-                    ));
-                }
-            }
-        }
-        replace_chat_queued_prompts_store(
+        let _guard = queue_write_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut prompts = load_project_queued_prompts_store(
             self,
             project_id,
-            chat_id,
-            (!prompts.is_empty()).then_some(json.as_str()),
-            &images,
-            |stored| {
-                for prompt in prompts {
-                    let unchanged = stored.get(&prompt.id).is_some_and(|before| {
-                        serde_json::to_value(prompt).is_ok_and(|now| &now == before)
-                    });
-                    if !unchanged {
-                        crate::attached_context::admit_browser_elements(&prompt.attached_context)
-                            .map_err(|refusal| AppError::InvalidRequest(refusal.message().into()))?;
-                    }
+            |_conn, _cid, json, _expected_images| {
+                if json.len() > MAX_QUEUE_BYTES {
+                    return Err(AppError::ResourceLimit(
+                        "Chat prompt queue exceeds 512 KiB".into(),
+                    ));
                 }
-                Ok(())
+                let existing: Vec<DurableQueuedPrompt> = serde_json::from_str(json)
+                    .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+                Ok(existing)
             },
-        )
+        )?
+        .remove(chat_id)
+        .unwrap_or_default();
+        if prompts.len() >= MAX_DURABLE_QUEUED_PROMPTS {
+            return Err(AppError::ResourceLimit(
+                "Chat prompt queue exceeds eight items".into(),
+            ));
+        }
+        prompts.push(prompt);
+        let pos = prompts.len();
+        write_chat_queued_prompts_locked(self, project_id, chat_id, &prompts)?;
+        Ok(pos)
     }
 
     fn project_chat_queued_prompts(

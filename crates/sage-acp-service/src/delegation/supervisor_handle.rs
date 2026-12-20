@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::runner::{ChildRunner, DelegationNoticeSink, DispatchReceipt};
+use super::spawn_approval::SpawnApprovalPolicy;
 use super::supervisor_wait::{WaitCancelToken, WaitContext, wait_for_subthreads};
 use super::wire::{DelegationError, DelegationErrorCode, WaitArgs, WaitResult};
 
@@ -59,6 +60,13 @@ pub(super) enum SupervisorCmd {
         reason: String,
         reply: oneshot::Sender<Vec<String>>,
     },
+    ApproveSpawn {
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+        allow_for_chat: bool,
+        reply: oneshot::Sender<Result<bool, DelegationError>>,
+    },
     Reconcile {
         missing_bindings: HashSet<String>,
         reply: oneshot::Sender<ReconcileReport>,
@@ -86,6 +94,7 @@ pub struct DelegationHandle {
     pub(super) active_children: Arc<Mutex<HashSet<String>>>,
     pub(super) runner: Arc<Mutex<Option<Arc<dyn ChildRunner>>>>,
     pub(super) notice_sink: Arc<Mutex<Option<DelegationNoticeSink>>>,
+    pub(super) spawn_approval: Arc<SpawnApprovalPolicy>,
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub(super) clock_offset_ms: Arc<AtomicU64>,
 }

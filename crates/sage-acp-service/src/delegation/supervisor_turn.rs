@@ -349,3 +349,48 @@ pub(super) fn parent_turn_is_terminal(
             )
         })
 }
+
+pub(super) fn poll_watchdog_deadlines(
+    handle: &DelegationHandle,
+    watchdog: &mut WatchdogTracker,
+    now: Instant,
+) -> Vec<(String, String)> {
+    let db = handle.database.clone();
+    watchdog
+        .poll_expired_with_state(now, |pid, cid| {
+            chat_turn_snapshot(&db, pid, cid)
+                .ok()
+                .map(|snap| snap.latest_turn_state.as_deref() == Some("waitingTool"))
+        })
+        .into_iter()
+        .filter_map(|action| apply_watchdog_action(handle, action))
+        .collect()
+}
+
+pub(super) fn reconcile_child_turn(
+    handle: &DelegationHandle,
+    watchdog: &mut WatchdogTracker,
+    project_id: &str,
+    child_chat_id: &str,
+    now: Instant,
+) -> Option<String> {
+    let tr = apply_child_turn_notice(&handle.database, watchdog, project_id, child_chat_id, now)?;
+    if tr.running {
+        handle.track_active_child(child_chat_id);
+    } else if tr.settled {
+        handle.untrack_active_child(child_chat_id);
+    }
+    if tr.clear_stalled {
+        set_stalled(handle, child_chat_id, false);
+    }
+    if tr.notify_waiters {
+        notify_waiters(handle, &tr.parent_chat_id);
+    }
+    if tr.settled {
+        prune_waiter_if_idle(handle, project_id, &tr.parent_chat_id);
+    }
+    if tr.notify_waiters || tr.settled || tr.schedule_wake {
+        notify_parent_ui(handle, project_id, &tr.parent_chat_id);
+    }
+    tr.schedule_wake.then_some(tr.parent_chat_id)
+}

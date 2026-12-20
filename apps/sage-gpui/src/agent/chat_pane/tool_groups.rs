@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
-use sage_ui_model::{HarnessMark, SubagentIdentity, SubagentOrigin};
+use sage_ui_model::{HarnessMark, SubagentIdentity};
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
@@ -178,25 +178,18 @@ fn collect_group_subagent_marks(
             ItemContent::ToolCall {
                 presentation:
                     ToolPresentation::Subagent {
+                        label,
                         activity_id,
                         origin: SubagentPresentationOrigin::SageRun,
                         ..
                     },
+                input_summary,
                 ..
-            } => activity_id
-                .as_ref()
-                .and_then(|aid| pane_ref.subagent_ctx.find_delegated(aid.as_str()))
-                .map(|view| pane_ref.subagent_ctx.resolve_sagerun(view))
-                .unwrap_or_else(|| SubagentIdentity {
-                    harness_id: None,
-                    mark: HarnessMark::from_harness(fallback_brand, "Agent", None),
-                    harness_display_name: "Agent".to_owned(),
-                    model_id: None,
-                    model_display_name: None,
-                    effort: None,
-                    source: sage_ui_model::IdentitySource::Requested,
-                    origin: SubagentOrigin::SageRun,
-                }),
+            } => pane_ref.subagent_ctx.resolve_sagerun_item_identity(
+                activity_id.as_ref().map(|a| a.as_str()),
+                input_summary.as_ref().map(|s| s.as_str()),
+                label.as_str(),
+            ),
             _ => {
                 let mut resolved = pane_ref.subagent_ctx.resolve_native(
                     item.session_id.as_str(),

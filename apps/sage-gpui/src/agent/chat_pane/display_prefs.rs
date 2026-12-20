@@ -121,6 +121,25 @@ pub fn shell_error_line(output: &str) -> Option<&str> {
         .find(|line| !line.is_empty() && !line.starts_with("Command exited with code "))
 }
 
+fn distinct_subagent_count(items: &[&ItemProjection]) -> usize {
+    let mut keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for item in items {
+        let key = match &item.content {
+            ItemContent::ToolCall {
+                presentation:
+                    ToolPresentation::Subagent {
+                        activity_id: Some(aid),
+                        ..
+                    },
+                ..
+            } => aid.as_str(),
+            _ => item.id.as_str(),
+        };
+        keys.insert(key);
+    }
+    keys.len()
+}
+
 pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
     let gated = |it: &&ItemProjection| it.tool_state == Some(ToolState::WaitingForApproval);
     if group.items.iter().any(gated) {
@@ -132,10 +151,22 @@ pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> Strin
             ToolFamily::Explored => format!("Exploring {} files…", group.items.len()),
             ToolFamily::Web => format!("Searching the web ({})…", group.items.len()),
             ToolFamily::Shell => format!("Running {} commands…", group.items.len()),
-            ToolFamily::Subagents => format!("Running {} subagents…", group.items.len()),
+            ToolFamily::Subagents => {
+                let n = distinct_subagent_count(&group.items);
+                if n == 1 {
+                    "Running 1 subagent…".into()
+                } else {
+                    format!("Running {n} subagents…")
+                }
+            }
             ToolFamily::Mcp => format!("Calling {} MCP tools…", group.items.len()),
             ToolFamily::Other => format!("Running {} tools…", group.items.len()),
         };
+    }
+    if group.family == ToolFamily::Subagents {
+        return group
+            .family
+            .group_label(distinct_subagent_count(&group.items));
     }
     if group.family == ToolFamily::Explored {
         let (mut reads, mut searches) = (0usize, 0usize);

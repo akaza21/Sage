@@ -507,18 +507,21 @@ export default function sageBridge(pi) {
       const agentSpecs = [
         [
           "sage_list_harnesses",
-          "List admitted Sage harnesses, their models, caller limits, and allowed access/workspace modes.",
+          "Inspect caller limits, admitted harnesses, models, and capabilities.",
           { type: "object", properties: {}, additionalProperties: false },
         ],
         [
           "sage_spawn_subthread",
-          "Spawn a child sub-agent chat on any admitted Sage harness. Completion wakes this chat automatically; do not poll.",
+          "Spawn a durable child sub-agent on an admitted harness. Completion wakes this chat automatically.",
           {
             type: "object",
             properties: {
-              clientRequestId: { type: "string" },
-              title: { type: "string" },
-              prompt: { type: "string" },
+              clientRequestId: {
+                type: "string",
+                pattern: "^[A-Za-z0-9._:-]{1,128}$",
+              },
+              title: { type: "string", minLength: 1, maxLength: 120 },
+              prompt: { type: "string", minLength: 1, maxLength: 16384 },
               role: {
                 type: "string",
                 enum: [
@@ -533,7 +536,17 @@ export default function sageBridge(pi) {
               harnessId: { type: "string" },
               modelId: { type: "string" },
               effort: { type: "string" },
-              accessMode: { type: "string" },
+              accessMode: {
+                type: "string",
+                enum: [
+                  "readOnly",
+                  "plan",
+                  "ask",
+                  "acceptEdits",
+                  "workspaceWrite",
+                  "auto",
+                ],
+              },
               workspaceMode: {
                 type: "string",
                 enum: ["readOnly", "shared", "worktree"],
@@ -546,13 +559,16 @@ export default function sageBridge(pi) {
         ],
         [
           "sage_message_subthread",
-          "Send a follow-up prompt to a child sub-agent (starts a turn, steers, or queues).",
+          "Send a follow-up prompt to an owned sub-agent via auto, steer, or queue delivery.",
           {
             type: "object",
             properties: {
-              clientRequestId: { type: "string" },
+              clientRequestId: {
+                type: "string",
+                pattern: "^[A-Za-z0-9._:-]{1,128}$",
+              },
               subthreadId: { type: "string" },
-              prompt: { type: "string" },
+              prompt: { type: "string", minLength: 1, maxLength: 16384 },
               delivery: { type: "string", enum: ["auto", "steer", "queue"] },
             },
             required: ["subthreadId", "prompt"],
@@ -561,7 +577,7 @@ export default function sageBridge(pi) {
         ],
         [
           "sage_list_subthreads",
-          "List delegated child sub-agents owned by this chat.",
+          "List child sub-agents owned by this chat.",
           {
             type: "object",
             properties: {
@@ -572,13 +588,13 @@ export default function sageBridge(pi) {
         ],
         [
           "sage_read_subthread",
-          "Read a child sub-agent's latest settled answer, paginated events, changed files, and artifacts.",
+          "Read bounded answer, paged events, changed files, and artifacts of an owned sub-agent.",
           {
             type: "object",
             properties: {
               subthreadId: { type: "string" },
               cursor: { type: ["string", "null"] },
-              maxBytes: { type: "integer" },
+              maxBytes: { type: "integer", minimum: 1024, maximum: 32768 },
               include: {
                 type: "array",
                 items: {
@@ -593,25 +609,28 @@ export default function sageBridge(pi) {
         ],
         [
           "sage_wait_subthread",
-          "Block until child sub-agents settle or need attention (only when this turn needs the result synchronously; never poll).",
+          "Block up to 30s until child sub-agents settle or need attention. Prefer automatic completion wakes over waiting.",
           {
             type: "object",
             properties: {
               subthreadIds: { type: "array", items: { type: "string" } },
               waitFor: { type: "string", enum: ["any", "all"] },
               until: { type: "string", enum: ["settled", "attention"] },
-              timeoutSecs: { type: "integer" },
+              timeoutSecs: { type: "integer", minimum: 1, maximum: 30 },
             },
             additionalProperties: false,
           },
         ],
         [
           "sage_cancel_subthread",
-          "Cancel a running child sub-agent and optionally its descendants.",
+          "Cancel an active owned sub-agent (and descendants by default).",
           {
             type: "object",
             properties: {
-              clientRequestId: { type: "string" },
+              clientRequestId: {
+                type: "string",
+                pattern: "^[A-Za-z0-9._:-]{1,128}$",
+              },
               subthreadId: { type: "string" },
               cascade: { type: "boolean" },
             },

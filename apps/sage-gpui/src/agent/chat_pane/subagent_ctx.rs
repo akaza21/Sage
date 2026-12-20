@@ -130,6 +130,68 @@ impl SubagentRenderCtx {
             &catalog,
         )
     }
+
+    /// Resolves a `SageRun` tool item's identity without ever inheriting the parent's brand (`D2`):
+    /// prefers the cached `SubthreadView`, then parses `harnessId`/`modelId`/`effort` from the
+    /// spawn tool's `input_summary`, falling back to a neutral monogram.
+    pub(in super::super) fn resolve_sagerun_item_identity(
+        &self,
+        child_id: Option<&str>,
+        input_summary: Option<&str>,
+        fallback_label: &str,
+    ) -> SubagentIdentity {
+        if let Some(view) = child_id.and_then(|cid| self.find_delegated(cid)) {
+            return self.resolve_sagerun(view);
+        }
+        if let Some((hid, mid, eff)) = parse_spawn_input_identity(input_summary) {
+            let catalog = self.catalog();
+            return resolve_sagerun_identity(
+                SageRunIdentityInput {
+                    harness_id: hid.as_deref(),
+                    brand: None,
+                    model_id: mid.as_deref(),
+                    model_display_name: None,
+                    effort: eff.as_deref(),
+                    identity_source: "requested",
+                },
+                &catalog,
+            );
+        }
+        SubagentIdentity {
+            harness_id: None,
+            mark: HarnessMark::from_harness(None, fallback_label, None),
+            harness_display_name: "Sub-agent".to_owned(),
+            model_id: None,
+            model_display_name: None,
+            effort: None,
+            source: IdentitySource::Requested,
+            origin: SubagentOrigin::SageRun,
+        }
+    }
+}
+
+fn parse_spawn_input_identity(
+    raw: Option<&str>,
+) -> Option<(Option<String>, Option<String>, Option<String>)> {
+    let text = raw?.trim();
+    if !text.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(text).ok()?;
+    let pick = |k: &str| {
+        val.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let hid = pick("harnessId");
+    let mid = pick("modelId");
+    let eff = pick("effort");
+    if hid.is_none() && mid.is_none() {
+        return None;
+    }
+    Some((hid, mid, eff))
 }
 
 pub(in super::super) struct SubagentToolRowInput<'a> {
@@ -158,50 +220,65 @@ pub(in super::super) fn render_subagent_tool_item(
 
     if input.origin == SubagentPresentationOrigin::SageRun {
         let child_id = input.activity_id.map(|a| a.as_str());
-        let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
-        let (role_label, identity, ui_state, state_reason, stalled) = if let Some(view) = delegated
-        {
-            (
-                view.title.as_str(),
-                input.subagent_ctx.resolve_sagerun(view),
-                SubagentUiState::from_sagerun(
-                    view.state.as_str(),
-                    view.wait_reason.map(|w| w.as_str()),
-                ),
-                view.state_reason.as_deref(),
-                view.stalled,
-            )
-        } else {
-            (
-                input.label,
-                SubagentIdentity {
-                    harness_id: None,
-                    mark: HarnessMark::from_harness(None, input.label, None),
-                    harness_display_name: "Agent".to_owned(),
-                    model_id: None,
-                    model_display_name: None,
-                    effort: None,
-                    source: IdentitySource::Requested,
-                    origin: SubagentOrigin::SageRun,
-                },
-                SubagentUiState::from_native(None, item.tool_state, Some(item.lifecycle)),
-                None,
-                false,
-            )
+        let input_summary = match &item.content {
+            ItemContent::ToolCall { input_summary, .. } => {
+                input_summary.as_ref().map(SafeText::as_str)
+            }
+            _ => None,
         };
+        let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
+        let is_followup = input.label.starts_with("Sent follow-up to");
+        let (role_label, identity, ui_state, state_reason, stalled, workspace_mode, access_mode) =
+            if let Some(view) = delegated {
+                let lbl = if is_followup {
+                    format!("Sent follow-up to {}", view.title)
+                } else {
+                    view.title.clone()
+                };
+                (
+                    lbl,
+                    input.subagent_ctx.resolve_sagerun(view),
+                    SubagentUiState::from_sagerun(
+                        view.state.as_str(),
+                        view.wait_reason.map(|w| w.as_str()),
+                    ),
+                    view.state_reason.as_deref(),
+                    view.stalled,
+                    Some(view.workspace_mode.as_str()),
+                    Some(view.access_mode.as_str()),
+                )
+            } else {
+                // D1/D2: never synthesize "Completed" from the spawn tool call before the child row loads.
+                (
+                    input.label.to_owned(),
+                    input.subagent_ctx.resolve_sagerun_item_identity(
+                        child_id,
+                        input_summary,
+                        input.label,
+                    ),
+                    SubagentUiState::Unknown,
+                    None,
+                    false,
+                    None,
+                    None,
+                )
+            };
         return render_subagent_row(
             &SubagentRowProps {
                 id: format!("sub-tool-{}-{item_id}", input.slot_tag),
                 parent_chat_id: input.chat_id,
                 item_id,
                 child_thread_id: child_id,
-                role_label,
+                role_label: &role_label,
                 summary: "",
                 identity,
                 ui_state,
                 state_reason,
                 stalled,
                 duration_tag: dur.as_deref(),
+                is_followup,
+                workspace_mode,
+                access_mode,
             },
             state,
             palette,
@@ -263,6 +340,9 @@ pub(in super::super) fn render_subagent_tool_item(
             state_reason: None,
             stalled: false,
             duration_tag: dur.as_deref(),
+            is_followup: false,
+            workspace_mode: None,
+            access_mode: None,
         },
         state,
         palette,

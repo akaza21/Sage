@@ -12,6 +12,8 @@ use tokio::time::Instant;
 use super::runner::{
     ChildOwnerRef, ChildRunner, ChildSteerRequest, ChildTurnRequest, DispatchReceipt, RunnerError,
 };
+use super::supervisor_handle::{DelegationHandle, SupervisorCmd};
+use super::supervisor_turn::notify_parent_ui;
 use super::watchdog::WatchdogTracker;
 use super::wire::{DelegationError, DelegationErrorCode};
 
@@ -314,5 +316,65 @@ fn map_runner_error(error: RunnerError) -> DelegationError {
         RunnerError::LaunchFailed(_) | RunnerError::Unavailable(_) => {
             DelegationError::new(DelegationErrorCode::Internal, "Sub-agent dispatch failed.")
         }
+    }
+}
+
+impl DelegationHandle {
+    pub fn set_spawn_approval_required(&self, required: bool) {
+        self.spawn_approval.set_required(required);
+    }
+
+    pub fn notify_parent_ui_change(&self, project_id: &str, parent_chat_id: &str) {
+        notify_parent_ui(self, project_id, parent_chat_id);
+    }
+
+    pub async fn approve_spawn(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+        allow_for_chat: bool,
+    ) -> Result<bool, DelegationError> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(SupervisorCmd::ApproveSpawn {
+                project_id,
+                parent_chat_id,
+                child_chat_id,
+                allow_for_chat,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| {
+                DelegationError::new(
+                    DelegationErrorCode::Internal,
+                    "Delegation supervisor unavailable",
+                )
+            })?;
+        rx.await.map_err(|_| {
+            DelegationError::new(
+                DelegationErrorCode::Internal,
+                "Delegation supervisor dropped reply",
+            )
+        })?
+    }
+
+    pub async fn decline_spawn(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+    ) -> Result<bool, DelegationError> {
+        let (_, cancelled) = self
+            .cancel_subthread(
+                project_id,
+                parent_chat_id,
+                child_chat_id,
+                false,
+                "spawnDeclined".into(),
+                true,
+            )
+            .await?;
+        Ok(!cancelled.is_empty())
     }
 }

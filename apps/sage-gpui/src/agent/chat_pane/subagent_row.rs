@@ -3,7 +3,10 @@
 
 #[path = "subagent_ctx.rs"]
 mod subagent_ctx;
+#[path = "subagent_parts.rs"]
+mod subagent_parts;
 pub(super) use subagent_ctx::{SubagentRenderCtx, SubagentToolRowInput, render_subagent_tool_item};
+pub(super) use subagent_parts::{render_mark_stack, render_sagerun_header_bar};
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
@@ -12,55 +15,11 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
-use sage_ui_model::{HarnessMark, SubagentIdentity, SubagentOrigin, SubagentUiState};
+use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-
-/// Renders an overlapped stack of up to 3 distinct `HarnessMark`s plus `+k` for R2 group headers.
-pub(super) fn render_mark_stack(
-    marks: &[HarnessMark],
-    size_px: f32,
-    palette: &SagePalette,
-) -> AnyElement {
-    let mut distinct: Vec<HarnessMark> = Vec::new();
-    for &mark in marks {
-        if !distinct.contains(&mark) {
-            distinct.push(mark);
-        }
-    }
-    if distinct.is_empty() {
-        distinct.push(HarnessMark::from_harness(None, "Agent", None));
-    }
-    let overflow = distinct.len().saturating_sub(3);
-    let mut row = h_flex().items_center().flex_shrink_0();
-    for (idx, mark) in distinct.into_iter().take(3).enumerate() {
-        let tile = div()
-            .flex_shrink_0()
-            .when(idx > 0, |d| d.ml(px(-4.0)))
-            .rounded(px((size_px * 0.35).max(3.0)))
-            .bg(palette.card)
-            .child(harness_mark(&mark, size_px, palette));
-        row = row.child(tile);
-    }
-    if overflow > 0 {
-        row = row.child(
-            div()
-                .ml(px(3.0))
-                .px(px(4.0))
-                .h(px(15.0))
-                .rounded(px(4.0))
-                .bg(palette.fill_soft)
-                .flex()
-                .items_center()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_muted)
-                .child(format!("+{overflow}")),
-        );
-    }
-    row.into_any_element()
-}
 
 /// Renders the unified 9-state / stalled status chip shared across R1 rows, R5 Overview,
 /// and Sage-run transcript headers.
@@ -132,11 +91,14 @@ pub(crate) fn render_subagent_status_chip(
             ),
         }
     };
+    let chip_id_str: SharedString = id.into();
+    let spin_id = SharedString::from(format!("{chip_id_str}-spin"));
+    let show_spinner = ui_state == SubagentUiState::Running && !stalled;
     let tip = state_reason
         .filter(|r| !r.trim().is_empty())
         .map(|r| format!("{label}: {r}"));
     h_flex()
-        .id(id.into())
+        .id(chip_id_str)
         .flex_shrink_0()
         .h(px(18.0))
         .px(px(6.0))
@@ -147,8 +109,13 @@ pub(crate) fn render_subagent_status_chip(
         .when_some(tip, |el, t| {
             el.tooltip(move |w, cx| Tooltip::new(t.clone()).build(w, cx))
         })
-        .when_some(dot_color, |el, c| {
-            el.child(div().size(px(5.5)).rounded_full().flex_shrink_0().bg(c))
+        .when(show_spinner, |el| {
+            el.child(render_spinner(spin_id, SpinnerSize::Xs, fg, true))
+        })
+        .when(!show_spinner, |el| {
+            el.when_some(dot_color, |inner, c| {
+                inner.child(div().size(px(5.5)).rounded_full().flex_shrink_0().bg(c))
+            })
         })
         .child(
             div()
@@ -173,10 +140,12 @@ pub(super) struct SubagentRowProps<'a> {
     pub state_reason: Option<&'a str>,
     pub stalled: bool,
     pub duration_tag: Option<&'a str>,
+    pub is_followup: bool,
+    pub workspace_mode: Option<&'a str>,
+    pub access_mode: Option<&'a str>,
 }
 
-/// Renders an inline clickable subagent delegation row (`PR-16b` R1):
-/// `[mark 14px] role/title · model badge · 9-state chip · (Sage-run non-settled: cancel) · chevron`.
+/// Renders an inline clickable subagent delegation row (`PR-16b` R1) and F1 spawn approval card.
 pub(super) fn render_subagent_row(
     props: &SubagentRowProps<'_>,
     state: &Entity<WorkbenchState>,
@@ -184,8 +153,14 @@ pub(super) fn render_subagent_row(
 ) -> AnyElement {
     let hover = palette.row_hover;
     let clickable = props.parent_chat_id.is_some() && props.child_thread_id.is_some();
-    let can_cancel =
-        props.identity.origin == SubagentOrigin::SageRun && props.ui_state.is_active() && clickable;
+    let needs_spawn_approval = props.identity.origin == SubagentOrigin::SageRun
+        && props.ui_state == SubagentUiState::WaitingSpawnApproval
+        && clickable;
+    let can_cancel = props.identity.origin == SubagentOrigin::SageRun
+        && props.ui_state.is_active()
+        && !needs_spawn_approval
+        && !props.is_followup
+        && clickable;
     let st = state.clone();
     let pid = props.parent_chat_id.map(str::to_owned);
     let iid = props.item_id.to_owned();
@@ -197,7 +172,9 @@ pub(super) fn render_subagent_row(
     let open_stalled = props.stalled;
     let dbg_id = props.id.clone();
     let tooltip_text = props.identity.tooltip();
-    let model_badge = props.identity.model_display_name.clone();
+    let model_badge = (!props.is_followup)
+        .then(|| props.identity.model_display_name.clone())
+        .flatten();
 
     let cancel_st = state.clone();
     let cancel_pid = props.parent_chat_id.map(str::to_owned);
@@ -205,10 +182,10 @@ pub(super) fn render_subagent_row(
     let cancel_id = SharedString::from(format!("{}-cancel", props.id));
     let chip_id = SharedString::from(format!("{}-chip", props.id));
 
-    h_flex()
+    let row = h_flex()
         .id(SharedString::from(props.id.clone()))
         .debug_selector(move || dbg_id.clone())
-        .h(px(28.0))
+        .h(px(if props.is_followup { 24.0 } else { 28.0 }))
         .px(px(6.0))
         .gap(px(6.0))
         .items_center()
@@ -237,15 +214,27 @@ pub(super) fn render_subagent_row(
                     }
                 })
         })
-        .child(harness_mark(&props.identity.mark, 14.0, palette))
+        .child(harness_mark(
+            &props.identity.mark,
+            if props.is_followup { 12.5 } else { 14.0 },
+            palette,
+        ))
         .child(
             div()
                 .flex_shrink_0()
-                .max_w(px(220.0))
+                .max_w(px(240.0))
                 .truncate()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_secondary)
+                .text_size(px(if props.is_followup { 12.0 } else { 12.5 }))
+                .font_weight(if props.is_followup {
+                    FontWeight::NORMAL
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if props.is_followup {
+                    palette.text_muted
+                } else {
+                    palette.text_secondary
+                })
                 .child(props.role_label.to_owned()),
         )
         .when_some(model_badge, |r, model| {
@@ -277,14 +266,16 @@ pub(super) fn render_subagent_row(
             )
         })
         .when(props.summary.trim().is_empty(), |r| r.child(div().flex_1()))
-        .child(render_subagent_status_chip(
-            chip_id,
-            props.ui_state,
-            props.state_reason,
-            props.stalled,
-            props.duration_tag,
-            palette,
-        ))
+        .when(!props.is_followup, |r| {
+            r.child(render_subagent_status_chip(
+                chip_id,
+                props.ui_state,
+                props.state_reason,
+                props.stalled,
+                props.duration_tag,
+                palette,
+            ))
+        })
         .when(can_cancel, |r| {
             r.child(
                 h_flex()
@@ -322,6 +313,23 @@ pub(super) fn render_subagent_row(
                     .size(px(11.0))
                     .text_color(palette.text_dim),
             )
-        })
-        .into_any_element()
+        });
+
+    if !needs_spawn_approval {
+        return row.into_any_element();
+    }
+    let is_shared_write = props.workspace_mode == Some("shared")
+        && !matches!(props.access_mode, None | Some("readOnly" | "plan"));
+    match (props.parent_chat_id, props.child_thread_id) {
+        (Some(parent), Some(child)) => subagent_parts::wrap_spawn_approval_card(
+            row.into_any_element(),
+            &props.id,
+            parent,
+            child,
+            is_shared_write,
+            state,
+            palette,
+        ),
+        _ => row.into_any_element(),
+    }
 }

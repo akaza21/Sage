@@ -30,8 +30,9 @@ pub use self::presets::{
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
-    harness_brand_icon, list_embedded_harness_svgs, load_embedded_harness_svg, sage_mark_icon,
-    split_ring_bot_svg_path, split_ring_top_svg_path, split_ring_track_svg_path,
+    harness_brand_icon, list_embedded_harness_svgs, load_embedded_harness_svg,
+    monogram_tile_colors, sage_mark_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
+    split_ring_track_svg_path,
 };
 
 /// Canonical harness mark renderer (`CROSS-HARNESS-MCP-SPEC` §3.3 R0): renders official brand
@@ -52,6 +53,17 @@ pub fn harness_mark(
         sage_ui_model::HarnessMark::Monogram { .. } => palette.text_muted,
     };
     crate::theme_icons::render_harness_mark(mark, size_px, color, palette.is_dark)
+}
+
+/// Like `harness_mark`, preserving a caller-chosen monochrome tint for curated SVG marks while
+/// still deriving monogram polarity strictly from `palette.is_dark` (`M1`).
+pub fn harness_mark_tinted(
+    mark: &sage_ui_model::HarnessMark,
+    size_px: f32,
+    tint: gpui::Hsla,
+    palette: &SagePalette,
+) -> gpui::AnyElement {
+    crate::theme_icons::render_harness_mark(mark, size_px, tint, palette.is_dark)
 }
 
 /// Bundled variable-weight Google Sans Flex (`wght` 1..1000, OFL-1.1).

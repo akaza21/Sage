@@ -5,24 +5,23 @@
 //! (honoring max 2 center panes / never auto-split).
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollDelta,
+    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, point, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
-use sage_ui_model::{ChatViewModelCache, HarnessMark, SubagentOrigin};
+use sage_ui_model::{HarnessMark, SubagentOrigin};
 
 use super::ChatPane;
 use super::earlier_turns::compute_scroll_offset_after_top_change;
 use super::subagent_project::{
     CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key,
 };
-use super::subagent_row::render_subagent_status_chip;
+use super::subagent_row::render_sagerun_header_bar;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
-use crate::state::SubagentTranscriptView;
-use crate::theme::{SagePalette, harness_mark};
+use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
+use crate::theme::SagePalette;
 
 const SUBAGENT_TOP_LOAD_PX: f32 = 160.0;
 
@@ -51,98 +50,6 @@ pub(super) fn render_right_pane_subagent(
         .debug_selector(|| "right-pane-subagent".into())
         .size_full()
         .child(body)
-        .into_any_element()
-}
-
-fn render_sagerun_header_bar(
-    view: &SubagentTranscriptView,
-    state: &Entity<crate::state::WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let tip = view.identity.tooltip();
-    let model = view.identity.model_display_name.clone();
-    let open_st = state.clone();
-    let project_id = view.project_id.clone();
-    let parent_id = view.parent_chat_id.clone();
-    let child_id = view.child_thread_id.clone();
-    let hover = palette.row_hover;
-
-    h_flex()
-        .id(SharedString::from(format!(
-            "subagent-sagerun-hdr-{}",
-            view.child_thread_id
-        )))
-        .flex_shrink_0()
-        .h(px(36.0))
-        .px(px(12.0))
-        .gap(px(8.0))
-        .items_center()
-        .border_b_1()
-        .border_color(palette.hairline)
-        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-        .child(harness_mark(&view.identity.mark, 14.0, palette))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(view.role_label.clone()),
-        )
-        .when_some(model, |bar, m| {
-            bar.child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(150.0))
-                    .truncate()
-                    .h(px(18.0))
-                    .px(px(6.0))
-                    .rounded(px(5.0))
-                    .bg(palette.fill_soft)
-                    .flex()
-                    .items_center()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_muted)
-                    .child(m),
-            )
-        })
-        .child(render_subagent_status_chip(
-            format!("sub-hdr-chip-{}", view.child_thread_id),
-            view.ui_state,
-            view.state_reason.as_deref(),
-            view.stalled,
-            None,
-            palette,
-        ))
-        .when_some(project_id, |bar, pid| {
-            bar.child(
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "subagent-open-as-chat-{}",
-                        view.child_thread_id
-                    )))
-                    .h(px(24.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .bg(palette.fill_soft)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_secondary)
-                    .on_click(move |_, _, cx| {
-                        open_st.update(cx, |s, cx| {
-                            s.open_sagerun_subthread_as_chat(&pid, &parent_id, &child_id, cx);
-                        });
-                    })
-                    .child("Open as chat"),
-            )
-        })
         .into_any_element()
 }
 
@@ -197,9 +104,7 @@ pub(super) fn render_subagent_transcript_view(
                 .text_color(palette.text_muted)
                 .child(err.to_owned()),
         );
-    } else if let Some(page) = view.sagerun_page.as_ref() {
-        let mut cache = ChatViewModelCache::new();
-        let vm = cache.apply_page(page).clone();
+    } else if let (Some(page), Some(vm)) = (view.sagerun_page.as_ref(), view.sagerun_vm.as_ref()) {
         let turns: Vec<_> = vm
             .turns
             .iter()
@@ -216,8 +121,47 @@ pub(super) fn render_subagent_transcript_view(
                     .child("This subagent has no recorded turns yet."),
             );
         } else {
+            let visible = view.sagerun_visible_turns.max(SAGERUN_PAGE_TURNS);
+            let start = total.saturating_sub(visible);
+            if start > 0 {
+                let st_earlier = pane_ref.state.clone();
+                let cid_earlier = view.child_thread_id.clone();
+                let rp_id = match pane_ref.state.read(cx).right_pane_lens {
+                    crate::state::RightPaneLens::Subagent(id)
+                        if pane_ref.slot == super::ChatSlot::RightSubagent =>
+                    {
+                        Some(id)
+                    }
+                    _ => None,
+                };
+                let hover = palette.row_hover;
+                body = body.child(
+                    h_flex()
+                        .id("subagent-sagerun-load-earlier")
+                        .debug_selector(|| "subagent-sagerun-load-earlier".into())
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .mx_auto()
+                        .rounded(px(8.0))
+                        .bg(palette.subcard)
+                        .border_1()
+                        .border_color(palette.hairline)
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(12.0))
+                        .text_color(palette.text_secondary)
+                        .on_click(move |_, _, cx| {
+                            st_earlier.update(cx, |s, cx| {
+                                s.load_earlier_sagerun_turns(&cid_earlier, rp_id, cx);
+                            });
+                        })
+                        .child(format!("Load earlier turns ({start} earlier)")),
+                );
+            }
             let mut base_item_idx = 0usize;
-            for (idx, (tvm, proj)) in turns.into_iter().enumerate() {
+            for (idx, (tvm, proj)) in turns.into_iter().enumerate().skip(start) {
                 let turn_sel = format!("sub-turn-row-{}", proj.id.as_str());
                 body = body.child(
                     div()
