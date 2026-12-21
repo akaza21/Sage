@@ -11,36 +11,37 @@ use gpui::{
 use gpui_component::v_flex;
 
 use super::hit_index::{
-    DiagramHitBox, DiagramHitIndex, SUBGRAPH_LOD_SCALE_THRESHOLD, pointer_to_svg_point,
+    DiagramHitBox, DiagramHitIndex, HitBoxKind, SUBGRAPH_LOD_SCALE_THRESHOLD, pointer_to_svg_point,
     should_show_hover_callout,
 };
+pub use super::stage_callout::{
+    CALLOUT_CURSOR_GAP_PX, CALLOUT_MARGIN_PX, CALLOUT_MAX_HEIGHT_PX, CALLOUT_MAX_WIDTH_PX,
+    compute_callout_rect, layout_callout_card,
+};
 use super::text_overlay::map_svg_point_to_box;
-use super::zoom_pan::DRAG_THRESHOLD_PX;
 use crate::popover::BoundsCell;
 use crate::theme::{SagePalette, UI_FONT_FAMILY};
 
-pub const CALLOUT_MARGIN_PX: f32 = 8.0;
-pub const CALLOUT_CURSOR_GAP_PX: f32 = 14.0;
-pub const CALLOUT_MAX_WIDTH_PX: f32 = 280.0;
-const CALLOUT_MAX_LINES: usize = 6;
 const LOD_PILL_H: f32 = 18.0;
 const LOD_PAD_X: f32 = 6.0;
 const LOD_FONT_PX: f32 = 10.5;
 
-/// Per-stage hover, callout quadrant, image bounds, and 4 px drag-hysteresis interaction state.
+/// Per-stage hover, callout quadrant, image bounds, content generation, and click-focus state.
+/// Drag hysteresis (`DRAG_THRESHOLD_PX`) lives solely in `ZoomPanState`.
 #[derive(Default)]
 pub struct StageInteractionState {
     pub image_bounds: BoundsCell,
     pub hovered_idx: Option<usize>,
     pub hover_stage_pos: Option<(f32, f32)>,
     pub hover_quadrant: Option<(bool, bool)>,
-    pub press_origin: Option<(f32, f32)>,
-    pub drag_moved: bool,
+    pub just_focused_from_fit: bool,
+    pub content_key: u64,
 }
 
 fn bounds_rect(b: Bounds<Pixels>) -> ((f32, f32), (f32, f32)) {
+    let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
     (
-        (f32::from(b.origin.x), f32::from(b.origin.y)),
+        (ox, oy),
         (f32::from(b.size.width), f32::from(b.size.height)),
     )
 }
@@ -48,31 +49,16 @@ fn bounds_rect(b: Bounds<Pixels>) -> ((f32, f32), (f32, f32)) {
 impl StageInteractionState {
     pub fn clear_hover(&mut self) -> bool {
         let had = self.hovered_idx.take().is_some();
-        self.hover_stage_pos = None;
-        self.hover_quadrant = None;
+        (self.hover_stage_pos, self.hover_quadrant) = (None, None);
         had
     }
 
-    pub fn begin_press(&mut self, x: f32, y: f32) {
-        self.press_origin = (x.is_finite() && y.is_finite()).then_some((x, y));
-        self.drag_moved = false;
-    }
-
-    pub fn record_move_during_press(&mut self, x: f32, y: f32) -> bool {
-        if !self.drag_moved
-            && let Some((ox, oy)) = self.press_origin
-            && x.is_finite()
-            && y.is_finite()
-            && (x - ox).hypot(y - oy) > DRAG_THRESHOLD_PX
-        {
-            self.drag_moved = true;
+    pub fn sync_content_key(&mut self, key: u64) {
+        if self.content_key != key {
+            self.content_key = key;
+            self.just_focused_from_fit = false;
+            self.clear_hover();
         }
-        self.drag_moved
-    }
-
-    pub fn end_press(&mut self) -> bool {
-        self.press_origin = None;
-        std::mem::replace(&mut self.drag_moved, false)
     }
 
     /// Updates hovered hit-box index and callout anchor. Returns `true` ONLY when `hovered_idx`
@@ -103,14 +89,14 @@ impl StageInteractionState {
         if self.hovered_idx == Some(idx) && self.hover_quadrant == Some(quad) {
             return false;
         }
-        self.hovered_idx = Some(idx);
-        self.hover_stage_pos = Some(sp);
-        self.hover_quadrant = Some(quad);
+        (self.hovered_idx, self.hover_stage_pos, self.hover_quadrant) =
+            (Some(idx), Some(sp), Some(quad));
         true
     }
 }
 
-/// Resolves the `100%` intrinsic center `(cx, cy)` of the hit box under `window_pos`, if any.
+/// Resolves the `100%` intrinsic focus target under `window_pos`: box center for `Node`/`Note`/
+/// `EdgeLabel`, and exact clicked SVG point `(ux, uy)` for `Subgraph` empty-space clicks.
 pub fn hit_intrinsic_center_at(
     hit_index: &DiagramHitIndex,
     image_bounds: Option<Bounds<Pixels>>,
@@ -120,54 +106,13 @@ pub fn hit_intrinsic_center_at(
     let (origin, sz) = bounds_rect(image_bounds?);
     let (ux, uy) = pointer_to_svg_point(window_pos, origin, sz, hit_index.viewbox)?;
     let (_, hb) = hit_index.hit_test(ux, uy)?;
-    Some(hit_index.box_center_in_intrinsic(hb, base_size))
+    Some(match hb.kind {
+        HitBoxKind::Subgraph => hit_index.svg_point_to_intrinsic(ux, uy, base_size),
+        _ => hit_index.box_center_in_intrinsic(hb, base_size),
+    })
 }
 
-fn pick_axis(cursor: f32, size: f32, extent: f32, margin: f32) -> f32 {
-    let after = cursor + CALLOUT_CURSOR_GAP_PX;
-    let before = cursor - CALLOUT_CURSOR_GAP_PX - size;
-    let raw = if after + size <= extent - margin {
-        after
-    } else if before >= margin {
-        before
-    } else if (extent - cursor) >= cursor {
-        after
-    } else {
-        before
-    };
-    raw.clamp(margin, (extent - margin - size).max(margin))
-}
-
-/// Pure callout placement clamped strictly inside `stage_size` with `8 px` margin,
-/// auto-flipping across cursor quadrants so it never clips on desktop or narrow stages.
-pub fn compute_callout_rect(
-    stage_pos: (f32, f32),
-    stage_size: (f32, f32),
-    card_size: (f32, f32),
-) -> (f32, f32, f32, f32) {
-    let (sw, sh) = (stage_size.0.max(1.0), stage_size.1.max(1.0));
-    let m = CALLOUT_MARGIN_PX.min(sw * 0.25).min(sh * 0.25);
-    let cw = card_size.0.clamp(1.0, (sw - m * 2.0).max(1.0));
-    let ch = card_size.1.clamp(1.0, (sh - m * 2.0).max(1.0));
-    let px_c = if stage_pos.0.is_finite() {
-        stage_pos.0
-    } else {
-        sw * 0.5
-    };
-    let py_c = if stage_pos.1.is_finite() {
-        stage_pos.1
-    } else {
-        sh * 0.5
-    };
-    (
-        pick_axis(px_c, cw, sw, m),
-        pick_axis(py_c, ch, sh, m),
-        cw,
-        ch,
-    )
-}
-
-fn shape_truncated_label(
+fn shape_lod_line(
     text: &str,
     max_w: f32,
     font: Font,
@@ -191,21 +136,18 @@ fn shape_truncated_label(
     if f32::from(full.width) <= max_w {
         return full;
     }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut lo, mut hi) = (1usize, chars.len());
+    let cs: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0usize, cs.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        let cand: String = chars[..mid].iter().collect::<String>() + "…";
+        let cand: String = cs[..mid].iter().collect::<String>() + "…";
         if f32::from(shape(cand, w).width) <= max_w {
             lo = mid;
         } else {
             hi = mid - 1;
         }
     }
-    shape(
-        chars[..lo.min(chars.len())].iter().collect::<String>() + "…",
-        w,
-    )
+    shape(cs[..lo].iter().collect::<String>() + "…", w)
 }
 
 fn paint_box(r: Bounds<Pixels>, rad: f32, bg: Hsla, bw: f32, b: Hsla, w: &mut gpui::Window) {
@@ -220,7 +162,7 @@ fn paint_box(r: Bounds<Pixels>, rad: f32, bg: Hsla, bw: f32, b: Hsla, w: &mut gp
 }
 
 /// Paints hovered hit-box accent highlight (`< 9.5 CSS px`) and crisp native `10.5 px` Semibold
-/// subgraph-title LOD pill badges (`< 0.45`) inside the `(display_w, display_h)` image box.
+/// subgraph-title LOD pill badges (`< 0.45`) strictly within each badge's reserved `width`.
 pub fn render_hit_highlight_and_lod_overlay(
     hit_index: Arc<DiagramHitIndex>,
     hovered_idx: Option<usize>,
@@ -249,15 +191,16 @@ pub fn render_hit_highlight_and_lod_overlay(
                     ..p.popover
                 };
                 for b in hit_index.visible_subgraph_lod_badges(effective_scale, bs) {
-                    let max_tw = (b.max_w - LOD_PAD_X * 2.0).max(16.0);
-                    let sh = shape_truncated_label(
+                    let sh = shape_lod_line(
                         &b.label,
-                        max_tw,
+                        (b.width - LOD_PAD_X * 2.0).max(8.0),
                         font.clone(),
                         p.text_primary,
                         window,
                     );
-                    let pw = (f32::from(sh.width) + LOD_PAD_X * 2.0).clamp(24.0, b.max_w.max(24.0));
+                    let pw = (f32::from(sh.width) + LOD_PAD_X * 2.0)
+                        .min(b.width)
+                        .max(20.0_f32.min(b.width));
                     let (x0, y0) = (bo.0 + b.x, bo.1 + b.y);
                     let r = Bounds::new(point(px(x0), px(y0)), size(px(pw), px(LOD_PILL_H)));
                     paint_box(r, 4.5, bg, 1.0, p.hairline_strong, window);
@@ -287,31 +230,8 @@ pub fn render_hit_highlight_and_lod_overlay(
     .into_any_element()
 }
 
-fn format_callout_lines(title: &str) -> Vec<String> {
-    let mut lines: Vec<String> = title
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            if l.chars().count() > 140 {
-                format!("{}…", l.chars().take(139).collect::<String>())
-            } else {
-                l.to_owned()
-            }
-        })
-        .collect();
-    if lines.len() > CALLOUT_MAX_LINES {
-        lines.truncate(CALLOUT_MAX_LINES);
-        if let Some(last) = lines.last_mut() {
-            last.push('…');
-        }
-    }
-    lines
-}
-
 /// Renders the non-interactive floating native GPUI callout card clamped inside `stage_size`
-/// (zero pointer interception). Shows optional parent subgraph eyebrow, crisp `12.5 px` body
-/// (max 280 px wide, up to 6 lines), and `"Click to focus 100%"` hint only in Fit mode.
+/// with hard `max_h` + `overflow_hidden` (zero pointer interception).
 pub fn render_hover_callout_card(
     hb: &DiagramHitBox,
     stage_pos: (f32, f32),
@@ -319,38 +239,20 @@ pub fn render_hover_callout_card(
     fit_mode: bool,
     p: SagePalette,
 ) -> AnyElement {
-    let lines = format_callout_lines(&hb.title);
-    let eyebrow = hb
+    let eb = hb
         .parent_subgraph
         .as_deref()
         .filter(|s| !s.is_empty() && *s != hb.title.as_str());
-    let max_c = lines
-        .iter()
-        .map(|l| l.chars().count())
-        .chain(eyebrow.map(|s| s.chars().count()))
-        .chain(fit_mode.then_some(20))
-        .max()
-        .unwrap_or(10);
-    let est_w = (max_c as f32 * 7.2 + 24.0).clamp(112.0, CALLOUT_MAX_WIDTH_PX);
-    let per_line = ((est_w - 20.0) / 7.0).max(12.0);
-    let wrapped: f32 = lines
-        .iter()
-        .map(|l| (l.chars().count() as f32 / per_line).ceil().max(1.0))
-        .sum::<f32>()
-        .min(CALLOUT_MAX_LINES as f32);
-    let extra_h =
-        (if eyebrow.is_some() { 16.0 } else { 0.0 }) + (if fit_mode { 16.0 } else { 0.0 });
-    let (left, top, clamped_w, _) = compute_callout_rect(
-        stage_pos,
-        stage_size,
-        (est_w, 16.0 + wrapped * 16.5 + extra_h),
-    );
+    let ((left, top, cw, ch), lines) = layout_callout_card(hb, stage_pos, stage_size, fit_mode);
     v_flex()
         .debug_selector(|| "diag-hover-callout".to_owned())
         .absolute()
         .left(px(left))
         .top(px(top))
-        .max_w(px(clamped_w))
+        .w(px(cw))
+        .max_w(px(cw))
+        .max_h(px(ch))
+        .overflow_hidden()
         .px(px(10.0))
         .py(px(7.0))
         .gap(px(3.0))
@@ -359,7 +261,7 @@ pub fn render_hover_callout_card(
         .border_1()
         .border_color(p.hairline_strong)
         .shadow_md()
-        .when_some(eyebrow, |c, parent| {
+        .when_some(eb, |c, parent| {
             c.child(
                 div()
                     .text_size(px(10.5))
@@ -374,6 +276,7 @@ pub fn render_hover_callout_card(
                 .text_size(px(12.5))
                 .line_height(px(16.5))
                 .text_color(p.text_primary)
+                .truncate()
                 .child(line)
         }))
         .when(fit_mode, |c| {

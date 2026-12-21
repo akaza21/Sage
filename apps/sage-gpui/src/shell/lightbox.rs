@@ -112,8 +112,8 @@ impl RenderOnce for LightboxView {
                 t.menu_open = false;
             });
             st_vp.update(cx, |s, _| {
+                s.interaction.just_focused_from_fit = false;
                 s.interaction.clear_hover();
-                s.interaction.end_press();
                 if let Some((nw, nh)) = open_natural
                     && current.diagram_source.is_some()
                 {

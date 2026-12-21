@@ -8,10 +8,12 @@ mod card;
 pub mod export;
 pub mod highlight;
 pub mod hit_index;
+mod hit_index_extract;
 mod markdown;
 pub mod normalize;
 mod raster;
 mod sanitize;
+mod stage_callout;
 pub mod stage_interactions;
 mod svg_safe;
 mod svg_theme;
@@ -25,7 +27,6 @@ pub mod zoom_pan;
 pub mod zoom_stage;
 
 use std::fmt;
-use std::sync::Arc;
 
 use mermaid_rs_renderer::{
     DiagramKind, LayoutConfig, Theme, compute_layout, parse_mermaid_strict, render_svg,
@@ -46,12 +47,6 @@ pub use card::{
 pub use export::{
     encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
     prepare_export_svg,
-};
-pub use hit_index::{
-    CALLOUT_MAX_FONT_CSS_PX, DiagramHitBox, DiagramHitIndex, DiagramSubgraphBadge, HitBoxKind,
-    MAX_HIT_BOXES, MAX_SUBGRAPH_LOD_BADGES, PlacedLodBadge, SUBGRAPH_LOD_MIN_SCREEN_H,
-    SUBGRAPH_LOD_MIN_SCREEN_W, SUBGRAPH_LOD_SCALE_THRESHOLD, build_hit_index, pointer_to_svg_point,
-    should_show_hover_callout,
 };
 pub use markdown::{
     JumpAnchorSlot, SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram,
@@ -75,14 +70,23 @@ pub use raster::{
     viewport_raster_debounce_ms, viewport_zoom_key,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
-pub use stage_interactions::*;
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
-pub use text_extract::*;
-pub use text_overlay::*;
+pub use text_extract::{
+    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, NATIVE_TEXT_MIN_CSS_PX, TextAnchor,
+    TextBaseline, extract_layout_text_bounds, split_shapes_and_text_runs,
+};
+pub use text_overlay::{
+    ViewportImageCrop, compute_overlay_font_px, compute_run_paint_origin,
+    cropped_image_display_box, map_svg_point_to_box, render_image_with_optional_overlay,
+    render_native_text_overlay, resolve_overlay_font_weight, should_use_native_text_overlay,
+};
 pub use viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
 };
-pub use viewport_pool::*;
+pub use viewport_pool::{
+    ViewportRasterRequest, compute_artifact_stage_plan, release_all_viewport_rasters,
+    release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
+};
 pub use viewport_raster::{
     MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, cached_parsed_svg_bytes,
     clear_parsed_svg_cache, parsed_svg_cache_stats,
@@ -102,7 +106,7 @@ pub struct RenderedDiagram {
     pub height: f32,
     pub kind: &'static str,
     pub text_boxes: Vec<(f32, f32, f32, f32)>,
-    pub hit_index: Option<Arc<DiagramHitIndex>>,
+    pub hit_index: Option<std::sync::Arc<hit_index::DiagramHitIndex>>,
 }
 
 /// Typed errors produced by the pure-Rust Mermaid renderer.
@@ -180,6 +184,11 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
             &mut t.text_color,
             &mut t.git_commit_label_color,
             &mut t.git_tag_label_color,
+        ],
+        &hex.text,
+    );
+    set_all(
+        &mut [
             &mut t.pie_title_text_color,
             &mut t.pie_section_text_color,
             &mut t.pie_legend_text_color,
@@ -315,25 +324,14 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
                 if detected_kind.is_none() {
-                    MermaidError::Unsupported(
-                        header
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or(header)
-                            .to_owned(),
-                    )
+                    let tok = header.split_whitespace().next().unwrap_or(header);
+                    MermaidError::Unsupported(tok.to_owned())
                 } else {
                     MermaidError::Parse(err.to_string())
                 }
             })?;
             normalize::normalize_parsed_graph(&mut parsed.graph);
-            if parsed
-                .graph
-                .block
-                .as_ref()
-                .and_then(|b| b.columns)
-                .is_some_and(|c| c > MAX_BLOCK_COLUMNS)
-            {
+            if parsed.graph.block.as_ref().and_then(|b| b.columns) > Some(MAX_BLOCK_COLUMNS) {
                 return Err(MermaidError::Parse(format!(
                     "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
                 )));
@@ -342,14 +340,14 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
             let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
             raster::tighten_graph_layout_bounds(&mut layout);
             let text_boxes = text_extract::extract_layout_text_bounds(&layout);
-            let raw_svg = render_svg(&layout, &theme, &cfg);
-            let svg = inject_mermaid_theme_css(&raw_svg, dark);
-            let hit_index = hit_index::build_hit_index_for_svg(&layout, &svg).map(Arc::new);
-            let fallback_kind = match parsed.graph.kind {
-                DiagramKind::Flowchart => "Flowchart",
-                _ => "Mermaid",
+            let svg = inject_mermaid_theme_css(&render_svg(&layout, &theme, &cfg), dark);
+            let hit_index = hit_index::build_hit_index_for_svg(&layout, &svg);
+            let fb = if parsed.graph.kind == DiagramKind::Flowchart {
+                "Flowchart"
+            } else {
+                "Mermaid"
             };
-            Ok::<_, MermaidError>((svg, fallback_kind, text_boxes, hit_index))
+            Ok::<_, MermaidError>((svg, fb, text_boxes, hit_index))
         }))
         .unwrap_or_else(|_| {
             Err(MermaidError::Parse(
@@ -359,8 +357,9 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
     validate_diagram_svg(svg.as_bytes(), false).map_err(MermaidError::UnsafeSvg)?;
     let (width, height) = parse_svg_dimensions(&svg);
     let kind = detect_mermaid_kind(source).unwrap_or(fallback_kind);
+    let svg = svg.into_bytes();
     Ok(RenderedDiagram {
-        svg: svg.into_bytes(),
+        svg,
         width,
         height,
         kind,

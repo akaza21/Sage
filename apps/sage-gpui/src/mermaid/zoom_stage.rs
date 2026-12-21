@@ -20,8 +20,7 @@ use super::stage_interactions::{
 };
 use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
 use super::zoom_pan::{
-    MAX_ZOOM, MIN_ZOOM, ZoomControlsSpec, ZoomPanState, artifact_stage_height,
-    render_zoom_controls, scroll_event_zoom_lines,
+    ZoomControlsSpec, ZoomPanState, artifact_stage_height, render_zoom_controls,
 };
 use crate::theme::SagePalette;
 
@@ -71,6 +70,7 @@ fn zoom_btn_action(
     move |cx| {
         st.update(cx, |s, cx| {
             f(&mut s.viewport);
+            s.interaction.just_focused_from_fit = false;
             s.interaction.clear_hover();
             s.bump_discrete_zoom();
             cx.notify();
@@ -112,6 +112,52 @@ fn stage_dims(bounds: Option<Bounds<Pixels>>, fallback: (f32, f32)) -> (f32, f32
         .unwrap_or(fallback)
 }
 
+fn clear_stage_hover(st: &Entity<ZoomStageState>, cx: &mut App) {
+    st.update(cx, |s, cx| {
+        if s.interaction.clear_hover() {
+            cx.notify();
+        }
+    });
+}
+
+fn render_floating_zoom_pill(
+    id: &str,
+    stage_grp: SharedString,
+    fit_mode: bool,
+    stage_state: &Entity<ZoomStageState>,
+    effective_scale: Option<f32>,
+    p: SagePalette,
+    cx: &App,
+) -> AnyElement {
+    let (s_hv, s_mv) = (stage_state.clone(), stage_state.clone());
+    div()
+        .id(SharedString::from(format!("{id}-zpill-wrap")))
+        .absolute()
+        .bottom(px(8.0))
+        .right(px(8.0))
+        .shadow_sm()
+        .when(fit_mode, |d| {
+            d.opacity(0.68).group_hover(stage_grp, |s| s.opacity(1.0))
+        })
+        .on_hover(move |&entered, _, cx| {
+            if entered {
+                clear_stage_hover(&s_hv, cx);
+            }
+        })
+        .on_mouse_move(move |_, _, cx| {
+            cx.stop_propagation();
+            clear_stage_hover(&s_mv, cx);
+        })
+        .child(render_stage_zoom_controls(
+            id,
+            stage_state,
+            effective_scale,
+            p,
+            cx,
+        ))
+        .into_any_element()
+}
+
 /// Renders an interactive zoom/pan viewport stage with `Ctrl+Wheel` zoom, clamped drag-to-pan,
 /// double-click Fit reset, hover-node callout + click-to-focus, and optional floating controls.
 pub fn render_zoom_stage(
@@ -143,26 +189,19 @@ pub fn render_zoom_stage(
     let (hi_mv, hi_up) = (opts.hit_index.clone(), opts.hit_index.clone());
     let stage_grp = SharedString::from(format!("{}-stage-grp", opts.id));
     let overlay = opts.show_floating_controls.then(|| {
-        let grp = stage_grp.clone();
-        div()
-            .absolute()
-            .bottom(px(8.0))
-            .right(px(8.0))
-            .shadow_sm()
-            .when(vp.fit_mode, |d| {
-                d.opacity(0.68).group_hover(grp, |s| s.opacity(1.0))
-            })
-            .child(render_stage_zoom_controls(
-                &opts.id,
-                stage_state,
-                opts.effective_scale,
-                p,
-                cx,
-            ))
+        render_floating_zoom_pill(
+            &opts.id,
+            stage_grp.clone(),
+            vp.fit_mode,
+            stage_state,
+            opts.effective_scale,
+            p,
+            cx,
+        )
     });
 
     let stage_dbg = format!("{}-stage", opts.id);
-    let is_grabbing = vp.dragging && vp.has_drag_moved();
+    let is_grabbing = !vp.fit_mode && vp.dragging && vp.has_drag_moved();
     div()
         .id(SharedString::from(stage_dbg.clone()))
         .group(stage_grp)
@@ -180,77 +219,34 @@ pub fn render_zoom_stage(
         })
         .when(is_grabbing, |d| d.cursor_grabbing())
         .when(!is_grabbing && can_focus_hover, |d| d.cursor_pointer())
-        .when(!is_grabbing && !can_focus_hover, |d| d.cursor_grab())
+        .when(!is_grabbing && !can_focus_hover && !vp.fit_mode, |d| {
+            d.cursor_grab()
+        })
         .on_hover(move |&entered, _, cx| {
             if !entered {
-                s_hv.update(cx, |s, cx| {
-                    if s.interaction.clear_hover() {
-                        cx.notify();
-                    }
-                });
+                clear_stage_hover(&s_hv, cx);
             }
         })
         .on_scroll(move |ev: &ScrollEvent, _, cx| {
             let bounds = b_sc.get();
-            let (vw, vh) = stage_dims(bounds, (def_vw, def_vh));
-            if ev.modifiers.control || ev.modifiers.platform {
-                let d = scroll_event_zoom_lines(ev);
-                let cur = bounds.map(|b| {
-                    let (cx0, cy0) = (
-                        f32::from(b.origin.x) + f32::from(b.size.width) * 0.5,
-                        f32::from(b.origin.y) + f32::from(b.size.height) * 0.5,
-                    );
-                    (
-                        f32::from(ev.position.x) - cx0,
-                        f32::from(ev.position.y) - cy0,
-                    )
-                });
-                s_sc.update(cx, |s, cx| {
-                    s.interaction.clear_hover();
-                    let nh = if let Some(mh) = opts.max_stage_height_px {
-                        s.viewport.apply_wheel_zoom_with_stage_height(
-                            d,
-                            opts.effective_scale,
-                            cur,
-                            vh,
-                            |z| artifact_stage_height(base_h * z, mh),
-                        )
-                    } else {
-                        s.viewport
-                            .apply_wheel_zoom_from(d, opts.effective_scale, cur);
-                        vh
-                    };
-                    s.viewport.clamp_pan(base_w, base_h, vw, nh);
-                    cx.notify();
-                });
-                cx.stop_propagation();
-                return;
-            }
-            let (rdx, rdy) = match ev.delta {
-                gpui::ScrollDelta::Lines(pt) => (pt.x * 48.0, pt.y * 48.0),
-                gpui::ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
-            };
-            let panned = s_sc.update(cx, |s, cx| {
-                let (ox, oy) = (
-                    base_w * s.viewport.zoom > vw + 1.0,
-                    base_h * s.viewport.zoom > vh + 1.0,
+            let stage = stage_dims(bounds, (def_vw, def_vh));
+            let handled = s_sc.update(cx, |s, cx| {
+                let ok = s.viewport.apply_stage_scroll(
+                    ev,
+                    bounds,
+                    (base_w, base_h),
+                    stage,
+                    opts.effective_scale,
+                    opts.max_stage_height_px,
                 );
-                if s.viewport.fit_mode || (!ox && !oy) {
-                    return false;
-                }
-                let (dx, dy) = if ev.modifiers.shift || (ox && !oy && rdx.abs() < 0.5) {
-                    (rdy + rdx, 0.0)
-                } else {
-                    (rdx, rdy)
-                };
-                let moved = s.viewport.pan_by(dx, dy, base_w, base_h, vw, vh);
-                if moved {
+                if ok {
+                    s.interaction.just_focused_from_fit = false;
                     s.interaction.clear_hover();
                     cx.notify();
                 }
-                moved
+                ok
             });
-            if panned {
+            if handled {
                 cx.stop_propagation();
             }
         })
@@ -258,15 +254,19 @@ pub fn render_zoom_stage(
             let (mx, my) = (f32::from(ev.position.x), f32::from(ev.position.y));
             s_dn.update(cx, |s, cx| {
                 if ev.click_count >= 2 {
-                    s.viewport.reset_fit();
-                    s.interaction.clear_hover();
-                    s.interaction.end_press();
-                    s.bump_discrete_zoom();
+                    if s.interaction.just_focused_from_fit {
+                        s.interaction.just_focused_from_fit = false;
+                    } else if !s.viewport.fit_mode {
+                        s.viewport.reset_fit();
+                        s.interaction.clear_hover();
+                        s.bump_discrete_zoom();
+                        cx.notify();
+                    }
                 } else {
+                    s.interaction.just_focused_from_fit = false;
                     s.viewport.begin_drag(mx, my);
-                    s.interaction.begin_press(mx, my);
+                    cx.notify();
                 }
-                cx.notify();
             });
             cx.stop_propagation();
         })
@@ -275,13 +275,16 @@ pub fn render_zoom_stage(
             if ev.pressed_button == Some(MouseButton::Left) {
                 let (vw, vh) = stage_dims(b_mv.get(), (def_vw, def_vh));
                 s_mv.update(cx, |s, cx| {
-                    if s.viewport.dragging && s.interaction.record_move_during_press(mx, my) {
-                        s.interaction.clear_hover();
-                        if s.viewport.fit_mode {
-                            s.viewport.zoom = eff_scale.clamp(MIN_ZOOM, MAX_ZOOM);
+                    if !s.viewport.dragging {
+                        return;
+                    }
+                    let was_moved = s.viewport.has_drag_moved();
+                    s.viewport.update_drag(mx, my, base_w, base_h, vw, vh);
+                    if s.viewport.has_drag_moved() {
+                        let cleared = s.interaction.clear_hover();
+                        if !s.viewport.fit_mode || !was_moved || cleared {
+                            cx.notify();
                         }
-                        s.viewport.update_drag(mx, my, base_w, base_h, vw, vh);
-                        cx.notify();
                     }
                 });
             } else if hi_mv.is_some() {
@@ -302,8 +305,7 @@ pub fn render_zoom_stage(
         .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, _, cx| {
             let (mx, my) = (f32::from(ev.position.x), f32::from(ev.position.y));
             s_up.update(cx, |s, cx| {
-                let was_drag = s.viewport.dragging;
-                let moved = s.interaction.end_press() || s.viewport.has_drag_moved();
+                let (was_drag, moved) = (s.viewport.dragging, s.viewport.has_drag_moved());
                 s.viewport.end_drag();
                 if was_drag
                     && !moved
@@ -324,6 +326,7 @@ pub fn render_zoom_stage(
                         .map_or(vh, |mh| artifact_stage_height(base_h, mh));
                     s.viewport
                         .focus_point_at_100(cx_i, cy_i, base_w, base_h, vw, next_h);
+                    s.interaction.just_focused_from_fit = true;
                     s.interaction.clear_hover();
                     s.bump_discrete_zoom();
                     cx.notify();
@@ -334,7 +337,6 @@ pub fn render_zoom_stage(
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
             s_out.update(cx, |s, cx| {
-                s.interaction.end_press();
                 if s.viewport.dragging {
                     s.viewport.end_drag();
                     cx.notify();

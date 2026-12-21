@@ -1,9 +1,9 @@
 //! Pure zoom and drag-to-pan math shared across `DiagramCanvas`, `Lightbox`, and `MediaViewer`.
 
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
-    Styled as _, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 
@@ -57,14 +57,8 @@ impl ZoomPanState {
     /// Natural 100% scale with zero pan offset (used by Artifact diagram preview, `L2`).
     pub const fn natural_100() -> Self {
         Self {
-            zoom: 1.0,
             fit_mode: false,
-            pan_x: 0.0,
-            pan_y: 0.0,
-            dragging: false,
-            drag_anchor: None,
-            drag_origin: None,
-            drag_exceeded: false,
+            ..Self::fit()
         }
     }
 
@@ -222,7 +216,8 @@ impl ZoomPanState {
     }
 
     /// Applies pointer movement during drag-to-pan and clamps pan offsets sensibly.
-    /// Preserves `fit_mode` until total travel from press origin exceeds `DRAG_THRESHOLD_PX (4.0)`.
+    /// Enforces `DRAG_THRESHOLD_PX (4.0)` hysteresis; in Fit mode the entire diagram/photo already
+    /// fits with zero pan slack, so dragging keeps `fit_mode == true` without snapping zoom.
     pub fn update_drag(
         &mut self,
         x: f32,
@@ -243,6 +238,9 @@ impl ZoomPanState {
             self.drag_exceeded = true;
             self.drag_anchor = Some(origin);
         }
+        if self.fit_mode {
+            return;
+        }
         let Some((ax, ay)) = self.drag_anchor else {
             self.drag_anchor = Some((x, y));
             return;
@@ -252,7 +250,6 @@ impl ZoomPanState {
             return;
         }
         self.drag_anchor = Some((x, y));
-        self.fit_mode = false;
         self.pan_x += dx;
         self.pan_y += dy;
         self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
@@ -325,6 +322,54 @@ impl ZoomPanState {
         self.pan_x = self.pan_x.clamp(-max_x, max_x);
         self.pan_y = self.pan_y.clamp(-max_y, max_y);
     }
+
+    /// Handles stage scroll events (`Ctrl/Cmd+Wheel` cursor-anchored zoom or 2D wheel pan when
+    /// zoomed). Returns `true` when the event modified viewport state and should stop propagation.
+    pub fn apply_stage_scroll(
+        &mut self,
+        ev: &ScrollEvent,
+        bounds: Option<Bounds<Pixels>>,
+        base: (f32, f32),
+        stage: (f32, f32),
+        eff_scale: Option<f32>,
+        max_stage_h: Option<f32>,
+    ) -> bool {
+        let ((bw, bh), (vw, vh)) = (base, stage);
+        if ev.modifiers.control || ev.modifiers.platform {
+            let d = scroll_event_zoom_lines(ev);
+            let cur = bounds.map(|b| {
+                let c = b.center();
+                (
+                    f32::from(ev.position.x - c.x),
+                    f32::from(ev.position.y - c.y),
+                )
+            });
+            let nh = if let Some(mh) = max_stage_h {
+                self.apply_wheel_zoom_with_stage_height(d, eff_scale, cur, vh, |z| {
+                    artifact_stage_height(bh * z, mh)
+                })
+            } else {
+                self.apply_wheel_zoom_from(d, eff_scale, cur);
+                vh
+            };
+            self.clamp_pan(bw, bh, vw, nh);
+            return true;
+        }
+        let (ox, oy) = (bw * self.zoom > vw + 1.0, bh * self.zoom > vh + 1.0);
+        if self.fit_mode || (!ox && !oy) {
+            return false;
+        }
+        let (rdx, rdy) = match ev.delta {
+            ScrollDelta::Lines(pt) => (pt.x * 48.0, pt.y * 48.0),
+            ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
+        };
+        let (dx, dy) = if ev.modifiers.shift || (ox && !oy && rdx.abs() < 0.5) {
+            (rdy + rdx, 0.0)
+        } else {
+            (rdx, rdy)
+        };
+        self.pan_by(dx, dy, bw, bh, vw, vh)
+    }
 }
 
 /// Extracts normalized vertical wheel lines from a GPUI `ScrollEvent` (positive = zoom in).
@@ -354,7 +399,9 @@ pub fn render_zoom_controls(
 ) -> AnyElement {
     let (id, vp, p) = (spec.id, spec.vp, spec.palette);
     let pct_label = format!("{}%", vp.display_zoom_percent(spec.effective_scale));
+    let bar_dbg = format!("{id}-zcontrols");
     h_flex()
+        .debug_selector(move || bar_dbg.clone())
         .p(px(2.0))
         .gap(px(2.0))
         .items_center()
