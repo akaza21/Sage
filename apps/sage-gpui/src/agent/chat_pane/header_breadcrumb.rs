@@ -261,7 +261,7 @@ pub(super) fn render_header_breadcrumb(
     for idx in visible_indices {
         let sub = &props.subagent_stack[idx];
         let is_current = idx == last_idx;
-        let tip = sub.identity.tooltip();
+        let tip = sub.identity.tooltip_for_state(sub.ui_state);
         let leaf_model = sub.identity.model_display_name.clone();
         let crumb_id = SharedString::from(format!("hdr-crumb-sub-{slot_tag}-{idx}"));
         let crumb_sel = crumb_id.clone();

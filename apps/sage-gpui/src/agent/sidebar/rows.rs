@@ -116,6 +116,7 @@ impl AgentSidebar {
             || branch_name.is_some()
             || (row.enrichment.show_pr && row.linked_pr.is_some())
             || diff_stats.is_some()
+            || chat.active_subagent_count > 0
             || (row.enrichment.show_harness && row.harness_brand.is_some());
 
         let status_mark = render_row_status_mark(

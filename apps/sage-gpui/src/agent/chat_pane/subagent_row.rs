@@ -171,7 +171,7 @@ pub(super) fn render_subagent_row(
     let open_reason = props.state_reason.map(str::to_owned);
     let open_stalled = props.stalled;
     let dbg_id = props.id.clone();
-    let tooltip_text = props.identity.tooltip();
+    let tooltip_text = props.identity.tooltip_for_state(props.ui_state);
     let model_badge = (!props.is_followup)
         .then(|| props.identity.model_display_name.clone())
         .flatten();

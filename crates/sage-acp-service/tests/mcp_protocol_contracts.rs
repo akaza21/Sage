@@ -2750,9 +2750,16 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
     struct DurableQueueRunner {
         db: Database,
         inner: RecordingRunner,
+        fail_next_start: std::sync::atomic::AtomicBool,
     }
     impl ChildRunner for DurableQueueRunner {
         fn start_turn(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
+            if self
+                .fail_next_start
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                return Err(RunnerError::LaunchFailed("simulated launch error".into()));
+            }
             self.inner.start_turn(req)
         }
         fn steer(&self, req: ChildSteerRequest) -> Result<DispatchReceipt, RunnerError> {
@@ -2807,6 +2814,7 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
     let runner = Arc::new(DurableQueueRunner {
         db: db.clone(),
         inner: RecordingRunner::new(),
+        fail_next_start: std::sync::atomic::AtomicBool::new(false),
     });
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     handle.set_spawn_approval_required(false);
@@ -2998,5 +3006,110 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
     })
     .unwrap();
     assert_queue_cleared(&c2);
+
+    // Q3: delivery="queue" to a child in Waiting(Input) dispatches immediately (no lost answer).
+    let c3 = port
+        .spawn_subthread(SpawnArgs {
+            client_request_id: Some("q3-s1".into()),
+            title: "Waiting Worker".into(),
+            prompt: "Ask question".into(),
+            role: Some("research".into()),
+            harness_id: Some("antigravity".into()),
+            model_id: Some("gemini-4-neon".into()),
+            effort: None,
+            access_mode: Some("readOnly".into()),
+            workspace_mode: Some("readOnly".into()),
+            wake: Some("always".into()),
+        })
+        .unwrap()
+        .subthread
+        .subthread_id;
+    rt.block_on(handle.sync());
+    seed_session(
+        &db,
+        &project,
+        &c3,
+        "s-c3",
+        "antigravity",
+        "gemini-4-neon",
+        false,
+    );
+    seed_turn(
+        &db,
+        &project,
+        &c3,
+        "s-c3",
+        "t-c3-1",
+        1,
+        "spawn-c3",
+        "waitingUser",
+    );
+    handle.notify_turn_notice(project.clone(), c3.clone());
+    rt.block_on(handle.sync());
+    let wait_row = get_delegated_subthread(&db, &project, &c3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (wait_row.state, wait_row.wait_reason),
+        (SubthreadState::Waiting, Some(WaitReason::Input))
+    );
+    let q3_reply = port
+        .message_subthread(MessageArgs {
+            client_request_id: Some("q3-m1".into()),
+            subthread_id: c3.clone(),
+            prompt: "Answer to waiting child".into(),
+            delivery: Some("queue".into()),
+        })
+        .unwrap();
+    assert_eq!(q3_reply.receipt.mode.as_str(), "startedTurn");
+    assert_eq!(
+        runner.inner.started.lock().unwrap().last().unwrap().prompt,
+        "Answer to waiting child"
+    );
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &c3)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Running
+    );
+
+    // Q4: failed drain clears any remaining queued prompts so archiving the failed child works.
+    db.write_connection()
+        .unwrap()
+        .execute(
+            "UPDATE turns SET state='completed', terminal_at=50 WHERE id='t-c3-1'",
+            [],
+        )
+        .unwrap();
+    seed_turn(&db, &project, &c3, "s-c3", "t-c3-2", 2, "q3-run", "running");
+    handle.notify_turn_notice(project.clone(), c3.clone());
+    rt.block_on(handle.sync());
+    port.message_subthread(MessageArgs {
+        client_request_id: Some("q4-m1".into()),
+        subthread_id: c3.clone(),
+        prompt: "Drain fails on this".into(),
+        delivery: Some("queue".into()),
+    })
+    .unwrap();
+    port.message_subthread(MessageArgs {
+        client_request_id: Some("q4-m2".into()),
+        subthread_id: c3.clone(),
+        prompt: "Must be cleared on drain failure".into(),
+        delivery: Some("queue".into()),
+    })
+    .unwrap();
+    runner
+        .fail_next_start
+        .store(true, std::sync::atomic::Ordering::Release);
+    finish_turn(&c3, "t-c3-2", 60);
+    let failed_row = get_delegated_subthread(&db, &project, &c3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (failed_row.state, failed_row.state_reason.as_deref()),
+        (SubthreadState::Failed, Some("harnessExited"))
+    );
+    assert_queue_cleared(&c3);
     handle.shutdown();
 }

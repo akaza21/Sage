@@ -121,7 +121,9 @@ pub(super) fn wrap_spawn_approval_card(
     } else {
         "Allow this chat to start a sub-agent?"
     };
+    let dbg_card = format!("f1-spawn-card-{child_chat_id}");
     v_flex()
+        .debug_selector(move || dbg_card.clone())
         .w_full()
         .rounded(px(8.0))
         .border_1()
@@ -183,7 +185,7 @@ pub(in super::super) fn render_sagerun_header_bar(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let tip = view.identity.tooltip();
+    let tip = view.identity.tooltip_for_state(view.ui_state);
     let model = view.identity.model_display_name.clone();
     let open_st = state.clone();
     let project_id = view.project_id.clone();

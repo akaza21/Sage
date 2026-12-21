@@ -45,10 +45,26 @@ pub fn reconcile_delegation_on_startup(
 
     reconcile_offered_wakes(&tx, now, &mut report)?;
     reconcile_active_children(&tx, now, &is_binding_missing, &mut report)?;
-    reconcile_missing_parent_bindings(&tx, now, &is_binding_missing, &mut report)?;
+    let _ = reconcile_missing_parent_bindings(&tx, now, &is_binding_missing, &mut report)?;
 
     tx.commit().db()?;
     Ok(report)
+}
+
+/// Marks delegated subthreads whose parent binding is confirmed missing as `orphaned`
+/// without touching active turns, pending spawn-approval cards, or offered wakes (`RC1`).
+/// Returns `(project_id, parent_chat_id, child_chat_id)` for each newly orphaned row.
+pub fn reconcile_missing_delegation_parent_bindings(
+    database: &Database,
+    is_binding_missing: impl Fn(&str) -> bool,
+) -> AppResult<Vec<(String, String, String)>> {
+    let now = now_millis();
+    let mut report = ReconcileReport::default();
+    let mut connection = database.write_connection()?;
+    let tx = connection.transaction().db()?;
+    let orphaned = reconcile_missing_parent_bindings(&tx, now, &is_binding_missing, &mut report)?;
+    tx.commit().db()?;
+    Ok(orphaned)
 }
 
 fn reconcile_offered_wakes(
@@ -281,13 +297,14 @@ fn reconcile_missing_parent_bindings(
     now: i64,
     is_binding_missing: &impl Fn(&str) -> bool,
     report: &mut ReconcileReport,
-) -> AppResult<()> {
+) -> AppResult<Vec<(String, String, String)>> {
+    let mut orphaned_rows = Vec::new();
     let mut last_child_id = String::new();
     loop {
-        let rows: Vec<(String, String, Option<String>)> = {
+        let rows: Vec<(String, String, String, Option<String>)> = {
             let mut stmt = tx
                 .prepare(
-                    "SELECT d.project_id, d.child_chat_id, p_sess.binding_id
+                    "SELECT d.project_id, d.parent_chat_id, d.child_chat_id, p_sess.binding_id
                      FROM delegated_subthreads d
                      LEFT JOIN chat_session_heads p_head
                        ON p_head.project_id = d.project_id AND p_head.chat_id = d.parent_chat_id
@@ -297,16 +314,16 @@ fn reconcile_missing_parent_bindings(
                 )
                 .db()?;
             stmt.query_map(params![last_child_id, RECONCILE_BATCH_SIZE], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })
             .db()?
             .collect::<Result<Vec<_>, _>>()
             .db()?
         };
         if rows.is_empty() {
-            return Ok(());
+            return Ok(orphaned_rows);
         }
-        for (project_id, child_id, parent_binding) in rows {
+        for (project_id, parent_chat_id, child_id, parent_binding) in rows {
             last_child_id = child_id.clone();
             if parent_binding.as_deref().is_some_and(is_binding_missing) {
                 tx.execute(
@@ -317,7 +334,8 @@ fn reconcile_missing_parent_bindings(
                     params![project_id, child_id, now],
                 )
                 .db()?;
-                report.orphaned.push(child_id);
+                report.orphaned.push(child_id.clone());
+                orphaned_rows.push((project_id, parent_chat_id, child_id));
             }
         }
     }

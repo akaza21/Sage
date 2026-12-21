@@ -89,6 +89,25 @@ fn subagent_identity_and_state_resolution_contracts() {
     assert_eq!(a.source, IdentitySource::Session);
     assert_eq!(a.origin, SubagentOrigin::SageRun);
     assert!(a.tooltip().contains("Antigravity · Gemini 4 Neon"));
+    // TT1: lifecycle-aware tooltip never labels terminal/orphaned children "Live child session".
+    assert!(
+        a.tooltip_for_state(SubagentUiState::Running)
+            .contains("Live child session")
+    );
+    for (st, want) in [
+        (SubagentUiState::Completed, "Completed subagent"),
+        (SubagentUiState::Failed, "Failed subagent"),
+        (SubagentUiState::Cancelled, "Cancelled subagent"),
+        (SubagentUiState::TimedOut, "Timed out subagent"),
+        (SubagentUiState::Orphaned, "Orphaned subagent"),
+    ] {
+        let tip = a.tooltip_for_state(st);
+        assert!(tip.contains(want), "state={st:?} tip={tip}");
+        assert!(
+            !tip.contains("Live child session"),
+            "state={st:?} tip={tip}"
+        );
+    }
 
     // 4. Custom ACP binding -> Monogram (never Brand) with deterministic seed.
     let m1 = resolve_native_identity(Some("custom-acp-1"), None, None, &catalog);

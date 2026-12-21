@@ -71,6 +71,10 @@ pub(super) enum SupervisorCmd {
         missing_bindings: HashSet<String>,
         reply: oneshot::Sender<ReconcileReport>,
     },
+    ReconcileMissingBindings {
+        missing_bindings: HashSet<String>,
+        reply: oneshot::Sender<Vec<String>>,
+    },
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
     AdvanceClock {
         delta: Duration,

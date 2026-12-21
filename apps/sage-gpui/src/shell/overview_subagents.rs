@@ -92,8 +92,9 @@ pub(in super::super) fn render_subagents_section(
         let ui_state = sub.ui_state;
         let state_reason = sub.state_reason.clone();
         let stalled = sub.stalled;
-        let tip = sub.identity.tooltip();
+        let tip = sub.identity.tooltip_for_state(sub.ui_state);
         let model_badge = sub.identity.model_display_name.clone();
+        let is_active_row = !needs_approval && sub.ui_state.is_active();
 
         let (ap_st, ap_pid, ap_cid) = (
             state.clone(),
@@ -114,12 +115,45 @@ pub(in super::super) fn render_subagents_section(
         let cancel_pid = parent_chat_id.map(str::to_owned);
         let cancel_cid = sub.child_thread_id.clone();
         let is_shared_write = sub.is_shared_write;
-        let row = h_flex()
-            .id(SharedString::from(format!("ov-sub-{idx}")))
-            .h(px(27.0))
-            .px(px(6.0))
+        let header_line = h_flex()
+            .w_full()
+            .min_w_0()
             .gap(px(5.0))
             .items_center()
+            .child(harness_mark(&sub.identity.mark, 12.5, &palette))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_body)
+                    .child(sub.role_label.clone()),
+            )
+            .when(!is_active_row, |r| {
+                r.child(render_subagent_status_chip(
+                    format!("ov-sub-chip-{idx}"),
+                    sub.ui_state,
+                    sub.state_reason.as_deref(),
+                    sub.stalled,
+                    sub.duration_tag.as_deref(),
+                    &palette,
+                ))
+            })
+            .when(clickable, |r| {
+                r.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(11.0))
+                        .flex_shrink_0()
+                        .text_color(palette.text_dim),
+                )
+            });
+
+        let row = v_flex()
+            .id(SharedString::from(format!("ov-sub-{idx}")))
+            .px(px(6.0))
+            .py(px(if is_active_row { 5.0 } else { 4.5 }))
+            .gap(px(4.0))
             .rounded(px(7.0))
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             .when(clickable, |r| {
@@ -145,62 +179,58 @@ pub(in super::super) fn render_subagents_section(
                         }
                     })
             })
-            .child(harness_mark(&sub.identity.mark, 12.5, &palette))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child(sub.role_label.clone()),
-            )
-            .when(!needs_approval, |r| {
-                r.when_some(model_badge, |r, model| {
-                    r.child(
-                        div()
-                            .flex_shrink_0()
-                            .max_w(px(72.0))
-                            .truncate()
-                            .h(px(16.0))
-                            .px(px(4.0))
-                            .rounded(px(4.0))
-                            .bg(palette.fill_soft)
-                            .flex()
-                            .items_center()
-                            .text_size(px(9.5))
-                            .text_color(palette.text_muted)
-                            .child(model),
-                    )
-                })
-            })
-            .child(render_subagent_status_chip(
-                format!("ov-sub-chip-{idx}"),
-                sub.ui_state,
-                sub.state_reason.as_deref(),
-                sub.stalled,
-                sub.duration_tag.as_deref(),
-                &palette,
-            ))
-            .when(can_cancel, |r| {
-                r.child(ov_sub_action_btn(
-                    format!("ov-sub-stop-{idx}"),
-                    "Stop",
-                    palette.danger,
-                    palette.fill_soft,
-                    hover,
-                    move |cx| {
-                        if let (Some(p), Some(c)) = (cancel_pid.clone(), cancel_cid.clone()) {
-                            cancel_st.update(cx, |s, cx| s.cancel_delegated_subthread(&p, &c, cx));
-                        }
-                    },
-                ))
-            })
-            .when(clickable, |r| {
-                r.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(11.0))
-                        .text_color(palette.text_dim),
+            .child(header_line)
+            .when(is_active_row, |card| {
+                card.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .pl(px(17.5))
+                        .gap(px(5.0))
+                        .items_center()
+                        .child(render_subagent_status_chip(
+                            format!("ov-sub-chip-{idx}"),
+                            sub.ui_state,
+                            sub.state_reason.as_deref(),
+                            sub.stalled,
+                            sub.duration_tag.as_deref(),
+                            &palette,
+                        ))
+                        .when_some(model_badge, |r, model| {
+                            r.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .h(px(16.0))
+                                    .px(px(4.0))
+                                    .rounded(px(4.0))
+                                    .bg(palette.fill_soft)
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(9.5))
+                                    .text_color(palette.text_muted)
+                                    .child(model),
+                            )
+                        })
+                        .when(can_cancel, |r| {
+                            r.child(ov_sub_action_btn(
+                                format!("ov-sub-stop-{idx}"),
+                                "Stop",
+                                palette.danger,
+                                palette.fill_soft,
+                                hover,
+                                move |cx| {
+                                    if let (Some(p), Some(c)) =
+                                        (cancel_pid.clone(), cancel_cid.clone())
+                                    {
+                                        cancel_st.update(cx, |s, cx| {
+                                            s.cancel_delegated_subthread(&p, &c, cx)
+                                        });
+                                    }
+                                },
+                            ))
+                        }),
                 )
             });
 

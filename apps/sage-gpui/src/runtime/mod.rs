@@ -169,6 +169,8 @@ pub(super) struct RuntimeInner {
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
     pub harness_refresh_in_flight: std::sync::atomic::AtomicBool,
+    pub startup_reconcile_done: std::sync::atomic::AtomicBool,
+    pub startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,
     quota_probe_queue: Mutex<QuotaProbeQueue>,
     pub terminals: TerminalSessionPort,
     pub passwords: sage_browser::PasswordsState,
@@ -260,6 +262,7 @@ impl BackendRuntime {
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
         let tokio_handle = tokio.handle().clone();
         let repo_state = repo_state::build(&database, &settings, &tokio_handle, &events);
+        let (reconcile_ready_tx, reconcile_ready_rx) = tokio::sync::watch::channel(false);
         let inner = Arc::new(RuntimeInner {
             profile_dir,
             tokio: tokio_handle,
@@ -271,6 +274,8 @@ impl BackendRuntime {
             harnesses,
             harness_version_cache,
             harness_refresh_in_flight: std::sync::atomic::AtomicBool::new(false),
+            startup_reconcile_done: std::sync::atomic::AtomicBool::new(false),
+            startup_reconcile_ready: reconcile_ready_rx,
             quota_probe_queue: Mutex::new(QuotaProbeQueue::default()),
             terminals: TerminalSessionPort::desktop(),
             passwords,
@@ -306,7 +311,7 @@ impl BackendRuntime {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
         turn_access::install_harness_turn_access(&inner);
-        delegation::wire_agents_mcp(&inner);
+        delegation::wire_agents_mcp(&inner, reconcile_ready_tx);
         let runtime = Self { inner };
         runtime.sync_active_project_to_acp();
         Ok(runtime)

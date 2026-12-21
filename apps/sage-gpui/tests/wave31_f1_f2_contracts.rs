@@ -1140,5 +1140,140 @@ fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut Te
             sage_ui_model::SubagentUiState::Running
         );
     });
+
+    // F1V: pending F1 spawn approval card stays rendered even when the turn's work block
+    // (`sage_list_harnesses` + `sage_spawn_subthread`) is collapsed under ToolTurnDisplay::Collapsed.
+    let f1_child_id = ws.state.update(cx, |s, cx| {
+        let created = sage_workbench_store::create_delegated_subthread(
+            s.runtime.database(),
+            sage_workbench_store::CreateSubthreadInput {
+                project_id: &ws.pid,
+                parent_chat_id: &ws.chat_b,
+                parent_turn_id: None,
+                title: "Pi Approval Child",
+                initial_prompt: "Audit diff",
+                role: "review",
+                binding_id: Some("pi-rpc"),
+                model_id: Some("pi-sonnet-4"),
+                effort: None,
+                access_mode: "readOnly",
+                workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
+                wake_mode: sage_workbench_store::WakeMode::Always,
+                wait_reason: Some(sage_workbench_store::WaitReason::SpawnApproval),
+                client_request: None,
+            },
+            |_| "{}".into(),
+        )
+        .unwrap();
+        let cid = match created {
+            sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
+            _ => panic!("expected Created"),
+        };
+        s.transcript_display.tool_turn_display = sage_workbench_store::ToolTurnDisplay::Collapsed;
+        s.transcript_display.collapse_completed_tool_turns = true;
+        if let Some(loaded) = s.chat_pages.get_mut(&ws.chat_b) {
+            let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+            let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+            let list_item = ItemProjection {
+                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                project_id: loaded.page.project_id.clone(),
+                chat_id: loaded.page.chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 20_000,
+                updated_at: 21_000,
+                terminal_at: Some(21_000),
+                tool_state: Some(ToolState::Completed),
+                content: ItemContent::ToolCall {
+                    presentation: sage_acp_store::ToolPresentation::Mcp {
+                        label: SafeText::new("label", "mcp__sage-agents__sage_list_harnesses")
+                            .unwrap(),
+                        server_label: SafeText::new("server", "sage-agents").unwrap(),
+                        tool_label: SafeText::new("tool", "sage_list_harnesses").unwrap(),
+                        display_title: None,
+                        read_only: true,
+                        progress: None,
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            };
+            let spawn_item = ItemProjection {
+                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                project_id: loaded.page.project_id.clone(),
+                chat_id: loaded.page.chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 2,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 21_000,
+                updated_at: 22_000,
+                terminal_at: Some(22_000),
+                tool_state: Some(ToolState::Completed),
+                content: ItemContent::ToolCall {
+                    presentation: sage_acp_store::ToolPresentation::Subagent {
+                        label: SafeText::new("label", "Pi Approval Child").unwrap(),
+                        activity_id: Some(
+                            sage_acp_protocol::contract::SageActivityId::parse(cid.clone())
+                                .unwrap(),
+                        ),
+                        task_lifecycle: None,
+                        origin: sage_acp_store::SubagentPresentationOrigin::SageRun,
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            };
+            let turn = TurnProjection {
+                conversation_target: true,
+                attached_context: Vec::new(),
+                session_action: None,
+                command: None,
+                id: tid,
+                session_id: sid,
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 99,
+                state: TurnState::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 20_000,
+                updated_at: 22_000,
+                terminal_at: Some(22_000),
+                usage: None,
+                terminal_reason: None,
+                items: BoundedVec::new("items", vec![list_item, spawn_item]).unwrap(),
+                activities: BoundedVec::default(),
+                browser_operations: BoundedVec::default(),
+                browser_operations_collapsed: 0,
+                session_activities: Vec::new(),
+            };
+            loaded.page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        }
+        s.refresh_delegated_subthreads(&ws.pid, &ws.chat_b);
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+        cid
+    });
+    let st_win = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(st_win, w, cx)),
+        width: 1280.0,
+    });
+    draw_settle(vcx);
+    let card_sel = static_sel(format!("f1-spawn-card-{f1_child_id}"));
+    assert!(
+        vcx.debug_bounds(card_sel).is_some(),
+        "F1V: pending spawn approval card must remain visible even when turn work is collapsed"
+    );
     let _ = std::fs::remove_dir_all(&ws.base);
 }

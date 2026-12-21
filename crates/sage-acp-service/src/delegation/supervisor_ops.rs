@@ -10,7 +10,8 @@ use sage_workbench_store::{
 use tokio::time::Instant;
 
 use super::runner::{
-    ChildOwnerRef, ChildRunner, ChildSteerRequest, ChildTurnRequest, DispatchReceipt, RunnerError,
+    ChildOwnerRef, ChildRunner, ChildSteerRequest, ChildTurnRequest, DispatchMode, DispatchReceipt,
+    RunnerError,
 };
 use super::supervisor_handle::{DelegationHandle, SupervisorCmd};
 use super::supervisor_turn::notify_parent_ui;
@@ -159,9 +160,12 @@ pub(super) fn send_child_message(
         prompt: prompt.clone(),
         client_intent_id: receipt_id.clone(),
     };
+    let idle_for_new_turn = summary.state.is_settled()
+        || (summary.state == SubthreadState::Waiting
+            && summary.wait_reason == Some(WaitReason::Input));
     let result = match delivery {
         "queue" => {
-            if summary.state.is_settled() {
+            if idle_for_new_turn {
                 runner.start_turn(turn_req)
             } else {
                 runner.enqueue(turn_req)
@@ -174,10 +178,7 @@ pub(super) fn send_child_message(
             client_message_id: receipt_id,
         }),
         "auto" => {
-            if summary.state.is_settled()
-                || (summary.state == SubthreadState::Waiting
-                    && summary.wait_reason == Some(WaitReason::Input))
-            {
+            if idle_for_new_turn {
                 runner.start_turn(turn_req)
             } else {
                 let harnesses = runner.admitted_harnesses();
@@ -207,9 +208,10 @@ pub(super) fn send_child_message(
         }
     };
     let receipt = result.map_err(map_runner_error)?;
-    let transitioned = summary.state.is_settled()
-        || (summary.state == SubthreadState::Waiting
-            && summary.wait_reason != Some(WaitReason::Approval));
+    let transitioned = receipt.mode == DispatchMode::StartedTurn
+        && (summary.state.is_settled()
+            || (summary.state == SubthreadState::Waiting
+                && summary.wait_reason != Some(WaitReason::Approval)));
     if transitioned {
         let _ = transition_subthread_state(
             database,
@@ -382,5 +384,20 @@ impl DelegationHandle {
             )
             .await?;
         Ok(!cancelled.is_empty())
+    }
+
+    pub async fn reconcile_missing_bindings(
+        &self,
+        missing_bindings: std::collections::HashSet<String>,
+    ) -> Option<Vec<String>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(SupervisorCmd::ReconcileMissingBindings {
+                missing_bindings,
+                reply: tx,
+            })
+            .await
+            .ok()?;
+        rx.await.ok()
     }
 }

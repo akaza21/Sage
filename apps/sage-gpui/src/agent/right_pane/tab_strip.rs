@@ -43,7 +43,7 @@ fn subagent_tab_meta(s: &WorkbenchState, id: u64, p: &SagePalette) -> Option<Sub
     };
     Some(SubagentTabMeta {
         mark: v.identity.mark,
-        tooltip: v.identity.tooltip(),
+        tooltip: v.identity.tooltip_for_state(v.ui_state),
         status_dot,
     })
 }

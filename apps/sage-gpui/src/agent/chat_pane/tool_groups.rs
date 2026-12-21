@@ -76,7 +76,10 @@ pub(super) fn render_tool_group(
     if group.items.len() == 1 {
         return render_one(group.items[0]);
     }
-    let group_live = ctx.live || group.items.iter().any(|it| is_tool_live(it.tool_state));
+    let group_live = ctx.live
+        || group.items.iter().any(|it| {
+            is_tool_live(it.tool_state) || pane_ref.subagent_ctx.is_pending_spawn_approval_item(it)
+        });
     let default_open = default_tool_group_expanded(ctx.transcript_display, group_live);
     let open = resolve_disclosure(&pane_ref.tool_group_overrides, &group_key, default_open);
     let header_live = group_live && !open;

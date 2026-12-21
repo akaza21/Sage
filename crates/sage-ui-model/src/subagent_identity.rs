@@ -206,8 +206,7 @@ pub struct SubagentIdentity {
 }
 
 impl SubagentIdentity {
-    /// Canonical R1 / R7 hover tooltip so the user can confirm harness + model at a glance.
-    pub fn tooltip(&self) -> String {
+    fn tooltip_header(&self) -> String {
         let model_part = self
             .model_display_name
             .as_deref()
@@ -222,7 +221,39 @@ impl SubagentIdentity {
             head.push_str(" · effort ");
             head.push_str(effort);
         }
-        format!("{head}\n{}", self.source.label())
+        head
+    }
+
+    /// Canonical R1 / R7 hover tooltip so the user can confirm harness + model at a glance.
+    pub fn tooltip(&self) -> String {
+        format!("{}\n{}", self.tooltip_header(), self.source.label())
+    }
+
+    /// Lifecycle-aware R1 / R7 hover tooltip (`TT1`): never labels completed, failed, cancelled,
+    /// timed-out, or orphaned subagents as `"Live child session"`.
+    pub fn tooltip_for_state(&self, ui_state: SubagentUiState) -> String {
+        let second_line = match self.source {
+            IdentitySource::Session => match ui_state {
+                s if s.is_active() => "Live child session",
+                SubagentUiState::Completed => "Completed subagent",
+                SubagentUiState::Failed => "Failed subagent",
+                SubagentUiState::Cancelled => "Cancelled subagent",
+                SubagentUiState::TimedOut => "Timed out subagent",
+                SubagentUiState::Orphaned => "Orphaned subagent",
+                SubagentUiState::Unknown => "Child subagent",
+                _ => "Child subagent",
+            },
+            IdentitySource::Requested if !ui_state.is_active() => match ui_state {
+                SubagentUiState::Completed => "Completed subagent",
+                SubagentUiState::Failed => "Failed subagent",
+                SubagentUiState::Cancelled => "Cancelled subagent",
+                SubagentUiState::TimedOut => "Timed out subagent",
+                SubagentUiState::Orphaned => "Orphaned subagent",
+                _ => self.source.label(),
+            },
+            _ => self.source.label(),
+        };
+        format!("{}\n{second_line}", self.tooltip_header())
     }
 }
 

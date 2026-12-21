@@ -306,3 +306,56 @@ fn persist_session_access(
         settings.set_chat_access(session_id, mode, now)
     }
 }
+
+pub(super) fn admitted_harnesses_for(
+    rt: &BackendRuntime,
+) -> Vec<sage_acp_service::AdmittedHarness> {
+    rt.harness_definitions()
+        .into_iter()
+        .filter(|h| h.install_state == "available" && h.binding_id.is_some())
+        .map(|h| build_admitted_harness(rt, h))
+        .collect()
+}
+
+fn build_admitted_harness(
+    rt: &BackendRuntime,
+    def: sage_domain::harness::HarnessDefinition,
+) -> sage_acp_service::AdmittedHarness {
+    let binding_id = def.binding_id.unwrap_or_else(|| def.id.clone());
+    let mut models = rt.known_models_for_harness(&def.id);
+    if models.is_empty()
+        && let Ok(remembered) = rt.inner.settings.remembered_harness_models(&def.id)
+    {
+        models = remembered;
+    }
+    let default_model_id = models
+        .iter()
+        .find(|m| m.is_default == Some(true))
+        .or_else(|| models.first())
+        .map(|m| m.id.clone());
+    let (active_turn_steer, images) =
+        sage_acp_protocol::intent::BindingId::new("bindingId", &binding_id)
+            .ok()
+            .and_then(|bid| rt.inner.acp.resolve_session_binding(&bid).ok())
+            .and_then(|admitted| admitted.supported_capabilities().ok())
+            .map_or((false, false), |caps| {
+                (caps.active_turn_steer, caps.prompt_images)
+            });
+    sage_acp_service::AdmittedHarness {
+        harness_id: binding_id,
+        brand: def.brand,
+        display_name: def.name,
+        default_model_id,
+        models: models
+            .into_iter()
+            .map(|m| sage_acp_service::AdmittedModel {
+                model_id: m.id,
+                display_name: m.name,
+                efforts: m.effort_levels.unwrap_or_default(),
+                is_default: m.is_default == Some(true),
+            })
+            .collect(),
+        active_turn_steer,
+        images,
+    }
+}

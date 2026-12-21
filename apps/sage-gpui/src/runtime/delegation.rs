@@ -7,13 +7,11 @@ use std::collections::HashSet;
 use std::sync::{Arc, Weak, atomic::AtomicBool};
 
 use sage_acp_protocol::contract::ClientIntentId;
-use sage_acp_protocol::intent::BindingId;
 use sage_acp_service::{
-    AdmittedHarness, AdmittedModel, ChatQueueStore as _, ChildOwnerRef, ChildRunner,
-    ChildSteerRequest, ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt,
-    QueuedPromptStatus, RunnerError, SubthreadView, summary_to_view,
+    AdmittedHarness, ChatQueueStore as _, ChildOwnerRef, ChildRunner, ChildSteerRequest,
+    ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt, QueuedPromptStatus,
+    RunnerError, SubthreadView, summary_to_view,
 };
-use sage_domain::harness::HarnessDefinition;
 use sage_workbench_store::list_delegated_subthreads;
 
 use super::model_discovery::{SendPromptRequest, SteerTurnRequest};
@@ -201,60 +199,16 @@ impl ChildRunner for GpuiChildRunner {
         let Ok(rt) = self.upgrade() else {
             return Vec::new();
         };
-        admitted_harnesses_for(&rt)
-    }
-}
-
-fn admitted_harnesses_for(rt: &BackendRuntime) -> Vec<AdmittedHarness> {
-    let defs = rt.harness_definitions();
-    defs.into_iter()
-        .filter(|h| h.install_state == "available" && h.binding_id.is_some())
-        .map(|h| build_admitted_harness(rt, h))
-        .collect()
-}
-
-fn build_admitted_harness(rt: &BackendRuntime, def: HarnessDefinition) -> AdmittedHarness {
-    let binding_id = def.binding_id.unwrap_or_else(|| def.id.clone());
-    let mut models = rt.known_models_for_harness(&def.id);
-    if models.is_empty()
-        && let Ok(remembered) = rt.inner.settings.remembered_harness_models(&def.id)
-    {
-        models = remembered;
-    }
-    let default_model_id = models
-        .iter()
-        .find(|m| m.is_default == Some(true))
-        .or_else(|| models.first())
-        .map(|m| m.id.clone());
-    let (active_turn_steer, images) = BindingId::new("bindingId", &binding_id)
-        .ok()
-        .and_then(|bid| rt.inner.acp.resolve_session_binding(&bid).ok())
-        .and_then(|admitted| admitted.supported_capabilities().ok())
-        .map_or((false, false), |caps| {
-            (caps.active_turn_steer, caps.prompt_images)
-        });
-    AdmittedHarness {
-        harness_id: binding_id,
-        brand: def.brand,
-        display_name: def.name,
-        default_model_id,
-        models: models
-            .into_iter()
-            .map(|m| AdmittedModel {
-                model_id: m.id,
-                display_name: m.name,
-                efforts: m.effort_levels.unwrap_or_default(),
-                is_default: m.is_default == Some(true),
-            })
-            .collect(),
-        active_turn_steer,
-        images,
+        super::turn_access::admitted_harnesses_for(&rt)
     }
 }
 
 /// Wires `sage-agents` MCP runner, UI change notifications, and startup reconcile.
 /// Called after `acknowledge_projection_bootstrap()` in `BackendRuntime::open_in`.
-pub(super) fn wire_agents_mcp(inner: &Arc<RuntimeInner>) {
+pub(super) fn wire_agents_mcp(
+    inner: &Arc<RuntimeInner>,
+    ready_tx: tokio::sync::watch::Sender<bool>,
+) {
     inner.acp.enable_agents_mcp();
     inner.acp.set_child_runner(Arc::new(GpuiChildRunner {
         runtime: Arc::downgrade(inner),
@@ -267,18 +221,37 @@ pub(super) fn wire_agents_mcp(inner: &Arc<RuntimeInner>) {
         });
     }));
 
-    // Run crash-recovery reconcile immediately with empty missing-bindings; harness
-    // discovery runs asynchronously and reconciles truly missing bindings once settled.
+    // Run crash-recovery reconcile strictly once per runtime lifetime with empty
+    // missing-bindings; first CLI discovery runs the orphan-only missing-binding pass.
     let delegation = inner.acp.delegation().clone();
     inner.tokio.spawn(async move {
         let _ = delegation.reconcile_on_startup(HashSet::new()).await;
+        let _ = ready_tx.send(true);
     });
 }
 
 impl BackendRuntime {
-    /// Reconciles delegated subthreads whose parent binding is confirmed missing after
-    /// CLI harness discovery settles (never runs while harnesses are still `"detecting"`).
+    /// Awaits completion of the one-time startup crash-recovery reconcile pass.
+    pub fn wait_startup_reconcile(&self) {
+        let mut rx = self.inner.startup_reconcile_ready.clone();
+        self.inner.tokio.block_on(async move {
+            let _ = rx.wait_for(|done| *done).await;
+        });
+    }
+
+    /// Runs the orphan-only missing-parent-binding pass strictly once per `BackendRuntime`
+    /// lifetime after the first CLI harness discovery settles (`RC1`). Subsequent refreshes,
+    /// focus checks, or binding heals never rerun startup recovery or touch live children.
     pub(super) fn reconcile_missing_delegation_bindings(&self) {
+        use std::sync::atomic::Ordering;
+        if self
+            .inner
+            .startup_reconcile_done
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         let missing_bindings: HashSet<String> = self
             .inner
             .harnesses
@@ -291,9 +264,18 @@ impl BackendRuntime {
             return;
         }
         let delegation = self.inner.acp.delegation().clone();
-        self.inner.tokio.spawn(async move {
-            let _ = delegation.reconcile_on_startup(missing_bindings).await;
-        });
+        let mut ready_rx = self.inner.startup_reconcile_ready.clone();
+        let fut = async move {
+            let _ = ready_rx.wait_for(|done| *done).await;
+            let _ = delegation
+                .reconcile_missing_bindings(missing_bindings)
+                .await;
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.inner.tokio.spawn(fut);
+        } else {
+            self.inner.tokio.block_on(fut);
+        }
     }
     /// Lists delegated Sage-run subthreads owned by `parent_chat_id` (bounded at 64 in SQLite).
     /// Runs cheap SQLite + in-memory definition lookup only; full display identity is resolved
@@ -332,8 +314,35 @@ impl BackendRuntime {
             .collect()
     }
 
-    /// F1: approves a queued `spawnApproval` sub-agent (optionally allowing future non-write
-    /// spawns on the same parent chat) off the UI thread.
+    fn spawn_delegation_action<F, Fut>(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        err_prefix: &'static str,
+        op: F,
+    ) where
+        F: FnOnce(sage_acp_service::DelegationHandle, String, String) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<(), sage_acp_service::DelegationError>>
+            + Send
+            + 'static,
+    {
+        let rt = self.clone();
+        self.inner.tokio.spawn(async move {
+            let delegation = rt.inner.acp.delegation().clone();
+            match op(delegation, project_id.clone(), parent_chat_id.clone()).await {
+                Err(err) => rt.emit(BackendEvent::Toast {
+                    message: format!("{err_prefix}: {}", err.message),
+                    is_error: true,
+                }),
+                Ok(()) => rt.emit(BackendEvent::SubthreadsChanged {
+                    project_id,
+                    parent_chat_id,
+                }),
+            }
+        });
+    }
+
+    /// F1: approves a queued `spawnApproval` sub-agent off the UI thread.
     pub fn approve_delegated_spawn_async(
         &self,
         project_id: String,
@@ -341,31 +350,16 @@ impl BackendRuntime {
         child_chat_id: String,
         allow_for_chat: bool,
     ) {
-        let rt = self.clone();
-        self.inner.tokio.spawn(async move {
-            let res = rt
-                .inner
-                .acp
-                .delegation()
-                .approve_spawn(
-                    project_id.clone(),
-                    parent_chat_id.clone(),
-                    child_chat_id,
-                    allow_for_chat,
-                )
-                .await;
-            if let Err(err) = res {
-                rt.emit(BackendEvent::Toast {
-                    message: format!("Approve sub-agent failed: {}", err.message),
-                    is_error: true,
-                });
-            } else {
-                rt.emit(BackendEvent::SubthreadsChanged {
-                    project_id,
-                    parent_chat_id,
-                });
-            }
-        });
+        self.spawn_delegation_action(
+            project_id,
+            parent_chat_id,
+            "Approve sub-agent failed",
+            move |d, pid, parent| async move {
+                d.approve_spawn(pid, parent, child_chat_id, allow_for_chat)
+                    .await
+                    .map(|_| ())
+            },
+        );
     }
 
     /// F1: declines a queued `spawnApproval` sub-agent (`cancelled` / `spawnDeclined`) off the UI thread.
@@ -375,26 +369,16 @@ impl BackendRuntime {
         parent_chat_id: String,
         child_chat_id: String,
     ) {
-        let rt = self.clone();
-        self.inner.tokio.spawn(async move {
-            let res = rt
-                .inner
-                .acp
-                .delegation()
-                .decline_spawn(project_id.clone(), parent_chat_id.clone(), child_chat_id)
-                .await;
-            if let Err(err) = res {
-                rt.emit(BackendEvent::Toast {
-                    message: format!("Decline sub-agent failed: {}", err.message),
-                    is_error: true,
-                });
-            } else {
-                rt.emit(BackendEvent::SubthreadsChanged {
-                    project_id,
-                    parent_chat_id,
-                });
-            }
-        });
+        self.spawn_delegation_action(
+            project_id,
+            parent_chat_id,
+            "Decline sub-agent failed",
+            move |d, pid, parent| async move {
+                d.decline_spawn(pid, parent, child_chat_id)
+                    .await
+                    .map(|_| ())
+            },
+        );
     }
 
     /// Cancels a delegated Sage-run child subthread (and descendants) off the UI thread.
@@ -404,32 +388,15 @@ impl BackendRuntime {
         parent_chat_id: String,
         child_chat_id: String,
     ) {
-        let rt = self.clone();
-        self.inner.tokio.spawn(async move {
-            let res = rt
-                .inner
-                .acp
-                .delegation()
-                .cancel_subthread(
-                    project_id.clone(),
-                    parent_chat_id.clone(),
-                    child_chat_id,
-                    true,
-                    "userStopped".into(),
-                    true,
-                )
-                .await;
-            if let Err(err) = res {
-                rt.emit(BackendEvent::Toast {
-                    message: format!("Stop sub-agent failed: {}", err.message),
-                    is_error: true,
-                });
-            } else {
-                rt.emit(BackendEvent::SubthreadsChanged {
-                    project_id,
-                    parent_chat_id,
-                });
-            }
-        });
+        self.spawn_delegation_action(
+            project_id,
+            parent_chat_id,
+            "Stop sub-agent failed",
+            move |d, pid, parent| async move {
+                d.cancel_subthread(pid, parent, child_chat_id, true, "userStopped".into(), true)
+                    .await
+                    .map(|_| ())
+            },
+        );
     }
 }

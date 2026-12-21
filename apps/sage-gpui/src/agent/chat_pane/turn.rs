@@ -20,7 +20,9 @@ use super::display_prefs::{
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
-use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
+use super::images_strip::{
+    ViewedImagesProps, collect_attached_user_images, render_viewed_images_section,
+};
 use super::items::AssistantMdProps;
 use super::plan_card::{
     is_persistent_plan_card_item, is_redundant_plan_draft_item, render_plan_user_feedback_note,
@@ -29,7 +31,6 @@ use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_working_turn_indicator;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
-use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
 
 pub(super) fn render_turn(
@@ -60,93 +61,66 @@ pub(super) fn render_turn(
         }
     }
 
-    let attached_images: Vec<UserImageChip> = vm
-        .attachment_item_ids
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, aid)| {
-            let &(_, item) = by_id.get(aid.as_str())?;
-            let ItemContent::Image {
-                media_type,
-                data_url,
-                ..
-            } = &item.content
-            else {
-                return None;
-            };
-            let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
-            let label = ctx
-                .resolved_attachment_names
-                .get(idx)
-                .cloned()
-                .flatten()
-                .unwrap_or_else(|| format!("image-{}.{ext}", idx + 1));
-            let decoded = ctx.resolved_attachments.get(idx).cloned().flatten();
-            let lightbox = LightboxImageItem {
-                label: label.clone(),
-                caption: "Attached image".to_owned(),
-                data_url: Some(data_url.as_str().to_owned()),
-                resource: None,
-                decoded: decoded.clone(),
-                render_image: None,
-                diagram_source: None,
-            };
-            Some(UserImageChip {
-                label,
-                decoded,
-                lightbox,
-            })
-        })
-        .collect();
+    let attached_images = collect_attached_user_images(
+        &vm.attachment_item_ids,
+        &by_id,
+        ctx.resolved_attachment_names,
+        ctx.resolved_attachments,
+    );
 
     let mut col = v_flex().gap(px(12.0)).w_full();
     let mut first_prompt_text: Option<&str> = None;
 
     for (pidx, pid) in vm.prompt_item_ids.iter().enumerate() {
-        if let Some(&(idx, item)) = by_id.get(pid.as_str())
-            && let ItemContent::UserPrompt { text } | ItemContent::Text { text, .. } = &item.content
-            && !text.as_str().is_empty()
-        {
-            if first_prompt_text.is_none() {
-                first_prompt_text = Some(text.as_str());
-            }
-            if ctx.hide_user_bubble {
-                continue;
-            }
-            let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-            let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
-            let imgs: &[UserImageChip] = if pidx + 1 == vm.prompt_item_ids.len() {
-                &attached_images
-            } else {
-                &[]
-            };
-            col = col.child(render_user_bubble(
-                &UserBubbleProps {
-                    slot_tag,
-                    item_id: pid.as_str(),
-                    turn_id: turn.id.as_str(),
-                    session_id: turn.session_id.as_str(),
-                    text: text.as_str(),
-                    created_at: item.created_at,
-                    expanded: pane_ref.expanded_prompts.contains(&exp_key),
-                    chat_id: ctx.chat_id,
-                    can_retry: !ctx.read_only && !ctx.chat_running && vm.terminal,
-                    actions: if pidx == 0 {
-                        ctx.turn_actions
-                    } else {
-                        super::turn_actions::TurnMessageActions::default()
-                    },
-                    rewind_menu_open: pidx == 0
-                        && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
-                    has_unloaded_newer: pane_ref.earlier_turns.has_newer_unloaded(),
-                    hl,
-                    attached_images: imgs,
-                },
-                pane,
-                pane_ref.state.clone(),
-                palette,
-            ));
+        let Some(&(idx, item)) = by_id.get(pid.as_str()) else {
+            continue;
+        };
+        let (ItemContent::UserPrompt { text } | ItemContent::Text { text, .. }) = &item.content
+        else {
+            continue;
+        };
+        if text.as_str().is_empty() {
+            continue;
         }
+        if first_prompt_text.is_none() {
+            first_prompt_text = Some(text.as_str());
+        }
+        if ctx.hide_user_bubble {
+            continue;
+        }
+        let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
+        let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
+        let imgs: &[UserImageChip] = if pidx + 1 == vm.prompt_item_ids.len() {
+            &attached_images
+        } else {
+            &[]
+        };
+        col = col.child(render_user_bubble(
+            &UserBubbleProps {
+                slot_tag,
+                item_id: pid.as_str(),
+                turn_id: turn.id.as_str(),
+                session_id: turn.session_id.as_str(),
+                text: text.as_str(),
+                created_at: item.created_at,
+                expanded: pane_ref.expanded_prompts.contains(&exp_key),
+                chat_id: ctx.chat_id,
+                can_retry: !ctx.read_only && !ctx.chat_running && vm.terminal,
+                actions: if pidx == 0 {
+                    ctx.turn_actions
+                } else {
+                    super::turn_actions::TurnMessageActions::default()
+                },
+                rewind_menu_open: pidx == 0
+                    && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
+                has_unloaded_newer: pane_ref.earlier_turns.has_newer_unloaded(),
+                hl,
+                attached_images: imgs,
+            },
+            pane,
+            pane_ref.state.clone(),
+            palette,
+        ));
     }
     if let Some(attempts_el) = failed_attempts {
         col = col.child(attempts_el);
@@ -272,6 +246,18 @@ pub(super) fn render_turn(
             group = group.child(render_live_work_preview(turn.id.as_str(), preview, palette));
         }
         col = col.child(group);
+        if !turn_expanded {
+            for wid in &vm.working_item_ids {
+                if let Some(&(idx, item)) = by_id.get(wid.as_str())
+                    && pane_ref.subagent_ctx.is_pending_spawn_approval_item(item)
+                {
+                    let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
+                    col = col.child(render_working_item(
+                        pane_ref, item, false, ctx, hl, palette, pane,
+                    ));
+                }
+            }
+        }
     } else {
         for node in working_nodes {
             col = col.child(node);

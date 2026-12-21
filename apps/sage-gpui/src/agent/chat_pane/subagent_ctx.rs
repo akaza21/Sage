@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui::{AnyElement, Entity};
 use sage_acp_protocol::contract::SafeText;
-use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin};
+use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_domain::harness::{HarnessBrand, ModelOption};
 use sage_ui_model::{
     HarnessCatalogEntry, HarnessMark, IdentitySource, SageRunIdentityInput, SubagentIdentity,
@@ -95,6 +95,31 @@ impl SubagentRenderCtx {
         self.delegated
             .iter()
             .find(|row| row.subthread_id == child_id)
+    }
+
+    /// Returns true when `item` is a Sage-run subagent spawn tool waiting for F1 user approval
+    /// so collapsed work blocks never hide an interactive `Allow start` / `Decline` card (`F1V`).
+    pub(in super::super) fn is_pending_spawn_approval_item(&self, item: &ItemProjection) -> bool {
+        let ItemContent::ToolCall {
+            presentation:
+                ToolPresentation::Subagent {
+                    activity_id: Some(aid),
+                    origin: SubagentPresentationOrigin::SageRun,
+                    label,
+                    ..
+                },
+            ..
+        } = &item.content
+        else {
+            return false;
+        };
+        if label.as_str().starts_with("Sent follow-up to") {
+            return false;
+        }
+        self.find_delegated(aid.as_str()).is_some_and(|view| {
+            SubagentUiState::from_sagerun(view.state.as_str(), view.wait_reason.map(|w| w.as_str()))
+                == SubagentUiState::WaitingSpawnApproval
+        })
     }
 
     pub(in super::super) fn resolve_native(

@@ -272,6 +272,16 @@ impl DelegationSupervisor {
                 }
                 let _ = reply.send(report);
             }
+            SupervisorCmd::ReconcileMissingBindings {
+                missing_bindings,
+                reply,
+            } => {
+                let ids = super::supervisor_queue::reconcile_missing_bindings_and_notify(
+                    &self.handle,
+                    &missing_bindings,
+                );
+                let _ = reply.send(ids);
+            }
             #[cfg(any(test, debug_assertions, feature = "test-support"))]
             SupervisorCmd::AdvanceClock { delta, reply } => {
                 let delta_ms = u64::try_from(delta.as_millis()).unwrap_or(u64::MAX);
