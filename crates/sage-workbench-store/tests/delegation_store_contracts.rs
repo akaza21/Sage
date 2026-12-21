@@ -259,3 +259,87 @@ fn reconcile_scans_all_active_rows_past_256_settled_rows_and_preserves_initial_p
             && c.access_mode == "ask"
     }));
 }
+
+#[test]
+fn rail_excludes_delegated_children_and_exposes_parent_active_child_count() {
+    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-delegation-rail-f6");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let db = open_migrated_database(
+        &dir.join("sage.db"),
+        DatabaseOptions {
+            reader_busy_timeout: Duration::from_millis(500),
+            storage_limits: StorageLimits::production(),
+        },
+    )
+    .unwrap();
+    let project = db.create_project_from_root(&repo).unwrap().id;
+    let layout = live_layout(&db, &project);
+    let parent = db.create_chat_with_parent(&project, &layout, None).unwrap();
+    let CreateSubthreadOutcome::Created(child) = create_delegated_subthread(
+        &db,
+        CreateSubthreadInput {
+            project_id: &project,
+            parent_chat_id: &parent,
+            parent_turn_id: None,
+            title: "Hidden child",
+            initial_prompt: "Audit parser",
+            role: "review",
+            binding_id: Some("codex"),
+            model_id: Some("gpt-6.3-astra"),
+            effort: None,
+            access_mode: "readOnly",
+            workspace_mode: WorkspaceMode::ReadOnly,
+            wake_mode: WakeMode::Always,
+            wait_reason: None,
+            client_request: None,
+        },
+        |_| "{}".into(),
+    )
+    .unwrap() else {
+        panic!("expected Created");
+    };
+
+    let snap = db
+        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
+        .unwrap();
+    let proj = snap.projects.iter().find(|p| p.id == project).unwrap();
+    assert!(
+        proj.rail_chats.iter().all(|c| c.id != child.child_chat_id),
+        "F6: delegated child must never appear in sidebar rail"
+    );
+    let parent_row = proj
+        .rail_chats
+        .iter()
+        .find(|c| c.id == parent)
+        .expect("parent chat in rail");
+    assert_eq!(parent_row.active_subagent_count, 1);
+
+    let _ = transition_subthread_state(
+        &db,
+        TransitionRequest {
+            project_id: &project,
+            child_chat_id: &child.child_chat_id,
+            allowed_from: &[SubthreadState::Queued],
+            to_state: SubthreadState::Completed,
+            state_reason: None,
+            wait_reason: None,
+            increment_settle_generation: true,
+            progress_at_ms: Some(200),
+        },
+    )
+    .unwrap();
+    let snap2 = db
+        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
+        .unwrap();
+    let parent_row2 = snap2
+        .projects
+        .iter()
+        .find(|p| p.id == project)
+        .unwrap()
+        .rail_chats
+        .iter()
+        .find(|c| c.id == parent)
+        .unwrap();
+    assert_eq!(parent_row2.active_subagent_count, 0);
+}

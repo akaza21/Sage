@@ -310,17 +310,24 @@ pub fn cleanup_empty(database: &Database) {
 }
 
 pub(crate) fn visible_chat_set() -> String {
-    format!("(SELECT c.project_id,c.id FROM projects p JOIN chats c ON c.project_id=p.id
+    format!(
+        "(SELECT c.project_id,c.id FROM projects p JOIN chats c ON c.project_id=p.id
         WHERE p.kind='privateChat' AND c.id NOT LIKE 'side-%'
+          AND NOT EXISTS (
+            SELECT 1 FROM delegated_subthreads ds
+            WHERE ds.project_id = c.project_id AND ds.child_chat_id = c.id
+          )
         ORDER BY (p.id IS (SELECT active_project_id FROM app_state WHERE singleton=1)) DESC,c.updated_at DESC,c.id
-        LIMIT {MAX_UNSCOPED_CHATS})")
+        LIMIT {MAX_UNSCOPED_CHATS})"
+    )
 }
 
 pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
     let connection = database.connection();
     let mut select = connection.prepare(&format!("SELECT p.id,p.last_opened_at,c.id,c.title,
         COALESCE(w.pinned,0),c.ordinal,w.status,c.updated_at,
-        EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=c.id), {}, {}
+        EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=c.id), {}, {},
+        COALESCE((SELECT COUNT(*) FROM delegated_subthreads ds WHERE ds.project_id=c.project_id AND ds.parent_chat_id=c.id AND ds.lifecycle IN ('queued','starting','running','waiting')),0)
         FROM projects p JOIN chats c ON c.project_id=p.id
         JOIN {} owned ON owned.project_id=p.id AND owned.id=c.id
         LEFT JOIN workbench_tabs w ON w.id=c.id
@@ -347,6 +354,7 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                         updated_at: row.get(7)?,
                         finished_at: row.get(9)?,
                         last_binding_id: row.get(10)?,
+                        active_subagent_count: row.get::<_, i64>(11)?.max(0) as u32,
                     }]
                 } else {
                     vec![]

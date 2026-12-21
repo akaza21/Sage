@@ -26,6 +26,13 @@ pub struct AgentRailChat {
     pub finished_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_binding_id: Option<String>,
+    /// Number of non-settled Sage-run child sub-agents currently owned by this parent chat.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub active_subagent_count: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

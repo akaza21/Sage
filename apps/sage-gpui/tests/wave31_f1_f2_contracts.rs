@@ -363,8 +363,19 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
                 item_id: "item-sub-1".into(),
                 child_thread_id: "child-1".into(),
                 role_label: "App RS File Counter".into(),
-                harness_id: Some("claude-code-sdk".into()),
-                brand: Some(HarnessBrand::Claude),
+                identity: sage_ui_model::SubagentIdentity {
+                    harness_id: Some("claude-code-sdk".into()),
+                    mark: sage_ui_model::HarnessMark::Brand(HarnessBrand::Claude),
+                    harness_display_name: "Claude Code".into(),
+                    model_id: None,
+                    model_display_name: None,
+                    effort: None,
+                    source: sage_ui_model::IdentitySource::Inherited,
+                    origin: sage_ui_model::SubagentOrigin::Native,
+                },
+                ui_state: sage_ui_model::SubagentUiState::Completed,
+                state_reason: None,
+                stalled: false,
             },
             cx,
         );
@@ -379,8 +390,14 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
 
     ws.state.read_with(vcx, |s, _| {
         let frame = s.subagent_stack.last().expect("subagent frame pushed");
-        assert_eq!(frame.harness_id.as_deref(), Some("claude-code-sdk"));
-        assert_eq!(frame.brand, Some(HarnessBrand::Claude));
+        assert_eq!(
+            frame.identity.harness_id.as_deref(),
+            Some("claude-code-sdk")
+        );
+        assert_eq!(
+            frame.identity.mark,
+            sage_ui_model::HarnessMark::Brand(HarnessBrand::Claude)
+        );
     });
     assert!(vcx.debug_bounds("hdr-crumb-chat-primary").is_some());
     assert!(
@@ -439,8 +456,19 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
                     item_id: format!("item-sub-{}", idx + 2),
                     child_thread_id: child_id.into(),
                     role_label: role.into(),
-                    harness_id: None,
-                    brand: Some(brand),
+                    identity: sage_ui_model::SubagentIdentity {
+                        harness_id: None,
+                        mark: sage_ui_model::HarnessMark::Brand(brand),
+                        harness_display_name: "Agent".into(),
+                        model_id: None,
+                        model_display_name: None,
+                        effort: None,
+                        source: sage_ui_model::IdentitySource::Inherited,
+                        origin: sage_ui_model::SubagentOrigin::Native,
+                    },
+                    ui_state: sage_ui_model::SubagentUiState::Completed,
+                    state_reason: None,
+                    stalled: false,
                 },
                 cx,
             );
@@ -834,8 +862,19 @@ fn u5_narrow_360px_breadcrumb_and_u7_external_open_safety(cx: &mut TestAppContex
                     item_id: format!("u5-sub-{idx}"),
                     child_thread_id: format!("u5-child-{idx}"),
                     role_label: role.into(),
-                    harness_id: None,
-                    brand: Some(HarnessBrand::Codex),
+                    identity: sage_ui_model::SubagentIdentity {
+                        harness_id: None,
+                        mark: sage_ui_model::HarnessMark::Brand(HarnessBrand::Codex),
+                        harness_display_name: "Codex".into(),
+                        model_id: None,
+                        model_display_name: None,
+                        effort: None,
+                        source: sage_ui_model::IdentitySource::Inherited,
+                        origin: sage_ui_model::SubagentOrigin::Native,
+                    },
+                    ui_state: sage_ui_model::SubagentUiState::Completed,
+                    state_reason: None,
+                    stalled: false,
                 },
                 cx,
             );
@@ -946,4 +985,295 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
             }
         }
     }
+}
+
+fn relative_luminance(c: gpui::Hsla) -> f32 {
+    let rgb = c.to_rgb();
+    let lin = |ch: f32| {
+        if ch <= 0.03928 {
+            ch / 12.92
+        } else {
+            ((ch + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+#[gpui::test]
+fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut TestAppContext) {
+    // M1/H1: every Blue-ramp monogram tint meets WCAG AA (>= 4.5:1) in Dark & Light with no green.
+    for is_dark in [true, false] {
+        for seed in 0..6u32 {
+            let (bg, _border, fg) = sage_gpui::theme::monogram_tile_colors(seed, is_dark);
+            assert!(
+                (0.55..=0.70).contains(&bg.h),
+                "seed {seed} hue {} escaped Sage Blue accent ramp",
+                bg.h
+            );
+            let l1 = relative_luminance(fg);
+            let l2 = relative_luminance(bg);
+            let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+            assert!(
+                ratio >= 4.5,
+                "monogram contrast ratio {ratio:.2} < 4.5 (seed={seed}, is_dark={is_dark})"
+            );
+        }
+    }
+
+    // TS1 & D1: drive real WorkbenchState with composer != turn binding and chat switch to B.
+    let ws = setup_workspace(cx);
+    ws.state.update(cx, |s, cx| {
+        // Seed a persisted running Antigravity Sage-run child on chat_b while chat_a is active.
+        let created = sage_workbench_store::create_delegated_subthread(
+            s.runtime.database(),
+            sage_workbench_store::CreateSubthreadInput {
+                project_id: &ws.pid,
+                parent_chat_id: &ws.chat_b,
+                parent_turn_id: None,
+                title: "Neon Review",
+                initial_prompt: "Audit PR",
+                role: "review",
+                binding_id: Some("antigravity"),
+                model_id: Some("gemini-4-neon"),
+                effort: Some("high"),
+                access_mode: "readOnly",
+                workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
+                wake_mode: sage_workbench_store::WakeMode::Always,
+                wait_reason: None,
+                client_request: None,
+            },
+            |_| "{}".into(),
+        )
+        .unwrap();
+        let child_id = match created {
+            sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
+            _ => panic!("expected Created"),
+        };
+        let _ = sage_workbench_store::transition_subthread_state(
+            s.runtime.database(),
+            sage_workbench_store::TransitionRequest {
+                project_id: &ws.pid,
+                child_chat_id: &child_id,
+                allowed_from: &[sage_workbench_store::SubthreadState::Queued],
+                to_state: sage_workbench_store::SubthreadState::Running,
+                state_reason: None,
+                wait_reason: None,
+                increment_settle_generation: false,
+                progress_at_ms: Some(1_000),
+            },
+        )
+        .unwrap();
+
+        // TS1: seed real Codex + Claude sessions on chat_a (with current_session_id = Claude AND
+        // composer selected_harness_id = Claude), then query with turn_session_id = Codex and
+        // fallback_binding = None -> real turn session binding lookup wins (Codex).
+        let codex_sid = SageAgentSessionId::parse("sess-codex-1").unwrap();
+        let claude_sid = SageAgentSessionId::parse("sess-claude-2").unwrap();
+        if let Some(loaded) = s.chat_pages.get_mut(&ws.chat_a) {
+            let caps: sage_acp_protocol::intent::CapabilitySnapshotV1 = serde_json::from_str(
+                r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":true,"childTranscriptRead":true,"collaborationEventProjection":true,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#,
+            )
+            .unwrap();
+            let mk_sess = |id: SageAgentSessionId, ord: u64, binding: &str| {
+                sage_acp_store::SessionProjection {
+                    id,
+                    ordinal: ord,
+                    binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", binding)
+                        .unwrap(),
+                    model_id: None,
+                    state: sage_acp_protocol::lifecycle::SessionState::Ready,
+                    residency: sage_acp_protocol::lifecycle::Residency::Cold,
+                    runtime_epoch: None,
+                    next_runtime_epoch: None,
+                    capabilities: caps.clone(),
+                    permission_requests: false,
+                    revision: EntityRevision::new(1).unwrap(),
+                    projection_revision: sage_acp_protocol::contract::ProjectionRevision::new(1)
+                        .unwrap(),
+                    legacy: false,
+                }
+            };
+            loaded.page.sessions = BoundedVec::new(
+                "sessions",
+                vec![
+                    mk_sess(codex_sid.clone(), 1, "codex"),
+                    mk_sess(claude_sid.clone(), 2, "claude-code"),
+                ],
+            )
+            .unwrap();
+            loaded.page.current_session_id = Some(claude_sid);
+        }
+        s.selected_harness_id = Some("claude-code".into());
+        let turn_identity = s.resolve_native_subagent_identity(
+            Some(&ws.chat_a),
+            Some(codex_sid.as_str()),
+            None,
+            Some("gpt-6.3-astra"),
+            None,
+        );
+        assert_eq!(
+            turn_identity.mark,
+            sage_ui_model::HarnessMark::Brand(HarnessBrand::Codex)
+        );
+
+        // D1: switching to chat_b refreshes delegated subthreads and exposes Brand(Antigravity) + Running.
+        s.select_chat(ws.chat_b.clone(), cx);
+    });
+    cx.run_until_parked();
+    ws.state.read_with(cx, |s, _| {
+        let rows = s.delegated_subthreads_for(&ws.chat_b);
+        assert_eq!(
+            rows.len(),
+            1,
+            "switching to chat_b must load its persisted child"
+        );
+        let id = s.resolve_sagerun_subagent_identity(&rows[0]);
+        assert_eq!(
+            id.mark,
+            sage_ui_model::HarnessMark::Brand(HarnessBrand::Antigravity)
+        );
+        assert_eq!(
+            sage_ui_model::SubagentUiState::from_sagerun(
+                rows[0].state.as_str(),
+                rows[0].wait_reason.map(|w| w.as_str()),
+            ),
+            sage_ui_model::SubagentUiState::Running
+        );
+    });
+
+    // F1V: pending F1 spawn approval card stays rendered even when the turn's work block
+    // (`sage_list_harnesses` + `sage_spawn_subthread`) is collapsed under ToolTurnDisplay::Collapsed.
+    let f1_child_id = ws.state.update(cx, |s, cx| {
+        let created = sage_workbench_store::create_delegated_subthread(
+            s.runtime.database(),
+            sage_workbench_store::CreateSubthreadInput {
+                project_id: &ws.pid,
+                parent_chat_id: &ws.chat_b,
+                parent_turn_id: None,
+                title: "Pi Approval Child",
+                initial_prompt: "Audit diff",
+                role: "review",
+                binding_id: Some("pi-rpc"),
+                model_id: Some("pi-sonnet-4"),
+                effort: None,
+                access_mode: "readOnly",
+                workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
+                wake_mode: sage_workbench_store::WakeMode::Always,
+                wait_reason: Some(sage_workbench_store::WaitReason::SpawnApproval),
+                client_request: None,
+            },
+            |_| "{}".into(),
+        )
+        .unwrap();
+        let cid = match created {
+            sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
+            _ => panic!("expected Created"),
+        };
+        s.transcript_display.tool_turn_display = sage_workbench_store::ToolTurnDisplay::Collapsed;
+        s.transcript_display.collapse_completed_tool_turns = true;
+        if let Some(loaded) = s.chat_pages.get_mut(&ws.chat_b) {
+            let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+            let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+            let list_item = ItemProjection {
+                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                project_id: loaded.page.project_id.clone(),
+                chat_id: loaded.page.chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 20_000,
+                updated_at: 21_000,
+                terminal_at: Some(21_000),
+                tool_state: Some(ToolState::Completed),
+                content: ItemContent::ToolCall {
+                    presentation: sage_acp_store::ToolPresentation::Mcp {
+                        label: SafeText::new("label", "mcp__sage-agents__sage_list_harnesses")
+                            .unwrap(),
+                        server_label: SafeText::new("server", "sage-agents").unwrap(),
+                        tool_label: SafeText::new("tool", "sage_list_harnesses").unwrap(),
+                        display_title: None,
+                        read_only: true,
+                        progress: None,
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            };
+            let spawn_item = ItemProjection {
+                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                project_id: loaded.page.project_id.clone(),
+                chat_id: loaded.page.chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 2,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 21_000,
+                updated_at: 22_000,
+                terminal_at: Some(22_000),
+                tool_state: Some(ToolState::Completed),
+                content: ItemContent::ToolCall {
+                    presentation: sage_acp_store::ToolPresentation::Subagent {
+                        label: SafeText::new("label", "Pi Approval Child").unwrap(),
+                        activity_id: Some(
+                            sage_acp_protocol::contract::SageActivityId::parse(cid.clone())
+                                .unwrap(),
+                        ),
+                        task_lifecycle: None,
+                        origin: sage_acp_store::SubagentPresentationOrigin::SageRun,
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            };
+            let turn = TurnProjection {
+                conversation_target: true,
+                attached_context: Vec::new(),
+                session_action: None,
+                command: None,
+                id: tid,
+                session_id: sid,
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 99,
+                state: TurnState::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 20_000,
+                updated_at: 22_000,
+                terminal_at: Some(22_000),
+                usage: None,
+                terminal_reason: None,
+                items: BoundedVec::new("items", vec![list_item, spawn_item]).unwrap(),
+                activities: BoundedVec::default(),
+                browser_operations: BoundedVec::default(),
+                browser_operations_collapsed: 0,
+                session_activities: Vec::new(),
+            };
+            loaded.page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        }
+        s.refresh_delegated_subthreads(&ws.pid, &ws.chat_b);
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+        cid
+    });
+    let st_win = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(st_win, w, cx)),
+        width: 1280.0,
+    });
+    draw_settle(vcx);
+    let card_sel = static_sel(format!("f1-spawn-card-{f1_child_id}"));
+    assert!(
+        vcx.debug_bounds(card_sel).is_some(),
+        "F1V: pending spawn approval card must remain visible even when turn work is collapsed"
+    );
+    let _ = std::fs::remove_dir_all(&ws.base);
 }

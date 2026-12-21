@@ -97,8 +97,10 @@ impl PiRuntime {
         if self.active_turn.is_none() || self.poisoned {
             return refused(Refusal::Inactive);
         }
-        if title == "sage.pi.artifact.v1" {
-            return self.ingest_artifact_bridge(id, body);
+        match title {
+            "sage.pi.artifact.v1" => return self.ingest_artifact_bridge(id, body),
+            "sage.pi.agents.v1" => return self.ingest_agents_bridge(id, body),
+            _ => {}
         }
         let Some(bridge) = self.bridge.as_mut() else {
             return refused(Refusal::Unsupported);

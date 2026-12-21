@@ -100,15 +100,15 @@ impl ToolRowEnv<'_> {
     }
 }
 
-pub(super) fn family_icon(family: ToolFamily) -> AssetIcon {
+pub(super) fn family_icon(family: ToolFamily) -> Option<AssetIcon> {
     match family {
-        ToolFamily::Shell => AssetIcon::Terminal,
-        ToolFamily::Explored => AssetIcon::Eye,
-        ToolFamily::Edited => AssetIcon::FileDiff,
-        ToolFamily::Web => AssetIcon::Globe,
-        ToolFamily::Mcp => AssetIcon::Plug,
-        ToolFamily::Other => AssetIcon::Wrench,
-        ToolFamily::Subagents => AssetIcon::Bot,
+        ToolFamily::Shell => Some(AssetIcon::Terminal),
+        ToolFamily::Explored => Some(AssetIcon::Eye),
+        ToolFamily::Edited => Some(AssetIcon::FileDiff),
+        ToolFamily::Web => Some(AssetIcon::Globe),
+        ToolFamily::Mcp => Some(AssetIcon::Plug),
+        ToolFamily::Other => Some(AssetIcon::Wrench),
+        ToolFamily::Subagents => None,
     }
 }
 
@@ -119,6 +119,25 @@ pub fn shell_error_line(output: &str) -> Option<&str> {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("Command exited with code "))
+}
+
+fn distinct_subagent_count(items: &[&ItemProjection]) -> usize {
+    let mut keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for item in items {
+        let key = match &item.content {
+            ItemContent::ToolCall {
+                presentation:
+                    ToolPresentation::Subagent {
+                        activity_id: Some(aid),
+                        ..
+                    },
+                ..
+            } => aid.as_str(),
+            _ => item.id.as_str(),
+        };
+        keys.insert(key);
+    }
+    keys.len()
 }
 
 pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
@@ -132,10 +151,22 @@ pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> Strin
             ToolFamily::Explored => format!("Exploring {} files…", group.items.len()),
             ToolFamily::Web => format!("Searching the web ({})…", group.items.len()),
             ToolFamily::Shell => format!("Running {} commands…", group.items.len()),
-            ToolFamily::Subagents => format!("Running {} subagents…", group.items.len()),
+            ToolFamily::Subagents => {
+                let n = distinct_subagent_count(&group.items);
+                if n == 1 {
+                    "Running 1 subagent…".into()
+                } else {
+                    format!("Running {n} subagents…")
+                }
+            }
             ToolFamily::Mcp => format!("Calling {} MCP tools…", group.items.len()),
             ToolFamily::Other => format!("Running {} tools…", group.items.len()),
         };
+    }
+    if group.family == ToolFamily::Subagents {
+        return group
+            .family
+            .group_label(distinct_subagent_count(&group.items));
     }
     if group.family == ToolFamily::Explored {
         let (mut reads, mut searches) = (0usize, 0usize);

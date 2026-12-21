@@ -7,6 +7,20 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentPresentationOrigin {
+    #[default]
+    Native,
+    SageRun,
+}
+
+impl SubagentPresentationOrigin {
+    fn is_native(&self) -> bool {
+        matches!(self, Self::Native)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
@@ -145,6 +159,8 @@ pub enum ToolPresentation {
         activity_id: Option<SageActivityId>,
         #[serde(skip_serializing_if = "Option::is_none")]
         task_lifecycle: Option<bool>,
+        #[serde(default, skip_serializing_if = "SubagentPresentationOrigin::is_native")]
+        origin: SubagentPresentationOrigin,
     },
     Other {
         label: SafeText<512>,

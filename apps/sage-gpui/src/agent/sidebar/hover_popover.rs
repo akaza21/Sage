@@ -17,7 +17,7 @@ use super::inbox_projection::resolve_chat_brand;
 use super::state_ops::SidebarSnapshot;
 use crate::agent::brand_color;
 use crate::shell::overview_git_model::{pr_state_color, pr_state_label};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 
 pub(super) struct ThreadHoverInfo<'a> {
     pub title: &'a str,
@@ -122,7 +122,16 @@ pub(super) fn render_thread_hover_popover(
                             h_flex()
                                 .gap(px(4.0))
                                 .items_center()
-                                .child(harness_brand_icon(info.harness_brand, 12.0, brand_tint))
+                                .child(harness_mark_tinted(
+                                    &sage_ui_model::HarnessMark::from_harness(
+                                        info.harness_brand,
+                                        hname,
+                                        None,
+                                    ),
+                                    12.0,
+                                    brand_tint,
+                                    &palette,
+                                ))
                                 .child(hname.to_owned()),
                         )
                     })
