@@ -58,6 +58,8 @@ pub(super) struct ChromiumSession {
     pub(super) mobile: bool,
     pub(super) dark_mode: bool,
     pub(super) screencast_active: bool,
+    pub(super) frozen: bool,
+    pub(super) settle_capture_at: Option<Instant>,
     /// PR03-LIVE-D1 settle echo: `Some(None)` right after a settle capture restarted the screencast,
     /// then `Some(hash)` of its forced redraw; frames repeating it are dropped until the page changes.
     pub(super) settle_echo: Option<Option<u64>>,
@@ -128,6 +130,8 @@ impl ChromiumSession {
             mobile: vp.mobile,
             dark_mode,
             screencast_active: false,
+            frozen: false,
+            settle_capture_at: None,
             settle_echo: None,
             capture_count: Arc::default(),
             last_title_poll: None,
@@ -303,6 +307,13 @@ impl ChromiumSession {
             super::cdp_pipe::INPUT_TIMEOUT,
         )?;
         self.screencast_active = true;
+        if self
+            .settle_capture_at
+            .take()
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
+            self.settle_echo = Some(None);
+        }
         Ok(())
     }
 

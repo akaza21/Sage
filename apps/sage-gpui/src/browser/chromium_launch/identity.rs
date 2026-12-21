@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -13,7 +13,8 @@ use super::super::cdp_pipe::CdpPipeBus;
 
 const CACHE_FILE: &str = ".sage-client-identity.json";
 const MAX_CACHE_BYTES: u64 = 16 * 1024;
-type CacheKey = (String, String, String);
+const CACHE_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+type CacheKey = (String, String, String, String);
 static LIVE_PROBES: AtomicU64 = AtomicU64::new(0);
 static MEM_CACHE: Mutex<Option<(Option<PathBuf>, CacheKey, ClientIdentity)>> = Mutex::new(None);
 
@@ -21,11 +22,65 @@ pub(in crate::browser) fn identity_live_probe_count() -> u64 {
     LIVE_PROBES.load(Ordering::Relaxed)
 }
 
+fn unix_secs_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn os_version_key() -> String {
+    let detail = {
+        #[cfg(windows)]
+        {
+            let root = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            std::fs::metadata(root.join("System32").join("ntoskrnl.exe"))
+                .ok()
+                .map(|m| {
+                    let mt = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs());
+                    format!("{}-{mt}", m.len())
+                })
+                .unwrap_or_default()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .map(|s| s.trim().to_owned())
+                .unwrap_or_default()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist")
+                .map(|s| {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&s, &mut h);
+                    format!("{:x}", std::hash::Hasher::finish(&h))
+                })
+                .unwrap_or_default()
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        {
+            String::new()
+        }
+    };
+    format!(
+        "{}-{}-{detail}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 fn cache_key(binary: &Path, version_info: &Value) -> Option<CacheKey> {
     let bin = binary.to_string_lossy().trim().to_owned();
     let prod = version_info["product"].as_str()?.trim().to_owned();
     let ua = version_info["userAgent"].as_str()?.trim().to_owned();
-    (!bin.is_empty() && !prod.is_empty() && !ua.is_empty()).then_some((bin, prod, ua))
+    (!bin.is_empty() && !prod.is_empty() && !ua.is_empty())
+        .then(|| (bin, prod, ua, os_version_key()))
 }
 
 const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
@@ -161,16 +216,22 @@ fn valid_ua(v: &Value) -> bool {
         && ok_list("fullVersionList")
 }
 
-fn load_disk_identity(dir: &Path, (bin, prod, ua): &CacheKey) -> Option<ClientIdentity> {
+fn load_disk_identity(dir: &Path, (bin, prod, ua, osv): &CacheKey) -> Option<ClientIdentity> {
     let path = dir.join(CACHE_FILE);
     let m = std::fs::symlink_metadata(&path).ok()?;
     if m.file_type().is_symlink() || !m.is_file() || m.len() > MAX_CACHE_BYTES {
         return None;
     }
     let v: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-    let matched = v["binary_path"].as_str() == Some(bin)
+    let now = unix_secs_now();
+    let fresh = v["cached_at_secs"].as_u64().is_some_and(|ts| {
+        ts <= now.saturating_add(86_400) && now.saturating_sub(ts) <= CACHE_TTL_SECS
+    });
+    let matched = fresh
+        && v["binary_path"].as_str() == Some(bin)
         && v["product"].as_str() == Some(prod)
-        && v["user_agent"].as_str() == Some(ua);
+        && v["user_agent"].as_str() == Some(ua)
+        && v["os_version"].as_str() == Some(osv);
     let id = ClientIdentity {
         ua_override: v["ua_override"].clone(),
         mobile_ua_override: v["mobile_ua_override"].clone(),
@@ -178,12 +239,13 @@ fn load_disk_identity(dir: &Path, (bin, prod, ua): &CacheKey) -> Option<ClientId
     (matched && valid_ua(&id.ua_override) && valid_ua(&id.mobile_ua_override)).then_some(id)
 }
 
-fn save_disk_identity(dir: &Path, (bin, prod, ua): &CacheKey, id: &ClientIdentity) {
+fn save_disk_identity(dir: &Path, (bin, prod, ua, osv): &CacheKey, id: &ClientIdentity) {
     let path = dir.join(CACHE_FILE);
     let blocked =
         || std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink() || m.is_dir());
     let Ok(bytes) = serde_json::to_vec(&json!({
-        "binary_path": bin, "product": prod, "user_agent": ua,
+        "binary_path": bin, "product": prod, "user_agent": ua, "os_version": osv,
+        "cached_at_secs": unix_secs_now(),
         "ua_override": id.ua_override, "mobile_ua_override": id.mobile_ua_override,
     })) else {
         return;

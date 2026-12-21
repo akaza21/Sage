@@ -1,7 +1,7 @@
 //! Serialized, coalescing off-UI-thread writer for `WorkbenchLayout` SQLite persistence (`T1.4`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ const MAX_PENDING_STORES: usize = 16;
 #[derive(Default)]
 struct QueueState {
     pending: HashMap<PathBuf, (BackendRuntime, WorkbenchLayout)>,
+    in_flight: Option<PathBuf>,
     running: bool,
 }
 
@@ -52,11 +53,14 @@ fn drain_loop() {
     loop {
         let next = {
             let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.in_flight = None;
             let Some(key) = state.pending.keys().next().cloned() else {
                 state.running = false;
                 LAYOUT_QUEUE.1.notify_all();
                 return;
             };
+            state.in_flight = Some(key.clone());
+            LAYOUT_QUEUE.1.notify_all();
             state.pending.remove(&key)
         };
         if let Some((runtime, layout)) = next {
@@ -65,10 +69,11 @@ fn drain_loop() {
     }
 }
 
-pub(super) fn flush_layout_persistence() {
+/// Waits up to 2 s for any queued or in-flight layout write for `key` to commit (`PBP-1`).
+pub(super) fn flush_for(key: &Path) {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
-    while !state.pending.is_empty() || state.running {
+    while state.pending.contains_key(key) || state.in_flight.as_deref() == Some(key) {
         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
             break;
         };

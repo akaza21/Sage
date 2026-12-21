@@ -6,6 +6,9 @@
 //! unload via LRU past `max_frozen_tabs` (8), `unload_after_frozen` (30 min), or `max_memory_bytes`
 //! (1.5 GiB). Every state transition flows through `BrowserTabLifecycle`.
 
+mod keep_alive;
+pub use keep_alive::{KeepAliveRule, KeepAliveTabRef};
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -86,6 +89,7 @@ pub struct BrowserTabLifecycle {
     tabs: HashMap<u64, TabSlot>,
     use_seq: u64,
     transition_count: u64,
+    keep_alive: keep_alive::KeepAliveState,
 }
 
 impl BrowserTabLifecycle {
@@ -161,6 +165,26 @@ impl BrowserTabLifecycle {
 
     pub fn is_keep_alive(&self, id: u64) -> bool {
         self.tabs.get(&id).is_some_and(|t| t.keep_alive)
+    }
+
+    pub fn begin_keep_alive_refresh(&mut self, rev: u64, projects: &[Option<String>]) -> bool {
+        self.keep_alive.begin_refresh(rev, projects)
+    }
+
+    pub fn apply_keep_alive_rules(&mut self, rev: u64, rules: Vec<KeepAliveRule>) {
+        self.keep_alive.apply(rev, rules);
+    }
+
+    pub fn resolve_keep_alive_tabs(&mut self, tabs: &[KeepAliveTabRef<'_>]) {
+        let seqs: HashMap<u64, u64> = self
+            .tabs
+            .iter()
+            .map(|(&id, s)| (id, s.last_used_seq))
+            .collect();
+        let claimed = self.keep_alive.resolve(tabs, &seqs);
+        for (&id, slot) in &mut self.tabs {
+            slot.keep_alive = claimed.contains(&id);
+        }
     }
 
     fn set_state(&mut self, id: u64, next: BrowserTabState) {

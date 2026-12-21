@@ -31,7 +31,9 @@ impl ChromiumSession {
         // the sharp settle capture and left a static page upscaled.
         let streaming = self.screencast_active;
         let _ = self.stop_screencast();
-        self.ensure_front(true);
+        if !self.frozen {
+            self.ensure_front(true);
+        }
         self.apply_device_metrics()?;
         if mobile_changed
             && self.sandbox.is_none()
@@ -46,8 +48,9 @@ impl ChromiumSession {
             thread::sleep(Duration::from_millis(80));
         }
         let snap = self.capture_frame()?;
-        if !streaming || self.start_screencast().is_ok() {
-            self.settle_echo = Some(None);
+        self.settle_capture_at = Some(Instant::now());
+        if streaming {
+            let _ = self.start_screencast();
         }
         Ok(snap)
     }
@@ -126,6 +129,8 @@ impl ChromiumSession {
     /// CDP `frozen` -> `active` round trip leaves the page's task queues frozen (no timers, resize
     /// or wheel handling), so the woken pane froze on an upscaled compositor-only frame.
     pub(super) fn set_frozen(&mut self, frozen: bool) {
+        self.frozen = frozen;
+        self.settle_capture_at = None;
         if frozen {
             let _ = self.stop_screencast();
         } else {
@@ -134,10 +139,11 @@ impl ChromiumSession {
     }
 
     pub(super) fn wait_for_ready(&mut self) {
-        self.wait_for_ready_for(None);
+        self.wait_for_ready_for(None, false);
     }
 
-    pub(super) fn wait_for_ready_for(&mut self, nav_frame_id: Option<&str>) {
+    pub(super) fn wait_for_ready_for(&mut self, nav_frame_id: Option<&str>, same_document: bool) {
+        self.settle_capture_at = None;
         let mut deadline = Instant::now() + Duration::from_millis(1200);
         let mut saw_dcl = false;
         let mut queued = self.bus.drain_session_events(&self.session_id).into_iter();
@@ -178,12 +184,11 @@ impl ChromiumSession {
                 continue;
             }
             let top = nav_frame_id.or(self.audio.top_frame_id.as_deref());
-            let done = matches!(m, "Page.loadEventFired" | "Page.navigatedWithinDocument")
-                || (m == "Page.frameStoppedLoading"
-                    && msg
-                        .pointer("/params/frameId")
-                        .and_then(Value::as_str)
-                        .is_some_and(|f| top.is_none_or(|t| t == f)));
+            let fid = msg.pointer("/params/frameId").and_then(Value::as_str);
+            let same_top = top.is_some() && fid == top;
+            let done = m == "Page.loadEventFired"
+                || (m == "Page.frameStoppedLoading" && same_top)
+                || (same_document && m == "Page.navigatedWithinDocument" && same_top);
             if m == "Page.domContentEventFired" {
                 saw_dcl = true;
                 deadline = deadline.min(Instant::now() + Duration::from_millis(80));

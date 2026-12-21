@@ -68,10 +68,14 @@ impl BrowserPane {
         }
     }
 
+    /// Test-only process-wide observability counter of live `chrome://version` probes (`PBP-7`).
+    #[doc(hidden)]
     pub fn identity_live_probe_count() -> u64 {
         super::chromium_launch::identity_live_probe_count()
     }
 
+    /// Test-only process-wide observability counter of `Page.startScreencast` calls (`PBP-7`).
+    #[doc(hidden)]
     pub fn screencast_start_count() -> u64 {
         super::chromium::screencast_start_count()
     }

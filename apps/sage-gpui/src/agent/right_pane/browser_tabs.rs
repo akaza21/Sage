@@ -14,9 +14,6 @@ use crate::state::{BrowserTabMetaPatch, RightPaneLens};
 
 use super::AgentRightPane;
 
-const RIGHT_PANE_TAB_STRIP_H: f32 = 40.0;
-const BROWSER_TOOLBAR_H: f32 = 42.0;
-
 impl AgentRightPane {
     pub(super) fn mount_browser_tab(
         &mut self,
@@ -52,17 +49,13 @@ impl AgentRightPane {
                 lc_state,
                 BrowserTabState::Unloaded | BrowserTabState::Waking
             );
-        let seeded_bounds = self.root_bounds.get().map(|root| {
-            (
-                f32::from(root.size.width),
-                f32::from(root.size.height) - RIGHT_PANE_TAB_STRIP_H - BROWSER_TOOLBAR_H,
-                f64::from(window.scale_factor()),
-            )
-        });
+        let (sw, sh, scale) = keep_alive::estimated_browser_content_bounds(
+            self.root_bounds.get(),
+            self.state.read(cx),
+            window,
+        );
         browser.update(cx, |b, cx| {
-            if let Some((w, h, scale)) = seeded_bounds {
-                b.seed_initial_viewport_bounds(w, h, scale);
-            }
+            b.seed_initial_viewport_bounds(sw, sh, scale);
             b.set_frozen(false, cx);
             b.set_visible(true, cx);
             if let Some(handle) = pending_popup {
@@ -84,12 +77,12 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let pinned_cache = &self.pinned_apps_cache;
         let (
             pending_navs,
             pending_unloads,
             tabs_snapshot,
-            keep_alive_ids,
+            tab_descriptors,
+            open_projects,
             active_visible_id,
             hover_sig,
             pinned_rev,
@@ -101,7 +94,8 @@ impl AgentRightPane {
                 .iter()
                 .map(|t| (t.id, t.audible, t.muted))
                 .collect();
-            let ka = keep_alive::match_keep_alive_tab_ids(&s.browser_tabs, pinned_cache);
+            let descs = keep_alive::tab_keep_alive_descriptors(&s.browser_tabs);
+            let projects = keep_alive::distinct_tab_projects(&s.browser_tabs);
             let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
                 && s.right_pane_open
                 && s.overlay.is_none();
@@ -115,7 +109,16 @@ impl AgentRightPane {
                 s.right_pane_lens,
                 active.and_then(|id| s.browser_tab_meta(id)?.url.clone()),
             );
-            (navs, unloads, tabs, ka, active, sig, s.pinned_apps_rev)
+            (
+                navs,
+                unloads,
+                tabs,
+                descs,
+                projects,
+                active,
+                sig,
+                s.pinned_apps_rev,
+            )
         });
         if self.browser_hover.last_context_sig.as_ref() != Some(&hover_sig) {
             self.browser_hover.last_context_sig = Some(hover_sig);
@@ -131,11 +134,24 @@ impl AgentRightPane {
             }
         }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
-        if !tabs_snapshot.is_empty() {
-            if keep_alive::note_pinned_rev_changed(cx.entity_id(), pinned_rev) {
-                self.pinned_apps_project = None;
-            }
-            self.sync_pinned_apps_async(cx);
+        if !tabs_snapshot.is_empty()
+            && self
+                .browser_lifecycle
+                .begin_keep_alive_refresh(pinned_rev, &open_projects)
+        {
+            let rt = self.state.read(cx).runtime.clone();
+            cx.spawn(async move |this, cx| {
+                let rules = cx
+                    .background_executor()
+                    .spawn(async move { keep_alive::load_keep_alive_rules(&rt, &open_projects) })
+                    .await;
+                let _ = this.update(cx, |pane, cx| {
+                    pane.browser_lifecycle
+                        .apply_keep_alive_rules(pinned_rev, rules);
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         self.sync_browser_tab_bounds_and_evict_closed(&open_ids, cx);
         if self.browser_hover.last_active_tab != active_visible_id {
@@ -161,9 +177,12 @@ impl AgentRightPane {
             self.browser_lifecycle.register(id, init);
             self.browser_lifecycle
                 .set_audio_state(id, audible, muted, now);
-            self.browser_lifecycle
-                .set_keep_alive(id, keep_alive_ids.contains(&id));
         }
+        let desc_refs: Vec<crate::browser::lifecycle::KeepAliveTabRef<'_>> = tab_descriptors
+            .iter()
+            .map(|(id, pid, url, orig)| (*id, pid.as_deref(), url.as_deref(), orig.as_deref()))
+            .collect();
+        self.browser_lifecycle.resolve_keep_alive_tabs(&desc_refs);
         for (id, url) in pending_navs {
             if open_ids.contains(&id) {
                 let b = self.mount_browser_tab(id, false, window, cx);

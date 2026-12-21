@@ -142,8 +142,15 @@ pub(super) struct InitialLayout {
     pub right_pane_expanded: bool,
 }
 
+impl Drop for WorkbenchState {
+    fn drop(&mut self) {
+        persist::flush_for(&self.runtime.browser_profile_dir());
+    }
+}
+
 impl WorkbenchState {
     pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
+        persist::flush_for(&runtime.browser_profile_dir());
         if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
             let (rail, sidebar, maximized) = layout.normalized_widths();
             InitialLayout {
@@ -405,7 +412,7 @@ impl WorkbenchState {
     }
 
     pub fn flush_layout_persistence(&self) {
-        persist::flush_layout_persistence();
+        persist::flush_for(&self.runtime.browser_profile_dir());
     }
 
     pub fn persist_split_percent(&self) {

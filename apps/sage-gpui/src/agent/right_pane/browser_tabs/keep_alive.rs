@@ -1,55 +1,99 @@
-use std::cell::RefCell;
+//! Cross-project `keep_alive` rule loading and cold-open viewport estimation (`PBP-3`, `PBP-5`, `PBP-8`).
+
 use std::collections::HashSet;
 
-use gpui::EntityId;
-use sage_workbench_store::{PinnedAppRecord, PinnedAppScope};
+use gpui::{Bounds, Pixels, Window};
+use sage_workbench_store::PinnedAppScope;
 
+use crate::browser::lifecycle::KeepAliveRule;
 use crate::browser::{origin_of_url, validate_and_normalize_url};
-use crate::state::BrowserTabMeta;
+use crate::runtime::BackendRuntime;
+use crate::state::{AgentRightPaneMode, BrowserTabMeta, WorkbenchState};
 
-thread_local! {
-    static SEEN_PINNED_REV: RefCell<Vec<(EntityId, u64)>> = const { RefCell::new(Vec::new()) };
-}
+/// Canonical chrome heights matching `shell/titlebar.rs` (`40`), `tab_strip.rs` (`40`), and
+/// `browser/toolbar.rs` (`42`). Shared here while `tab_strip.rs` stays disjoint from open PRs.
+const TITLEBAR_H: f32 = 40.0;
+const RIGHT_PANE_TAB_STRIP_H: f32 = 40.0;
+const BROWSER_TOOLBAR_H: f32 = 42.0;
 
-pub(super) fn note_pinned_rev_changed(entity_id: EntityId, rev: u64) -> bool {
-    SEEN_PINNED_REV.with(|cell| {
-        let mut list = cell.borrow_mut();
-        if let Some((_, prev)) = list.iter_mut().find(|(id, _)| *id == entity_id) {
-            return std::mem::replace(prev, rev) != rev;
-        }
-        if list.len() >= 16 {
-            list.remove(0);
-        }
-        list.push((entity_id, rev));
-        true
-    })
-}
-
-pub(super) fn match_keep_alive_tab_ids(
-    tabs: &[BrowserTabMeta],
-    pinned: &[PinnedAppRecord],
-) -> HashSet<u64> {
-    let norm = |s: &str| {
-        validate_and_normalize_url(s).map_or_else(|_| s.trim().to_owned(), |u| u.to_string())
+pub(super) fn estimated_browser_content_bounds(
+    root_bounds: Option<Bounds<Pixels>>,
+    state: &WorkbenchState,
+    window: &Window,
+) -> (f32, f32, f64) {
+    let scale = f64::from(window.scale_factor());
+    if let Some(root) = root_bounds {
+        return (
+            f32::from(root.size.width),
+            f32::from(root.size.height) - RIGHT_PANE_TAB_STRIP_H - BROWSER_TOOLBAR_H,
+            scale,
+        );
+    }
+    let vp = window.viewport_size();
+    let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+    let (sidebar_w, plan) = state.resolve_agent_layout_with_overrides(vw, None, None);
+    let pane_w = match plan.right_mode {
+        AgentRightPaneMode::Inline { width } | AgentRightPaneMode::OverlaySheet { width } => width,
+        AgentRightPaneMode::Expanded | AgentRightPaneMode::Hidden => (vw - sidebar_w).max(0.0),
     };
-    let mut matched = HashSet::new();
-    for app in pinned.iter().filter(|a| a.keep_alive).take(2) {
-        let app_url = norm(&app.url);
-        let pick = |exact: bool| {
-            tabs.iter().find_map(|t| {
-                let u = t.url.as_deref()?;
-                let scope = app.scope == PinnedAppScope::Global || app.project_id == t.project_id;
-                let ok = if exact {
-                    norm(u) == app_url
-                } else {
-                    origin_of_url(u).as_deref() == Some(app.allowed_origin.as_str())
-                };
-                (!matched.contains(&t.id) && scope && ok).then_some(t.id)
-            })
-        };
-        if let Some(id) = pick(true).or_else(|| pick(false)) {
-            matched.insert(id);
+    let content_h = (vh - TITLEBAR_H - RIGHT_PANE_TAB_STRIP_H - BROWSER_TOOLBAR_H).max(0.0);
+    (pane_w, content_h, scale)
+}
+
+pub(super) fn distinct_tab_projects(tabs: &[BrowserTabMeta]) -> Vec<Option<String>> {
+    let mut projects = vec![None];
+    for tab in tabs {
+        if !projects.contains(&tab.project_id) {
+            projects.push(tab.project_id.clone());
         }
     }
-    matched
+    projects
+}
+
+pub(super) fn load_keep_alive_rules(
+    runtime: &BackendRuntime,
+    projects: &[Option<String>],
+) -> Vec<KeepAliveRule> {
+    let mut seen = HashSet::new();
+    let mut rules = Vec::new();
+    for pid in projects {
+        let Ok((_, apps)) = runtime.pinned_apps(pid.as_deref()) else {
+            continue;
+        };
+        for app in apps.into_iter().filter(|a| a.keep_alive) {
+            if !seen.insert(app.id.clone()) {
+                continue;
+            }
+            let normalized_url = validate_and_normalize_url(&app.url)
+                .map_or_else(|_| app.url.trim().to_owned(), |u| u.to_string());
+            rules.push(KeepAliveRule {
+                app_id: app.id,
+                normalized_url,
+                allowed_origin: app.allowed_origin,
+                project_id: (app.scope == PinnedAppScope::Project)
+                    .then_some(app.project_id)
+                    .flatten(),
+                bound_tab_id: None,
+            });
+            if rules.len() >= 2 {
+                return rules;
+            }
+        }
+    }
+    rules
+}
+
+pub(super) type OwnedTabDescriptor = (u64, Option<String>, Option<String>, Option<String>);
+
+pub(super) fn tab_keep_alive_descriptors(tabs: &[BrowserTabMeta]) -> Vec<OwnedTabDescriptor> {
+    tabs.iter()
+        .map(|t| {
+            let norm = t.url.as_deref().map(|u| {
+                validate_and_normalize_url(u)
+                    .map_or_else(|_| u.trim().to_owned(), |v| v.to_string())
+            });
+            let orig = t.url.as_deref().and_then(origin_of_url);
+            (t.id, t.project_id.clone(), norm, orig)
+        })
+        .collect()
 }

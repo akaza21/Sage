@@ -81,7 +81,11 @@ impl ChromiumSession {
             return Err(CdpError::Command(format!("Navigation failed: {err}")));
         }
         let nav_frame_id = nav.get("frameId").and_then(Value::as_str);
-        self.wait_for_ready_for(nav_frame_id);
+        let same_document = nav
+            .get("loaderId")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty);
+        self.wait_for_ready_for(nav_frame_id, same_document);
         self.drain_and_process_events();
         self.capture_frame().map(NavOutcome::Committed)
     }

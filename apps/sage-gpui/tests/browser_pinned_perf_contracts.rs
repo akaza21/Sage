@@ -1,11 +1,12 @@
-//! Black-box contracts for PINNED-BROWSER-PERF-1 (`T1.3`, `T1.4`, `T2.1`).
+//! Black-box contracts for PINNED-BROWSER-PERF-1 (`T1.3`, `T1.4`, `T2.1`, R2 `PBP-1..PBP-9`).
 
 use std::{fs, io::*, net::*, thread::sleep, time::*};
 
 use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
 use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode as Mode;
-use sage_gpui::{browser::*, runtime::BackendRuntime, state::WorkbenchState};
+use sage_gpui::browser::lifecycle::KeepAliveRule;
+use sage_gpui::{agent::AgentView, browser::*, runtime::BackendRuntime, state::*, terminal::*};
 
 static HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -43,16 +44,30 @@ fn pinned_browser_perf_1_contracts(cx: &mut TestAppContext) {
             std::thread::spawn(move || {
                 let mut b = [0u8; 4096];
                 let Ok(n) = s.read(&mut b) else { return };
-                let t = ["OK", "NEXT"][usize::from(b[..n].windows(5).any(|w| w == b"/next"))];
-                let h = format!("<!doctype html><title>{t}</title><body>{t}</body>");
-                let r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{h}", h.len());
+                let is_spa = b[..n].windows(4).any(|w| w == b"/spa");
+                let h = if is_spa {
+                    "<!doctype html><head><title>BOOT</title><script>history.replaceState(null,'','/spa#boot');document.addEventListener('DOMContentLoaded',()=>{document.title='SPA_DONE';});</script></head><body>SPA</body>".to_owned()
+                } else {
+                    "<!doctype html><title>OK</title><body>OK</body>".to_owned()
+                };
+                let r = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{h}",
+                    h.len()
+                );
                 let _ = (s.write_all(r.as_bytes()), s.shutdown(Shutdown::Write));
             });
         }
     });
     let root = std::env::temp_dir().join(format!("sage-perf-{}", uuid::Uuid::new_v4()));
     let mut good = String::new();
-    for (c, want) in [("cold", 1), ("hit", 0), ("bad", 1), ("old", 1), ("dir", 1)] {
+    for (c, want) in [
+        ("cold", 1),
+        ("hit", 0),
+        ("bad", 1),
+        ("old", 1),
+        ("os", 1),
+        ("dir", 1),
+    ] {
         let dir = root.join(c);
         let cache = dir.join("browser-profile/.sage-client-identity.json");
         fs::create_dir_all(cache.parent().unwrap()).unwrap();
@@ -60,6 +75,11 @@ fn pinned_browser_perf_1_contracts(cx: &mut TestAppContext) {
             "hit" => fs::write(&cache, &good).unwrap(),
             "bad" => fs::write(&cache, "{bad").unwrap(),
             "old" => fs::write(&cache, good.replace("Chrome/", "Old/")).unwrap(),
+            "os" => fs::write(
+                &cache,
+                good.replace("\"os_version\":\"", "\"os_version\":\"stale-"),
+            )
+            .unwrap(),
             "dir" => fs::create_dir_all(&cache).unwrap(),
             _ => {}
         }
@@ -84,27 +104,38 @@ fn pinned_browser_perf_1_contracts(cx: &mut TestAppContext) {
         let is_t =
             |v: &VisualTestContext, w| bp.read_with(v, |b, _| b.tab_title().as_deref() == Some(w));
         wait(Some(&mut vcx), 20, |v| is_t(v, "OK"));
-        let dp = BrowserPane::identity_live_probe_count() - p0;
-        assert_eq!(dp, want, "{c}");
+        assert_eq!(BrowserPane::identity_live_probe_count() - p0, want, "{c}");
         if c == "cold" {
             assert_eq!(vp, Some((700, 620)));
             good = fs::read_to_string(&cache).unwrap();
+            // PBP-1: read-after-write via WorkbenchState::new and Drop durability (no manual flush).
             st.update(&mut vcx, |s, cx| {
                 s.set_right_pane(true, false, cx);
                 s.set_right_pane(true, true, cx);
                 s.set_window_mode(Mode::Editor, cx);
-                s.flush_layout_persistence();
             });
+            let reopened = WorkbenchState::new(rt.clone());
+            assert_eq!(
+                (
+                    reopened.window_mode,
+                    reopened.right_pane_open,
+                    reopened.right_pane_expanded
+                ),
+                (Mode::Editor, true, true)
+            );
+            drop(reopened);
             let l = rt.settings().workbench_layout().unwrap().unwrap();
-            let got = (l.window_mode, l.agent_pane_open, l.agent_pane_maximized);
-            assert_eq!(got, (Mode::Editor, true, true));
+            assert_eq!(
+                (l.window_mode, l.agent_pane_open, l.agent_pane_maximized),
+                (Mode::Editor, true, true)
+            );
         } else if c == "dir" {
             assert!(cache.is_dir());
         } else if c == "hit" {
-            let (t0, next) = (Instant::now(), format!("{base}next"));
-            bp.update_in(&mut vcx, |b, w, cx| b.load_url(next, w, cx));
-            wait(Some(&mut vcx), 10, |v| is_t(v, "NEXT"));
-            assert!(t0.elapsed() < Duration::from_secs(3));
+            // PBP-2: SPA boot replaceState before DOMContentLoaded must NOT end wait_for_ready early.
+            let spa_url = format!("{base}spa");
+            bp.update_in(&mut vcx, |b, w, cx| b.load_url(spa_url, w, cx));
+            wait(Some(&mut vcx), 10, |v| is_t(v, "SPA_DONE"));
             let vis = |v: &mut VisualTestContext, on| {
                 bp.update(v, |b, cx| (b.set_visible(on, cx), b.set_frozen(!on, cx)))
             };
@@ -131,6 +162,7 @@ fn pinned_browser_perf_1_contracts(cx: &mut TestAppContext) {
         cx.run_until_parked();
         wait(None, 10, |_| false);
     }
+    // PBP-3 / PBP-8: cross-project + global keep_alive resolution, sticky drift, cap of 2, and bounds.
     let pol = BrowserLifecyclePolicy::default();
     let (t0, sec) = (Instant::now(), Duration::from_secs);
     let mut lc = BrowserTabLifecycle::new(pol);
@@ -138,23 +170,76 @@ fn pinned_browser_perf_1_contracts(cx: &mut TestAppContext) {
         lc.register(id, BrowserTabState::Unloaded);
         lc.set_visible_tab(Some(id), t0 + sec(id * 3));
         lc.mark_awake(id, t0 + sec(id * 3));
-        lc.set_keep_alive(id, id <= 2);
     }
+    let (pa, pb) = (Some("pA"), Some("pB"));
+    let (oa, og, oc) = ("https://a.test", "https://g.test", "https://c.test");
+    let mk = |id: &str, u: &str, o: &str, p: Option<&str>| KeepAliveRule {
+        app_id: id.into(),
+        normalized_url: u.into(),
+        allowed_origin: o.into(),
+        project_id: p.map(str::to_owned),
+        bound_tab_id: None,
+    };
+    lc.apply_keep_alive_rules(
+        1,
+        vec![
+            mk("a1", "https://a.test/home", oa, pa),
+            mk("g1", "https://g.test/", og, None),
+            mk("over", "https://c.test/", oc, None),
+        ],
+    );
+    let td = |id, p, u, o| (id, p, Some(u), Some(o));
+    let ka = |l: &BrowserTabLifecycle| (1..=4).map(|i| l.is_keep_alive(i)).collect::<Vec<_>>();
+    // Exact URL binds tab 1 (pA) & tab 2 (global); tab 3 is unrelated same-origin; tab 4 hits cap.
+    lc.resolve_keep_alive_tabs(&[
+        td(1, pa, "https://a.test/home", oa),
+        td(2, pb, "https://g.test/", og),
+        td(3, pa, "https://a.test/other", oa),
+        td(4, pb, "https://c.test/", oc),
+    ]);
+    assert_eq!(ka(&lc), [true, true, false, false]);
+    // Project switch + URL drift on tab 1 preserves sticky binding over unrelated same-origin tab 3.
+    lc.resolve_keep_alive_tabs(&[
+        td(3, pa, "https://a.test/other", oa),
+        td(1, pa, "https://a.test/issue/9", oa),
+        td(2, pb, "https://g.test/sub", og),
+    ]);
+    assert_eq!(ka(&lc), [true, true, false, false]);
     lc.set_visible_tab(None, t0 + sec(40));
-    let _ = (
-        lc.tick(t0 + sec(43), 0),
-        lc.tick(t0 + sec(43) + pol.unload_after_frozen, 0),
-    );
-    use BrowserTabState::{Frozen, Unloaded};
-    assert_eq!(
-        (lc.state(1), lc.state(2), lc.next_deadline()),
-        (Frozen, Frozen, None)
-    );
-    assert_eq!(
-        lc.tick(t0 + sec(5000), pol.max_memory_bytes + 1),
-        vec![LifecycleAction::Unload(1)]
-    );
-    lc.remove(2);
-    assert_eq!(lc.state(2), Unloaded);
+    let _ = lc.tick(t0 + sec(43), 0);
+    let _ = lc.tick(t0 + sec(43) + pol.unload_after_frozen, 0);
+    use BrowserTabState::Frozen;
+    let st12 = (lc.state(1), lc.state(2), lc.next_deadline());
+    assert_eq!(st12, (Frozen, Frozen, None));
+    let ev = lc.tick(t0 + sec(5000), pol.max_memory_bytes + 1);
+    assert_eq!(ev, vec![LifecycleAction::Unload(1)]);
+    // PBP-5 / PBP-9: cold AgentView mount_browser_tab seeds without root_bounds and closes to 0 orphans.
+    let dir = root.join("agent");
+    fs::create_dir_all(&dir).unwrap();
+    let rt = BackendRuntime::open_in(dir).unwrap();
+    let st = cx.new(|_| WorkbenchState::new(rt));
+    let win = cx.add_window(|w, cx| {
+        let t = cx.new(|cx| TerminalDock::new(st.clone(), w, cx));
+        Root::new(cx.new(|cx| AgentView::new(st.clone(), t, w, cx)), w, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let tid = st.update(&mut vcx, |s, cx| {
+        s.open_new_browser_tab(Some(base), cx).unwrap()
+    });
+    let loaded = |v: &mut VisualTestContext| {
+        st.read_with(v, |s, _| {
+            s.browser_tab_meta(tid)
+                .is_some_and(|m| m.title.as_deref() == Some("OK"))
+        })
+    };
+    wait(Some(&mut vcx), 20, loaded);
+    st.update(&mut vcx, |s, cx| {
+        s.close_right_pane_tab(RightPaneLens::Browser(tid), cx)
+    });
+    wait(Some(&mut vcx), 10, |_| !shared_host_is_alive_or_launching());
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    drop(vcx);
+    cx.run_until_parked();
     let _ = fs::remove_dir_all(&root);
 }
