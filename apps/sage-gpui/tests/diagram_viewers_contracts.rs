@@ -630,6 +630,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         render_image: Some(rendered[0].render_image.clone()),
         diagram_source: Some((sources[0].clone(), false)),
         text_overlay: rendered[0].text_overlay.clone(),
+        hit_index: rendered[0].hit_index.clone(),
     };
     let lb_key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0, 0, 0);
     state.update(cx, |s, cx| {
@@ -642,6 +643,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 height: 700.0,
                 crop: None,
                 text_overlay: None,
+                hit_index: None,
             },
             0,
             cx,
@@ -710,6 +712,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 height: 1400.0,
                 crop: None,
                 text_overlay: rendered[0].text_overlay.clone(),
+                hit_index: rendered[0].hit_index.clone(),
             },
             0,
             cx,
@@ -1042,6 +1045,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 render_image: None,
                 diagram_source: None,
                 text_overlay: None,
+                hit_index: None,
             }],
             0,
             cx,

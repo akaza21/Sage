@@ -97,6 +97,7 @@ impl RenderOnce for ImageViewerView {
             render_image: None,
             diagram_source: None,
             text_overlay: None,
+            hit_index: None,
         });
         let lb_wb = self.state;
 
@@ -235,6 +236,7 @@ impl RenderOnce for ImageViewerView {
                 show_floating_controls: true,
                 fit_padding_px: 12.0,
                 effective_scale: Some(layout.effective_scale),
+                hit_index: None,
             },
             &stage_state,
             pic,

@@ -112,6 +112,8 @@ impl RenderOnce for LightboxView {
                 t.menu_open = false;
             });
             st_vp.update(cx, |s, _| {
+                s.interaction.clear_hover();
+                s.interaction.end_press();
                 if let Some((nw, nh)) = open_natural
                     && current.diagram_source.is_some()
                 {
@@ -120,8 +122,7 @@ impl RenderOnce for LightboxView {
                     s.viewport.zoom = open.zoom;
                     s.viewport.pan_x = open.pan_x;
                     s.viewport.pan_y = open.pan_y;
-                    s.viewport.dragging = false;
-                    s.viewport.drag_anchor = None;
+                    s.viewport.end_drag();
                 } else {
                     s.viewport.reset_fit();
                 }
@@ -148,6 +149,7 @@ impl RenderOnce for LightboxView {
             if let Some(cached) = cached_same_diagram {
                 effective.render_image = Some(cached.image.clone());
                 effective.text_overlay = cached.text_overlay.clone();
+                effective.hit_index = cached.hit_index.clone();
                 diagram_intrinsic = Some((cached.width, cached.height));
                 raster_crop = cached.crop;
             }

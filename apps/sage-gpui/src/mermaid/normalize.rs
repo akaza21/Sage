@@ -163,7 +163,7 @@ pub fn inline_placeholder_height(
         compute_inline_display_size(intrinsic_w, intrinsic_h).1 + HOVER_GUTTER_H
     } else {
         let cap = max_display_h.clamp(200.0, MAX_DISPLAY_H);
-        (intrinsic_h + 24.0).clamp(120.0, cap) + HOVER_GUTTER_H
+        (intrinsic_h + 24.0).clamp(120.0, cap)
     }
 }
 

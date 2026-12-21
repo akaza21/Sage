@@ -91,6 +91,7 @@ pub(super) fn render_turn(
                 render_image: None,
                 diagram_source: None,
                 text_overlay: None,
+                hit_index: None,
             };
             Some(UserImageChip {
                 label,

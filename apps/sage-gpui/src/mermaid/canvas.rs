@@ -168,8 +168,9 @@ impl RenderOnce for DiagramCanvasView {
             )
         });
 
+        let show_controls = in_viewport || mode == DiagramMode::Source;
         let tracker = visibility_bounds_tracker(&canvas_state, viewport, cx);
-        v_flex()
+        let mut wrap = v_flex()
             .id(SharedString::from(format!("{id}-wrap")))
             .group(group)
             .relative()
@@ -182,12 +183,17 @@ impl RenderOnce for DiagramCanvasView {
                     .border_color(p.hairline)
                     .overflow_hidden()
             })
-            .child(tracker)
-            .when(in_viewport || mode == DiagramMode::Source, |d| {
-                d.child(hover_controls)
-            })
-            .child(body)
-            .when_some(popover, |d, pop| d.child(pop))
+            .child(tracker);
+        if self.opts.frameless {
+            wrap = wrap
+                .when(show_controls, |d| d.child(hover_controls))
+                .child(body);
+        } else {
+            wrap = wrap
+                .child(body)
+                .when(show_controls, |d| d.child(hover_controls));
+        }
+        wrap.when_some(popover, |d, pop| d.child(pop))
     }
 }
 
@@ -253,9 +259,9 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 move || s.clone()
             })
             .w_full()
-            .h(px(
-                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_INLINE_DISPLAY_EDGE)
-            ))
+            .h(px((last_height_px
+                - if opts.frameless { HOVER_GUTTER_H } else { 0.0 })
+            .clamp(1.0, MAX_INLINE_DISPLAY_EDGE)))
             .justify_center()
             .items_center()
             .gap(px(6.0))

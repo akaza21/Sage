@@ -158,11 +158,13 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         );
 
     let expand_btn = opts.show_expand.then(|| {
-        let (preview, preview_overlay) = match ctx.rendered {
-            DiagramEntryState::Ready(Ok(e)) => {
-                (Some(e.render_image.clone()), e.text_overlay.clone())
-            }
-            _ => (None, None),
+        let (preview, preview_overlay, preview_hit) = match ctx.rendered {
+            DiagramEntryState::Ready(Ok(e)) => (
+                Some(e.render_image.clone()),
+                e.text_overlay.clone(),
+                e.hit_index.clone(),
+            ),
+            _ => (None, None, None),
         };
         let label = match ctx.rendered {
             DiagramEntryState::Ready(Ok(e)) => e.kind.to_owned(),
@@ -171,13 +173,14 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         };
         let item = LightboxImageItem {
             label,
-            caption: "Ctrl+Scroll to zoom · Drag to pan · Double-click to fit".to_owned(),
+            caption: String::new(),
             data_url: None,
             resource: None,
             decoded: None,
             render_image: preview,
             diagram_source: Some((opts.source.clone(), opts.is_raw_svg)),
             text_overlay: preview_overlay,
+            hit_index: preview_hit,
         };
         let wb_e = ctx.wb.clone();
         let cs_e = ctx.cs.clone();
@@ -193,21 +196,37 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
             )
     });
 
-    // Reserved top gutter above the diagram so hover buttons never cover top-right nodes/actors.
-    h_flex()
-        .w_full()
-        .h(px(HOVER_GUTTER_H))
-        .px(px(4.0))
-        .flex_shrink_0()
-        .justify_end()
-        .gap(px(4.0))
-        .items_center()
-        .when(!ctx.menu_open, |d| {
-            d.invisible().group_hover(ctx.group, |s| s.visible())
-        })
-        .child(more_btn)
-        .when_some(expand_btn, |r, b| r.child(b))
-        .into_any_element()
+    // Inline Chat keeps its 26 px top gutter so buttons never cover top-right nodes; Artifact Pane
+    // floats them quietly on hover over the top-right corner with zero idle top-gutter chrome.
+    let bar = if opts.frameless {
+        h_flex()
+            .w_full()
+            .h(px(HOVER_GUTTER_H))
+            .px(px(4.0))
+            .flex_shrink_0()
+            .justify_end()
+            .gap(px(4.0))
+            .items_center()
+    } else {
+        h_flex()
+            .absolute()
+            .top(px(6.0))
+            .right(px(6.0))
+            .p(px(2.0))
+            .gap(px(2.0))
+            .items_center()
+            .rounded(px(7.0))
+            .bg(p.popover)
+            .border_1()
+            .border_color(p.hairline_strong)
+            .shadow_sm()
+    };
+    bar.when(!ctx.menu_open, |d| {
+        d.invisible().group_hover(ctx.group, |s| s.visible())
+    })
+    .child(more_btn)
+    .when_some(expand_btn, |r, b| r.child(b))
+    .into_any_element()
 }
 
 /// Renders a cached syntax-highlighted Mermaid/SVG source viewer frame for `DiagramCanvas`.

@@ -13,6 +13,7 @@ pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 4.0;
 pub const ZOOM_STEP: f32 = 0.25;
 pub const ARTIFACT_STAGE_PAD_PX: f32 = 12.0;
+pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 
 /// Computes the framed Artifact Pane stage height from displayed diagram height and max cap (`N2`).
 pub fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
@@ -28,6 +29,8 @@ pub struct ZoomPanState {
     pub pan_y: f32,
     pub dragging: bool,
     pub drag_anchor: Option<(f32, f32)>,
+    pub drag_origin: Option<(f32, f32)>,
+    pub drag_exceeded: bool,
 }
 
 impl Default for ZoomPanState {
@@ -46,6 +49,8 @@ impl ZoomPanState {
             pan_y: 0.0,
             dragging: false,
             drag_anchor: None,
+            drag_origin: None,
+            drag_exceeded: false,
         }
     }
 
@@ -58,6 +63,8 @@ impl ZoomPanState {
             pan_y: 0.0,
             dragging: false,
             drag_anchor: None,
+            drag_origin: None,
+            drag_exceeded: false,
         }
     }
 
@@ -168,8 +175,29 @@ impl ZoomPanState {
         self.fit_mode = false;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
-        self.dragging = false;
-        self.drag_anchor = None;
+        self.end_drag();
+    }
+
+    /// Jumps to `100%` scale centered on intrinsic CSS coordinate `(norm_cx, norm_cy)` and
+    /// clamps against the target stage dimensions `(stage_w, next_stage_h)` (`DIAGRAM-FIT-3`).
+    pub fn focus_point_at_100(
+        &mut self,
+        norm_cx: f32,
+        norm_cy: f32,
+        base_w: f32,
+        base_h: f32,
+        stage_w: f32,
+        next_stage_h: f32,
+    ) {
+        if !norm_cx.is_finite() || !norm_cy.is_finite() {
+            return;
+        }
+        self.fit_mode = false;
+        self.zoom = 1.0;
+        self.end_drag();
+        self.pan_x = base_w * 0.5 - norm_cx;
+        self.pan_y = base_h * 0.5 - norm_cy;
+        self.clamp_pan(base_w, base_h, stage_w, next_stage_h);
     }
 
     /// Resets zoom and pan back to Fit mode (also invoked on double-click).
@@ -184,9 +212,17 @@ impl ZoomPanState {
         }
         self.dragging = true;
         self.drag_anchor = Some((x, y));
+        self.drag_origin = Some((x, y));
+        self.drag_exceeded = false;
+    }
+
+    /// Returns `true` once pointer movement during the active press exceeded `DRAG_THRESHOLD_PX`.
+    pub const fn has_drag_moved(&self) -> bool {
+        self.drag_exceeded
     }
 
     /// Applies pointer movement during drag-to-pan and clamps pan offsets sensibly.
+    /// Preserves `fit_mode` until total travel from press origin exceeds `DRAG_THRESHOLD_PX (4.0)`.
     pub fn update_drag(
         &mut self,
         x: f32,
@@ -199,6 +235,14 @@ impl ZoomPanState {
         if !self.dragging || !x.is_finite() || !y.is_finite() {
             return;
         }
+        let origin = *self.drag_origin.get_or_insert((x, y));
+        if !self.drag_exceeded {
+            if (x - origin.0).hypot(y - origin.1) <= DRAG_THRESHOLD_PX {
+                return;
+            }
+            self.drag_exceeded = true;
+            self.drag_anchor = Some(origin);
+        }
         let Some((ax, ay)) = self.drag_anchor else {
             self.drag_anchor = Some((x, y));
             return;
@@ -208,11 +252,7 @@ impl ZoomPanState {
             return;
         }
         self.drag_anchor = Some((x, y));
-        let overflows_fit =
-            self.fit_mode && (content_w > viewport_w + 1.0 || content_h > viewport_h + 1.0);
-        if !overflows_fit {
-            self.fit_mode = false;
-        }
+        self.fit_mode = false;
         self.pan_x += dx;
         self.pan_y += dy;
         self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
@@ -243,6 +283,8 @@ impl ZoomPanState {
     pub fn end_drag(&mut self) {
         self.dragging = false;
         self.drag_anchor = None;
+        self.drag_origin = None;
+        self.drag_exceeded = false;
     }
 
     /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen.

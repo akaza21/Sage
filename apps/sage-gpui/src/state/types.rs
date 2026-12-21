@@ -349,6 +349,7 @@ pub struct LightboxImageItem {
     /// `(source, is_raw_svg)` when the lightbox item represents a Mermaid or raw SVG diagram.
     pub diagram_source: Option<(String, bool)>,
     pub text_overlay: Option<std::sync::Arc<crate::mermaid::text_extract::DiagramTextOverlay>>,
+    pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
 }
 
 /// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q, crop_bucket_x, crop_bucket_y)`.
@@ -363,6 +364,7 @@ pub struct LightboxHiResDiagram {
     pub height: f32,
     pub crop: Option<(f32, f32, f32, f32)>,
     pub text_overlay: Option<std::sync::Arc<crate::mermaid::text_extract::DiagramTextOverlay>>,
+    pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
 }
 
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
