@@ -157,6 +157,39 @@ fn seed_delegated_subthread(
     cid
 }
 
+fn poll_until(desc: &str, mut cond: impl FnMut() -> bool) {
+    let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !cond() {
+        assert!(
+            std::time::Instant::now() < dl,
+            "timed out waiting for {desc}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+fn seed_parent_session(rt: &BackendRuntime, project_id: &str, chat_id: &str, binding_id: &str) {
+    let page = rt
+        .load_chat_page_with_cursor(project_id, chat_id, None)
+        .expect("load parent page");
+    let mut conn = rt.database().write_connection().unwrap();
+    start_session(
+        &mut conn,
+        StartSessionCommand {
+            project_id: SageProjectId::parse(project_id).unwrap(),
+            chat_id: SageChatId::parse(chat_id).unwrap(),
+            expected_projection_revision: page.projection_revision,
+            client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
+            binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", binding_id).unwrap(),
+            binding_digest: "a".repeat(64),
+            harness_version: None,
+            model_id: None,
+            now_millis: 100,
+        },
+    )
+    .expect("start parent session");
+}
+
 #[test]
 fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
     use sage_acp_service::{ChatQueueStore as _, DurableQueuedPrompt, QueuedPromptStatus};
@@ -166,38 +199,13 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
     let repo = temp_dir("reconcile-repo");
     fs::write(repo.join("sample.txt"), "ok\n").unwrap();
 
-    let (project_id, parent_id, child_id, missing_parent_id, missing_child_id, queued_child_id) = {
+    let (project_id, parent_id, child_id, sentinel_id, missing_parent_id, missing_child_id) = {
         let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
         let snap = rt.create_project(&repo).expect("create project");
         let project_id = snap.project.expect("project").id;
         let parent_id = rt.create_chat(&project_id).expect("create parent chat");
-        let page = rt
-            .load_chat_page_with_cursor(&project_id, &parent_id, None)
-            .expect("load parent page");
-        {
-            let mut conn = rt.database().write_connection().unwrap();
-            // TS4: bind the valid parent to a non-curated custom id so the test is 100%
-            // independent of whether Claude/Codex/Antigravity/Pi/OpenCode are installed.
-            start_session(
-                &mut conn,
-                StartSessionCommand {
-                    project_id: SageProjectId::parse(&project_id).unwrap(),
-                    chat_id: SageChatId::parse(&parent_id).unwrap(),
-                    expected_projection_revision: page.projection_revision,
-                    client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "custom-acp-valid",
-                    )
-                    .unwrap(),
-                    binding_digest: "a".repeat(64),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: 100,
-                },
-            )
-            .expect("start parent session");
-        }
+        // TS4: bind valid parent to non-curated custom id so test is 100% CLI-independent.
+        seed_parent_session(&rt, &project_id, &parent_id, "custom-acp-valid");
         let child_id = seed_delegated_subthread(
             rt.database(),
             &project_id,
@@ -207,6 +215,17 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             None,
             Some(SubthreadState::Completed),
         );
+        // TS5: Running sentinel with no live turn lets us observe pure SQLite startup reconcile
+        // (`Running -> Failed("appClosed")`) without triggering runner heal or discovery.
+        let sentinel_id = seed_delegated_subthread(
+            rt.database(),
+            &project_id,
+            &parent_id,
+            "Crash Sentinel",
+            "antigravity-acp",
+            None,
+            Some(SubthreadState::Running),
+        );
         rt.settings()
             .set_harness_override(
                 "opencode",
@@ -215,31 +234,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             )
             .expect("override missing opencode bin");
         let missing_parent_id = rt.create_chat(&project_id).expect("create missing parent");
-        let missing_page = rt
-            .load_chat_page_with_cursor(&project_id, &missing_parent_id, None)
-            .expect("load missing parent page");
-        {
-            let mut conn = rt.database().write_connection().unwrap();
-            start_session(
-                &mut conn,
-                StartSessionCommand {
-                    project_id: SageProjectId::parse(&project_id).unwrap(),
-                    chat_id: SageChatId::parse(&missing_parent_id).unwrap(),
-                    expected_projection_revision: missing_page.projection_revision,
-                    client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "opencode-acp",
-                    )
-                    .unwrap(),
-                    binding_digest: "b".repeat(64),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: 100,
-                },
-            )
-            .expect("start missing parent session");
-        }
+        seed_parent_session(&rt, &project_id, &missing_parent_id, "opencode-acp");
         let missing_child = seed_delegated_subthread(
             rt.database(),
             &project_id,
@@ -249,8 +244,6 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             None,
             Some(SubthreadState::Completed),
         );
-        // Seed a durable queued prompt directly on the settled missing-parent child so RC2
-        // (post-discovery orphan cleanup) must clear it.
         rt.database()
             .append_chat_queued_prompt(
                 &project_id,
@@ -265,70 +258,132 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
                 },
             )
             .expect("seed queued follow-up");
-        let queued_child = seed_delegated_subthread(
-            rt.database(),
-            &project_id,
-            &missing_parent_id,
-            "Crash-Recovery Queued Child",
-            "opencode-acp",
-            None,
-            None,
-        );
         (
             project_id,
             parent_id,
             child_id,
+            sentinel_id,
             missing_parent_id,
             missing_child,
-            queued_child,
         )
     };
 
-    // 1. Pre-discovery check (TS4): reopen runtime WITHOUT running discovery; once startup
-    // reconcile finishes (observed via `queued_child_id` leaving Queued), neither parent's
-    // Completed child may be orphaned.
+    // 1. Pre-discovery & post-discovery checks (TS4/TS5/RC1/RC2): DB has ZERO Queued children,
+    // so startup reconcile only transitions `sentinel_id` (`Running -> Failed("appClosed")`) in
+    // SQLite and NEVER triggers binding heal or discovery.
     let rc3_queued_child = {
         let rt_pre = BackendRuntime::open_in(profile.clone()).expect("open pre-discovery runtime");
-        let pre_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let mrows = rt_pre.list_delegated_subthreads(&project_id, &missing_parent_id);
-            let q_settled = mrows
+        poll_until("startup reconcile sentinel -> Failed/appClosed", || {
+            rt_pre
+                .list_delegated_subthreads(&project_id, &parent_id)
                 .iter()
-                .find(|r| r.subthread_id == queued_child_id)
-                .is_some_and(|r| r.state != SubthreadState::Queued);
-            if q_settled {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < pre_deadline,
-                "startup reconcile did not process queued child before discovery: {mrows:?}"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        let pre_valid = rt_pre.list_delegated_subthreads(&project_id, &parent_id);
-        assert_eq!(pre_valid.len(), 1);
-        assert_eq!(pre_valid[0].state, SubthreadState::Completed);
+                .any(|r| {
+                    r.subthread_id == sentinel_id
+                        && r.state == SubthreadState::Failed
+                        && r.state_reason.as_deref() == Some("appClosed")
+                })
+        });
+        let pre_vc = rt_pre
+            .list_delegated_subthreads(&project_id, &parent_id)
+            .into_iter()
+            .find(|r| r.subthread_id == child_id)
+            .expect("valid child before discovery");
+        assert_eq!(pre_vc.state, SubthreadState::Completed);
         let pre_missing = rt_pre.list_delegated_subthreads(&project_id, &missing_parent_id);
-        let pre_mc = pre_missing
-            .iter()
-            .find(|r| r.subthread_id == missing_child_id)
-            .expect("missing_child before discovery");
-        assert_eq!(pre_mc.state, SubthreadState::Completed);
-        // Re-seed an approved Queued child for the concurrent RC3 discovery race on next open.
-        seed_delegated_subthread(
+        assert_eq!(pre_missing.len(), 1);
+        assert_eq!(
+            (pre_missing[0].subthread_id.as_str(), pre_missing[0].state),
+            (missing_child_id.as_str(), SubthreadState::Completed)
+        );
+
+        // Explicit first discovery runs the one-time orphan pass (`RC2`/`TS4`).
+        rt_pre.rediscover_harnesses_blocking();
+        poll_until(
+            "missing-parent child -> Orphaned/bindingMissing + cleared queue",
+            || {
+                let mrows = rt_pre.list_delegated_subthreads(&project_id, &missing_parent_id);
+                let orphaned = mrows.len() == 1
+                    && mrows[0].subthread_id == missing_child_id
+                    && mrows[0].state == SubthreadState::Orphaned
+                    && mrows[0].state_reason.as_deref() == Some("bindingMissing");
+                let queue_cleared = !rt_pre
+                    .database()
+                    .project_chat_queued_prompts(&project_id)
+                    .unwrap()
+                    .contains_key(&missing_child_id);
+                orphaned && queue_cleared
+            },
+        );
+        let post_vc = rt_pre
+            .list_delegated_subthreads(&project_id, &parent_id)
+            .into_iter()
+            .find(|r| r.subthread_id == child_id)
+            .expect("valid child after discovery");
+        assert_eq!(post_vc.state, SubthreadState::Completed);
+        assert_ne!(post_vc.state_reason.as_deref(), Some("bindingMissing"));
+
+        // Mid-session rediscovery (RC1) MUST NOT cancel pending F1 approvals or Starting children.
+        let approval_child = seed_delegated_subthread(
             rt_pre.database(),
             &project_id,
-            &missing_parent_id,
+            &parent_id,
+            "Pending Approval",
+            "antigravity-acp",
+            Some(WaitReason::SpawnApproval),
+            None,
+        );
+        let starting_child = seed_delegated_subthread(
+            rt_pre.database(),
+            &project_id,
+            &parent_id,
+            "In-Flight Starting",
+            "antigravity-acp",
+            None,
+            Some(SubthreadState::Starting),
+        );
+        rt_pre.rediscover_harnesses_blocking();
+        let live_rows = rt_pre.list_delegated_subthreads(&project_id, &parent_id);
+        let approval_view = live_rows
+            .iter()
+            .find(|r| r.subthread_id == approval_child)
+            .expect("approval row");
+        assert_eq!(
+            (approval_view.state, approval_view.wait_reason),
+            (SubthreadState::Queued, Some(WaitReason::SpawnApproval))
+        );
+        let starting_view = live_rows
+            .iter()
+            .find(|r| r.subthread_id == starting_child)
+            .expect("starting row");
+        assert_eq!(starting_view.state, SubthreadState::Starting);
+
+        // Seed an approved Queued child under the non-curated valid parent right before dropping
+        // `rt_pre` (its one-time discovery pass already ran, so this row stays Queued until `rt2`).
+        let rc3 = seed_delegated_subthread(
+            rt_pre.database(),
+            &project_id,
+            &parent_id,
             "RC3 Race Child",
             "opencode-acp",
             None,
             None,
-        )
+        );
+        assert_eq!(
+            rt_pre
+                .list_delegated_subthreads(&project_id, &parent_id)
+                .iter()
+                .find(|r| r.subthread_id == rc3)
+                .expect("rc3 seeded")
+                .state,
+            SubthreadState::Queued
+        );
+        rc3
     };
 
-    // 2. Concurrent discovery + startup recovery (RC3/RC2): must complete promptly with zero
-    // ABBA deadlock, orphan all missing-parent children, clear queued prompts, and preserve
-    // the non-curated valid parent's Completed child regardless of installed host CLIs.
+    // 2. Concurrent discovery + startup re-dispatch (RC3): reopen in a clean runtime and race
+    // `rediscover_harnesses_blocking()` against startup re-dispatch of `rc3_queued_child`. Must
+    // never deadlock AND `rc3_queued_child` must deterministically settle to `Failed/harnessExited`
+    // (proving re-dispatch + binding heal actually executed).
     let rt2 = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let rt_disc = rt2.clone();
@@ -340,78 +395,17 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("RC3: first discovery must not deadlock with startup reconcile re-dispatch");
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let missing_rows = rt2.list_delegated_subthreads(&project_id, &missing_parent_id);
-        let all_orphaned = missing_rows.len() == 3
-            && missing_rows.iter().all(|r| {
-                r.state == SubthreadState::Orphaned
-                    && r.state_reason.as_deref() == Some("bindingMissing")
-            });
-        if all_orphaned {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "missing-parent children did not settle to Orphaned/bindingMissing: {missing_rows:?}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    let mrows = rt2.list_delegated_subthreads(&project_id, &missing_parent_id);
-    for id in [&missing_child_id, &queued_child_id, &rc3_queued_child] {
-        assert!(mrows.iter().any(|r| &r.subthread_id == id));
-    }
-    assert!(
-        !rt2.database()
-            .project_chat_queued_prompts(&project_id)
-            .unwrap()
-            .contains_key(&missing_child_id),
-        "RC2: post-discovery orphaning must clear durable queued prompts"
-    );
+    poll_until("RC3 child re-dispatch -> Failed/harnessExited", || {
+        rt2.list_delegated_subthreads(&project_id, &parent_id)
+            .iter()
+            .any(|r| {
+                r.subthread_id == rc3_queued_child
+                    && r.state == SubthreadState::Failed
+                    && r.state_reason.as_deref() == Some("harnessExited")
+            })
+    });
 
-    let rows = rt2.list_delegated_subthreads(&project_id, &parent_id);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].subthread_id, child_id);
-    assert_eq!(rows[0].state, SubthreadState::Completed);
-    assert_ne!(rows[0].state_reason.as_deref(), Some("bindingMissing"));
-
-    // 3. Mid-session rediscovery (RC1) MUST NOT cancel pending F1 approvals or Starting children.
-    let approval_child = seed_delegated_subthread(
-        rt2.database(),
-        &project_id,
-        &parent_id,
-        "Pending Approval",
-        "antigravity-acp",
-        Some(WaitReason::SpawnApproval),
-        None,
-    );
-    let starting_child = seed_delegated_subthread(
-        rt2.database(),
-        &project_id,
-        &parent_id,
-        "In-Flight Starting",
-        "antigravity-acp",
-        None,
-        Some(SubthreadState::Starting),
-    );
-
-    rt2.rediscover_harnesses_blocking();
-    let live_rows = rt2.list_delegated_subthreads(&project_id, &parent_id);
-    let approval_view = live_rows
-        .iter()
-        .find(|r| r.subthread_id == approval_child)
-        .expect("approval row");
-    assert_eq!(
-        (approval_view.state, approval_view.wait_reason),
-        (SubthreadState::Queued, Some(WaitReason::SpawnApproval))
-    );
-    let starting_view = live_rows
-        .iter()
-        .find(|r| r.subthread_id == starting_child)
-        .expect("starting row");
-    assert_eq!(starting_view.state, SubthreadState::Starting);
-
-    // 4. Delegated child access mode maps ReadOnly onto safe Plan mode on native-mode bindings
+    // 3. Delegated child access mode maps ReadOnly onto safe Plan mode on native-mode bindings
     // (Claude SDK, Antigravity ACP) while keeping ReadOnly on Codex/Pi, and parent wakes (None)
     // preserve the parent session's saved access mode.
     for (binding, req_mode, expected) in [
