@@ -186,3 +186,93 @@ fn push_refuses_an_ssh_command() {
         )),
     );
 }
+
+#[test]
+fn trace2_scopes_credential_helper_argv_to_remote_transport_only() {
+    use crate::process::credential_helpers as ch;
+    use sage_core::error::GitCredentialHelperFailure as F;
+    for (s, g, w) in [
+        (&b""[..], &b""[..], Ok(vec![])),
+        (b"credential.helper\nmanager\0credential.helper\nwincred\0", b"credential.helper\nmanager\0credential.helper\ncache\0", Ok(vec!["manager", "wincred", "cache"])),
+        (b"credential.helper\nmanager\0", b"credential.helper\n\0credential.helper\nosxkeychain\0", Ok(vec!["osxkeychain"])),
+        (b"credential.helper\nmanager\0", b"credential.https://github.com.helper\n\0credential.https://github.com.helper\n!gh\0", Err(F::NotAdmitted)),
+        (b"credential.helper\nmanager\0", b"includeIf.gitdir:~/w/.path\nw.cfg\0", Err(F::NotAdmitted)),
+        (b"credential.helper\n!sh\0credential.helper\n/bin/h\0credential.helper\nstore\0credential.helper\nnetrc\0credential.https://x.helper\nmanager\0", b"", Err(F::NotAdmitted)),
+    ] { assert_eq!(ch::parse_host_helpers(s, g), w); }
+    assert!(!ch::is_auth_failure(
+        "remote: ERR Authentication failed\nremote: [host credential helper not admitted]"
+    ));
+    assert!(ch::is_auth_failure(
+        "fatal: could not read Username for 'https://x': terminal prompts disabled"
+    ));
+    let inp =
+        "fatal: 'https://u:ab)cd@host/x' 'https://u:a'b\"c#d@h/p@1'\nAuthorization: Bearer t1";
+    let exp =
+        "fatal: 'https://<redacted>@host/x' 'https://<redacted>@h/p@1'\nAuthorization: <redacted>";
+    assert_eq!(ch::scrub_credentials(inp), exp);
+    let f = Fixture::new();
+    let raw = f._base.path().to_string_lossy();
+    let base = raw.trim_start_matches(r"\\?\");
+    let (lt, rt) = (
+        PathBuf::from(format!("{base}/l")),
+        PathBuf::from(format!("{base}/r")),
+    );
+    let mut lp = crate::GitProcessPolicy::read(crate::budget::READ);
+    lp.trace2_event = Some(lt.clone());
+    let run = crate::cli::run_git_with_policy;
+    let st = block_on(run(&f.root, &["status"], 65536, lp)).unwrap();
+    let llog = fs::read_to_string(&lt).unwrap();
+    assert!(
+        st.succeeded() && !llog.contains("credential.helper") && !llog.contains("GCM_GUI_PROMPT")
+    );
+    let url = format!("{base}/remote.git").replace('\\', "/");
+    git(&f.root, &["remote", "set-url", "origin", &url]);
+    let mut rp = crate::GitProcessPolicy::remote_transport(crate::budget::REMOTE);
+    rp.trace2_event = Some(rt.clone());
+    let h = b"credential.helper\nstore\0credential.helper\ncache\0credential.helper\n!sh\0";
+    let ws = f.workspace();
+    let fut = crate::remote_transport::fetch_listed_remote_with_policy(&ws, "origin", rp);
+    block_on(ch::HOST_CONFIG_OVERRIDE.scope((h.to_vec(), vec![]), fut)).unwrap();
+    let log = fs::read_to_string(&rt).unwrap();
+    assert!(log.contains(
+        "\"-c\",\"core.attributesFile=/dev/null\",\"-c\",\"core.excludesFile=/dev/null\""
+    ));
+    assert!(log.contains("\"-c\",\"credential.helper=\",\"-c\",\"credential.helper=cache\""));
+    assert!(log.contains("\"param\":\"GCM_INTERACTIVE\",\"value\":\"never\""));
+    assert!(log.contains("\"param\":\"GCM_GUI_PROMPT\",\"value\":\"false\""));
+    assert!(!log.contains("store") && !log.contains("!sh"));
+    // G16-16: non-fast-forward push with NotAdmitted host config keeps generic transport error.
+    git(&f.root, &["push", "-q", "-u", "origin", "main"]);
+    fs::write(f.root.join("a.txt"), "local\n").unwrap();
+    git(&f.root, &["commit", "--amend", "-qam", "alt"]);
+    let bad_h = (b"credential.helper\n!gh\0".to_vec(), vec![]);
+    let nff = block_on(ch::HOST_CONFIG_OVERRIDE.scope(
+        bad_h.clone(),
+        crate::remote_transport::push_listed_remote(&ws, "origin"),
+    ))
+    .unwrap_err();
+    assert!(!crate::public_error::remote_transport(&nff).contains("not admitted"));
+    // G16-16: genuine HTTP 401 auth failure with NotAdmitted host config surfaces typed hint.
+    let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = srv.local_addr().unwrap().port();
+    let th = std::thread::spawn(move || {
+        if let Ok((mut c, _)) = srv.accept() {
+            let _ = std::io::Read::read(&mut c, &mut [0u8; 1024]);
+            let _ = std::io::Write::write_all(&mut c, b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"s\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = c.shutdown(std::net::Shutdown::Write);
+        }
+    });
+    let h_url = format!("http://127.0.0.1:{port}/r");
+    git(&f.root, &["remote", "add", "h401", &h_url]);
+    let e401 = block_on(ch::HOST_CONFIG_OVERRIDE.scope(
+        bad_h,
+        crate::remote_transport::fetch_listed_remote(&ws, "h401"),
+    ))
+    .unwrap_err();
+    let _ = th.join();
+    assert!(matches!(
+        e401,
+        AppError::GitCredentialHelper(F::NotAdmitted)
+    ));
+    assert!(crate::public_error::remote_transport(&e401).contains("supported: manager"));
+}

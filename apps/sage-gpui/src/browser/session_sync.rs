@@ -12,35 +12,23 @@ impl BrowserPane {
         }
         self.visible = visible;
         if !visible {
+            self.clear_resize_state();
             self.flush_pending_history_title(cx);
-        }
-        if !visible && self.url_dirty {
-            self.url_dirty = false;
-            self.url_focused = false;
-            if let Some(url) = self.current_url.clone() {
-                let show_full = self.state.read(cx).browser_prefs.show_full_url;
-                self.pending_url_sync = Some(super::omnibox::format_display_url(&url, show_full));
-            }
-        }
-        if let Some(worker) = &self.worker
-            && !self.standby
-        {
-            if visible {
-                let vp = self.effective_viewport();
-                let vp_stale = (self.viewport == DeviceViewport::Desktop
-                    && super::viewport_hygiene::desktop_viewport_needs_sync(
-                        self.last_synced_desktop_vp,
-                        (vp.css_width, vp.css_height),
-                    ))
-                    || (self.last_synced_display_scale - vp.display_scale).abs() > 0.01;
-                if vp_stale {
-                    self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
-                        .then_some((vp.css_width, vp.css_height));
-                    self.last_synced_display_scale = vp.display_scale;
-                    worker.submit_command(self.nav_seq, WorkerCommand::SetViewport(vp));
+            if self.url_dirty {
+                (self.url_dirty, self.url_focused) = (false, false);
+                if let Some(url) = self.current_url.clone() {
+                    let full = self.state.read(cx).browser_prefs.show_full_url;
+                    self.pending_url_sync = Some(super::omnibox::format_display_url(&url, full));
                 }
             }
-            worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
+        }
+        if !self.standby {
+            if visible && !self.frozen {
+                self.send_worker(WorkerCommand::SetScreencast(true));
+                self.sync_stale_viewport_immediately();
+            } else if !visible {
+                self.send_worker(WorkerCommand::SetScreencast(false));
+            }
         }
         cx.notify();
     }
@@ -50,14 +38,50 @@ impl BrowserPane {
             return;
         }
         self.frozen = frozen;
-        if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
-            if !frozen && self.visible && !self.standby {
-                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
-                worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
+        if frozen {
+            self.pending_wake_capture = false;
+        }
+        self.send_worker(WorkerCommand::SetFrozen(frozen));
+        if !frozen && self.visible && !self.standby && self.worker.is_some() {
+            self.send_worker(WorkerCommand::SetScreencast(true));
+            if !self.sync_stale_viewport_immediately() {
+                self.pending_wake_capture = true;
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn flush_pending_wake_capture(&mut self, _cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pending_wake_capture)
+            && self.visible
+            && !self.frozen
+            && !self.standby
+        {
+            self.send_worker(WorkerCommand::CaptureFrame);
+        }
+    }
+
+    fn sync_stale_viewport_immediately(&mut self) -> bool {
+        if self.worker.is_none() {
+            return false;
+        }
+        let vp = self.effective_viewport();
+        let vp_stale = (self.viewport == DeviceViewport::Desktop
+            && self.measured_container_px().is_some()
+            && super::viewport_hygiene::desktop_viewport_needs_sync(
+                self.last_synced_desktop_vp,
+                (vp.css_width, vp.css_height),
+            ))
+            || (self.last_synced_display_scale - vp.display_scale).abs() > 0.01;
+        if !vp_stale {
+            return false;
+        }
+        self.clear_resize_state();
+        self.last_synced_desktop_vp =
+            (self.viewport == DeviceViewport::Desktop).then_some((vp.css_width, vp.css_height));
+        self.last_synced_display_scale = vp.display_scale;
+        self.send_worker(WorkerCommand::SetViewport(vp));
+        true
     }
 
     pub(crate) fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
@@ -76,6 +100,9 @@ impl BrowserPane {
     }
 
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
+        if !matches!(next, EngineSurface::Live(_)) {
+            self.pending_wake_capture = false;
+        }
         if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
             && !self
                 .last_live_frame

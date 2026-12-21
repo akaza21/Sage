@@ -37,6 +37,7 @@ pub(in crate::process) struct AdmittedRepository {
     /// probes themselves) nothing is pinned, so the probes read the
     /// repository's own values.
     pub(super) parallel: Option<ParallelLimits>,
+    pub(in crate::process) transport_refusal: Option<String>,
 }
 
 impl AdmittedRepository {
@@ -90,6 +91,7 @@ pub(super) fn resolve(
                 git_dir: PathBuf::from(GIT_DIR_NAME),
                 work_tree: PathBuf::from(Component::CurDir.as_os_str()),
                 parallel: None,
+                transport_refusal: None,
             },
             watched,
             config_files,

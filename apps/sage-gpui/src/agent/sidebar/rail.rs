@@ -244,7 +244,7 @@ pub(super) fn render_icon_rail(
                 Icon::new(IconName::Settings).size(px(16.0)),
                 palette.text_muted,
                 false,
-                "Settings (Ctrl+,)",
+                crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)"),
                 palette,
             )
             .on_click(move |_, _, cx| {

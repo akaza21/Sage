@@ -8,7 +8,7 @@ use tokio::{io::AsyncWriteExt, time::timeout};
 use super::command_counts;
 use super::{
     BoundedBytes, GitOutput, GitProcessPolicy, GitRootAuthority, PostSpawnFailure, cancellation,
-    configured_command, containment,
+    configured_command, containment, credential_helpers,
     readers::{ReaderTask, ReaderTasks, read_bounded},
     repository_config,
 };
@@ -35,6 +35,19 @@ pub(super) async fn run_admitted(
     if let Some(root_authority) = &root_authority {
         root_authority.ensure_names(root)?;
     }
+    let (remote_helpers, discovery_failure) = if policy.remote_transport {
+        if let Some(msg) = repository.and_then(|r| r.transport_refusal.as_deref()) {
+            return Err(AppError::UnsafeRepositoryConfig(msg.to_owned()));
+        }
+        let res = tokio::select! {
+            found = Box::pin(credential_helpers::discover_host_helpers()) => found,
+            () = cancellation::cancelled() => return Err(cancellation::error()),
+        };
+        let err = res.as_ref().err().copied();
+        (Some(res.unwrap_or_default()), err)
+    } else {
+        (None, None)
+    };
     #[cfg(any(test, feature = "test-support"))]
     let registry = policy
         .containment_registry
@@ -51,13 +64,21 @@ pub(super) async fn run_admitted(
     };
 
     cancellation::ensure_active()?;
-    let mut command = configured_command(root, args, root_authority.as_ref(), repository);
+    let mut command = configured_command(
+        root,
+        args,
+        root_authority.as_ref(),
+        repository,
+        remote_helpers.as_deref(),
+    );
     if policy.stdin.is_some() {
         command.stdin(Stdio::piped());
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(trace) = &policy.trace2_event {
-        command.env("GIT_TRACE2_EVENT", trace);
+        command
+            .env("GIT_TRACE2_EVENT", trace)
+            .env("GIT_TRACE2_ENV_VARS", "GCM_INTERACTIVE,GCM_GUI_PROMPT");
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(hook) = &policy.before_spawn_hook {
@@ -78,51 +99,34 @@ pub(super) async fn run_admitted(
     if let (Some(hook), Some(pid)) = (&policy.spawned_hook, child.id()) {
         hook(pid);
     }
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            return containment::cleanup_failure(
-                GitChild { root: child, tree },
-                ReaderTasks::default(),
-                reaper_lease,
-                PostSpawnFailure {
-                    message: "Git stdout was not captured".into(),
-                    reaped: false,
-                },
-                cleanup_policy(policy),
-                registry,
-                root_authority,
-            )
-            .await;
+    let mut readers = ReaderTasks::default();
+    let missing_pipe = match (child.stdout.take(), child.stderr.take()) {
+        (Some(stdout), Some(stderr)) => {
+            readers.stdout = Some(tokio::spawn(read_bounded(stdout, stdout_limit)));
+            readers.stderr = Some(tokio::spawn(read_bounded(stderr, MAX_STDERR_BYTES)));
+            None
+        }
+        (None, _) => Some("Git stdout was not captured"),
+        (Some(stdout), None) => {
+            readers.stdout = Some(tokio::spawn(read_bounded(stdout, stdout_limit)));
+            Some("Git stderr was not captured")
         }
     };
-    let stderr = match child.stderr.take() {
-        Some(stderr) => stderr,
-        None => {
-            return containment::cleanup_failure(
-                GitChild { root: child, tree },
-                ReaderTasks {
-                    stdout: Some(tokio::spawn(read_bounded(stdout, stdout_limit))),
-                    stderr: None,
-                    ..ReaderTasks::default()
-                },
-                reaper_lease,
-                PostSpawnFailure {
-                    message: "Git stderr was not captured".into(),
-                    reaped: false,
-                },
-                cleanup_policy(policy),
-                registry,
-                root_authority,
-            )
-            .await;
-        }
-    };
-    let mut readers = ReaderTasks {
-        stdout: Some(tokio::spawn(read_bounded(stdout, stdout_limit))),
-        stderr: Some(tokio::spawn(read_bounded(stderr, MAX_STDERR_BYTES))),
-        ..ReaderTasks::default()
-    };
+    if let Some(message) = missing_pipe {
+        return containment::cleanup_failure(
+            GitChild { root: child, tree },
+            readers,
+            reaper_lease,
+            PostSpawnFailure {
+                message: message.into(),
+                reaped: false,
+            },
+            cleanup_policy(policy),
+            registry,
+            root_authority,
+        )
+        .await;
+    }
     #[cfg(any(test, feature = "test-support"))]
     if policy.post_spawn_failure {
         return containment::cleanup_failure(
@@ -190,6 +194,7 @@ pub(super) async fn run_admitted(
                 stdout: stdout.bytes,
                 stderr: stderr.bytes,
                 stdout_truncated: stdout.truncated,
+                credential_discovery_failure: discovery_failure,
             })
         }) => result.unwrap_or_else(|_| Err(PostSpawnFailure {
             message: "the post-spawn Git deadline expired".into(), reaped: false,

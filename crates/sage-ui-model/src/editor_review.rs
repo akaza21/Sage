@@ -103,13 +103,16 @@ pub struct EditorReviewSession {
     pub chat_id: String,
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
+    #[serde(default)]
+    pub turn_pinned: bool,
     pub scope: EditorReviewScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<EditorReviewOrigin>,
     pub files: Vec<EditorReviewFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_files: Option<Vec<EditorReviewFile>>,
-    pub active_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_resource: Option<ResourceRef>,
     pub popover_mode: EditorChatPopoverMode,
 }
 
@@ -130,6 +133,8 @@ pub struct EnterEditorReviewPayload {
     #[serde(default)]
     pub turn_id: Option<String>,
     #[serde(default)]
+    pub turn_pinned: bool,
+    #[serde(default)]
     pub scope: Option<EditorReviewScope>,
     #[serde(default)]
     pub origin: Option<EditorReviewOrigin>,
@@ -138,8 +143,6 @@ pub struct EnterEditorReviewPayload {
     pub turn_files: Option<Vec<EditorReviewFile>>,
     #[serde(default)]
     pub chat_files: Option<Vec<EditorReviewFile>>,
-    #[serde(default)]
-    pub active_path: Option<String>,
     #[serde(default)]
     pub active_resource: Option<ResourceRef>,
     #[serde(default)]
@@ -155,9 +158,20 @@ pub struct EnterEditorReviewPayload {
 pub enum EditorReviewIntent {
     Enter(Box<EnterEditorReviewPayload>),
     Clear,
-    SetScope { scope: EditorReviewScope },
-    SetActivePath { active_path: Option<String> },
-    SetPopoverMode { popover_mode: EditorChatPopoverMode },
+    SetScope {
+        scope: EditorReviewScope,
+    },
+    SetActiveResource {
+        active_resource: Option<ResourceRef>,
+    },
+    SyncFiles {
+        turn_id: Option<String>,
+        turn_files: Vec<EditorReviewFile>,
+        chat_files: Vec<EditorReviewFile>,
+    },
+    SetPopoverMode {
+        popover_mode: EditorChatPopoverMode,
+    },
     TogglePopover,
 }
 
@@ -209,12 +223,12 @@ pub fn reduce_editor_review(
                 chat_id,
                 session_id,
                 turn_id,
+                turn_pinned,
                 scope,
                 origin,
                 files,
                 turn_files,
                 chat_files,
-                active_path,
                 active_resource,
                 popover_mode,
             } = *payload;
@@ -225,15 +239,20 @@ pub fn reduce_editor_review(
             }
             let files = bound_review_files(turn_files.unwrap_or(files));
             let chat_files = chat_files.map(bound_review_files);
+            let scope = scope.unwrap_or(EditorReviewScope::ThisTurn);
             let popover_mode = popover_mode.unwrap_or(EditorChatPopoverMode::Floating);
-            let active_path = active_path
-                .or_else(|| active_resource.map(|res| res.relative_path))
-                .or_else(|| {
-                    files
+            let active_resource = active_resource.or_else(|| {
+                let first = match scope {
+                    EditorReviewScope::ThisChat => chat_files
+                        .as_deref()
+                        .and_then(<[_]>::first)
+                        .or_else(|| files.first()),
+                    EditorReviewScope::ThisTurn | EditorReviewScope::AllGit => files
                         .first()
-                        .or_else(|| chat_files.as_deref().and_then(<[_]>::first))
-                        .map(|file| file.resource.relative_path.clone())
-                });
+                        .or_else(|| chat_files.as_deref().and_then(<[_]>::first)),
+                };
+                first.map(|file| file.resource.clone())
+            });
             let last_expanded_popover_mode =
                 expanded_mode(popover_mode).unwrap_or(state.last_expanded_popover_mode);
             EditorReviewState {
@@ -242,11 +261,12 @@ pub fn reduce_editor_review(
                     chat_id,
                     session_id,
                     turn_id,
-                    scope: scope.unwrap_or(EditorReviewScope::ThisTurn),
+                    turn_pinned,
+                    scope,
                     origin,
                     files,
                     chat_files,
-                    active_path,
+                    active_resource,
                     popover_mode,
                 }),
                 last_expanded_popover_mode,
@@ -263,10 +283,37 @@ pub fn reduce_editor_review(
             }
             next
         }
-        EditorReviewIntent::SetActivePath { active_path } => {
+        EditorReviewIntent::SetActiveResource { active_resource } => {
             let mut next = state.clone();
             if let Some(session) = next.session.as_mut() {
-                session.active_path = active_path;
+                session.active_resource = active_resource;
+            }
+            next
+        }
+        EditorReviewIntent::SyncFiles {
+            turn_id,
+            turn_files,
+            chat_files,
+        } => {
+            let mut next = state.clone();
+            if let Some(session) = next.session.as_mut() {
+                session.turn_id = turn_id;
+                session.files = bound_review_files(turn_files);
+                session.chat_files = Some(bound_review_files(chat_files));
+                if session.active_resource.is_none() {
+                    let first = match session.scope {
+                        EditorReviewScope::ThisChat => session
+                            .chat_files
+                            .as_deref()
+                            .and_then(<[_]>::first)
+                            .or_else(|| session.files.first()),
+                        EditorReviewScope::ThisTurn | EditorReviewScope::AllGit => session
+                            .files
+                            .first()
+                            .or_else(|| session.chat_files.as_deref().and_then(<[_]>::first)),
+                    };
+                    session.active_resource = first.map(|f| f.resource.clone());
+                }
             }
             next
         }

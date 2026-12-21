@@ -61,7 +61,7 @@ pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
     OpenChatSearch, OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
     SwitchToEditorMode, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme, ToggleWindowMode, register_keybindings,
+    ToggleTheme, ToggleWindowMode, register_keybindings, workbench_bindings_for,
 };
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
