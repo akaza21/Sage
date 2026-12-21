@@ -21,6 +21,11 @@ use super::viewport_hygiene::{
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
+static SCREENCAST_START_COUNT: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn screencast_start_count() -> u64 {
+    SCREENCAST_START_COUNT.load(Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
@@ -290,6 +295,7 @@ impl ChromiumSession {
             "maxWidth": vp.physical_width, "maxHeight": vp.physical_height, "everyNthFrame": 1,
         });
         let sid = Some(self.session_id.as_str());
+        SCREENCAST_START_COUNT.fetch_add(1, Ordering::Relaxed);
         self.bus.send_command_timeout(
             sid,
             "Page.startScreencast",

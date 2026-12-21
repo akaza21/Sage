@@ -1,12 +1,13 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
 mod identity;
-pub(super) use identity::{ClientIdentity, probe_startup_identity};
+pub(super) use identity::{ClientIdentity, identity_live_probe_count, probe_startup_identity};
 
 #[cfg(unix)]
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(windows)]
@@ -201,12 +202,38 @@ impl Drop for LaunchedTarget {
     }
 }
 
-/// Detects an installed OS Chromium/Edge/Brave binary without spawning any process.
+static CACHED_CHROMIUM_BIN: Mutex<Option<PathBuf>> = Mutex::new(None);
+static STALE_SWEEP_RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
+    let mut slot = CACHED_CHROMIUM_BIN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some(p) = slot.as_ref().filter(|p| p.is_file()) {
+        return Some(p.clone());
+    }
     let env = crate::platform::ChromiumDiscoveryEnv::from_process_env();
-    crate::platform::chromium_binary_candidates(crate::platform::TargetPlatform::CURRENT, &env)
-        .into_iter()
-        .find(|path| path.is_file())
+    *slot =
+        crate::platform::chromium_binary_candidates(crate::platform::TargetPlatform::CURRENT, &env)
+            .into_iter()
+            .find(|path| path.is_file());
+    slot.clone()
+}
+
+fn spawn_stale_profile_sweep() {
+    if STALE_SWEEP_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("sage-profile-sweep".into())
+        .spawn(|| {
+            sweep_stale_profiles();
+            STALE_SWEEP_RUNNING.store(false, Ordering::Release);
+        })
+        .is_err()
+    {
+        STALE_SWEEP_RUNNING.store(false, Ordering::Release);
+    }
 }
 
 const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,PasswordManager,AutofillServerCommunication,AutofillEnableAccountWalletStorage";
@@ -308,7 +335,6 @@ pub(super) fn spawn_headless_target(
     artifact_sandbox_allowed_url: Option<&str>,
     profile: Option<PreparedProfile>,
 ) -> Result<LaunchedTarget, String> {
-    sweep_stale_profiles();
     let (profile_dir, ephemeral_profile, profile_lock) = match profile {
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
@@ -353,5 +379,6 @@ pub(super) fn spawn_headless_target(
                 e.into_message()
             )
         })?;
+    spawn_stale_profile_sweep();
     Ok(target)
 }

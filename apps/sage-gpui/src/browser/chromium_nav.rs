@@ -52,6 +52,7 @@ impl ChromiumSession {
         if self.screencast_active {
             self.ensure_front(true);
         }
+        self.drain_and_process_events();
         let prev_dl = super::downloads::download_begin_seq();
         let nav = self.send_nav_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;
         if let Some(err) = nav
@@ -79,7 +80,8 @@ impl ChromiumSession {
             }
             return Err(CdpError::Command(format!("Navigation failed: {err}")));
         }
-        self.wait_for_ready();
+        let nav_frame_id = nav.get("frameId").and_then(Value::as_str);
+        self.wait_for_ready_for(nav_frame_id);
         self.drain_and_process_events();
         self.capture_frame().map(NavOutcome::Committed)
     }
@@ -126,6 +128,7 @@ impl ChromiumSession {
                 "History disabled in sandboxed preview.".into(),
             ));
         }
+        self.drain_and_process_events();
         self.send_nav_cdp(
             "Page.navigateToHistoryEntry",
             json!({ "entryId": entry_id }),
@@ -216,6 +219,7 @@ impl ChromiumSession {
     }
 
     pub(super) fn reload(&mut self) -> Result<FrameSnapshot, CdpError> {
+        self.drain_and_process_events();
         self.send_nav_cdp("Page.reload", json!({ "ignoreCache": false }))?;
         self.wait_for_ready();
         self.drain_and_process_events();
@@ -225,25 +229,6 @@ impl ChromiumSession {
     pub(super) fn stop_loading(&mut self) -> Result<(), CdpError> {
         let _ = self.send_cdp("Page.stopLoading", json!({}))?;
         Ok(())
-    }
-
-    pub(super) fn wait_for_ready(&mut self) {
-        for _ in 0..24 {
-            self.drain_and_process_events();
-            thread::sleep(Duration::from_millis(50));
-            match self.eval_value("document.readyState") {
-                Ok(v) if v.as_str() == Some("complete") => {
-                    thread::sleep(Duration::from_millis(40));
-                    return;
-                }
-                Ok(v) if v.as_str() == Some("interactive") => {
-                    thread::sleep(Duration::from_millis(80));
-                    return;
-                }
-                Err(err) if err.is_transport() => return,
-                _ => {}
-            }
-        }
     }
 
     pub(super) fn read_nav_state_timeout(

@@ -24,8 +24,8 @@ impl BrowserPane {
         }
         if !self.standby {
             if visible && !self.frozen {
-                self.send_worker(WorkerCommand::SetScreencast(true));
                 self.sync_stale_viewport_immediately();
+                self.send_worker(WorkerCommand::SetScreencast(true));
             } else if !visible {
                 self.send_worker(WorkerCommand::SetScreencast(false));
             }
@@ -43,12 +43,37 @@ impl BrowserPane {
         }
         self.send_worker(WorkerCommand::SetFrozen(frozen));
         if !frozen && self.visible && !self.standby && self.worker.is_some() {
+            let synced_vp = self.sync_stale_viewport_immediately();
             self.send_worker(WorkerCommand::SetScreencast(true));
-            if !self.sync_stale_viewport_immediately() {
+            if !synced_vp {
                 self.pending_wake_capture = true;
             }
         }
         cx.notify();
+    }
+
+    pub fn seed_initial_viewport_bounds(&mut self, w: f32, h: f32, display_scale: f64) {
+        if self.frame_bounds.get().is_none()
+            && self.surface_bounds.get().is_none()
+            && w.is_finite()
+            && h.is_finite()
+            && w >= 160.0
+            && h >= 160.0
+        {
+            self.display_scale = display_scale.clamp(1.0, 4.0);
+            self.surface_bounds.set(Some(gpui::Bounds {
+                origin: gpui::Point::default(),
+                size: gpui::size(gpui::px(w), gpui::px(h)),
+            }));
+        }
+    }
+
+    pub fn identity_live_probe_count() -> u64 {
+        super::chromium_launch::identity_live_probe_count()
+    }
+
+    pub fn screencast_start_count() -> u64 {
+        super::chromium::screencast_start_count()
     }
 
     pub(super) fn flush_pending_wake_capture(&mut self, _cx: &mut Context<Self>) {

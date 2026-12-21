@@ -1,11 +1,32 @@
 //! Consistent Chromium client-hint identity derived directly from Chromium's own
 //! `Browser.getVersion` + `navigator.userAgentData.getHighEntropyValues` (`Scope Cut 3`, `W50-P2-3`).
 
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::super::cdp_pipe::CdpPipeBus;
+
+const CACHE_FILE: &str = ".sage-client-identity.json";
+const MAX_CACHE_BYTES: u64 = 16 * 1024;
+type CacheKey = (String, String, String);
+static LIVE_PROBES: AtomicU64 = AtomicU64::new(0);
+static MEM_CACHE: Mutex<Option<(Option<PathBuf>, CacheKey, ClientIdentity)>> = Mutex::new(None);
+
+pub(in crate::browser) fn identity_live_probe_count() -> u64 {
+    LIVE_PROBES.load(Ordering::Relaxed)
+}
+
+fn cache_key(binary: &Path, version_info: &Value) -> Option<CacheKey> {
+    let bin = binary.to_string_lossy().trim().to_owned();
+    let prod = version_info["product"].as_str()?.trim().to_owned();
+    let ua = version_info["userAgent"].as_str()?.trim().to_owned();
+    (!bin.is_empty() && !prod.is_empty() && !ua.is_empty()).then_some((bin, prod, ua))
+}
 
 const HIGH_ENTROPY_HINTS_JS: &str = "navigator.userAgentData \
   ? navigator.userAgentData.getHighEntropyValues([\
@@ -121,10 +142,106 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
     })
 }
 
-/// Probes `navigator.userAgentData.getHighEntropyValues` on an explicit `chrome://version` target
-/// under bounded per-call timeouts (working identically on Chrome and Edge), closing it afterwards
-/// and failing closed on miss (`W53-P2-3`, `W54-P3-6`).
+fn valid_ua(v: &Value) -> bool {
+    let ok_list = |k| {
+        v["userAgentMetadata"][k].as_array().is_some_and(|a| {
+            !a.is_empty()
+                && a.iter().all(|e| {
+                    e["brand"]
+                        .as_str()
+                        .is_some_and(|b| !b.is_empty() && !b.eq_ignore_ascii_case("HeadlessChrome"))
+                        && e["version"].as_str().is_some_and(|s| !s.is_empty())
+                })
+        })
+    };
+    v["userAgent"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty() && !s.contains("HeadlessChrome/"))
+        && ok_list("brands")
+        && ok_list("fullVersionList")
+}
+
+fn load_disk_identity(dir: &Path, (bin, prod, ua): &CacheKey) -> Option<ClientIdentity> {
+    let path = dir.join(CACHE_FILE);
+    let m = std::fs::symlink_metadata(&path).ok()?;
+    if m.file_type().is_symlink() || !m.is_file() || m.len() > MAX_CACHE_BYTES {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    let matched = v["binary_path"].as_str() == Some(bin)
+        && v["product"].as_str() == Some(prod)
+        && v["user_agent"].as_str() == Some(ua);
+    let id = ClientIdentity {
+        ua_override: v["ua_override"].clone(),
+        mobile_ua_override: v["mobile_ua_override"].clone(),
+    };
+    (matched && valid_ua(&id.ua_override) && valid_ua(&id.mobile_ua_override)).then_some(id)
+}
+
+fn save_disk_identity(dir: &Path, (bin, prod, ua): &CacheKey, id: &ClientIdentity) {
+    let path = dir.join(CACHE_FILE);
+    let blocked =
+        || std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink() || m.is_dir());
+    let Ok(bytes) = serde_json::to_vec(&json!({
+        "binary_path": bin, "product": prod, "user_agent": ua,
+        "ua_override": id.ua_override, "mobile_ua_override": id.mobile_ua_override,
+    })) else {
+        return;
+    };
+    if blocked() {
+        return;
+    }
+    let tmp = dir.join(format!("{CACHE_FILE}.tmp-{}", uuid::Uuid::new_v4()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let ok = opts
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(&bytes))
+        .is_ok();
+    if !ok || blocked() || std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Resolves `ClientIdentity` from in-process or profile disk cache keyed by `(binary_path,
+/// product, user_agent)`, falling back fail-closed to a live `chrome://version` probe (`T1.3`).
 pub(in crate::browser) fn probe_startup_identity(
+    bus: &CdpPipeBus,
+    binary: &Path,
+    profile_dir: Option<&Path>,
+    version_info: &Value,
+) -> Result<ClientIdentity, String> {
+    let key = cache_key(binary, version_info);
+    if let Some(ref k) = key {
+        if let Some((d, ck, id)) = MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+            && d.as_deref() == profile_dir
+            && ck == k
+        {
+            return Ok(id.clone());
+        }
+        if let Some(dir) = profile_dir
+            && let Some(id) = load_disk_identity(dir, k)
+        {
+            *MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
+                Some((Some(dir.to_path_buf()), k.clone(), id.clone()));
+            return Ok(id);
+        }
+    }
+    LIVE_PROBES.fetch_add(1, Ordering::Relaxed);
+    let id = probe_startup_identity_live(bus, version_info)?;
+    if let Some(k) = key {
+        if let Some(dir) = profile_dir {
+            save_disk_identity(dir, &k, &id);
+        }
+        *MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((profile_dir.map(Path::to_path_buf), k, id.clone()));
+    }
+    Ok(id)
+}
+
+fn probe_startup_identity_live(
     bus: &CdpPipeBus,
     version_info: &Value,
 ) -> Result<ClientIdentity, String> {
