@@ -63,6 +63,9 @@ impl BackendRuntime {
         self.inner
             .harnesses
             .apply_discovery_with_sources(discovered);
+        // RC3: release the rediscovery lock before scheduling the one-time post-discovery
+        // orphan pass so startup re-dispatch binding heals can never ABBA-deadlock on it.
+        drop(_lock);
         self.reconcile_missing_delegation_bindings();
         self.emit(BackendEvent::HarnessesUpdated);
         self.spawn_prewarm_available_harnesses();

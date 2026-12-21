@@ -231,17 +231,10 @@ pub(super) fn wire_agents_mcp(
 }
 
 impl BackendRuntime {
-    /// Awaits completion of the one-time startup crash-recovery reconcile pass.
-    pub fn wait_startup_reconcile(&self) {
-        let mut rx = self.inner.startup_reconcile_ready.clone();
-        self.inner.tokio.block_on(async move {
-            let _ = rx.wait_for(|done| *done).await;
-        });
-    }
-
-    /// Runs the orphan-only missing-parent-binding pass strictly once per `BackendRuntime`
-    /// lifetime after the first CLI harness discovery settles (`RC1`). Subsequent refreshes,
-    /// focus checks, or binding heals never rerun startup recovery or touch live children.
+    /// Schedules the orphan-only missing-parent-binding pass strictly once per `BackendRuntime`
+    /// lifetime after the first CLI harness discovery settles (`RC1`/`RC3`). Always runs
+    /// asynchronously on the backend Tokio handle so discovery never blocks waiting on startup
+    /// recovery. Subsequent refreshes, focus checks, or binding heals are no-ops.
     pub(super) fn reconcile_missing_delegation_bindings(&self) {
         use std::sync::atomic::Ordering;
         if self
@@ -265,17 +258,12 @@ impl BackendRuntime {
         }
         let delegation = self.inner.acp.delegation().clone();
         let mut ready_rx = self.inner.startup_reconcile_ready.clone();
-        let fut = async move {
+        self.inner.tokio.spawn(async move {
             let _ = ready_rx.wait_for(|done| *done).await;
             let _ = delegation
                 .reconcile_missing_bindings(missing_bindings)
                 .await;
-        };
-        if tokio::runtime::Handle::try_current().is_ok() {
-            self.inner.tokio.spawn(fut);
-        } else {
-            self.inner.tokio.block_on(fut);
-        }
+        });
     }
     /// Lists delegated Sage-run subthreads owned by `parent_chat_id` (bounded at 64 in SQLite).
     /// Runs cheap SQLite + in-memory definition lookup only; full display identity is resolved

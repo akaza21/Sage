@@ -12,7 +12,7 @@ use tokio::time::Instant;
 
 use crate::chat_queue::ChatQueueStore as _;
 
-use super::runner::ChildTurnRequest;
+use super::runner::{ChildOwnerRef, ChildTurnRequest};
 use super::supervisor_handle::DelegationHandle;
 use super::watchdog::WatchdogTracker;
 
@@ -31,22 +31,37 @@ pub(super) fn clear_child_queued_prompts(
     let _ = database.replace_chat_queued_prompts(project_id, child_chat_id, &[]);
 }
 
-/// Runs the orphan-only missing-parent-binding reconcile and notifies each affected parent UI (`RC1`).
+/// Runs the orphan-only missing-parent-binding reconcile, cancelling any active runner turn,
+/// clearing durable follow-ups, untracking watchdogs, and notifying affected parents (`RC1`/`RC2`).
 pub(super) fn reconcile_missing_bindings_and_notify(
     handle: &DelegationHandle,
+    watchdog: &mut WatchdogTracker,
     missing_bindings: &std::collections::HashSet<String>,
 ) -> Vec<String> {
     let orphaned = reconcile_missing_delegation_parent_bindings(&handle.database, |binding| {
         missing_bindings.contains(binding)
     })
     .unwrap_or_default();
+    let runner = handle.runner();
     let mut parents = std::collections::HashSet::new();
     let mut child_ids = Vec::with_capacity(orphaned.len());
     for (project_id, parent_chat_id, child_id) in orphaned {
+        if let Some(ref r) = runner {
+            let _ = r.cancel(ChildOwnerRef {
+                project_id: project_id.clone(),
+                chat_id: child_id.clone(),
+            });
+        }
+        clear_child_queued_prompts(&handle.database, &project_id, &child_id);
+        watchdog.remove(&child_id);
+        super::supervisor_turn::set_stalled(handle, &child_id, false);
+        handle.untrack_active_child(&child_id);
         parents.insert((project_id, parent_chat_id));
         child_ids.push(child_id);
     }
     for (project_id, parent_chat_id) in parents {
+        super::supervisor_turn::notify_waiters(handle, &parent_chat_id);
+        super::supervisor_turn::prune_waiter_if_idle(handle, &project_id, &parent_chat_id);
         super::supervisor_turn::notify_parent_ui(handle, &project_id, &parent_chat_id);
     }
     child_ids

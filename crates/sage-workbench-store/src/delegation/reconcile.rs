@@ -52,8 +52,10 @@ pub fn reconcile_delegation_on_startup(
 }
 
 /// Marks delegated subthreads whose parent binding is confirmed missing as `orphaned`
-/// without touching active turns, pending spawn-approval cards, or offered wakes (`RC1`).
-/// Returns `(project_id, parent_chat_id, child_chat_id)` for each newly orphaned row.
+/// (`bindingMissing`), leaving children of available bindings, their pending approval cards,
+/// active turns, and offered wakes untouched (`RC1`/`RC2`). Returns
+/// `(project_id, parent_chat_id, child_chat_id)` for each newly orphaned row so the supervisor
+/// can cancel any in-flight child turn, untrack watchdogs, and clear durable queued prompts.
 pub fn reconcile_missing_delegation_parent_bindings(
     database: &Database,
     is_binding_missing: impl Fn(&str) -> bool,

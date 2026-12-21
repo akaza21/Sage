@@ -278,6 +278,7 @@ impl DelegationSupervisor {
             } => {
                 let ids = super::supervisor_queue::reconcile_missing_bindings_and_notify(
                     &self.handle,
+                    &mut self.watchdog,
                     &missing_bindings,
                 );
                 let _ = reply.send(ids);
