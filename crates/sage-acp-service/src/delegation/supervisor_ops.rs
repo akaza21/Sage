@@ -85,6 +85,11 @@ pub(super) fn dispatch_queued_child(
             })
         }
         Err(_) => {
+            super::supervisor_queue::clear_child_queued_prompts(
+                database,
+                project_id,
+                child_chat_id,
+            );
             let applied = transition_subthread_state(
                 database,
                 TransitionRequest {

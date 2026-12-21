@@ -2960,11 +2960,10 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
     );
     assert_queue_cleared(&cid);
 
-    // Cancelling a busy child with a queued follow-up also clears chat_queued_prompts.
-    let c2 = port
-        .spawn_subthread(SpawnArgs {
-            client_request_id: Some("q2-s2".into()),
-            title: "Cancel Worker".into(),
+    let spawn_child = |req: &str, title: &str, wake: &str| {
+        port.spawn_subthread(SpawnArgs {
+            client_request_id: Some(req.into()),
+            title: title.into(),
             prompt: "Start".into(),
             role: Some("research".into()),
             harness_id: Some("antigravity".into()),
@@ -2972,11 +2971,15 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
             effort: None,
             access_mode: Some("readOnly".into()),
             workspace_mode: Some("readOnly".into()),
-            wake: Some("never".into()),
+            wake: Some(wake.into()),
         })
         .unwrap()
         .subthread
-        .subthread_id;
+        .subthread_id
+    };
+
+    // Cancelling a busy child with a queued follow-up also clears chat_queued_prompts.
+    let c2 = spawn_child("q2-s2", "Cancel Worker", "never");
     rt.block_on(handle.sync());
     seed_session(
         &db,
@@ -3008,22 +3011,7 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
     assert_queue_cleared(&c2);
 
     // Q3: delivery="queue" to a child in Waiting(Input) dispatches immediately (no lost answer).
-    let c3 = port
-        .spawn_subthread(SpawnArgs {
-            client_request_id: Some("q3-s1".into()),
-            title: "Waiting Worker".into(),
-            prompt: "Ask question".into(),
-            role: Some("research".into()),
-            harness_id: Some("antigravity".into()),
-            model_id: Some("gemini-4-neon".into()),
-            effort: None,
-            access_mode: Some("readOnly".into()),
-            workspace_mode: Some("readOnly".into()),
-            wake: Some("always".into()),
-        })
-        .unwrap()
-        .subthread
-        .subthread_id;
+    let c3 = spawn_child("q3-s1", "Waiting Worker", "always");
     rt.block_on(handle.sync());
     seed_session(
         &db,
@@ -3085,20 +3073,18 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
     seed_turn(&db, &project, &c3, "s-c3", "t-c3-2", 2, "q3-run", "running");
     handle.notify_turn_notice(project.clone(), c3.clone());
     rt.block_on(handle.sync());
-    port.message_subthread(MessageArgs {
-        client_request_id: Some("q4-m1".into()),
-        subthread_id: c3.clone(),
-        prompt: "Drain fails on this".into(),
-        delivery: Some("queue".into()),
-    })
-    .unwrap();
-    port.message_subthread(MessageArgs {
-        client_request_id: Some("q4-m2".into()),
-        subthread_id: c3.clone(),
-        prompt: "Must be cleared on drain failure".into(),
-        delivery: Some("queue".into()),
-    })
-    .unwrap();
+    for (req, prompt) in [
+        ("q4-m1", "Drain fails on this"),
+        ("q4-m2", "Must be cleared on drain failure"),
+    ] {
+        port.message_subthread(MessageArgs {
+            client_request_id: Some(req.into()),
+            subthread_id: c3.clone(),
+            prompt: prompt.into(),
+            delivery: Some("queue".into()),
+        })
+        .unwrap();
+    }
     runner
         .fail_next_start
         .store(true, std::sync::atomic::Ordering::Release);
@@ -3111,5 +3097,30 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
         (SubthreadState::Failed, Some("harnessExited"))
     );
     assert_queue_cleared(&c3);
+
+    // QF1: queued follow-up added while awaiting F1 spawn approval is cleared if initial launch fails.
+    handle.set_spawn_approval_required(true);
+    let c4 = spawn_child("qf1-s1", "QF1 Worker", "always");
+    port.message_subthread(MessageArgs {
+        client_request_id: Some("qf1-m1".into()),
+        subthread_id: c4.clone(),
+        prompt: "Pre-queued before Allow".into(),
+        delivery: Some("queue".into()),
+    })
+    .unwrap();
+    runner
+        .fail_next_start
+        .store(true, std::sync::atomic::Ordering::Release);
+    rt.block_on(handle.approve_spawn(project.clone(), parent.clone(), c4.clone(), false))
+        .unwrap();
+    rt.block_on(handle.sync());
+    let qf1_row = get_delegated_subthread(&db, &project, &c4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (qf1_row.state, qf1_row.state_reason.as_deref()),
+        (SubthreadState::Failed, Some("harnessExited"))
+    );
+    assert_queue_cleared(&c4);
     handle.shutdown();
 }

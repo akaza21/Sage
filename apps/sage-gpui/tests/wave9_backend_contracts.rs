@@ -104,8 +104,64 @@ fn lowering_chat_access_mode_immediately_governs_harness_started_turns_and_curso
     let _ = fs::remove_dir_all(repo);
 }
 
+fn seed_delegated_subthread(
+    db: &sage_db::database::Database,
+    project_id: &str,
+    parent: &str,
+    title: &str,
+    binding: &str,
+    wait: Option<sage_workbench_store::WaitReason>,
+    to: Option<sage_workbench_store::SubthreadState>,
+) -> String {
+    let cid = match sage_workbench_store::create_delegated_subthread(
+        db,
+        sage_workbench_store::CreateSubthreadInput {
+            project_id,
+            parent_chat_id: parent,
+            parent_turn_id: None,
+            title,
+            role: "review",
+            binding_id: Some(binding),
+            model_id: None,
+            effort: None,
+            access_mode: "readOnly",
+            workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
+            wake_mode: sage_workbench_store::WakeMode::Never,
+            wait_reason: wait,
+            initial_prompt: "Audit",
+            client_request: None,
+        },
+        |_| "{}".to_owned(),
+    )
+    .expect("create subthread")
+    {
+        sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
+        sage_workbench_store::CreateSubthreadOutcome::Replayed(_) => panic!("replay"),
+    };
+    if let Some(state) = to {
+        sage_workbench_store::transition_subthread_state(
+            db,
+            sage_workbench_store::TransitionRequest {
+                project_id,
+                child_chat_id: &cid,
+                allowed_from: &[sage_workbench_store::SubthreadState::Queued],
+                to_state: state,
+                state_reason: None,
+                wait_reason: None,
+                increment_settle_generation: state.is_settled(),
+                progress_at_ms: None,
+            },
+        )
+        .expect("transition subthread");
+    }
+    cid
+}
+
 #[test]
 fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
+    use sage_acp_service::{ChatQueueStore as _, DurableQueuedPrompt, QueuedPromptStatus};
+    use sage_workbench_store::{SubthreadState, WaitReason};
+
     let profile = temp_dir("reconcile-profile");
     let repo = temp_dir("reconcile-repo");
     fs::write(repo.join("sample.txt"), "ok\n").unwrap();
@@ -120,6 +176,8 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             .expect("load parent page");
         {
             let mut conn = rt.database().write_connection().unwrap();
+            // TS4: bind the valid parent to a non-curated custom id so the test is 100%
+            // independent of whether Claude/Codex/Antigravity/Pi/OpenCode are installed.
             start_session(
                 &mut conn,
                 StartSessionCommand {
@@ -129,7 +187,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
                     client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
                     binding_id: sage_acp_protocol::intent::BindingId::new(
                         "bindingId",
-                        "claude-code-sdk",
+                        "custom-acp-valid",
                     )
                     .unwrap(),
                     binding_digest: "a".repeat(64),
@@ -140,63 +198,14 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             )
             .expect("start parent session");
         }
-        let seed_sub = |db: &sage_db::database::Database,
-                        parent: &str,
-                        title: &str,
-                        binding: &str,
-                        wait: Option<sage_workbench_store::WaitReason>,
-                        to: Option<sage_workbench_store::SubthreadState>|
-         -> String {
-            let cid = match sage_workbench_store::create_delegated_subthread(
-                db,
-                sage_workbench_store::CreateSubthreadInput {
-                    project_id: &project_id,
-                    parent_chat_id: parent,
-                    parent_turn_id: None,
-                    title,
-                    role: "review",
-                    binding_id: Some(binding),
-                    model_id: None,
-                    effort: None,
-                    access_mode: "readOnly",
-                    workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
-                    wake_mode: sage_workbench_store::WakeMode::Never,
-                    wait_reason: wait,
-                    initial_prompt: "Audit",
-                    client_request: None,
-                },
-                |_| "{}".to_owned(),
-            )
-            .expect("create subthread")
-            {
-                sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
-                sage_workbench_store::CreateSubthreadOutcome::Replayed(_) => panic!("replay"),
-            };
-            if let Some(state) = to {
-                sage_workbench_store::transition_subthread_state(
-                    db,
-                    sage_workbench_store::TransitionRequest {
-                        project_id: &project_id,
-                        child_chat_id: &cid,
-                        allowed_from: &[sage_workbench_store::SubthreadState::Queued],
-                        to_state: state,
-                        state_reason: None,
-                        wait_reason: None,
-                        increment_settle_generation: state.is_settled(),
-                        progress_at_ms: None,
-                    },
-                )
-                .expect("transition subthread");
-            }
-            cid
-        };
-        let child_id = seed_sub(
+        let child_id = seed_delegated_subthread(
             rt.database(),
+            &project_id,
             &parent_id,
             "Neon Audit",
             "antigravity-acp",
             None,
-            Some(sage_workbench_store::SubthreadState::Completed),
+            Some(SubthreadState::Completed),
         );
         rt.settings()
             .set_harness_override(
@@ -231,28 +240,21 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             )
             .expect("start missing parent session");
         }
-        let missing_child = seed_sub(
+        let missing_child = seed_delegated_subthread(
             rt.database(),
+            &project_id,
             &missing_parent_id,
             "Pi Worker",
             "pi-rpc",
             None,
-            Some(sage_workbench_store::SubthreadState::Completed),
+            Some(SubthreadState::Completed),
         );
-        // RC3/RC2: approved queued child (no turn yet) + durable queued prompt under missing parent.
-        let queued_child = seed_sub(
-            rt.database(),
-            &missing_parent_id,
-            "Crash-Recovery Queued Child",
-            "opencode-acp",
-            None,
-            None,
-        );
-        use sage_acp_service::{ChatQueueStore as _, DurableQueuedPrompt, QueuedPromptStatus};
+        // Seed a durable queued prompt directly on the settled missing-parent child so RC2
+        // (post-discovery orphan cleanup) must clear it.
         rt.database()
             .append_chat_queued_prompt(
                 &project_id,
-                &queued_child,
+                &missing_child,
                 DurableQueuedPrompt {
                     id: "rc2-follow".into(),
                     text: "Follow-up cleared on orphan".into(),
@@ -263,6 +265,15 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
                 },
             )
             .expect("seed queued follow-up");
+        let queued_child = seed_delegated_subthread(
+            rt.database(),
+            &project_id,
+            &missing_parent_id,
+            "Crash-Recovery Queued Child",
+            "opencode-acp",
+            None,
+            None,
+        );
         (
             project_id,
             parent_id,
@@ -273,10 +284,51 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         )
     };
 
-    // 1. Reopen runtime and immediately run first discovery concurrently with startup recovery
-    // (which re-dispatches `queued_child` and triggers binding heal): must complete promptly
-    // with zero ABBA deadlock (RC3), preserve the valid parent's Completed child, orphan both
-    // missing-parent children, and clear queued prompts on the orphaned child (RC2).
+    // 1. Pre-discovery check (TS4): reopen runtime WITHOUT running discovery; once startup
+    // reconcile finishes (observed via `queued_child_id` leaving Queued), neither parent's
+    // Completed child may be orphaned.
+    let rc3_queued_child = {
+        let rt_pre = BackendRuntime::open_in(profile.clone()).expect("open pre-discovery runtime");
+        let pre_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let mrows = rt_pre.list_delegated_subthreads(&project_id, &missing_parent_id);
+            let q_settled = mrows
+                .iter()
+                .find(|r| r.subthread_id == queued_child_id)
+                .is_some_and(|r| r.state != SubthreadState::Queued);
+            if q_settled {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < pre_deadline,
+                "startup reconcile did not process queued child before discovery: {mrows:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let pre_valid = rt_pre.list_delegated_subthreads(&project_id, &parent_id);
+        assert_eq!(pre_valid.len(), 1);
+        assert_eq!(pre_valid[0].state, SubthreadState::Completed);
+        let pre_missing = rt_pre.list_delegated_subthreads(&project_id, &missing_parent_id);
+        let pre_mc = pre_missing
+            .iter()
+            .find(|r| r.subthread_id == missing_child_id)
+            .expect("missing_child before discovery");
+        assert_eq!(pre_mc.state, SubthreadState::Completed);
+        // Re-seed an approved Queued child for the concurrent RC3 discovery race on next open.
+        seed_delegated_subthread(
+            rt_pre.database(),
+            &project_id,
+            &missing_parent_id,
+            "RC3 Race Child",
+            "opencode-acp",
+            None,
+            None,
+        )
+    };
+
+    // 2. Concurrent discovery + startup recovery (RC3/RC2): must complete promptly with zero
+    // ABBA deadlock, orphan all missing-parent children, clear queued prompts, and preserve
+    // the non-curated valid parent's Completed child regardless of installed host CLIs.
     let rt2 = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let rt_disc = rt2.clone();
@@ -288,16 +340,15 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("RC3: first discovery must not deadlock with startup reconcile re-dispatch");
 
-    // Poll until the spawned one-time post-discovery orphan pass settles in SQLite.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let missing_rows = rt2.list_delegated_subthreads(&project_id, &missing_parent_id);
-        let both_orphaned = missing_rows.len() == 2
+        let all_orphaned = missing_rows.len() == 3
             && missing_rows.iter().all(|r| {
-                r.state == sage_workbench_store::SubthreadState::Orphaned
+                r.state == SubthreadState::Orphaned
                     && r.state_reason.as_deref() == Some("bindingMissing")
             });
-        if both_orphaned {
+        if all_orphaned {
             break;
         }
         assert!(
@@ -306,101 +357,44 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         );
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    assert!(
-        rt2.list_delegated_subthreads(&project_id, &missing_parent_id)
-            .iter()
-            .any(|r| r.subthread_id == missing_child_id)
-    );
-    assert!(
-        rt2.list_delegated_subthreads(&project_id, &missing_parent_id)
-            .iter()
-            .any(|r| r.subthread_id == queued_child_id)
-    );
-    use sage_acp_service::ChatQueueStore as _;
+    let mrows = rt2.list_delegated_subthreads(&project_id, &missing_parent_id);
+    for id in [&missing_child_id, &queued_child_id, &rc3_queued_child] {
+        assert!(mrows.iter().any(|r| &r.subthread_id == id));
+    }
     assert!(
         !rt2.database()
             .project_chat_queued_prompts(&project_id)
             .unwrap()
-            .contains_key(&queued_child_id),
+            .contains_key(&missing_child_id),
         "RC2: post-discovery orphaning must clear durable queued prompts"
     );
 
     let rows = rt2.list_delegated_subthreads(&project_id, &parent_id);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].subthread_id, child_id);
-    assert_eq!(
-        rows[0].state,
-        sage_workbench_store::SubthreadState::Completed
-    );
+    assert_eq!(rows[0].state, SubthreadState::Completed);
     assert_ne!(rows[0].state_reason.as_deref(), Some("bindingMissing"));
 
-    let approval_child = match sage_workbench_store::create_delegated_subthread(
+    // 3. Mid-session rediscovery (RC1) MUST NOT cancel pending F1 approvals or Starting children.
+    let approval_child = seed_delegated_subthread(
         rt2.database(),
-        sage_workbench_store::CreateSubthreadInput {
-            project_id: &project_id,
-            parent_chat_id: &parent_id,
-            parent_turn_id: None,
-            title: "Pending Approval",
-            role: "review",
-            binding_id: Some("antigravity-acp"),
-            model_id: None,
-            effort: None,
-            access_mode: "readOnly",
-            workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
-            wake_mode: sage_workbench_store::WakeMode::Always,
-            wait_reason: Some(sage_workbench_store::WaitReason::SpawnApproval),
-            initial_prompt: "Wait for Allow",
-            client_request: None,
-        },
-        |_| "{}".to_owned(),
-    )
-    .expect("create approval child")
-    {
-        sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
-        sage_workbench_store::CreateSubthreadOutcome::Replayed(_) => panic!("unexpected replay"),
-    };
-    let starting_child = match sage_workbench_store::create_delegated_subthread(
+        &project_id,
+        &parent_id,
+        "Pending Approval",
+        "antigravity-acp",
+        Some(WaitReason::SpawnApproval),
+        None,
+    );
+    let starting_child = seed_delegated_subthread(
         rt2.database(),
-        sage_workbench_store::CreateSubthreadInput {
-            project_id: &project_id,
-            parent_chat_id: &parent_id,
-            parent_turn_id: None,
-            title: "In-Flight Starting",
-            role: "review",
-            binding_id: Some("antigravity-acp"),
-            model_id: None,
-            effort: None,
-            access_mode: "readOnly",
-            workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
-            wake_mode: sage_workbench_store::WakeMode::Always,
-            wait_reason: None,
-            initial_prompt: "Starting now",
-            client_request: None,
-        },
-        |_| "{}".to_owned(),
-    )
-    .expect("create starting child")
-    {
-        sage_workbench_store::CreateSubthreadOutcome::Created(c) => c.child_chat_id,
-        sage_workbench_store::CreateSubthreadOutcome::Replayed(_) => panic!("unexpected replay"),
-    };
-    sage_workbench_store::transition_subthread_state(
-        rt2.database(),
-        sage_workbench_store::TransitionRequest {
-            project_id: &project_id,
-            child_chat_id: &starting_child,
-            allowed_from: &[sage_workbench_store::SubthreadState::Queued],
-            to_state: sage_workbench_store::SubthreadState::Starting,
-            state_reason: None,
-            wait_reason: None,
-            increment_settle_generation: false,
-            progress_at_ms: None,
-        },
-    )
-    .expect("mark starting");
+        &project_id,
+        &parent_id,
+        "In-Flight Starting",
+        "antigravity-acp",
+        None,
+        Some(SubthreadState::Starting),
+    );
 
-    // Mid-session rediscovery (Refresh / focus drift / binding heal) MUST NOT cancel pending
-    // F1 approvals or fail starting children.
     rt2.rediscover_harnesses_blocking();
     let live_rows = rt2.list_delegated_subthreads(&project_id, &parent_id);
     let approval_view = live_rows
@@ -409,21 +403,15 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         .expect("approval row");
     assert_eq!(
         (approval_view.state, approval_view.wait_reason),
-        (
-            sage_workbench_store::SubthreadState::Queued,
-            Some(sage_workbench_store::WaitReason::SpawnApproval)
-        )
+        (SubthreadState::Queued, Some(WaitReason::SpawnApproval))
     );
     let starting_view = live_rows
         .iter()
         .find(|r| r.subthread_id == starting_child)
         .expect("starting row");
-    assert_eq!(
-        starting_view.state,
-        sage_workbench_store::SubthreadState::Starting
-    );
+    assert_eq!(starting_view.state, SubthreadState::Starting);
 
-    // Delegated child access mode maps ReadOnly onto safe Plan mode on native-mode bindings
+    // 4. Delegated child access mode maps ReadOnly onto safe Plan mode on native-mode bindings
     // (Claude SDK, Antigravity ACP) while keeping ReadOnly on Codex/Pi, and parent wakes (None)
     // preserve the parent session's saved access mode.
     for (binding, req_mode, expected) in [

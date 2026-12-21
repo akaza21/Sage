@@ -250,7 +250,7 @@ impl BackendRuntime {
             .harnesses
             .onboarding_definitions()
             .into_iter()
-            .filter(|h| h.install_state != "available" && h.install_state != "detecting")
+            .filter(|h| h.install_state == "notInstalled")
             .filter_map(|h| h.binding_id)
             .collect();
         if missing_bindings.is_empty() {
