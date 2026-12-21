@@ -37,111 +37,79 @@ actions!(
     ]
 );
 
+use crate::platform::{TargetPlatform, choose};
+
 /// Picks the macOS (`cmd-`) or Windows/Linux (`ctrl-`) static keystroke literal
 /// (`gpui::KeyBinding::new` parses without an OS argument, so `"secondary-"` is rejected).
 pub(crate) const fn platform_chord(mac: &'static str, other: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") {
-        mac
+    choose(TargetPlatform::CURRENT, mac, other)
+}
+
+/// Builds all top-level workbench and browser `KeyBinding`s for `platform`.
+pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
+    let (ctx, np, br) = (
+        Some(WORKBENCH_KEY_CONTEXT),
+        Some(WORKBENCH_NON_BROWSER_PAGE_CONTEXT),
+        Some(BROWSER_TAB_KEY_CONTEXT),
+    );
+    let c = |mac, other| choose(platform, mac, other);
+    let mut bindings = vec![
+        KeyBinding::new("escape", DismissOverlay, ctx),
+        KeyBinding::new("[", ToggleSidebar, Some(WORKBENCH_NON_INPUT_CONTEXT)),
+        KeyBinding::new("]", ToggleRightPane, Some(WORKBENCH_NON_INPUT_CONTEXT)),
+        KeyBinding::new(c("cmd-b", "ctrl-b"), ToggleSidebar, np),
+        KeyBinding::new(c("cmd-shift-e", "ctrl-shift-e"), ToggleWindowMode, ctx),
+        KeyBinding::new(c("cmd-1", "ctrl-1"), SwitchToAgentMode, np),
+        KeyBinding::new(c("cmd-2", "ctrl-2"), SwitchToEditorMode, np),
+        KeyBinding::new(c("cmd-n", "ctrl-n"), NewChat, np),
+        KeyBinding::new(c("cmd-f", "ctrl-f"), FindInChat, np),
+        KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
+        KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
+        KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
+        KeyBinding::new(c("cmd-alt-o", "ctrl-alt-o"), ToggleOverview, ctx),
+        KeyBinding::new(c("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
+        KeyBinding::new(c("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
+        KeyBinding::new(c("cmd-,", "ctrl-,"), OpenSettings, ctx),
+        KeyBinding::new(c("cmd-shift-l", "ctrl-shift-l"), ToggleTheme, ctx),
+        KeyBinding::new(c("cmd-[", "alt-left"), NavigateBack, ctx),
+        KeyBinding::new(c("cmd-]", "alt-right"), NavigateForward, ctx),
+        KeyBinding::new(c("cmd-t", "ctrl-t"), BrowserNewTab, br),
+        KeyBinding::new(c("cmd-w", "ctrl-w"), BrowserCloseTab, br),
+        KeyBinding::new(c("cmd-l", "ctrl-l"), BrowserFocusAddressBar, br),
+        KeyBinding::new(c("cmd-f", "ctrl-f"), BrowserFindInPage, br),
+        KeyBinding::new("f6", BrowserFocusAddressBar, br),
+        KeyBinding::new(
+            c("cmd-shift-.", "ctrl-shift-."),
+            BrowserToggleCommentMode,
+            br,
+        ),
+        KeyBinding::new(c("cmd-shift-j", "ctrl-shift-j"), BrowserToggleConsole, br),
+        KeyBinding::new("f12", BrowserToggleConsole, br),
+        // W56-P2-5: scope Ctrl+W away from Terminal so Ctrl+W keeps sending \x17 to PTYs.
+        KeyBinding::new(
+            c("cmd-w", "ctrl-w"),
+            CloseEditorTab,
+            Some("Workbench && !Terminal"),
+        ),
+        KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
+    ];
+    if platform.is_macos() {
+        // Override gpui-base's macOS `Input` bindings (Outdent/Indent/Search) at `Input` depth
+        // so Cmd+[/] navigate from focused non-editor inputs and Cmd+F opens Find in Chat from
+        // the composer without shadowing CodeEditor (or BrowserPage for Cmd+F).
+        let nav_in_input = Some("Workbench > (Input && !CodeEditor)");
+        let find_in_input = Some("Workbench > (Input && !BrowserPage && !CodeEditor)");
+        bindings.push(KeyBinding::new("cmd-[", NavigateBack, nav_in_input));
+        bindings.push(KeyBinding::new("cmd-]", NavigateForward, nav_in_input));
+        bindings.push(KeyBinding::new("cmd-f", FindInChat, find_in_input));
     } else {
-        other
+        bindings.push(KeyBinding::new("ctrl-f4", BrowserCloseTab, br));
+        bindings.push(KeyBinding::new("alt-d", BrowserFocusAddressBar, br));
     }
+    bindings
 }
 
 /// Registers all top-level workbench shortcuts scoped to the `"Workbench"` key context.
 pub fn register_keybindings(cx: &mut App) {
-    let ctx = Some(WORKBENCH_KEY_CONTEXT);
-    let non_page = Some(WORKBENCH_NON_BROWSER_PAGE_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("escape", DismissOverlay, ctx),
-        KeyBinding::new("[", ToggleSidebar, Some(WORKBENCH_NON_INPUT_CONTEXT)),
-        KeyBinding::new("]", ToggleRightPane, Some(WORKBENCH_NON_INPUT_CONTEXT)),
-        KeyBinding::new(platform_chord("cmd-b", "ctrl-b"), ToggleSidebar, non_page),
-        KeyBinding::new(
-            platform_chord("cmd-shift-e", "ctrl-shift-e"),
-            ToggleWindowMode,
-            ctx,
-        ),
-        KeyBinding::new(
-            platform_chord("cmd-1", "ctrl-1"),
-            SwitchToAgentMode,
-            non_page,
-        ),
-        KeyBinding::new(
-            platform_chord("cmd-2", "ctrl-2"),
-            SwitchToEditorMode,
-            non_page,
-        ),
-        KeyBinding::new(platform_chord("cmd-n", "ctrl-n"), NewChat, non_page),
-        KeyBinding::new(platform_chord("cmd-f", "ctrl-f"), FindInChat, non_page),
-        KeyBinding::new(platform_chord("cmd-p", "ctrl-p"), OpenQuickOpen, non_page),
-        KeyBinding::new(
-            platform_chord("cmd-shift-p", "ctrl-shift-p"),
-            OpenCommandPalette,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-k", "ctrl-k"), OpenChatSearch, non_page),
-        KeyBinding::new(
-            platform_chord("cmd-alt-o", "ctrl-alt-o"),
-            ToggleOverview,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
-        KeyBinding::new(platform_chord("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
-        KeyBinding::new(platform_chord("cmd-,", "ctrl-,"), OpenSettings, ctx),
-        KeyBinding::new(
-            platform_chord("cmd-shift-l", "ctrl-shift-l"),
-            ToggleTheme,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-[", "alt-left"), NavigateBack, ctx),
-        KeyBinding::new(platform_chord("cmd-]", "alt-right"), NavigateForward, ctx),
-        KeyBinding::new(
-            platform_chord("cmd-t", "ctrl-t"),
-            BrowserNewTab,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            platform_chord("cmd-w", "ctrl-w"),
-            BrowserCloseTab,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            platform_chord("cmd-l", "ctrl-l"),
-            BrowserFocusAddressBar,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            platform_chord("cmd-f", "ctrl-f"),
-            BrowserFindInPage,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-        KeyBinding::new("f6", BrowserFocusAddressBar, Some(BROWSER_TAB_KEY_CONTEXT)),
-        KeyBinding::new(
-            platform_chord("cmd-shift-.", "ctrl-shift-."),
-            BrowserToggleCommentMode,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            platform_chord("cmd-shift-j", "ctrl-shift-j"),
-            BrowserToggleConsole,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-        KeyBinding::new("f12", BrowserToggleConsole, Some(BROWSER_TAB_KEY_CONTEXT)),
-        // W56-P2-5: scope Ctrl+W away from Terminal so Ctrl+W keeps sending \x17 (delete-word) to PTYs.
-        KeyBinding::new(
-            platform_chord("cmd-w", "ctrl-w"),
-            CloseEditorTab,
-            Some("Workbench && !Terminal"),
-        ),
-        KeyBinding::new(platform_chord("cmd-q", "ctrl-q"), QuitApp, ctx),
-    ]);
-    #[cfg(not(target_os = "macos"))]
-    cx.bind_keys([
-        KeyBinding::new("ctrl-f4", BrowserCloseTab, Some(BROWSER_TAB_KEY_CONTEXT)),
-        KeyBinding::new(
-            "alt-d",
-            BrowserFocusAddressBar,
-            Some(BROWSER_TAB_KEY_CONTEXT),
-        ),
-    ]);
+    cx.bind_keys(workbench_bindings_for(TargetPlatform::CURRENT));
 }

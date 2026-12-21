@@ -74,7 +74,7 @@ pub(super) fn render_appearance(
         },
     )));
 
-    let interface_card = linear_card(palette)
+    let mut interface_card = linear_card(palette)
         .child(setting_row(
             "Interface Font Size",
             "Base typography size across panels, controls, and chat transcripts.",
@@ -158,23 +158,26 @@ pub(super) fn render_appearance(
                     this.set_reduced_motion(!reduced_motion, cx);
                 }),
             ),
-        ))
-        .child(divider(palette))
-        .child(setting_row(
-            "Keep running in system tray",
-            "Hide to the system tray when closing the window so active agents finish in the background.",
-            palette,
-            switch_control(
-                "ui-keep-in-tray",
-                keep_in_tray,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.state.update(cx, |s, cx| {
-                        s.set_keep_in_tray(!keep_in_tray, cx);
-                    });
-                }),
-            ),
         ));
+    if crate::platform::TargetPlatform::CURRENT.has_system_tray() {
+        interface_card = interface_card
+            .child(divider(palette))
+            .child(setting_row(
+                "Keep running in system tray",
+                "Hide to the system tray when closing the window so active agents finish in the background.",
+                palette,
+                switch_control(
+                    "ui-keep-in-tray",
+                    keep_in_tray,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |s, cx| {
+                            s.set_keep_in_tray(!keep_in_tray, cx);
+                        });
+                    }),
+                ),
+            ));
+    }
 
     let device_card = linear_card(palette)
         .child(setting_row(

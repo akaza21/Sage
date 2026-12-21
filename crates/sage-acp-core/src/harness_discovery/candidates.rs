@@ -328,33 +328,17 @@ pub(crate) fn known_install_roots_from_home(
     install_layout: InstallLayout,
     home: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    if install_layout == InstallLayout::CursorAgent {
-        return Vec::new();
-    }
-    if install_layout == InstallLayout::Antigravity {
-        let mut raw = Vec::new();
-        if let Some(home) = home {
-            raw.push(PathBuf::from(home).join(".local").join("bin"));
-        }
-        raw.push(PathBuf::from("/opt/homebrew/bin"));
-        raw.push(PathBuf::from("/usr/local/bin"));
-        return dedup_local_roots(raw);
-    }
-    let mut raw = Vec::new();
-    if let Some(home) = home {
-        let home = PathBuf::from(home);
-        raw.push(home.join(".local").join("bin"));
-    }
-    raw.push(PathBuf::from("/opt/homebrew/bin"));
-    raw.push(PathBuf::from("/usr/local/bin"));
-    if let Some(home) = home {
-        let home = PathBuf::from(home);
-        raw.push(home.join(".npm-global").join("bin"));
-        raw.push(home.join(".bun").join("bin"));
-        raw.push(home.join(".volta").join("bin"));
-        raw.push(home.join(".cargo").join("bin"));
-        raw.push(home.join(".opencode").join("bin"));
-    }
+    let home_path = home.map(Path::new);
+    let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
+    let nvm_bins = home_path
+        .map(super::unix_roots::discover_nvm_node_bins)
+        .unwrap_or_default();
+    let raw = super::unix_roots::unix_known_install_roots(
+        install_layout,
+        home_path,
+        npm_prefix.as_deref(),
+        &nvm_bins,
+    );
     dedup_local_roots(raw)
 }
 

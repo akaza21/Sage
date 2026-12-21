@@ -1,8 +1,8 @@
 //! Black-box contract tests for Windows tray background residency, close guard, and single-instance activation.
 //!
 //! Contracts locked in:
-//! 1. `decide_window_close` covers the full 2×2×2 matrix (active turns × keep_in_tray × explicit_quit)
-//!    and tray tooltip/menu labels reflect 0, 1, and N active agents cleanly.
+//! 1. `decide_window_close_for_platform` covers the full active-turns × keep_in_tray ×
+//!    explicit_quit × has_system_tray matrix and tray labels reflect 0, 1, and N active agents.
 //! 2. `should_bypass_single_instance` bypasses for all 5 stdio/MCP/voice helper flags and
 //!    `SAGE_ALLOW_MULTI_INSTANCE=1` while locking normal GUI launches per normalized profile path.
 //! 3. `keep_in_tray` defaults to `true` and persists through `BackendRuntime` / `SettingsStore`.
@@ -11,27 +11,39 @@ use std::path::Path;
 
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::close_guard::{
-    CloseAction, decide_window_close, tray_status_menu_label, tray_tooltip_text,
+    CloseAction, decide_window_close_for_platform, tray_status_menu_label, tray_tooltip_text,
 };
 use sage_gpui::shell::single_instance::{profile_instance_hash, should_bypass_single_instance};
 
 #[test]
 fn close_guard_decision_matrix_and_tray_labels() {
-    let cases: &[(usize, bool, bool, CloseAction)] = &[
-        (0, false, false, CloseAction::QuitNow),
-        (0, true, false, CloseAction::HideToTray { active_turns: 0 }),
-        (2, false, false, CloseAction::HideToTray { active_turns: 2 }),
-        (3, true, false, CloseAction::HideToTray { active_turns: 3 }),
-        (0, false, true, CloseAction::QuitNow),
-        (0, true, true, CloseAction::QuitNow),
-        (1, false, true, CloseAction::ConfirmQuit { active_turns: 1 }),
-        (4, true, true, CloseAction::ConfirmQuit { active_turns: 4 }),
+    let quit = CloseAction::QuitNow;
+    let hide = |n| CloseAction::HideToTray { active_turns: n };
+    let ask = |n| CloseAction::ConfirmQuit { active_turns: n };
+    let cases = [
+        (0, false, false, true, quit),
+        (0, true, false, true, hide(0)),
+        (2, false, false, true, hide(2)),
+        (3, true, false, true, hide(3)),
+        (0, false, true, true, quit),
+        (0, true, true, true, quit),
+        (1, false, true, true, ask(1)),
+        (4, true, true, true, ask(4)),
+        (0, true, false, false, quit),
+        (2, true, false, false, ask(2)),
+        (0, false, true, false, quit),
+        (1, true, true, false, ask(1)),
     ];
-    for &(active_turns, keep_in_tray, explicit_quit, expected) in cases {
+    for (active_turns, keep_in_tray, explicit_quit, has_system_tray, expected) in cases {
         assert_eq!(
-            decide_window_close(active_turns, keep_in_tray, explicit_quit),
+            decide_window_close_for_platform(
+                active_turns,
+                keep_in_tray,
+                explicit_quit,
+                has_system_tray,
+            ),
             expected,
-            "active_turns={active_turns} keep_in_tray={keep_in_tray} explicit_quit={explicit_quit}"
+            "turns={active_turns} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
         );
     }
 
