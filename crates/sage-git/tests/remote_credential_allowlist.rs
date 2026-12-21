@@ -65,9 +65,22 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
         let rerr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{eb}", eb.len()).into_bytes();
         while !s.load(Ordering::Relaxed) {
             if let Ok((mut c, _)) = l.accept() {
+                let _ = c.set_nonblocking(false);
+                let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = c.set_write_timeout(Some(Duration::from_secs(5)));
                 let mut b = [0u8; 1024];
-                let _ = c.set_read_timeout(Some(Duration::from_millis(200)));
-                let _ = c.read(&mut b);
+                let mut total = 0;
+                while total < b.len() {
+                    match c.read(&mut b[total..]) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            total += n;
+                            if b[..total].windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
                 let _ = c.write_all(match b[5] {
                     b'4' => &r401,
                     _ => &rerr,
