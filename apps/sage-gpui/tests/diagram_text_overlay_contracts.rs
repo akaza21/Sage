@@ -1,138 +1,146 @@
 //! Black-box contract tests for `DIAGRAM-FIT-2` (Phase 1b native GPUI `<text>` overlay):
-//! 1. Shapes-only split & fallback-in-place matrix (Flowchart, Sequence, ER, GitGraph, XYChart, C4, raw SVG, >1500 cap).
-//! 2. Exact viewBox (zero & negative origin) coordinate mapping and GPUI baseline origin math.
-//! 3. 5.99 vs 6.00 CSS px threshold gating, atomic viewport swap, and full-text PNG/SVG export safety.
+//! 1. Shapes-only split, Dark/Light themes, whitespace collapse, anchor-aware clamp, group inheritance, and fallbacks.
+//! 2. Exact viewBox coordinate mapping, GPUI baseline math, sub-6px proportional scaling (`DF2-1`), and weight hierarchy (`DF2-5`).
+//! 3. Threshold boundary, real GPUI atomic overlay mount/unmount, overlay memory accounting (`DF2-7`), and full-text export (`DF2-8`).
 
+use gpui::{FontWeight, ImageSource};
 use sage_gpui::mermaid::{
     DIAGRAM_NATURAL_FONT_PX, DiagramRasterSpec, MAX_NATIVE_TEXT_RUNS, TextAnchor, TextBaseline,
-    ViewportRasterSpec, clear_parsed_svg_cache, compute_run_paint_origin, diagram_theme_hex,
-    encode_bgra_png, map_svg_point_to_box, prepare_export_svg, rasterize_diagram_for_export,
-    rasterize_diagram_for_inline, rasterize_diagram_for_viewport, render_mermaid_svg,
+    ViewportRasterSpec, clear_parsed_svg_cache, compute_overlay_font_px, compute_run_paint_origin,
+    diagram_theme_hex, encode_bgra_png, map_svg_point_to_box, prepare_export_svg,
+    rasterize_diagram_for_export, rasterize_diagram_for_inline, rasterize_diagram_for_viewport,
+    render_image_with_optional_overlay, render_mermaid_svg, resolve_overlay_font_weight,
     should_use_native_text_overlay, split_shapes_and_text_runs,
 };
 
 #[test]
 fn shapes_split_and_fallback_matrix_contract() {
-    let hex = diagram_theme_hex(true).text;
+    let (dark_hex, light_hex) = (diagram_theme_hex(true).text, diagram_theme_hex(false).text);
+    // Table-driven real Mermaid outputs: (src, dark, expect_shapes_has_text, expected_run_substring).
+    let matrix = [
+        (
+            "flowchart LR\nA[\"Line 1<br/>A & B < C\"] -->|go| B[End]",
+            true,
+            false,
+            "A & B < C",
+        ),
+        ("flowchart LR\nA[Start] --> B[End]", false, false, "Start"),
+        (
+            "sequenceDiagram\nparticipant U as User\nparticipant S as Server\nU->>S: Login",
+            true,
+            false,
+            "Login",
+        ),
+        (
+            "erDiagram\nCUSTOMER ||--o{ ORDER : places\nCUSTOMER {\n  string id PK\n}",
+            true,
+            false,
+            "PK",
+        ),
+        (
+            "gitGraph\n  commit id:\"C0\"\n  branch feat\n  checkout feat\n  commit id:\"F1\"",
+            true,
+            true,
+            "main",
+        ),
+        (
+            "xychart-beta\n  title \"Sales\"\n  x-axis [Q1, Q2]\n  y-axis \"Revenue\" 0 --> 100\n  bar [40, 80]",
+            true,
+            true,
+            "Sales",
+        ),
+    ];
+    let mut dark_flow_col = None;
+    for (idx, &(src, dark, keep_text, needle)) in matrix.iter().enumerate() {
+        let hex = if dark { &dark_hex } else { &light_hex };
+        let d = render_mermaid_svg(src, dark).unwrap();
+        let (shapes, ov) = split_shapes_and_text_runs(&d.svg, &d.text_boxes, hex).unwrap();
+        let s_svg = String::from_utf8(shapes).unwrap();
+        assert_eq!(s_svg.contains("<text"), keep_text, "case {idx}");
+        assert!(
+            ov.runs.iter().any(|r| r.text.contains(needle)),
+            "case {idx}"
+        );
+        if idx == 0 {
+            assert!(
+                ov.runs.iter().any(|r| r.text == "go")
+                    && ov.runs.iter().any(|r| r.max_width_svg.is_some())
+            );
+            dark_flow_col = Some(ov.runs[0].color);
+        } else if idx == 1 {
+            assert_ne!(Some(ov.runs[0].color), dark_flow_col);
+        } else if idx == 2 {
+            assert!(ov.viewbox.0 < 0.0 && ov.viewbox.1 < 0.0);
+        } else if idx == 3 {
+            assert!(
+                ov.runs
+                    .iter()
+                    .any(|r| r.text == "PK" && r.font_weight >= 600)
+            );
+            assert!(
+                ov.runs
+                    .iter()
+                    .any(|r| r.text == "string" && r.anchor == TextAnchor::End)
+            );
+        } else if idx == 5 {
+            assert!(s_svg.contains("rotate(-90") && s_svg.contains("Revenue"));
+        }
+    }
 
-    // Table-driven real Mermaid outputs across Flowchart, Sequence, ER, GitGraph, XYChart, and C4.
-    let flow = render_mermaid_svg(
-        "flowchart LR\nA[\"Line 1<br/>A & B < C\"] -->|go| B[End]",
-        true,
-    )
-    .unwrap();
-    let (flow_shapes, flow_ov) =
-        split_shapes_and_text_runs(&flow.svg, &flow.text_boxes, &hex).expect("flowchart split");
-    let flow_svg = String::from_utf8(flow_shapes).unwrap();
-    assert!(
-        !flow_svg.contains("<text"),
-        "flowchart shapes must strip text"
-    );
-    assert!(flow_ov.runs.iter().any(|r| r.text.contains("A & B < C")));
-    assert!(flow_ov.runs.iter().any(|r| r.text == "go"));
-    assert!(flow_ov.runs.iter().any(|r| r.max_width_svg.is_some()));
-
-    let seq = render_mermaid_svg(
-        "sequenceDiagram\nparticipant U as User\nparticipant S as Server\nU->>S: Login",
-        true,
-    )
-    .unwrap();
-    let (seq_shapes, seq_ov) =
-        split_shapes_and_text_runs(&seq.svg, &seq.text_boxes, &hex).expect("sequence split");
-    assert!(!String::from_utf8(seq_shapes).unwrap().contains("<text"));
-    assert!(seq_ov.viewbox.0 < 0.0 && seq_ov.viewbox.1 < 0.0);
-    assert!(seq_ov.runs.iter().any(|r| r.text == "Login"));
-
-    let er = render_mermaid_svg(
-        "erDiagram\nCUSTOMER ||--o{ ORDER : places\nCUSTOMER {\n  string id PK\n}",
-        true,
-    )
-    .unwrap();
-    let (_, er_ov) = split_shapes_and_text_runs(&er.svg, &er.text_boxes, &hex).expect("er split");
-    assert!(
-        er_ov
-            .runs
-            .iter()
-            .any(|r| r.text == "PK" && r.font_weight >= 600)
-    );
-    assert!(
-        er_ov
-            .runs
-            .iter()
-            .any(|r| r.text == "string" && r.anchor == TextAnchor::End)
-    );
-
-    let git = render_mermaid_svg(
-        "gitGraph\n  commit id:\"C0\"\n  branch feat\n  checkout feat\n  commit id:\"F1\"",
-        true,
-    )
-    .unwrap();
-    let (git_shapes, git_ov) =
-        split_shapes_and_text_runs(&git.svg, &git.text_boxes, &hex).expect("gitgraph split");
-    let git_svg = String::from_utf8(git_shapes).unwrap();
-    assert!(
-        git_svg.contains("<text"),
-        "rotated git commits stay in shapes_svg"
-    );
-    assert!(
-        git_ov
-            .runs
-            .iter()
-            .any(|r| r.text == "main" || r.text == "feat")
-    );
-
-    let xy = render_mermaid_svg(
-        "xychart-beta\n  title \"Sales\"\n  x-axis [Q1, Q2]\n  y-axis \"Revenue\" 0 --> 100\n  bar [40, 80]",
-        true,
-    )
-    .unwrap();
-    let (xy_shapes, xy_ov) =
-        split_shapes_and_text_runs(&xy.svg, &xy.text_boxes, &hex).expect("xychart split");
-    let xy_svg = String::from_utf8(xy_shapes).unwrap();
-    assert!(xy_svg.contains("rotate(-90") && xy_svg.contains("Revenue"));
-    assert!(xy_ov.runs.iter().any(|r| r.text == "Sales"));
-
-    // C4 lengthAdjust fallback-in-place + translated group + em dy + style text-anchor + fill-opacity.
-    let c4_svg = concat!(
+    // Group fill/font-size inheritance (`DF2-11`), hidden/symbol/lengthAdjust fallback,
+    // whitespace collapse (`DF2-6`), anchor-relative box clamp (`DF2-4`), em dy, and fill-opacity.
+    let synth = concat!(
         "<svg viewBox=\"-20 -10 400 200\">",
-        "<g transform=\"translate(10, 5)\">",
-        "<text x=\"30\" y=\"40\" dy=\"0em\" fill=\"#e2e8f0\" fill-opacity=\"0.75\" style=\"text-anchor: middle; font-size: 14px\">",
-        "<tspan x=\"30\" dy=\"0em\" font-weight=\"600\">Title</tspan><tspan x=\"30\" dy=\"1.5em\">Sub</tspan>",
+        "<g transform=\"translate(10, 5)\" fill=\"#22C55E\" font-size=\"12px\">",
+        "<text x=\"100\" y=\"40\" dy=\"0em\" fill-opacity=\"0.75\" style=\"text-anchor: start;\">",
+        "<tspan x=\"100\" dy=\"0em\" font-weight=\"600\">  Title\n\t  One  </tspan><tspan x=\"100\" dy=\"1.5em\">Sub</tspan>",
         "</text></g>",
+        "<g display=\"none\"><text x=\"10\" y=\"10\">Hidden</text></g>",
+        "<symbol><text x=\"10\" y=\"20\">Sym</text></symbol>",
         "<text x=\"50\" y=\"90\" lengthAdjust=\"spacing\" textLength=\"80\">C4Fit</text>",
         "</svg>"
     );
-    let (c4_shapes, c4_ov) = split_shapes_and_text_runs(c4_svg.as_bytes(), &[], &hex).unwrap();
-    assert!(String::from_utf8(c4_shapes).unwrap().contains("C4Fit"));
-    assert_eq!(c4_ov.runs.len(), 2);
+    let (s_shapes, s_ov) =
+        split_shapes_and_text_runs(synth.as_bytes(), &[(0.0, 0.0, 200.0, 100.0)], &dark_hex)
+            .unwrap();
+    let s_svg = String::from_utf8(s_shapes).unwrap();
+    assert!(s_svg.contains("C4Fit") && s_svg.contains("Hidden") && s_svg.contains("Sym"));
+    assert_eq!(s_ov.runs.len(), 2);
+    assert_eq!(s_ov.runs[0].text.as_ref(), "Title One");
     assert_eq!(
         (
-            c4_ov.runs[0].x,
-            c4_ov.runs[0].y,
-            c4_ov.runs[0].anchor,
-            c4_ov.runs[0].font_weight
+            s_ov.runs[0].x,
+            s_ov.runs[0].y,
+            s_ov.runs[0].font_size,
+            s_ov.runs[0].font_weight
         ),
-        (40.0, 45.0, TextAnchor::Middle, 600)
+        (110.0, 45.0, 12.0, 600)
     );
-    assert!((c4_ov.runs[0].color.a - 0.75).abs() < 0.02);
-    assert!((c4_ov.runs[1].y - 66.0).abs() < 1e-3);
+    assert!(
+        (s_ov.runs[0].color.a - 0.75).abs() < 0.02
+            && (s_ov.runs[0].max_width_svg.unwrap() - 86.0).abs() < 0.5
+    );
+    assert!((s_ov.runs[1].y - 63.0).abs() < 1e-3);
 
-    // Fail-closed caps: > MAX_NATIVE_TEXT_RUNS and unbalanced XML return None.
     let mut over = String::from("<svg viewBox=\"0 0 100 100\">");
     for i in 0..=MAX_NATIVE_TEXT_RUNS {
         over.push_str(&format!("<text x=\"10\" y=\"{i}\">R{i}</text>"));
     }
     over.push_str("</svg>");
-    assert!(split_shapes_and_text_runs(over.as_bytes(), &[], &hex).is_none());
+    assert!(split_shapes_and_text_runs(over.as_bytes(), &[], &dark_hex).is_none());
     assert!(
-        split_shapes_and_text_runs(b"<svg><g><text x=\"1\" y=\"1\">X</text></svg>", &[], &hex)
-            .is_none()
+        split_shapes_and_text_runs(
+            b"<svg><g><text x=\"1\" y=\"1\">X</text></svg>",
+            &[],
+            &dark_hex
+        )
+        .is_none()
     );
 }
 
 #[test]
 fn coordinate_mapping_and_baseline_alignment_contract() {
-    let cases = [
+    for (vb, origin, size, pt, exp) in [
         (
             (0.0, 0.0, 800.0, 400.0),
             (10.0, 20.0),
@@ -154,46 +162,66 @@ fn coordinate_mapping_and_baseline_alignment_contract() {
             (250.0, 140.0),
             (762.0, 383.0),
         ),
-    ];
-    for (vb, origin, size, pt, exp) in cases {
+    ] {
         let got = map_svg_point_to_box(pt.0, pt.1, vb, origin, size);
         assert!((got.0 - exp.0).abs() < 1e-3 && (got.1 - exp.1).abs() < 1e-3);
     }
 
     let (sx, sy, w, asc, desc) = (100.0, 50.0, 40.0, 11.0, 3.0);
-    let (ax, ay) = compute_run_paint_origin(
-        TextAnchor::Start,
-        TextBaseline::Alphabetic,
-        sx,
-        sy,
-        w,
-        asc,
-        desc,
+    assert_eq!(
+        compute_run_paint_origin(
+            TextAnchor::Start,
+            TextBaseline::Alphabetic,
+            sx,
+            sy,
+            w,
+            asc,
+            desc
+        ),
+        (sx, sy - asc)
     );
-    assert_eq!((ax, ay + asc), (sx, sy));
-    let (mx, my) = compute_run_paint_origin(
-        TextAnchor::Middle,
-        TextBaseline::Middle,
-        sx,
-        sy,
-        w,
-        asc,
-        desc,
+    assert_eq!(
+        compute_run_paint_origin(
+            TextAnchor::Middle,
+            TextBaseline::Middle,
+            sx,
+            sy,
+            w,
+            asc,
+            desc
+        ),
+        (80.0, 43.0)
     );
-    assert_eq!((mx, my), (80.0, 43.0));
-    let (cx, cy) =
-        compute_run_paint_origin(TextAnchor::End, TextBaseline::Central, sx, sy, w, asc, desc);
-    assert_eq!((cx, cy), (60.0, 43.0));
-    let (_, hy) = compute_run_paint_origin(
-        TextAnchor::Start,
-        TextBaseline::Hanging,
-        sx,
-        sy,
-        w,
-        asc,
-        desc,
+    assert_eq!(
+        compute_run_paint_origin(TextAnchor::End, TextBaseline::Central, sx, sy, w, asc, desc),
+        (60.0, 43.0)
     );
-    assert_eq!(hy, sy);
+    assert_eq!(
+        compute_run_paint_origin(
+            TextAnchor::Start,
+            TextBaseline::Hanging,
+            sx,
+            sy,
+            w,
+            asc,
+            desc
+        )
+        .1,
+        sy
+    );
+
+    let tiny = compute_overlay_font_px(14.0, 0.30).expect("4.2 px paints proportionally");
+    assert!((4.0..=14.0 * 0.30).contains(&tiny) && compute_overlay_font_px(14.0, 0.05).is_none());
+    for (w_in, bold, exp) in [
+        (500, false, FontWeight::MEDIUM),
+        (600, false, FontWeight::SEMIBOLD),
+        (700, false, FontWeight::BOLD),
+        (500, true, FontWeight::SEMIBOLD),
+        (600, true, FontWeight::BOLD),
+        (700, true, FontWeight::EXTRA_BOLD),
+    ] {
+        assert_eq!(resolve_overlay_font_weight(w_in, bold), exp);
+    }
 }
 
 #[gpui::test]
@@ -209,8 +237,10 @@ fn threshold_atomic_swap_and_full_text_export_contract(cx: &mut gpui::TestAppCon
         6.00 / DIAGRAM_NATURAL_FONT_PX,
         10
     ));
-    assert!(!should_use_native_text_overlay(true, 1.0, 10));
-    assert!(!should_use_native_text_overlay(false, 1.0, 0));
+    assert!(
+        !should_use_native_text_overlay(true, 1.0, 10)
+            && !should_use_native_text_overlay(false, 1.0, 0)
+    );
     assert!(!should_use_native_text_overlay(
         false,
         1.0,
@@ -220,7 +250,6 @@ fn threshold_atomic_swap_and_full_text_export_contract(cx: &mut gpui::TestAppCon
     let renderer = cx.update(|cx| cx.svg_renderer());
     let src = "flowchart LR\nA[Gateway] -->|route| B[Worker]";
     let raw_svg = "<svg viewBox=\"0 0 200 80\"><text x=\"20\" y=\"40\">Raw</text></svg>";
-
     let inline_m = rasterize_diagram_for_inline(
         src,
         false,
@@ -238,6 +267,7 @@ fn threshold_atomic_swap_and_full_text_export_contract(cx: &mut gpui::TestAppCon
     )
     .unwrap();
     assert!(inline_m.text_overlay.is_some() && inline_r.text_overlay.is_none());
+    assert!(inline_m.byte_size > inline_m.render_image.as_bytes(0).unwrap().len());
 
     let base = ViewportRasterSpec {
         stage_w: 800.0,
@@ -264,17 +294,49 @@ fn threshold_atomic_swap_and_full_text_export_contract(cx: &mut gpui::TestAppCon
             && vp_raw.text_overlay.is_none()
     );
 
+    struct OverlayHost(sage_gpui::mermaid::CachedDiagram);
+    impl gpui::Render for OverlayHost {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            render_image_with_optional_overlay(
+                "ov-atomic".into(),
+                ImageSource::Render(self.0.render_image.clone()),
+                (self.0.width, self.0.height),
+                None,
+                self.0.text_overlay.clone().map(|ov| (ov, false)),
+            )
+        }
+    }
+    let (host, vcx) = cx.add_window_view(|_, _| OverlayHost(vp_hi.clone()));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("ov-atomic-native-text").is_some());
+    host.update(vcx, |h, cx| {
+        h.0 = vp_lo.clone();
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("ov-atomic-native-text").is_none());
+
     let exp_svg = String::from_utf8(prepare_export_svg(src, false, true).unwrap()).unwrap();
     assert!(exp_svg.contains("<text") && exp_svg.contains("Gateway"));
-
     let exp_img = rasterize_diagram_for_export(src, false, true, 1.0, &renderer).unwrap();
-    let sz = exp_img.size(0);
-    let exp_bytes = exp_img.as_bytes(0).unwrap();
-    let png = encode_bgra_png(sz.width.0 as u32, sz.height.0 as u32, exp_bytes).unwrap();
-    assert!(png.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
-    assert_ne!(
-        exp_bytes,
+    let (sz, exp_bytes, shapes_bytes) = (
+        exp_img.size(0),
+        exp_img.as_bytes(0).unwrap(),
         inline_m.render_image.as_bytes(0).unwrap(),
-        "export PNG must render full text pixels unlike shapes-only inline image"
+    );
+    let diff_px = exp_bytes
+        .chunks_exact(4)
+        .zip(shapes_bytes.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(exp_bytes.len() == shapes_bytes.len() && diff_px >= 100);
+    assert!(
+        encode_bgra_png(sz.width.0 as u32, sz.height.0 as u32, exp_bytes)
+            .unwrap()
+            .starts_with(&[137, 80, 78, 71, 13, 10, 26, 10])
     );
 }

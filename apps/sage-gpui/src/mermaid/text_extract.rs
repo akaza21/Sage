@@ -1,38 +1,21 @@
 //! Pure-Rust Mermaid SVG `<text>` extraction and shapes-only splitter for native GPUI
 //! DirectWrite ClearType / CoreText text rendering (`DIAGRAM-FIT-2`).
 
-use gpui::Hsla;
+use gpui::{Hsla, SharedString};
 use mermaid_rs_renderer::layout::DiagramData;
 
-#[path = "text_parse.rs"]
-mod parse;
-
-use self::parse::{
-    find_close_tag, parse_anchor, parse_baseline, parse_pure_translate, parse_svg_color,
-    parse_svg_len, parse_weight, skip_xml_special, style_prop, unescape_xml,
-};
-use super::normalize::DIAGRAM_NATURAL_FONT_PX;
 use super::svg_safe::{
     extract_attr, find_svg_open_tag, find_tag_close, parse_svg_dimensions, parse_viewbox_rect,
 };
+use super::text_parse::{
+    GroupState, TextProps, collapse_svg_whitespace, find_close_tag, is_hidden_attrs,
+    is_opaque_container, parse_svg_color, parse_svg_len, parse_text_props, skip_xml_special,
+    unescape_xml,
+};
+pub use super::text_parse::{TextAnchor, TextBaseline};
 
 pub const NATIVE_TEXT_MIN_CSS_PX: f32 = 6.0;
 pub const MAX_NATIVE_TEXT_RUNS: usize = 1500;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextAnchor {
-    Start,
-    Middle,
-    End,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextBaseline {
-    Alphabetic,
-    Middle,
-    Central,
-    Hanging,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiagramTextRun {
@@ -44,7 +27,7 @@ pub struct DiagramTextRun {
     pub anchor: TextAnchor,
     pub baseline: TextBaseline,
     pub color: Hsla,
-    pub text: String,
+    pub text: SharedString,
     pub max_width_svg: Option<f32>,
 }
 
@@ -52,6 +35,15 @@ pub struct DiagramTextRun {
 pub struct DiagramTextOverlay {
     pub viewbox: (f32, f32, f32, f32),
     pub runs: Vec<DiagramTextRun>,
+}
+
+impl DiagramTextOverlay {
+    /// Estimated heap footprint (run structs + UTF-8 text bytes) for cache budget accounting (`DF2-7`).
+    pub fn estimated_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.runs.capacity() * std::mem::size_of::<DiagramTextRun>()
+            + self.runs.iter().map(|r| r.text.len()).sum::<usize>()
+    }
 }
 
 /// Collects post-tightened inner box bounds `(x, y, w, h)` from `mermaid_rs_renderer::Layout`
@@ -82,45 +74,31 @@ pub fn extract_layout_text_bounds(
     }
     match &layout.diagram {
         DiagramData::Graph { state_notes } => {
-            state_notes
-                .iter()
-                .for_each(|n| add(n.x, n.y, n.width, n.height));
+            for n in state_notes {
+                add(n.x, n.y, n.width, n.height);
+            }
         }
         DiagramData::Sequence(seq) => {
-            seq.footboxes
-                .iter()
-                .for_each(|f| add(f.x, f.y, f.width, f.height));
-            seq.notes
-                .iter()
-                .for_each(|n| add(n.x, n.y, n.width, n.height));
+            for f in &seq.footboxes {
+                add(f.x, f.y, f.width, f.height);
+            }
+            for n in &seq.notes {
+                add(n.x, n.y, n.width, n.height);
+            }
         }
         DiagramData::C4(c4) => {
-            c4.shapes
-                .iter()
-                .for_each(|s| add(s.x, s.y, s.width, s.height));
+            for s in &c4.shapes {
+                add(s.x, s.y, s.width, s.height);
+            }
         }
         _ => {}
     }
     boxes
 }
 
-#[derive(Clone, Copy)]
-struct GroupFrame(f32, f32, bool, bool);
-
-#[derive(Clone, Copy)]
-struct TextProps {
-    fs: f32,
-    weight: u16,
-    italic: bool,
-    anchor: TextAnchor,
-    baseline: TextBaseline,
-    color: Hsla,
-    opacity: f32,
-}
-
 /// Splits a post-theme Mermaid SVG into `(shapes_svg, DiagramTextOverlay)` in a single pass.
-/// Leaves rotated/transformed/`lengthAdjust`/`<textPath>` labels in `shapes_svg` as fallback-in-place,
-/// and fails closed (`None`) on empty runs, `> MAX_NATIVE_TEXT_RUNS`, or malformed XML.
+/// Leaves rotated/transformed/hidden/translucent/`lengthAdjust`/`<textPath>` labels in `shapes_svg`
+/// as fallback-in-place, and fails closed (`None`) on empty runs, `> MAX_NATIVE_TEXT_RUNS`, or malformed XML.
 pub fn split_shapes_and_text_runs(
     svg: &[u8],
     layout_boxes: &[(f32, f32, f32, f32)],
@@ -134,10 +112,12 @@ pub fn split_shapes_and_text_runs(
     let (iw, ih) = parse_svg_dimensions(text);
     let viewbox = parse_viewbox_rect(&text[svg_start..=svg_end]).unwrap_or((0.0, 0.0, iw, ih));
     let def_col = parse_svg_color(default_text_hex, 1.0).unwrap_or(gpui::white());
-    let (mut shapes, mut runs, mut groups) =
-        (String::with_capacity(text.len()), Vec::new(), Vec::new());
-    let (mut tx, mut ty) = (0.0f32, 0.0f32);
-    let (mut non_tf, mut edge_d, mut opaque_d, mut pos) = (0usize, 0usize, 0usize, 0usize);
+    let (mut shapes, mut runs, mut groups) = (
+        String::with_capacity(text.len()),
+        Vec::new(),
+        Vec::<GroupState>::new(),
+    );
+    let (mut opaque_d, mut pos) = (0usize, 0usize);
 
     while let Some(rel) = text[pos..].find('<') {
         let start = pos + rel;
@@ -154,12 +134,8 @@ pub fn split_shapes_and_text_runs(
         if rest.starts_with("</") {
             let close_name = rest[2..close].trim();
             if close_name.eq_ignore_ascii_case("g") {
-                let GroupFrame(dx, dy, ntf, el) = groups.pop()?;
-                (tx, ty) = (tx - dx, ty - dy);
-                (non_tf, edge_d) = (non_tf - usize::from(ntf), edge_d - usize::from(el));
-            } else if close_name.eq_ignore_ascii_case("defs")
-                || close_name.eq_ignore_ascii_case("marker")
-            {
+                groups.pop()?;
+            } else if is_opaque_container(close_name) {
                 opaque_d = opaque_d.checked_sub(1)?;
             }
             shapes.push_str(tag_full);
@@ -178,19 +154,11 @@ pub fn split_shapes_and_text_runs(
             shapes.push_str(&text[start..next]);
             pos = next;
         } else if !self_close && name.eq_ignore_ascii_case("g") {
-            let (dx, dy, ntf) = extract_attr(attrs, "transform").map_or((0.0, 0.0, false), |tf| {
-                parse_pure_translate(tf).map_or((0.0, 0.0, true), |(x, y)| (x, y, false))
-            });
-            let el = extract_attr(attrs, "class")
-                .is_some_and(|c| c.split_ascii_whitespace().any(|t| t == "edgeLabel"));
-            (tx, ty) = (tx + dx, ty + dy);
-            (non_tf, edge_d) = (non_tf + usize::from(ntf), edge_d + usize::from(el));
-            groups.push(GroupFrame(dx, dy, ntf, el));
+            let cur = groups.last().copied().unwrap_or_default();
+            groups.push(cur.child(attrs));
             shapes.push_str(tag_full);
             pos = tag_end;
-        } else if !self_close
-            && (name.eq_ignore_ascii_case("defs") || name.eq_ignore_ascii_case("marker"))
-        {
+        } else if !self_close && is_opaque_container(name) {
             opaque_d += 1;
             shapes.push_str(tag_full);
             pos = tag_end;
@@ -201,13 +169,16 @@ pub fn split_shapes_and_text_runs(
             if body.to_ascii_lowercase().contains("<text") {
                 return None;
             }
-            let ok = non_tf == 0
+            let cur = groups.last().copied().unwrap_or_default();
+            let style = extract_attr(attrs, "style").unwrap_or("");
+            let ok = !cur.fallback
                 && opaque_d == 0
+                && !is_hidden_attrs(attrs, style)
                 && extract_attr(attrs, "transform").is_none()
                 && extract_attr(attrs, "lengthadjust").is_none()
                 && !body.to_ascii_lowercase().contains("<textpath");
             let extracted = ok
-                .then(|| extract_text_el(attrs, body, (tx, ty), edge_d > 0, def_col, layout_boxes))
+                .then(|| extract_text_el(attrs, body, cur, def_col, layout_boxes))
                 .flatten();
             match extracted {
                 Some(mut got) if !got.is_empty() => {
@@ -234,25 +205,21 @@ pub fn split_shapes_and_text_runs(
 fn extract_text_el(
     attrs: &str,
     body: &str,
-    off: (f32, f32),
-    in_edge: bool,
+    grp: GroupState,
     def_col: Hsla,
     boxes: &[(f32, f32, f32, f32)],
 ) -> Option<Vec<DiagramTextRun>> {
-    let bx = extract_attr(attrs, "x")
-        .map_or(Some(0.0), |v| parse_svg_len(v, DIAGRAM_NATURAL_FONT_PX))?
-        + off.0;
-    let mut by = extract_attr(attrs, "y")
-        .map_or(Some(0.0), |v| parse_svg_len(v, DIAGRAM_NATURAL_FONT_PX))?
-        + off.1;
-    let props = parse_text_props(attrs, None, in_edge, def_col)?;
+    let props = parse_text_props(attrs, None, grp, def_col)?;
+    let bx = extract_attr(attrs, "x").map_or(Some(0.0), |v| parse_svg_len(v, props.fs))? + grp.tx;
+    let mut by =
+        extract_attr(attrs, "y").map_or(Some(0.0), |v| parse_svg_len(v, props.fs))? + grp.ty;
     if let Some(dy) = extract_attr(attrs, "dy") {
         by += parse_svg_len(dy, props.fs)?;
     }
     let mut out = Vec::new();
     if !body.contains('<') {
-        let s = unescape_xml(body);
-        if !s.trim().is_empty() {
+        let s = collapse_svg_whitespace(&unescape_xml(body));
+        if !s.is_empty() {
             out.push(build_run(bx, by, props, s, boxes));
         }
         return Some(out);
@@ -287,7 +254,7 @@ fn extract_text_el(
         if tb.contains('<') {
             return None;
         }
-        let tp = parse_text_props(ta, Some(props), in_edge, def_col)?;
+        let tp = parse_text_props(ta, Some(props), grp, def_col)?;
         let (ax, ay, adx, ady) = (
             extract_attr(ta, "x"),
             extract_attr(ta, "y"),
@@ -298,10 +265,10 @@ fn extract_text_el(
             return None;
         }
         if let Some(v) = ax {
-            cx = parse_svg_len(v, tp.fs)? + off.0;
+            cx = parse_svg_len(v, tp.fs)? + grp.tx;
         }
         if let Some(v) = ay {
-            cy = parse_svg_len(v, tp.fs)? + off.1;
+            cy = parse_svg_len(v, tp.fs)? + grp.ty;
         }
         if let Some(v) = adx {
             cx += parse_svg_len(v, tp.fs)?;
@@ -310,8 +277,8 @@ fn extract_text_el(
             cy += parse_svg_len(v, tp.fs)?;
         }
         count += 1;
-        let s = unescape_xml(tb);
-        if !s.trim().is_empty() {
+        let s = collapse_svg_whitespace(&unescape_xml(tb));
+        if !s.is_empty() {
             out.push(build_run(cx, cy, tp, s, boxes));
         }
         pos = next;
@@ -326,11 +293,19 @@ fn build_run(
     text: String,
     boxes: &[(f32, f32, f32, f32)],
 ) -> DiagramTextRun {
+    // Anchor-relative horizontal budget so Start/End columns never cross entity borders (`DF2-4`).
     let max_width_svg = boxes
         .iter()
         .filter(|&&(bx, by, bw, bh)| x >= bx && x <= bx + bw && y >= by && y <= by + bh)
         .min_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
-        .map(|&(_, _, bw, _)| (bw - 8.0).max(16.0));
+        .map(|&(bx, _, bw, _)| {
+            let avail = match p.anchor {
+                TextAnchor::Start => (bx + bw) - x - 4.0,
+                TextAnchor::End => x - bx - 4.0,
+                TextAnchor::Middle => 2.0 * (x - bx).min((bx + bw) - x) - 8.0,
+            };
+            avail.clamp(16.0, (bw - 8.0).max(16.0))
+        });
     DiagramTextRun {
         x,
         y,
@@ -340,70 +315,7 @@ fn build_run(
         anchor: p.anchor,
         baseline: p.baseline,
         color: p.color,
-        text,
+        text: SharedString::from(text),
         max_width_svg,
     }
-}
-
-fn parse_text_props(
-    attrs: &str,
-    parent: Option<TextProps>,
-    in_edge: bool,
-    def_col: Hsla,
-) -> Option<TextProps> {
-    let style = extract_attr(attrs, "style").unwrap_or("");
-    let get = |k: &str| style_prop(style, k).or_else(|| extract_attr(attrs, k));
-    let base_fs = parent.map_or(DIAGRAM_NATURAL_FONT_PX, |p| p.fs);
-    let fs =
-        get("font-size").map_or(Some(base_fs), |v| Some(parse_svg_len(v, base_fs)?.max(1.0)))?;
-    let weight = get("font-weight").map_or_else(|| parent.map_or(500, |p| p.weight), parse_weight);
-    let italic = get("font-style").map_or_else(
-        || parent.is_some_and(|p| p.italic),
-        |v| v.eq_ignore_ascii_case("italic") || v.eq_ignore_ascii_case("oblique"),
-    );
-    let anchor = get("text-anchor").map_or_else(
-        || parent.map_or(TextAnchor::Start, |p| p.anchor),
-        parse_anchor,
-    );
-    let baseline = get("dominant-baseline").map_or_else(
-        || parent.map_or(TextBaseline::Alphabetic, |p| p.baseline),
-        parse_baseline,
-    );
-    let opacity = get("fill-opacity").map_or(Some(parent.map_or(1.0, |p| p.opacity)), |v| {
-        v.trim().parse::<f32>().ok().map(|o| o.clamp(0.0, 1.0))
-    })?;
-    let color = if let Some(sf) = style_prop(style, "fill") {
-        parse_svg_color(sf, opacity)?
-    } else if in_edge && parent.is_none() {
-        Hsla {
-            a: (def_col.a * opacity).clamp(0.0, 1.0),
-            ..def_col
-        }
-    } else if let Some(af) = extract_attr(attrs, "fill") {
-        parse_svg_color(af, opacity)?
-    } else if let Some(p) = parent {
-        let ba = if p.opacity > 0.0 {
-            p.color.a / p.opacity
-        } else {
-            p.color.a
-        };
-        Hsla {
-            a: (ba * opacity).clamp(0.0, 1.0),
-            ..p.color
-        }
-    } else {
-        Hsla {
-            a: (def_col.a * opacity).clamp(0.0, 1.0),
-            ..def_col
-        }
-    };
-    Some(TextProps {
-        fs,
-        weight,
-        italic,
-        anchor,
-        baseline,
-        color,
-        opacity,
-    })
 }

@@ -1,8 +1,25 @@
-//! Stateless SVG scalar, transform, color, CSS style, and XML entity parsers for `text_extract`.
+//! Stateless SVG scalar, transform, color, CSS style, whitespace, and XML entity parsers
+//! for Mermaid `<text>` extraction (`DIAGRAM-FIT-2`).
 
 use gpui::{Hsla, rgb};
 
-use super::{TextAnchor, TextBaseline};
+use super::normalize::DIAGRAM_NATURAL_FONT_PX;
+use super::svg_safe::extract_attr;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAnchor {
+    Start,
+    Middle,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextBaseline {
+    Alphabetic,
+    Middle,
+    Central,
+    Hanging,
+}
 
 pub(super) fn parse_weight(v: &str) -> u16 {
     match v.trim().to_ascii_lowercase().as_str() {
@@ -189,4 +206,187 @@ pub(super) fn unescape_xml(raw: &str) -> String {
     }
     out.push_str(&raw[pos..]);
     out
+}
+
+/// Collapses XML/SVG default whitespace (`\t`, `\r`, `\n`, consecutive ASCII spaces -> single
+/// space, trimmed) matching `usvg`/`resvg` default `xml:space` semantics (`DF2-6`).
+pub(super) fn collapse_svg_whitespace(raw: &str) -> String {
+    raw.split([' ', '\t', '\r', '\n'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(super) fn is_opaque_container(name: &str) -> bool {
+    name.eq_ignore_ascii_case("defs")
+        || name.eq_ignore_ascii_case("marker")
+        || name.eq_ignore_ascii_case("symbol")
+        || name.eq_ignore_ascii_case("clippath")
+        || name.eq_ignore_ascii_case("mask")
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct GroupState {
+    pub tx: f32,
+    pub ty: f32,
+    pub fallback: bool,
+    pub edge_label: bool,
+    pub fill: Option<Hsla>,
+    pub fill_opacity: f32,
+    pub font_size: Option<f32>,
+    pub font_weight: Option<u16>,
+    pub italic: Option<bool>,
+}
+
+impl Default for GroupState {
+    fn default() -> Self {
+        Self {
+            tx: 0.0,
+            ty: 0.0,
+            fallback: false,
+            edge_label: false,
+            fill: None,
+            fill_opacity: 1.0,
+            font_size: None,
+            font_weight: None,
+            italic: None,
+        }
+    }
+}
+
+impl GroupState {
+    pub(super) fn child(self, attrs: &str) -> Self {
+        let style = extract_attr(attrs, "style").unwrap_or("");
+        let get = |k: &str| style_prop(style, k).or_else(|| extract_attr(attrs, k));
+        let (dx, dy, bad_tf) = extract_attr(attrs, "transform").map_or((0.0, 0.0, false), |tf| {
+            parse_pure_translate(tf).map_or((0.0, 0.0, true), |(x, y)| (x, y, false))
+        });
+        let hidden = is_hidden_attrs(attrs, style);
+        let group_translucent = get("opacity")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .is_some_and(|o| o < 0.999);
+        let edge_label = self.edge_label
+            || extract_attr(attrs, "class")
+                .is_some_and(|c| c.split_ascii_whitespace().any(|t| t == "edgeLabel"));
+        let fill_opacity = get("fill-opacity")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .map_or(self.fill_opacity, |o| {
+                (self.fill_opacity * o.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+            });
+        let base_fs = self.font_size.unwrap_or(DIAGRAM_NATURAL_FONT_PX);
+        Self {
+            tx: self.tx + dx,
+            ty: self.ty + dy,
+            fallback: self.fallback || bad_tf || hidden || group_translucent,
+            edge_label,
+            fill: get("fill")
+                .and_then(|f| parse_svg_color(f, 1.0))
+                .or(self.fill),
+            fill_opacity,
+            font_size: get("font-size")
+                .and_then(|v| parse_svg_len(v, base_fs))
+                .map(|s| s.max(1.0))
+                .or(self.font_size),
+            font_weight: get("font-weight").map(parse_weight).or(self.font_weight),
+            italic: get("font-style")
+                .map(|v| v.eq_ignore_ascii_case("italic") || v.eq_ignore_ascii_case("oblique"))
+                .or(self.italic),
+        }
+    }
+}
+
+pub(super) fn is_hidden_attrs(attrs: &str, style: &str) -> bool {
+    let get = |k: &str| style_prop(style, k).or_else(|| extract_attr(attrs, k));
+    get("display").is_some_and(|v| v.eq_ignore_ascii_case("none"))
+        || get("visibility")
+            .is_some_and(|v| v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("collapse"))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TextProps {
+    pub fs: f32,
+    pub weight: u16,
+    pub italic: bool,
+    pub anchor: TextAnchor,
+    pub baseline: TextBaseline,
+    pub color: Hsla,
+    pub opacity: f32,
+}
+
+pub(super) fn parse_text_props(
+    attrs: &str,
+    parent: Option<TextProps>,
+    grp: GroupState,
+    def_col: Hsla,
+) -> Option<TextProps> {
+    let style = extract_attr(attrs, "style").unwrap_or("");
+    let get = |k: &str| style_prop(style, k).or_else(|| extract_attr(attrs, k));
+    let base_fs = parent.map_or(grp.font_size.unwrap_or(DIAGRAM_NATURAL_FONT_PX), |p| p.fs);
+    let fs =
+        get("font-size").map_or(Some(base_fs), |v| Some(parse_svg_len(v, base_fs)?.max(1.0)))?;
+    let weight = get("font-weight").map_or_else(
+        || parent.map_or(grp.font_weight.unwrap_or(500), |p| p.weight),
+        parse_weight,
+    );
+    let italic = get("font-style").map_or_else(
+        || parent.map_or(grp.italic.unwrap_or(false), |p| p.italic),
+        |v| v.eq_ignore_ascii_case("italic") || v.eq_ignore_ascii_case("oblique"),
+    );
+    let anchor = get("text-anchor").map_or_else(
+        || parent.map_or(TextAnchor::Start, |p| p.anchor),
+        parse_anchor,
+    );
+    let baseline = get("dominant-baseline").map_or_else(
+        || parent.map_or(TextBaseline::Alphabetic, |p| p.baseline),
+        parse_baseline,
+    );
+    let elem_op = get("fill-opacity").map_or(Some(1.0), |v| {
+        v.trim().parse::<f32>().ok().map(|o| o.clamp(0.0, 1.0))
+    })?;
+    let opacity = parent.map_or((grp.fill_opacity * elem_op).clamp(0.0, 1.0), |p| {
+        if get("fill-opacity").is_some() {
+            (grp.fill_opacity * elem_op).clamp(0.0, 1.0)
+        } else {
+            p.opacity
+        }
+    });
+    let color = if let Some(sf) = style_prop(style, "fill") {
+        parse_svg_color(sf, opacity)?
+    } else if grp.edge_label && parent.is_none() {
+        Hsla {
+            a: (def_col.a * opacity).clamp(0.0, 1.0),
+            ..def_col
+        }
+    } else if let Some(af) = extract_attr(attrs, "fill") {
+        parse_svg_color(af, opacity)?
+    } else if let Some(p) = parent {
+        let ba = if p.opacity > 0.0 {
+            p.color.a / p.opacity
+        } else {
+            p.color.a
+        };
+        Hsla {
+            a: (ba * opacity).clamp(0.0, 1.0),
+            ..p.color
+        }
+    } else if let Some(gf) = grp.fill {
+        Hsla {
+            a: (gf.a * opacity).clamp(0.0, 1.0),
+            ..gf
+        }
+    } else {
+        Hsla {
+            a: (def_col.a * opacity).clamp(0.0, 1.0),
+            ..def_col
+        }
+    };
+    Some(TextProps {
+        fs,
+        weight,
+        italic,
+        anchor,
+        baseline,
+        color,
+        opacity,
+    })
 }

@@ -12,7 +12,6 @@ use gpui::{
 
 use super::normalize::ViewportRasterPlan;
 use super::raster::CachedDiagram;
-pub use super::text_overlay::cropped_image_display_box;
 use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
 use super::zoom_pan::{
     ZoomControlsSpec, ZoomPanState, artifact_stage_height, render_zoom_controls,

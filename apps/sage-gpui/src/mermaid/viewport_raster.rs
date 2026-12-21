@@ -55,6 +55,7 @@ struct ParsedSvgEntry {
     svg: Arc<Vec<u8>>,
     text_boxes: Arc<Vec<(f32, f32, f32, f32)>>,
     text_overlay: Option<Arc<DiagramTextOverlay>>,
+    split_failed: bool,
     width: f32,
     height: f32,
     kind: &'static str,
@@ -132,42 +133,37 @@ pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
     (g.entries.len(), g.total_bytes, g.hits, g.misses)
 }
 
-/// Returns the exact SVG bytes cached and parsed by the viewport rasterizer for `(src, raw, dark, bold)`.
+/// Returns the exact SVG bytes cached and parsed by the viewport rasterizer for
+/// `(src, raw, dark, bold_small_text, shapes_only)` (`DF2-10`).
 pub fn cached_parsed_svg_bytes(
     src: &str,
     raw: bool,
     dark: bool,
     bold_small_text: bool,
+    shapes_only: bool,
 ) -> Option<Vec<u8>> {
     let theme_fp = if raw {
         0
     } else {
         crate::theme::active_diagram_theme_fingerprint(dark)
     };
-    let want = (
-        content_hash(src),
-        src.len(),
-        !raw && dark,
+    let eff_shapes = !raw && shapes_only;
+    let key = ParsedSvgCacheKey {
+        content_hash: content_hash(src),
+        content_len: src.len(),
+        dark: !raw && dark,
         raw,
         theme_fp,
-        !raw && bold_small_text,
-    );
+        bold_small_text: !raw && !eff_shapes && bold_small_text,
+        shapes_only: eff_shapes,
+    };
     parsed_lru()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entries
         .iter()
         .rev()
-        .find(|(k, _)| {
-            (
-                k.content_hash,
-                k.content_len,
-                k.dark,
-                k.raw,
-                k.theme_fp,
-                k.bold_small_text,
-            ) == want
-        })
+        .find(|(k, _)| *k == key)
         .map(|(_, v)| v.svg.as_ref().clone())
 }
 
@@ -251,51 +247,40 @@ fn quantize_crop(c: (f32, f32, f32, f32)) -> CropKey {
     )
 }
 
-fn build_parsed_entry(
+fn make_entry(
     full_svg: Arc<Vec<u8>>,
+    svg: Arc<Vec<u8>>,
     text_boxes: Arc<Vec<(f32, f32, f32, f32)>>,
+    text_overlay: Option<Arc<DiagramTextOverlay>>,
+    split_failed: bool,
     dims: (f32, f32, &'static str),
-    flags: (bool, bool, bool, bool, bool),
 ) -> ParsedSvgEntry {
-    let (raw, dark, want_shapes, key_bold, plan_bold) = flags;
-    let (svg, text_overlay) = if want_shapes {
-        let hex = diagram_theme_hex(dark);
-        match split_shapes_and_text_runs(&full_svg, &text_boxes, &hex.text) {
-            Some((s, ov)) => (Arc::new(s), Some(Arc::new(ov))),
-            None => (
-                Arc::new(apply_mermaid_text_weight(&full_svg, plan_bold)),
-                None,
-            ),
-        }
-    } else if raw {
-        (Arc::clone(&full_svg), None)
+    let full_extra = if Arc::ptr_eq(&svg, &full_svg) {
+        0
     } else {
-        (
-            Arc::new(apply_mermaid_text_weight(&full_svg, key_bold)),
-            None,
-        )
+        full_svg.len()
     };
-    let svg_bytes = svg.len()
-        + if Arc::ptr_eq(&svg, &full_svg) {
-            0
-        } else {
-            full_svg.len()
-        };
+    let ov_bytes = text_overlay
+        .as_deref()
+        .map_or(0, DiagramTextOverlay::estimated_bytes);
+    let box_bytes = text_boxes.len() * std::mem::size_of::<(f32, f32, f32, f32)>();
     ParsedSvgEntry {
         parsed: None,
         last_crop: None,
+        svg_bytes: svg.len() + full_extra + ov_bytes + box_bytes,
         full_svg,
         svg,
         text_boxes,
         text_overlay,
+        split_failed,
         width: dims.0,
         height: dims.1,
         kind: dims.2,
-        svg_bytes,
     }
 }
 
-/// Resolves cached SVG + `ParsedSvg` without double-parsing cropped cold misses (`F7`).
+/// Resolves cached SVG + `ParsedSvg` without double-parsing cropped cold misses (`F7`) and
+/// preserves exact `bold_small_text` keys when `split_shapes_and_text_runs` fails closed (`DF2-2`).
 pub(super) fn resolve_parsed_tree(
     src: &str,
     raw: bool,
@@ -321,8 +306,15 @@ pub(super) fn resolve_parsed_tree(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .peek_any_weight(probe);
-    let (width, height, kind, full_svg, text_boxes) = if let Some(e) = existing {
-        (e.width, e.height, e.kind, e.full_svg, e.text_boxes)
+    let (width, height, kind, full_svg, text_boxes, prev_split_failed) = if let Some(e) = existing {
+        (
+            e.width,
+            e.height,
+            e.kind,
+            e.full_svg,
+            e.text_boxes,
+            e.split_failed,
+        )
     } else {
         let d = if raw {
             render_svg_diagram(src)?
@@ -335,33 +327,61 @@ pub(super) fn resolve_parsed_tree(
             d.kind,
             Arc::new(d.svg),
             Arc::new(d.text_boxes),
+            false,
         )
     };
     let plan = compute_viewport_raster_plan(width, height, spec);
     let want_shapes = should_use_native_text_overlay(raw, plan.shown_scale, 1);
-    let key = ParsedSvgCacheKey {
-        bold_small_text: !raw && !want_shapes && plan.bold_small_text,
-        shapes_only: want_shapes,
+    let full_key = ParsedSvgCacheKey {
+        bold_small_text: !raw && plan.bold_small_text,
+        shapes_only: false,
         ..probe
     };
-    let mut entry = parsed_lru()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_exact(key)
-        .unwrap_or_else(|| {
-            build_parsed_entry(
-                full_svg,
-                text_boxes,
-                (width, height, kind),
-                (
-                    raw,
-                    dark,
-                    want_shapes,
-                    key.bold_small_text,
-                    plan.bold_small_text,
+    let shapes_key = ParsedSvgCacheKey {
+        bold_small_text: false,
+        shapes_only: true,
+        ..probe
+    };
+    let get_cached = |k| {
+        parsed_lru()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_exact(k)
+    };
+    let build_full = |full: Arc<Vec<u8>>, boxes, failed| {
+        let svg = if raw {
+            Arc::clone(&full)
+        } else {
+            Arc::new(apply_mermaid_text_weight(&full, full_key.bold_small_text))
+        };
+        make_entry(full, svg, boxes, None, failed, (width, height, kind))
+    };
+    let (key, mut entry) = if want_shapes && !prev_split_failed {
+        if let Some(e) = get_cached(shapes_key) {
+            (shapes_key, e)
+        } else if let Some((s, ov)) =
+            split_shapes_and_text_runs(&full_svg, &text_boxes, &diagram_theme_hex(dark).text)
+        {
+            (
+                shapes_key,
+                make_entry(
+                    full_svg,
+                    Arc::new(s),
+                    text_boxes,
+                    Some(Arc::new(ov)),
+                    false,
+                    (width, height, kind),
                 ),
             )
-        });
+        } else {
+            let e = get_cached(full_key).unwrap_or_else(|| build_full(full_svg, text_boxes, true));
+            (full_key, e)
+        }
+    } else {
+        let e = get_cached(full_key)
+            .unwrap_or_else(|| build_full(full_svg, text_boxes, prev_split_failed));
+        (full_key, e)
+    };
     let (tree, hit) = if let Some(crop) = plan.crop {
         let qk = quantize_crop(crop);
         if let Some((ck, ref cached_tree)) = entry.last_crop

@@ -12,7 +12,7 @@ use super::svg_safe::{
     render_parsed_locked,
 };
 use super::svg_theme::diagram_theme_hex;
-use super::text_extract::split_shapes_and_text_runs;
+use super::text_extract::{DiagramTextOverlay, split_shapes_and_text_runs};
 use super::text_overlay::should_use_native_text_overlay;
 pub use super::viewport_raster::CachedDiagram;
 use super::viewport_raster::{ResolvedParsedTree, content_hash, resolve_parsed_tree};
@@ -140,11 +140,14 @@ pub fn rasterize_diagram_for_viewport(
     } else {
         (raw_img, raw_bytes)
     };
+    let overlay_bytes = text_overlay
+        .as_deref()
+        .map_or(0, DiagramTextOverlay::estimated_bytes);
     Ok(CachedDiagram {
         render_image,
         width,
         height,
-        byte_size,
+        byte_size: byte_size.saturating_add(overlay_bytes),
         kind,
         crop: plan.crop,
         text_overlay,
@@ -204,11 +207,14 @@ pub fn rasterize_diagram_for_inline(
     };
     let svg_bytes = shapes_buf.as_deref().unwrap_or(&d.svg);
     let (render_image, byte_size) = rasterize_svg_at_size(svg_bytes, px_w, px_h, svg)?;
+    let overlay_bytes = text_overlay
+        .as_deref()
+        .map_or(0, DiagramTextOverlay::estimated_bytes);
     Ok(CachedDiagram {
         render_image,
         width: d.width,
         height: d.height,
-        byte_size,
+        byte_size: byte_size.saturating_add(overlay_bytes),
         kind: d.kind,
         crop: None,
         text_overlay,

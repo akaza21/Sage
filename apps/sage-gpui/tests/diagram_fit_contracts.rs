@@ -11,17 +11,17 @@ use std::sync::{Mutex, OnceLock};
 use gpui::AppContext as _;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::mermaid::normalize::HOVER_GUTTER_H;
-use sage_gpui::mermaid::zoom_stage::cropped_image_display_box;
 use sage_gpui::mermaid::{
     MAX_CACHE_BYTES, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
     MAX_PARSED_SVG_CACHE_BYTES, MAX_SVG_DIMENSION, PARSED_SVG_LRU_CAP, ViewportRasterRequest,
     ViewportRasterSpec, ZoomPanState, artifact_stage_height, bgra_to_render_image,
     cached_parsed_svg_bytes, clear_parsed_svg_cache, compute_artifact_stage_plan,
     compute_inline_display_size, compute_inline_raster_size, compute_viewport_raster_plan,
-    diagram_cache_bytes, downsample_bgra_2x_premultiplied, inline_placeholder_height,
-    make_lightbox_hi_res_key, parsed_svg_cache_stats, rasterize_diagram_for_viewport,
-    release_all_viewport_rasters, render_svg_card, render_svg_diagram, viewport_raster_debounce_ms,
-    viewport_raster_for_stage, viewport_raster_pool_bytes,
+    cropped_image_display_box, diagram_cache_bytes, downsample_bgra_2x_premultiplied,
+    inline_placeholder_height, make_lightbox_hi_res_key, parsed_svg_cache_stats,
+    rasterize_diagram_for_viewport, release_all_viewport_rasters, render_svg_card,
+    render_svg_diagram, viewport_raster_debounce_ms, viewport_raster_for_stage,
+    viewport_raster_pool_bytes,
 };
 use sage_gpui::state::RightPaneLens;
 
@@ -184,15 +184,38 @@ fn parsed_svg_lru_bold_weight_crop_reuse_and_eviction(cx: &mut gpui::TestAppCont
     )
     .unwrap();
     let shapes_svg =
-        String::from_utf8(cached_parsed_svg_bytes(src, false, true, false).unwrap()).unwrap();
+        String::from_utf8(cached_parsed_svg_bytes(src, false, true, false, true).unwrap()).unwrap();
     let bold_svg =
-        String::from_utf8(cached_parsed_svg_bytes(src, false, true, true).unwrap()).unwrap();
+        String::from_utf8(cached_parsed_svg_bytes(src, false, true, true, false).unwrap()).unwrap();
     assert!(!shapes_svg.contains("<text") && !shapes_svg.contains("font-weight=\"600\""));
     assert!(
         bold_svg.contains("font-weight=\"600\"")
             && bold_svg.contains("font-weight:600;")
             && !bold_svg.contains("font-weight=\"500\"")
     );
+
+    // DF2-2: Split-failing Mermaid diagram (whitespace-only labels -> split returns None) keeps
+    // separate 600 (0.5x) and 500 (1.0x) full-text cache keys so bold weight never goes stale.
+    let fail_src = "flowchart TD\nA[\" \"] --> B[\" \"]";
+    let f05 = rasterize_diagram_for_viewport(
+        fail_src,
+        false,
+        true,
+        ViewportRasterSpec { zoom: 0.5, ..s1 },
+        &renderer,
+    )
+    .unwrap();
+    let f10 = rasterize_diagram_for_viewport(fail_src, false, true, s1, &renderer).unwrap();
+    assert!(f05.text_overlay.is_none() && f10.text_overlay.is_none());
+    assert!(cached_parsed_svg_bytes(fail_src, false, true, false, true).is_none());
+    let fb_bold =
+        String::from_utf8(cached_parsed_svg_bytes(fail_src, false, true, true, false).unwrap())
+            .unwrap();
+    let fb_norm =
+        String::from_utf8(cached_parsed_svg_bytes(fail_src, false, true, false, false).unwrap())
+            .unwrap();
+    assert!(fb_bold.contains("font-weight:600;") && !fb_bold.contains("font-weight=\"500\""));
+    assert!(fb_norm.contains("font-weight:500;") && !fb_norm.contains("font-weight=\"600\""));
 
     // Cold cropped miss parses once (no double-parse) and repeats reuse the cropped ParsedSvg.
     clear_parsed_svg_cache();

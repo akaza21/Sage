@@ -16,7 +16,7 @@ use super::text_extract::{
 use crate::theme::UI_FONT_FAMILY;
 
 const CULL_MARGIN_PX: f32 = 24.0;
-const MIN_SHAPED_FONT_PX: f32 = 5.5;
+const MIN_PAINT_FONT_PX: f32 = 1.0;
 
 /// Cropped viewport image placement metadata used when rendering zoomed rasters past pixel caps.
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +33,40 @@ pub fn should_use_native_text_overlay(raw: bool, shown_scale: f32, run_count: us
         && run_count <= MAX_NATIVE_TEXT_RUNS
         && shown_scale.is_finite()
         && (shown_scale * DIAGRAM_NATURAL_FONT_PX) >= NATIVE_TEXT_MIN_CSS_PX
+}
+
+/// Computes the quarter-pixel quantized screen font size proportional to `scale_y` (`DF2-1`).
+/// Never inflates above `svg_font_size * scale_y`, and returns `None` below `1.0 px`.
+pub fn compute_overlay_font_px(svg_font_size: f32, scale_y: f32) -> Option<f32> {
+    let raw = svg_font_size * scale_y;
+    if !raw.is_finite() || raw < MIN_PAINT_FONT_PX {
+        return None;
+    }
+    Some((raw * 4.0).floor() / 4.0)
+}
+
+/// Resolves native GPUI font weight preserving visual hierarchy (`500 < 600 < 700+`) and
+/// stepping every tier up one notch when `bold_small_text` is active (`DF2-5`).
+pub fn resolve_overlay_font_weight(run_weight: u16, bold_small_text: bool) -> FontWeight {
+    if bold_small_text {
+        if run_weight >= 700 {
+            FontWeight::EXTRA_BOLD
+        } else if run_weight >= 600 {
+            FontWeight::BOLD
+        } else if run_weight >= 500 {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        }
+    } else if run_weight >= 700 {
+        FontWeight::BOLD
+    } else if run_weight >= 600 {
+        FontWeight::SEMIBOLD
+    } else if run_weight >= 500 {
+        FontWeight::MEDIUM
+    } else {
+        FontWeight::NORMAL
+    }
 }
 
 /// Maps an SVG viewBox user-space point `(ux, uy)` (including negative viewBox origins)
@@ -133,6 +167,9 @@ pub fn render_native_text_overlay(
             );
 
             for run in &overlay.runs {
+                let Some(font_px) = compute_overlay_font_px(run.font_size, scale_y) else {
+                    continue;
+                };
                 let (sx, sy) = map_svg_point_to_box(
                     run.x,
                     run.y,
@@ -140,8 +177,6 @@ pub fn render_native_text_overlay(
                     box_origin,
                     box_size,
                 );
-                let font_px =
-                    ((run.font_size * scale_y).max(MIN_SHAPED_FONT_PX) * 4.0).round() / 4.0;
                 let est_w = (run.text.len() as f32 * font_px * 0.75).max(font_px * 2.0);
                 let (run_min_x, run_max_x) = match run.anchor {
                     TextAnchor::Start => (sx, sx + est_w),
@@ -156,16 +191,9 @@ pub fn render_native_text_overlay(
                     continue;
                 }
 
-                let weight = if bold_small_text || run.font_weight >= 600 {
-                    FontWeight::SEMIBOLD
-                } else if run.font_weight >= 500 {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                };
                 let font = Font {
                     family: SharedString::from(UI_FONT_FAMILY),
-                    weight,
+                    weight: resolve_overlay_font_weight(run.font_weight, bold_small_text),
                     style: if run.italic {
                         FontStyle::Italic
                     } else {
@@ -173,7 +201,6 @@ pub fn render_native_text_overlay(
                     },
                     ..Font::default()
                 };
-                let text = SharedString::from(run.text.clone());
                 let make_run = |f: Font| TextRun {
                     len: run.text.len(),
                     font: f,
@@ -183,22 +210,22 @@ pub fn render_native_text_overlay(
                     strikethrough: None,
                 };
                 let mut shaped = window.text_system().shape_line(
-                    text.clone(),
+                    run.text.clone(),
                     px(font_px),
                     &[make_run(font.clone())],
                     None,
                 );
                 if let Some(max_w_svg) = run.max_width_svg {
-                    let max_w_px = (max_w_svg * scale_x).max(8.0);
+                    let max_w_px = (max_w_svg * scale_x).max(4.0);
                     let shaped_w = f32::from(shaped.width);
                     if shaped_w > max_w_px && shaped_w > 0.0 {
-                        let clamped_px =
-                            ((font_px * (max_w_px / shaped_w)).max(MIN_SHAPED_FONT_PX) * 4.0)
-                                .round()
-                                / 4.0;
-                        if (clamped_px - font_px).abs() >= 0.25 {
+                        let clamped_px = ((font_px * (max_w_px / shaped_w)) * 4.0).floor() / 4.0;
+                        if clamped_px < MIN_PAINT_FONT_PX {
+                            continue;
+                        }
+                        if (font_px - clamped_px) >= 0.25 {
                             shaped = window.text_system().shape_line(
-                                text,
+                                run.text.clone(),
                                 px(clamped_px),
                                 &[make_run(font)],
                                 None,
@@ -267,6 +294,7 @@ pub fn render_image_with_optional_overlay(
             .object_fit(ObjectFit::Contain)
             .into_any_element()
     };
+    let overlay_dbg = format!("{debug_id}-native-text");
     let mut wrap = div()
         .debug_selector(move || debug_id.clone())
         .relative()
@@ -275,7 +303,13 @@ pub fn render_image_with_optional_overlay(
         .flex_shrink_0()
         .child(image_el);
     if let Some((ov, bold_small_text)) = overlay {
-        wrap = wrap.child(render_native_text_overlay(ov, bold_small_text));
+        wrap = wrap.child(
+            div()
+                .debug_selector(move || overlay_dbg.clone())
+                .absolute()
+                .inset_0()
+                .child(render_native_text_overlay(ov, bold_small_text)),
+        );
     }
     wrap.into_any_element()
 }

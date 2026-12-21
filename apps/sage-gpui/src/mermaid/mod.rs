@@ -15,6 +15,7 @@ mod svg_safe;
 mod svg_theme;
 pub mod text_extract;
 pub mod text_overlay;
+mod text_parse;
 pub mod viewers;
 mod viewport_pool;
 mod viewport_raster;
@@ -71,8 +72,9 @@ pub use text_extract::{
     TextBaseline, extract_layout_text_bounds, split_shapes_and_text_runs,
 };
 pub use text_overlay::{
-    ViewportImageCrop, compute_run_paint_origin, map_svg_point_to_box,
-    render_image_with_optional_overlay, render_native_text_overlay, should_use_native_text_overlay,
+    ViewportImageCrop, compute_overlay_font_px, compute_run_paint_origin,
+    cropped_image_display_box, map_svg_point_to_box, render_image_with_optional_overlay,
+    render_native_text_overlay, resolve_overlay_font_weight, should_use_native_text_overlay,
 };
 pub use viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
