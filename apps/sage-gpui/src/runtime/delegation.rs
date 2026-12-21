@@ -262,20 +262,34 @@ pub(super) fn wire_agents_mcp(inner: &Arc<RuntimeInner>) {
         });
     }));
 
-    let missing_bindings: HashSet<String> = inner
-        .harnesses
-        .onboarding_definitions()
-        .into_iter()
-        .filter(|h| h.install_state != "available")
-        .filter_map(|h| h.binding_id)
-        .collect();
+    // Run crash-recovery reconcile immediately with empty missing-bindings; harness
+    // discovery runs asynchronously and reconciles truly missing bindings once settled.
     let delegation = inner.acp.delegation().clone();
     inner.tokio.spawn(async move {
-        let _ = delegation.reconcile_on_startup(missing_bindings).await;
+        let _ = delegation.reconcile_on_startup(HashSet::new()).await;
     });
 }
 
 impl BackendRuntime {
+    /// Reconciles delegated subthreads whose parent binding is confirmed missing after
+    /// CLI harness discovery settles (never runs while harnesses are still `"detecting"`).
+    pub(super) fn reconcile_missing_delegation_bindings(&self) {
+        let missing_bindings: HashSet<String> = self
+            .inner
+            .harnesses
+            .onboarding_definitions()
+            .into_iter()
+            .filter(|h| h.install_state != "available" && h.install_state != "detecting")
+            .filter_map(|h| h.binding_id)
+            .collect();
+        if missing_bindings.is_empty() {
+            return;
+        }
+        let delegation = self.inner.acp.delegation().clone();
+        self.inner.tokio.spawn(async move {
+            let _ = delegation.reconcile_on_startup(missing_bindings).await;
+        });
+    }
     /// Lists delegated Sage-run subthreads owned by `parent_chat_id` (bounded at 64 in SQLite).
     /// Runs cheap SQLite + in-memory definition lookup only; full display identity is resolved
     /// in the UI catalog so this stays fast off the UI thread with zero binding resolution.

@@ -63,6 +63,7 @@ impl BackendRuntime {
         self.inner
             .harnesses
             .apply_discovery_with_sources(discovered);
+        self.reconcile_missing_delegation_bindings();
         self.emit(BackendEvent::HarnessesUpdated);
         self.spawn_prewarm_available_harnesses();
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::Background);

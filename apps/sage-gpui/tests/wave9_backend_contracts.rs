@@ -103,3 +103,100 @@ fn lowering_chat_access_mode_immediately_governs_harness_started_turns_and_curso
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
 }
+
+#[test]
+fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
+    let profile = temp_dir("reconcile-profile");
+    let repo = temp_dir("reconcile-repo");
+    fs::write(repo.join("sample.txt"), "ok\n").unwrap();
+
+    let (project_id, parent_id, child_id) = {
+        let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+        let snap = rt.create_project(&repo).expect("create project");
+        let project_id = snap.project.expect("project").id;
+        let parent_id = rt.create_chat(&project_id).expect("create parent chat");
+        let page = rt
+            .load_chat_page_with_cursor(&project_id, &parent_id, None)
+            .expect("load parent page");
+        {
+            let mut conn = rt.database().write_connection().unwrap();
+            start_session(
+                &mut conn,
+                StartSessionCommand {
+                    project_id: SageProjectId::parse(&project_id).unwrap(),
+                    chat_id: SageChatId::parse(&parent_id).unwrap(),
+                    expected_projection_revision: page.projection_revision,
+                    client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
+                    binding_id: sage_acp_protocol::intent::BindingId::new(
+                        "bindingId",
+                        "claude-code-sdk",
+                    )
+                    .unwrap(),
+                    binding_digest: "a".repeat(64),
+                    harness_version: None,
+                    model_id: None,
+                    now_millis: 100,
+                },
+            )
+            .expect("start parent session");
+        }
+        let outcome = sage_workbench_store::create_delegated_subthread(
+            rt.database(),
+            sage_workbench_store::CreateSubthreadInput {
+                project_id: &project_id,
+                parent_chat_id: &parent_id,
+                parent_turn_id: None,
+                title: "Neon Audit",
+                role: "review",
+                binding_id: Some("antigravity-acp"),
+                model_id: Some("Gemini 4 Neon"),
+                effort: None,
+                access_mode: "readOnly",
+                workspace_mode: sage_workbench_store::WorkspaceMode::ReadOnly,
+                wake_mode: sage_workbench_store::WakeMode::Always,
+                wait_reason: None,
+                initial_prompt: "Audit security",
+                client_request: None,
+            },
+            |_| "{}".to_owned(),
+        )
+        .expect("create delegated subthread");
+        let child = match outcome {
+            sage_workbench_store::CreateSubthreadOutcome::Created(c) => c,
+            sage_workbench_store::CreateSubthreadOutcome::Replayed(_) => {
+                panic!("unexpected replay")
+            }
+        };
+        sage_workbench_store::transition_subthread_state(
+            rt.database(),
+            sage_workbench_store::TransitionRequest {
+                project_id: &project_id,
+                child_chat_id: &child.child_chat_id,
+                allowed_from: &[sage_workbench_store::SubthreadState::Queued],
+                to_state: sage_workbench_store::SubthreadState::Completed,
+                state_reason: None,
+                wait_reason: None,
+                increment_settle_generation: true,
+                progress_at_ms: None,
+            },
+        )
+        .expect("mark child completed");
+        (project_id, parent_id, child.child_chat_id)
+    };
+
+    // Reopen runtime without running CLI discovery: startup reconcile must NOT
+    // mark completed subthreads orphaned due to undiscovered harnesses.
+    let rt2 = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let rows = rt2.list_delegated_subthreads(&project_id, &parent_id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].subthread_id, child_id);
+    assert_eq!(
+        rows[0].state,
+        sage_workbench_store::SubthreadState::Completed
+    );
+    assert_ne!(rows[0].state_reason.as_deref(), Some("bindingMissing"));
+
+    let _ = fs::remove_dir_all(profile);
+    let _ = fs::remove_dir_all(repo);
+}
