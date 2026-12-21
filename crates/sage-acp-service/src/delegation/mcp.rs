@@ -141,3 +141,27 @@ fn rpc_error(id: &Value, code: i32, message: &str) -> Vec<u8> {
     }))
     .unwrap_or_default()
 }
+
+impl<P: AgentsOrchestrationPort> sage_acp_core::AgentsCapability for AgentsMcpServer<P> {
+    fn call(
+        &self,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<Value, sage_acp_core::AgentsToolError> {
+        let reply = self.call_tool(tool_name, arguments, Arc::new(WaitCancelToken::new()));
+        let structured = reply
+            .get("structuredContent")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if reply.get("isError").and_then(Value::as_bool) == Some(true) {
+            let message = structured
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| structured.to_string());
+            return Err(sage_acp_core::AgentsToolError::Execution(message));
+        }
+        Ok(structured)
+    }
+}

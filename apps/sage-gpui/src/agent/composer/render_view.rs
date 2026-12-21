@@ -244,6 +244,10 @@ impl Render for ComposerView {
                     "Ready" | "Test simulator" | "Idle" | "Live" | "Closed"
                 ))
                 .then_some(vm.harness_status),
+                harness_name: h_name,
+                harness_id: cur_h
+                    .as_ref()
+                    .and_then(|h| h.binding_id.as_deref().or(Some(h.id.as_str()))),
                 harness_brand: h_brand,
                 harness_dot: h_dot,
                 model_name,

@@ -70,7 +70,7 @@ impl BackendRuntime {
             if cancel_task.load(Ordering::Acquire) {
                 return;
             }
-            if let Err(err) = rt.send_prompt_inner(&req, &cancel_task).await {
+            if let Err(err) = rt.send_prompt_with_intent(&req, None, &cancel_task).await {
                 if cancel_task.load(Ordering::Acquire) {
                     return;
                 }
@@ -96,9 +96,10 @@ impl BackendRuntime {
         cancel_reg::register_in_flight_send(rt_ptr, chat_id, cancelled, handle.abort_handle());
     }
 
-    async fn send_prompt_inner(
+    pub(super) async fn send_prompt_with_intent(
         &self,
         req: &SendPromptRequest,
+        explicit_intent_id: Option<ClientIntentId>,
         cancelled: &AtomicBool,
     ) -> AppResult<()> {
         self.sync_active_project_to_acp();
@@ -356,7 +357,7 @@ impl BackendRuntime {
                     session_id: owner.session_id.clone(),
                     runtime_epoch: owner.runtime_epoch,
                     expected_projection_revision: fresh.projection_revision,
-                    client_intent_id: ClientIntentId::new(),
+                    client_intent_id: explicit_intent_id.clone().unwrap_or_default(),
                     prompt,
                     now_millis: sage_core::time::now_millis(),
                 },

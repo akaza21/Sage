@@ -12,7 +12,7 @@ use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 
 pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
     if palette.is_dark {
@@ -124,7 +124,16 @@ pub(super) fn render_harness_bar(
                         c.preview_harness_tab(target_hid, cx);
                     });
                 })
-                .child(harness_brand_icon(h.brand, 15.0, dot))
+                .child(harness_mark_tinted(
+                    &sage_ui_model::HarnessMark::from_harness(
+                        h.brand,
+                        &h.name,
+                        h.binding_id.as_deref().or(Some(h.id.as_str())),
+                    ),
+                    15.0,
+                    dot,
+                    palette,
+                ))
                 .child(
                     div()
                         .whitespace_nowrap()

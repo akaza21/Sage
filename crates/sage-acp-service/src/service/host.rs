@@ -188,6 +188,8 @@ impl AcpService {
             sage_core::rt::handle().clone(),
         ));
         let server = Arc::new(crate::delegation::mcp::AgentsMcpServer::new(port));
+        admission
+            .set_agents_capability(Arc::clone(&server) as Arc<dyn sage_acp_core::AgentsCapability>);
 
         let exe = std::env::current_exe().ok()?.to_str()?.to_owned();
         let host = crate::delegation::mcp_transport::AgentsMcpTcpHost::bind().ok()?;

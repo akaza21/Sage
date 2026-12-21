@@ -23,7 +23,11 @@ const RAIL_POSITION_ORDER: &str = "w.pinned DESC, w.position, w.id";
 const RAIL_CHAT_TABS: &str = "FROM workbench_tabs w
          LEFT JOIN chat_tabs ct ON ct.project_id = w.project_id AND ct.tab_id = w.id
          LEFT JOIN chats c ON c.project_id = ct.project_id AND c.id = ct.chat_id
-         WHERE w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0";
+         WHERE w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0
+           AND NOT EXISTS (
+             SELECT 1 FROM delegated_subthreads ds
+             WHERE ds.project_id = w.project_id AND ds.child_chat_id = COALESCE(c.id, w.id)
+           )";
 
 pub(crate) const MAX_RAIL_CHATS: usize = sage_acp_store::MAX_RESTORED_TABS
     + crate::private_chat::MAX_UNSCOPED_CHATS as usize
@@ -110,14 +114,23 @@ type RailChatRow = (
     Option<i64>,
     Option<i64>,
     Option<String>,
+    u32,
 );
+
+const RAIL_ACTIVE_SUBAGENT_COUNT: &str = "COALESCE((
+    SELECT COUNT(*) FROM delegated_subthreads ds
+    WHERE ds.project_id = w.project_id
+      AND ds.parent_chat_id = COALESCE(c.id, w.id)
+      AND ds.lifecycle IN ('queued','starting','running','waiting')
+), 0)";
 
 fn rail_chat_columns() -> String {
     let finished_at = crate::chat_queries::CHAT_FINISHED_AT;
     let last_binding = crate::chat_queries::CHAT_LAST_BINDING_ID;
     format!(
         "SELECT w.id, w.title, w.pinned, w.position, w.status,
-                COALESCE(c.updated_at, w.updated_at), {finished_at}, {last_binding}
+                COALESCE(c.updated_at, w.updated_at), {finished_at}, {last_binding},
+                {RAIL_ACTIVE_SUBAGENT_COUNT}
          {RAIL_CHAT_TABS} AND w.project_id = ?1"
     )
 }
@@ -132,6 +145,7 @@ fn read_rail_chat_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RailChatRow> 
         row.get(5)?,
         row.get(6)?,
         row.get(7)?,
+        row.get::<_, i64>(8)?.max(0) as u32,
     ))
 }
 
@@ -139,7 +153,17 @@ fn map_rail_chat_rows(rows: Vec<RailChatRow>) -> Vec<AgentRailChat> {
     rows.into_iter()
         .filter(|(id, title, ..)| !id.is_empty() && id.len() <= 512 && !title.contains('\0'))
         .map(
-            |(id, title, pinned, position, status, updated_at, finished_at, last_binding_id)| {
+            |(
+                id,
+                title,
+                pinned,
+                position,
+                status,
+                updated_at,
+                finished_at,
+                last_binding_id,
+                active_subagent_count,
+            )| {
                 AgentRailChat {
                     id,
                     title,
@@ -149,6 +173,7 @@ fn map_rail_chat_rows(rows: Vec<RailChatRow>) -> Vec<AgentRailChat> {
                     updated_at,
                     finished_at,
                     last_binding_id,
+                    active_subagent_count,
                 }
             },
         )
@@ -180,7 +205,13 @@ fn attach_rail_chats(
         .db()?;
     let mut total = connection.prepare(
         "SELECT COUNT(*) FROM workbench_tabs w
-         WHERE w.project_id = ?1 AND w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0",
+         LEFT JOIN chat_tabs ct ON ct.project_id = w.project_id AND ct.tab_id = w.id
+         LEFT JOIN chats c ON c.project_id = ct.project_id AND c.id = ct.chat_id
+         WHERE w.project_id = ?1 AND w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0
+           AND NOT EXISTS (
+             SELECT 1 FROM delegated_subthreads ds
+             WHERE ds.project_id = w.project_id AND ds.child_chat_id = COALESCE(c.id, w.id)
+           )",
     ).db()?;
     for project in projects.iter_mut() {
         if project.id.is_empty() || project.id.len() > 512 {

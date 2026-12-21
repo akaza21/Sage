@@ -131,8 +131,10 @@ fn subagent_target_routes_right_pane_tab_or_center_stack(cx: &mut TestAppContext
         item_id: format!("item-{child}"),
         child_thread_id: child.to_owned(),
         role_label: format!("Worker {child}"),
-        harness_id: None,
-        brand: None,
+        identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+        ui_state: sage_ui_model::SubagentUiState::Completed,
+        state_reason: None,
+        stalled: false,
     };
     assert_eq!(
         state.read_with(vcx, |s, _| s.agent_panel_prefs.subagent_open_target),

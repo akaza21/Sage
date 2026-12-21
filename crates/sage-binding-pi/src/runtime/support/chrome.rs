@@ -37,6 +37,7 @@ impl PiRuntime {
         self.next_question_deadline()
             .into_iter()
             .chain(chrome)
+            .chain(self.pending_agents.next_deadline())
             .min()
     }
 
@@ -44,11 +45,19 @@ impl PiRuntime {
         &mut self,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         let expired = self.expire_queued_questions()?;
-        let Some(chrome) = self.chrome_snapshot() else {
-            return Ok(expired);
-        };
-        let (mut events, egress) = expired.map(AdapterBatch::into_parts).unwrap_or_default();
-        events.push(chrome);
+        let active_turn = self.active_turn.as_ref();
+        let agent_replies = self
+            .pending_agents
+            .drain_ready(|tcid| active_turn.is_some_and(|t| t.tools.contains_key(tcid)))?;
+        let chrome = self.chrome_snapshot();
+        if expired.is_none() && chrome.is_none() && agent_replies.is_empty() {
+            return Ok(None);
+        }
+        let (mut events, mut egress) = expired.map(AdapterBatch::into_parts).unwrap_or_default();
+        if let Some(chrome) = chrome {
+            events.push(chrome);
+        }
+        egress.extend(agent_replies);
         AdapterBatch::new(events, egress).map(Some)
     }
 

@@ -102,6 +102,8 @@ pub struct PiRuntime {
     pub(super) title_model_override: Option<String>,
     pub(super) artifact_capability: Option<std::sync::Arc<dyn sage_acp_core::ArtifactCapability>>,
     artifact_stream: support::PiArtifactStream,
+    pub(super) agents_capability: Option<std::sync::Arc<dyn sage_acp_core::AgentsCapability>>,
+    pending_agents: support::PendingAgentCalls,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) remove_file_for_test: fn(&std::path::Path) -> std::io::Result<()>,
 }

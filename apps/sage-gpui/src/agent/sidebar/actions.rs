@@ -225,22 +225,40 @@ pub(super) fn delete_archived_chat_confirmed(
     cid: &str,
     cx: &mut App,
 ) {
-    state.update(cx, |s, cx| {
-        match s.runtime.delete_archived_chat(pid, cid) {
-            Ok(()) => {
-                s.purge_chat_ephemeral_state(cid, cx);
-                s.prune_chat_from_history(cid);
-                s.clear_review_if_chat(cid);
-                if s.undo_archive.as_ref().is_some_and(|u| u.chat_id == cid) {
-                    s.undo_archive = None;
+    let runtime = state.read(cx).runtime.clone();
+    let project_id = pid.to_owned();
+    let chat_id = cid.to_owned();
+    let st = state.clone();
+    cx.spawn(async move |cx| {
+        let del_pid = project_id.clone();
+        let del_cid = chat_id.clone();
+        let result = cx
+            .background_executor()
+            .spawn(async move { runtime.delete_archived_chat(&del_pid, &del_cid) })
+            .await;
+        cx.update(|cx| {
+            st.update(cx, |s, cx| {
+                match result {
+                    Ok(()) => {
+                        s.purge_chat_ephemeral_state(&chat_id, cx);
+                        s.prune_chat_from_history(&chat_id);
+                        s.clear_review_if_chat(&chat_id);
+                        if s.undo_archive
+                            .as_ref()
+                            .is_some_and(|u| u.chat_id == chat_id)
+                        {
+                            s.undo_archive = None;
+                        }
+                        s.reload_bootstrap();
+                        s.push_toast("Chat deleted permanently", false);
+                    }
+                    Err(err) => s.push_toast(format!("Delete failed: {err}"), true),
                 }
-                s.reload_bootstrap();
-                s.push_toast("Chat deleted permanently", false);
-            }
-            Err(err) => s.push_toast(format!("Delete failed: {err}"), true),
-        }
-        cx.notify();
-    });
+                cx.notify();
+            });
+        });
+    })
+    .detach();
 }
 
 pub(super) fn remove_project_with_cleanup(

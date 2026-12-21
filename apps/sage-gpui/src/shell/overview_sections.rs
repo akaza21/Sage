@@ -1,27 +1,33 @@
 //! `Subagents` and `Background Tasks` sections for the floating `Overview` popover,
 //! wired to real `session_surface.activities` (Claude/ACP) and `background_terminals` (Codex).
 
+#[path = "overview_subagents.rs"]
+mod overview_subagents;
+pub(super) use overview_subagents::render_subagents_section;
+
 use gpui::{
     Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::harness::HarnessBrand;
+use sage_ui_model::{SubagentIdentity, SubagentUiState};
 
 use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
 use super::overview_tasks::count_pill;
-use crate::agent::brand_color;
 use crate::state::WorkbenchState;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_brand_icon};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 pub(super) struct OverviewSubagent {
     pub item_id: String,
     pub child_thread_id: Option<String>,
     pub role_label: String,
-    pub brand: Option<HarnessBrand>,
-    pub status_tag: String,
-    pub running: bool,
+    pub identity: SubagentIdentity,
+    pub ui_state: SubagentUiState,
+    pub state_reason: Option<String>,
+    pub stalled: bool,
+    pub duration_tag: Option<String>,
+    pub is_shared_write: bool,
 }
 
 pub(super) struct OverviewBgTask {
@@ -135,105 +141,6 @@ pub(super) fn collect_bg_tasks(
         });
     }
     bg_tasks
-}
-
-pub(super) fn render_subagents_section(
-    state: &Entity<WorkbenchState>,
-    parent_chat_id: Option<&str>,
-    subagents: &[OverviewSubagent],
-    palette: SagePalette,
-) -> impl IntoElement {
-    let hover = palette.row_hover;
-    let mut sec = v_flex()
-        .px(px(6.0))
-        .py(px(5.0))
-        .gap(px(2.0))
-        .border_b_1()
-        .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .h(px(22.0))
-                .px(px(6.0))
-                .gap(px(7.0))
-                .items_center()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Subagents"),
-                )
-                .child(count_pill(subagents.len().to_string(), palette)),
-        );
-
-    for (idx, sub) in subagents.iter().take(6).enumerate() {
-        let clickable = parent_chat_id.is_some() && sub.child_thread_id.is_some();
-        let st = state.clone();
-        let pid = parent_chat_id.map(str::to_owned);
-        let iid = sub.item_id.clone();
-        let cid = sub.child_thread_id.clone();
-        let role = sub.role_label.clone();
-        let brand = sub.brand;
-        let bcol = brand_color(brand, &palette);
-        sec = sec.child(
-            h_flex()
-                .id(SharedString::from(format!("ov-sub-{idx}")))
-                .h(px(27.0))
-                .px(px(8.0))
-                .gap(px(7.0))
-                .items_center()
-                .rounded(px(7.0))
-                .when(clickable, |r| {
-                    r.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(move |_, _, cx| {
-                            if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
-                                st.update(cx, |s, cx| {
-                                    s.open_subagent(
-                                        crate::state::SubagentTranscriptRequest {
-                                            parent_chat_id: p,
-                                            item_id: iid.clone(),
-                                            child_thread_id: c,
-                                            role_label: role.clone(),
-                                            harness_id: None,
-                                            brand,
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }
-                        })
-                })
-                .child(harness_brand_icon(brand, 12.5, bcol))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child(sub.role_label.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(if sub.running {
-                            palette.accent_text
-                        } else {
-                            palette.text_dim
-                        })
-                        .child(sub.status_tag.clone()),
-                )
-                .when(clickable, |r| {
-                    r.child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(11.0))
-                            .text_color(palette.text_dim),
-                    )
-                }),
-        );
-    }
-    sec
 }
 
 pub(super) fn render_bg_tasks_section(

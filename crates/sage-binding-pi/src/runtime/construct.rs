@@ -101,6 +101,8 @@ impl PiRuntime {
             title_model_override: None,
             artifact_capability: None,
             artifact_stream: Default::default(),
+            agents_capability: None,
+            pending_agents: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             remove_file_for_test: |path| std::fs::remove_file(path),
         }
@@ -111,6 +113,13 @@ impl PiRuntime {
         capability: std::sync::Arc<dyn sage_acp_core::ArtifactCapability>,
     ) {
         self.artifact_capability = Some(capability);
+    }
+
+    pub(crate) fn set_agents_capability(
+        &mut self,
+        capability: std::sync::Arc<dyn sage_acp_core::AgentsCapability>,
+    ) {
+        self.agents_capability = Some(capability);
     }
 
     pub(super) fn discover_commands_inner(
