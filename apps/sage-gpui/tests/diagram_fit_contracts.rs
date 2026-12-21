@@ -164,7 +164,8 @@ fn parsed_svg_lru_bold_weight_crop_reuse_and_eviction(cx: &mut gpui::TestAppCont
         (1, 1, 1)
     );
 
-    // Real production weight swap (< 0.75 -> 600 Semibold, >= 0.75 -> 500) verified on parsed SVG bytes.
+    // Native overlay (>= 6.0 CSS px) reuses shapes-only ParsedSvg across 0.5x..1.25x without
+    // duplicating entries; below 6.0 CSS px (0.35x) falls back to full-text 600 Semibold SVG.
     let _ = rasterize_diagram_for_viewport(
         src,
         false,
@@ -173,13 +174,20 @@ fn parsed_svg_lru_bold_weight_crop_reuse_and_eviction(cx: &mut gpui::TestAppCont
         &renderer,
     )
     .unwrap();
-    let normal_svg =
+    assert_eq!(parsed_svg_cache_stats().0, 1);
+    let _ = rasterize_diagram_for_viewport(
+        src,
+        false,
+        true,
+        ViewportRasterSpec { zoom: 0.35, ..s1 },
+        &renderer,
+    )
+    .unwrap();
+    let shapes_svg =
         String::from_utf8(cached_parsed_svg_bytes(src, false, true, false).unwrap()).unwrap();
     let bold_svg =
         String::from_utf8(cached_parsed_svg_bytes(src, false, true, true).unwrap()).unwrap();
-    assert!(
-        normal_svg.contains("font-weight=\"500\"") && !normal_svg.contains("font-weight=\"600\"")
-    );
+    assert!(!shapes_svg.contains("<text") && !shapes_svg.contains("font-weight=\"600\""));
     assert!(
         bold_svg.contains("font-weight=\"600\"")
             && bold_svg.contains("font-weight:600;")

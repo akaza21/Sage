@@ -13,8 +13,9 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::{decode_data_url_image, decode_workspace_image};
-use crate::mermaid::zoom_stage::{
-    ZoomStageOptions, ZoomStageState, render_viewport_image_box, render_zoom_stage,
+use crate::mermaid::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
+use crate::mermaid::{
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, ViewportImageCrop, render_image_with_optional_overlay,
 };
 use crate::popover::BoundsCell;
 use crate::state::{LightboxImageItem, WorkbenchState};
@@ -68,14 +69,20 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
         .map(|ri| ImageSource::Render(ri.clone()))
         .or_else(|| ctx.decoded.map(|im| ImageSource::Image(im.clone())));
     let content: AnyElement = if let Some(src) = img_src {
-        render_viewport_image_box(
+        let crop = ctx.raster_crop.map(|rect| ViewportImageCrop {
+            rect,
+            effective_scale: ctx.layout.effective_scale,
+            scale_factor: ctx.scale_factor,
+            img_px: img_px.unwrap_or((0, 0)),
+        });
+        let bold = ctx.layout.effective_scale < BOLD_SMALL_TEXT_SCALE_THRESHOLD;
+        let overlay = ctx.current.text_overlay.clone().map(|ov| (ov, bold));
+        render_image_with_optional_overlay(
             "lb-stage-img".to_owned(),
             src,
             (ctx.layout.display_width, ctx.layout.display_height),
-            ctx.raster_crop,
-            ctx.layout.effective_scale,
-            ctx.scale_factor,
-            img_px,
+            crop,
+            overlay,
         )
     } else {
         v_flex()
@@ -245,7 +252,11 @@ pub(super) fn render_lightbox_more_popover(
             source,
             is_raw_svg,
             stem,
-            cached_png: current.render_image.clone(),
+            cached_png: current
+                .text_overlay
+                .is_none()
+                .then(|| current.render_image.clone())
+                .flatten(),
         }
     } else if let Some(image) = current.render_image.clone() {
         DiagramDownloadKind::RenderImage { image, stem }

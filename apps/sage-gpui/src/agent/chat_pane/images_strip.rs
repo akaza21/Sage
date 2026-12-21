@@ -58,6 +58,7 @@ pub(super) fn render_viewed_images_section(
             decoded: resolved.get(i).and_then(|o| o.clone()),
             render_image: None,
             diagram_source: None,
+            text_overlay: None,
         })
         .collect();
 

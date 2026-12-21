@@ -13,6 +13,8 @@ mod raster;
 mod sanitize;
 mod svg_safe;
 mod svg_theme;
+pub mod text_extract;
+pub mod text_overlay;
 pub mod viewers;
 mod viewport_pool;
 mod viewport_raster;
@@ -57,12 +59,21 @@ pub use normalize::{
 };
 pub use raster::{
     CachedDiagram, DiagramRasterSpec, VIEWPORT_CONTINUOUS_DEBOUNCE_MS, ViewportStageKey,
-    make_lightbox_hi_res_key, make_viewport_stage_key, rasterize_diagram_for_inline,
+    bgra_to_render_image, downsample_bgra_2x_premultiplied, make_lightbox_hi_res_key,
+    make_viewport_stage_key, rasterize_diagram_for_export, rasterize_diagram_for_inline,
     rasterize_diagram_for_lightbox, rasterize_diagram_for_viewport, viewport_crop_bucket,
     viewport_raster_debounce_ms, viewport_zoom_key,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
+pub use text_extract::{
+    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, NATIVE_TEXT_MIN_CSS_PX, TextAnchor,
+    TextBaseline, extract_layout_text_bounds, split_shapes_and_text_runs,
+};
+pub use text_overlay::{
+    ViewportImageCrop, compute_run_paint_origin, map_svg_point_to_box,
+    render_image_with_optional_overlay, render_native_text_overlay, should_use_native_text_overlay,
+};
 pub use viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
 };
@@ -71,9 +82,8 @@ pub use viewport_pool::{
     release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
 };
 pub use viewport_raster::{
-    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, bgra_to_render_image,
-    cached_parsed_svg_bytes, clear_parsed_svg_cache, downsample_bgra_2x_premultiplied,
-    parsed_svg_cache_stats,
+    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, cached_parsed_svg_bytes,
+    clear_parsed_svg_cache, parsed_svg_cache_stats,
 };
 pub use zoom_pan::{ZoomPanState, artifact_stage_height};
 
@@ -89,6 +99,7 @@ pub struct RenderedDiagram {
     pub width: f32,
     pub height: f32,
     pub kind: &'static str,
+    pub text_boxes: Vec<(f32, f32, f32, f32)>,
 }
 
 /// Typed errors produced by the pure-Rust Mermaid renderer.
@@ -302,48 +313,50 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
     let header = first_header_line(source).ok_or(MermaidError::Empty)?;
     let detected_kind = detect_mermaid_kind(source);
     let normalized = normalize_mermaid_source(source, detected_kind == Some("Flowchart"));
-    let (svg, fallback_kind) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
-            if detected_kind.is_none() {
-                MermaidError::Unsupported(
-                    header
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or(header)
-                        .to_owned(),
-                )
-            } else {
-                MermaidError::Parse(err.to_string())
+    let (svg, fallback_kind, text_boxes) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
+                if detected_kind.is_none() {
+                    MermaidError::Unsupported(
+                        header
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or(header)
+                            .to_owned(),
+                    )
+                } else {
+                    MermaidError::Parse(err.to_string())
+                }
+            })?;
+            normalize::normalize_parsed_graph(&mut parsed.graph);
+            if parsed
+                .graph
+                .block
+                .as_ref()
+                .and_then(|b| b.columns)
+                .is_some_and(|c| c > MAX_BLOCK_COLUMNS)
+            {
+                return Err(MermaidError::Parse(format!(
+                    "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
+                )));
             }
+            let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
+            let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
+            raster::tighten_graph_layout_bounds(&mut layout);
+            let text_boxes = text_extract::extract_layout_text_bounds(&layout);
+            let raw_svg = render_svg(&layout, &theme, &cfg);
+            let svg = inject_mermaid_theme_css(&raw_svg, dark);
+            let fallback_kind = match parsed.graph.kind {
+                DiagramKind::Flowchart => "Flowchart",
+                _ => "Mermaid",
+            };
+            Ok::<_, MermaidError>((svg, fallback_kind, text_boxes))
+        }))
+        .unwrap_or_else(|_| {
+            Err(MermaidError::Parse(
+                "Diagram renderer failed on malformed input.".into(),
+            ))
         })?;
-        normalize::normalize_parsed_graph(&mut parsed.graph);
-        if parsed
-            .graph
-            .block
-            .as_ref()
-            .and_then(|b| b.columns)
-            .is_some_and(|c| c > MAX_BLOCK_COLUMNS)
-        {
-            return Err(MermaidError::Parse(format!(
-                "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
-            )));
-        }
-        let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
-        let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
-        raster::tighten_graph_layout_bounds(&mut layout);
-        let raw_svg = render_svg(&layout, &theme, &cfg);
-        let svg = inject_mermaid_theme_css(&raw_svg, dark);
-        let fallback_kind = match parsed.graph.kind {
-            DiagramKind::Flowchart => "Flowchart",
-            _ => "Mermaid",
-        };
-        Ok::<_, MermaidError>((svg, fallback_kind))
-    }))
-    .unwrap_or_else(|_| {
-        Err(MermaidError::Parse(
-            "Diagram renderer failed on malformed input.".into(),
-        ))
-    })?;
     validate_diagram_svg(svg.as_bytes(), false).map_err(MermaidError::UnsafeSvg)?;
     let (width, height) = parse_svg_dimensions(&svg);
     let kind = detect_mermaid_kind(source).unwrap_or(fallback_kind);
@@ -352,6 +365,7 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
         width,
         height,
         kind,
+        text_boxes,
     })
 }
 
@@ -383,6 +397,7 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
         width,
         height,
         kind: "SVG",
+        text_boxes: Vec::new(),
     })
 }
 

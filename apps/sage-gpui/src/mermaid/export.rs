@@ -172,7 +172,7 @@ pub fn export_diagram_png_from_source(
         let res = cx
             .background_executor()
             .spawn(async move {
-                let image = super::rasterize_diagram_for_lightbox(
+                let image = super::rasterize_diagram_for_export(
                     &source,
                     is_raw_svg,
                     dark,

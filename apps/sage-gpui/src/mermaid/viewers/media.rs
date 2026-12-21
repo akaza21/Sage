@@ -96,6 +96,7 @@ impl RenderOnce for ImageViewerView {
             decoded: Some(im),
             render_image: None,
             diagram_source: None,
+            text_overlay: None,
         });
         let lb_wb = self.state;
 

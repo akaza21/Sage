@@ -147,6 +147,7 @@ impl RenderOnce for LightboxView {
             });
             if let Some(cached) = cached_same_diagram {
                 effective.render_image = Some(cached.image.clone());
+                effective.text_overlay = cached.text_overlay.clone();
                 diagram_intrinsic = Some((cached.width, cached.height));
                 raster_crop = cached.crop;
             }

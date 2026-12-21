@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Entity, ImageSource, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement as _, Pixels,
-    ScrollEvent, SharedString, Styled as _, StyledImage as _, div, img,
-    prelude::FluentBuilder as _, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, ScrollEvent,
+    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 
 use super::normalize::ViewportRasterPlan;
 use super::raster::CachedDiagram;
+pub use super::text_overlay::cropped_image_display_box;
+use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
 use super::zoom_pan::{
     ZoomControlsSpec, ZoomPanState, artifact_stage_height, render_zoom_controls,
     scroll_event_zoom_lines,
@@ -53,37 +54,6 @@ impl ZoomStageState {
     fn bump_discrete_zoom(&mut self) {
         self.discrete_zoom_gen = self.discrete_zoom_gen.wrapping_add(1);
     }
-}
-
-/// Computes exact CSS `(left, top, width, height)` for a cropped viewport raster overlay,
-/// locking to `(img_px / scale_factor)` whenever the crop was not area-clamped.
-pub fn cropped_image_display_box(
-    crop: (f32, f32, f32, f32),
-    effective_scale: f32,
-    scale_factor: f32,
-    img_px: (i32, i32),
-) -> (f32, f32, f32, f32) {
-    let (cx0, cy0, cw, ch) = crop;
-    let dpr = scale_factor.clamp(1.0, 3.0);
-    let (tw, th) = (
-        (cw * effective_scale).max(1.0),
-        (ch * effective_scale).max(1.0),
-    );
-    let (ew, eh) = (
-        (tw * dpr).round().max(1.0) as i32,
-        (th * dpr).round().max(1.0) as i32,
-    );
-    let w = if img_px.0 == ew {
-        img_px.0 as f32 / dpr
-    } else {
-        tw
-    };
-    let h = if img_px.1 == eh {
-        img_px.1 as f32 / dpr
-    } else {
-        th
-    };
-    (cx0 * effective_scale, cy0 * effective_scale, w, h)
 }
 
 /// Configuration for rendering a clipped interactive zoom/pan stage.
@@ -328,51 +298,6 @@ pub fn render_zoom_stage(
     stage.into_any_element()
 }
 
-/// Paints an exact-DPI or visible-region-cropped image inside a `(display_w, display_h)` box,
-/// shared by both framed Artifact Pane and Expand Lightbox stages.
-pub fn render_viewport_image_box(
-    debug_id: String,
-    src: ImageSource,
-    display_size: (f32, f32),
-    crop: Option<(f32, f32, f32, f32)>,
-    effective_scale: f32,
-    scale_factor: f32,
-    img_px: Option<(i32, i32)>,
-) -> AnyElement {
-    if let Some(crop) = crop {
-        let (lx, ly, cw, ch) = cropped_image_display_box(
-            crop,
-            effective_scale,
-            scale_factor,
-            img_px.unwrap_or((0, 0)),
-        );
-        div()
-            .debug_selector(move || debug_id.clone())
-            .relative()
-            .w(px(display_size.0))
-            .h(px(display_size.1))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .absolute()
-                    .left(px(lx))
-                    .top(px(ly))
-                    .w(px(cw))
-                    .h(px(ch))
-                    .child(img(src).size_full().object_fit(ObjectFit::Contain)),
-            )
-            .into_any_element()
-    } else {
-        img(src)
-            .debug_selector(move || debug_id.clone())
-            .w(px(display_size.0))
-            .h(px(display_size.1))
-            .flex_shrink_0()
-            .object_fit(ObjectFit::Contain)
-            .into_any_element()
-    }
-}
-
 /// Layout parameters for rendering a framed Artifact Pane diagram zoom stage.
 pub(super) struct ArtifactZoomStageSpec {
     pub vspec: super::normalize::ViewportRasterSpec,
@@ -396,14 +321,18 @@ pub(super) fn render_diagram_zoom_stage(
         max_stage_h,
     } = stage;
     let sz = entry.render_image.size(0);
-    let pic = render_viewport_image_box(
+    let crop = entry.crop.map(|rect| ViewportImageCrop {
+        rect,
+        effective_scale: plan.shown_scale,
+        scale_factor: vspec.scale_factor,
+        img_px: (sz.width.0, sz.height.0),
+    });
+    let pic = render_image_with_optional_overlay(
         format!("{id}-stage-img"),
         ImageSource::Render(entry.render_image),
         (plan.display_w, plan.display_h),
-        entry.crop,
-        plan.shown_scale,
-        vspec.scale_factor,
-        Some((sz.width.0, sz.height.0)),
+        crop,
+        entry.text_overlay.map(|ov| (ov, plan.bold_small_text)),
     );
     render_zoom_stage(
         ZoomStageOptions {

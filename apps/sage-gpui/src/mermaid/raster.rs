@@ -2,17 +2,20 @@
 
 use std::sync::Arc;
 
-use gpui::{RenderImage, SvgRenderer};
+use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 
-use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_inline_raster_size};
+use super::normalize::{
+    ViewportRasterPlan, ViewportRasterSpec, compute_inline_display_size, compute_inline_raster_size,
+};
 use super::svg_safe::{
     find_svg_open_tag, parse_svg_dimensions, rasterize_svg_at_size, render_image_byte_size,
     render_parsed_locked,
 };
+use super::svg_theme::diagram_theme_hex;
+use super::text_extract::split_shapes_and_text_runs;
+use super::text_overlay::should_use_native_text_overlay;
 pub use super::viewport_raster::CachedDiagram;
-use super::viewport_raster::{
-    bgra_to_render_image, content_hash, downsample_bgra_2x_premultiplied, resolve_parsed_tree,
-};
+use super::viewport_raster::{ResolvedParsedTree, content_hash, resolve_parsed_tree};
 use super::{MAX_INPUT_BYTES, render_mermaid, render_mermaid_svg, render_svg_diagram};
 use crate::state::LightboxHiResKey;
 
@@ -102,8 +105,14 @@ pub fn rasterize_diagram_for_viewport(
     spec: ViewportRasterSpec,
     svg_renderer: &SvgRenderer,
 ) -> Result<CachedDiagram, String> {
-    let (tree, width, height, kind, plan) =
-        resolve_parsed_tree(src, raw, dark, spec, svg_renderer)?;
+    let ResolvedParsedTree {
+        tree,
+        width,
+        height,
+        kind,
+        plan,
+        text_overlay,
+    } = resolve_parsed_tree(src, raw, dark, spec, svg_renderer)?;
     let (rw, rh) = if plan.supersample_2x {
         (plan.px_w.saturating_mul(2), plan.px_h.saturating_mul(2))
     } else {
@@ -138,6 +147,7 @@ pub fn rasterize_diagram_for_viewport(
         byte_size,
         kind,
         crop: plan.crop,
+        text_overlay,
     })
 }
 
@@ -166,7 +176,8 @@ pub struct DiagramRasterSpec {
     pub scale_factor: f32,
 }
 
-/// Renders and rasterizes a Mermaid or raw SVG diagram at natural inline display resolution (`D1`).
+/// Renders and rasterizes a Mermaid or raw SVG diagram at natural inline display resolution (`D1`),
+/// splitting Mermaid `<text>` into a native GPUI overlay whenever inline scale stays `>= 6.0 CSS px`.
 pub fn rasterize_diagram_for_inline(
     src: &str,
     raw: bool,
@@ -179,8 +190,20 @@ pub fn rasterize_diagram_for_inline(
     } else {
         render_mermaid_svg(src, dark)?
     };
+    let (disp_w, disp_h) = compute_inline_display_size(d.width, d.height);
+    let inline_scale = (disp_w / d.width.max(1.0)).min(disp_h / d.height.max(1.0));
     let (px_w, px_h) = compute_inline_raster_size(d.width, d.height, spec.scale_factor);
-    let (render_image, byte_size) = rasterize_svg_at_size(&d.svg, px_w, px_h, svg)?;
+    let (shapes_buf, text_overlay) = if should_use_native_text_overlay(raw, inline_scale, 1) {
+        let hex = diagram_theme_hex(dark);
+        match split_shapes_and_text_runs(&d.svg, &d.text_boxes, &hex.text) {
+            Some((shapes, overlay)) => (Some(shapes), Some(Arc::new(overlay))),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let svg_bytes = shapes_buf.as_deref().unwrap_or(&d.svg);
+    let (render_image, byte_size) = rasterize_svg_at_size(svg_bytes, px_w, px_h, svg)?;
     Ok(CachedDiagram {
         render_image,
         width: d.width,
@@ -188,7 +211,26 @@ pub fn rasterize_diagram_for_inline(
         byte_size,
         kind: d.kind,
         crop: None,
+        text_overlay,
     })
+}
+
+/// Always rasterizes the untouched full SVG (`shapes_only = false`) for PNG export so
+/// native-overlay diagrams never export blank-text PNGs.
+pub fn rasterize_diagram_for_export(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    scale_factor: f32,
+    svg: &SvgRenderer,
+) -> Result<Arc<RenderImage>, String> {
+    let d = if raw {
+        render_svg_diagram(src)?
+    } else {
+        render_mermaid_svg(src, dark)?
+    };
+    let (px_w, px_h) = compute_inline_raster_size(d.width, d.height, scale_factor);
+    rasterize_svg_at_size(&d.svg, px_w, px_h, svg).map(|(img, _)| img)
 }
 
 pub fn rasterize_diagram_for_lightbox(
@@ -206,6 +248,76 @@ pub fn rasterize_diagram_for_lightbox(
         svg,
     )
     .map(|d| d.render_image)
+}
+
+/// Premultiplied-alpha 2×2 area-average box filter downsampling straight BGRA8 `(2*dst_w, 2*dst_h)`
+/// pixels to `(dst_w, dst_h)` without dark halos on transparent glyph edges.
+pub fn downsample_bgra_2x_premultiplied(src: &[u8], dst_w: usize, dst_h: usize) -> Option<Vec<u8>> {
+    let (src_w, src_h) = (dst_w.checked_mul(2)?, dst_h.checked_mul(2)?);
+    if dst_w == 0 || dst_h == 0 || src.len() != src_w.checked_mul(src_h)?.checked_mul(4)? {
+        return None;
+    }
+    let src_stride = src_w * 4;
+    let mut out = vec![0u8; dst_w * dst_h * 4];
+    for y in 0..dst_h {
+        let (r0, dst_row) = ((y * 2) * src_stride, y * dst_w * 4);
+        let r1 = r0 + src_stride;
+        for x in 0..dst_w {
+            let sx = x * 8;
+            let (mut pb, mut pg, mut pr, mut sa) = (0u32, 0u32, 0u32, 0u32);
+            for off in [r0 + sx, r0 + sx + 4, r1 + sx, r1 + sx + 4] {
+                let a = u32::from(src[off + 3]);
+                pb += u32::from(src[off]) * a;
+                pg += u32::from(src[off + 1]) * a;
+                pr += u32::from(src[off + 2]) * a;
+                sa += a;
+            }
+            if sa > 0 {
+                let (d, half) = (dst_row + x * 4, sa / 2);
+                out[d] = ((pb + half) / sa).min(255) as u8;
+                out[d + 1] = ((pg + half) / sa).min(255) as u8;
+                out[d + 2] = ((pr + half) / sa).min(255) as u8;
+                out[d + 3] = ((sa + 2) / 4).min(255) as u8;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Packs straight top-down BGRA8 pixels into a 70-byte `BITMAPV3HEADER` (`BI_BITFIELDS`) BMP
+/// preserving full 8-bit alpha and builds a GPUI `RenderImage` with zero new crate dependencies.
+pub fn bgra_to_render_image(
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    svg: SvgRenderer,
+) -> Option<Arc<RenderImage>> {
+    let pixel_bytes = u32::try_from(bgra.len()).ok()?;
+    let file_size = 70u32.checked_add(pixel_bytes)?;
+    let mut hdr = [0u8; 70];
+    hdr[0..2].copy_from_slice(b"BM");
+    hdr[26..30].copy_from_slice(&[1, 0, 32, 0]);
+    for (off, val) in [
+        (2, file_size),
+        (10, 70),
+        (14, 56),
+        (18, width),
+        (22, (-(height as i32)) as u32),
+        (30, 3),
+        (34, pixel_bytes),
+        (54, 0x00FF_0000),
+        (58, 0x0000_FF00),
+        (62, 0x0000_00FF),
+        (66, 0xFF00_0000),
+    ] {
+        hdr[off..off + 4].copy_from_slice(&val.to_le_bytes());
+    }
+    let mut bmp = Vec::with_capacity(file_size as usize);
+    bmp.extend_from_slice(&hdr);
+    bmp.extend_from_slice(bgra);
+    Image::from_bytes(ImageFormat::Bmp, bmp)
+        .to_image_data(svg)
+        .ok()
 }
 
 /// Tightens `DiagramData::Graph` (flowchart/state/class/ER) canvas bounds around visible nodes,

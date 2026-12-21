@@ -90,6 +90,7 @@ pub(super) fn render_turn(
                 decoded: decoded.clone(),
                 render_image: None,
                 diagram_source: None,
+                text_overlay: None,
             };
             Some(UserImageChip {
                 label,
