@@ -101,6 +101,7 @@ use self::shimmer::shimmer_phase_now;
 pub use self::subagent_project::{
     ProjectedChildTranscript, SUBAGENT_PAGE_TURNS, project_child_transcript_chunks,
 };
+pub(crate) use self::subagent_row::render_subagent_status_chip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
@@ -164,6 +165,7 @@ pub(super) struct ChatPane {
     pub(super) overview_docked_right: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
+    subagent_ctx: subagent_row::SubagentRenderCtx,
     selection: selection_overlay::ChatSelectionState,
     _subscriptions: Vec<Subscription>,
 }
@@ -264,6 +266,7 @@ impl ChatPane {
             overview_docked_right: false,
             rewind_menu_turn_id: None,
             pending_jump_anchor: None,
+            subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             selection,
             _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
         }

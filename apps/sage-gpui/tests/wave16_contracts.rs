@@ -296,6 +296,7 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         updated_at: Some(ts),
         finished_at: None,
         last_binding_id: Some("claude-code".into()),
+        active_subagent_count: 0,
     };
     let chat_a = rail_chat("chat-a", "Run the shell command", 0, 1_700_000_000_000);
     let chat_b = rail_chat("chat-b", "Active chat", 1, 1_700_000_000_100);

@@ -8,12 +8,13 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::platform::{TargetPlatform, label, titlebar_chrome};
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    MOD_KEY, active_title, chrome_icon_btn, editor_command_center_label, render_editor_center,
+    active_title, chrome_icon_btn, editor_command_center_label, render_editor_center,
     render_mode_toggle, render_window_controls, svg_chrome_btn,
 };
 
@@ -59,7 +60,7 @@ fn render_left(
                         left_svg,
                         16.0,
                         !collapsed,
-                        format!("Toggle sidebar ({MOD_KEY}+B)"),
+                        label("Toggle sidebar (Cmd+B)", "Toggle sidebar (Ctrl+B)"),
                         palette,
                     )
                     .on_click(move |_, _, cx| {
@@ -80,7 +81,7 @@ fn render_left(
                         },
                         false,
                         !can_back,
-                        "Back (Alt+Left)",
+                        label("Back (Cmd+[)", "Back (Alt+Left)"),
                         palette,
                     )
                     .when(can_back, |b| {
@@ -100,7 +101,7 @@ fn render_left(
                         },
                         false,
                         !can_fwd,
-                        "Forward (Alt+Right)",
+                        label("Forward (Cmd+])", "Forward (Alt+Right)"),
                         palette,
                     )
                     .when(can_fwd, |b| {
@@ -117,7 +118,7 @@ fn render_left(
                             palette.text_secondary,
                             false,
                             false,
-                            format!("Search chats ({MOD_KEY}+K)"),
+                            label("Search chats (Cmd+K)", "Search chats (Ctrl+K)"),
                             palette,
                         )
                         .on_click(move |_, _, cx| {
@@ -134,7 +135,7 @@ fn render_left(
                             palette.text_secondary,
                             false,
                             false,
-                            format!("New chat ({MOD_KEY}+N)"),
+                            label("New chat (Cmd+N)", "New chat (Ctrl+N)"),
                             palette,
                         )
                         .on_click(move |_, _, cx| {
@@ -196,7 +197,7 @@ fn render_right(
                         "chrome/chat-resources.svg",
                         16.0,
                         ov_open,
-                        format!("Overview ({MOD_KEY}+Alt+O)"),
+                        label("Overview (Cmd+Alt+O)", "Overview (Ctrl+Alt+O)"),
                         palette,
                     )
                     .on_click(move |_, window, cx| {
@@ -255,7 +256,10 @@ fn render_right(
                     "chrome/panel-bottom.svg",
                     16.0,
                     terminal_open,
-                    format!("Toggle Bottom Panel ({MOD_KEY}+J)"),
+                    label(
+                        "Toggle Bottom Panel (Cmd+J)",
+                        "Toggle Bottom Panel (Ctrl+J)",
+                    ),
                     palette,
                 )
                 .on_click(move |_, _, cx| {
@@ -291,16 +295,16 @@ pub(crate) fn render_titlebar(
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let editor_center = (!is_agent)
         .then(|| render_editor_center(state, editor_command_center_label(snap), palette));
-    let is_macos = cfg!(target_os = "macos");
+    let chrome = titlebar_chrome(TargetPlatform::CURRENT);
 
     h_flex()
         .id("sage-title-bar")
         .flex_shrink_0()
         .w_full()
-        .h(px(40.0))
+        .h(px(chrome.height_px))
         .items_center()
         .bg(palette.window)
-        .when(is_macos, |bar| bar.pl(px(72.0)))
+        .pl(px(chrome.left_inset_px))
         .when(is_agent, |bar| bar.border_b_0())
         .when(!is_agent, |bar| {
             bar.border_b_1().border_color(palette.hairline)
@@ -330,7 +334,7 @@ pub(crate) fn render_titlebar(
                 .when_some(editor_center, |bar, center| bar.child(center))
                 .child(render_right(state, snap, palette)),
         )
-        .when(!is_macos, |bar| {
+        .when(chrome.show_custom_window_controls, |bar| {
             bar.child(render_window_controls(state, window, palette))
         })
 }

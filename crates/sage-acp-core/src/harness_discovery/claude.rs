@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-#[cfg(windows)]
-use super::candidates::bounded_path_roots;
 use super::{
-    ProbeLimits, candidates::path_candidates_for_basename, validation::authentic_harness_file,
+    ProbeLimits,
+    candidates::{bounded_path_roots, path_candidates_for_basename},
+    validation::authentic_harness_file,
     version_probe::run_version_command,
 };
 
@@ -61,15 +61,13 @@ pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        let mut roots = Vec::new();
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = PathBuf::from(home);
-            roots.push(home.join(".npm-global").join("lib"));
-            roots.push(home.join(".local").join("lib"));
-        }
-        roots.push(PathBuf::from("/opt/homebrew/lib"));
-        roots.push(PathBuf::from("/usr/local/lib"));
-        roots
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
+        let nvm_bins = home
+            .as_deref()
+            .map(super::unix_roots::discover_nvm_node_bins)
+            .unwrap_or_default();
+        super::unix_roots::unix_npm_global_roots(home.as_deref(), npm_prefix.as_deref(), &nvm_bins)
     }
 }
 
@@ -102,10 +100,6 @@ pub(crate) fn discover_node_matching(
 }
 
 pub fn node_candidates() -> Vec<PathBuf> {
-    #[cfg_attr(
-        not(windows),
-        expect(unused_mut, reason = "only the Windows build uses it")
-    )]
     let mut candidates = path_candidates_for_basename(node_basename());
     #[cfg(windows)]
     {
@@ -122,6 +116,18 @@ pub fn node_candidates() -> Vec<PathBuf> {
         if let Some(nvm) = std::env::var_os("NVM_SYMLINK") {
             extra_roots.push(PathBuf::from(nvm));
         }
+        for root in bounded_path_roots(extra_roots) {
+            candidates.push(root.join(node_basename()));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let nvm_bins = home
+            .as_deref()
+            .map(super::unix_roots::discover_nvm_node_bins)
+            .unwrap_or_default();
+        let extra_roots = super::unix_roots::unix_node_candidate_roots(home.as_deref(), &nvm_bins);
         for root in bounded_path_roots(extra_roots) {
             candidates.push(root.join(node_basename()));
         }
@@ -251,6 +257,10 @@ fn digest_cache_path() -> Option<PathBuf> {
     }
     if let Some(root) = std::env::var_os("SAGE_PROFILE_DIR") {
         return Some(PathBuf::from(root).join("claude-digest-cache-v1.json"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return Some(PathBuf::from(home).join("Library/Caches/Sage/claude-digest-cache-v1.json"));
     }
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)

@@ -23,6 +23,7 @@ pub mod loading;
 pub mod logging;
 pub mod mermaid;
 pub mod native_dialog;
+pub mod platform;
 pub mod popover;
 pub mod runtime;
 pub mod settings;

@@ -52,17 +52,23 @@ impl WorkbenchState {
             );
             if next.changed {
                 self.split_chats = next.pair.clone();
-                if let Some(pair) = next.pair {
+                if let Some(pair) = next.pair
+                    && !self.is_transient_delegated_child(&pair.primary_chat_id)
+                    && !self.is_transient_delegated_child(&pair.secondary_chat_id)
+                {
                     let _ = self.runtime.settings().set_agent_chat_split(pair);
                 }
             }
         }
-        if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+        if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone())
+            && !self.is_transient_delegated_child(&chat_id)
+        {
             self.runtime.persist_active_chat_id(&pid, &chat_id);
         }
         let prev = self.active_chat_id.replace(chat_id.clone());
         self.sync_right_pane_tabs_for_chat(prev.as_deref(), Some(&chat_id));
         self.reload_visible_chats(cx);
+        self.refresh_visible_delegated_subthreads_async(cx);
         self.sync_active_selection_fields();
     }
 
@@ -116,12 +122,15 @@ impl WorkbenchState {
         if transition.changed {
             self.split_chats = transition.pair.clone();
             if let Some(pair) = transition.pair
+                && !self.is_transient_delegated_child(&pair.primary_chat_id)
+                && !self.is_transient_delegated_child(&pair.secondary_chat_id)
                 && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
             {
                 self.push_toast(format!("Failed to persist split: {err}"), true);
             }
             self.set_right_pane(self.right_pane_open, false, cx);
             self.reload_visible_chats(cx);
+            self.refresh_visible_delegated_subthreads_async(cx);
             cx.notify();
         }
     }
@@ -138,6 +147,8 @@ impl WorkbenchState {
         if transition.changed {
             self.split_chats = transition.pair.clone();
             if let Some(pair) = transition.pair
+                && !self.is_transient_delegated_child(&pair.primary_chat_id)
+                && !self.is_transient_delegated_child(&pair.secondary_chat_id)
                 && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
             {
                 self.push_toast(format!("Failed to persist split: {err}"), true);
@@ -169,6 +180,7 @@ impl WorkbenchState {
                 self.active_chat_id = Some(survivor);
             }
             self.reload_visible_chats(cx);
+            self.refresh_visible_delegated_subthreads_async(cx);
             self.sync_active_selection_fields();
             cx.notify();
         }

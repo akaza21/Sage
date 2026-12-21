@@ -2,23 +2,23 @@
 //! semantic `ToolCategory` icon, monospace detail box, numbered `1`–`3` radio options + `<kbd>`
 //! badges, write-in input, and Linear `Skip` / `Submit` actions.
 
+mod parts;
+
 use gpui::{
     AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    ParentElement, SharedString, Styled, div, prelude::*, px,
 };
-use gpui_component::input::Input;
-use gpui_component::{Sizable as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::permissions::PermissionDecision;
+use gpui_component::v_flex;
 use sage_acp_store::{ItemContent, ItemProjection};
 
+use self::parts::{
+    ApprovalActionsProps, ApprovalOptionRowsProps, render_approval_actions,
+    render_approval_option_rows, render_write_in_row,
+};
 use super::ChatPane;
 use super::approval::{
     PermissionTarget, build_approval_options_for_request, deny_and_send_alternative,
     is_hidden_command_summary, is_plan_approval_card, resolve_permission,
-};
-use super::approval_ui::{
-    render_kbd_badge, render_primary_submit_button, render_secondary_action_button,
 };
 use super::plan_card::{render_approval_header, render_approval_summary_body};
 use crate::theme::SagePalette;
@@ -105,85 +105,33 @@ pub(super) fn render_docked_approval_card(
     let item_id = item.id.as_str();
     let (click_focus, key_focus) = (focus.clone(), focus.clone());
     let (key_state, key_target, key_pane) = (wb.clone(), target.clone(), pane.clone());
-    let (skip_st, skip_tgt) = (wb.clone(), target.clone());
-    let (sub_st, sub_tgt, sub_inp) = (wb.clone(), target.clone(), alt_input.clone());
     let key_alt = alt_input.clone();
     let specs_len = specs.len();
     let key_dec_enter = active_decision.clone();
     let write_in_num = (specs_len + 1).to_string();
     let key_write_in = write_in_num.clone();
 
-    let mut rows = v_flex().gap(px(4.0));
-    for (idx, opt) in specs.iter().enumerate() {
-        let is_sel = !write_in_active && idx == active_idx;
-        let sel_pane = pane.clone();
-        let sel_alt = alt_input.clone();
-        let hover_bg = palette.row_hover;
-        let dbg_sel = format!(
-            "perm-opt-{}-{}",
-            opt.suffix,
-            if is_sel { "selected" } else { "idle" }
-        );
-        rows = rows.child(
-            h_flex()
-                .id(SharedString::from(format!(
-                    "perm-{slot_tag}-{item_id}-{}",
-                    opt.suffix
-                )))
-                .debug_selector(move || dbg_sel.clone())
-                .h(px(32.0))
-                .px(px(10.0))
-                .gap(px(10.0))
-                .items_center()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(if is_sel {
-                    palette.accent.opacity(0.8)
-                } else {
-                    gpui::transparent_black()
-                })
-                .cursor_pointer()
-                .when(is_sel, |d| d.bg(palette.accent_surface))
-                .when(!is_sel, |d| d.hover(move |s| s.bg(hover_bg)))
-                .on_click(move |_, win, cx| {
-                    cx.stop_propagation();
-                    sel_alt.update(cx, |inp, cx| {
-                        if !inp.value().is_empty() {
-                            inp.set_value("", win, cx);
-                        }
-                    });
-                    sel_pane.update(cx, |this, cx| {
-                        this.selected_approval_idx = idx;
-                        cx.notify();
-                    });
-                })
-                .child(
-                    div()
-                        .size(px(14.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if is_sel {
-                            palette.accent
-                        } else {
-                            palette.hairline_strong
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(is_sel, |r| {
-                            r.child(div().size(px(6.0)).rounded_full().bg(palette.accent))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .child(opt.label.clone()),
-                )
-                .child(render_kbd_badge(opt.num, palette)),
-        );
-    }
+    let rows = render_approval_option_rows(ApprovalOptionRowsProps {
+        slot_tag,
+        item_id,
+        specs: &specs,
+        active_idx,
+        write_in_active,
+        pane,
+        alt_input,
+        palette,
+    });
+    let write_in_row = render_write_in_row(alt_input, write_in_active, write_in_num, palette);
+    let actions_row = render_approval_actions(ApprovalActionsProps {
+        slot_tag,
+        item_id,
+        in_flight,
+        wb,
+        target: &target,
+        alt_input,
+        active_decision,
+        palette,
+    });
 
     v_flex()
         .id(SharedString::from(format!("approval-{slot_tag}-{item_id}")))
@@ -284,128 +232,8 @@ pub(super) fn render_docked_approval_card(
                     ))
                 })
                 .child(rows)
-                .child(
-                    h_flex()
-                        .debug_selector(move || {
-                            if write_in_active {
-                                "perm-writein-selected".into()
-                            } else {
-                                "perm-writein-idle".into()
-                            }
-                        })
-                        .gap(px(10.0))
-                        .px(px(10.0))
-                        .h(px(34.0))
-                        .items_center()
-                        .rounded(px(8.0))
-                        .bg(if write_in_active {
-                            palette.accent_surface
-                        } else {
-                            palette.card
-                        })
-                        .border_1()
-                        .border_color(if write_in_active {
-                            palette.accent.opacity(0.8)
-                        } else {
-                            palette.hairline
-                        })
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .size(px(14.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(if write_in_active {
-                                    palette.accent
-                                } else {
-                                    palette.hairline_strong
-                                })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(write_in_active, |r| {
-                                    r.child(div().size(px(6.0)).rounded_full().bg(palette.accent))
-                                }),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(alt_input)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .xsmall(),
-                            ),
-                        )
-                        .child(render_kbd_badge(write_in_num, palette)),
-                )
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .pt(px(2.0))
-                        .child(if in_flight {
-                            div()
-                                .id(SharedString::from(format!(
-                                    "perm-skip-{slot_tag}-{item_id}"
-                                )))
-                                .h(px(28.0))
-                                .px(px(11.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(palette.hairline)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .opacity(0.45)
-                                .text_size(px(12.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(palette.text_secondary)
-                                .child("Skip")
-                                .into_any_element()
-                        } else {
-                            render_secondary_action_button(
-                                format!("perm-skip-{slot_tag}-{item_id}"),
-                                "Skip",
-                                palette,
-                                move |_, cx| {
-                                    resolve_permission(
-                                        &skip_st,
-                                        &skip_tgt,
-                                        PermissionDecision::DENY,
-                                        cx,
-                                    );
-                                },
-                            )
-                        })
-                        .child(if in_flight {
-                            crate::loading::render_sending_pill(
-                                SharedString::from(format!("perm-submit-{slot_tag}-{item_id}")),
-                                "perm-submit-sending",
-                                "Sending…",
-                                palette,
-                            )
-                        } else {
-                            render_primary_submit_button(
-                                format!("perm-submit-{slot_tag}-{item_id}"),
-                                "Submit",
-                                Some(AssetIcon::CornerDownLeft),
-                                palette,
-                                move |win, cx| {
-                                    if !sub_inp.read(cx).value().trim().is_empty() {
-                                        deny_and_send_alternative(
-                                            &sub_st, &sub_tgt, &sub_inp, win, cx,
-                                        );
-                                    } else {
-                                        resolve_permission(
-                                            &sub_st,
-                                            &sub_tgt,
-                                            active_decision.clone(),
-                                            cx,
-                                        );
-                                    }
-                                },
-                            )
-                        }),
-                ),
+                .child(write_in_row)
+                .child(actions_row),
         )
         .into_any_element()
 }

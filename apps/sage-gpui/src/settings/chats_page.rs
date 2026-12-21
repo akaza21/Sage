@@ -23,7 +23,7 @@ use super::ui::{
     segmented_bar, setting_row, switch_control,
 };
 use crate::loading::{SpinnerSize, render_spinner};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 
 const MAX_DISPLAYED_MODELS: usize = 200;
 
@@ -280,7 +280,16 @@ fn render_new_chat_defaults_card(
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_default_harness(hid.clone(), cx);
                                 }))
-                                .child(harness_brand_icon(harness.brand, 14.0, dot))
+                                .child(harness_mark_tinted(
+                                    &sage_ui_model::HarnessMark::from_harness(
+                                        harness.brand,
+                                        &harness.name,
+                                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
+                                    ),
+                                    14.0,
+                                    dot,
+                                    &palette,
+                                ))
                                 .child(div().text_size(px(12.0)).child(harness.name.clone()))
                                 .when(active, |el| {
                                     el.child(

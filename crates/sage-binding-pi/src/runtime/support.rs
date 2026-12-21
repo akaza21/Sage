@@ -11,6 +11,8 @@ use sage_core::limits::LIMITS;
 use super::PiRuntime;
 use crate::{AdapterOutput, TerminalOutcome};
 
+mod agents;
+pub(super) use agents::PendingAgentCalls;
 mod artifact_stream;
 mod artifacts;
 pub(super) use artifacts::PiArtifactStream;
