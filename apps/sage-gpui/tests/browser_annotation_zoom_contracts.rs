@@ -162,31 +162,6 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
                 .and_then(|t| t.strip_prefix("SY:").and_then(|n| n.parse::<f32>().ok()))
         })
     };
-    let wait_scroll_settled = |vcx: &mut VisualTestContext, mark_selector: &'static str| {
-        let mut last = (
-            read_scroll_y(vcx),
-            vcx.debug_bounds(mark_selector)
-                .map(|b| f32::from(b.origin.y)),
-        );
-        let mut stable_since = Instant::now();
-        let settle_dl = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < settle_dl {
-            pump(vcx);
-            let cur = (
-                read_scroll_y(vcx),
-                vcx.debug_bounds(mark_selector)
-                    .map(|b| f32::from(b.origin.y)),
-            );
-            if cur != last {
-                last = cur;
-                stable_since = Instant::now();
-            } else if stable_since.elapsed() >= Duration::from_millis(250) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        }
-        pump(vcx);
-    };
 
     bp.update_in(&mut vcx, |b, w, cx| {
         b.load_url(format!("http://{addr}/scroll"), w, cx);
@@ -289,14 +264,15 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         if painted_at.is_some() && read_scroll_y(&vcx).is_some_and(|sy| sy >= 100.0) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(15));
     }
     let paint_ms = painted_at.expect("W54-P3-10: wheel burst must paint moved frame");
     assert!(
         paint_ms <= Duration::from_millis(200),
         "W54-P3-10: wheel burst frame must paint within 200 ms (took {paint_ms:?})"
     );
-    wait_scroll_settled(&mut vcx, "browser-annotation-mark-1");
+    std::thread::sleep(Duration::from_millis(220));
+    pump(&mut vcx);
     let sy2 = read_scroll_y(&vcx).expect("OO1: scrollY recorded in document.title");
     assert!(
         sy2 >= 100.0,
@@ -376,7 +352,8 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    wait_scroll_settled(&mut vcx, "browser-annotation-mark-2");
+    std::thread::sleep(Duration::from_millis(250));
+    pump(&mut vcx);
     let sy3 = read_scroll_y(&vcx).expect("OO1: scrollY after smooth ArrowDown");
     assert!(
         sy3 > sy2 + 30.0 && 420.0 - sy3 > 0.0,
