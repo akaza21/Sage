@@ -6,7 +6,6 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Weak, atomic::AtomicBool};
 
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::ClientIntentId;
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_service::{
@@ -62,13 +61,19 @@ impl ChildRunner for GpuiChildRunner {
             &req.chat_id,
             req.binding_id.as_deref(),
         )?;
+        let access_mode = rt.resolve_delegated_access_mode(
+            &req.project_id,
+            &req.chat_id,
+            &binding_id,
+            req.access_mode,
+        );
         let send_req = SendPromptRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
             binding_id,
             model_id: req.model_id,
             effort: req.effort,
-            access_mode: req.access_mode.unwrap_or(SessionAccessMode::ReadOnly),
+            access_mode,
             prompt_text: req.prompt,
             images: Vec::new(),
         };

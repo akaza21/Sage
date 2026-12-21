@@ -114,7 +114,70 @@ pub(super) fn resolve_live_harness_turn_access(
     Some((effective_mode, native_mode))
 }
 
+/// Resolves a binding-admitted `SessionAccessMode` for a delegated child turn or parent wake.
+/// Preserves the parent's persisted/live mode when `requested` is `None` (wake turns), and maps
+/// `ReadOnly` / `WorkspaceWrite` onto the binding's closest safe native mode when the binding has
+/// an explicit native access-mode table (never escalating to `FullAccess`).
+pub(super) fn resolve_delegated_turn_access_mode(
+    rt: &BackendRuntime,
+    project_id: &str,
+    chat_id: &str,
+    binding_id: &str,
+    requested: Option<SessionAccessMode>,
+) -> SessionAccessMode {
+    let base = match requested {
+        Some(mode) => mode,
+        None => {
+            let key = Arc::as_ptr(&rt.inner) as usize;
+            let saved = rt
+                .load_chat_page(project_id, chat_id)
+                .ok()
+                .and_then(|page| page.current_session_id)
+                .and_then(|sid| rt.inner.settings.chat_access(sid.as_str()).ok().flatten());
+            saved
+                .or_else(|| {
+                    rt.inner
+                        .settings
+                        .chat_draft_access(chat_id)
+                        .ok()
+                        .flatten()
+                        .map(|d| d.mode)
+                })
+                .or_else(|| grants().lookup(key, project_id, chat_id).map(|(m, _)| m))
+                .unwrap_or(SessionAccessMode::ReadOnly)
+        }
+    };
+    let native_modes = sage_acp_core::native_access_modes(binding_id);
+    if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
+        return base;
+    }
+    let candidates: &[SessionAccessMode] = match base {
+        SessionAccessMode::ReadOnly => &[SessionAccessMode::Plan, SessionAccessMode::Ask],
+        SessionAccessMode::WorkspaceWrite => {
+            &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask]
+        }
+        SessionAccessMode::AcceptEdits => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
+        SessionAccessMode::Auto => &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask],
+        _ => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|cand| native_modes.iter().any(|m| m.id == *cand))
+        .unwrap_or(SessionAccessMode::Ask)
+}
+
 impl BackendRuntime {
+    /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
+    pub fn resolve_delegated_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: &str,
+        requested: Option<SessionAccessMode>,
+    ) -> SessionAccessMode {
+        resolve_delegated_turn_access_mode(self, project_id, chat_id, binding_id, requested)
+    }
     /// Atomically assigns the next click-order sequence number and updates the in-memory live
     /// harness-turn access grant immediately on the caller thread (zero I/O).
     pub fn begin_access_mode_update(

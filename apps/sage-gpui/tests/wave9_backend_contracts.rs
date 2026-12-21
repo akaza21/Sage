@@ -197,6 +197,49 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
     );
     assert_ne!(rows[0].state_reason.as_deref(), Some("bindingMissing"));
 
+    // Delegated child access mode maps ReadOnly onto safe Plan mode on native-mode bindings
+    // (Claude SDK, Antigravity ACP) while keeping ReadOnly on Codex/Pi, and parent wakes (None)
+    // preserve the parent session's saved access mode.
+    for (binding, req_mode, expected) in [
+        (
+            "claude-code-sdk",
+            Some(SessionAccessMode::ReadOnly),
+            SessionAccessMode::Plan,
+        ),
+        (
+            "antigravity-acp",
+            Some(SessionAccessMode::ReadOnly),
+            SessionAccessMode::Plan,
+        ),
+        (
+            "codex-app-server",
+            Some(SessionAccessMode::ReadOnly),
+            SessionAccessMode::ReadOnly,
+        ),
+        (
+            "pi-rpc",
+            Some(SessionAccessMode::ReadOnly),
+            SessionAccessMode::ReadOnly,
+        ),
+    ] {
+        assert_eq!(
+            rt2.resolve_delegated_access_mode(&project_id, &child_id, binding, req_mode),
+            expected,
+            "binding={binding}"
+        );
+    }
+    rt2.set_chat_access_mode(
+        &project_id,
+        &parent_id,
+        Some("claude-code-sdk"),
+        SessionAccessMode::Auto,
+    )
+    .expect("set parent auto");
+    assert_eq!(
+        rt2.resolve_delegated_access_mode(&project_id, &parent_id, "claude-code-sdk", None),
+        SessionAccessMode::Auto
+    );
+
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
 }
