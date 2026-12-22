@@ -340,6 +340,17 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
+    // 0. Platform-safe microphone permission status and zero-idle-worker idempotent stop contracts.
+    let perm = runtime.microphone_permission_status();
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(perm, sage_voice::MicrophonePermissionStatus::SystemManaged);
+    #[cfg(target_os = "macos")]
+    assert_ne!(perm, sage_voice::MicrophonePermissionStatus::SystemManaged);
+    assert!(!runtime.has_active_voice_worker());
+    runtime.stop_voice_dictation(false);
+    runtime.stop_voice_dictation(true);
+    assert!(!runtime.has_active_voice_worker());
+
     // 1. Missing voice models deep-links directly to Settings -> Voice (not Appearance).
     vcx.update(|_, cx| {
         state.update(cx, |s, cx| {
@@ -910,9 +921,10 @@ fn voice_worker_session_survives_capture_glitches_until_stopped() {
     use sage_voice::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
     use std::process::{Command, Stdio};
 
-    if sage_voice::list_input_devices()
-        .unwrap_or_default()
-        .is_empty()
+    if sage_voice::ensure_microphone_permission_for_capture().is_err()
+        || sage_voice::list_input_devices()
+            .unwrap_or_default()
+            .is_empty()
     {
         return;
     }
@@ -926,28 +938,54 @@ fn voice_worker_session_survives_capture_glitches_until_stopped() {
     let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let reader = std::thread::spawn(move || {
         let mut events = Vec::new();
+        let mut ended_count = 0usize;
         while let Ok(Some(ev)) = read_frame::<WorkerEvent>(&mut stdout) {
-            let ended = matches!(ev, WorkerEvent::SessionEnded { .. });
+            if matches!(ev, WorkerEvent::SessionEnded { .. }) {
+                ended_count += 1;
+            }
             events.push(ev);
-            if ended {
+            if ended_count >= 2 {
                 break;
             }
         }
         events
     });
-    let session_id = || "contract-session".to_owned();
-    let start = WorkerCommand::StartSession {
-        session_id: session_id(),
-        device_id: None,
-    };
-    write_frame(&mut stdin, &start).unwrap();
+    // Session 1: verify live capture survives glitches and Stop (flush=true) releases the mic.
+    let s1 = "contract-session-1".to_owned();
+    write_frame(
+        &mut stdin,
+        &WorkerCommand::StartSession {
+            session_id: s1.clone(),
+            device_id: None,
+        },
+    )
+    .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2500));
-    let stop = WorkerCommand::StopSession {
-        session_id: session_id(),
-        flush: false,
-    };
-    // A worker that already ended the session may have closed stdin; the events decide.
-    let _ = write_frame(&mut stdin, &stop);
+    let _ = write_frame(
+        &mut stdin,
+        &WorkerCommand::StopSession {
+            session_id: s1,
+            flush: true,
+        },
+    );
+    // Session 2: verify repeat start on the same worker re-acquires cleanly and Cancel releases.
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let s2 = "contract-session-2".to_owned();
+    let _ = write_frame(
+        &mut stdin,
+        &WorkerCommand::StartSession {
+            session_id: s2.clone(),
+            device_id: None,
+        },
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let _ = write_frame(
+        &mut stdin,
+        &WorkerCommand::StopSession {
+            session_id: s2,
+            flush: false,
+        },
+    );
     let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
     let events = reader.join().unwrap();
     let _ = child.kill();
@@ -961,9 +999,16 @@ fn voice_worker_session_survives_capture_glitches_until_stopped() {
         levels >= 20,
         "expected ~30 Hz audio levels for 2.5 s, got {levels}"
     );
-    assert!(
-        matches!(events.last(), Some(WorkerEvent::SessionEnded { reason, .. }) if reason == "cancelled"),
-        "session must end only on Stop, got {:?}",
-        events.last()
+    let ended: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            WorkerEvent::SessionEnded { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ended,
+        vec!["stopped", "cancelled"],
+        "expected flush stop then cancel stop, got {ended:?}"
     );
 }

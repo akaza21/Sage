@@ -4,6 +4,7 @@ mod download;
 mod download_http;
 mod error;
 mod manifest;
+mod permission;
 mod pipeline;
 mod protocol;
 mod resample;
@@ -20,6 +21,10 @@ pub use manifest::{
     ModelFileSpec, OrtRuntimeSpec, PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID,
     PARAKEET_V3_FILES, VoicePaths, current_ort_runtime_spec, file_matches_size, hex_lower,
     is_allowed_download_host, total_disk_bytes, total_download_bytes, verify_file_digest,
+};
+pub use permission::{
+    MicrophonePermissionStatus, ensure_microphone_permission_for_capture,
+    preflight_microphone_permission, query_microphone_permission, request_microphone_permission,
 };
 pub use pipeline::{
     PRE_LOAD_MAX_SAMPLES, PRE_LOAD_MAX_SECONDS, PreLoadBuffer, WAVEFORM_NOISE_FLOOR,

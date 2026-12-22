@@ -327,7 +327,7 @@ pub(super) fn render_pinned_apps(
         );
     }
     for (idx, app) in pinned_apps.iter().take(8).enumerate() {
-        let url = app.url.clone();
+        let (app_id, url, scope) = (app.id.clone(), app.url.clone(), app.scope);
         let ent = cx.entity();
         section = section.child(
             popover_menu_row_shell(SharedString::from(format!("rp-nt-pin-{idx}")), p)
@@ -336,8 +336,10 @@ pub(super) fn render_pinned_apps(
                 .gap(px(10.0))
                 .rounded(px(8.0))
                 .on_click(move |_, window, cx| {
-                    let target = url.clone();
-                    ent.update(cx, |pane, cx| pane.open_browser_url(target, window, cx));
+                    let (aid, target) = (app_id.clone(), url.clone());
+                    ent.update(cx, |pane, cx| {
+                        pane.open_pinned_app(aid, target, scope, window, cx)
+                    });
                 })
                 .child(render_site_favicon(Some(&app.url), 14.0, p.text_muted))
                 .child(

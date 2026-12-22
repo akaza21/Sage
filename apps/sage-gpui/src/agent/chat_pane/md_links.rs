@@ -20,6 +20,21 @@ use sage_domain::resource::ResourceRef;
 use crate::state::WorkbenchState;
 
 const MAX_LINK_CACHE_ENTRIES: usize = 512;
+const MAX_MAILTO_BYTES: usize = 2048;
+
+fn is_valid_mailto_url(raw: &str) -> bool {
+    raw.len() <= MAX_MAILTO_BYTES
+        && !raw.chars().any(char::is_control)
+        && !raw
+            .as_bytes()
+            .windows(3)
+            .any(|w| w[0] == b'%' && w[1] == b'0' && matches!(w[2], b'a' | b'A' | b'd' | b'D'))
+        && raw
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mailto:"))
+        && !raw[7..].trim().is_empty()
+        && url::Url::parse(raw).is_ok()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownLinkTarget {
@@ -54,14 +69,26 @@ pub fn classify_markdown_link(
     roots: &[(String, PathBuf)],
     active_is_private: bool,
 ) -> MarkdownLinkTarget {
+    if raw_url.chars().any(char::is_control) {
+        return MarkdownLinkTarget::Dead;
+    }
     let trimmed = raw_url.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return MarkdownLinkTarget::Dead;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
-    {
-        return MarkdownLinkTarget::WebUrl(trimmed.to_owned());
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return match crate::browser::validate_and_normalize_url(trimmed) {
+            Ok(parsed) => MarkdownLinkTarget::WebUrl(parsed.to_string()),
+            Err(_) => MarkdownLinkTarget::Dead,
+        };
+    }
+    if lower.starts_with("mailto:") {
+        return if is_valid_mailto_url(trimmed) {
+            MarkdownLinkTarget::WebUrl(trimmed.to_owned())
+        } else {
+            MarkdownLinkTarget::Dead
+        };
     }
     if lower.starts_with("javascript:") || lower.starts_with("data:") {
         return MarkdownLinkTarget::Dead;
@@ -255,7 +282,9 @@ pub fn handle_markdown_link_click(raw_url: &str, state: &Entity<WorkbenchState>,
     match resolve_cached_link(raw_url, state, cx) {
         MarkdownLinkTarget::WebUrl(url) => {
             if url.to_ascii_lowercase().starts_with("mailto:") {
-                cx.open_url(&url);
+                if is_valid_mailto_url(&url) {
+                    cx.open_url(&url);
+                }
             } else {
                 state.update(cx, |s, cx| s.open_or_focus_browser_url(url, cx));
             }

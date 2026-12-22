@@ -7,12 +7,12 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{Ordering, compiler_fence};
 use std::time::{Duration, Instant};
 
 use sage_browser::{BwListItem, OpFieldValue, OpListItem, PasswordSecret, RbwRawItem};
+use sage_core::text::wipe_bytes;
 #[cfg(unix)]
-use sage_process::process_group::{self, ProcessGroup};
+use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]
 use sage_process::process_tree::ProcessTree;
 use url::Url;
@@ -122,14 +122,6 @@ pub fn exact_autofill_origin(page_url: &str) -> Option<(String, String)> {
     (origin != "null").then_some((origin, host))
 }
 
-fn wipe_slice(bytes: &mut [u8]) {
-    for byte in bytes {
-        // SAFETY: Each reference points to valid initialized memory inside `bytes`.
-        unsafe { std::ptr::write_volatile(byte, 0) };
-    }
-    compiler_fence(Ordering::SeqCst);
-}
-
 struct WipeBytes(Vec<u8>);
 
 impl WipeBytes {
@@ -149,7 +141,7 @@ impl WipeBytes {
 
 impl Drop for WipeBytes {
     fn drop(&mut self) {
-        wipe_slice(&mut self.0);
+        wipe_bytes(&mut self.0);
     }
 }
 
@@ -162,13 +154,13 @@ fn read_bounded_wiped(mut reader: impl Read) -> WipeBytes {
             Ok(0) => break,
             Ok(n) => {
                 out.extend_wiped(&chunk[..n]);
-                wipe_slice(&mut chunk[..n]);
+                wipe_bytes(&mut chunk[..n]);
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
-    wipe_slice(&mut chunk);
+    wipe_bytes(&mut chunk);
     out
 }
 

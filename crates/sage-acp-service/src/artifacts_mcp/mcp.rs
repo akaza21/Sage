@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::ARTIFACTS_MCP_SERVER_NAME;
 
-const SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. ALWAYS call sage_create_artifact with kind 'mermaid', 'svg', or 'html' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode text boxes, and use 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables. Use sage_update_artifact or sage_patch_artifact to publish v2..vN revisions, and sage_list_artifacts / sage_read_artifact to inspect artifacts and unresolved user highlight annotations.";
+const SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. ALWAYS call sage_create_artifact with kind 'mermaid', 'svg', or 'html' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode text boxes, and use 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables. HTML artifacts run offline with auto-synced Light/Dark CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Use sage_update_artifact or sage_patch_artifact to publish v2..vN revisions, and sage_list_artifacts / sage_read_artifact to inspect artifacts and unresolved user highlight annotations.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactsPortError {
@@ -164,10 +164,10 @@ pub fn artifacts_mcp_tools() -> Vec<Value> {
                     "title": { "type": "string", "description": format!("Artifact title (max {MAX_TITLE_BYTES} B).") },
                     "kind": {
                         "type": "string",
-                        "enum": ["markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"],
-                        "description": "Use 'mermaid', 'svg', or 'html' for diagrams and visual layouts instead of ASCII boxes."
+                        "enum": super::widget_schema::create_artifact_kind_enum(),
+                        "description": "Use 'widget' for native KPIs/charts/tables/tabs/checklists, or 'mermaid', 'svg', or 'html' for diagrams and custom visual layouts instead of ASCII boxes."
                     },
-                    "content": { "type": "string", "description": format!("UTF-8 artifact payload (max {MAX_CONTENT_BYTES} B).") },
+                    "content": { "type": "string", "description": super::widget_schema::create_artifact_content_description() },
                     "summary": { "type": "string", "description": format!("Optional 1-line summary (max {MAX_SUMMARY_BYTES} B).") },
                     "language": { "type": "string", "description": "Optional language tag for code artifacts (e.g. rust, typescript, sql)." },
                     "actionable": { "type": "boolean", "description": "Mark executable plans as actionable." },
@@ -277,7 +277,7 @@ impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
                 "protocolVersion": envelope.negotiated_protocol_version(),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": ARTIFACTS_MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": SERVER_INSTRUCTIONS
+                "instructions": format!("{SERVER_INSTRUCTIONS} {}", super::widget_schema::WIDGET_SERVER_INSTRUCTION)
             }),
             "ping" => json!({}),
             "tools/list" => json!({ "tools": artifacts_mcp_tools() }),

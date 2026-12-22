@@ -132,6 +132,12 @@ pub fn validate_and_normalize_url(raw: &str) -> Result<Url, String> {
             parsed.scheme()
         ));
     }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || authority_contains_at(&candidate)
+    {
+        return Err("URLs with embedded credentials (userinfo) are not allowed.".to_owned());
+    }
     if parsed.host_str().is_none() {
         return Err("URL must include a valid host.".to_owned());
     }
@@ -140,4 +146,15 @@ pub fn validate_and_normalize_url(raw: &str) -> Result<Url, String> {
         return Err("URL contains disallowed characters.".to_owned());
     }
     Ok(parsed)
+}
+
+fn authority_contains_at(url: &str) -> bool {
+    let Some((_, after_scheme)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = after_scheme
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or("");
+    authority.contains('@')
 }

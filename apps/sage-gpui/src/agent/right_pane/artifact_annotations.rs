@@ -3,7 +3,7 @@
 //! drawer and inline highlight marks live in `artifact_comments`.
 
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gpui::{
@@ -16,12 +16,13 @@ use sage_core::time::now_millis;
 use crate::agent::chat_pane::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, AnnotationItem, AnnotationStore,
     NewAnnotation, SelectionPopoverCallbacks, SelectionSource, TextSelectionAnchor,
-    quote_selection_to_active_composer, render_selection_popover,
+    render_selection_popover, stage_citation_chip_in_composer,
 };
 use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, SelectionCapture, SelectionScope, format_selection_anchor,
     link_annotation_marks, occurrence_index_for_range,
 };
+use crate::state::{CitationSource, ComposerCitationMeta};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
@@ -53,14 +54,12 @@ pub(super) struct ArtifactAnnotationsState {
     pub(super) persist_task: Option<Task<()>>,
     /// Set when an `ArtifactsChanged` reload was deferred until `persist_queue` finishes draining.
     pub(super) deferred_db_sync: bool,
-    /// Last feedback block staged into the composer draft per `(chat_id, artifact_id)`.
-    pub(super) staged_composer_blocks: HashMap<(String, String), String>,
     /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
     pub(super) focused_id: Option<String>,
     pub(super) focus_nonce: usize,
+    /// Raw browser selection text (`\n`/`\t` preserved) for HTML sandbox Copy / Ask Sage.
+    pub(super) sandbox_copy_text: Option<String>,
 }
-
-const MAX_STAGED_COMPOSER_BLOCKS: usize = 32;
 
 impl ArtifactAnnotationsState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
@@ -76,23 +75,14 @@ impl ArtifactAnnotationsState {
             persist_queue: VecDeque::new(),
             persist_task: None,
             deferred_db_sync: false,
-            staged_composer_blocks: HashMap::new(),
             focused_id: None,
             focus_nonce: 0,
+            sandbox_copy_text: None,
         }
     }
 
     pub(super) fn has_pending_db_ops(&self) -> bool {
         self.persist_task.is_some() || !self.persist_queue.is_empty()
-    }
-
-    pub(super) fn record_staged_composer_block(&mut self, key: (String, String), block: String) {
-        if !self.staged_composer_blocks.contains_key(&key)
-            && self.staged_composer_blocks.len() >= MAX_STAGED_COMPOSER_BLOCKS
-        {
-            self.staged_composer_blocks.clear();
-        }
-        self.staged_composer_blocks.insert(key, block);
     }
 
     pub(super) fn sync_from_db(&mut self, rows: &[ArtifactAnnotation]) {
@@ -105,8 +95,8 @@ impl ArtifactAnnotationsState {
         self.editing_id = None;
         self.show_resolved = false;
         self.deferred_db_sync = false;
-        self.staged_composer_blocks.clear();
         self.focused_id = None;
+        self.sandbox_copy_text = None;
     }
 
     pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
@@ -127,6 +117,26 @@ impl ArtifactAnnotationsState {
             .into_iter()
             .cloned()
             .collect()
+    }
+
+    pub(super) fn pending_mark_for(
+        &self,
+        artifact_id: &str,
+        cx: &App,
+    ) -> Option<crate::agent::chat_pane::selectable_md::AnnotationMark> {
+        let a = self.composer.as_ref()?.read(cx).anchor();
+        (a.target_id == artifact_id && !a.quote.trim().is_empty()).then(|| {
+            crate::agent::chat_pane::selectable_md::AnnotationMark {
+                id: "__pending__".to_owned(),
+                quote: a.quote.clone(),
+                comment: "Adding comment…".to_owned(),
+                meta: "Selected text".to_owned(),
+                occurrence: crate::agent::chat_pane::selectable_md::occurrence_from_anchor(
+                    &a.anchor_label,
+                ),
+                kind: crate::agent::chat_pane::selectable_md::AnnotationMarkKind::PendingHighlight,
+            }
+        })
     }
 }
 
@@ -202,11 +212,12 @@ impl AgentRightPane {
         };
         let ent = cx.entity().downgrade();
         let (cap_c, art_c) = (capture.clone(), sel.clone());
-        let (q_a, t_a, q_cp) = (
-            capture.selected_text.clone(),
-            sel.title.clone(),
-            capture.selected_text.clone(),
-        );
+        let raw_sel = self
+            .artifact_annotations
+            .sandbox_copy_text
+            .clone()
+            .unwrap_or_else(|| capture.selected_text.clone());
+        let (q_a, t_a, id_a, q_cp) = (raw_sel.clone(), sel.title.clone(), sel.id.clone(), raw_sel);
         render_selection_popover(
             "rp-art",
             &anchor,
@@ -226,16 +237,37 @@ impl AgentRightPane {
                 }),
                 on_ask_sage: on_pane(&ent, move |pane, _, cx| {
                     pane.artifact_editor.active_selection = None;
+                    pane.artifact_annotations.sandbox_copy_text = None;
                     ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
-                    quote_selection_to_active_composer(&pane.state, &q_a, Some(&t_a), cx);
-                    toast(&pane.state, "Quoted selection in composer.", false, cx);
+                    if stage_citation_chip_in_composer(
+                        &pane.state,
+                        None,
+                        ComposerCitationMeta {
+                            source: CitationSource::Artifact,
+                            quote: q_a.clone(),
+                            comment: None,
+                            source_label: Some(t_a.clone()),
+                            message_id: None,
+                            artifact_id: Some(id_a.clone()),
+                            occurrence: 0,
+                            anchor_pos: None,
+                            anchor_scroll_y: None,
+                        },
+                        cx,
+                    )
+                    .is_some()
+                    {
+                        toast(&pane.state, "Added citation to composer.", false, cx);
+                    }
                     cx.notify();
                 }),
                 on_copy: on_pane(&ent, move |pane, _, cx| {
                     pane.artifact_editor.active_selection = None;
+                    pane.artifact_annotations.sandbox_copy_text = None;
                     ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
                     pane.artifact_editor.open_menu = None;
                     copy_and_toast(&pane.state, q_cp.clone(), "Copied selection.", cx);
+                    cx.notify();
                 }),
             },
         )
@@ -251,6 +283,7 @@ impl AgentRightPane {
     ) {
         self.pin_active_artifact(cx);
         self.artifact_editor.active_selection = None;
+        self.artifact_annotations.sandbox_copy_text = None;
         self.artifact_editor.open_menu = None;
         ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
 
@@ -290,20 +323,23 @@ impl AgentRightPane {
                 anchor,
                 AnnotationComposerCallbacks {
                     on_save: Rc::new(move |saved_anchor, comment, _, cx| {
-                        let _ = ent_save.update(cx, |pane, cx| {
-                            pane.save_artifact_annotation(
-                                saved_anchor,
-                                comment,
-                                active_version,
-                                from_db,
-                                cx,
-                            );
-                        });
+                        ent_save
+                            .update(cx, |pane, cx| {
+                                pane.save_artifact_annotation(
+                                    saved_anchor,
+                                    comment,
+                                    active_version,
+                                    from_db,
+                                    cx,
+                                )
+                            })
+                            .unwrap_or(false)
                     }),
                     on_cancel: on_pane(&ent, |pane, _, cx| {
                         pane.artifact_annotations.composer = None;
                         cx.notify();
                     }),
+                    on_delete: None,
                 },
                 window,
                 cx,
@@ -320,9 +356,9 @@ impl AgentRightPane {
         active_version: u32,
         from_db: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.can_enqueue_annotation_db_op(from_db, cx) {
-            return;
+            return false;
         }
         let added = match self.artifact_annotations.store.add(NewAnnotation {
             target_id: anchor.target_id,
@@ -336,7 +372,7 @@ impl AgentRightPane {
             Ok(item) => item,
             Err(msg) => {
                 toast(&self.state, msg, true, cx);
-                return;
+                return false;
             }
         };
         self.artifact_annotations.composer = None;
@@ -344,5 +380,6 @@ impl AgentRightPane {
             self.persist_add_annotation_async(&added, active_version, cx);
         }
         cx.notify();
+        true
     }
 }

@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand,
-    WorkerEvent, current_ort_runtime_spec, delete_all_artifacts, download_all_artifacts,
-    list_input_devices, read_frame, write_frame,
+    MicrophonePermissionStatus, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice,
+    VoicePaths, WorkerCommand, WorkerEvent, current_ort_runtime_spec, delete_all_artifacts,
+    download_all_artifacts, list_input_devices, preflight_microphone_permission,
+    query_microphone_permission, read_frame, request_microphone_permission, write_frame,
 };
 use tokio::sync::broadcast;
 
@@ -132,6 +133,10 @@ impl VoiceManager {
         if !paths.is_ready_fast(ort) {
             return Err("Download offline voice models in Settings -> Voice first.".into());
         }
+        preflight_microphone_permission(query_microphone_permission(), || {
+            request_microphone_permission(None)
+        })
+        .map_err(|err| err.to_string())?;
         self.stop_dictation(false);
 
         let exe = std::env::current_exe()
@@ -240,7 +245,6 @@ impl VoiceManager {
                             last_error = Some(message);
                         }
                         WorkerEvent::SessionEnded { .. } => break,
-                        WorkerEvent::Devices { .. } => {}
                     }
                 }
                 {
@@ -346,6 +350,10 @@ impl super::BackendRuntime {
 
     pub fn voice_input_devices(&self) -> Vec<VoiceInputDevice> {
         list_input_devices().unwrap_or_default()
+    }
+
+    pub fn microphone_permission_status(&self) -> MicrophonePermissionStatus {
+        query_microphone_permission()
     }
 
     pub fn start_voice_download(&self) -> Result<(), String> {

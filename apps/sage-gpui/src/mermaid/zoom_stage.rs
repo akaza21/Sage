@@ -6,25 +6,31 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Entity, ImageSource, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
-    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
-use super::normalize::ViewportRasterPlan;
-use super::raster::CachedDiagram;
 use super::stage_interactions::{
     StageInteractionState, hit_intrinsic_center_at, wrap_stage_interactions,
 };
-use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
-use super::zoom_pan::{
-    ZoomControlsSpec, ZoomPanState, artifact_stage_height, render_zoom_controls,
-};
+use super::zoom_controls::{ZoomControlsSpec, render_zoom_controls};
+use super::zoom_pan::{ZoomPanState, artifact_stage_height};
 use crate::theme::SagePalette;
 
 pub(super) const STAGE_FIT_PAD_PX: f32 = 12.0;
+type StageClampCtx = (f32, f32, f32, f32, Option<f32>);
+
+fn end_stage_drag(st: &Entity<ZoomStageState>, cx: &mut App) {
+    st.update(cx, |s, cx| {
+        if s.viewport.dragging {
+            s.viewport.end_drag();
+            cx.notify();
+        }
+    });
+}
 
 /// Window-scoped zoom/pan state plus measured viewport bounds and hover/click interaction state.
 #[derive(Default)]
@@ -34,6 +40,7 @@ pub struct ZoomStageState {
     pub discrete_zoom_gen: u64,
     pub(super) last_viewport_discrete_gen: Cell<u64>,
     pub interaction: StageInteractionState,
+    last_clamp_ctx: Cell<Option<StageClampCtx>>,
 }
 
 impl ZoomStageState {
@@ -46,6 +53,14 @@ impl ZoomStageState {
 
     pub fn bump_discrete_zoom(&mut self) {
         self.discrete_zoom_gen = self.discrete_zoom_gen.wrapping_add(1);
+    }
+
+    fn reclamp_after_discrete_zoom(&mut self) {
+        if let Some((bw, bh, dvw, dvh, max_h)) = self.last_clamp_ctx.get() {
+            let (vw, vh) = stage_dims(self.bounds.get(), (dvw, dvh));
+            let next_vh = max_h.map_or(vh, |m| artifact_stage_height(bh * self.viewport.zoom, m));
+            self.viewport.clamp_pan(bw, bh, vw, next_vh);
+        }
     }
 }
 
@@ -64,12 +79,16 @@ pub struct ZoomStageOptions {
 
 fn zoom_btn_action(
     st: &Entity<ZoomStageState>,
+    reclamp: bool,
     f: impl Fn(&mut ZoomPanState) + 'static,
 ) -> impl Fn(&mut App) + 'static {
     let st = st.clone();
     move |cx| {
         st.update(cx, |s, cx| {
             f(&mut s.viewport);
+            if reclamp {
+                s.reclamp_after_discrete_zoom();
+            }
             s.interaction.just_focused_from_fit = false;
             s.interaction.clear_hover();
             s.bump_discrete_zoom();
@@ -94,10 +113,10 @@ pub fn render_stage_zoom_controls(
             effective_scale,
             palette: p,
         },
-        zoom_btn_action(stage_state, move |v| v.zoom_out_from(effective_scale)),
-        zoom_btn_action(stage_state, |v| v.reset_to_100()),
-        zoom_btn_action(stage_state, move |v| v.zoom_in_from(effective_scale)),
-        zoom_btn_action(stage_state, |v| v.reset_fit()),
+        zoom_btn_action(stage_state, true, move |v| v.zoom_out_from(effective_scale)),
+        zoom_btn_action(stage_state, false, |v| v.reset_to_100()),
+        zoom_btn_action(stage_state, true, move |v| v.zoom_in_from(effective_scale)),
+        zoom_btn_action(stage_state, false, |v| v.reset_fit()),
     )
 }
 
@@ -168,8 +187,16 @@ pub fn render_zoom_stage(
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
+    let ((base_w, base_h), (def_vw, def_vh)) = (opts.base_size, opts.default_viewport);
     let (vp, bounds_cell, stage_content, callout_card, can_focus_hover, eff_scale) = {
         let st = stage_state.read(cx);
+        st.last_clamp_ctx.set(Some((
+            base_w,
+            base_h,
+            def_vw,
+            def_vh,
+            opts.max_stage_height_px,
+        )));
         let eff = opts.effective_scale.unwrap_or(st.viewport.zoom);
         let sz = stage_dims(st.bounds.get(), opts.default_viewport);
         let (sc, cc, cf) = wrap_stage_interactions(
@@ -183,7 +210,6 @@ pub fn render_zoom_stage(
         );
         (st.viewport, st.bounds.clone(), sc, cc, cf, eff)
     };
-    let ((base_w, base_h), (def_vw, def_vh)) = (opts.base_size, opts.default_viewport);
     let [s_sc, s_dn, s_mv, s_up, s_out, s_hv] = std::array::from_fn(|_| stage_state.clone());
     let [b_sc, b_mv, b_up] = std::array::from_fn(|_| bounds_cell.clone());
     let (hi_mv, hi_up) = (opts.hit_index.clone(), opts.hit_index.clone());
@@ -336,12 +362,7 @@ pub fn render_zoom_stage(
             });
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            s_out.update(cx, |s, cx| {
-                if s.viewport.dragging {
-                    s.viewport.end_drag();
-                    cx.notify();
-                }
-            });
+            end_stage_drag(&s_out, cx)
         })
         .when_some(backdrop, |d, bg| d.child(bg))
         .child(crate::popover::bounds_tracker(bounds_cell))
@@ -363,60 +384,4 @@ pub fn render_zoom_stage(
         .when_some(callout_card, |d, card| d.child(card))
         .when_some(overlay, |d, ov| d.child(ov))
         .into_any_element()
-}
-
-/// Layout parameters for rendering a framed Artifact Pane diagram zoom stage.
-pub(super) struct ArtifactZoomStageSpec {
-    pub vspec: super::normalize::ViewportRasterSpec,
-    pub plan: ViewportRasterPlan,
-    pub max_stage_h: f32,
-}
-
-/// Renders a framed interactive zoom/pan stage for an Artifact-pane diagram entry, sizing the
-/// painted image box to `(plan.display_w, plan.display_h)` for exact 1:1 device-pixel lock.
-pub(super) fn render_diagram_zoom_stage(
-    id: &str,
-    entry: CachedDiagram,
-    stage: ArtifactZoomStageSpec,
-    stage_state: &Entity<ZoomStageState>,
-    p: SagePalette,
-    cx: &App,
-) -> AnyElement {
-    let ArtifactZoomStageSpec {
-        vspec,
-        plan,
-        max_stage_h,
-    } = stage;
-    let sz = entry.render_image.size(0);
-    let crop = entry.crop.map(|rect| ViewportImageCrop {
-        rect,
-        effective_scale: plan.shown_scale,
-        scale_factor: vspec.scale_factor,
-        img_px: (sz.width.0, sz.height.0),
-    });
-    let pic = render_image_with_optional_overlay(
-        format!("{id}-stage-img"),
-        ImageSource::Render(entry.render_image),
-        (plan.display_w, plan.display_h),
-        crop,
-        entry.text_overlay.map(|ov| (ov, plan.bold_small_text)),
-    );
-    render_zoom_stage(
-        ZoomStageOptions {
-            id: id.to_owned(),
-            fixed_height_px: Some(vspec.stage_h),
-            max_stage_height_px: Some(max_stage_h),
-            base_size: (entry.width.max(1.0), entry.height.max(1.0)),
-            default_viewport: (vspec.stage_w, vspec.stage_h),
-            show_floating_controls: true,
-            fit_padding_px: STAGE_FIT_PAD_PX,
-            effective_scale: Some(plan.shown_scale),
-            hit_index: entry.hit_index,
-        },
-        stage_state,
-        pic,
-        None,
-        p,
-        cx,
-    )
 }

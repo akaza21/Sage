@@ -357,6 +357,14 @@ pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool
     true
 }
 
+/// Returns the persistent Chromium profile directory of the currently live shared host, if any.
+pub(super) fn live_shared_host_profile_dir() -> Option<PathBuf> {
+    let host = lock(&SHARED_HOST).upgrade()?;
+    let target = lock(&host.target);
+    (!target.ephemeral_profile && !target.profile_dir.as_os_str().is_empty())
+        .then(|| target.profile_dir.clone())
+}
+
 pub(super) fn acquire_shared_host_tab(
     binary: &Path,
     width: u32,
@@ -390,10 +398,12 @@ pub(super) fn acquire_shared_host_tab(
     let target = spawn_headless_target(binary, w, h, Some(display_scale), None, Some(profile))?;
     let bus = Arc::clone(&target.bus);
     let version_info = target.version_info.clone();
+    let cache_dir = (!target.ephemeral_profile).then_some(target.profile_dir.as_path());
     // W53-P2-3 / W54-P3-6 / W55-P3-5: fail closed with short backoff before switching staging.
-    let client_identity = super::chromium_launch::probe_startup_identity(&bus, &version_info)
-        .inspect(|_| *lock(&LAST_PROBE_FAILURE) = None)
-        .inspect_err(|_| *lock(&LAST_PROBE_FAILURE) = Some(Instant::now()))?;
+    let client_identity =
+        super::chromium_launch::probe_startup_identity(&bus, binary, cache_dir, &version_info)
+            .inspect(|_| *lock(&LAST_PROBE_FAILURE) = None)
+            .inspect_err(|_| *lock(&LAST_PROBE_FAILURE) = Some(Instant::now()))?;
     let download_host_gen = super::downloads::configure_download_staging(
         download_staging_dir.clone(),
         Some(Arc::downgrade(&bus)),

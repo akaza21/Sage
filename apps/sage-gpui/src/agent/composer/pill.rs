@@ -15,6 +15,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessBrand;
 
 use super::attachments::{render_attachments_row, render_chips_row};
+use super::citation_chips::{CitationChipsRowProps, render_citation_chips_row};
 use super::context_popover::render_context_ring;
 use super::pill_tail::{PillTailProps, render_composer_pill_tail};
 use super::voice_bar::{
@@ -25,7 +26,7 @@ use crate::state::{
     ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
     WorkbenchState, classify_clipboard_paste,
 };
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::Labeled as _;
 
 pub(super) struct PillProps<'a> {
@@ -46,6 +47,8 @@ pub(super) struct PillProps<'a> {
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
     pub harness_status: Option<String>,
+    pub harness_name: &'a str,
+    pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
     pub model_name: String,
@@ -132,6 +135,9 @@ pub(super) fn render_composer_pill(
         )
     });
 
+    let has_citation_chips = props.chips.iter().any(|c| c.citation.is_some());
+    let has_other_chips = props.chips.iter().any(|c| c.citation.is_none());
+
     v_flex()
         .w_full()
         .rounded(px(18.0))
@@ -139,6 +145,20 @@ pub(super) fn render_composer_pill(
         .border_1()
         .border_color(card_border)
         .shadow_sm()
+        .when(has_citation_chips, |d| {
+            d.child(render_citation_chips_row(
+                &CitationChipsRowProps {
+                    chips: props.chips,
+                    chat_key: props.chat_key,
+                    slot_tag,
+                    narrow: props.narrow,
+                    popover_open: ghost_active(ComposerPopover::Citations),
+                },
+                state,
+                composer,
+                palette,
+            ))
+        })
         .when(!props.attachments.is_empty(), |d| {
             d.child(render_attachments_row(
                 props.attachments,
@@ -148,7 +168,7 @@ pub(super) fn render_composer_pill(
                 palette,
             ))
         })
-        .when(!props.chips.is_empty(), |d| {
+        .when(has_other_chips, |d| {
             d.child(render_chips_row(
                 props.chips,
                 props.chat_key,
@@ -257,10 +277,15 @@ pub(super) fn render_composer_pill(
                                     c.toggle_popover(ComposerPopover::Model, win, cx);
                                 });
                             })
-                            .child(harness_brand_icon(
-                                props.harness_brand,
+                            .child(harness_mark_tinted(
+                                &sage_ui_model::HarnessMark::from_harness(
+                                    props.harness_brand,
+                                    props.harness_name,
+                                    props.harness_id,
+                                ),
                                 16.0,
                                 props.harness_dot,
+                                palette,
                             ))
                             .child(
                                 div()

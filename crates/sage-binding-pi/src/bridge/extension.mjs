@@ -151,13 +151,28 @@ export default function sageBridge(pi) {
     "sage_read_artifact",
     "sage_list_artifacts",
   ];
+  const agentTools = [
+    "sage_list_harnesses",
+    "sage_spawn_subthread",
+    "sage_message_subthread",
+    "sage_list_subthreads",
+    "sage_read_subthread",
+    "sage_wait_subthread",
+    "sage_cancel_subthread",
+  ];
   pi.on("tool_call", async (event, ctx) => {
     const tool = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (
       (tool?.sourceInfo?.path === source &&
-        ["read", "write", "edit", "bash", "todo", ...artifactTools].includes(
-          event.toolName,
-        )) ||
+        [
+          "read",
+          "write",
+          "edit",
+          "bash",
+          "todo",
+          ...artifactTools,
+          ...agentTools,
+        ].includes(event.toolName)) ||
       (["read", "grep", "find", "ls"].includes(event.toolName) &&
         tool?.sourceInfo?.path === `builtin:${event.toolName}`)
     )
@@ -368,7 +383,7 @@ export default function sageBridge(pi) {
       const specs = [
         [
           "sage_create_artifact",
-          "Create a rich local artifact in Sage (markdown, mermaid, svg, html, csv, code, image, audio, video). ALWAYS use kind 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII/Unicode text boxes.",
+          "Create a rich local artifact in Sage (markdown, mermaid, svg, html, csv, code, image, audio, video, widget). Prefer kind 'widget' for native KPI dashboards/charts/tables/checklists and 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII/Unicode text boxes.",
           {
             type: "object",
             properties: {
@@ -386,10 +401,15 @@ export default function sageBridge(pi) {
                   "image",
                   "audio",
                   "video",
+                  "widget",
                 ],
               },
               language: { type: "string" },
-              content: { type: "string" },
+              content: {
+                type: "string",
+                description:
+                  'UTF-8 artifact payload. For kind=\'widget\', pass strict JSON (<=128 KiB, deny_unknown_fields): {"title"?,"subtitle"?,"root":Node}. Nodes by "type": stack{direction?:"vertical"|"horizontal",gap?,children:[Node]}; grid{columns?:1..4,gap?,children:[Node]}; card{title?,subtitle?,children:[Node]}; tabs{default_tab?:0,tabs:[{id?,label,children:[Node]}]}; divider{}; kpi{label,value,delta?,tone?:"neutral"|"positive"|"negative"|"warning"|"accent"}; progress{label,value:0..1,tone?,detail?}; badge{label,tone?}; text{content,style?:"heading"|"body"|"muted"|"mono"}; table{columns:[str],rows:[[str]],sortable?,caption?}; chart{chart_type:"bar"|"line"|"area"|"pie",title?,height?:120..480,show_legend?,series:[{name,tone?,data:[{label,value:num}]}]} (pie<=1 series); checklist{title?,items:[{id,label,checked?,note?}]}; action_button{label,variant?:"primary"|"secondary"|"ghost",prompt}. Example: {"title":"Build","root":{"type":"stack","children":[{"type":"kpi","label":"Pass","value":"99%","tone":"positive"},{"type":"chart","chart_type":"bar","series":[{"name":"ms","data":[{"label":"Core","value":12},{"label":"UI","value":18}]}]}]}}',
+              },
               summary: { type: "string" },
               actionable: { type: "boolean" },
               open: { type: "boolean" },
@@ -465,6 +485,173 @@ export default function sageBridge(pi) {
           parameters,
           execute: (toolCallId, args, signal, _u, ctx) =>
             invokeArtifact(name, args, toolCallId, signal, ctx),
+        });
+      }
+    }
+    if (process.env.SAGE_AGENTS_TOOLS === "1") {
+      const invokeAgent = async (tool, args, toolCallId, signal, ctx) => {
+        if (signal?.aborted) throw new Error("Cancelled");
+        const request = JSON.stringify({
+          version: 1,
+          toolCallId,
+          tool,
+          args: args ?? {},
+        });
+        if (Buffer.byteLength(request) > 131072)
+          throw new Error("Sage sub-agent request exceeds the byte limit");
+        const raw = await ctx.ui.input("sage.pi.agents.v1", request, {
+          signal,
+          timeout: APPROVAL_TIMEOUT_MS,
+        });
+        if (!raw) throw new Error("Sage did not answer the sub-agent request");
+        const parsed = JSON.parse(raw);
+        if (!parsed.ok)
+          throw new Error(parsed.error || "Sage sub-agent operation failed");
+        return { content: [{ type: "text", text: parsed.text }], details: {} };
+      };
+      const agentSpecs = [
+        [
+          "sage_list_harnesses",
+          "Inspect caller limits, admitted harnesses, models, and capabilities.",
+          { type: "object", properties: {}, additionalProperties: false },
+        ],
+        [
+          "sage_spawn_subthread",
+          "Spawn a durable child sub-agent on an admitted harness. Completion wakes this chat automatically.",
+          {
+            type: "object",
+            properties: {
+              clientRequestId: {
+                type: "string",
+                pattern: "^[A-Za-z0-9._:-]{1,128}$",
+              },
+              title: { type: "string", minLength: 1, maxLength: 120 },
+              prompt: { type: "string", minLength: 1, maxLength: 16384 },
+              role: {
+                type: "string",
+                enum: [
+                  "implementation",
+                  "research",
+                  "review",
+                  "design",
+                  "test",
+                  "general",
+                ],
+              },
+              harnessId: { type: "string" },
+              modelId: { type: "string" },
+              effort: { type: "string" },
+              accessMode: {
+                type: "string",
+                enum: [
+                  "readOnly",
+                  "plan",
+                  "ask",
+                  "acceptEdits",
+                  "workspaceWrite",
+                  "auto",
+                ],
+              },
+              workspaceMode: {
+                type: "string",
+                enum: ["readOnly", "shared", "worktree"],
+              },
+              wake: { type: "string", enum: ["always", "never"] },
+            },
+            required: ["title", "prompt"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_message_subthread",
+          "Send a follow-up prompt to an owned sub-agent via auto, steer, or queue delivery.",
+          {
+            type: "object",
+            properties: {
+              clientRequestId: {
+                type: "string",
+                pattern: "^[A-Za-z0-9._:-]{1,128}$",
+              },
+              subthreadId: { type: "string" },
+              prompt: { type: "string", minLength: 1, maxLength: 16384 },
+              delivery: { type: "string", enum: ["auto", "steer", "queue"] },
+            },
+            required: ["subthreadId", "prompt"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_list_subthreads",
+          "List child sub-agents owned by this chat.",
+          {
+            type: "object",
+            properties: {
+              filter: { type: "string", enum: ["active", "all"] },
+            },
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_read_subthread",
+          "Read bounded answer, paged events, changed files, and artifacts of an owned sub-agent.",
+          {
+            type: "object",
+            properties: {
+              subthreadId: { type: "string" },
+              cursor: { type: ["string", "null"] },
+              maxBytes: { type: "integer", minimum: 1024, maximum: 32768 },
+              include: {
+                type: "array",
+                items: {
+                  type: "string",
+                  enum: ["answer", "events", "files", "artifacts"],
+                },
+              },
+            },
+            required: ["subthreadId"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_wait_subthread",
+          "Block up to 30s until child sub-agents settle or need attention. Prefer automatic completion wakes over waiting.",
+          {
+            type: "object",
+            properties: {
+              subthreadIds: { type: "array", items: { type: "string" } },
+              waitFor: { type: "string", enum: ["any", "all"] },
+              until: { type: "string", enum: ["settled", "attention"] },
+              timeoutSecs: { type: "integer", minimum: 1, maximum: 30 },
+            },
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_cancel_subthread",
+          "Cancel an active owned sub-agent (and descendants by default).",
+          {
+            type: "object",
+            properties: {
+              clientRequestId: {
+                type: "string",
+                pattern: "^[A-Za-z0-9._:-]{1,128}$",
+              },
+              subthreadId: { type: "string" },
+              cascade: { type: "boolean" },
+            },
+            required: ["subthreadId"],
+            additionalProperties: false,
+          },
+        ],
+      ];
+      for (const [name, description, parameters] of agentSpecs) {
+        register({
+          name,
+          label: name,
+          description,
+          parameters,
+          execute: (toolCallId, args, signal, _u, ctx) =>
+            invokeAgent(name, args, toolCallId, signal, ctx),
         });
       }
     }

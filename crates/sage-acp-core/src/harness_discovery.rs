@@ -13,6 +13,7 @@ pub(crate) mod native_claude;
 pub(crate) mod npm_package;
 pub(crate) mod parsing;
 pub(crate) mod pi;
+pub(crate) mod unix_roots;
 pub(crate) mod validation;
 pub(crate) mod version_probe;
 pub(crate) mod windows_claude;
@@ -38,6 +39,10 @@ use parsing::parse_harness_display_version;
 pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
+pub use unix_roots::{
+    discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
+    unix_npm_global_roots,
+};
 use validation::authentic_harness_file as validate_harness_file;
 pub use validation::{clean_display_path, is_local_probe_root, validate_override_file};
 use version_probe::run_version_command;
@@ -46,7 +51,7 @@ pub use windows_claude::discover_windows_claude_desktop_bundle;
 pub const PATH_BYTES_MAX: usize = 32 * 1024;
 pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
 pub(crate) const PI_LEGACY_PACKAGE: &str = "@mariozechner/pi-coding-agent";
-pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 16;
+pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 24;
 pub(crate) const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
 pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const VERSION_REAP_TIMEOUT: Duration = Duration::from_millis(250);

@@ -722,6 +722,7 @@ fn sage_agents_v2_spawn_idempotency_caps_and_ownership_contracts() {
         .unwrap();
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let _task = rt.spawn(supervisor.run());
 
     let p1_active = Arc::new(AtomicBool::new(true));
@@ -997,6 +998,7 @@ async fn sage_agents_v2_one_shot_wake_batching_steer_defer_cap_and_read_receipts
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk_child = |parent: &str, title: &str| {
@@ -1346,6 +1348,7 @@ async fn sage_agents_v2_wait_notify_h4_cancel_cascade_watchdog_and_restart_h1() 
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk = |title: &str, wait_reason: Option<WaitReason>| {
@@ -1593,6 +1596,42 @@ fn sage_agents_tcp_transport_handles_nine_sequential_reconnects_and_clean_stop()
     let server = Arc::new(AgentsMcpServer::new(Arc::new(StubAgentsPort)));
     let thread = std::thread::spawn(move || host.serve_with_handle(server, serve_handle, || true));
 
+    // Bad-token rejection (1-bit-flipped & wrong-length) and 2 s pre-auth timeout parity.
+    let closed = |res: &std::io::Result<usize>| {
+        use std::io::ErrorKind as EK;
+        matches!(res, Ok(0))
+            || matches!(res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe))
+    };
+    let mut flipped = token.clone().into_bytes();
+    flipped[0] ^= 1;
+    for bad in [
+        String::from_utf8_lossy(&flipped).into_owned(),
+        "short".into(),
+    ] {
+        let t0 = std::time::Instant::now();
+        let mut s = TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let _ = write!(
+            s,
+            "{bad}\n{{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}}\n"
+        );
+        let res = BufReader::new(s).read_line(&mut String::new());
+        let dt = t0.elapsed();
+        assert!(
+            closed(&res) && dt < Duration::from_secs(2),
+            "bad-token peer must close immediately (res={res:?}, dt={dt:?})"
+        );
+    }
+    let t0 = std::time::Instant::now();
+    let idle = TcpStream::connect(&addr).unwrap();
+    idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let idle_res = BufReader::new(idle).read_line(&mut String::new());
+    let dt = t0.elapsed();
+    assert!(
+        closed(&idle_res) && dt >= Duration::from_millis(1500) && dt <= Duration::from_secs(4),
+        "agents MCP pre-auth timeout must close on 2 s deadline (res={idle_res:?}, dt={dt:?})"
+    );
+
     // Regression for lifetime-8 cap bug: 9 sequential connect/close cycles all succeed.
     for i in 1..=9 {
         let mut stream = TcpStream::connect(&addr).unwrap();
@@ -1711,6 +1750,7 @@ async fn h2_streaming_progress_via_observer_resets_watchdog_and_respects_tool_bu
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
     // R1 + N3: use the REAL production 5-second throttle observer with zero bypass.
     let observer = Arc::new(DelegationObserver::new(
@@ -1898,6 +1938,7 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
         .unwrap();
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let _sup = rt.spawn(supervisor.run());
 
     let port = Arc::new(ServiceAgentsPort::new(
@@ -2034,20 +2075,28 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     .unwrap();
     cancel_client.flush().unwrap();
     let mut cancel_reader = BufReader::new(cancel_client);
-    let mut wait_reply_line = String::new();
-    let mut ping_reply_line = String::new();
-    assert!(cancel_reader.read_line(&mut wait_reply_line).unwrap() > 0);
-    assert!(cancel_reader.read_line(&mut ping_reply_line).unwrap() > 0);
+    let mut line_a = String::new();
+    let mut line_b = String::new();
+    assert!(cancel_reader.read_line(&mut line_a).unwrap() > 0);
+    assert!(cancel_reader.read_line(&mut line_b).unwrap() > 0);
     assert!(
         cancel_start.elapsed() < Duration::from_secs(3),
         "mid-wait cancel took too long: {:?}",
         cancel_start.elapsed()
     );
-    let wait_reply: Value = serde_json::from_str(&wait_reply_line).unwrap();
-    assert_eq!(wait_reply["id"], 2);
+    let replies = [
+        serde_json::from_str::<Value>(&line_a).unwrap(),
+        serde_json::from_str::<Value>(&line_b).unwrap(),
+    ];
+    let wait_reply = replies
+        .iter()
+        .find(|v| v["id"] == 2)
+        .expect("wait reply id 2");
     assert_eq!(wait_reply["result"]["structuredContent"]["timedOut"], true);
-    let ping_reply: Value = serde_json::from_str(&ping_reply_line).unwrap();
-    assert_eq!(ping_reply["id"], 3);
+    let ping_reply = replies
+        .iter()
+        .find(|v| v["id"] == 3)
+        .expect("ping reply id 3");
     assert_eq!(ping_reply["result"], json!({}));
 
     // N2 coalesced same-segment cancel (BufReader buffer + pre-select latch):
@@ -2073,16 +2122,24 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     burst_client.write_all(coalesced.as_bytes()).unwrap();
     burst_client.flush().unwrap();
     let mut burst_reader = BufReader::new(burst_client);
-    let mut b_wait = String::new();
-    let mut b_ping = String::new();
-    assert!(burst_reader.read_line(&mut b_wait).unwrap() > 0);
-    assert!(burst_reader.read_line(&mut b_ping).unwrap() > 0);
+    let mut b_a = String::new();
+    let mut b_b = String::new();
+    assert!(burst_reader.read_line(&mut b_a).unwrap() > 0);
+    assert!(burst_reader.read_line(&mut b_b).unwrap() > 0);
     assert!(burst_start.elapsed() < Duration::from_secs(3));
-    let bw: Value = serde_json::from_str(&b_wait).unwrap();
-    assert_eq!(bw["id"], 20);
+    let burst_replies = [
+        serde_json::from_str::<Value>(&b_a).unwrap(),
+        serde_json::from_str::<Value>(&b_b).unwrap(),
+    ];
+    let bw = burst_replies
+        .iter()
+        .find(|v| v["id"] == 20)
+        .expect("burst wait reply 20");
     assert_eq!(bw["result"]["structuredContent"]["timedOut"], true);
-    let bp: Value = serde_json::from_str(&b_ping).unwrap();
-    assert_eq!(bp["id"], 21);
+    let bp = burst_replies
+        .iter()
+        .find(|v| v["id"] == 21)
+        .expect("burst ping reply 21");
     assert_eq!(bp["result"], json!({}));
 
     // F3: stopping the host wakes accept and joins the listener thread cleanly.
@@ -2099,6 +2156,7 @@ async fn default_wait_ignores_already_settled_sibling_and_cleans_waiters() {
 
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let sup_task = tokio::spawn(supervisor.run());
 
     let mk = |title: &str| {
@@ -2214,6 +2272,7 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
         .unwrap();
     let runner = Arc::new(RecordingRunner::new());
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
     let _sup = rt.spawn(supervisor.run());
 
     // F6: an approved queued row persisted before a restart is re-dispatched with its
@@ -2439,5 +2498,665 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
     })
     .unwrap();
 
+    handle.shutdown();
+}
+
+#[test]
+fn tcp_transport_s1_split_frame_and_s2_concurrent_requests_during_wait() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+
+    let (_dir, db, project) = open_test_db("sage-agents-s1-s2");
+    let parent = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &parent,
+        "s-p",
+        "codex",
+        "gpt-6.3-astra",
+        false,
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner), None);
+    let _sup = rt.spawn(supervisor.run());
+
+    let sage_workbench_store::CreateSubthreadOutcome::Created(child) = create_delegated_subthread(
+        &db,
+        CreateSubthreadInput {
+            project_id: &project,
+            parent_chat_id: &parent,
+            parent_turn_id: None,
+            title: "Long wait child",
+            initial_prompt: "Work",
+            role: "research",
+            binding_id: Some("codex"),
+            model_id: Some("gpt-6.3-astra"),
+            effort: None,
+            access_mode: "readOnly",
+            workspace_mode: WorkspaceMode::ReadOnly,
+            wake_mode: WakeMode::Always,
+            wait_reason: None,
+            client_request: None,
+        },
+        |_| "{}".into(),
+    )
+    .unwrap() else {
+        panic!("expected Created");
+    };
+    let port = Arc::new(ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::Ask),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    ));
+    let server = Arc::new(AgentsMcpServer::new(port));
+    let host = AgentsMcpTcpHost::bind().unwrap();
+    let addr = host.addr().to_owned();
+    let token = host.token().to_owned();
+    let stop_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_handle = host.stop_handle(Arc::clone(&stop_flag));
+    let serve_handle = stop_handle.clone();
+    let server_thread = std::thread::spawn(move || {
+        host.serve_with_handle(server, serve_handle, || true);
+    });
+
+    let mut writer = TcpStream::connect(&addr).unwrap();
+    writer
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(writer.try_clone().unwrap());
+    writeln!(writer, "{token}").unwrap();
+
+    // Start a 30s wait on child (id = 1).
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"sage_wait_subthread","arguments":{{"subthreadIds":["{}"],"timeoutSecs":30}}}}}}"#,
+        child.child_chat_id
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    assert_eq!(handle.waiter_count(), 1);
+
+    // S1: write a ping frame in two TCP halves 100ms apart during the active wait.
+    writer
+        .write_all(br#"{"jsonrpc":"2.0","id":200,"meth"#)
+        .unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    writer.write_all(b"od\":\"ping\"}\n").unwrap();
+    writer.flush().unwrap();
+
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let split_reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        split_reply["id"], 200,
+        "S1 split frame must reply intact: {split_reply}"
+    );
+    assert!(split_reply["error"].is_null(), "{split_reply}");
+
+    // S2/T1: send 32 parallel pings + 1 second concurrent wait during active wait #1.
+    // Pings reply immediately; second wait queues cleanly and runs once wait #1 finishes.
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":300,"method":"tools/call","params":{{"name":"sage_wait_subthread","arguments":{{"subthreadIds":["{}"],"timeoutSecs":1}}}}}}"#,
+        child.child_chat_id
+    )
+    .unwrap();
+    for i in 1..=32 {
+        writeln!(
+            writer,
+            r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#,
+            300 + i
+        )
+        .unwrap();
+    }
+    writer.flush().unwrap();
+
+    let mut seen_ids = std::collections::HashSet::new();
+    for _ in 0..32 {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let val: Value = serde_json::from_str(&line).unwrap();
+        seen_ids.insert(val["id"].as_i64().unwrap());
+    }
+    assert_eq!(
+        seen_ids.len(),
+        32,
+        "S2: all 32 parallel pings during wait must receive immediate replies"
+    );
+
+    // Cancel wait #1 and confirm both wait #1 and queued wait #2 reply cleanly.
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":1}}}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let mut wait_replies = std::collections::HashMap::new();
+    for _ in 0..2 {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let val: Value = serde_json::from_str(&line).unwrap();
+        wait_replies.insert(val["id"].as_i64().unwrap(), val);
+    }
+    assert_eq!(
+        wait_replies[&1]["result"]["structuredContent"]["timedOut"],
+        true
+    );
+    assert_eq!(
+        wait_replies[&300]["result"]["structuredContent"]["timedOut"], true,
+        "T1: queued second wait must execute and reply cleanly after wait #1 finishes"
+    );
+
+    drop(reader);
+    drop(writer);
+    stop_handle.stop();
+    let _ = server_thread.join();
+    handle.shutdown();
+}
+
+#[test]
+fn f1_first_spawn_approval_and_shared_write_card_contract() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_dir, db, project) = open_test_db("sage-agents-f1");
+    let parent = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &parent,
+        "s-p",
+        "claude-code",
+        "claude-opus-5-5",
+        false,
+    );
+    let runner = Arc::new(RecordingRunner::new());
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    let _sup = rt.spawn(supervisor.run());
+    let port = ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::AcceptEdits),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    );
+    let spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
+        port.spawn_subthread(SpawnArgs {
+            client_request_id: Some(req_id.into()),
+            title: title.into(),
+            prompt: "Work".into(),
+            role: Some("research".into()),
+            harness_id: Some(hid.into()),
+            model_id: Some(mid.into()),
+            effort: None,
+            access_mode: Some(access.into()),
+            workspace_mode: Some(ws.into()),
+            wake: Some("always".into()),
+        })
+        .unwrap()
+    };
+
+    // 1. First read-only spawn queues with WaitReason::SpawnApproval and starts 0 turns.
+    let first = spawn(
+        "f1-1",
+        "First RO",
+        "antigravity",
+        "gemini-4-neon",
+        "readOnly",
+        "readOnly",
+    );
+    assert_eq!(
+        (first.subthread.state, first.subthread.wait_reason),
+        (SubthreadState::Queued, Some(WaitReason::SpawnApproval))
+    );
+    rt.block_on(handle.sync());
+    assert!(runner.started.lock().unwrap().is_empty());
+
+    // 2. "Allow for this chat" clears wait_reason and starts child; 3. 2nd RO dispatches immediately.
+    assert!(
+        rt.block_on(handle.approve_spawn(
+            project.clone(),
+            parent.clone(),
+            first.subthread.subthread_id,
+            true
+        ))
+        .unwrap()
+    );
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 1);
+    let second = spawn(
+        "f1-2",
+        "Second RO",
+        "codex",
+        "gpt-6.1-sol",
+        "readOnly",
+        "readOnly",
+    );
+    assert_eq!(second.subthread.wait_reason, None);
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 2);
+
+    // 4. Shared-folder write ALWAYS requires approval; 5. Decline -> Cancelled / spawnDeclined.
+    let sw = spawn(
+        "f1-3",
+        "Shared Writer",
+        "claude-code",
+        "claude-opus-5-5",
+        "acceptEdits",
+        "shared",
+    );
+    assert_eq!(sw.subthread.wait_reason, Some(WaitReason::SpawnApproval));
+    rt.block_on(handle.sync());
+    assert_eq!(runner.started.lock().unwrap().len(), 2);
+    assert!(
+        rt.block_on(handle.decline_spawn(
+            project.clone(),
+            parent,
+            sw.subthread.subthread_id.clone()
+        ))
+        .unwrap()
+    );
+    let declined = get_delegated_subthread(&db, &project, &sw.subthread.subthread_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (declined.state, declined.state_reason.as_deref()),
+        (SubthreadState::Cancelled, Some("spawnDeclined"))
+    );
+    handle.shutdown();
+}
+
+#[test]
+fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
+    use sage_acp_service::{ChatQueueStore as _, DurableQueuedPrompt, QueuedPromptStatus};
+    struct DurableQueueRunner {
+        db: Database,
+        inner: RecordingRunner,
+        fail_next_start: std::sync::atomic::AtomicBool,
+    }
+    impl ChildRunner for DurableQueueRunner {
+        fn start_turn(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
+            if self
+                .fail_next_start
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                return Err(RunnerError::LaunchFailed("simulated launch error".into()));
+            }
+            self.inner.start_turn(req)
+        }
+        fn steer(&self, req: ChildSteerRequest) -> Result<DispatchReceipt, RunnerError> {
+            self.inner.steer(req)
+        }
+        fn cancel(&self, owner: ChildOwnerRef) -> Result<(), RunnerError> {
+            self.inner.cancel(owner)
+        }
+        fn admitted_harnesses(&self) -> Vec<AdmittedHarness> {
+            self.inner.admitted_harnesses()
+        }
+        fn enqueue(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
+            let pos = self
+                .db
+                .append_chat_queued_prompt(
+                    &req.project_id,
+                    &req.chat_id,
+                    DurableQueuedPrompt {
+                        id: req.client_intent_id.clone(),
+                        text: req.prompt,
+                        attached_context: Default::default(),
+                        binding_id: req.binding_id.unwrap_or_else(|| "antigravity".into()),
+                        model_id: req.model_id,
+                        status: QueuedPromptStatus::Queued,
+                    },
+                )
+                .map_err(|_| RunnerError::QueueFull)?;
+            Ok(DispatchReceipt {
+                receipt_id: req.client_intent_id,
+                mode: DispatchMode::Queued,
+                queue_position: Some(pos),
+            })
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_dir, db, project) = open_test_db("sage-agents-q2");
+    let parent = new_chat(&db, &project);
+    seed_session(
+        &db,
+        &project,
+        &parent,
+        "s-p",
+        "claude-code",
+        "claude-opus-5-5",
+        false,
+    );
+    let runner = Arc::new(DurableQueueRunner {
+        db: db.clone(),
+        inner: RecordingRunner::new(),
+        fail_next_start: std::sync::atomic::AtomicBool::new(false),
+    });
+    let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+    handle.set_spawn_approval_required(false);
+    let _sup = rt.spawn(supervisor.run());
+    let port = ServiceAgentsPort::new(
+        db.clone(),
+        make_owner(&project, &parent, "s-p"),
+        handle.clone(),
+        Arc::new(|| SessionAccessMode::ReadOnly),
+        Arc::new(|| true),
+        rt.handle().clone(),
+    );
+    let assert_queue_cleared = |cid: &str| {
+        assert!(
+            !db.project_chat_queued_prompts(&project)
+                .unwrap()
+                .contains_key(cid)
+        );
+        let rows: i64 = db
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
+                rusqlite::params![&project, cid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+        let snap = db
+            .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
+            .unwrap();
+        let arch = db.archive_chat(&ChatLifecycleRequest {
+            project_id: project.clone(),
+            chat_id: cid.to_owned(),
+            current_layout: ProjectLayoutRequest {
+                project_id: project.clone(),
+                tabs: snap.tabs,
+                active_tab_id: snap.active_tab_id,
+                selected_resource: snap.selected_resource,
+                selected_root_id: snap.selected_root_id,
+            },
+        });
+        assert!(!format!("{arch:?}").contains("queued prompts"), "{arch:?}");
+    };
+    let finish_turn = |cid: &str, tid: &str, ts: i64| {
+        db.write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE turns SET state='completed', terminal_at=?1 WHERE id=?2",
+                rusqlite::params![ts, tid],
+            )
+            .unwrap();
+        handle.notify_turn_notice(project.clone(), cid.to_owned());
+        rt.block_on(handle.sync());
+    };
+
+    // Spawn non-steering Antigravity child, mark turn 1 running, queue 2 follow-ups (auto + queue).
+    let cid = port
+        .spawn_subthread(SpawnArgs {
+            client_request_id: Some("q2-s1".into()),
+            title: "Neon Worker".into(),
+            prompt: "Initial".into(),
+            role: Some("research".into()),
+            harness_id: Some("antigravity".into()),
+            model_id: Some("gemini-4-neon".into()),
+            effort: None,
+            access_mode: Some("readOnly".into()),
+            workspace_mode: Some("readOnly".into()),
+            wake: Some("always".into()),
+        })
+        .unwrap()
+        .subthread
+        .subthread_id;
+    rt.block_on(handle.sync());
+    seed_session(
+        &db,
+        &project,
+        &cid,
+        "s-c",
+        "antigravity",
+        "gemini-4-neon",
+        false,
+    );
+    seed_turn(&db, &project, &cid, "s-c", "t-c1", 1, "spawn-c", "running");
+    handle.notify_turn_notice(project.clone(), cid.clone());
+    rt.block_on(handle.sync());
+
+    let m1 = port
+        .message_subthread(MessageArgs {
+            client_request_id: Some("q2-m1".into()),
+            subthread_id: cid.clone(),
+            prompt: "Follow-up 1".into(),
+            delivery: Some("auto".into()),
+        })
+        .unwrap();
+    let m2 = port
+        .message_subthread(MessageArgs {
+            client_request_id: Some("q2-m2".into()),
+            subthread_id: cid.clone(),
+            prompt: "Follow-up 2".into(),
+            delivery: Some("queue".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        (m1.receipt.mode.as_str(), m1.receipt.queue_position),
+        ("queued", Some(1))
+    );
+    assert_eq!(
+        (m2.receipt.mode.as_str(), m2.receipt.queue_position),
+        ("queued", Some(2))
+    );
+
+    // Turn 1 completes -> Follow-up 1 drains FIFO; Turn 2 completes -> Follow-up 2 drains FIFO; Turn 3 settles.
+    finish_turn(&cid, "t-c1", 20);
+    assert_eq!(
+        runner.inner.started.lock().unwrap().last().unwrap().prompt,
+        "Follow-up 1"
+    );
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &cid)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Starting
+    );
+    seed_turn(&db, &project, &cid, "s-c", "t-c2", 2, "fu-1", "running");
+    handle.notify_turn_notice(project.clone(), cid.clone());
+    rt.block_on(handle.sync());
+    finish_turn(&cid, "t-c2", 30);
+    assert_eq!(
+        runner.inner.started.lock().unwrap().last().unwrap().prompt,
+        "Follow-up 2"
+    );
+    seed_turn(&db, &project, &cid, "s-c", "t-c3", 3, "fu-2", "running");
+    handle.notify_turn_notice(project.clone(), cid.clone());
+    rt.block_on(handle.sync());
+    finish_turn(&cid, "t-c3", 40);
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &cid)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Completed
+    );
+    assert_queue_cleared(&cid);
+
+    let spawn_child = |req: &str, title: &str, wake: &str| {
+        port.spawn_subthread(SpawnArgs {
+            client_request_id: Some(req.into()),
+            title: title.into(),
+            prompt: "Start".into(),
+            role: Some("research".into()),
+            harness_id: Some("antigravity".into()),
+            model_id: Some("gemini-4-neon".into()),
+            effort: None,
+            access_mode: Some("readOnly".into()),
+            workspace_mode: Some("readOnly".into()),
+            wake: Some(wake.into()),
+        })
+        .unwrap()
+        .subthread
+        .subthread_id
+    };
+
+    // Cancelling a busy child with a queued follow-up also clears chat_queued_prompts.
+    let c2 = spawn_child("q2-s2", "Cancel Worker", "never");
+    rt.block_on(handle.sync());
+    seed_session(
+        &db,
+        &project,
+        &c2,
+        "s-c2",
+        "antigravity",
+        "gemini-4-neon",
+        false,
+    );
+    seed_turn(
+        &db, &project, &c2, "s-c2", "t-c2-1", 1, "spawn-c2", "running",
+    );
+    handle.notify_turn_notice(project.clone(), c2.clone());
+    rt.block_on(handle.sync());
+    port.message_subthread(MessageArgs {
+        client_request_id: Some("q2-c2-m1".into()),
+        subthread_id: c2.clone(),
+        prompt: "Cleared on cancel".into(),
+        delivery: Some("queue".into()),
+    })
+    .unwrap();
+    port.cancel_subthread(CancelArgs {
+        client_request_id: Some("q2-c2-c".into()),
+        subthread_id: c2.clone(),
+        cascade: Some(true),
+    })
+    .unwrap();
+    assert_queue_cleared(&c2);
+
+    // Q3: delivery="queue" to a child in Waiting(Input) dispatches immediately (no lost answer).
+    let c3 = spawn_child("q3-s1", "Waiting Worker", "always");
+    rt.block_on(handle.sync());
+    seed_session(
+        &db,
+        &project,
+        &c3,
+        "s-c3",
+        "antigravity",
+        "gemini-4-neon",
+        false,
+    );
+    seed_turn(
+        &db,
+        &project,
+        &c3,
+        "s-c3",
+        "t-c3-1",
+        1,
+        "spawn-c3",
+        "waitingUser",
+    );
+    handle.notify_turn_notice(project.clone(), c3.clone());
+    rt.block_on(handle.sync());
+    let wait_row = get_delegated_subthread(&db, &project, &c3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (wait_row.state, wait_row.wait_reason),
+        (SubthreadState::Waiting, Some(WaitReason::Input))
+    );
+    let q3_reply = port
+        .message_subthread(MessageArgs {
+            client_request_id: Some("q3-m1".into()),
+            subthread_id: c3.clone(),
+            prompt: "Answer to waiting child".into(),
+            delivery: Some("queue".into()),
+        })
+        .unwrap();
+    assert_eq!(q3_reply.receipt.mode.as_str(), "startedTurn");
+    assert_eq!(
+        runner.inner.started.lock().unwrap().last().unwrap().prompt,
+        "Answer to waiting child"
+    );
+    assert_eq!(
+        get_delegated_subthread(&db, &project, &c3)
+            .unwrap()
+            .unwrap()
+            .state,
+        SubthreadState::Running
+    );
+
+    // Q4: failed drain clears any remaining queued prompts so archiving the failed child works.
+    db.write_connection()
+        .unwrap()
+        .execute(
+            "UPDATE turns SET state='completed', terminal_at=50 WHERE id='t-c3-1'",
+            [],
+        )
+        .unwrap();
+    seed_turn(&db, &project, &c3, "s-c3", "t-c3-2", 2, "q3-run", "running");
+    handle.notify_turn_notice(project.clone(), c3.clone());
+    rt.block_on(handle.sync());
+    for (req, prompt) in [
+        ("q4-m1", "Drain fails on this"),
+        ("q4-m2", "Must be cleared on drain failure"),
+    ] {
+        port.message_subthread(MessageArgs {
+            client_request_id: Some(req.into()),
+            subthread_id: c3.clone(),
+            prompt: prompt.into(),
+            delivery: Some("queue".into()),
+        })
+        .unwrap();
+    }
+    runner
+        .fail_next_start
+        .store(true, std::sync::atomic::Ordering::Release);
+    finish_turn(&c3, "t-c3-2", 60);
+    let failed_row = get_delegated_subthread(&db, &project, &c3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (failed_row.state, failed_row.state_reason.as_deref()),
+        (SubthreadState::Failed, Some("harnessExited"))
+    );
+    assert_queue_cleared(&c3);
+
+    // QF1: queued follow-up added while awaiting F1 spawn approval is cleared if initial launch fails.
+    handle.set_spawn_approval_required(true);
+    let c4 = spawn_child("qf1-s1", "QF1 Worker", "always");
+    port.message_subthread(MessageArgs {
+        client_request_id: Some("qf1-m1".into()),
+        subthread_id: c4.clone(),
+        prompt: "Pre-queued before Allow".into(),
+        delivery: Some("queue".into()),
+    })
+    .unwrap();
+    runner
+        .fail_next_start
+        .store(true, std::sync::atomic::Ordering::Release);
+    rt.block_on(handle.approve_spawn(project.clone(), parent.clone(), c4.clone(), false))
+        .unwrap();
+    rt.block_on(handle.sync());
+    let qf1_row = get_delegated_subthread(&db, &project, &c4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (qf1_row.state, qf1_row.state_reason.as_deref()),
+        (SubthreadState::Failed, Some("harnessExited"))
+    );
+    assert_queue_cleared(&c4);
     handle.shutdown();
 }

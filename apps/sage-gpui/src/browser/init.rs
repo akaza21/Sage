@@ -191,6 +191,7 @@ impl BrowserPane {
             find_task: None,
             pin_task: None,
             pin_refresh_task: None,
+            snapshot_decode_task: None,
             standby: false,
             autofill_open: false,
             autofill_loading: false,
@@ -209,6 +210,8 @@ impl BrowserPane {
             pointer_selecting: false,
             last_pointer_css: None,
             last_pointer_move: None,
+            hover_trailing: None,
+            hover_flush_task: None,
             ime_marked_text: None,
             last_click_pos: None,
             nav: sage_browser::TabNavigation::new(false),
@@ -235,7 +238,11 @@ impl BrowserPane {
             ],
         };
         if !pane.mode.is_artifact_sandbox() {
-            pane.refresh_pinned_apps_async(project_id, cx);
+            pane.refresh_pinned_apps_async(
+                project_id,
+                sage_workbench_store::PinnedAppStore::current_rev(),
+                cx,
+            );
             pane.refresh_ntp_dev_servers(false, cx);
             let history = pane.state.read(cx).runtime.browsing_history();
             if super::downloads::bind_downloads_history(history.clone()) {

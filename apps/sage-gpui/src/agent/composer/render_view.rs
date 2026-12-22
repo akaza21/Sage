@@ -107,6 +107,11 @@ impl Render for ComposerView {
         let active_turn = s.is_chat_busy(&chat_key);
         let attachments = s.attachments_for(&chat_key).to_vec();
         let chips = s.context_chips_for(&chat_key).to_vec();
+        if self.active_popover == Some(ComposerPopover::Citations)
+            && !chips.iter().any(|c| c.citation.is_some())
+        {
+            self.active_popover = None;
+        }
         let sel = s.selection_for_chat(&chat_key);
         let cur_h = sel
             .harness_id
@@ -212,6 +217,7 @@ impl Render for ComposerView {
                     creating_branch: self.creating_branch,
                     repositories: &s.repositories,
                     chat_prs,
+                    chips: &chips,
                 },
                 &self.project_filter_input,
                 &self.branch_filter_input,
@@ -244,6 +250,10 @@ impl Render for ComposerView {
                     "Ready" | "Test simulator" | "Idle" | "Live" | "Closed"
                 ))
                 .then_some(vm.harness_status),
+                harness_name: h_name,
+                harness_id: cur_h
+                    .as_ref()
+                    .and_then(|h| h.binding_id.as_deref().or(Some(h.id.as_str()))),
                 harness_brand: h_brand,
                 harness_dot: h_dot,
                 model_name,

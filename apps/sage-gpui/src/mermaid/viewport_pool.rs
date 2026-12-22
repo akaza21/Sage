@@ -359,7 +359,7 @@ pub fn viewport_raster_for_stage(
                     };
                     let allowed_inline = MAX_CACHE_BYTES
                         .saturating_sub(other_pool.saturating_add(diagram.byte_size));
-                    evict_inline_to_budget(allowed_inline, (want.0, want.1, want.2), cx);
+                    evict_inline_to_budget(allowed_inline, (want.0, want.1, want.2, want.3), cx);
                     let inline_now = diagram_cache_bytes();
                     let mut dropped = Vec::new();
                     let applied = {

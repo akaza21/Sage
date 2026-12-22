@@ -21,12 +21,13 @@ pub mod voice_strip;
 use sage_core::artifacts::ArtifactAnnotation;
 
 pub use self::composer::{
-    AnnotationComposerCallbacks, AnnotationComposerView, render_annotation_voice_strip,
+    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationEditSeed,
+    COMMENT_POPOVER_HEIGHT, COMMENT_POPOVER_MAX_WIDTH, clamp_comment_popover,
+    comment_popover_width, render_annotation_voice_strip,
 };
 pub use self::format::{
-    compose_annotations_feedback, compose_transcript_quotes_feedback, format_ask_sage_quote,
-    quote_selection_to_active_composer, send_annotations_feedback_to_active_composer,
-    stage_annotations_feedback_in_composer,
+    ScopedAnnotationMarks, compose_annotations_feedback, format_citation_payload,
+    stage_annotations_feedback_in_composer, stage_citation_chip_in_composer,
 };
 pub use self::panel::{AnnotationPanelCallbacks, AnnotationPanelProps, render_annotation_panel};
 pub use self::popover::{

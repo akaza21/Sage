@@ -2,6 +2,8 @@
 //! atomic single-valued active-tab restore (`L6`/`Y4`), URL deduplication (`P3-13`),
 //! secret-bearing query/fragment stripping (`W9`), and audio/unload state (`BP-0`, `BP-1`, `W7`).
 
+mod pinned;
+
 use gpui::Context;
 
 use crate::browser::lifecycle::{BrowserTabState, MAX_BROWSER_TABS_PER_PROJECT};
@@ -336,7 +338,14 @@ impl WorkbenchState {
         url: String,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let key = normalize_url_key(&url);
+        let key = match validate_and_normalize_url(&url) {
+            Ok(parsed) => parsed.to_string(),
+            Err(err) => {
+                self.push_toast(err, true);
+                cx.notify();
+                return None;
+            }
+        };
         let pid = self.active_project.as_ref().map(|p| p.id.as_str());
         if let Some(id) = self.browser_tabs.iter().find_map(|t| {
             (t.project_id.as_deref() == pid
@@ -348,7 +357,7 @@ impl WorkbenchState {
             self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
             return Some(id);
         }
-        self.open_new_browser_tab(Some(url), cx)
+        self.open_new_browser_tab(Some(key), cx)
     }
 
     pub fn apply_browser_tab_patch(
@@ -366,6 +375,12 @@ impl WorkbenchState {
             .filter(|u| meta.url.as_deref() != Some(u.as_str()))
         {
             meta.url = Some(u);
+            durable = true;
+        }
+        if let Some(next_pin) = patch.pinned_app_id
+            && meta.pinned_app_id != next_pin
+        {
+            meta.pinned_app_id = next_pin;
             durable = true;
         }
         if let Some(t) = patch

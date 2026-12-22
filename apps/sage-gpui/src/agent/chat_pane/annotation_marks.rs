@@ -21,6 +21,24 @@ use gpui_component::{ActiveTheme as _, v_flex};
 pub const ANNOTATION_MARK_SCHEME: &str = "sage-annotation:";
 const MAX_LINKED_QUOTE_BYTES: usize = 400;
 
+/// Explicit tooltip footer behavior for an inline Blue highlight mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AnnotationMarkKind {
+    #[default]
+    ArtifactComment,
+    TranscriptCitation,
+    PendingHighlight,
+}
+
+/// Stable block key scoping transcript Blue marks and selection dedupe to one message segment.
+pub fn transcript_block_key(item_id: &str, seg_idx: usize) -> String {
+    if seg_idx == 0 {
+        item_id.to_owned()
+    } else {
+        format!("{item_id}#s{seg_idx}")
+    }
+}
+
 /// One open annotation to mark inside a Markdown view.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AnnotationMark {
@@ -31,6 +49,7 @@ pub struct AnnotationMark {
     pub meta: String,
     /// Zero-based occurrence index of `quote` in the Markdown source/rendered text.
     pub occurrence: usize,
+    pub kind: AnnotationMarkKind,
 }
 
 /// Formats an artifact selection anchor, encoding 1-based `#N` when `occurrence > 0`.
@@ -370,6 +389,25 @@ pub(crate) fn sync_annotation_mark_highlights(
     applied.update(cx, |a, _| *a = Some(next));
 }
 
+/// Fast-path cleaner when a Markdown block has 0 marks: avoids `rendered_text()` scans on
+/// steady-state streaming renders and clears range highlights once after a mark is removed.
+pub(crate) fn clear_annotation_mark_highlights_if_set(
+    view_id: &gpui::ElementId,
+    tv_state: &Entity<TextViewState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let key = SharedString::from(format!("smd-marks/{view_id}"));
+    let applied = window.use_keyed_state(key, cx, |_, _| {
+        None::<(RenderedText, Vec<(String, usize)>, bool)>
+    });
+    if applied.read(cx).is_none() {
+        return;
+    }
+    tv_state.update(cx, |s, cx| s.clear_range_highlights(cx));
+    applied.update(cx, |a, _| *a = None);
+}
+
 /// Hover card for a mark link: comment text above its author/status line. Reads from `live_marks`
 /// on each paint so `TextView`'s URL-cached tooltip reflects in-place comment edits immediately.
 pub(crate) fn mark_tooltip(
@@ -387,7 +425,18 @@ pub(crate) fn mark_tooltip(
         let mark = live_marks.read(cx).get(idx).cloned();
         let (comment, meta) = mark.map_or_else(
             || (String::new(), String::new()),
-            |m| (m.comment, format!("{} · Click to open in Comments", m.meta)),
+            |m| {
+                let footer = match m.kind {
+                    AnnotationMarkKind::ArtifactComment => {
+                        format!("{} · Click to open in Comments", m.meta)
+                    }
+                    AnnotationMarkKind::TranscriptCitation => {
+                        format!("{} · Click to edit", m.meta)
+                    }
+                    AnnotationMarkKind::PendingHighlight => m.meta,
+                };
+                (m.comment, footer)
+            },
         );
         v_flex()
             .debug_selector(|| "annotation-mark-tooltip".into())

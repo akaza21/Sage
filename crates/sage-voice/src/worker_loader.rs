@@ -54,18 +54,18 @@ impl LoaderState {
         }
     }
 
-    pub(crate) fn poll_ready(&mut self) -> Result<bool, VoiceError> {
-        let Self::Loading(rx) = self else {
-            return Ok(false);
-        };
-        match rx.try_recv() {
-            Ok(Ok(loaded)) => {
+    fn finish_load(
+        &mut self,
+        result: Result<ParakeetEngine, VoiceError>,
+    ) -> Result<bool, VoiceError> {
+        match result {
+            Ok(loaded) => {
                 let model_id = loaded.model_id().to_owned();
                 *self = Self::Ready(loaded);
                 emit_event(&WorkerEvent::Loaded { model_id })?;
                 Ok(true)
             }
-            Ok(Err(err)) => {
+            Err(err) => {
                 *self = Self::Idle;
                 emit_event(&WorkerEvent::Error {
                     session_id: None,
@@ -73,6 +73,15 @@ impl LoaderState {
                 })?;
                 Ok(false)
             }
+        }
+    }
+
+    pub(crate) fn poll_ready(&mut self) -> Result<bool, VoiceError> {
+        let Self::Loading(rx) = self else {
+            return Ok(false);
+        };
+        match rx.try_recv() {
+            Ok(result) => self.finish_load(result),
             Err(TryRecvError::Empty) => Ok(false),
             Err(TryRecvError::Disconnected) => {
                 *self = Self::Idle;
@@ -90,20 +99,7 @@ impl LoaderState {
             return Ok(matches!(self, Self::Ready(_)));
         };
         match rx.recv_timeout(budget) {
-            Ok(Ok(loaded)) => {
-                let model_id = loaded.model_id().to_owned();
-                *self = Self::Ready(loaded);
-                emit_event(&WorkerEvent::Loaded { model_id })?;
-                Ok(true)
-            }
-            Ok(Err(err)) => {
-                *self = Self::Idle;
-                emit_event(&WorkerEvent::Error {
-                    session_id: None,
-                    message: err.to_string(),
-                })?;
-                Ok(false)
-            }
+            Ok(result) => self.finish_load(result),
             Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => Ok(false),
         }
     }

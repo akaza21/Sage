@@ -96,7 +96,12 @@ impl ExitingProcess for Root<'_> {
     }
 
     fn kill(&mut self) {
-        if let Ok(mut child) = self.0.0.child.lock() {
+        if let Ok(mut child) = self.0.0.child.lock()
+            && child.try_wait().ok().flatten().is_none()
+        {
+            if let Some(group) = self.0.0.group {
+                let _ = group.terminate();
+            }
             let _ = child.kill();
         }
     }

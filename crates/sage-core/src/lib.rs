@@ -17,4 +17,5 @@ pub mod limits;
 pub mod rt;
 pub mod text;
 pub mod time;
+pub mod widget_spec;
 pub mod win32_path;

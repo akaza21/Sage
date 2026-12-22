@@ -2,6 +2,7 @@ mod mcp;
 mod sanitize;
 mod store_port;
 mod transport;
+mod widget_schema;
 
 use std::sync::Arc;
 

@@ -174,7 +174,7 @@ impl AgentSidebar {
                     Icon::new(IconName::Search)
                         .size(px(16.0))
                         .text_color(palette.text_muted),
-                    "Search chats (Ctrl+K)",
+                    crate::platform::label("Search chats (Cmd+K)", "Search chats (Ctrl+K)"),
                 )
                 .hover(move |h| h.bg(palette.row_hover))
                 .on_click(move |_, _, cx| {
@@ -203,7 +203,7 @@ impl AgentSidebar {
                     Icon::new(AssetIcon::SquarePen)
                         .size(px(16.0))
                         .text_color(palette.text_secondary),
-                    "New chat (Ctrl+N)",
+                    crate::platform::label("New chat (Cmd+N)", "New chat (Ctrl+N)"),
                 )
                 .hover(move |h| h.bg(palette.row_hover))
                 .on_click(move |_, _, cx| {

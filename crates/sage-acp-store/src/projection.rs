@@ -10,7 +10,7 @@ pub(crate) use item_roles::{ItemOrigin, TextRole};
 pub(crate) use permission_source::PermissionRequestSource;
 use sage_acp_core::ActivityRole;
 pub(crate) use session_activity::TurnSessionActivityProjection;
-pub use tool_presentation::ToolPresentation;
+pub use tool_presentation::{SubagentPresentationOrigin, ToolPresentation};
 
 use sage_acp_protocol::{
     contract::*,

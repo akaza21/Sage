@@ -8,10 +8,12 @@ use gpui_component::v_flex;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessBrand;
+use sage_ui_model::SubagentUiState;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
+use super::annotations::ScopedAnnotationMarks;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{default_tool_expanded, resolve_disclosure};
@@ -20,8 +22,8 @@ use super::format::{format_work_duration, turn_work_bounds};
 use super::header::FindMatch;
 use super::image_cache::CollectedImage;
 use super::items::{
-    AssistantMdProps, FindHighlight, render_assistant_footer, render_assistant_markdown,
-    render_info_pill, render_working_markdown,
+    AssistantMdProps, FindHighlight, WorkingMdProps, render_assistant_footer,
+    render_assistant_markdown, render_info_pill, render_working_markdown,
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
@@ -55,6 +57,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub resolved_attachments: &'a [Option<Arc<Image>>],
     pub resolved_attachment_names: &'a [Option<String>],
     pub turn_items: &'a [ItemProjection],
+    pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
 }
 
 pub(super) fn render_working_item(
@@ -100,11 +103,11 @@ pub(super) fn render_working_item(
                     item,
                     chat_id: ctx.chat_id,
                     harness_id: ctx.harness_id,
-                    harness_brand: ctx.harness_brand,
                     presentation,
                     input_summary: input_summary.as_ref().map(|s| s.as_str()),
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
+                    subagent_ctx: &pane_ref.subagent_ctx,
                     shell_expanded: sh_open,
                     shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,
@@ -156,9 +159,14 @@ pub(super) fn render_working_item(
                 render_resolved_permission_pill(item, palette)
             }
         }
-        ItemContent::Text { text, .. } => {
-            render_working_md(pane_ref, item.id.as_str(), text.as_str(), hl, palette)
-        }
+        ItemContent::Text { text, .. } => render_working_md(
+            pane_ref,
+            item.id.as_str(),
+            text.as_str(),
+            hl,
+            ctx.annotation_marks,
+            palette,
+        ),
         ItemContent::Error { message, .. } => {
             let formatted = format_turn_error_for_harness(
                 None,
@@ -194,6 +202,9 @@ pub(super) fn render_working_item(
             receiver_labels,
             agent_key,
             agent_keys,
+            agent_states,
+            model,
+            reasoning_effort,
             ..
         } => {
             let role = receiver_labels
@@ -207,11 +218,23 @@ pub(super) fn render_working_item(
                 .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()));
             let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
             let dur = format_work_duration(start, end);
-            let status_tag = if item.terminal_at.is_none() {
-                Some("running")
-            } else {
-                dur.as_deref()
-            };
+            let raw_state = child_id
+                .and_then(|cid| {
+                    agent_states
+                        .as_slice()
+                        .iter()
+                        .find(|(k, _)| k.as_str() == cid)
+                        .map(|(_, st)| st.as_str())
+                })
+                .or_else(|| agent_states.as_slice().first().map(|(_, st)| st.as_str()));
+            let ui_state =
+                SubagentUiState::from_native(raw_state, item.tool_state, Some(item.lifecycle));
+            let identity = pane_ref.subagent_ctx.resolve_native(
+                item.session_id.as_str(),
+                ctx.harness_id,
+                model.as_ref().map(|m| m.as_str()),
+                reasoning_effort.as_ref().map(|e| e.as_str()),
+            );
             render_subagent_row(
                 &SubagentRowProps {
                     id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
@@ -223,9 +246,14 @@ pub(super) fn render_working_item(
                     child_thread_id: child_id,
                     role_label: role,
                     summary: summary.as_str(),
-                    status_tag,
-                    harness_id: ctx.harness_id,
-                    brand: ctx.harness_brand,
+                    identity,
+                    ui_state,
+                    state_reason: None,
+                    stalled: false,
+                    duration_tag: dur.as_deref(),
+                    is_followup: false,
+                    workspace_mode: None,
+                    access_mode: None,
                 },
                 &pane_ref.state,
                 palette,
@@ -265,6 +293,7 @@ pub(super) fn render_final_md(
                             .pending_jump_anchor
                             .as_ref()
                             .map(|(id, c)| (id.as_str(), c.clone())),
+                        annotation_marks: props.annotation_marks,
                     }),
                     scope,
                     pane.state.clone(),
@@ -282,6 +311,7 @@ pub(super) fn render_working_md(
     id: &str,
     text: &str,
     hl: FindHighlight<'_>,
+    annotation_marks: Option<&ScopedAnnotationMarks>,
     p: &SagePalette,
 ) -> AnyElement {
     let tag = pane.slot.tag();
@@ -307,6 +337,7 @@ pub(super) fn render_working_md(
                         .pending_jump_anchor
                         .as_ref()
                         .map(|(aid, c)| (aid.as_str(), c.clone())),
+                    annotation_marks,
                 }),
                 scope,
                 pane.state.clone(),
@@ -315,10 +346,13 @@ pub(super) fn render_working_md(
         }
     }
     render_working_markdown(
-        tag,
-        id,
-        text.to_owned(),
-        hl,
+        &WorkingMdProps {
+            slot_tag: tag,
+            item_id: id,
+            text,
+            hl,
+            annotation_marks,
+        },
         pane.scroll_handle.clone(),
         pane.state.clone(),
         p,

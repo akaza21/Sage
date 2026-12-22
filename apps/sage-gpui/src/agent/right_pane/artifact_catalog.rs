@@ -8,7 +8,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::artifacts::{ArtifactKind, ArtifactRecord};
 use sage_domain::repository::FileChange;
 
-use crate::state::{LoadedChat, chat_edited_files_in_turns};
+use crate::state::{ChatTurnFilter, LoadedChat, chat_edited_files_for_filter};
 
 use super::artifact_model::ArtifactOrigin;
 pub use super::artifacts::ChatArtifact;
@@ -90,6 +90,7 @@ pub(super) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
         ArtifactKind::Image => "Image",
         ArtifactKind::Audio => "Audio",
         ArtifactKind::Video => "Video",
+        ArtifactKind::Widget => "Widget",
     };
     let lang = if record.summary.kind == ArtifactKind::Code {
         record
@@ -159,7 +160,7 @@ pub fn artifact_group_for_kind(kind: &str, lang: &str) -> ArtifactGroup {
             ArtifactGroup::Diagrams
         }
         ("HTML", _) | (_, "html" | "htm") => ArtifactGroup::PagesHtml,
-        ("CSV", _) | (_, "csv" | "tsv") => ArtifactGroup::Data,
+        ("CSV", _) | (_, "csv" | "tsv") | ("Widget", _) => ArtifactGroup::Data,
         ("Image", _) | (_, "image" | "png" | "jpg" | "jpeg" | "gif" | "webp") => {
             ArtifactGroup::Images
         }
@@ -224,7 +225,7 @@ pub(super) fn push_edited_file_artifacts(
     out: &mut Vec<ChatArtifact>,
     cap: usize,
 ) {
-    for edited in chat_edited_files_in_turns(turns, false, repo_changes, 0) {
+    for edited in chat_edited_files_for_filter(turns, ChatTurnFilter::AllTurns, repo_changes, 0).1 {
         if out.len() >= cap {
             break;
         }

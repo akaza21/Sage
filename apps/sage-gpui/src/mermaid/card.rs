@@ -146,14 +146,14 @@ impl DiagramCache {
         cutoff: u64,
         max_len: usize,
         max_bytes: usize,
-        protect: Option<(u64, usize, bool)>,
+        protect: Option<(u64, usize, bool, bool)>,
     ) -> Dropped {
         let mut dropped = Vec::new();
         while self.entries.len() > max_len || self.total_bytes > max_bytes {
             let need_bytes = self.entries.len() <= max_len;
             let pos = self.entries.iter().position(|e| {
                 e.1 < cutoff
-                    && protect != Some((e.0.0, e.0.1, e.0.3))
+                    && protect != Some((e.0.0, e.0.1, e.0.2, e.0.3))
                     && !matches!(e.2, DiagramEntryState::Pending)
                     && (!need_bytes || e.2.byte_size() > 0)
             });
@@ -338,7 +338,11 @@ fn advance_frame_gen(cx: &mut App) {
 
 /// Evicts only off-screen / prior-frame inline rasters down to `target_max` bytes, protecting
 /// entries from the active/last painted frame and the active diagram's fallback (`N3`).
-pub(super) fn evict_inline_to_budget(target_max: usize, protect: (u64, usize, bool), cx: &mut App) {
+pub(super) fn evict_inline_to_budget(
+    target_max: usize,
+    protect: (u64, usize, bool, bool),
+    cx: &mut App,
+) {
     let dropped = {
         let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
         let cutoff = st.frame_gen.saturating_sub(1);

@@ -16,18 +16,19 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::agent::chat_pane::annotations::SELECT_TEXT_COMMENT_HINT;
-use crate::agent::chat_pane::selectable_md::{
-    SelectionCapture, SelectionCaptureCallback, SelectionScope, scope_container,
+use crate::agent::chat_pane::annotations::{
+    SELECT_TEXT_COMMENT_HINT, clamp_comment_popover, comment_popover_width,
 };
-use crate::browser::SandboxSelectionHandler;
-use crate::mermaid::viewers::{ArtifactViewerKind, HtmlLivePreview, render_html_preview};
+use crate::agent::chat_pane::selectable_md::{
+    SelectionCaptureCallback, SelectionScope, scope_container,
+};
+use crate::mermaid::viewers::{ArtifactViewerKind, render_html_preview};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_body::{
     ArtifactBodyHooks, render_artifact_body, render_save_bar, resolve_viewer_kind,
 };
-use super::artifact_comments::render_comment_box;
+use super::artifact_comments::{render_comment_box, sync_html_live};
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
@@ -107,15 +108,24 @@ pub(super) fn render_artifacts(
         };
     let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
     let is_html = viewer_kind == ArtifactViewerKind::Html;
+    let pinned_version = pane.artifact_editor.selected_version.is_some();
     let html_target = (is_html && effective_mode == ArtifactViewMode::Preview).then(|| {
         let mut h = DefaultHasher::new();
-        (&chat_id, &sel.id, current).hash(&mut h);
-        (h.finish(), current)
+        (&chat_id, &sel.id, active_version, current).hash(&mut h);
+        let marks_key = AgentRightPane::sandbox_marks_key(
+            &pane.artifact_annotations,
+            &sel.id,
+            active_version,
+            pinned_version,
+        );
+        (h.finish(), current, marks_key)
     });
     let ent = cx.entity().downgrade();
+    let annotations = &pane.artifact_annotations;
     sync_html_live(
         &mut pane.html_live,
         html_target,
+        || AgentRightPane::sandbox_marks(annotations, &sel.id, active_version, pinned_version),
         &pane.state,
         ent,
         window,
@@ -129,16 +139,6 @@ pub(super) fn render_artifacts(
         .then(|| render_save_bar(pane, p, cx));
     let selection_box = (pane.artifact_editor.commenting_target == Some((CommentSide::New, 0)))
         .then(|| render_comment_box(pane, CommentSide::New, 0, p, cx));
-    let voice_composer = pane.artifact_annotations.composer.clone().map(|comp| {
-        div()
-            .id("rp-art-ann-composer-host")
-            .mx(px(10.0))
-            .my(px(6.0))
-            .flex_shrink_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(comp)
-            .into_any_element()
-    });
     // An ultra-compact header folds its version pill and Reset into `Copy ⌄`.
     let folded = header_tier(pane) == HeaderTier::UltraCompact;
     let pane_w = artifact_pane_width(pane);
@@ -223,46 +223,8 @@ pub(super) fn render_artifacts(
         .child(header)
         .when_some(save_bar, |d, bar| d.child(bar))
         .when_some(selection_box, |d, bx| d.child(bx))
-        .when_some(voice_composer, |d, comp| d.child(comp))
         .child(body_stack)
         .into_any_element()
-}
-
-type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
-
-/// Keeps the pane-owned live HTML sandbox in step with `target` (`(content key, source)`):
-/// drops it when no HTML artifact is in Preview, and stops the previous server and browser
-/// before serving a different artifact, chat, or revision so stale HTML is never shown.
-/// Finished page selections become the pane's `ArtifactPane` selection (annotate popover).
-fn sync_html_live(
-    slot: &mut HtmlLiveSlot,
-    target: Option<(u64, &str)>,
-    state: &gpui::Entity<crate::state::WorkbenchState>,
-    pane: gpui::WeakEntity<AgentRightPane>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) {
-    match target {
-        None => *slot = None,
-        Some((key, _)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {}
-        Some((key, source)) => {
-            *slot = None;
-            let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.artifact_editor.active_selection = sel.map(|s| SelectionCapture {
-                        selected_text: s.text,
-                        anchor_position: s.anchor,
-                        scope: SelectionScope::ArtifactPane,
-                        source_range: None,
-                        occurrence: None,
-                    });
-                    cx.notify();
-                });
-            });
-            let live = HtmlLivePreview::start(source, state.clone(), on_selection, window, cx);
-            *slot = Some((key, live));
-        }
-    }
 }
 
 /// Stacks a Preview body over its bounds tracker with the highlight-to-annotate popover for the
@@ -283,6 +245,26 @@ fn with_selection_layer(
         .flatten()
         .filter(|cap| cap.scope == SelectionScope::ArtifactPane && !cap.selected_text.is_empty())
         .map(|cap| pane.render_artifact_selection_popover(cap, sel, active_version, p, cx));
+    let composer_overlay = pane.artifact_annotations.composer.clone().map(|comp| {
+        let bounds = pane.artifact_annotations.preview_bounds.get();
+        let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let (vw, vh) = if bw > 20.0 && bh > 20.0 {
+            (bw, bh)
+        } else {
+            (480.0, 400.0)
+        };
+        let anchor = comp.read(cx).anchor();
+        let width = comment_popover_width(vw);
+        let pos = clamp_comment_popover(anchor.anchor_x, anchor.anchor_y, vw, vh);
+        div()
+            .id("rp-art-ann-composer-host")
+            .absolute()
+            .left(px(pos.left))
+            .top(px(pos.top))
+            .w(px(width))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(comp)
+    });
     div()
         .flex_1()
         .min_h_0()
@@ -290,6 +272,7 @@ fn with_selection_layer(
         .child(pane_bounds_tracker(pane, cx))
         .child(body)
         .when_some(popover, |d, pop| d.child(pop))
+        .when_some(composer_overlay, |d, comp| d.child(comp))
         .into_any_element()
 }
 
@@ -304,6 +287,7 @@ fn render_preview_mode(
     let entity = cx.entity().downgrade();
     let on_selection: SelectionCaptureCallback = Rc::new(move |capture, _, cx| {
         let _ = entity.update(cx, |this, cx| {
+            this.artifact_annotations.sandbox_copy_text = None;
             this.artifact_editor.active_selection = capture;
             cx.notify();
         });

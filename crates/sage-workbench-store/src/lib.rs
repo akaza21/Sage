@@ -38,7 +38,7 @@ pub use browser_pinned_apps::store::PinnedAppStore;
 pub use browser_pinned_apps::types::{
     FILE_NAME as PINNED_APPS_FILE_NAME, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind,
     PinnedAppPatch, PinnedAppRecord, PinnedAppScope, canonical_origin as canonical_app_origin,
-    default_access_for_url, sanitize_title as sanitize_pinned_app_title,
+    default_access_for_url, is_sensitive_origin, sanitize_title as sanitize_pinned_app_title,
     validate_icon as validate_pinned_app_icon,
 };
 pub use chat::archive::ChatArchiveStore;
@@ -72,6 +72,7 @@ pub use delegation::lifecycle::{
 };
 pub use delegation::reconcile::{
     ReconcileReport, RedispatchChild, list_queued_redispatch, reconcile_delegation_on_startup,
+    reconcile_missing_delegation_parent_bindings,
 };
 pub use delegation::requests::{lookup_delegation_request, record_delegation_request};
 pub use delegation::store::{
@@ -129,6 +130,7 @@ pub use project_registry::{
     MAX_EXPANDED_RAIL_CHATS, ProjectRegistryStore, RailChatLimits, active_project_id, folder_name,
     root_records,
 };
+pub use sage_images::encode_bgra_snapshot_jpeg;
 pub use session_events::SessionEventStore;
 #[cfg(any(test, feature = "test-support"))]
 pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;
@@ -151,6 +153,12 @@ pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
 pub use settings_store::pull_requests::{PullRequestRecord, PullRequestState};
+pub use settings_store::review_snapshots::{
+    ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MAX_REVIEW_CHECKPOINTS,
+    MAX_REVIEW_SNAPSHOT_FILE_BYTES, MAX_REVIEW_SNAPSHOT_FILES, MAX_REVIEW_SNAPSHOT_TOTAL_BYTES,
+    MarkReviewedResult, ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput,
+    TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
+};
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

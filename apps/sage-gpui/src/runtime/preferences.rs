@@ -2,7 +2,59 @@
 //! and pinned browser apps for `BackendRuntime`.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Returns the platform-default Sage profile directory (`%APPDATA%/Sage/profile` on Windows,
+/// `$HOME/Library/Application Support/Sage/profile` on macOS, `$XDG_DATA_HOME/sage/profile`
+/// or `$HOME/.local/share/sage/profile` on other Unix platforms), or `None` when the base
+/// environment variable is unset. Ignores `SAGE_PROFILE_DIR`.
+pub fn default_os_sage_profile_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Sage").join("profile"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Sage")
+                .join("profile")
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
+            .map(|base| base.join("sage").join("profile"))
+    }
+}
+
+pub fn resolve_profile_dir() -> PathBuf {
+    if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
+        return PathBuf::from(explicit);
+    }
+    default_os_sage_profile_dir()
+        .or_else(|| {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(|xdg| PathBuf::from(xdg).join("sage").join("profile"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| {
+                PathBuf::from(h)
+                    .join(".local")
+                    .join("share")
+                    .join("sage")
+                    .join("profile")
+            })
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
+}
 
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::error::{AppError, AppResult};

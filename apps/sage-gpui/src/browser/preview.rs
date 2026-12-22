@@ -29,6 +29,10 @@ pub(super) fn render_preview_surface(
             .size_full()
             .bg(p.window)
             .into_any_element(),
+        EngineSurface::Snapshot(frame) => {
+            super::snapshot_surface::render_snapshot_surface(pane, frame, p, cx)
+        }
+        EngineSurface::FrozenEvicted => super::snapshot_surface::render_frozen_evicted(p),
         EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
         EngineSurface::Error(err) => render_browser_error_page(err, p, cx),
     };
@@ -38,9 +42,7 @@ pub(super) fn render_preview_surface(
             .w_full()
             .max_w(px(max_w))
             .mx_auto()
-            .when(matches!(pane.surface, EngineSurface::Live(_)), |el| {
-                el.flex_1().min_h(px(320.0))
-            })
+            .when(pane.surface.is_painted(), |el| el.flex_1().min_h(px(320.0)))
             .rounded(px(10.0))
             .bg(p.subcard)
             .border_1()
@@ -57,7 +59,7 @@ pub(super) fn render_preview_surface(
             .into_any_element();
     }
 
-    let is_live = matches!(pane.surface, EngineSurface::Live(_));
+    let is_live = pane.surface.is_painted();
     let surface_bounds = pane.surface_bounds.clone();
     let measured_layout = pane.measured_layout.clone();
     let pending_wake = pane.pending_wake_capture;
@@ -139,8 +141,11 @@ fn render_live_frame(
                 .when(commenting, |d| d.cursor_crosshair())
                 .when(!commenting, |d| d.cursor_pointer())
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    if !*hovered && this.annotation.hover_css_rect.take().is_some() {
-                        cx.notify();
+                    if !*hovered {
+                        if this.annotation.hover_css_rect.take().is_some() {
+                            cx.notify();
+                        }
+                        this.dispatch_hover(None, cx);
                     }
                 }))
                 .on_mouse_down(
@@ -190,6 +195,8 @@ fn render_live_frame(
                                 this.last_pointer_move = Some(now);
                                 this.dispatch_pointer("mouseMoved", x, y, 1, false, cx);
                             }
+                        } else {
+                            this.dispatch_hover(Some((x, y)), cx);
                         }
                     }
                 }))

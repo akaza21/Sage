@@ -13,7 +13,7 @@ use super::cdp_input::KeyInputSpec;
 use super::dom_scripts::AutofillOutcome;
 use super::preview_fallback::BrowserNavError;
 use super::target_handle::AdoptedPopupHandle;
-use super::viewport_hygiene::ArtifactSandboxConfig;
+use super::viewport_hygiene::{ArtifactSandboxConfig, SandboxAnnotationMark};
 
 #[derive(Default)]
 pub(super) enum EngineSurface {
@@ -21,8 +21,22 @@ pub(super) enum EngineSurface {
     Idle,
     /// Brand-new tab waiting for its first painted frame (`EE1`): plain page background only.
     BlankPage,
+    /// Cached compressed JPEG snapshot painted on frame 1 while Chromium wakes (`T1.2`).
+    Snapshot(super::snapshot_cache::CachedSnapshotFrame),
+    /// Frozen tab whose BGRA `RenderImage` has been evicted from RAM/GPU atlas (`T1.2`).
+    FrozenEvicted,
     Live(LiveFrame),
     Error(BrowserNavError),
+}
+
+impl EngineSurface {
+    pub(super) fn is_painted(&self) -> bool {
+        matches!(self, Self::Live(_) | Self::Snapshot(_))
+    }
+
+    pub(super) fn is_waking_or_blank(&self) -> bool {
+        matches!(self, Self::BlankPage | Self::Snapshot(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,6 +102,7 @@ pub(super) enum WorkerCommand {
     Key(KeyInputSpec),
     InsertText(String),
     ReadSelection(SelectionIntent),
+    SyncSandboxMarks(Vec<SandboxAnnotationMark>),
     Find {
         query: String,
         step: i32,

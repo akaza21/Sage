@@ -6,39 +6,46 @@
 
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
-use sage_domain::harness::HarnessBrand;
+use sage_ui_model::HarnessMark;
 
 use super::AgentRightPane;
 use super::header_model::{
-    RightPaneTabSpec, build_right_pane_tabs, icon_for_lens, right_pane_toolbar_tooltips,
+    LensIcon, RightPaneTabSpec, build_right_pane_tabs, lens_icon, right_pane_toolbar_tooltips,
 };
 use crate::state::{RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{Labeled as _, ghost_icon_button};
 
 fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button {
     ghost_icon_button(id, icon, tip).tooltip_show_delay(std::time::Duration::from_millis(180))
 }
 
-/// Subagent tab brand (its own, else the parent chat's harness) and `"<role> (<harness>)"` name.
-fn subagent_tab_meta(s: &WorkbenchState, id: u64) -> (Option<HarnessBrand>, String) {
-    let Some(v) = s.right_pane_subagents.get(id) else {
-        return (None, "Subagent".to_owned());
+struct SubagentTabMeta {
+    mark: HarnessMark,
+    tooltip: String,
+    status_dot: Option<gpui::Hsla>,
+}
+
+/// Subagent tab identity mark, R1/R7 hover tooltip, and 6px status dot (running/waiting/stalled).
+fn subagent_tab_meta(s: &WorkbenchState, id: u64, p: &SagePalette) -> Option<SubagentTabMeta> {
+    let v = s.right_pane_subagents.get(id)?;
+    let amber = hsla(0.11, 0.85, if p.is_dark { 0.64 } else { 0.42 }, 1.0);
+    let status_dot = if v.stalled && v.ui_state.is_active() || v.ui_state.is_waiting() {
+        Some(amber)
+    } else if v.ui_state.is_running_pulse() {
+        Some(p.accent)
+    } else {
+        None
     };
-    let find = |hid: Option<&str>| hid.and_then(|hid| s.harnesses.iter().find(|h| h.id == hid));
-    let parent_hid = s.chat_selections.get(&v.parent_chat_id);
-    let parent = find(parent_hid.and_then(|c| c.harness_id.as_deref()));
-    let own = find(v.harness_id.as_deref());
-    let brand = v.brand.or_else(|| parent.and_then(|h| h.brand));
-    let name = match own.or(parent) {
-        Some(h) => format!("{} ({})", v.role_label, h.name),
-        None => v.role_label.clone(),
-    };
-    (brand, name)
+    Some(SubagentTabMeta {
+        mark: v.identity.mark,
+        tooltip: v.identity.tooltip_for_state(v.ui_state),
+        status_dot,
+    })
 }
 
 pub(super) fn render_tab_strip(
@@ -248,23 +255,27 @@ fn render_tab_pill(
         _ => None,
     };
     let browser_meta = hover_browser_id.and_then(|id| {
-        pane.state
-            .read(cx)
-            .browser_tab_meta(id)
-            .map(|m| (id, m.audible || m.muted, m.muted, m.loading, m.url.clone()))
+        pane.state.read(cx).browser_tab_meta(id).map(|m| {
+            (
+                id,
+                m.audible || m.muted,
+                m.muted,
+                m.loading,
+                m.url.clone(),
+                m.pinned_app_id.clone(),
+            )
+        })
     });
     let audio_state = browser_meta
         .as_ref()
-        .and_then(|&(id, has_audio, muted, _, _)| has_audio.then_some((id, muted)));
-    let pin_state = browser_meta.as_ref().and_then(|(id, _, _, _, url)| {
+        .and_then(|&(id, has_audio, muted, _, _, _)| has_audio.then_some((id, muted)));
+    let pin_state = browser_meta.as_ref().and_then(|(id, _, _, _, url, pid)| {
         let u = url
             .as_deref()
             .filter(|s| s.starts_with("http://") || s.starts_with("https://"))?;
-        let pinned = pane
-            .browsers
-            .get(id)
-            .is_some_and(|b| b.read(cx).is_url_pinned(u));
-        Some((*id, u.to_owned(), pinned))
+        let matched = crate::browser::match_pinned_app(&pane.pinned_apps_cache, pid.as_deref(), u)
+            .map(|app| app.id.clone());
+        Some((*id, u.to_owned(), matched))
     });
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = match lens {
@@ -274,27 +285,28 @@ fn render_tab_pill(
     };
     let group_name = SharedString::from(format!("grp-{tag}"));
     let subagent = match lens {
-        RightPaneLens::Subagent(id) => Some(subagent_tab_meta(pane.state.read(cx), id)),
+        RightPaneLens::Subagent(id) => subagent_tab_meta(pane.state.read(cx), id, p),
         _ => None,
     };
-    let leading_icon = match (browser_meta.as_ref(), subagent.as_ref()) {
-        (Some((bid, _, _, loading, url)), _) => {
+    let subagent_dot = subagent.as_ref().and_then(|m| m.status_dot);
+    let leading_icon = match browser_meta.as_ref() {
+        Some((bid, _, _, loading, url, _)) => {
             crate::browser::render_browser_tab_icon(*bid, *loading, true, url.as_deref(), fg, p)
         }
-        (None, Some(&(brand, _))) => {
-            crate::theme::harness_brand_icon(brand, 13.0, crate::agent::brand_color(brand, p))
-        }
-        (None, None) => Icon::new(icon_for_lens(lens))
-            .size(px(13.0))
-            .text_color(fg)
-            .into_any_element(),
+        None => match lens_icon(lens, subagent.as_ref().map(|m| m.mark)) {
+            LensIcon::Mark(mark) => harness_mark(&mark, 12.0, p),
+            LensIcon::Icon(icon) => Icon::new(icon)
+                .size(px(13.0))
+                .text_color(fg)
+                .into_any_element(),
+        },
     };
 
     let dbg_close = format!("{tag}-x");
     let tab_bounds =
         hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
     tab_pill_shell(&tag, group_name.clone(), on, p)
-        .when_some(subagent, |d, (_, name)| d.labeled(name))
+        .when_some(subagent, |d, meta| d.labeled(meta.tooltip))
         .relative()
         .when_some(tab_bounds, |d, cell| {
             d.child(crate::popover::bounds_tracker(cell))
@@ -327,6 +339,15 @@ fn render_tab_pill(
                 .text_color(fg)
                 .child(spec.label),
         )
+        .when_some(subagent_dot, |d, dot_color| {
+            d.child(
+                div()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(dot_color),
+            )
+        })
         .when_some(audio_state, |d, (bid, muted)| {
             d.child(super::browser_tab_ui::render_browser_audio_btn(
                 bid, muted, ent_mute, p,
@@ -342,11 +363,11 @@ fn render_tab_pill(
                     .bg(p.accent),
             )
         })
-        .when_some(pin_state, |d, (bid, pin_url, is_pinned)| {
+        .when_some(pin_state, |d, (bid, pin_url, matched_app_id)| {
             d.child(super::browser_tab_ui::render_browser_tab_pin_btn(
                 bid,
                 pin_url,
-                is_pinned,
+                matched_app_id,
                 group_name.clone(),
                 ent_pin,
                 p,

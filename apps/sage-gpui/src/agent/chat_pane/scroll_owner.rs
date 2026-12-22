@@ -378,7 +378,6 @@ impl TranscriptScrollOwner {
             || ev.keystroke.modifiers.alt
             || ev.keystroke.modifiers.platform
             || pane.selection.composer.is_some()
-            || pane.selection.editing_id.is_some()
             || pane.state.read(cx).overlay.is_some()
             || !matches!(
                 ev.keystroke.key.as_str(),

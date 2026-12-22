@@ -44,6 +44,9 @@ mod session_sync;
 mod shared_host;
 mod shared_host_ops;
 mod site_info;
+pub mod snapshot_cache;
+mod snapshot_disk;
+mod snapshot_surface;
 mod target_handle;
 mod toolbar;
 pub mod viewport_hygiene;
@@ -95,6 +98,7 @@ pub use omnibox::{
     sanitize_history_url, search_url, url_security_kind,
 };
 pub(crate) use omnibox_rules::format_suggestion_url;
+pub use pin_actions::{match_pinned_app, normalize_pin_url};
 pub use popup_target::{PopupTargetAction, classify_popup_target};
 pub use preview_fallback::{BrowserNavError, sanitize_browser_toast_error};
 pub use profile::{
@@ -103,10 +107,18 @@ pub use profile::{
     prepare_browser_profile,
 };
 pub use sandbox_selection::{
-    MAX_SANDBOX_SELECTION_CHARS, SandboxSelection, SandboxSelectionHandler, clamp_sandbox_selection,
+    MAX_SANDBOX_MARKS, MAX_SANDBOX_SELECTION_CHARS, ParsedSandboxSelection, SandboxAnnotationMark,
+    SandboxSelection, SandboxSelectionHandler, clamp_sandbox_selection, encode_sandbox_marks_json,
+    parse_sandbox_selection_payload,
 };
 pub use shared_host::{
     shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,
+};
+pub use snapshot_cache::{
+    BrowserSnapshotCache, CachedSnapshotFrame, MAX_DISK_BYTES, MAX_DISK_FILES, MAX_RAM_BYTES,
+    MAX_RAM_ENTRIES, MAX_SNAPSHOT_JPEG_BYTES, SnapshotKey, SnapshotRecord, decode_snapshot_record,
+    is_cacheable_snapshot_url, scrub_origin_snapshots, snapshot_clear_generation,
+    write_pinned_to_disk_checked,
 };
 pub(crate) use target_handle::AdoptedPopupHandle;
 pub use viewport_hygiene::{
@@ -197,6 +209,7 @@ pub struct BrowserPane {
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
     pub(super) pin_refresh_task: Option<Task<()>>,
+    pub(super) snapshot_decode_task: Option<Task<()>>,
     pub(super) standby: bool,
     pub(super) autofill_open: bool,
     pub(super) autofill_loading: bool,
@@ -215,6 +228,8 @@ pub struct BrowserPane {
     pub(super) pointer_selecting: bool,
     pub(super) last_pointer_css: Option<(f64, f64)>,
     pub(super) last_pointer_move: Option<std::time::Instant>,
+    pub(super) hover_trailing: Option<(f64, f64)>,
+    pub(super) hover_flush_task: Option<Task<()>>,
     pub(super) ime_marked_text: Option<String>,
     pub(super) last_click_pos: Option<gpui::Point<Pixels>>,
     pub(super) nav: sage_browser::TabNavigation,
