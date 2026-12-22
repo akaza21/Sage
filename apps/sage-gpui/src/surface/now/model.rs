@@ -34,8 +34,8 @@ pub(super) struct ThreadRow {
 #[derive(Clone, PartialEq)]
 pub(super) enum InboxItem {
     Request {
-        request: OpenRequest,
-        card: RequestCard,
+        request: Box<OpenRequest>,
+        card: Box<RequestCard>,
         thread: ThreadRow,
     },
     Result(ThreadRow),
@@ -65,7 +65,7 @@ impl InboxItem {
 
     pub(super) fn mark(&self) -> Option<HarnessMark> {
         match self {
-            Self::Request { card, .. } => Some(card.mark.clone()),
+            Self::Request { card, .. } => Some(card.mark),
             Self::Result(thread) => thread.brand.map(HarnessMark::Brand),
         }
     }
@@ -228,8 +228,8 @@ impl NowModel {
                 subagents: Vec::new(),
             };
             Some(InboxItem::Request {
-                request: request.clone(),
-                card,
+                request: Box::new(request.clone()),
+                card: Box::new(card),
                 thread,
             })
         });

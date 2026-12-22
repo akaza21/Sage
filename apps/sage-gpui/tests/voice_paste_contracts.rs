@@ -338,6 +338,9 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
     // 0. Platform-safe microphone permission status and zero-idle-worker idempotent stop contracts.
@@ -499,6 +502,9 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
     vcx.update(|_, cx| {
@@ -828,6 +834,9 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     state.update(cx, |s, cx| s.select_chat(cid.clone(), cx));
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
     vcx.run_until_parked();
