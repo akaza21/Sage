@@ -196,6 +196,19 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) {
+        self.update_drag_for_stage(x, y, content_w, content_h, viewport_w, viewport_h, false);
+    }
+
+    pub(super) fn update_drag_for_stage(
+        &mut self,
+        x: f32,
+        y: f32,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+        growing_stage: bool,
+    ) {
         if !self.dragging || !x.is_finite() || !y.is_finite() {
             return;
         }
@@ -215,7 +228,7 @@ impl ZoomPanState {
         }
         self.pan_x += dx;
         self.pan_y += dy;
-        self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
+        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, growing_stage);
     }
 
     /// Pans by `(dx, dy)` pixels (used for smooth 2D scroll-wheel / trackpad panning on wide
@@ -229,13 +242,26 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) -> bool {
+        self.pan_by_for_stage(dx, dy, content_w, content_h, viewport_w, viewport_h, false)
+    }
+
+    pub(super) fn pan_by_for_stage(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+        growing_stage: bool,
+    ) -> bool {
         if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 0.01 && dy.abs() < 0.01) {
             return false;
         }
         let (prev_x, prev_y) = (self.pan_x, self.pan_y);
         self.pan_x += dx;
         self.pan_y += dy;
-        self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
+        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, growing_stage);
         (self.pan_x - prev_x).abs() > 0.01 || (self.pan_y - prev_y).abs() > 0.01
     }
 
@@ -245,8 +271,32 @@ impl ZoomPanState {
         self.drag_anchor = None;
     }
 
-    /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen.
+    /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen
+    /// (exact base bounds for Lightbox and Image viewer: `0.25 * viewport` only when overflowing).
     pub fn clamp_pan(&mut self, content_w: f32, content_h: f32, viewport_w: f32, viewport_h: f32) {
+        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, false);
+    }
+
+    /// Clamps `pan_x` / `pan_y` for the Artifact Pane's growing stage (`F3`), allowing full
+    /// vertical pan over the diagram height so lower-quarter cursor anchoring never drifts.
+    pub fn clamp_pan_growing_stage(
+        &mut self,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) {
+        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, true);
+    }
+
+    fn clamp_pan_inner(
+        &mut self,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+        growing_stage: bool,
+    ) {
         if viewport_w <= 0.0 || viewport_h <= 0.0 {
             self.pan_x = 0.0;
             self.pan_y = 0.0;
@@ -267,18 +317,22 @@ impl ZoomPanState {
             self.pan_y = 0.0;
             return;
         }
-        let (max_x, max_y) = if self.fit_mode {
-            (
-                ((sw - viewport_w).max(0.0) * 0.5 + if sw > viewport_w { 24.0 } else { 0.0 })
-                    .max(0.0),
-                ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { 24.0 } else { 0.0 })
-                    .max(0.0),
-            )
+        let pad_x = if self.fit_mode {
+            24.0
         } else {
-            (
-                ((sw - viewport_w).max(0.0) * 0.5 + sw.min(viewport_w) * 0.25).max(0.0),
-                ((sh - viewport_h).max(0.0) * 0.5 + sh.min(viewport_h) * 0.45).max(0.0),
-            )
+            viewport_w * 0.25
+        };
+        let pad_y = if self.fit_mode {
+            24.0
+        } else {
+            viewport_h * 0.25
+        };
+        let max_x =
+            ((sw - viewport_w).max(0.0) * 0.5 + if sw > viewport_w { pad_x } else { 0.0 }).max(0.0);
+        let max_y = if !self.fit_mode && growing_stage {
+            ((sh - viewport_h).max(0.0) * 0.5 + sh.min(viewport_h)).max(0.0)
+        } else {
+            ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { pad_y } else { 0.0 }).max(0.0)
         };
         self.pan_x = self.pan_x.clamp(-max_x, max_x);
         self.pan_y = self.pan_y.clamp(-max_y, max_y);

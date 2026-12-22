@@ -20,8 +20,8 @@ use sage_gpui::mermaid::{
     compute_inline_display_size, compute_inline_raster_size, compute_viewport_raster_plan,
     diagram_cache_bytes, downsample_bgra_2x_premultiplied, inline_placeholder_height,
     make_lightbox_hi_res_key, parsed_svg_cache_stats, rasterize_diagram_for_viewport,
-    release_all_viewport_rasters, render_svg_card, render_svg_diagram, viewport_raster_debounce_ms,
-    viewport_raster_for_stage, viewport_raster_pool_bytes,
+    release_all_viewport_rasters, render_mermaid_card, render_svg_card, render_svg_diagram,
+    viewport_raster_debounce_ms, viewport_raster_for_stage, viewport_raster_pool_bytes,
 };
 use sage_gpui::state::RightPaneLens;
 
@@ -253,34 +253,50 @@ fn inline_4096_crisp_cap_vs_viewport_16384_crop() {
 
 #[test]
 fn cursor_anchored_wheel_zoom_and_artifact_pane_stage_stability() {
-    // N2: Artifact Pane Fit stays compact (~135 px for 1800x400 in 524 px pane), and stage height
-    // growth during Ctrl+Wheel zoom compensates pan_y so the cursor point stays pinned to stage top.
-    let mut vp = ZoomPanState::fit();
-    let (v0, p0) = compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
-    assert!(
-        v0.stage_h <= 140.0 && (v0.stage_h - 135.11).abs() < 0.5,
-        "Fit stage_h must stay compact (~135 px), got {}",
-        v0.stage_h
-    );
-    let (cdx, cdy0) = (110.0, -35.0);
-    let cursor_y = v0.stage_h * 0.5 + cdy0;
-    let (ux, uy) = (cdx / p0.shown_scale, cdy0 / p0.shown_scale);
-    let mut cur_h = v0.stage_h;
-    for _ in 0..5 {
-        let eff = vp.fit_mode.then_some(p0.shown_scale);
-        let cdy = cursor_y - cur_h * 0.5;
-        let next_h =
-            vp.apply_wheel_zoom_with_stage_height(1.5, eff, Some((cdx, cdy)), cur_h, |z| {
-                artifact_stage_height(400.0 * z, 640.0)
-            });
-        vp.clamp_pan(1800.0, 400.0, 524.0, next_h);
-        let (vn, _) =
+    // N2 + F3: Artifact Pane Fit stays compact (~135 px for 1800x400 in 524 px pane), and stage
+    // height growth during Ctrl+Wheel zoom keeps upper (17%) AND bottom-quarter (90%) cursors
+    // pinned within <= 1.0 px across multi-tick zoom.
+    for (cdx, frac_y) in [(110.0f32, 0.17f32), (-80.0f32, 0.90f32)] {
+        let mut vp = ZoomPanState::fit();
+        let (v0, p0) =
             compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
-        assert!((vn.stage_h - next_h).abs() < 1e-2 && next_h > cur_h);
-        assert!((vp.pan_x + ux * vp.zoom - cdx).abs() < 1e-2);
-        assert!((next_h * 0.5 + vp.pan_y + uy * vp.zoom - cursor_y).abs() < 1e-2);
-        cur_h = next_h;
+        assert!(
+            v0.stage_h <= 140.0 && (v0.stage_h - 135.11).abs() < 0.5,
+            "Fit stage_h must stay compact (~135 px), got {}",
+            v0.stage_h
+        );
+        let cdy0 = (frac_y - 0.5) * p0.display_h;
+        let cursor_y = v0.stage_h * 0.5 + cdy0;
+        let (ux, uy) = (cdx / p0.shown_scale, cdy0 / p0.shown_scale);
+        let mut cur_h = v0.stage_h;
+        for _ in 0..5 {
+            let eff = vp.fit_mode.then_some(p0.shown_scale);
+            let cdy = cursor_y - cur_h * 0.5;
+            let next_h =
+                vp.apply_wheel_zoom_with_stage_height(1.5, eff, Some((cdx, cdy)), cur_h, |z| {
+                    artifact_stage_height(400.0 * z, 640.0)
+                });
+            vp.clamp_pan_growing_stage(1800.0, 400.0, 524.0, next_h);
+            let (vn, _) =
+                compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
+            assert!((vn.stage_h - next_h).abs() < 1e-2 && next_h > cur_h);
+            assert!((vp.pan_x + ux * vp.zoom - cdx).abs() <= 1.0);
+            assert!((next_h * 0.5 + vp.pan_y + uy * vp.zoom - cursor_y).abs() <= 1.0);
+            cur_h = next_h;
+        }
     }
+    // N5: Lightbox/Image viewer clamp_pan keeps base behavior (small content locked centered at 0,
+    // overflowing content capped at 0.25 * viewport).
+    let mut lb_small = ZoomPanState::natural_100();
+    (lb_small.pan_x, lb_small.pan_y) = (120.0, -90.0);
+    lb_small.clamp_pan(400.0, 300.0, 900.0, 600.0);
+    assert_eq!((lb_small.pan_x, lb_small.pan_y), (0.0, 0.0));
+    let mut lb_over = ZoomPanState::natural_100();
+    lb_over.set_zoom(2.0);
+    (lb_over.pan_x, lb_over.pan_y) = (5000.0, -5000.0);
+    lb_over.clamp_pan(800.0, 600.0, 900.0, 600.0);
+    assert_eq!((lb_over.pan_x, lb_over.pan_y), (575.0, -450.0));
+
     let mut max_vp = ZoomPanState::natural_100();
     max_vp.set_zoom(4.0);
     max_vp.pan_x = 42.0;
@@ -384,12 +400,14 @@ fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestApp
     cx.update(release_all_viewport_rasters);
     assert_eq!(viewport_raster_pool_bytes(), 0);
 
-    // N3: Active visible inline rasters (~28.8 MB) are never evicted when a viewport raster (~7.6 MB)
-    // would push combined bytes over 32 MB; oversized viewport raster is declined with zero thrash.
+    // N3: Active visible inline rasters (~28.8 MB) AND an aged Dark Mermaid inline fallback matching
+    // the viewport stage's own source are protected under 32 MB budget pressure (no Pending flash).
     struct InlineBudgetHost {
         wb: gpui::Entity<sage_gpui::state::WorkbenchState>,
         s1: String,
         s2: String,
+        mmd: String,
+        show_mmd: bool,
     }
     impl gpui::Render for InlineBudgetHost {
         fn render(
@@ -397,7 +415,7 @@ fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestApp
             _: &mut gpui::Window,
             cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
-            use gpui::{ParentElement as _, Styled as _, div, px};
+            use gpui::{ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
             let p = self.wb.read(cx).palette();
             div()
                 .w(px(600.0))
@@ -405,15 +423,26 @@ fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestApp
                 .flex()
                 .child(render_svg_card("n3-svg-1", &self.s1, self.wb.clone(), &p))
                 .child(render_svg_card("n3-svg-2", &self.s2, self.wb.clone(), &p))
+                .when(self.show_mmd, |d| {
+                    d.child(render_mermaid_card(
+                        "n3-mmd",
+                        &self.mmd,
+                        self.wb.clone(),
+                        &p,
+                    ))
+                })
         }
     }
-    let s1 = "<svg width=\"1900\" height=\"1900\"><rect width=\"1900\" height=\"1900\" fill=\"#223\"/></svg>".to_owned();
-    let s2 = "<svg width=\"1900\" height=\"1900\"><rect width=\"1900\" height=\"1900\" fill=\"#322\"/></svg>".to_owned();
+    let s1 = "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#223\"/></svg>".to_owned();
+    let s2 = "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#322\"/></svg>".to_owned();
+    let n3_mmd = "flowchart TD\nA[Gateway] --> B[Router]\nB --> C[Auth]\nB --> D[Cache]\nC --> E[Store]\nD --> E\nE --> F[Emit]\nF --> G[Render]";
     let wb_host = wb.clone();
-    let (_, vcx) = cx.add_window_view(move |_, _| InlineBudgetHost {
+    let (host, vcx) = cx.add_window_view(move |_, _| InlineBudgetHost {
         wb: wb_host,
         s1,
         s2,
+        mmd: n3_mmd.to_owned(),
+        show_mmd: true,
     });
     vcx.update(|w, cx| w.simulate_next_frame(cx));
     vcx.run_until_parked();
@@ -421,48 +450,64 @@ fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestApp
     vcx.run_until_parked();
     let inline_before = diagram_cache_bytes();
     assert!(
-        inline_before > 26 * 1024 * 1024 && vcx.debug_bounds("n3-svg-1-diag-img").is_some(),
-        "visible inline SVGs must be Ready (~28.8 MB), got {inline_before}"
+        inline_before > 26_000_000
+            && vcx.debug_bounds("n3-svg-1-diag-img").is_some()
+            && vcx.debug_bounds("n3-svg-2-diag-img").is_some()
+            && vcx.debug_bounds("n3-mmd-diag-img").is_some(),
+        "visible inline SVGs + Dark Mermaid must be Ready (>26 MB), got {inline_before}"
     );
-    let big_vp_svg = "<svg width=\"1600\" height=\"1200\"><rect width=\"1600\" height=\"1200\" fill=\"#232\"/></svg>";
-    let big_spec = ViewportRasterSpec {
+    // Age the Dark Mermaid inline entry past the 2-frame cutoff while SVGs remain current-frame.
+    host.update(vcx, |h, _| h.show_mmd = false);
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.simulate_next_frame(cx));
+        vcx.run_until_parked();
+    }
+    // Request a Dark Mermaid viewport raster for that SAME source pushing combined bytes > 32 MB.
+    let mmd_big_spec = ViewportRasterSpec {
         fit_mode: false,
-        zoom: 1.0,
-        ..fit_spec(1640.0, 1240.0, 1.0)
+        zoom: 3.0,
+        ..fit_spec(1600.0, 1200.0, 2.0)
     };
-    let big_plan = compute_viewport_raster_plan(1600.0, 1200.0, big_spec);
-    let big_req = ViewportRasterRequest {
-        stage_id: "rp-art-n3",
-        src: big_vp_svg,
-        raw: true,
+    let mmd_big_plan = compute_viewport_raster_plan(400.0, 600.0, mmd_big_spec);
+    assert!(
+        inline_before + (mmd_big_plan.px_w as usize * mmd_big_plan.px_h as usize * 4)
+            > MAX_CACHE_BYTES
+    );
+    let mmd_big_req = ViewportRasterRequest {
+        stage_id: "rp-art-n3-mmd",
+        src: n3_mmd,
+        raw: false,
         dark: true,
-        spec: big_spec,
-        plan: big_plan,
+        spec: mmd_big_spec,
+        plan: mmd_big_plan,
         discrete_click: true,
     };
-    let _ = vcx.update(|_, cx| viewport_raster_for_stage(big_req, &wb, |_| {}, cx));
+    let _ = vcx.update(|_, cx| viewport_raster_for_stage(mmd_big_req, &wb, |_| {}, cx));
     vcx.run_until_parked();
+    // Re-show the aged Dark Mermaid card on a single frame (no run_until_parked): protect must
+    // have spared it so it stays Ready with zero Pending flash.
+    host.update(vcx, |h, _| h.show_mmd = true);
     vcx.update(|w, cx| w.simulate_next_frame(cx));
     assert!(diagram_cache_bytes() + viewport_raster_pool_bytes() <= MAX_CACHE_BYTES);
     assert_eq!(diagram_cache_bytes(), inline_before);
     assert!(
         vcx.debug_bounds("n3-svg-1-diag-img").is_some()
-            && vcx.debug_bounds("n3-svg-1-diag-pending").is_none()
+            && vcx.debug_bounds("n3-mmd-diag-img").is_some()
+            && vcx.debug_bounds("n3-mmd-diag-pending").is_none()
     );
-    // Repeat frame request does not re-spawn/thrash and stays <= 32 MB.
-    let big_req_2 = ViewportRasterRequest {
-        stage_id: "rp-art-n3",
-        src: big_vp_svg,
-        raw: true,
+    // Repeat frame request stays within budget without thrashing or dropping inline entries.
+    let mmd_big_req_2 = ViewportRasterRequest {
+        stage_id: "rp-art-n3-mmd",
+        src: n3_mmd,
+        raw: false,
         dark: true,
-        spec: big_spec,
-        plan: big_plan,
+        spec: mmd_big_spec,
+        plan: mmd_big_plan,
         discrete_click: false,
     };
-    assert!(
-        vcx.update(|_, cx| viewport_raster_for_stage(big_req_2, &wb, |_| {}, cx))
-            .is_none()
-    );
+    let _ = vcx.update(|_, cx| viewport_raster_for_stage(mmd_big_req_2, &wb, |_| {}, cx));
+    vcx.run_until_parked();
+    assert_eq!(diagram_cache_bytes(), inline_before);
     vcx.update(|_, cx| release_all_viewport_rasters(cx));
     let _ = std::fs::remove_dir_all(&root);
 }

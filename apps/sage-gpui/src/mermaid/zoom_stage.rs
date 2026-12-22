@@ -149,6 +149,7 @@ pub fn render_zoom_stage(
         let st = stage_state.read(cx);
         (st.viewport, st.bounds.clone())
     };
+    let growing = opts.max_stage_height_px.is_some();
     let (base_w, base_h) = opts.base_size;
     let (def_vw, def_vh) = opts.default_viewport;
     let (s_scroll, s_down, s_move, s_up, s_out) = (
@@ -158,8 +159,7 @@ pub fn render_zoom_stage(
         stage_state.clone(),
         stage_state.clone(),
     );
-    let b_scroll = bounds_cell.clone();
-    let b_move = bounds_cell.clone();
+    let (b_scroll, b_move) = (bounds_cell.clone(), bounds_cell.clone());
     let overlay = opts.show_floating_controls.then(|| {
         div()
             .absolute()
@@ -208,20 +208,21 @@ pub fn render_zoom_stage(
                     )
                 });
                 s_scroll.update(cx, |s, cx| {
-                    let next_vh = if let Some(max_h) = opts.max_stage_height_px {
-                        s.viewport.apply_wheel_zoom_with_stage_height(
+                    if let Some(max_h) = opts.max_stage_height_px {
+                        let next_vh = s.viewport.apply_wheel_zoom_with_stage_height(
                             d,
                             opts.effective_scale,
                             cursor_offset,
                             vh,
                             |z| artifact_stage_height(base_h * z, max_h),
-                        )
+                        );
+                        s.viewport
+                            .clamp_pan_growing_stage(base_w, base_h, vw, next_vh);
                     } else {
                         s.viewport
                             .apply_wheel_zoom_from(d, opts.effective_scale, cursor_offset);
-                        vh
-                    };
-                    s.viewport.clamp_pan(base_w, base_h, vw, next_vh);
+                        s.viewport.clamp_pan(base_w, base_h, vw, vh);
+                    }
                     cx.notify();
                 });
                 cx.stop_propagation();
@@ -246,7 +247,9 @@ pub fn render_zoom_stage(
                 } else {
                     (raw_dx, raw_dy)
                 };
-                let moved = s.viewport.pan_by(dx, dy, base_w, base_h, vw, vh);
+                let moved = s
+                    .viewport
+                    .pan_by_for_stage(dx, dy, base_w, base_h, vw, vh, growing);
                 if moved {
                     cx.notify();
                 }
@@ -277,14 +280,9 @@ pub fn render_zoom_stage(
                     .unwrap_or((def_vw, def_vh));
                 s_move.update(cx, |s, cx| {
                     if s.viewport.dragging {
-                        s.viewport.update_drag(
-                            f32::from(ev.position.x),
-                            f32::from(ev.position.y),
-                            base_w,
-                            base_h,
-                            vw,
-                            vh,
-                        );
+                        let (px, py) = (f32::from(ev.position.x), f32::from(ev.position.y));
+                        s.viewport
+                            .update_drag_for_stage(px, py, base_w, base_h, vw, vh, growing);
                         cx.notify();
                     }
                 });
