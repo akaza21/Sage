@@ -70,6 +70,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 - **Out-of-Process Execution:** Harnesses run out of process under `sage-process` containment:
   - Windows: Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with bounded process limits.
   - Unix (macOS / Linux): Process groups with bounded graceful-shutdown and reap deadlines.
+- **Open Requests:** `load_open_requests` in `sage-acp-store` is the one bounded list of unanswered permission requests and questions across all projects. `sage-gpui` reloads it on `BackendEvent::OpenRequestsChanged`; every surface reads `WorkbenchState::open_requests` and answers through `answer_request`, whether or not the chat is loaded. A restart ends open requests with their turn.
 - **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
 
 ## 5. Git & Workspace Bounds

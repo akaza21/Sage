@@ -25,6 +25,7 @@ pub use self::turn_ops::build_command_prompt;
 mod external_vault;
 mod git;
 mod model_discovery;
+mod open_requests;
 mod passwords;
 mod preferences;
 mod quota_and_activity;
@@ -89,6 +90,7 @@ pub enum BackendEvent {
         project_id: String,
         parent_chat_id: String,
     },
+    OpenRequestsChanged,
     HarnessesUpdated,
     HarnessRefreshFinished {
         error: Option<String>,
@@ -179,6 +181,7 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     pub last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+    open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
@@ -220,12 +223,14 @@ impl BackendRuntime {
         let title_settings = settings.clone();
         let last_acp_project_id = Arc::new(Mutex::new(None));
         let last_layout = Arc::new(Mutex::new(None));
+        let open_request_watch = Arc::default();
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
             Arc::new(GpuiProjectionSink {
                 tx: events.clone(),
                 active_project_id: Arc::clone(&last_acp_project_id),
                 last_layout: Arc::clone(&last_layout),
+                open_request_watch: Arc::clone(&open_request_watch),
             }),
             registry.clone(),
             ServiceHostConfig {
@@ -278,6 +283,7 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             last_layout,
+            open_request_watch,
             rail_limits: Mutex::default(),
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
