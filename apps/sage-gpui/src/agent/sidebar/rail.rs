@@ -8,9 +8,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    hsla, prelude::FluentBuilder as _, px, rgb, svg,
+    Div, Entity, FocusHandle, Hsla, IntoElement, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, v_flex};
@@ -19,16 +18,12 @@ use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::PinnedAppRecord;
 
-use crate::agent::brand_color;
 use crate::state::{ActiveOverlay, RightPaneLens, SettingsSection, SidebarRailTab, WorkbenchState};
-use crate::theme::{
-    SagePalette, harness_brand_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
-    split_ring_track_svg_path,
-};
+use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::menus::SidebarPopover;
-use super::usage_popover::build_provider_quota_view;
+use super::quota_ring::{QUOTA_RING_BRANDS, probe_quota, render_quota_ring};
 use crate::ui::Labeled as _;
 
 enum RailIcon {
@@ -63,13 +58,6 @@ const RAIL_NAV: [(SidebarRailTab, &str, RailIcon, &str); 4] = [
     ),
 ];
 
-/// Fixed finalized order of the 3 individual split-arc dual-limit provider rings above `Laptop`.
-const QUOTA_RING_BRANDS: [HarnessBrand; 3] = [
-    HarnessBrand::Codex,
-    HarnessBrand::Claude,
-    HarnessBrand::Antigravity,
-];
-
 /// Optical-size-preserving `32×32` left icon rail button (`rounded(8)`, exact `16px` glyph)
 /// using `gpui_component::Button` managed tooltips so hover labels always dismiss on click/leave.
 fn rail_btn(
@@ -80,6 +68,16 @@ fn rail_btn(
     tip: impl Into<SharedString>,
     palette: SagePalette,
 ) -> Button {
+    rail_button_shell(id, icon, color, active, palette).labeled(tip)
+}
+
+pub(crate) fn rail_button_shell(
+    id: &'static str,
+    icon: Icon,
+    color: Hsla,
+    active: bool,
+    palette: SagePalette,
+) -> Button {
     Button::new(id)
         .ghost()
         .compact()
@@ -87,7 +85,6 @@ fn rail_btn(
         .size(px(32.0))
         .rounded(px(8.0))
         .when(active, |b| b.bg(palette.row_selected))
-        .labeled(tip)
         .child(icon.text_color(color))
 }
 
@@ -179,18 +176,16 @@ pub(super) fn render_icon_rail(
 
     // Individual ungrouped 26px split-arc dual-limit provider rings (NO outer grey container!).
     for brand in QUOTA_RING_BRANDS {
-        let qv =
-            build_provider_quota_view(brand, props.harnesses, props.provider_usage, props.now_ms);
         let active = props.open_usage_brand == Some(brand);
-        rail = rail.child(render_split_quota_ring(
-            sidebar.clone(),
+        let ring = render_quota_ring(
             brand,
-            qv.five_hr_used,
-            qv.weekly_used,
-            qv.available,
+            props.harnesses,
+            props.provider_usage,
+            props.now_ms,
             active,
             palette,
-        ));
+        );
+        rail = rail.child(with_quota_popover(ring, sidebar.clone(), brand));
     }
 
     let (local_st, settings_st) = (state.clone(), state.clone());
@@ -233,161 +228,60 @@ pub(super) fn render_icon_rail(
         )
 }
 
-fn render_split_quota_ring(
+fn with_quota_popover(
+    ring: Stateful<Div>,
     sidebar: Entity<AgentSidebar>,
     brand: HarnessBrand,
-    five_hr_used: Option<u8>,
-    weekly_used: Option<u8>,
-    available: bool,
-    active: bool,
-    palette: SagePalette,
 ) -> impl IntoElement {
-    let tag = match brand {
-        HarnessBrand::Codex => "codex",
-        HarnessBrand::Claude => "claude",
-        HarnessBrand::Antigravity => "antigravity",
-        _ => "other",
-    };
-    let logo_tint = brand_color(Some(brand), &palette);
-    let track_color: Hsla = if palette.is_dark {
-        hsla(0.0, 0.0, 1.0, 0.20)
-    } else {
-        hsla(240.0 / 360.0, 0.05, 0.18, 0.22)
-    };
-    let ok_stroke: Hsla = if palette.is_dark {
-        rgb(0xe4e4e7).into()
-    } else {
-        rgb(0x27272a).into()
-    };
-    let top_layer = five_hr_used.filter(|&u| u < 100).map(|u| {
-        let color = if 100u8.saturating_sub(u) <= 20 {
-            palette.warning
-        } else {
-            ok_stroke
-        };
-        (split_ring_top_svg_path(u), color)
-    });
-    let bot_layer = weekly_used.filter(|&u| u < 100).map(|u| {
-        let color = if 100u8.saturating_sub(u) <= 20 {
-            palette.warning
-        } else {
-            ok_stroke
-        };
-        (split_ring_bot_svg_path(u), color)
-    });
     let click_sb = sidebar.clone();
     let hover_sb = sidebar;
-
-    div()
-        .id(SharedString::from(format!("rail-quota-{tag}")))
-        .size(px(30.0))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .when(active, |d| d.bg(palette.row_hover))
-        .hover(move |s| s.bg(palette.row_hover))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_hover(move |hovered: &bool, _, cx| {
-            hover_sb.update(cx, |this, cx| {
-                if *hovered {
-                    if this.dismissed_hover_brand != Some(brand)
-                        && this.hovered_usage_brand != Some(brand)
-                    {
-                        this.hovered_usage_brand = Some(brand);
-                        cx.notify();
-                    }
-                } else {
-                    let mut changed = false;
-                    if this.hovered_usage_brand == Some(brand) {
-                        this.hovered_usage_brand = None;
-                        changed = true;
-                    }
-                    if this.dismissed_hover_brand == Some(brand) {
-                        this.dismissed_hover_brand = None;
-                        changed = true;
-                    }
-                    if changed {
-                        cx.notify();
-                    }
+    ring.on_hover(move |hovered: &bool, _, cx| {
+        hover_sb.update(cx, |this, cx| {
+            if *hovered {
+                if this.dismissed_hover_brand != Some(brand)
+                    && this.hovered_usage_brand != Some(brand)
+                {
+                    this.hovered_usage_brand = Some(brand);
+                    cx.notify();
                 }
-            });
-        })
-        .on_click(move |_, win, cx| {
-            click_sb.update(cx, |this, cx| {
-                this.state.update(cx, |s, cx| {
-                    if s.overlay == Some(ActiveOverlay::SettingsModal) {
-                        s.overlay = None;
-                        cx.notify();
-                    }
-                });
-                let pinned = matches!(
-                    this.open_popover,
-                    Some(SidebarPopover::ProviderUsage { brand: b }) if b == brand
-                );
-                let id = super::menus::sidebar_popover_id(&SidebarPopover::ProviderUsage { brand });
-                if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                    &id, pinned, win, cx,
-                ) {
-                    this.dismissed_hover_brand = None;
-                    this.set_popover(Some(SidebarPopover::ProviderUsage { brand }), win, cx);
-                    let snap = this.state.read(cx);
-                    if let Some(hid) = snap
-                        .harnesses
-                        .iter()
-                        .find(|h| h.brand == Some(brand))
-                        .map(|h| h.id.clone())
-                    {
-                        snap.runtime.spawn_quota_probe_with_trigger(
-                            sage_acp_service::QuotaProbeTrigger::OnDemand { harness_id: hid },
-                        );
-                    }
-                } else {
+            } else {
+                let mut changed = false;
+                if this.hovered_usage_brand == Some(brand) {
                     this.hovered_usage_brand = None;
-                    this.dismissed_hover_brand = Some(brand);
-                    this.set_popover(None, win, cx);
+                    changed = true;
+                }
+                if this.dismissed_hover_brand == Some(brand) {
+                    this.dismissed_hover_brand = None;
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
+            }
+        });
+    })
+    .on_click(move |_, win, cx| {
+        click_sb.update(cx, |this, cx| {
+            this.state.update(cx, |s, cx| {
+                if s.overlay == Some(ActiveOverlay::SettingsModal) {
+                    s.overlay = None;
+                    cx.notify();
                 }
             });
-        })
-        .child(
-            div()
-                .relative()
-                .size(px(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path(split_ring_track_svg_path())
-                        .size(px(26.0))
-                        .text_color(track_color),
-                )
-                .when_some(top_layer, |d, (path, color)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .child(svg().path(path).size(px(26.0)).text_color(color)),
-                    )
-                })
-                .when_some(bot_layer, |d, (path, color)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .child(svg().path(path).size(px(26.0)).text_color(color)),
-                    )
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(!available, |d| d.opacity(0.62))
-                        .child(harness_brand_icon(Some(brand), 13.0, logo_tint)),
-                ),
-        )
+            let pinned = matches!(
+                this.open_popover,
+                Some(SidebarPopover::ProviderUsage { brand: b }) if b == brand
+            );
+            let id = super::menus::sidebar_popover_id(&SidebarPopover::ProviderUsage { brand });
+            if crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, pinned, win, cx) {
+                this.dismissed_hover_brand = None;
+                this.set_popover(Some(SidebarPopover::ProviderUsage { brand }), win, cx);
+                probe_quota(brand, this.state.read(cx));
+            } else {
+                this.hovered_usage_brand = None;
+                this.dismissed_hover_brand = Some(brand);
+                this.set_popover(None, win, cx);
+            }
+        });
+    })
 }

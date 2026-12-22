@@ -15,6 +15,7 @@ use sage_workbench_store::{PullRequestRecord, SidebarEnrichment};
 
 use super::AgentSidebar;
 use super::hover_popover::pr_state_style;
+use super::quota_ring::quota_card_bottom;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
@@ -247,20 +248,12 @@ impl AgentSidebar {
     ) -> AnyElement {
         let qv =
             build_provider_quota_view(brand, &snap.harnesses, snap.provider_usage.as_ref(), now_ms);
-        let max_bottom = (viewport_h - 240.0).max(16.0);
-        let bottom_px = match brand {
-            HarnessBrand::Codex => 148.0_f32,
-            HarnessBrand::Claude => 114.0_f32,
-            HarnessBrand::Antigravity => 80.0_f32,
-            _ => 114.0_f32,
-        }
-        .min(max_bottom);
         let hov_sb = sidebar.clone();
         deferred(
             div()
                 .id("usage-hover-card-wrap")
                 .absolute()
-                .bottom(px(bottom_px))
+                .bottom(quota_card_bottom(brand, viewport_h))
                 .left(px(52.0))
                 .on_hover(move |hov: &bool, _, cx| {
                     hov_sb.update(cx, |this, cx| {
