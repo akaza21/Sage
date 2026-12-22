@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{Context, Task};
+use gpui::Context;
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
@@ -93,7 +93,7 @@ impl WorkbenchState {
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { runtime.open_requests() })
+                .spawn(async move { runtime.open_requests().or_else(|_| runtime.open_requests()) })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 if state.open_requests.refresh_gen != refresh_gen {
@@ -122,7 +122,7 @@ impl WorkbenchState {
         decision: PermissionDecision,
         follow_up: Option<String>,
         cx: &mut Context<Self>,
-    ) -> Option<Task<bool>> {
+    ) -> Option<tokio::sync::oneshot::Receiver<bool>> {
         let request_id = target.request_id.as_str().to_owned();
         if !self.open_requests.answering.insert(request_id.clone()) {
             return None;
@@ -140,12 +140,13 @@ impl WorkbenchState {
         let runtime = self.runtime.clone();
         let project_id = target.project_id.as_str().to_owned();
         let chat_id = target.chat_id.as_str().to_owned();
-        Some(cx.spawn(async move |this, cx| {
+        let (accepted, answer) = tokio::sync::oneshot::channel();
+        cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { runtime.resolve_permission(intent) })
                 .await;
-            let accepted = result.is_ok();
+            let _ = accepted.send(result.is_ok());
             let _ = this.update(cx, |state, cx| {
                 state.open_requests.answering.remove(&request_id);
                 if let Err(error) = result {
@@ -161,8 +162,9 @@ impl WorkbenchState {
                 state.refresh_open_requests(cx);
                 cx.notify();
             });
-            accepted
-        }))
+        })
+        .detach();
+        Some(answer)
     }
 
     fn send_after_answer(
