@@ -27,6 +27,18 @@ npm run check:policy
 node scripts/rust-module-cycles.mjs
 ```
 
+While working, check only what you changed:
+
+```sh
+node scripts/gate.mjs touched --base origin/main
+```
+
+It compiles the crates that differ from the base and every crate built on them,
+then runs the changed crates' own tests. Use it instead of `cargo test -p <crate>`,
+which silently leaves out tests behind features such as `test-support`. Add
+`--list` to see the commands without running them. It does not replace the full
+list above.
+
 The Cargo target directory is your choice and is never tracked: set
 `CARGO_TARGET_DIR`, or create an untracked `.cargo/config.toml`.
 
