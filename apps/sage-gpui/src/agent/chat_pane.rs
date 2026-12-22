@@ -104,7 +104,6 @@ pub use self::subagent_project::{
 };
 pub(crate) use self::subagent_row::render_subagent_status_chip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
-pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
 pub use self::user_bubble_body::{
     UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,

@@ -1,5 +1,5 @@
 //! Extra tool renderers (multi-resource chips, failure/output summary blocks, `Think`,
-//! `SwitchMode`), subagent child-thread correlation, and `CompactionNotice`/`Unsupported` pills.
+//! `SwitchMode`), and `CompactionNotice`/`Unsupported` pills.
 
 use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -7,10 +7,8 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::contract::SageActivityId;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::resource::ResourceRef;
 
 use super::display_prefs::is_tool_live;
@@ -20,65 +18,6 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const MAX_EXTRA_RESOURCE_CHIPS: usize = 8;
 const MAX_OUTPUT_SUMMARY_CHARS: usize = 600;
-
-/// Correlates a `ToolPresentation::Subagent` item with a sibling `ItemContent::Collaboration`
-/// in the same turn so clicking the row opens its real persisted child transcript.
-/// Returns `(collaboration_item_id, child_thread_id)`.
-pub(crate) fn resolve_subagent_child_binding<'a>(
-    turn_items: &'a [ItemProjection],
-    sub_item: &'a ItemProjection,
-    activity_id: Option<&SageActivityId>,
-    label: &str,
-) -> Option<(&'a str, &'a str)> {
-    let target_act = activity_id.or(sub_item.activity_id.as_ref());
-    if let Some(target) = target_act {
-        for item in turn_items {
-            if let ItemContent::Collaboration {
-                activity_id: col_act,
-                agent_key,
-                agent_keys,
-                ..
-            } = &item.content
-                && col_act.as_ref().or(item.activity_id.as_ref()) == Some(target)
-                && let Some(child) = agent_key
-                    .as_ref()
-                    .map(|k| k.as_str())
-                    .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()))
-            {
-                return Some((item.id.as_str(), child));
-            }
-        }
-    }
-    let needle = label.trim();
-    if !needle.is_empty() {
-        for item in turn_items {
-            if let ItemContent::Collaboration {
-                label: col_label,
-                receiver_labels,
-                agent_key,
-                agent_keys,
-                ..
-            } = &item.content
-            {
-                let role = receiver_labels
-                    .as_slice()
-                    .first()
-                    .map(|r| r.as_str())
-                    .unwrap_or_else(|| col_label.as_str())
-                    .trim();
-                if role.eq_ignore_ascii_case(needle)
-                    && let Some(child) = agent_key
-                        .as_ref()
-                        .map(|k| k.as_str())
-                        .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()))
-                {
-                    return Some((item.id.as_str(), child));
-                }
-            }
-        }
-    }
-    None
-}
 
 /// Extracts all valid workspace resources from a tool presentation's resource list.
 pub(super) fn extract_resources(resources: &[SafeResourceLocation]) -> Vec<ResourceRef> {

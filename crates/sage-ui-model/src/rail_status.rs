@@ -35,12 +35,21 @@ pub struct ChatRailStatusViewModel {
 }
 
 impl ChatRailStatusViewModel {
+    pub fn new(status: RailSessionStatus, attention: Option<RailAttention>) -> Self {
+        Self {
+            status,
+            attention,
+            label: rail_label(status, attention),
+            live: matches!(
+                status,
+                RailSessionStatus::Working | RailSessionStatus::Waiting
+            ),
+        }
+    }
+
     pub fn with_open_request(self, attention: Option<RailAttention>) -> Self {
-        attention.map_or(self, |attention| Self {
-            status: RailSessionStatus::Waiting,
-            attention: Some(attention),
-            label: "Needs input",
-            live: true,
+        attention.map_or(self, |attention| {
+            Self::new(RailSessionStatus::Waiting, Some(attention))
         })
     }
 }
@@ -138,18 +147,7 @@ fn rail_label(status: RailSessionStatus, attention: Option<RailAttention>) -> &'
 }
 
 pub fn project_chat_rail_status(turn: Option<&TurnStatus>) -> ChatRailStatusViewModel {
-    let status = rail_status_for_turn(turn);
-    let attention = rail_attention_for_turn(turn);
-    let live = matches!(
-        status,
-        RailSessionStatus::Working | RailSessionStatus::Waiting
-    );
-    ChatRailStatusViewModel {
-        status,
-        attention,
-        label: rail_label(status, attention),
-        live,
-    }
+    ChatRailStatusViewModel::new(rail_status_for_turn(turn), rail_attention_for_turn(turn))
 }
 
 pub fn project_chat_status(status: ChatStatus) -> ChatStatusView {

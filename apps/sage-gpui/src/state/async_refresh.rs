@@ -1,12 +1,14 @@
 //! Coalesced background refresh tasks for sidebar snapshots and streaming chat projections.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
 
-use super::{RAIL_REFRESH_MIN_INTERVAL, WorkbenchState};
+use super::WorkbenchState;
+
+const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
 const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;

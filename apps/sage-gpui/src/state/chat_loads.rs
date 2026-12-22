@@ -1,12 +1,14 @@
 //! Single asynchronous chat-page loader and visible-chat coalescing (`P2-4`).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_repo_state::RefreshReason;
 
-use super::{CHAT_PAGE_REFRESH_MIN_INTERVAL, WorkbenchState};
+use super::WorkbenchState;
+
+const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
 impl WorkbenchState {
     pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
