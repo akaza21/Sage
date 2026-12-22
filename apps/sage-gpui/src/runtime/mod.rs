@@ -37,7 +37,7 @@ mod turn_steer;
 mod voice;
 mod workspace;
 
-pub use self::preferences::resolve_profile_dir;
+pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;

@@ -25,6 +25,10 @@ const MAX_MAILTO_BYTES: usize = 2048;
 fn is_valid_mailto_url(raw: &str) -> bool {
     raw.len() <= MAX_MAILTO_BYTES
         && !raw.chars().any(char::is_control)
+        && !raw
+            .as_bytes()
+            .windows(3)
+            .any(|w| w[0] == b'%' && w[1] == b'0' && matches!(w[2], b'a' | b'A' | b'd' | b'D'))
         && raw
             .get(..7)
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mailto:"))

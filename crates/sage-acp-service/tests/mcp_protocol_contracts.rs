@@ -1596,6 +1596,38 @@ fn sage_agents_tcp_transport_handles_nine_sequential_reconnects_and_clean_stop()
     let server = Arc::new(AgentsMcpServer::new(Arc::new(StubAgentsPort)));
     let thread = std::thread::spawn(move || host.serve_with_handle(server, serve_handle, || true));
 
+    // Bad-token rejection (1-bit-flipped & wrong-length) and 2 s pre-auth timeout parity.
+    let mut flipped = token.clone().into_bytes();
+    flipped[0] ^= 1;
+    for bad in [
+        String::from_utf8_lossy(&flipped).into_owned(),
+        "short".into(),
+    ] {
+        let mut s = TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let _ = write!(
+            s,
+            "{bad}\n{{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}}\n"
+        );
+        assert_eq!(
+            BufReader::new(s).read_line(&mut String::new()).unwrap_or(0),
+            0
+        );
+    }
+    let t0 = std::time::Instant::now();
+    let idle = TcpStream::connect(&addr).unwrap();
+    idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let idle_res = BufReader::new(idle).read_line(&mut String::new());
+    let dt = t0.elapsed();
+    use std::io::ErrorKind as EK;
+    assert!(
+        (matches!(idle_res, Ok(0))
+            || matches!(&idle_res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe)))
+            && dt >= Duration::from_millis(1500)
+            && dt <= Duration::from_secs(4),
+        "agents MCP pre-auth timeout must close on 2 s deadline (res={idle_res:?}, dt={dt:?})"
+    );
+
     // Regression for lifetime-8 cap bug: 9 sequential connect/close cycles all succeed.
     for i in 1..=9 {
         let mut stream = TcpStream::connect(&addr).unwrap();

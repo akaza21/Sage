@@ -7,6 +7,7 @@ mod chat_queue;
 mod delegation;
 mod error;
 mod ipc;
+mod mcp_tcp;
 mod prompt_mentions;
 mod service;
 #[cfg(any(test, feature = "test-support"))]

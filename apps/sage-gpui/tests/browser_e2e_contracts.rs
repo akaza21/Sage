@@ -1104,6 +1104,11 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
         !legacy.exists(),
         "BB9: marked unlocked default sibling should be cleaned"
     );
+    if std::env::var_os("SAGE_PROFILE_DIR").is_none()
+        && let Some(os_default) = sage_gpui::runtime::default_os_sage_profile_dir()
+    {
+        assert_eq!(sage_gpui::runtime::resolve_profile_dir(), os_default);
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 
     // BB23: Ctrl+F / Cmd+F is reserved as BrowserChord::FindInPage.
