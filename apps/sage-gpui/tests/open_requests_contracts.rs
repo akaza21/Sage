@@ -1,11 +1,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
+use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::state::{ANSWER_HOLD, PermissionTarget, WorkbenchState, open_request_attention};
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{
+    ANSWER_HOLD, PermissionTarget, SurfacePage, WorkbenchState, open_request_attention,
+};
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
 use uuid::Uuid;
@@ -452,4 +456,150 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+struct NotchBench<'a> {
+    rt: BackendRuntime,
+    project: String,
+    chats: [String; 2],
+    state: Entity<WorkbenchState>,
+    vcx: &'a mut VisualTestContext,
+    dirs: [PathBuf; 2],
+}
+
+impl Drop for NotchBench<'_> {
+    fn drop(&mut self) {
+        self.rt.shutdown_background_workers();
+        for dir in &self.dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+impl NotchBench<'_> {
+    fn play(&mut self, time: Duration) {
+        const FRAME: Duration = Duration::from_millis(50);
+        for _ in 0..time.as_millis().div_ceil(FRAME.as_millis()) {
+            self.vcx.executor().advance_clock(FRAME);
+            self.vcx.run_until_parked();
+            self.vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    }
+
+    fn ask(&mut self, chat: usize, payload: &str) {
+        let at = 10 + chat as i64;
+        seed_request(&self.rt, &self.project, &self.chats[chat], payload, at);
+        self.state.update(self.vcx, |s, cx| {
+            s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        });
+        self.vcx.run_until_parked();
+        self.vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+
+    fn size(&mut self) -> (i32, i32) {
+        let bounds = self.vcx.debug_bounds("notch").expect("notch");
+        let round = |length| f32::from(length).round() as i32;
+        (round(bounds.size.width), round(bounds.size.height))
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let bounds = self.vcx.debug_bounds(selector).expect(selector);
+        self.vcx
+            .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn press(&mut self, chord: &str) {
+        self.vcx.simulate_keystrokes(chord);
+    }
+
+    fn held(&mut self) -> usize {
+        self.state
+            .read_with(self.vcx, |s, _| s.open_requests.held().len())
+    }
+}
+
+fn open_notch<'a>(cx: &'a mut TestAppContext, page: SurfacePage) -> NotchBench<'a> {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let dirs = [temp_dir("profile"), temp_dir("notch")];
+    let rt = BackendRuntime::open_in(dirs[0].clone()).expect("open runtime");
+    let project = rt.create_project(&dirs[1]).unwrap().project.unwrap().id;
+    let chats = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    let state_rt = rt.clone();
+    let state = cx.new(|cx| {
+        let mut s = WorkbenchState::new(state_rt);
+        s.open_surface_page(page, cx);
+        s
+    });
+    let view_state = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(view_state, w, cx));
+    vcx.simulate_resize(size(px(1440.0), px(900.0)));
+    let mut bench = NotchBench {
+        rt,
+        project,
+        chats,
+        state,
+        vcx,
+        dirs,
+    };
+    bench.play(Duration::from_millis(100));
+    bench
+}
+
+const SETTLED: Duration = Duration::from_secs(2);
+
+#[gpui::test]
+fn a_new_request_opens_the_notch_without_taking_focus(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    assert_eq!(bench.size(), (280, 28));
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
+
+    bench.ask(0, PERMISSION);
+    bench.click("notch-answer-1");
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0, "too early, and keys belong to the page");
+    assert_eq!(bench.size(), (632, 106), "the command is shown too");
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+
+    bench.click("notch-answer-1");
+    bench.click("notch-answer-0");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 1);
+    assert_eq!(bench.size(), (430, 50));
+    bench.click("notch-undo");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert!(bench.vcx.debug_bounds("notch-choice-1").is_some());
+    bench.press("escape");
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+    assert!(bench.vcx.debug_bounds("notch-count").is_some());
+}
+
+#[gpui::test]
+fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Now);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, QUESTION);
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28), "Now shows its own cards");
+
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.press("2 2");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1, "the next request ignores a repeated key");
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 1, "the first was sent");
+    assert_eq!(bench.size(), (430, 50));
+    bench.play(Duration::from_secs(6));
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.size(), (280, 28));
 }
