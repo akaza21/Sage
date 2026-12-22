@@ -38,7 +38,9 @@ The Cargo target directory is your choice and is never tracked: set
 - Put a new app test suite in `apps/sage-gpui/tests/app/`, which links the app once
   for all of them. Suites there run side by side in one process, so one that sets
   environment variables, checks browser, diagram or appearance state shared by the
-  process, or depends on real delays stays a file of its own in `apps/sage-gpui/tests/`.
+  process, or fails when work takes longer than a tight time limit stays a file of its
+  own in `apps/sage-gpui/tests/`. Polling for a result with a limit of 10 seconds or
+  more is fine.
 - Do not skip, delete, or loosen a test to make a gate pass.
 - Do not add a dependency without stating its size and runtime impact.
 - Pull requests run the pure-Rust CI workflow (`.github/workflows/ci.yml`).
