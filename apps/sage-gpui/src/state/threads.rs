@@ -51,6 +51,7 @@ pub(super) struct Threads {
     wanted: HashSet<String>,
     uses: u64,
     load: Option<Task<()>>,
+    changed_during_load: HashSet<String>,
     wait: Option<Task<()>>,
 }
 
@@ -65,12 +66,15 @@ struct ThreadEntry {
 
 impl Threads {
     pub(super) fn chat_changed(&mut self, chat_id: &str) {
+        if self.load.is_some() {
+            self.changed_during_load.insert(chat_id.to_owned());
+        }
         for (thread_id, entry) in &mut self.entries {
             entry.stale |= thread_id == chat_id
                 || entry
                     .summary
                     .as_ref()
-                    .is_none_or(|summary| summary.chat_ids.iter().any(|id| id == chat_id));
+                    .is_some_and(|summary| summary.chat_ids.iter().any(|id| id == chat_id));
         }
     }
 
@@ -113,37 +117,26 @@ impl Threads {
         }
     }
 
-    fn take_due(&mut self, now: Instant) -> Result<Vec<(String, String)>, Duration> {
-        let mut shortest_wait = REFRESH_INTERVAL;
-        let mut due = Vec::new();
-        for thread_id in &self.wanted {
-            let Some(entry) = self.entries.get_mut(thread_id) else {
-                continue;
-            };
-            let age = entry
-                .loaded_at
-                .map_or(REFRESH_INTERVAL, |at| now.saturating_duration_since(at));
-            if age >= REFRESH_INTERVAL {
-                entry.stale = false;
-                entry.loaded_at = Some(now);
-                due.push((entry.project_id.clone(), thread_id.clone()));
-            } else {
-                shortest_wait = shortest_wait.min(REFRESH_INTERVAL - age);
-            }
-        }
-        if due.is_empty() {
-            return Err(shortest_wait);
-        }
-        for (_, thread_id) in &due {
-            self.wanted.remove(thread_id);
-        }
-        Ok(due)
+    fn next_wanted(&self) -> Option<String> {
+        self.wanted
+            .iter()
+            .filter_map(|thread_id| self.entries.get_key_value(thread_id))
+            .min_by_key(|(_, entry)| (entry.loaded_at, entry.last_use))
+            .map(|(thread_id, _)| thread_id.clone())
     }
 
     fn apply(&mut self, thread_id: &str, loaded: Result<Option<ThreadSummary>, String>) -> bool {
+        self.load = None;
+        let changed_chats = std::mem::take(&mut self.changed_during_load);
         let Some(entry) = self.entries.get_mut(thread_id) else {
             return false;
         };
+        if let Ok(Some(summary)) = &loaded
+            && summary.chat_ids.iter().any(|id| changed_chats.contains(id))
+        {
+            entry.stale = true;
+            self.wanted.insert(thread_id.to_owned());
+        }
         let (summary, error) = match loaded {
             Ok(summary) => (summary.map(Arc::new), None),
             Err(error) => {
@@ -193,40 +186,42 @@ impl WorkbenchState {
 
     fn load_wanted_threads(&mut self, cx: &mut Context<Self>) {
         let threads = &mut self.async_refresh.threads;
-        if threads.load.is_some() || threads.wanted.is_empty() {
+        if threads.load.is_some() {
             return;
         }
-        let due = match threads.take_due(cx.background_executor().now()) {
-            Ok(due) => due,
-            Err(wait) => {
-                threads.wait = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    let _ = this.update(cx, |state, cx| state.load_wanted_threads(cx));
-                }));
-                return;
-            }
+        let Some(thread_id) = threads.next_wanted() else {
+            return;
         };
+        let Some(entry) = threads.entries.get_mut(&thread_id) else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        let wait = entry.loaded_at.map_or(Duration::ZERO, |at| {
+            REFRESH_INTERVAL.saturating_sub(now.saturating_duration_since(at))
+        });
+        if !wait.is_zero() {
+            threads.wait = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |state, cx| state.load_wanted_threads(cx));
+            }));
+            return;
+        }
+        entry.stale = false;
+        entry.loaded_at = Some(now);
+        threads.wanted.remove(&thread_id);
+        let project_id = entry.project_id.clone();
         let runtime = self.runtime.clone();
         threads.load = Some(cx.spawn(async move |this, cx| {
-            let loaded = cx
+            let (thread_id, summary) = cx
                 .background_executor()
                 .spawn(async move {
-                    due.into_iter()
-                        .map(|(project_id, thread_id)| {
-                            let summary = summarize_thread(&runtime, &project_id, &thread_id);
-                            (thread_id, summary)
-                        })
-                        .collect::<Vec<_>>()
+                    let summary = summarize_thread(&runtime, &project_id, &thread_id);
+                    (thread_id, summary)
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 let threads = &mut state.async_refresh.threads;
-                threads.load = None;
-                let mut changed = false;
-                for (thread_id, summary) in loaded {
-                    changed |= threads.apply(&thread_id, summary);
-                }
-                if changed {
+                if threads.apply(&thread_id, summary) {
                     state.forget_started_sends();
                     cx.notify();
                 }
@@ -252,10 +247,11 @@ fn summarize_thread(
         .filter(|chat| chat.subagent)
         .filter_map(|chat| chat.parent_chat_id.as_deref())
         .collect();
-    let mut delegated_subagents: Vec<SubthreadView> = parents
-        .into_iter()
-        .flat_map(|parent| runtime.list_delegated_subthreads(project_id, parent))
-        .collect();
+    let mut delegated_subagents = Vec::new();
+    for parent in parents {
+        let subagents = runtime.load_delegated_subthreads(project_id, parent);
+        delegated_subagents.extend(subagents.map_err(|error| error.to_string())?);
+    }
     delegated_subagents
         .sort_by(|a, b| (a.created_at, &a.subthread_id).cmp(&(b.created_at, &b.subthread_id)));
     let turns = || {

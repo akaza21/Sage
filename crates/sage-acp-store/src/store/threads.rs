@@ -15,21 +15,23 @@ const MAX_CHAT_WORK_ITEMS: usize = 2_000;
 const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS MATERIALIZED (
        SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
        WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1
-     ), thread(chat_id,parent_chat_id,subagent) AS (
-       SELECT id,NULL,0 FROM chats WHERE project_id=?1 AND id=?2
+     ), thread(chat_id,parent_chat_id,subagent,attached) AS (
+       SELECT id,NULL,0,1 FROM chats WHERE project_id=?1 AND id=?2
      UNION
-       SELECT l.child_chat_id,l.parent_chat_id,t.subagent FROM thread t
+       SELECT l.child_chat_id,l.parent_chat_id,t.subagent,
+         EXISTS(SELECT 1 FROM chat_tabs c WHERE c.project_id=?1 AND c.chat_id=l.child_chat_id)
+       FROM thread t
        CROSS JOIN chat_lineage l ON l.parent_project_id=?1 AND l.parent_chat_id=t.chat_id
-       WHERE EXISTS(SELECT 1 FROM chat_tabs c
-                    WHERE c.project_id=?1 AND c.chat_id=l.child_chat_id)
      UNION
-       SELECT s.chat_id,t.chat_id,t.subagent FROM thread t
+       SELECT s.chat_id,t.chat_id,t.subagent,t.attached FROM thread t
        JOIN side_chats s ON s.parent_chat_id=t.chat_id
      UNION
-       SELECT d.child_chat_id,d.parent_chat_id,1 FROM thread t
+       SELECT d.child_chat_id,d.parent_chat_id,1,t.attached FROM thread t
        CROSS JOIN delegated_subthreads d ON d.project_id=?1 AND d.parent_chat_id=t.chat_id
      )
-     SELECT chat_id,parent_chat_id,subagent FROM thread LIMIT ?3";
+     SELECT t.chat_id,t.parent_chat_id,t.subagent
+     FROM thread t JOIN chats c ON c.id=t.chat_id WHERE t.attached
+     ORDER BY t.chat_id=?2 DESC,c.updated_at DESC LIMIT ?3";
 
 const NEWEST_TURNS: &str = concat!(
     "SELECT t.session_id,t.id FROM turns t JOIN agent_sessions s ON s.id=t.session_id

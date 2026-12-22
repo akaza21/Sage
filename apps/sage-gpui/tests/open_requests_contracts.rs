@@ -226,18 +226,26 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     let (profile, repo) = (temp_dir("profile"), temp_dir("thread"));
     let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let [root, fork, unrelated] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
+    let [root, archived, fork, unrelated] = [(); 4].map(|()| rt.create_chat(&project).unwrap());
     let root_ids = seed_turn(&rt, &project, &root, "completed", 10);
+    let archived_ids = seed_turn(&rt, &project, &archived, "completed", 90);
     let fork_ids = seed_turn(&rt, &project, &fork, "completed", 30);
     let folder: String = {
         let conn = rt.database().write_connection().unwrap();
-        conn.execute(
-            "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
+        for (child, parent, [session, turn]) in [
+            (&archived, &root, &root_ids),
+            (&fork, &archived, &archived_ids),
+        ] {
+            conn.execute(
+                "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
                parent_chat_id,source_session_id,source_turn_id,relation,created_at)
              VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',1)",
-            [&project, &fork, &root, &root_ids[0], &root_ids[1]],
-        )
-        .unwrap();
+                [&project, child, parent, session, turn],
+            )
+            .unwrap();
+        }
+        conn.execute("DELETE FROM chat_tabs WHERE chat_id=?1", [&archived])
+            .unwrap();
         let folder = "SELECT id FROM project_roots WHERE project_id=?1";
         conn.query_row(folder, [&project], |row| row.get(0))
             .unwrap()
@@ -304,6 +312,29 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(result(cx).as_deref(), Some("Third"));
+
+    let changed = |chat: &str| BackendEvent::ProjectionChanged {
+        project_id: project.clone(),
+        chat_id: chat.to_owned(),
+    };
+    let new_to_thread = seed_subagent(&rt, &project, &fork);
+    for (at, chat, answer, shown) in [
+        (60, &new_to_thread, "Fourth", "Fourth"),
+        (61, &unrelated, "Fifth", "Fourth"),
+    ] {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        state.update(cx, |s, cx| {
+            for chat in [&root, chat] {
+                s.handle_backend_event(changed(chat), cx);
+                s.ensure_threads([(&*project, &*root)], cx);
+            }
+        });
+        cx.run_until_parked();
+        seed_item(&rt, &fork, &fork_ids, "completed", &text(answer), at);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(result(cx).as_deref(), Some(shown), "{chat} changed");
+    }
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }

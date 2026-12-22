@@ -12,6 +12,7 @@ use sage_acp_service::{
     ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt, QueuedPromptStatus,
     RunnerError, SubthreadView, summary_to_view,
 };
+use sage_core::error::AppResult;
 use sage_workbench_store::list_delegated_subthreads;
 
 use super::model_discovery::{SendPromptRequest, SteerTurnRequest};
@@ -273,19 +274,23 @@ impl BackendRuntime {
         project_id: &str,
         parent_chat_id: &str,
     ) -> Vec<SubthreadView> {
-        let Ok(rows) = list_delegated_subthreads(
-            &self.inner.database,
-            project_id,
-            Some(parent_chat_id),
-            false,
-        ) else {
-            return Vec::new();
-        };
+        self.load_delegated_subthreads(project_id, parent_chat_id)
+            .unwrap_or_default()
+    }
+
+    pub fn load_delegated_subthreads(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+    ) -> AppResult<Vec<SubthreadView>> {
+        let database = &self.inner.database;
+        let rows = list_delegated_subthreads(database, project_id, Some(parent_chat_id), false)?;
         if rows.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let defs = self.harness_definitions();
-        rows.into_iter()
+        Ok(rows
+            .into_iter()
             .map(|summary| {
                 let stalled = self
                     .inner
@@ -299,7 +304,7 @@ impl BackendRuntime {
                 });
                 summary_to_view(summary, brand, None, stalled)
             })
-            .collect()
+            .collect())
     }
 
     fn spawn_delegation_action<F, Fut>(
