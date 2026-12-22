@@ -144,6 +144,7 @@ pub struct BrowserTabMeta {
     pub project_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
+    pub pinned_app_id: Option<String>,
     pub lifecycle_state: crate::browser::lifecycle::BrowserTabState,
     pub audible: bool,
     pub muted: bool,
@@ -155,10 +156,20 @@ pub struct BrowserTabMeta {
 pub struct BrowserTabMetaPatch {
     pub url: Option<String>,
     pub title: Option<String>,
+    pub pinned_app_id: Option<Option<String>>,
     pub audible: Option<bool>,
     pub muted: Option<bool>,
     pub loading: Option<bool>,
     pub lifecycle_state: Option<crate::browser::BrowserTabState>,
+}
+
+/// Active hovered pinned-app icon in the left icon rail (`T1.5` cycle-free hover signal).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoveredRailPinnedApp {
+    pub app_id: String,
+    pub url: String,
+    pub origin: String,
+    pub scope: sage_workbench_store::PinnedAppScope,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
@@ -175,6 +186,31 @@ pub enum RightPaneLens {
     Subagent(u64),
 }
 
+/// Origin surface of a staged composer citation chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitationSource {
+    Transcript,
+    Artifact,
+}
+
+/// Structured metadata for a highlighted quote and optional comment staged in the composer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposerCitationMeta {
+    pub source: CitationSource,
+    pub quote: String,
+    pub comment: Option<String>,
+    pub source_label: Option<String>,
+    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) so Blue marks and dedupe
+    /// never collide across distinct assistant messages.
+    pub message_id: Option<String>,
+    /// Source artifact ID for `CitationSource::Artifact` chips so clicking focuses the artifact.
+    pub artifact_id: Option<String>,
+    pub occurrence: usize,
+    pub anchor_pos: Option<(f32, f32)>,
+    /// Transcript scroll offset when `anchor_pos` was captured (used to detect stale coordinates).
+    pub anchor_scroll_y: Option<f32>,
+}
+
 /// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
 #[derive(Debug, Clone)]
 pub struct ComposerContextChip {
@@ -185,6 +221,8 @@ pub struct ComposerContextChip {
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub thumbnails: Vec<std::sync::Arc<gpui::RenderImage>>,
     pub expanded: bool,
+    pub citation: Option<ComposerCitationMeta>,
+    pub dedupe_key: Option<String>,
 }
 
 /// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).
@@ -320,6 +358,8 @@ pub struct LightboxImageItem {
     pub render_image: Option<std::sync::Arc<gpui::RenderImage>>,
     /// `(source, is_raw_svg)` when the lightbox item represents a Mermaid or raw SVG diagram.
     pub diagram_source: Option<(String, bool)>,
+    pub text_overlay: Option<std::sync::Arc<crate::mermaid::text_extract::DiagramTextOverlay>>,
+    pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
 }
 
 /// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q, crop_bucket_x, crop_bucket_y)`.
@@ -333,6 +373,8 @@ pub struct LightboxHiResDiagram {
     pub width: f32,
     pub height: f32,
     pub crop: Option<(f32, f32, f32, f32)>,
+    pub text_overlay: Option<std::sync::Arc<crate::mermaid::text_extract::DiagramTextOverlay>>,
+    pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
 }
 
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).

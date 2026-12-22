@@ -38,6 +38,10 @@ pub struct PinnedAppStore {
 }
 
 impl PinnedAppStore {
+    pub fn current_rev() -> u64 {
+        PINNED_STORE_REV.load(Ordering::Acquire)
+    }
+
     pub fn open(path: &Path) -> Result<Self, PinnedAppError> {
         let path_str = path.to_str().ok_or(PinnedAppError::Invalid(
             "pinned app database path is not UTF-8",

@@ -15,6 +15,7 @@ mod list;
 mod menus;
 mod project_menu;
 mod rail;
+mod rail_pinned;
 mod row_actions;
 mod row_quick_actions;
 mod rows;
@@ -70,6 +71,7 @@ pub(super) struct AgentSidebar {
     pub(super) more_press_chat_id: Option<String>,
     pub(super) more_press_project_id: Option<String>,
     pub(super) row_focus_handles: HashMap<String, (FocusHandle, FocusHandle, FocusHandle)>,
+    pub(super) pinned_unpin_focus: HashMap<String, FocusHandle>,
     pub(super) row_bounds: HashMap<String, crate::popover::BoundsCell>,
     pub(super) last_visible_order: Vec<String>,
     pub(super) last_done_ids: HashSet<String>,
@@ -143,7 +145,13 @@ impl AgentSidebar {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.clear_more_press_and_hover(cx);
+                    this.state
+                        .update(cx, |s, cx| s.clear_hovered_rail_pinned_app(cx));
                 }
+            }),
+            cx.on_release(|this, cx| {
+                this.state
+                    .update(cx, |s, cx| s.clear_hovered_rail_pinned_app(cx));
             }),
         ];
 
@@ -160,6 +168,7 @@ impl AgentSidebar {
             more_press_chat_id: None,
             more_press_project_id: None,
             row_focus_handles: HashMap::new(),
+            pinned_unpin_focus: HashMap::new(),
             row_bounds: HashMap::new(),
             last_visible_order: Vec::new(),
             last_done_ids,
@@ -220,6 +229,7 @@ impl Render for AgentSidebar {
         let narrow = window.viewport_size().width < px(NARROW_VIEWPORT_PX);
         let now_ms = now_millis();
 
+        rail_pinned::sync_pinned_unpin_focus(&mut self.pinned_unpin_focus, &self.pinned_apps, cx);
         let effective_hover_brand = self
             .hovered_usage_brand
             .filter(|b| self.dismissed_hover_brand != Some(*b));
@@ -289,12 +299,14 @@ impl Render for AgentSidebar {
                     active_tab: snap.rail_tab,
                     harnesses: &snap.harnesses,
                     pinned_apps: &self.pinned_apps,
+                    pinned_unpin_focus: &self.pinned_unpin_focus,
                     provider_usage: snap.provider_usage.as_ref(),
                     device_name: &snap.device_name,
                     open_usage_brand,
                     now_ms,
                 },
                 snap.palette,
+                window,
             ));
 
         if !snap.collapsed {

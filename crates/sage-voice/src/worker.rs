@@ -2,7 +2,7 @@ use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use crate::capture::{AudioCapture, list_input_devices};
+use crate::capture::AudioCapture;
 use crate::decoder::ParakeetEngine;
 use crate::error::VoiceError;
 use crate::pipeline::PreLoadBuffer;
@@ -51,38 +51,27 @@ fn run_worker_loop() -> Result<(), VoiceError> {
     std::thread::Builder::new()
         .name("sage-voice-stdin".into())
         .spawn(move || {
-            let stdin = io::stdin();
-            let mut locked = stdin.lock();
-            loop {
-                match read_frame::<WorkerCommand>(&mut locked) {
-                    Ok(Some(cmd)) => {
-                        if cmd_tx.send(Some(cmd)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) | Err(_) => {
-                        let _ = cmd_tx.send(None);
-                        break;
-                    }
+            let mut locked = io::stdin().lock();
+            while let Ok(Some(cmd)) = read_frame::<WorkerCommand>(&mut locked) {
+                if cmd_tx.send(Some(cmd)).is_err() {
+                    return;
                 }
             }
+            let _ = cmd_tx.send(None);
         })
         .map_err(VoiceError::StartStdinThread)?;
 
     let mut loader = LoaderState::Idle;
     let mut session: Option<ActiveSession> = None;
-    let mut mic_test: Option<AudioCapture> = None;
     let mut drain_buf = vec![0.0f32; 4096];
     let mut last_level_emit = Instant::now();
 
     loop {
-        let active_poll = session.is_some() || mic_test.is_some() || loader.is_loading();
-        let cmd = if active_poll {
+        let cmd = if session.is_some() || loader.is_loading() {
             match cmd_rx.recv_timeout(TICK_INTERVAL) {
                 Ok(Some(cmd)) => Some(cmd),
-                Ok(None) => break,
                 Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
             }
         } else {
             match cmd_rx.recv() {
@@ -95,45 +84,18 @@ fn run_worker_loop() -> Result<(), VoiceError> {
             match cmd {
                 WorkerCommand::Shutdown => {
                     drop(session);
-                    drop(mic_test);
                     break;
                 }
-                WorkerCommand::ListDevices => match list_input_devices() {
-                    Ok(devices) => emit(&WorkerEvent::Devices { devices })?,
-                    Err(err) => emit(&WorkerEvent::Error {
-                        session_id: None,
-                        message: err.to_string(),
-                    })?,
-                },
                 WorkerCommand::Load {
                     model_dir,
                     ort_lib_path,
                 } => {
                     loader.start_load(model_dir, ort_lib_path)?;
                 }
-                WorkerCommand::StartMicTest { device_id } => {
-                    mic_test = None;
-                    if session.is_none() {
-                        match AudioCapture::start(device_id.as_deref()) {
-                            Ok(capture) => {
-                                mic_test = Some(capture);
-                                last_level_emit = Instant::now();
-                            }
-                            Err(err) => emit(&WorkerEvent::Error {
-                                session_id: None,
-                                message: err.to_string(),
-                            })?,
-                        }
-                    }
-                }
-                WorkerCommand::StopMicTest => {
-                    mic_test = None;
-                }
                 WorkerCommand::StartSession {
                     session_id,
                     device_id,
                 } => {
-                    mic_test = None;
                     if let Some(prev) = session.take() {
                         emit(&WorkerEvent::SessionEnded {
                             session_id: prev.session_id,
@@ -166,15 +128,6 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                         }
                     }
                 }
-                WorkerCommand::SealUtterance { session_id } => {
-                    if let Some(active) = session.as_mut()
-                        && active.session_id == session_id
-                    {
-                        active.segmenter.seal_utterance();
-                        active.stabilizer.reset();
-                        active.last_partial_emitted = None;
-                    }
-                }
                 WorkerCommand::StopSession { session_id, flush } => {
                     if let Some(mut active) = session.take() {
                         if active.session_id == session_id {
@@ -195,16 +148,6 @@ fn run_worker_loop() -> Result<(), VoiceError> {
 
         let _ = loader.poll_ready()?;
 
-        if let Some(test_cap) = mic_test.as_ref() {
-            while test_cap.drain(&mut drain_buf) > 0 {}
-            if last_level_emit.elapsed() >= LEVEL_EMIT_INTERVAL {
-                last_level_emit = Instant::now();
-                emit(&WorkerEvent::AudioLevel {
-                    rms: test_cap.take_peak_rms(),
-                })?;
-            }
-        }
-
         let mut ended_reason: Option<(String, &'static str)> = None;
         if let Some(active) = session.as_mut() {
             if let Some(message) = active.capture.fatal_error() {
@@ -222,25 +165,13 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                     })?;
                 }
                 if let Some(eng) = loader.engine_mut() {
-                    let mut actions = Vec::new();
-                    if !active.pre_load.is_empty() {
-                        let buffered = active.pre_load.drain_all();
-                        actions.extend(active.segmenter.push_samples(&buffered));
-                    }
-                    loop {
-                        let read = active.capture.drain(&mut drain_buf);
-                        if read == 0 {
-                            break;
-                        }
+                    let mut actions = active.segmenter.push_samples(&active.pre_load.drain_all());
+                    while let read @ 1.. = active.capture.drain(&mut drain_buf) {
                         actions.extend(active.segmenter.push_samples(&drain_buf[..read]));
                     }
                     ended_reason = dispatch_segment_actions(active, eng, actions)?;
                 } else {
-                    loop {
-                        let read = active.capture.drain(&mut drain_buf);
-                        if read == 0 {
-                            break;
-                        }
+                    while let read @ 1.. = active.capture.drain(&mut drain_buf) {
                         active.pre_load.push_slice(&drain_buf[..read]);
                     }
                 }
@@ -263,28 +194,20 @@ fn flush_session_on_stop(
     loader: &mut LoaderState,
     drain_buf: &mut [f32],
 ) -> Result<(), VoiceError> {
+    std::thread::sleep(STOP_DRAIN_SETTLE);
+    while let read @ 1.. = active.capture.drain(drain_buf) {
+        active.pre_load.push_slice(&drain_buf[..read]);
+    }
+    // Release mic handle before ONNX decode so CoreAudio stops immediately.
+    active.capture.stop();
     if loader.is_loading() {
         let _ = loader.wait_ready_bounded(STOP_LOAD_WAIT_BUDGET)?;
     }
-    std::thread::sleep(STOP_DRAIN_SETTLE);
     let Some(eng) = loader.engine_mut() else {
         return Ok(());
     };
-    let mut actions = Vec::new();
-    if !active.pre_load.is_empty() {
-        let buffered = active.pre_load.drain_all();
-        actions.extend(active.segmenter.push_samples(&buffered));
-    }
-    loop {
-        let read = active.capture.drain(drain_buf);
-        if read == 0 {
-            break;
-        }
-        actions.extend(active.segmenter.push_samples(&drain_buf[..read]));
-    }
-    if let Some(final_action) = active.segmenter.flush() {
-        actions.push(final_action);
-    }
+    let mut actions = active.segmenter.push_samples(&active.pre_load.drain_all());
+    actions.extend(active.segmenter.flush());
     for action in actions {
         if let SegmentAction::Final {
             utterance_id,

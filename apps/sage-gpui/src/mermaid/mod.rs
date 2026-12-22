@@ -5,15 +5,26 @@ pub mod canvas;
 mod canvas_header;
 mod canvas_menu;
 mod card;
+mod diagram_stage;
 pub mod export;
 pub mod highlight;
+pub mod hit_index;
+mod hit_index_extract;
 mod markdown;
 pub mod normalize;
 mod raster;
 mod sanitize;
+mod stage_callout;
+pub mod stage_interactions;
 mod svg_safe;
 mod svg_theme;
+pub mod text_extract;
+pub mod text_overlay;
+mod text_parse;
 pub mod viewers;
+mod viewport_pool;
+mod viewport_raster;
+mod zoom_controls;
 pub mod zoom_pan;
 pub mod zoom_stage;
 
@@ -44,25 +55,45 @@ pub use markdown::{
     render_markdown_with_mermaid, split_mermaid_blocks,
 };
 pub use normalize::{
-    DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout, DiagramThemeHex, LightboxOpenView,
-    LightboxRasterPlan, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
-    MIN_READABLE_FONT_PX, compute_diagram_display_layout, compute_inline_display_size,
-    compute_inline_raster_size, compute_lightbox_open_view, compute_lightbox_raster_plan,
-    diagram_theme_hex, inject_mermaid_theme_css, inline_placeholder_height,
-    normalize_mermaid_source, strip_edge_label_quotes,
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
+    DiagramThemeHex, LightboxOpenView, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS,
+    MAX_LIGHTBOX_RASTER_PIXELS, MAX_SVG_DIMENSION, MIN_READABLE_FONT_PX,
+    SUPERSAMPLE_SCALE_THRESHOLD, ViewportRasterPlan, ViewportRasterSpec,
+    compute_diagram_display_layout, compute_inline_display_size, compute_inline_raster_size,
+    compute_lightbox_open_view, compute_viewport_raster_plan, diagram_theme_hex,
+    inject_mermaid_theme_css, inline_placeholder_height, normalize_mermaid_source,
+    strip_edge_label_quotes,
 };
 pub use raster::{
-    CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
-    rasterize_diagram_for_lightbox_view,
+    CachedDiagram, DiagramRasterSpec, VIEWPORT_CONTINUOUS_DEBOUNCE_MS, ViewportStageKey,
+    bgra_to_render_image, downsample_bgra_2x_premultiplied, make_lightbox_hi_res_key,
+    make_viewport_stage_key, rasterize_diagram_for_export, rasterize_diagram_for_inline,
+    rasterize_diagram_for_lightbox, rasterize_diagram_for_viewport, viewport_crop_bucket,
+    viewport_raster_debounce_ms, viewport_zoom_key,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
-#[cfg(test)]
-use svg_safe::MAX_SVG_DIMENSION;
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
+pub use text_extract::{
+    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, NATIVE_TEXT_MIN_CSS_PX, TextAnchor,
+    TextBaseline, extract_layout_text_bounds, split_shapes_and_text_runs,
+};
+pub use text_overlay::{
+    ViewportImageCrop, compute_overlay_font_px, compute_run_paint_origin,
+    cropped_image_display_box, map_svg_point_to_box, render_image_with_optional_overlay,
+    render_native_text_overlay, resolve_overlay_font_weight, should_use_native_text_overlay,
+};
 pub use viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
 };
-pub use zoom_pan::ZoomPanState;
+pub use viewport_pool::{
+    ViewportRasterRequest, compute_artifact_stage_plan, release_all_viewport_rasters,
+    release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
+};
+pub use viewport_raster::{
+    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, cached_parsed_svg_bytes,
+    clear_parsed_svg_cache, parsed_svg_cache_stats,
+};
+pub use zoom_pan::{DRAG_THRESHOLD_PX, ZoomPanState, artifact_stage_height};
 
 pub const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;
@@ -76,6 +107,8 @@ pub struct RenderedDiagram {
     pub width: f32,
     pub height: f32,
     pub kind: &'static str,
+    pub text_boxes: Vec<(f32, f32, f32, f32)>,
+    pub hit_index: Option<std::sync::Arc<hit_index::DiagramHitIndex>>,
 }
 
 /// Typed errors produced by the pure-Rust Mermaid renderer.
@@ -289,56 +322,51 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
     let header = first_header_line(source).ok_or(MermaidError::Empty)?;
     let detected_kind = detect_mermaid_kind(source);
     let normalized = normalize_mermaid_source(source, detected_kind == Some("Flowchart"));
-    let (svg, fallback_kind) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
-            if detected_kind.is_none() {
-                MermaidError::Unsupported(
-                    header
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or(header)
-                        .to_owned(),
-                )
-            } else {
-                MermaidError::Parse(err.to_string())
+    let (svg, fallback_kind, text_boxes, hit_index) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
+                if detected_kind.is_none() {
+                    let tok = header.split_whitespace().next().unwrap_or(header);
+                    MermaidError::Unsupported(tok.to_owned())
+                } else {
+                    MermaidError::Parse(err.to_string())
+                }
+            })?;
+            normalize::normalize_parsed_graph(&mut parsed.graph);
+            if parsed.graph.block.as_ref().and_then(|b| b.columns) > Some(MAX_BLOCK_COLUMNS) {
+                return Err(MermaidError::Parse(format!(
+                    "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
+                )));
             }
+            let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
+            let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
+            raster::tighten_graph_layout_bounds(&mut layout);
+            let text_boxes = text_extract::extract_layout_text_bounds(&layout);
+            let svg = inject_mermaid_theme_css(&render_svg(&layout, &theme, &cfg), dark);
+            let hit_index = hit_index::build_hit_index_for_svg(&layout, &svg);
+            let fb = if parsed.graph.kind == DiagramKind::Flowchart {
+                "Flowchart"
+            } else {
+                "Mermaid"
+            };
+            Ok::<_, MermaidError>((svg, fb, text_boxes, hit_index))
+        }))
+        .unwrap_or_else(|_| {
+            Err(MermaidError::Parse(
+                "Diagram renderer failed on malformed input.".into(),
+            ))
         })?;
-        normalize::normalize_parsed_graph(&mut parsed.graph);
-        if parsed
-            .graph
-            .block
-            .as_ref()
-            .and_then(|b| b.columns)
-            .is_some_and(|c| c > MAX_BLOCK_COLUMNS)
-        {
-            return Err(MermaidError::Parse(format!(
-                "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
-            )));
-        }
-        let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
-        let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
-        raster::tighten_graph_layout_bounds(&mut layout);
-        let raw_svg = render_svg(&layout, &theme, &cfg);
-        let svg = inject_mermaid_theme_css(&raw_svg, dark);
-        let fallback_kind = match parsed.graph.kind {
-            DiagramKind::Flowchart => "Flowchart",
-            _ => "Mermaid",
-        };
-        Ok::<_, MermaidError>((svg, fallback_kind))
-    }))
-    .unwrap_or_else(|_| {
-        Err(MermaidError::Parse(
-            "Diagram renderer failed on malformed input.".into(),
-        ))
-    })?;
     validate_diagram_svg(svg.as_bytes(), false).map_err(MermaidError::UnsafeSvg)?;
     let (width, height) = parse_svg_dimensions(&svg);
     let kind = detect_mermaid_kind(source).unwrap_or(fallback_kind);
+    let svg = svg.into_bytes();
     Ok(RenderedDiagram {
-        svg: svg.into_bytes(),
+        svg,
         width,
         height,
         kind,
+        text_boxes,
+        hit_index,
     })
 }
 
@@ -370,6 +398,8 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
         width,
         height,
         kind: "SVG",
+        text_boxes: Vec::new(),
+        hit_index: None,
     })
 }
 
@@ -506,8 +536,10 @@ mod tests {
                 .unwrap()
                 .contains("xmlns=\"http://www.w3.org/2000/svg\"")
         );
-        let clamped = render_svg_diagram("<svg width=\"8000\" height=\"4000\"></svg>").unwrap();
-        assert_eq!((clamped.width, clamped.height), (4096.0, 2048.0));
+        let preserved = render_svg_diagram("<svg width=\"8000\" height=\"4000\"></svg>").unwrap();
+        assert_eq!((preserved.width, preserved.height), (8000.0, 4000.0));
+        let clamped = render_svg_diagram("<svg width=\"32768\" height=\"16384\"></svg>").unwrap();
+        assert_eq!((clamped.width, clamped.height), (16384.0, 8192.0));
 
         for bad in [
             "not svg",

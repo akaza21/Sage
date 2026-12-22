@@ -24,8 +24,8 @@ impl BrowserPane {
         }
         if !self.standby {
             if visible && !self.frozen {
-                self.send_worker(WorkerCommand::SetScreencast(true));
                 self.sync_stale_viewport_immediately();
+                self.send_worker(WorkerCommand::SetScreencast(true));
             } else if !visible {
                 self.send_worker(WorkerCommand::SetScreencast(false));
             }
@@ -40,15 +40,47 @@ impl BrowserPane {
         self.frozen = frozen;
         if frozen {
             self.pending_wake_capture = false;
+            self.stash_snapshot_and_evict_bgra(cx);
+        } else if matches!(self.surface, EngineSurface::FrozenEvicted) {
+            self.restore_snapshot_for_wake(None, cx);
         }
         self.send_worker(WorkerCommand::SetFrozen(frozen));
         if !frozen && self.visible && !self.standby && self.worker.is_some() {
+            let synced_vp = self.sync_stale_viewport_immediately();
             self.send_worker(WorkerCommand::SetScreencast(true));
-            if !self.sync_stale_viewport_immediately() {
+            if !synced_vp {
                 self.pending_wake_capture = true;
             }
         }
         cx.notify();
+    }
+
+    pub fn seed_initial_viewport_bounds(&mut self, w: f32, h: f32, display_scale: f64) {
+        if self.frame_bounds.get().is_none()
+            && self.surface_bounds.get().is_none()
+            && w.is_finite()
+            && h.is_finite()
+            && w >= 160.0
+            && h >= 160.0
+        {
+            self.display_scale = display_scale.clamp(1.0, 4.0);
+            self.surface_bounds.set(Some(gpui::Bounds {
+                origin: gpui::Point::default(),
+                size: gpui::size(gpui::px(w), gpui::px(h)),
+            }));
+        }
+    }
+
+    /// Test-only process-wide observability counter of live `chrome://version` probes (`PBP-7`).
+    #[doc(hidden)]
+    pub fn identity_live_probe_count() -> u64 {
+        super::chromium_launch::identity_live_probe_count()
+    }
+
+    /// Test-only process-wide observability counter of `Page.startScreencast` calls (`PBP-7`).
+    #[doc(hidden)]
+    pub fn screencast_start_count() -> u64 {
+        super::chromium::screencast_start_count()
     }
 
     pub(super) fn flush_pending_wake_capture(&mut self, _cx: &mut Context<Self>) {
@@ -103,14 +135,11 @@ impl BrowserPane {
         if !matches!(next, EngineSurface::Live(_)) {
             self.pending_wake_capture = false;
         }
-        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
-            && !self
-                .last_live_frame
-                .as_ref()
-                .is_some_and(|f| std::sync::Arc::ptr_eq(&f.image, &old.image))
-        {
-            crate::editor::image_tab::drop_render_image(old.image, cx);
+        if !next.is_waking_or_blank() {
+            self.snapshot_decode_task = None;
         }
+        let old = std::mem::replace(&mut self.surface, next);
+        super::snapshot_surface::drop_replaced_surface(old, self.last_live_frame.as_ref(), cx);
     }
 
     pub(super) fn set_last_live_frame(&mut self, next: Option<LiveFrame>, cx: &mut Context<Self>) {
@@ -153,7 +182,9 @@ impl BrowserPane {
                 }
             }
             EngineSurface::Error(err) => Some(err.heading.clone()),
-            EngineSurface::BlankPage => self
+            EngineSurface::BlankPage
+            | EngineSurface::Snapshot(_)
+            | EngineSurface::FrozenEvicted => self
                 .current_url
                 .as_deref()
                 .map(|u| super::omnibox::format_display_url(u, false))
@@ -331,55 +362,12 @@ impl BrowserPane {
             (frame.can_go_back, frame.can_go_forward, false);
         self.set_last_live_frame(Some(frame.clone()), cx);
         self.replace_surface(EngineSurface::Live(frame), cx);
+        self.release_tab_ram_snapshot(cx);
         self.probe_autofill_for_current_origin(cx);
         self.sync_tab_meta(cx);
         if self.find_open {
             self.run_find_in_page(cx);
         }
-    }
-
-    pub fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        match &self.surface {
-            EngineSurface::Live(f) => Some(std::sync::Arc::clone(&f.image)),
-            _ => self
-                .last_live_frame
-                .as_ref()
-                .map(|f| std::sync::Arc::clone(&f.image)),
-        }
-    }
-
-    pub fn is_surface_live(&self) -> bool {
-        matches!(self.surface, EngineSurface::Live(_))
-    }
-
-    pub fn is_surface_booting(&self) -> bool {
-        matches!(self.surface, EngineSurface::BlankPage)
-    }
-
-    /// Cheap zero-clone `(dark_mode, is_blank_frame)` metadata for the active sandbox frame.
-    pub fn latest_frame_meta(&self) -> Option<(bool, bool)> {
-        let frame = match &self.surface {
-            EngineSurface::Live(f) => Some(f),
-            _ => self.last_live_frame.as_ref(),
-        }?;
-        frame.jpeg_bytes.as_ref()?;
-        Some((frame.dark_mode, frame.is_blank_frame))
-    }
-
-    /// Returns the retained CDP JPEG bytes, CSS viewport dimensions, and rendered theme flag for
-    /// sandboxed HTML artifact previews (`None` for regular browser tabs).
-    pub fn latest_frame_jpeg(&self) -> Option<(std::sync::Arc<[u8]>, u32, u32, bool)> {
-        let frame = match &self.surface {
-            EngineSurface::Live(f) => Some(f),
-            _ => self.last_live_frame.as_ref(),
-        }?;
-        let bytes = frame.jpeg_bytes.as_ref()?;
-        Some((
-            std::sync::Arc::clone(bytes),
-            frame.viewport_width,
-            frame.viewport_height,
-            frame.dark_mode,
-        ))
     }
 
     pub(super) fn apply_popup_and_new_tabs(
@@ -417,7 +405,7 @@ impl BrowserPane {
             audible: Some(self.audible),
             muted: Some(self.muted),
             loading: Some(self.nav.loading),
-            lifecycle_state: None,
+            ..Default::default()
         };
         self.state.update(cx, |s, cx| {
             s.apply_browser_tab_patch(tab_id, patch, cx);

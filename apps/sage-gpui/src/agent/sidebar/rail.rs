@@ -5,10 +5,12 @@
 //! `Claude`, `Antigravity` — NO outer grey pill!) above `Laptop` (`<Device>`)
 //! and `Settings`.
 
+use std::collections::HashMap;
+
 use gpui::{
-    Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, hsla,
-    prelude::FluentBuilder as _, px, rgb, svg,
+    Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    hsla, prelude::FluentBuilder as _, px, rgb, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, v_flex};
@@ -93,6 +95,7 @@ pub(super) struct RailProps<'a> {
     pub active_tab: SidebarRailTab,
     pub harnesses: &'a [HarnessDefinition],
     pub pinned_apps: &'a [PinnedAppRecord],
+    pub pinned_unpin_focus: &'a HashMap<String, FocusHandle>,
     pub provider_usage: Option<&'a ProviderUsageSummaryDto>,
     pub device_name: &'a str,
     pub open_usage_brand: Option<HarnessBrand>,
@@ -104,6 +107,7 @@ pub(super) fn render_icon_rail(
     sidebar: &Entity<AgentSidebar>,
     props: &RailProps<'_>,
     palette: SagePalette,
+    window: &Window,
 ) -> impl IntoElement {
     let mut rail = v_flex()
         .w(px(48.0))
@@ -163,44 +167,13 @@ pub(super) fn render_icon_rail(
             }),
         );
 
-    for app in props.pinned_apps.iter().take(3) {
-        let app_st = state.clone();
-        let app_url = app.url.clone();
-        let initial = app
-            .title
-            .trim()
-            .chars()
-            .next()
-            .unwrap_or('A')
-            .to_ascii_uppercase()
-            .to_string();
-        let tip: SharedString = format!("{} · {}", app.title, app.url).into();
-        rail = rail.child(
-            Button::new(SharedString::from(format!("rail-app-{}", app.id)))
-                .ghost()
-                .compact()
-                .p_0()
-                .size(px(30.0))
-                .rounded(px(8.0))
-                .bg(palette.row_hover)
-                .border_1()
-                .border_color(palette.hairline)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_secondary)
-                .labeled(tip)
-                .child(initial)
-                .on_click(move |_, _, cx| {
-                    let target = app_url.clone();
-                    app_st.update(cx, |s, cx| {
-                        if s.overlay == Some(ActiveOverlay::SettingsModal) {
-                            s.overlay = None;
-                        }
-                        s.open_or_focus_browser_url(target, cx);
-                    });
-                }),
-        );
-    }
+    rail = rail.children(super::rail_pinned::render_rail_pinned_apps(
+        state,
+        props.pinned_apps,
+        props.pinned_unpin_focus,
+        palette,
+        window,
+    ));
 
     rail = rail.child(div().flex_1());
 

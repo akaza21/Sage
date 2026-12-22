@@ -386,6 +386,7 @@ pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
         "svg" => "svg",
         "html" => "html",
         "csv" => "csv",
+        "widget" => "json",
         _ => "md",
     };
     let mut slug = String::new();

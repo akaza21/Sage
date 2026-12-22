@@ -16,10 +16,14 @@ pub enum VoiceError {
     UnsupportedSampleFormat(String),
     #[error("Could not open microphone stream: {0}")]
     OpenStream(String),
-    #[error(
-        "Microphone access is blocked. Allow apps to use the microphone in your system privacy settings (Windows: Settings > Privacy & security > Microphone), then try again."
-    )]
+    #[error("{}", crate::permission::MicrophonePermissionStatus::Denied.actionable_message().unwrap_or_default())]
     MicrophonePermissionDenied,
+    #[error("{}", crate::permission::MicrophonePermissionStatus::Restricted.actionable_message().unwrap_or_default())]
+    MicrophonePermissionRestricted,
+    #[error("{}", crate::permission::MicrophonePermissionStatus::Prompting.actionable_message().unwrap_or_default())]
+    MicrophonePermissionPrompting,
+    #[error("This Sage build is missing NSMicrophoneUsageDescription in Info.plist.")]
+    MissingMicrophoneUsageDescription,
     #[error("Microphone is in use by another app. Close it or choose another input device.")]
     MicrophoneBusy,
     #[error("Microphone disconnected or audio stream interrupted.")]

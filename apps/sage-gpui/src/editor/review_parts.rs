@@ -118,7 +118,14 @@ pub(super) fn render_chip_strip(
 pub(super) fn compose_with_chips(body: &str, chips: &[ComposerContextChip]) -> String {
     let mut parts: Vec<String> = chips
         .iter()
-        .map(|c| format!("[Context: {}]\n{}", c.label, c.payload))
+        .filter_map(|c| {
+            if let Some(meta) = &c.citation {
+                let formatted = crate::state::format_citation_payload(meta);
+                (!formatted.is_empty()).then_some(formatted)
+            } else {
+                Some(format!("[Context: {}]\n{}", c.label, c.payload))
+            }
+        })
         .collect();
     if !body.is_empty() {
         parts.push(body.to_owned());

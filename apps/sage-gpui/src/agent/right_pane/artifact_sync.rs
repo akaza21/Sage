@@ -338,6 +338,7 @@ pub(super) fn sync_html_live(
                                 scope: SelectionScope::ArtifactPane,
                                 source_range: None,
                                 occurrence: Some(s.occurrence),
+                                source_item_id: None,
                             }
                         });
                     cx.notify();

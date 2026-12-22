@@ -164,10 +164,10 @@ pub fn artifacts_mcp_tools() -> Vec<Value> {
                     "title": { "type": "string", "description": format!("Artifact title (max {MAX_TITLE_BYTES} B).") },
                     "kind": {
                         "type": "string",
-                        "enum": ["markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"],
-                        "description": "Use 'mermaid', 'svg', or 'html' for diagrams and visual layouts instead of ASCII boxes."
+                        "enum": super::widget_schema::create_artifact_kind_enum(),
+                        "description": "Use 'widget' for native KPIs/charts/tables/tabs/checklists, or 'mermaid', 'svg', or 'html' for diagrams and custom visual layouts instead of ASCII boxes."
                     },
-                    "content": { "type": "string", "description": format!("UTF-8 artifact payload (max {MAX_CONTENT_BYTES} B).") },
+                    "content": { "type": "string", "description": super::widget_schema::create_artifact_content_description() },
                     "summary": { "type": "string", "description": format!("Optional 1-line summary (max {MAX_SUMMARY_BYTES} B).") },
                     "language": { "type": "string", "description": "Optional language tag for code artifacts (e.g. rust, typescript, sql)." },
                     "actionable": { "type": "boolean", "description": "Mark executable plans as actionable." },
@@ -277,7 +277,7 @@ impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
                 "protocolVersion": envelope.negotiated_protocol_version(),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": ARTIFACTS_MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": SERVER_INSTRUCTIONS
+                "instructions": format!("{SERVER_INSTRUCTIONS} {}", super::widget_schema::WIDGET_SERVER_INSTRUCTION)
             }),
             "ping" => json!({}),
             "tools/list" => json!({ "tools": artifacts_mcp_tools() }),

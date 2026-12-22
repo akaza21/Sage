@@ -29,6 +29,10 @@ pub(super) fn render_preview_surface(
             .size_full()
             .bg(p.window)
             .into_any_element(),
+        EngineSurface::Snapshot(frame) => {
+            super::snapshot_surface::render_snapshot_surface(pane, frame, p, cx)
+        }
+        EngineSurface::FrozenEvicted => super::snapshot_surface::render_frozen_evicted(p),
         EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
         EngineSurface::Error(err) => render_browser_error_page(err, p, cx),
     };
@@ -38,9 +42,7 @@ pub(super) fn render_preview_surface(
             .w_full()
             .max_w(px(max_w))
             .mx_auto()
-            .when(matches!(pane.surface, EngineSurface::Live(_)), |el| {
-                el.flex_1().min_h(px(320.0))
-            })
+            .when(pane.surface.is_painted(), |el| el.flex_1().min_h(px(320.0)))
             .rounded(px(10.0))
             .bg(p.subcard)
             .border_1()
@@ -57,7 +59,7 @@ pub(super) fn render_preview_surface(
             .into_any_element();
     }
 
-    let is_live = matches!(pane.surface, EngineSurface::Live(_));
+    let is_live = pane.surface.is_painted();
     let surface_bounds = pane.surface_bounds.clone();
     let measured_layout = pane.measured_layout.clone();
     let pending_wake = pane.pending_wake_capture;

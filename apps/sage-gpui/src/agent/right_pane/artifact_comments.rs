@@ -19,7 +19,7 @@ use crate::agent::chat_pane::annotations::{
     AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus, render_annotation_panel,
 };
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
+    AnnotationMark, AnnotationMarkKind, AnnotationMarks, occurrence_from_anchor,
 };
 use crate::browser::SandboxAnnotationMark;
 use crate::theme::SagePalette;
@@ -57,7 +57,7 @@ impl AgentRightPane {
         artifact_id: &str,
         cx: &Context<Self>,
     ) -> AnnotationMarks {
-        let marks = self
+        let mut marks: Vec<AnnotationMark> = self
             .artifact_annotations
             .store
             .open_items_for(artifact_id)
@@ -68,8 +68,12 @@ impl AgentRightPane {
                 comment: i.comment.clone(),
                 meta: mark_meta(i.version),
                 occurrence: occurrence_from_anchor(&i.anchor),
+                kind: AnnotationMarkKind::ArtifactComment,
             })
             .collect();
+        if let Some(pending) = self.artifact_annotations.pending_mark_for(artifact_id, cx) {
+            marks.push(pending);
+        }
         let ent = cx.entity().downgrade();
         AnnotationMarks {
             marks: Arc::new(marks),

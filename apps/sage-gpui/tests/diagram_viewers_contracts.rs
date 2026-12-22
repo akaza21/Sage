@@ -111,7 +111,7 @@ fn zoom_pan_state_clamps_zoom_and_pan_and_resets_cleanly() {
     assert!(vp.zoom == MIN_ZOOM && vp.zoom_percent() == 25);
     vp.reset_to_100();
     assert!(!vp.fit_mode && vp.zoom_percent() == 100);
-    vp.apply_wheel_zoom_from(2.0, None);
+    vp.apply_wheel_zoom_from(2.0, None, None);
     assert!(vp.zoom > 1.0 && vp.zoom <= MAX_ZOOM);
     vp.set_zoom(2.0);
     vp.begin_drag(100.0, 100.0);
@@ -628,11 +628,25 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         decoded: None,
         render_image: Some(rendered[0].render_image.clone()),
         diagram_source: Some((sources[0].clone(), false)),
+        text_overlay: rendered[0].text_overlay.clone(),
+        hit_index: rendered[0].hit_index.clone(),
     };
     let lb_key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0, 0, 0);
     state.update(cx, |s, cx| {
         s.open_lightbox(vec![lb_item.clone()], 0, cx);
-        s.set_lightbox_hi_res(lb_key.clone(), 0, hi_res, (1600.0, 700.0), None, cx);
+        s.set_lightbox_hi_res(
+            sage_gpui::state::LightboxHiResDiagram {
+                key: lb_key.clone(),
+                image: hi_res,
+                width: 1600.0,
+                height: 700.0,
+                crop: None,
+                text_overlay: None,
+                hit_index: None,
+            },
+            0,
+            cx,
+        );
     });
     let st_win = state.clone();
     let (_wb, vcx) =
@@ -690,11 +704,16 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
             cx,
         );
         s.set_lightbox_hi_res(
-            lb_key,
+            sage_gpui::state::LightboxHiResDiagram {
+                key: lb_key,
+                image: rendered[0].render_image.clone(),
+                width: 700.0,
+                height: 1400.0,
+                crop: None,
+                text_overlay: rendered[0].text_overlay.clone(),
+                hit_index: rendered[0].hit_index.clone(),
+            },
             0,
-            rendered[0].render_image.clone(),
-            (700.0, 1400.0),
-            None,
             cx,
         );
     });
@@ -1024,6 +1043,8 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 decoded: Some(dec_img),
                 render_image: None,
                 diagram_source: None,
+                text_overlay: None,
+                hit_index: None,
             }],
             0,
             cx,

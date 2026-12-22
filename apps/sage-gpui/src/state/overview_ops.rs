@@ -60,7 +60,7 @@ impl WorkbenchState {
         &mut self,
         key: crate::state::LightboxHiResKey,
         is_raw_svg: bool,
-        spec: crate::mermaid::LightboxRasterSpec,
+        spec: crate::mermaid::ViewportRasterSpec,
         debounce_ms: u64,
         cx: &mut Context<Self>,
     ) {
@@ -90,7 +90,7 @@ impl WorkbenchState {
                     if gen_bg.load(std::sync::atomic::Ordering::Acquire) != my_gen {
                         return Ok(None);
                     }
-                    crate::mermaid::rasterize_diagram_for_lightbox_view(
+                    crate::mermaid::rasterize_diagram_for_viewport(
                         &source, is_raw_svg, dark, spec, &svg,
                     )
                     .map(Some)
@@ -102,11 +102,16 @@ impl WorkbenchState {
                         if let Some(ent) = this.upgrade() {
                             ent.update(cx, |s, cx| {
                                 s.set_lightbox_hi_res(
-                                    key,
+                                    super::LightboxHiResDiagram {
+                                        key,
+                                        image: entry.render_image,
+                                        width: entry.width,
+                                        height: entry.height,
+                                        crop: entry.crop,
+                                        text_overlay: entry.text_overlay,
+                                        hit_index: entry.hit_index,
+                                    },
                                     my_gen,
-                                    entry.render_image,
-                                    (entry.width, entry.height),
-                                    entry.crop,
                                     cx,
                                 );
                             });
@@ -126,36 +131,27 @@ impl WorkbenchState {
 
     pub fn set_lightbox_hi_res(
         &mut self,
-        key: crate::state::LightboxHiResKey,
+        diagram: super::LightboxHiResDiagram,
         gen_id: u64,
-        image: std::sync::Arc<gpui::RenderImage>,
-        intrinsic: (f32, f32),
-        crop: Option<(f32, f32, f32, f32)>,
         cx: &mut Context<Self>,
     ) {
         let Some(lb) = &mut self.lightbox else {
-            crate::editor::image_tab::drop_render_image(image, cx);
+            crate::editor::image_tab::drop_render_image(diagram.image, cx);
             return;
         };
         let cur = lb.active_index % lb.images.len().max(1);
         let matches_active = lb.hi_res_gen == gen_id
-            && cur == key.0
+            && cur == diagram.key.0
             && lb
                 .images
                 .get(cur)
                 .and_then(|item| item.diagram_source.as_ref().map(|(s, _)| s.as_str()))
-                == Some(key.1.as_str());
+                == Some(diagram.key.1.as_str());
         if !matches_active {
-            crate::editor::image_tab::drop_render_image(image, cx);
+            crate::editor::image_tab::drop_render_image(diagram.image, cx);
             return;
         }
-        if let Some(old) = lb.hi_res_diagram.replace(super::LightboxHiResDiagram {
-            key,
-            image,
-            width: intrinsic.0,
-            height: intrinsic.1,
-            crop,
-        }) {
+        if let Some(old) = lb.hi_res_diagram.replace(diagram) {
             crate::editor::image_tab::drop_render_image(old.image, cx);
         }
         cx.notify();
@@ -188,6 +184,9 @@ impl WorkbenchState {
                 .store(u64::MAX, std::sync::atomic::Ordering::Release);
             if let Some(old) = prev.hi_res_diagram {
                 crate::editor::image_tab::drop_render_image(old.image, cx);
+            }
+            if crate::mermaid::viewport_raster_pool_bytes() == 0 {
+                crate::mermaid::clear_parsed_svg_cache();
             }
             cx.notify();
             true

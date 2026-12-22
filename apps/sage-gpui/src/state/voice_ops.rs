@@ -259,28 +259,32 @@ impl WorkbenchState {
             .composer_drafts
             .get(chat_key)
             .map_or("", String::as_str);
-        let prompt = append_voice_transcript(base, trailing);
-        if prompt.trim().is_empty() {
+        let raw_prompt = append_voice_transcript(base, trailing);
+        let attachments = self.attachments_for(chat_key).to_vec();
+        let chips = self.context_chips_for(chat_key).to_vec();
+        let mut images: Vec<_> = attachments
+            .iter()
+            .filter_map(|a| Some((a.image_media_type?, a.image_bytes.as_ref()?.clone())))
+            .collect();
+        for chip in &chips {
+            images.extend(chip.images.iter().cloned());
+        }
+        let composed = super::compose_prompt(raw_prompt.trim(), &attachments, &chips);
+        if composed.trim().is_empty() && images.is_empty() {
             return Err("Prompt is empty.".into());
         }
         let cid = (chat_key != DRAFT_CHAT_KEY).then(|| chat_key.to_owned());
         let snap = PendingSendSnapshot {
-            raw_draft: prompt.clone(),
-            attachments: self.attachments_for(chat_key).to_vec(),
-            chips: self.context_chips_for(chat_key).to_vec(),
+            raw_draft: raw_prompt.clone(),
+            attachments,
+            chips,
         };
-        let res = self.dispatch_prompt_with_snapshot(
-            cid,
-            prompt.clone(),
-            plan_mode,
-            vec![],
-            Some(snap),
-            cx,
-        );
+        let res =
+            self.dispatch_prompt_with_snapshot(cid, composed, plan_mode, images, Some(snap), cx);
         if res.is_ok() {
             self.clear_composer_extras(chat_key, cx);
         } else {
-            self.composer_drafts.insert(chat_key.to_owned(), prompt);
+            self.composer_drafts.insert(chat_key.to_owned(), raw_prompt);
         }
         res
     }

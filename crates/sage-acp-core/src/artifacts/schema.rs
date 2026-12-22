@@ -1,11 +1,12 @@
-use sage_core::artifacts::{MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
+use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
+use sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
 use serde_json::{Value, json};
 
 pub fn artifact_mcp_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "sage_create_artifact",
-            "description": "Create a rich local Sage artifact (markdown, mermaid, svg, html, csv, code, image, audio, video). ALWAYS use kind 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII text boxes.",
+            "description": "Create a rich local Sage artifact (markdown, mermaid, svg, html, csv, code, image, audio, video, widget). Prefer kind 'widget' for native KPI dashboards/charts/tables/checklists and 'mermaid', 'svg', or 'html' for diagrams instead of ASCII text boxes.",
             "annotations": {
                 "destructiveHint": false,
                 "openWorldHint": false
@@ -23,7 +24,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     },
                     "kind": {
                         "type": "string",
-                        "enum": ["markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"],
+                        "enum": ArtifactKind::ALL_NAMES,
                         "description": "Artifact format kind."
                     },
                     "language": {
@@ -32,7 +33,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     },
                     "content": {
                         "type": "string",
-                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B).")
+                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B). {WIDGET_SCHEMA_SUMMARY}")
                     },
                     "summary": {
                         "type": "string",
@@ -64,7 +65,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Artifact id." },
                     "content": {
                         "type": "string",
-                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B).")
+                        "description": format!("UTF-8 body (max {MAX_CONTENT_BYTES} B). {WIDGET_SCHEMA_SUMMARY}")
                     },
                     "summary": {
                         "type": "string",

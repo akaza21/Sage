@@ -210,20 +210,6 @@ impl SpeechSegmenter {
         })
     }
 
-    /// Case C Freeze-and-Split: seals the active utterance in place without
-    /// re-emitting already edited text, advancing `utterance_id` so subsequent
-    /// speech streams cleanly at the user's cursor.
-    pub fn seal_utterance(&mut self) -> u64 {
-        self.speaking = false;
-        self.silence_frames = 0;
-        self.settling_partial_emitted = false;
-        self.samples_since_partial = 0;
-        self.active_audio.clear();
-        self.pre_roll.clear();
-        self.utterance_id += 1;
-        self.utterance_id
-    }
-
     /// Flushes any buffered speech immediately (on Stop / Escape / focus change / cap).
     pub fn flush(&mut self) -> Option<SegmentAction> {
         if !self.pending_frame.is_empty() && self.speaking {
@@ -240,17 +226,6 @@ impl SpeechSegmenter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn seal_utterance_advances_id_and_clears_buffer() {
-        let mut seg = SpeechSegmenter::new();
-        assert_eq!(seg.current_utterance_id(), 1);
-        seg.speaking = true;
-        seg.active_audio.resize(MIN_SPEECH_SAMPLES + 100, 0.1);
-        let next = seg.seal_utterance();
-        assert_eq!(next, 2);
-        assert!(seg.flush().is_none());
-    }
 
     #[test]
     fn hard_session_cap_fires_once() {

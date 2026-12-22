@@ -3139,6 +3139,8 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
                     decoded: None,
                     render_image: None,
                     diagram_source: None,
+                    text_overlay: None,
+                    hit_index: None,
                 },
                 LightboxImageItem {
                     label: "b.png".into(),
@@ -3148,6 +3150,8 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
                     decoded: None,
                     render_image: None,
                     diagram_source: None,
+                    text_overlay: None,
+                    hit_index: None,
                 },
             ],
             0,

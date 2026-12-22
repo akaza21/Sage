@@ -132,7 +132,7 @@ pub fn canonical_origin(url: &str) -> Result<(Url, String), PinnedAppError> {
     Ok((parsed, origin))
 }
 
-pub(crate) fn is_sensitive_origin(host: &str) -> bool {
+pub fn is_sensitive_origin(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     const SENSITIVE_SUFFIXES: [&str; 10] = [
         "accounts.google.com",

@@ -1,10 +1,8 @@
-use std::io::{BufReader, Write};
-use std::net::{Shutdown, TcpStream};
-
 use serde_json::{Value, json};
 
-use super::{MAX_LINE_BYTES, read_bounded_line};
+use super::MAX_LINE_BYTES;
 use crate::delegation::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_BRIDGE_ARG, AGENTS_MCP_TOKEN_ENV};
+use crate::mcp_tcp::run_stdio_tcp_bridge_if_requested;
 
 pub(super) fn jsonrpc_error_frame(id: &Value, code: i32, message: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -55,45 +53,10 @@ pub(super) fn is_matching_cancel_notification(trimmed: &str, wait_request_id: &V
 }
 
 pub fn run_agents_mcp_bridge_if_requested() {
-    if !std::env::args().any(|arg| arg == AGENTS_MCP_BRIDGE_ARG) {
-        return;
-    }
-    let code = run_bridge_inner().map_or(1, |_| 0);
-    std::process::exit(code);
-}
-
-fn run_bridge_inner() -> std::io::Result<()> {
-    let addr = std::env::var(AGENTS_MCP_ADDR_ENV)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing addr"))?;
-    let token = std::env::var(AGENTS_MCP_TOKEN_ENV)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing token"))?;
-    let mut tcp_write = TcpStream::connect(addr)?;
-    tcp_write.write_all(token.as_bytes())?;
-    tcp_write.write_all(b"\n")?;
-    tcp_write.flush()?;
-    let tcp_read = tcp_write.try_clone()?;
-
-    let reader_thread = std::thread::spawn(move || {
-        let mut reader = BufReader::new(tcp_read);
-        let stdout = std::io::stdout();
-        let mut out = stdout.lock();
-        let mut line = String::new();
-        while matches!(read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES), Ok(Some(n)) if n > 0)
-        {
-            if out.write_all(line.as_bytes()).is_err() || out.flush().is_err() {
-                break;
-            }
-        }
-    });
-
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
-    let mut line = String::new();
-    while matches!(read_bounded_line(&mut input, &mut line, MAX_LINE_BYTES)?, Some(n) if n > 0) {
-        tcp_write.write_all(line.as_bytes())?;
-        tcp_write.flush()?;
-    }
-    let _ = tcp_write.shutdown(Shutdown::Write);
-    let _ = reader_thread.join();
-    Ok(())
+    run_stdio_tcp_bridge_if_requested(
+        AGENTS_MCP_BRIDGE_ARG,
+        AGENTS_MCP_ADDR_ENV,
+        AGENTS_MCP_TOKEN_ENV,
+        MAX_LINE_BYTES,
+    );
 }

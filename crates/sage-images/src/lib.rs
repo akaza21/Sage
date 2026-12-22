@@ -33,6 +33,7 @@ pub use store::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{TEST_PNG, noise_png, png_dimensions, screenshot_png};
+pub use thumbnail::encode_bgra_snapshot_jpeg;
 #[cfg(feature = "test-support")]
 pub use work::image_work_available;
 pub use work::image_work_permit;

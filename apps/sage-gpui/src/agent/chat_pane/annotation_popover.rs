@@ -16,9 +16,44 @@ use crate::theme::SagePalette;
 
 pub const SELECTION_POPOVER_WIDTH: f32 = 252.0;
 pub const SELECTION_POPOVER_HEIGHT: f32 = 36.0;
+pub const COMMENT_POPOVER_MAX_WIDTH: f32 = 336.0;
+pub const COMMENT_POPOVER_HEIGHT: f32 = 104.0;
 const EDGE_MARGIN_PX: f32 = 8.0;
 const ANCHOR_GAP_ABOVE_PX: f32 = 10.0;
 const ANCHOR_GAP_BELOW_PX: f32 = 12.0;
+
+/// Responsive floating comment popover width: `min(336px, viewport_w - 16px)`.
+pub fn comment_popover_width(viewport_w: f32) -> f32 {
+    COMMENT_POPOVER_MAX_WIDTH.min((viewport_w - EDGE_MARGIN_PX * 2.0).max(160.0))
+}
+
+/// Clamps the floating comment popover directly above the highlighted anchor within the pane
+/// viewport, flipping below when near the top edge.
+pub fn clamp_comment_popover(
+    anchor_x: f32,
+    anchor_y: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> ClampedPopoverPos {
+    clamp_popover_rect(PopoverPlacement {
+        anchor: PopoverAnchor::Button {
+            left: anchor_x,
+            top: anchor_y,
+            right: anchor_x,
+            bottom: anchor_y,
+        },
+        width: comment_popover_width(viewport_w),
+        height: COMMENT_POPOVER_HEIGHT,
+        viewport_w,
+        viewport_h,
+        container_origin: (0.0, 0.0),
+        min_left: EDGE_MARGIN_PX,
+        prefer_below: false,
+        center_horizontally: true,
+        gap_above: ANCHOR_GAP_ABOVE_PX,
+        gap_below: ANCHOR_GAP_BELOW_PX,
+    })
+}
 
 /// Clamps the floating selection pill inside `[8px, viewport - size - 8px]`, preferring placement
 /// above the highlight and flipping cleanly below if near the top edge.

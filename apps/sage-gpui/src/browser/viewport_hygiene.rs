@@ -1,7 +1,16 @@
-//! Pure viewport sizing, CDP `prefers-color-scheme` emulation, and prompt URL hygiene helpers.
+//! Pure viewport sizing, CDP `prefers-color-scheme` emulation, and re-exported URL/sandbox hygiene.
+
+mod artifact_sandbox;
+mod url_hygiene;
 
 use serde_json::{Value, json};
-use url::Url;
+
+pub use artifact_sandbox::{
+    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, SandboxAnnotationMark,
+    is_sandbox_request_allowed, sandbox_fetch_command, sandbox_init_commands,
+};
+pub(super) use url_hygiene::strip_sensitive_query;
+pub use url_hygiene::{sanitize_url_for_persistence, sanitize_url_for_prompt};
 
 const MIN_VIEWPORT_PX: f64 = 240.0;
 const MAX_VIEWPORT_PX: f64 = 2560.0;
@@ -155,249 +164,6 @@ pub fn emulated_color_scheme_params(dark: bool) -> Value {
         }]
     })
 }
-
-/// Clears userinfo and strips sensitive query parameters in place while preserving remaining
-/// query encoding verbatim (shared by `sanitize_url_for_prompt` and `sanitize_history_url`).
-pub(super) fn strip_sensitive_query(parsed: &mut Url) {
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
-    let Some(raw_q) = parsed.query().map(str::to_owned) else {
-        return;
-    };
-    let mut stripped = false;
-    let kept: Vec<&str> = raw_q
-        .split('&')
-        .filter(|seg| {
-            let raw_key = seg.split('=').next().unwrap_or("");
-            let decoded = url::form_urlencoded::parse(raw_key.as_bytes())
-                .next()
-                .map(|(k, _)| k.into_owned())
-                .unwrap_or_else(|| raw_key.to_owned());
-            if is_sensitive_param_key(&decoded) {
-                stripped = true;
-                false
-            } else {
-                true
-            }
-        })
-        .collect();
-    if stripped {
-        let joined = kept.join("&");
-        parsed.set_query((!joined.is_empty()).then_some(joined.as_str()));
-    }
-}
-
-/// Strips userinfo and sensitive query/fragment parameters (`token`, `key`, `secret`, `auth`,
-/// `code`, passwords, sessions, signatures) before interpolating a browser URL into agent prompts.
-pub fn sanitize_url_for_prompt(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let Ok(mut parsed) = Url::parse(trimmed) else {
-        return trimmed
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(trimmed)
-            .to_owned();
-    };
-    strip_sensitive_query(&mut parsed);
-    if let Some(frag) = parsed.fragment()
-        && fragment_has_sensitive_param(frag)
-    {
-        parsed.set_fragment(None);
-    }
-    parsed.to_string()
-}
-
-/// Strips fragment (`#...`), userinfo, and sensitive query parameters, and caps byte length
-/// before persisting a browser tab URL to SQLite (`W9`/`P2-7`).
-pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
-    let cleaned = sanitize_url_for_prompt(raw);
-    let no_frag = cleaned.split('#').next().unwrap_or(&cleaned);
-    let mut end = max_bytes.min(no_frag.len());
-    while !no_frag.is_char_boundary(end) {
-        end -= 1;
-    }
-    no_frag[..end].to_owned()
-}
-
-const BENIGN_PARAM_KEYS: &[&str] = &[
-    "country_code",
-    "language_code",
-    "currency_code",
-    "postal_code",
-    "zip_code",
-    "sort_key",
-];
-
-const EXACT_SENSITIVE_PARAM_KEYS: &[&str] = &["state", "nonce"];
-
-const SEGMENT_SENSITIVE_PARAM_KEYS: &[&str] = &[
-    "code",
-    "key",
-    "token",
-    "apikey",
-    "secret",
-    "auth",
-    "authorization",
-    "password",
-    "passwd",
-    "pwd",
-    "jwt",
-    "session",
-    "sid",
-    "sig",
-    "signature",
-    "credential",
-    "credentials",
-    "bearer",
-    "cookie",
-    "oauth",
-    "ticket",
-];
-
-pub(super) fn is_sensitive_param_key(key: &str) -> bool {
-    let lower = key.trim().to_ascii_lowercase();
-    if lower.is_empty() || BENIGN_PARAM_KEYS.contains(&lower.as_str()) {
-        return false;
-    }
-    EXACT_SENSITIVE_PARAM_KEYS.contains(&lower.as_str())
-        || SEGMENT_SENSITIVE_PARAM_KEYS.contains(&lower.as_str())
-        || lower
-            .split(['_', '-', '.', '[', ']'])
-            .any(|seg| SEGMENT_SENSITIVE_PARAM_KEYS.contains(&seg))
-        || ["token", "secret", "password", "sessionid", "apikey"]
-            .iter()
-            .any(|needle| lower.contains(needle))
-}
-
-fn fragment_has_sensitive_param(fragment: &str) -> bool {
-    let trimmed = fragment.trim_start_matches('?');
-    trimmed.split('&').any(|part| {
-        part.split_once('=')
-            .is_some_and(|(k, _)| is_sensitive_param_key(k))
-    })
-}
-
-/// One persisted open annotation mark synced into a sandboxed HTML artifact DOM.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SandboxAnnotationMark {
-    pub id: String,
-    pub quote: String,
-    pub comment: String,
-    pub meta: String,
-    pub occurrence: usize,
-}
-
-/// Isolation config for a locked-down HTML artifact preview browser context.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactSandboxConfig {
-    pub allowed_url: String,
-    pub auth_token: String,
-}
-
-/// Operating mode of a `BrowserPane`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum BrowserPaneMode {
-    #[default]
-    Standard,
-    ArtifactSandbox(ArtifactSandboxConfig),
-}
-
-impl BrowserPaneMode {
-    pub fn sandbox_config(&self) -> Option<&ArtifactSandboxConfig> {
-        match self {
-            Self::Standard => None,
-            Self::ArtifactSandbox(cfg) => Some(cfg),
-        }
-    }
-
-    pub fn is_artifact_sandbox(&self) -> bool {
-        matches!(self, Self::ArtifactSandbox(_))
-    }
-
-    pub fn allows_navigation_to(&self, normalized_url: &str) -> bool {
-        match self {
-            Self::Standard => true,
-            Self::ArtifactSandbox(cfg) => cfg.allowed_url == normalized_url,
-        }
-    }
-}
-
-/// Pre-document JS guard injected into sandboxed HTML artifact previews via CDP
-/// `Page.addScriptToEvaluateOnNewDocument` as defense-in-depth alongside CSP `sandbox`,
-/// `form-action 'none'`, `Fetch.enable` interception, and `--host-resolver-rules`.
-pub const ARTIFACT_SANDBOX_GUARD_JS: &str = include_str!("sandbox_guard.js");
-
-/// Returns `true` only when a CDP-intercepted request in artifact sandbox mode is a `GET`
-/// for the exact pre-authorized ephemeral preview URL.
-pub fn is_sandbox_request_allowed(
-    config: &ArtifactSandboxConfig,
-    request_url: &str,
-    method: &str,
-) -> bool {
-    method.eq_ignore_ascii_case("GET") && request_url == config.allowed_url
-}
-
-/// Returns the ordered CDP setup commands that lock down a Chromium page target for
-/// sandboxed HTML artifact preview (JS guard, per-session token header, `Fetch.enable`,
-/// and file-chooser interception).
-pub fn sandbox_init_commands(
-    config: &ArtifactSandboxConfig,
-    token_header: &str,
-) -> [(&'static str, Value); 5] {
-    [
-        (
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": ARTIFACT_SANDBOX_GUARD_JS, "runImmediately": true }),
-        ),
-        ("Network.enable", json!({})),
-        (
-            "Network.setExtraHTTPHeaders",
-            json!({ "headers": { token_header: config.auth_token } }),
-        ),
-        (
-            "Fetch.enable",
-            json!({ "patterns": [{ "urlPattern": "*" }] }),
-        ),
-        (
-            "Page.setInterceptFileChooserDialog",
-            json!({ "enabled": true }),
-        ),
-    ]
-}
-
-/// Evaluates a CDP `Fetch.requestPaused` event under `ArtifactSandboxConfig`, returning the
-/// exact `(cdp_method, params)` command to continue the authorized document load or fail any
-/// outbound request, form submission, redirect, or subresource fetch.
-pub fn sandbox_fetch_command(
-    config: &ArtifactSandboxConfig,
-    cdp_msg: &Value,
-) -> Option<(&'static str, Value)> {
-    if cdp_msg["method"].as_str() != Some("Fetch.requestPaused") {
-        return None;
-    }
-    let ptr = |p| cdp_msg.pointer(p).and_then(Value::as_str);
-    let request_id = ptr("/params/requestId")?;
-    if is_sandbox_request_allowed(
-        config,
-        ptr("/params/request/url").unwrap_or(""),
-        ptr("/params/request/method").unwrap_or(""),
-    ) {
-        return Some(("Fetch.continueRequest", json!({ "requestId": request_id })));
-    }
-    // W56: reply 204 No Content to blocked top-level Document navigations so Chromium cancels
-    // the navigation without replacing the active sandboxed artifact with an error page.
-    if ptr("/params/resourceType") == Some("Document") {
-        return Some((
-            "Fetch.fulfillRequest",
-            json!({ "requestId": request_id, "responseCode": 204, "responseHeaders": [] }),
-        ));
-    }
-    Some((
-        "Fetch.failRequest",
-        json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
-    ))
-}
-
 pub const MAX_SANDBOX_RETAINED_JPEG_BYTES: usize = 256 * 1024;
 
 /// Retains CDP q90 JPEG bytes strictly for non-error sandboxed HTML artifact frames within the
@@ -437,4 +203,30 @@ pub(super) fn is_uniform_bgra_frame(img: &gpui::RenderImage) -> bool {
         }
     }
     true
+}
+
+pub(super) fn sample_right_edge_bg(img: &gpui::RenderImage, css_width: u32) -> Option<gpui::Rgba> {
+    let (sz, bgra) = (img.size(0), img.as_bytes(0)?);
+    let (w, h) = (u32::from(sz.width) as usize, u32::from(sz.height) as usize);
+    if w < 4 || h < 8 || bgra.len() < w * h * 4 {
+        return None;
+    }
+    let scale = (w as f64 / f64::from(css_width.max(1))).clamp(0.5, 4.0);
+    let x = w
+        .saturating_sub(((24.0 * scale).round() as usize).max(2))
+        .min(w - 1);
+    let (mut r, mut g, mut b) = ([0u8; 7], [0u8; 7], [0u8; 7]);
+    for i in 0..7 {
+        let o = (((i + 1) * h) / 8 * w + x) * 4;
+        (b[i], g[i], r[i]) = (bgra[o], bgra[o + 1], bgra[o + 2]);
+    }
+    for ch in [&mut r, &mut g, &mut b] {
+        ch.sort_unstable();
+    }
+    Some(gpui::Rgba {
+        r: f32::from(r[3]) / 255.0,
+        g: f32::from(g[3]) / 255.0,
+        b: f32::from(b[3]) / 255.0,
+        a: 1.0,
+    })
 }

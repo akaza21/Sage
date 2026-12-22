@@ -81,6 +81,8 @@ pub(super) fn render_pending_send_turn(
                 decoded: img.decoded.clone(),
                 render_image: None,
                 diagram_source: None,
+                text_overlay: None,
+                hit_index: None,
             },
         })
         .collect();

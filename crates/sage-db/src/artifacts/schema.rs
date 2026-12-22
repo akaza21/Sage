@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS chat_artifacts (
     chat_id TEXT NOT NULL,
     turn_id TEXT,
     title TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('markdown', 'mermaid', 'svg', 'html', 'csv', 'code', 'image', 'audio', 'video', 'diagram')),
+    kind TEXT NOT NULL CHECK(kind IN ('markdown', 'mermaid', 'svg', 'html', 'csv', 'code', 'image', 'audio', 'video', 'widget', 'diagram')),
     language TEXT,
     summary TEXT NOT NULL,
     actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
@@ -99,7 +99,9 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         )
         .db()?;
     let has_language = has_column(connection, "chat_artifacts", "language")?;
-    let needs_rebuild = table_sql.contains("version <= 20") || !table_sql.contains("'mermaid'");
+    let needs_rebuild = table_sql.contains("version <= 20)")
+        || !table_sql.contains("'mermaid'")
+        || !table_sql.contains("'widget'");
     if !needs_rebuild {
         if !has_language {
             connection

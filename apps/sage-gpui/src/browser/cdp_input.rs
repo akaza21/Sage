@@ -34,22 +34,50 @@ pub(super) struct LiveFrame {
 impl LiveFrame {
     pub(super) fn decode(
         s: FrameSnapshot,
-        retain_jpeg: bool,
+        retain_sandbox_jpeg: bool,
         svg: &SvgRenderer,
     ) -> Result<Self, String> {
-        let jpeg_bytes = super::viewport_hygiene::retain_sandbox_frame_jpeg(
-            retain_jpeg,
-            s.is_error_page,
-            &s.image_bytes,
-        );
+        let (mut jpeg_bytes, raw_oversized) = if retain_sandbox_jpeg {
+            (
+                super::viewport_hygiene::retain_sandbox_frame_jpeg(
+                    true,
+                    s.is_error_page,
+                    &s.image_bytes,
+                ),
+                false,
+            )
+        } else {
+            let jb = super::snapshot_cache::retain_snapshot_jpeg(
+                &s.url,
+                s.is_error_page,
+                &s.image_bytes,
+            );
+            let over = !s.is_error_page
+                && jb.is_none()
+                && !s.image_bytes.is_empty()
+                && super::snapshot_cache::is_cacheable_snapshot_url(&s.url);
+            (jb, over)
+        };
         let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
-        let is_blank_frame =
-            jpeg_bytes.is_some() && super::viewport_hygiene::is_uniform_bgra_frame(&image);
+        if raw_oversized && let Some(bgra) = image.as_bytes(0) {
+            let sz = image.size(0);
+            jpeg_bytes = sage_workbench_store::encode_bgra_snapshot_jpeg(
+                bgra,
+                u32::from(sz.width),
+                u32::from(sz.height),
+                s.viewport_width.max(s.viewport_height),
+                super::snapshot_cache::MAX_SNAPSHOT_JPEG_BYTES,
+            )
+            .map(Arc::from);
+        }
+        let is_blank_frame = retain_sandbox_jpeg
+            && jpeg_bytes.is_some()
+            && super::viewport_hygiene::is_uniform_bgra_frame(&image);
         let draw_w = s.draw_width.max(1.0);
         let draw_h = s.draw_height.max(1.0);
-        let edge_bg = sample_right_edge_bg(&image, s.viewport_width);
+        let edge_bg = super::viewport_hygiene::sample_right_edge_bg(&image, s.viewport_width);
         Ok(Self {
             image,
             jpeg_bytes,
@@ -70,32 +98,6 @@ impl LiveFrame {
             is_blank_frame,
         })
     }
-}
-
-fn sample_right_edge_bg(img: &RenderImage, css_width: u32) -> Option<gpui::Rgba> {
-    let (sz, bgra) = (img.size(0), img.as_bytes(0)?);
-    let (w, h) = (u32::from(sz.width) as usize, u32::from(sz.height) as usize);
-    if w < 4 || h < 8 || bgra.len() < w * h * 4 {
-        return None;
-    }
-    let scale = (w as f64 / f64::from(css_width.max(1))).clamp(0.5, 4.0);
-    let x = w
-        .saturating_sub(((24.0 * scale).round() as usize).max(2))
-        .min(w - 1);
-    let (mut r, mut g, mut b) = ([0u8; 7], [0u8; 7], [0u8; 7]);
-    for i in 0..7 {
-        let o = (((i + 1) * h) / 8 * w + x) * 4;
-        (b[i], g[i], r[i]) = (bgra[o], bgra[o + 1], bgra[o + 2]);
-    }
-    for ch in [&mut r, &mut g, &mut b] {
-        ch.sort_unstable();
-    }
-    Some(gpui::Rgba {
-        r: f32::from(r[3]) / 255.0,
-        g: f32::from(g[3]) / 255.0,
-        b: f32::from(b[3]) / 255.0,
-        a: 1.0,
-    })
 }
 
 #[derive(Debug, Clone)]

@@ -7,6 +7,8 @@ pub(in crate::agent) mod attachment_names;
 mod attachments;
 mod branch_menu;
 mod branch_ops;
+mod citation_chips;
+mod citation_popover;
 mod context_popover;
 pub(crate) mod dispatch;
 mod footer;
@@ -28,8 +30,11 @@ mod render_view;
 mod state_ops;
 mod voice_bar;
 
+use std::rc::Rc;
+
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window, prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window,
+    prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
@@ -49,6 +54,8 @@ pub(in crate::agent) use self::voice_bar::render_scrolling_waveform;
 pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color};
 
 pub(super) const MAX_PER_CHAT_DRAFTS: usize = 16;
+
+pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 type SlashCacheKey = (
     Option<String>,
@@ -70,6 +77,7 @@ pub(in crate::agent) enum ComposerPopover {
     Access,
     Slash,
     Mention,
+    Citations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +123,7 @@ pub(super) struct ComposerView {
     pub(super) mention_loading: bool,
     pub(super) mention_task: Option<Task<()>>,
     pub(super) voice_meter_task: Option<Task<()>>,
+    on_edit_citation: Option<EditCitationCallback>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -292,6 +301,7 @@ impl ComposerView {
             mention_loading: false,
             mention_task: None,
             voice_meter_task: None,
+            on_edit_citation: None,
             _subscriptions: vec![
                 state_sub,
                 filter_sub,
@@ -305,6 +315,16 @@ impl ComposerView {
 
     pub(in crate::agent) fn textarea_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
         self.textarea.focus_handle(cx)
+    }
+
+    pub(in crate::agent) fn set_on_edit_citation(&mut self, cb: EditCitationCallback) {
+        self.on_edit_citation = Some(cb);
+    }
+
+    pub(super) fn edit_citation_chip(&self, chip_id: &str, window: &mut Window, cx: &mut App) {
+        if let Some(cb) = self.on_edit_citation.as_ref().map(Rc::clone) {
+            cb(chip_id.to_owned(), window, cx);
+        }
     }
 
     pub(in crate::agent) fn focus_and_insert_text(

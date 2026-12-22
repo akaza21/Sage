@@ -6,6 +6,7 @@ use gpui::{Hsla, hsla};
 use crate::theme::{ACCENT_SWATCHES, SagePalette, active_dark_preset, format_rgb_hex};
 
 pub const DIAGRAM_CANVAS_BG: &str = "transparent";
+pub const BOLD_SMALL_TEXT_SCALE_THRESHOLD: f32 = 0.75;
 
 /// Diagram SVG hex colors derived directly from `SagePalette` theme tokens and active accent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,4 +388,33 @@ pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     out.push_str(&svg[gt + 1..]);
     let cleaned = replace_mermaid_image_tags(&out, &t.text);
     hoist_edge_labels_with_node_theme(&cleaned, Some((&t.node_fill, &t.node_border)))
+}
+
+/// Switches injected Mermaid text weight between `500` and `600` (Semibold, native
+/// `Segoe UI Semibold` on Windows when `shown_scale < 0.75`) without re-running Mermaid layout.
+pub(super) fn apply_mermaid_text_weight(svg: &[u8], bold_small_text: bool) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(svg) else {
+        return svg.to_vec();
+    };
+    let (from_a, to_a, from_c, to_c) = if bold_small_text {
+        (
+            "font-weight=\"500\"",
+            "font-weight=\"600\"",
+            "font-weight:500;",
+            "font-weight:600;",
+        )
+    } else {
+        (
+            "font-weight=\"600\"",
+            "font-weight=\"500\"",
+            "font-weight:600;",
+            "font-weight:500;",
+        )
+    };
+    if !text.contains(from_a) && !text.contains(from_c) {
+        return svg.to_vec();
+    }
+    text.replace(from_a, to_a)
+        .replace(from_c, to_c)
+        .into_bytes()
 }

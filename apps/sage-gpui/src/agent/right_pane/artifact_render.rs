@@ -16,7 +16,9 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::agent::chat_pane::annotations::SELECT_TEXT_COMMENT_HINT;
+use crate::agent::chat_pane::annotations::{
+    SELECT_TEXT_COMMENT_HINT, clamp_comment_popover, comment_popover_width,
+};
 use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, scope_container,
 };
@@ -150,16 +152,6 @@ pub(super) fn render_artifacts(
         .then(|| render_save_bar(pane, p, cx));
     let selection_box = (pane.artifact_editor.commenting_target == Some((CommentSide::New, 0)))
         .then(|| render_comment_box(pane, CommentSide::New, 0, p, cx));
-    let voice_composer = pane.artifact_annotations.composer.clone().map(|comp| {
-        div()
-            .id("rp-art-ann-composer-host")
-            .mx(px(10.0))
-            .my(px(6.0))
-            .flex_shrink_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(comp)
-            .into_any_element()
-    });
     // An ultra-compact header folds its version pill and Reset into `Copy ⌄`.
     let folded = header_tier(pane) == HeaderTier::UltraCompact;
     let pane_w = artifact_pane_width(pane);
@@ -246,7 +238,6 @@ pub(super) fn render_artifacts(
         .child(header)
         .when_some(save_bar, |d, bar| d.child(bar))
         .when_some(selection_box, |d, bx| d.child(bx))
-        .when_some(voice_composer, |d, comp| d.child(comp))
         .child(body_stack)
         .into_any_element()
 }
@@ -269,6 +260,26 @@ fn with_selection_layer(
         .flatten()
         .filter(|cap| cap.scope == SelectionScope::ArtifactPane && !cap.selected_text.is_empty())
         .map(|cap| pane.render_artifact_selection_popover(cap, sel, active_version, p, cx));
+    let composer_overlay = pane.artifact_annotations.composer.clone().map(|comp| {
+        let bounds = pane.artifact_annotations.preview_bounds.get();
+        let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let (vw, vh) = if bw > 20.0 && bh > 20.0 {
+            (bw, bh)
+        } else {
+            (480.0, 400.0)
+        };
+        let anchor = comp.read(cx).anchor();
+        let width = comment_popover_width(vw);
+        let pos = clamp_comment_popover(anchor.anchor_x, anchor.anchor_y, vw, vh);
+        div()
+            .id("rp-art-ann-composer-host")
+            .absolute()
+            .left(px(pos.left))
+            .top(px(pos.top))
+            .w(px(width))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(comp)
+    });
     div()
         .flex_1()
         .min_h_0()
@@ -276,6 +287,7 @@ fn with_selection_layer(
         .child(pane_bounds_tracker(pane, cx))
         .child(body)
         .when_some(popover, |d, pop| d.child(pop))
+        .when_some(composer_overlay, |d, comp| d.child(comp))
         .into_any_element()
 }
 

@@ -50,6 +50,8 @@ pub(super) fn collect_attached_user_images(
                     decoded: decoded.clone(),
                     render_image: None,
                     diagram_source: None,
+                    text_overlay: None,
+                    hit_index: None,
                 },
                 label,
                 decoded,
@@ -101,6 +103,8 @@ pub(super) fn render_viewed_images_section(
             decoded: resolved.get(i).and_then(|o| o.clone()),
             render_image: None,
             diagram_source: None,
+            text_overlay: None,
+            hit_index: None,
         })
         .collect();
 

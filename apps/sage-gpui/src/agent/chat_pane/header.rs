@@ -1,4 +1,4 @@
-//! Chat pane header (New chat, split controls) and Find bar (`C12`).
+//! Chat pane header (breadcrumb, split controls) and Find bar (`C12`).
 
 use gpui::{
     App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
@@ -36,19 +36,17 @@ pub(super) fn render_header(
     let chat_id = props.chat_id;
     let is_split = props.is_split;
     let slot_tag = slot.tag();
-    let (is_focused, show_new, title, project_name) = {
+    let (is_focused, title, project_name) = {
         let s = state.read(cx);
         (
             is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id,
-            s.sidebar_collapsed && slot == ChatSlot::Primary,
             s.resolve_chat_title(chat_id),
             (!s.is_active_project_private())
                 .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
                 .flatten(),
         )
     };
-    let (new_st, swap_st, close_st, find_st) =
-        (state.clone(), state.clone(), state.clone(), state.clone());
+    let (swap_st, close_st, find_st) = (state.clone(), state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
     let breadcrumb = render_header_breadcrumb(
         HeaderBreadcrumbProps {
@@ -78,18 +76,6 @@ pub(super) fn render_header(
             palette.accent
         } else {
             palette.hairline
-        })
-        .when(show_new, |d| {
-            d.child(
-                ghost_icon_button("hdr-new-chat", IconName::Plus, "New chat").on_click(
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        new_st.update(cx, |st, cx| {
-                            st.create_projectless_new_chat(cx);
-                        });
-                    },
-                ),
-            )
         })
         .child(breadcrumb)
         .when(!is_split || is_focused, |d| {
