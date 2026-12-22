@@ -336,7 +336,14 @@ impl WorkbenchState {
         url: String,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let key = normalize_url_key(&url);
+        let key = match validate_and_normalize_url(&url) {
+            Ok(parsed) => parsed.to_string(),
+            Err(err) => {
+                self.push_toast(err, true);
+                cx.notify();
+                return None;
+            }
+        };
         let pid = self.active_project.as_ref().map(|p| p.id.as_str());
         if let Some(id) = self.browser_tabs.iter().find_map(|t| {
             (t.project_id.as_deref() == pid
@@ -348,7 +355,7 @@ impl WorkbenchState {
             self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
             return Some(id);
         }
-        self.open_new_browser_tab(Some(url), cx)
+        self.open_new_browser_tab(Some(key), cx)
     }
 
     pub fn apply_browser_tab_patch(

@@ -3,10 +3,10 @@
 //! event queues (`W3`, `P2-3`).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{Ordering, compiler_fence};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+pub(super) use sage_core::text::{wipe_bytes, wipe_string};
 use serde_json::Value;
 
 pub(super) const MAX_SESSION_EVENTS: usize = 128;
@@ -96,20 +96,6 @@ impl SessionSlot {
             }
         }
     }
-}
-
-pub(super) fn wipe_bytes(bytes: &mut [u8]) {
-    for b in bytes {
-        // SAFETY: Each reference points to valid initialized memory inside `bytes`.
-        unsafe { std::ptr::write_volatile(b, 0) };
-    }
-    compiler_fence(Ordering::SeqCst);
-}
-
-pub(super) fn wipe_string(s: &mut String) {
-    // SAFETY: Writing zero bytes preserves UTF-8 validity (ASCII NUL) before clearing.
-    unsafe { wipe_bytes(s.as_bytes_mut()) };
-    s.clear();
 }
 
 /// Parses a top-level unsigned `"id"` field from a truncated JSON object prefix (`BB18`, `P3-11`),

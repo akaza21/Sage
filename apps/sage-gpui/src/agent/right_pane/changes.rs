@@ -28,8 +28,13 @@ use crate::ui::icon_button;
 pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<FileChange> {
     let repo_iter = s.repositories.roots.iter().flat_map(|r| r.changes.iter());
     match scope {
-        ChangeScope::ThisTurn | ChangeScope::ThisChat => {
-            let mut edited = s.active_chat_edited_files(scope == ChangeScope::ThisTurn);
+        ChangeScope::ThisTurn => {
+            let mut edited = s.right_pane_this_turn_files();
+            edited.truncate(MAX_GIT_CHANGES);
+            edited
+        }
+        ChangeScope::ThisChat => {
+            let mut edited = s.active_chat_edited_files(false);
             edited.truncate(MAX_GIT_CHANGES);
             edited
         }
@@ -52,26 +57,46 @@ pub(super) fn apply_pending_diff_focus(
     pane: &mut AgentRightPane,
     cx: &mut Context<AgentRightPane>,
 ) {
-    let Some(target) = pane
-        .state
-        .update(cx, |s, _| s.pending_right_pane_diff.take())
-    else {
+    let (target, prioritize_turn) = pane.state.update(cx, |s, _| {
+        let target = s.pending_right_pane_diff.take();
+        let prio = std::mem::take(&mut s.pending_right_pane_prefer_turn)
+            || s.active_right_pane_pinned_turn().is_some();
+        (target, prio)
+    });
+    let Some(target) = target else {
         return;
     };
     let s = pane.state.read(cx);
-    for scope in [
-        pane.scope,
-        ChangeScope::ThisChat,
-        ChangeScope::Unstaged,
-        ChangeScope::Staged,
-    ] {
+    let scopes = if prioritize_turn {
+        [
+            ChangeScope::ThisTurn,
+            ChangeScope::ThisChat,
+            ChangeScope::Unstaged,
+            ChangeScope::Staged,
+            pane.scope,
+        ]
+    } else {
+        [
+            pane.scope,
+            ChangeScope::ThisTurn,
+            ChangeScope::ThisChat,
+            ChangeScope::Unstaged,
+            ChangeScope::Staged,
+        ]
+    };
+    for scope in scopes {
         let list = collect_changes(s, scope);
         if let Some(idx) = list.iter().position(|c| {
             c.resource.root_id == target.root_id && c.resource.relative_path == target.relative_path
         }) {
             pane.scope = scope;
             pane.selected_change_idx = idx;
+            pane.last_change_count = list.len();
             pane.clear_diff_cache();
+            if scope != ChangeScope::ThisTurn {
+                pane.state
+                    .update(cx, |st, _| st.right_pane_diff_turn_id = None);
+            }
             return;
         }
     }
@@ -159,11 +184,8 @@ fn render_changes_toolbar(
                     || st.repositories.roots.iter().any(is_root_truncated)
                     || count >= MAX_GIT_CHANGES
             }
-            ChangeScope::ThisTurn | ChangeScope::ThisChat => {
-                st.active_chat_edited_files(pane.scope == ChangeScope::ThisTurn)
-                    .len()
-                    > MAX_GIT_CHANGES
-            }
+            ChangeScope::ThisTurn => st.right_pane_this_turn_files().len() > MAX_GIT_CHANGES,
+            ChangeScope::ThisChat => st.active_chat_edited_files(false).len() > MAX_GIT_CHANGES,
         }
     };
     let count_label = format_right_pane_changes_count(count, MAX_GIT_CHANGES, is_truncated);
@@ -177,12 +199,8 @@ fn render_changes_toolbar(
     let scope_open = pane.open_popover == Some(RightPopover::Scope);
     let vo_open = pane.open_popover == Some(RightPopover::ViewOpts);
 
-    let open_btn = crate::agent::widgets::open_in_editor_button(
-        "rp-open-in-editor",
-        sel_res,
-        crate::agent::widgets::OpenInEditorMode::Review,
-        editor_st,
-    );
+    let open_btn =
+        crate::agent::widgets::open_in_editor_button("rp-open-in-editor", sel_res, editor_st);
 
     h_flex()
         .h(px(40.0))

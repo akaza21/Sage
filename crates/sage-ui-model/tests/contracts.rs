@@ -7,7 +7,8 @@
 //! 4. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64),
 //!    one row per `SwitchMode` (`H5`), and atomic `apply_delta` validation.
 //! 5. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
-//! 6. `reduce_editor_review` deduplicates and caps files at 300, picks fallback `active_path`, and restores `last_expanded_popover_mode` on toggle.
+//! 6. `reduce_editor_review` deduplicates and caps files at 300, tracks `active_resource` by full
+//!    `(root_id, relative_path)` without cross-root collisions, syncs live files, and restores popover mode.
 //! 7. `ItemContent::UserPrompt` projects initial prompts into `prompt_item_ids`, mid-turn steers into `working_item_ids`, and never blocks `final_answer_id`.
 //! 8. `project_chat_page` and `ChatViewModelCache` treat `turns[0]` (newest-first) as latest, not `turns.last()`.
 
@@ -485,10 +486,44 @@ fn chat_turn_composer_and_editor_review_contracts() {
     let s1 = reduce_editor_review(&EditorReviewState::default(), RevI::Enter(Box::new(enter)));
     let sess = s1.session.as_ref().unwrap();
     let wire = serde_json::to_string(&s1).unwrap();
+    let r1_f0 = ResourceRef {
+        root_id: "r1".into(),
+        relative_path: "f0.rs".into(),
+    };
+    let r2_f0 = ResourceRef {
+        root_id: "r2".into(),
+        relative_path: "f0.rs".into(),
+    };
     assert!(wire.contains("\"additions\":null") && wire.contains("\"deletions\":null"));
     assert_eq!(
-        (sess.files.len(), sess.active_path.as_deref()),
-        (MAX_EDITOR_REVIEW_FILES, Some("f0.rs"))
+        (sess.files.len(), sess.active_resource.as_ref()),
+        (MAX_EDITOR_REVIEW_FILES, Some(&r1_f0))
+    );
+    let s1b = reduce_editor_review(
+        &s1,
+        RevI::SetActiveResource {
+            active_resource: Some(r2_f0.clone()),
+        },
+    );
+    assert_eq!(
+        s1b.session.as_ref().unwrap().active_resource.as_ref(),
+        Some(&r2_f0)
+    );
+    let sync = RevI::SyncFiles {
+        turn_id: Some("t2".into()),
+        turn_files: vec![EditorReviewFile::from(r2_f0.clone())],
+        chat_files: vec![mk_f("f0.rs"), EditorReviewFile::from(r2_f0)],
+    };
+    let synced = reduce_editor_review(&s1b, sync);
+    let ss = synced.session.as_ref().unwrap();
+    assert_eq!(
+        (
+            ss.turn_id.as_deref(),
+            ss.files.len(),
+            ss.chat_files.as_ref().map(Vec::len),
+            ss.scope
+        ),
+        (Some("t2"), 1, Some(2), Scope::ThisChat)
     );
     assert_eq!(s1.last_expanded_popover_mode, ExpandedPopoverMode::Docked);
     let s2 = reduce_editor_review(&s1, RevI::TogglePopover);

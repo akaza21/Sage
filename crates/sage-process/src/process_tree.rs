@@ -26,6 +26,8 @@ const _: () = assert!(TREE_HEADROOM + MAX_PARALLEL_JOBS * PROCESSES_PER_JOB <= M
 
 #[cfg(not(windows))]
 use std::io;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(windows))]
 use tokio::process::Child;
@@ -33,24 +35,37 @@ use tokio::process::Child;
 #[cfg(windows)]
 pub use windows::{CREATION_FLAGS, ProcessTree};
 
-#[cfg(not(windows))]
-pub struct ProcessTree;
+#[cfg(unix)]
+use crate::process_group::ProcessGroup;
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+pub struct ProcessTree {
+    group: Option<ProcessGroup>,
+    root_reaped: AtomicBool,
+}
+
+#[cfg(unix)]
 impl ProcessTree {
-    pub fn contain(_child: &Child) -> io::Result<Self> {
-        Ok(Self)
+    pub fn contain(child: &Child) -> io::Result<Self> {
+        Ok(Self {
+            group: child.id().and_then(|p| ProcessGroup::led_by(p).ok()),
+            root_reaped: AtomicBool::new(false),
+        })
     }
-
-    /// Nothing beyond the root process is tracked here.
+    /// Disarms group signalling once the root process has been reaped so a
+    /// recycled PGID can never be signalled.
+    pub fn mark_root_reaped(&self) {
+        self.root_reaped.store(true, Ordering::Release);
+    }
     pub fn terminate(&self) -> bool {
-        false
+        if self.root_reaped.load(Ordering::Acquire) {
+            return false;
+        }
+        self.group.as_ref().is_some_and(ProcessGroup::terminate)
     }
-
     pub fn is_empty(&self) -> bool {
-        true
+        self.group.as_ref().is_none_or(ProcessGroup::is_empty)
     }
-
     pub fn close(self) {}
 }
 
@@ -108,6 +123,9 @@ mod windows {
             }
             Ok(Self(job))
         }
+
+        /// No-op on Windows: Job Object handles are kernel-owned and immune to PID reuse.
+        pub fn mark_root_reaped(&self) {}
 
         /// Terminates every process in the tree; true when the job accepted it.
         pub fn terminate(&self) -> bool {

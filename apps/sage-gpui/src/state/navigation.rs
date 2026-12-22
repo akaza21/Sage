@@ -90,6 +90,7 @@ impl WorkbenchState {
                 .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
         }
         self.seed_chat_selection_from_page(chat_id);
+        self.sync_editor_review_for_chat(chat_id, false);
     }
 
     pub(super) fn reset_per_chat_transients(&mut self, next_chat_id: &str) {
@@ -110,6 +111,13 @@ impl WorkbenchState {
         if self.overview_terminals_chat_id.as_deref() != Some(next_chat_id) {
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
+        }
+        if self
+            .right_pane_diff_turn_id
+            .as_ref()
+            .is_some_and(|(cid, _)| cid != next_chat_id)
+        {
+            self.right_pane_diff_turn_id = None;
         }
     }
 

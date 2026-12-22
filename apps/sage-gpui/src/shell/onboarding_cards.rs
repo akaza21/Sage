@@ -14,7 +14,7 @@ pub(super) use crate::settings::onboarding_ui::{
     render_voice_launch_card, render_welcome_hero,
 };
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_row(
@@ -77,7 +77,16 @@ pub(super) fn render_harness_row(
                 .gap(px(10.0))
                 .flex_1()
                 .min_w(px(220.0))
-                .child(harness_brand_icon(harness.brand, 18.0, dot))
+                .child(harness_mark_tinted(
+                    &sage_ui_model::HarnessMark::from_harness(
+                        harness.brand,
+                        &harness.name,
+                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
+                    ),
+                    18.0,
+                    dot,
+                    &palette,
+                ))
                 .child(
                     v_flex()
                         .flex_1()

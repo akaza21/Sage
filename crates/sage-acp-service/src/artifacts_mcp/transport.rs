@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -12,9 +12,53 @@ use sha2::{Digest, Sha256};
 use super::mcp::{ArtifactsMcpPort, ArtifactsMcpServer};
 use super::{ARTIFACTS_MCP_ADDR_ENV, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_TOKEN_ENV};
 
-const MAX_ACCEPTED_CONNECTIONS: u32 = 16;
+const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 const MAX_AUTH_LINE_BYTES: usize = 256;
 const MAX_LINE_BYTES: usize = ARTIFACT_MCP_FRAME_BYTES + 1024;
+const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(2);
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(35);
+
+struct ActiveConnectionGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl ActiveConnectionGuard {
+    fn try_acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut current = active.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_CONCURRENT_CONNECTIONS {
+                return None;
+            }
+            match active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(Self {
+                        active: Arc::clone(active),
+                    });
+                }
+                Err(next) => current = next,
+            }
+        }
+    }
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for (&lhs, &rhs) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(lhs ^ rhs);
+    }
+    std::hint::black_box(diff) == 0
+}
 
 pub struct ArtifactsMcpTcpHost {
     listener: TcpListener,
@@ -63,21 +107,27 @@ impl ArtifactsMcpTcpHost {
         stop: Arc<AtomicBool>,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        let mut accepted = 0u32;
+        let active = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) && is_alive() {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if accepted >= MAX_ACCEPTED_CONNECTIONS {
+                    if stop.load(Ordering::Acquire) || !is_alive() {
+                        drop(stream);
+                        break;
+                    }
+                    let Some(guard) = ActiveConnectionGuard::try_acquire(&active) else {
                         drop(stream);
                         continue;
-                    }
-                    accepted += 1;
+                    };
                     let srv = Arc::clone(&server);
                     let digest = self.token_digest;
                     let stop_conn = Arc::clone(&stop);
                     let _ = std::thread::Builder::new()
                         .name("sage-artifacts-mcp-conn".into())
-                        .spawn(move || handle_tcp_connection(stream, srv, digest, stop_conn));
+                        .spawn(move || {
+                            let _guard = guard;
+                            handle_tcp_connection(stream, srv, digest, stop_conn);
+                        });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(250));
@@ -112,7 +162,7 @@ fn handle_tcp_connection<P: ArtifactsMcpPort>(
     stop: Arc<AtomicBool>,
 ) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
+    let _ = stream.set_read_timeout(Some(AUTH_READ_TIMEOUT));
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -123,9 +173,10 @@ fn handle_tcp_connection<P: ArtifactsMcpPort>(
         _ => return,
     }
     let got: [u8; 32] = Sha256::digest(auth_line.trim_end_matches(['\r', '\n']).as_bytes()).into();
-    if got != expected_digest {
+    if !ct_eq_digest(&got, &expected_digest) {
         return;
     }
+    let _ = reader.get_ref().set_read_timeout(Some(IDLE_READ_TIMEOUT));
     let mut line = String::new();
     while !stop.load(Ordering::Acquire) {
         match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {

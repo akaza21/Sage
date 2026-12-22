@@ -60,7 +60,7 @@ pub(super) const MAX_DIFF_LINES: usize = 800;
 /// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
 pub(super) type CacheKey = (String, String, String, u64, u8);
 
-pub(super) struct AgentRightPane {
+pub struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     pub(super) tab_strip_scroll: gpui::ScrollHandle,
@@ -108,7 +108,7 @@ pub(super) struct AgentRightPane {
 }
 
 impl AgentRightPane {
-    pub(super) fn new(
+    pub fn new(
         state: Entity<WorkbenchState>,
         terminal_dock: Entity<TerminalDock>,
         window: &mut Window,
@@ -263,6 +263,15 @@ impl AgentRightPane {
             pane.probe_dev_servers_async(cx);
         }
         pane
+    }
+
+    pub fn selected_change_resource(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<sage_domain::resource::ResourceRef> {
+        changes::collect_changes(self.state.read(cx), self.scope)
+            .get(self.selected_change_idx)
+            .map(|c| c.resource.clone())
     }
 }
 

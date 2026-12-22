@@ -78,6 +78,9 @@ pub(super) fn sync_render_lifecycle(
         window,
         cx,
     );
+    pane_ref
+        .subagent_ctx
+        .refresh(pane_ref.state.read(cx), sync.chat_id, sync.revision);
     pane_ref.sync_pending_approval_state(sync.chat_id, window, cx);
     if sync.show_find {
         pane_ref.sync_find_cache(sync.chat_id, sync.revision, sync.find_query, cx);

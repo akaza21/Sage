@@ -148,11 +148,14 @@ pub(super) fn render_activity_rail(
     }
 
     let settings_anchor = RailTooltipAnchor::BottomSettings;
+    let settings_tip = crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)");
     let on_hover_settings = callbacks.on_hover_tip;
     let on_open_settings = callbacks.on_open_settings;
     rail.child(div().flex_1()).child(
         h_flex()
             .id("editor-rail-settings")
+            .role(gpui::Role::Button)
+            .aria_label(settings_tip)
             .size(px(36.0))
             .rounded(px(8.0))
             .items_center()
@@ -160,7 +163,7 @@ pub(super) fn render_activity_rail(
             .cursor_pointer()
             .hover(move |s| s.bg(palette.row_hover))
             .on_hover(move |hovered: &bool, _, cx| {
-                on_hover_settings(settings_anchor, "Settings (Ctrl+,)", *hovered, cx);
+                on_hover_settings(settings_anchor, settings_tip, *hovered, cx);
             })
             .child(
                 Icon::new(AssetIcon::Settings)

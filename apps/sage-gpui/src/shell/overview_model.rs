@@ -7,9 +7,12 @@
 
 use std::collections::HashSet;
 
-use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState, ToolPresentation};
-use sage_domain::harness::HarnessBrand;
+use sage_acp_store::{
+    ItemContent, PlanEntry, PlanEntryState, SubagentPresentationOrigin, ToolPresentation,
+};
+use sage_ui_model::{
+    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState,
+};
 
 use super::overview_git::OverviewArtifactRow;
 use super::overview_sections::{OverviewBgTask, OverviewSubagent, collect_bg_tasks};
@@ -51,7 +54,7 @@ impl OverviewModel {
         };
         let mut model = Self::default();
         model.collect_plan(chat);
-        model.subagents = collect_subagents(chat, chat_harness_brand(snap, chat));
+        model.subagents = collect_subagents(snap, chat);
         let terminals = if snap.overview_terminals_chat_id.as_deref() == active_cid {
             snap.overview_terminals.as_slice()
         } else {
@@ -122,47 +125,46 @@ impl OverviewModel {
     }
 }
 
-fn chat_harness_brand(snap: &WorkbenchState, chat: &LoadedChat) -> Option<HarnessBrand> {
-    chat.page
-        .sessions
-        .as_slice()
-        .last()
-        .and_then(|sess| {
-            snap.harnesses
-                .iter()
-                .find(|h| {
-                    h.binding_id.as_deref() == Some(sess.binding_id.as_str())
-                        || h.id == sess.binding_id.as_str()
-                })
-                .and_then(|h| h.brand)
-        })
-        .or_else(|| {
-            snap.harness_for_chat(chat.view.chat_id.as_str())
-                .and_then(|h| h.brand)
-        })
-}
-
-fn subagent_status(running: bool, start: i64, end: i64) -> String {
-    if running {
-        "running".to_owned()
-    } else {
-        format_work_duration(start, end).unwrap_or_else(|| "done".to_owned())
-    }
-}
-
-fn collect_subagents(chat: &LoadedChat, brand: Option<HarnessBrand>) -> Vec<OverviewSubagent> {
+fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSubagent> {
+    let parent_cid = chat.view.chat_id.as_str();
     let mut subagents = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+
+    // Sage-run children from bounded Rust/SQLite query (refreshed on SubthreadsChanged).
+    for row in snap.delegated_subthreads_for(parent_cid) {
+        seen.insert(row.subthread_id.clone());
+        let identity = snap.resolve_sagerun_subagent_identity(row);
+        let ui_state =
+            SubagentUiState::from_sagerun(row.state.as_str(), row.wait_reason.map(|w| w.as_str()));
+        let is_shared_write = row.workspace_mode == "shared"
+            && !matches!(row.access_mode.as_str(), "readOnly" | "plan");
+        subagents.push(OverviewSubagent {
+            item_id: row.subthread_id.clone(),
+            child_thread_id: Some(row.subthread_id.clone()),
+            role_label: row.title.clone(),
+            identity,
+            ui_state,
+            state_reason: row.state_reason.clone(),
+            stalled: row.stalled,
+            duration_tag: None,
+            is_shared_write,
+        });
+    }
+
     for turn in chat.page.turns.as_slice() {
         let turn_items = turn.items.as_slice();
         for item in turn_items {
             let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
+            let dur = format_work_duration(start, end);
             match &item.content {
                 ItemContent::Collaboration {
                     label,
                     receiver_labels,
                     agent_key,
                     agent_keys,
+                    agent_states,
+                    model,
+                    reasoning_effort,
                     ..
                 } => {
                     let role = receiver_labels
@@ -174,27 +176,87 @@ fn collect_subagents(chat: &LoadedChat, brand: Option<HarnessBrand>) -> Vec<Over
                         .as_ref()
                         .or_else(|| agent_keys.as_slice().first())
                         .map(|k| k.as_str().to_owned());
+                    if child_id.as_deref().is_some_and(|cid| seen.contains(cid)) {
+                        continue;
+                    }
                     if let Some(cid) = &child_id {
                         seen.insert(cid.clone());
                     }
                     seen.insert(item.id.as_str().to_owned());
-                    let running = item.terminal_at.is_none();
+                    let raw_state = child_id
+                        .as_deref()
+                        .and_then(|cid| {
+                            agent_states
+                                .as_slice()
+                                .iter()
+                                .find(|(k, _)| k.as_str() == cid)
+                                .map(|(_, st)| st.as_str())
+                        })
+                        .or_else(|| agent_states.as_slice().first().map(|(_, st)| st.as_str()));
+                    let ui_state = SubagentUiState::from_native(
+                        raw_state,
+                        item.tool_state,
+                        Some(item.lifecycle),
+                    );
+                    let identity = snap.resolve_native_subagent_identity(
+                        Some(parent_cid),
+                        Some(item.session_id.as_str()),
+                        None,
+                        model.as_ref().map(|m| m.as_str()),
+                        reasoning_effort.as_ref().map(|e| e.as_str()),
+                    );
                     subagents.push(OverviewSubagent {
                         item_id: item.id.as_str().to_owned(),
                         child_thread_id: child_id,
                         role_label: role,
-                        brand,
-                        status_tag: subagent_status(running, start, end),
-                        running,
+                        identity,
+                        ui_state,
+                        state_reason: None,
+                        stalled: false,
+                        duration_tag: dur,
+                        is_shared_write: false,
                     });
                 }
                 ItemContent::ToolCall {
                     presentation:
                         ToolPresentation::Subagent {
-                            label, activity_id, ..
+                            label,
+                            activity_id,
+                            origin,
+                            ..
                         },
                     ..
                 } => {
+                    if *origin == SubagentPresentationOrigin::SageRun {
+                        let cid = activity_id.as_ref().map(|a| a.as_str());
+                        if cid.is_some_and(|id| seen.contains(id)) {
+                            continue;
+                        }
+                        if let Some(id) = cid {
+                            seen.insert(id.to_owned());
+                        }
+                        subagents.push(OverviewSubagent {
+                            item_id: item.id.as_str().to_owned(),
+                            child_thread_id: cid.map(str::to_owned),
+                            role_label: label.as_str().to_owned(),
+                            identity: SubagentIdentity {
+                                harness_id: None,
+                                mark: HarnessMark::from_harness(None, label.as_str(), None),
+                                harness_display_name: "Sub-agent".to_owned(),
+                                model_id: None,
+                                model_display_name: None,
+                                effort: None,
+                                source: IdentitySource::Requested,
+                                origin: SubagentOrigin::SageRun,
+                            },
+                            ui_state: SubagentUiState::Unknown,
+                            state_reason: None,
+                            stalled: false,
+                            duration_tag: dur,
+                            is_shared_write: false,
+                        });
+                        continue;
+                    }
                     let resolved = resolve_subagent_child_binding(
                         turn_items,
                         item,
@@ -206,10 +268,6 @@ fn collect_subagents(chat: &LoadedChat, brand: Option<HarnessBrand>) -> Vec<Over
                     {
                         continue;
                     }
-                    let running = matches!(
-                        item.tool_state,
-                        Some(ToolState::InProgress | ToolState::Pending)
-                    );
                     let (item_id, child_thread_id) = match resolved {
                         Some((col_id, child_id)) => {
                             seen.insert(child_id.to_owned());
@@ -218,13 +276,27 @@ fn collect_subagents(chat: &LoadedChat, brand: Option<HarnessBrand>) -> Vec<Over
                         }
                         None => (item.id.as_str().to_owned(), None),
                     };
+                    let identity = snap.resolve_native_subagent_identity(
+                        Some(parent_cid),
+                        Some(item.session_id.as_str()),
+                        None,
+                        None,
+                        None,
+                    );
                     subagents.push(OverviewSubagent {
                         item_id,
                         child_thread_id,
                         role_label: label.as_str().to_owned(),
-                        brand,
-                        status_tag: subagent_status(running, start, end),
-                        running,
+                        identity,
+                        ui_state: SubagentUiState::from_native(
+                            None,
+                            item.tool_state,
+                            Some(item.lifecycle),
+                        ),
+                        state_reason: None,
+                        stalled: false,
+                        duration_tag: dur,
+                        is_shared_write: false,
                     });
                 }
                 _ => {}

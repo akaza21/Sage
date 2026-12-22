@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{process::TreeCapacityLease, redaction::StderrRing};
-use sage_process::error::LaunchError;
+use sage_process::{error::LaunchError, process_group::ProcessGroup};
 
 use super::{
     super::{
@@ -211,10 +211,14 @@ pub(super) fn fail_pre_spawn(
 
 pub(super) fn fail_after_spawn(
     mut child: Child,
+    group: Option<ProcessGroup>,
     error: LaunchError,
     lease: TreeCapacityLease,
     runtime_epoch: u64,
 ) -> Result<RunningTree, LaunchFailure> {
+    if let Some(group) = group {
+        let _ = group.terminate();
+    }
     if child.kill().is_err() || child.wait().is_err() {
         return Err(LaunchFailure::convergence_unknown(
             error,

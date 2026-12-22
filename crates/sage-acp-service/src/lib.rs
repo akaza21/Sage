@@ -27,7 +27,9 @@ pub use attached_context::{
     admit_browser_elements, effective_prompt,
 };
 pub use attached_context_artifact::{ArtifactAnnotationContext, ArtifactAnnotationKind};
-pub use chat_queue::{ChatQueueStore, DurableQueuedPrompt, QueuedPromptStatus};
+pub use chat_queue::{
+    ChatQueueStore, DurableQueuedPrompt, MAX_DURABLE_QUEUED_PROMPTS, QueuedPromptStatus,
+};
 pub use delegation::mcp::{AgentsMcpServer, AgentsOrchestrationPort, SERVER_INSTRUCTIONS};
 pub use delegation::mcp_transport::{
     AgentsMcpStopHandle, AgentsMcpTcpHost, run_agents_mcp_bridge_if_requested,

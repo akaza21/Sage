@@ -673,3 +673,44 @@ fn an_import_after_another_process_re_keys_the_vault_uses_the_new_key() {
         reopened.password(&entry.id).unwrap();
     }
 }
+
+#[test]
+fn key_file_enforces_unix_0600_and_refuses_symlinks_and_reparse_points() {
+    use super::key_store::KeyFile;
+    fn denied<T>(r: VaultResult<T>) -> bool {
+        matches!(r, Err(VaultError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied)
+    }
+    let (s, prot) = (Scratch::new(), Arc::new(TestProtector(1)));
+    let kp = s.0.join("passwords.key");
+    let kf = KeyFile::new(kp.clone(), prot.clone());
+    let (created, loaded) = (kf.create().unwrap(), kf.load().unwrap().unwrap());
+    assert!(kf.still_holds(&created).unwrap() && kf.still_holds(&loaded).unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = fs::symlink_metadata(&kp).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let decoy = s.0.join("decoy.txt");
+        fs::write(&decoy, b"keep").unwrap();
+        for (l, t) in [("a.key", "a.key"), ("b.key-new", "b.key")] {
+            symlink(&decoy, s.0.join(l)).unwrap();
+            let bad = KeyFile::new(s.0.join(t), prot.clone());
+            assert!(denied(bad.create()) && (l != t || denied(bad.load())));
+            assert_eq!(fs::read(&decoy).unwrap(), b"keep");
+        }
+    }
+    #[cfg(windows)]
+    {
+        let (real, junc) = (s.0.join("real"), s.0.join("junc"));
+        fs::create_dir_all(&real).unwrap();
+        let mut cmd = std::process::Command::new("cmd");
+        let ok = cmd
+            .args(["/C", "mklink", "/J"])
+            .arg(&junc)
+            .arg(&real)
+            .status();
+        assert!(ok.unwrap().success());
+        let bad = KeyFile::new(junc.join("passwords.key"), prot);
+        assert!(denied(bad.create()) && denied(bad.load()) && !real.join("passwords.key").exists());
+    }
+}

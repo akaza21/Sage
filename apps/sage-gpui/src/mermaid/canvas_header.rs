@@ -169,7 +169,11 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         };
         let item = LightboxImageItem {
             label,
-            caption: "Ctrl+Scroll to zoom · Drag to pan · Double-click to fit".to_owned(),
+            caption: crate::platform::label(
+                "Cmd+Scroll to zoom · Drag to pan · Double-click to fit",
+                "Ctrl+Scroll to zoom · Drag to pan · Double-click to fit",
+            )
+            .to_owned(),
             data_url: None,
             resource: None,
             decoded: None,

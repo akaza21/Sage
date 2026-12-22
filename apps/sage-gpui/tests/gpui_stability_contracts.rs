@@ -55,6 +55,7 @@ fn rail_chat(
         updated_at: Some(1_000),
         finished_at,
         last_binding_id: binding.map(str::to_owned),
+        active_subagent_count: 0,
     }
 }
 

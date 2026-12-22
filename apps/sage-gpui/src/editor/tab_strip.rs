@@ -202,7 +202,10 @@ pub(super) fn render_tab_strip(
     let back_control = origin.map(|orig| {
         let st_back = state.clone();
         let label = orig.chat_title.clone();
-        let tip = format!("Back to {} (Alt+Left)", orig.chat_title);
+        let tip = crate::platform::back_to_chat_tooltip(
+            &orig.chat_title,
+            crate::platform::TargetPlatform::CURRENT,
+        );
         h_flex()
             .flex_shrink_0()
             .h_full()

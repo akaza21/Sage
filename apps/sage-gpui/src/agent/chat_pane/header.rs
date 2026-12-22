@@ -100,14 +100,18 @@ pub(super) fn render_header(
                     .flex_shrink_0()
                     .debug_selector(move || find_sel.to_string())
                     .child(
-                        ghost_icon_button(find_id, IconName::Search, "Find in chat (Ctrl+F)")
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                find_st.update(cx, |st, cx| {
-                                    st.chat_find_open = !st.chat_find_open;
-                                    cx.notify();
-                                });
-                            }),
+                        ghost_icon_button(
+                            find_id,
+                            IconName::Search,
+                            crate::platform::label("Find in chat (Cmd+F)", "Find in chat (Ctrl+F)"),
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            find_st.update(cx, |st, cx| {
+                                st.chat_find_open = !st.chat_find_open;
+                                cx.notify();
+                            });
+                        }),
                     ),
             )
         })
