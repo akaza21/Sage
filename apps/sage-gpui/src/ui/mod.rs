@@ -19,5 +19,5 @@ pub use dialog::{ButtonTone, Dialog, DialogButton, modal_card};
 pub use icon_button::{Labeled, ghost_icon_button, icon_button};
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};
 pub use section_heading::section_heading;
-pub use status::{Status, status_label};
+pub use status::{Status, status_label, status_mark};
 pub use toast::{copy_and_toast, toast};

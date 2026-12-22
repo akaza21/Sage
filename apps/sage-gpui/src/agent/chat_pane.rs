@@ -70,7 +70,13 @@ use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
+pub(crate) use self::approval::{
+    build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
+    is_plan_approval_card,
+};
 pub use self::approval_ui::format_resolved_approval_summary;
+pub(crate) use self::approval_ui::render_question_url_row;
+pub(crate) use self::draft::STARTER_PROMPTS;
 use self::draft::{
     ChatPaneRenderSnapshot, SnapshotCaptureArgs, compute_chat_pane_width, make_overflow_toggle,
 };
@@ -93,6 +99,7 @@ pub use self::md_style::{
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
 use self::pending_turn::{handle_pane_focus_click, layout_with_overview};
+pub(crate) use self::plan_card::render_approval_summary_body;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, RenderLifecycleSync, render_loaded_chat_body, render_return_thread_banner,

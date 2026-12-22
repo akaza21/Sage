@@ -219,7 +219,7 @@ impl WorkbenchView {
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
         let editor_view =
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
-        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), cx));
+        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);

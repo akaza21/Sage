@@ -18,7 +18,7 @@ use super::{WorkbenchState, open_request_attention};
 use crate::runtime::BackendRuntime;
 use crate::ui::Status;
 
-const MAX_THREADS: usize = 128;
+pub const MAX_THREADS: usize = 128;
 const MAX_FILES: usize = 64;
 const MAX_NATIVE_SUBAGENTS: usize = 64;
 const MAX_RESULT_BYTES: usize = 4_096;
@@ -28,6 +28,7 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 pub struct ThreadSummary {
     pub chat_ids: Vec<String>,
     pub rail: Option<ChatRailStatusViewModel>,
+    pub started_at: Option<i64>,
     pub result: Option<ThreadResult>,
     pub changed_file_count: usize,
     pub additions: u64,
@@ -50,6 +51,7 @@ pub(super) struct Threads {
     entries: HashMap<String, ThreadEntry>,
     wanted: HashSet<String>,
     uses: u64,
+    revision: u64,
     load: Option<Task<()>>,
     changed_during_load: HashSet<String>,
     wait: Option<Task<()>>,
@@ -146,6 +148,7 @@ impl Threads {
         };
         let changed = entry.summary != summary || entry.error != error;
         (entry.summary, entry.error) = (summary, error);
+        self.revision += u64::from(changed);
         changed
     }
 }
@@ -158,6 +161,10 @@ impl WorkbenchState {
     ) {
         self.async_refresh.threads.want(threads);
         self.load_wanted_threads(cx);
+    }
+
+    pub fn threads_revision(&self) -> u64 {
+        self.async_refresh.threads.revision
     }
 
     pub fn thread_summary(&self, thread_id: &str) -> Option<&Arc<ThreadSummary>> {
@@ -272,6 +279,12 @@ fn summarize_thread(
     changed_files.truncate(MAX_FILES);
     Ok(Some(ThreadSummary {
         rail: thread_rail(&chats, &delegated_subagents),
+        started_at: chats
+            .iter()
+            .filter(|chat| !chat.subagent)
+            .filter_map(|chat| chat.status.latest_turn.as_ref())
+            .map(|turn| turn.created_at)
+            .max(),
         result: latest_result(&chats),
         chat_ids: chats
             .iter()

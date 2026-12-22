@@ -1,9 +1,10 @@
 mod empty_page;
+mod now;
 mod rail;
 
 use gpui::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use sage_acp_service::ProviderUsageSummaryDto;
@@ -12,6 +13,7 @@ use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::UiTheme;
 
 use self::empty_page::render_empty_page;
+use self::now::NowPage;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
@@ -19,6 +21,7 @@ const FRAME_PAD_PX: f32 = 8.0;
 
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
+    now: Entity<NowPage>,
     open_usage: Option<HarnessBrand>,
     last_sig: Option<SurfaceRenderSig>,
     _state_sub: Subscription,
@@ -61,7 +64,7 @@ impl SurfaceRenderSig {
 }
 
 impl SurfaceView {
-    pub fn new(state: Entity<WorkbenchState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _state_sub = cx.observe(&state, |this, state, cx| {
             let sig = SurfaceRenderSig::capture(state.read(cx));
             if this.last_sig != sig {
@@ -71,6 +74,7 @@ impl SurfaceView {
         });
         Self {
             last_sig: SurfaceRenderSig::capture(state.read(cx)),
+            now: cx.new(|cx| NowPage::new(state.clone(), window, cx)),
             state,
             open_usage: None,
             _state_sub,
@@ -100,7 +104,10 @@ impl Render for SurfaceView {
                     .border_1()
                     .border_color(palette.hairline)
                     .overflow_hidden()
-                    .child(render_empty_page(page, &self.state, palette)),
+                    .map(|card| match page {
+                        SurfacePage::Now => card.child(self.now.clone()),
+                        _ => card.child(render_empty_page(page, &self.state, palette)),
+                    }),
             )
             .children(self.render_usage_popover(window, cx))
     }

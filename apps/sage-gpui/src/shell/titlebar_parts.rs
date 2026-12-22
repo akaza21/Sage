@@ -202,11 +202,13 @@ pub(super) fn render_search_pill(
 pub(super) fn render_mode_toggle(
     state: &Entity<WorkbenchState>,
     active_mode: WorkbenchWindowMode,
+    has_threads: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
     let segment =
         |id: &'static str, name: &'static str, tip: &'static str, target: WorkbenchWindowMode| {
             let active = active_mode == target;
+            let dimmed = !active && target != WorkbenchWindowMode::Surface && !has_threads;
             let st = state.clone();
             h_flex()
                 .id(id)
@@ -231,6 +233,7 @@ pub(super) fn render_mode_toggle(
                     this.text_color(palette.text_muted)
                         .hover(|s| s.text_color(palette.text_primary))
                 })
+                .when(dimmed, |this| this.opacity(0.45))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
                 .child(name)

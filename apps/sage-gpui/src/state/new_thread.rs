@@ -1,9 +1,10 @@
 use gpui::Context;
 use sage_acp_protocol::intent::ImageMediaType;
-use sage_domain::project::ProjectListItem;
+use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::RefreshReason;
 
+use super::draft_ops::is_reusable_empty_rail_draft;
 use super::pending_send::{DraftArrival, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
 use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
@@ -22,6 +23,22 @@ pub struct UnsentPrompt {
 }
 
 impl WorkbenchState {
+    pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
+        !is_reusable_empty_rail_draft(chat) || self.pending_send_turns.contains_key(&chat.id)
+    }
+
+    pub fn has_threads(&self) -> bool {
+        !self.bootstrap_loaded
+            || !self.pending_send_turns.is_empty()
+            || self.all_chat_containers().any(|project| {
+                !project.rail_archived.is_empty()
+                    || project
+                        .rail_chats
+                        .iter()
+                        .any(|chat| self.is_started_thread(chat))
+            })
+    }
+
     pub fn new_thread_project(&self) -> Option<&ProjectListItem> {
         let id = match &self.new_thread.chosen_project {
             Some(chosen) => chosen.as_deref(),

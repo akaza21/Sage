@@ -38,7 +38,7 @@ impl ComposerView {
         self.active_popover == Some(ComposerPopover::Project) && self.project_anchor_hero
     }
 
-    pub(in crate::agent) fn toggle_project_popover_from_hero(
+    pub(crate) fn toggle_project_popover_from_hero(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

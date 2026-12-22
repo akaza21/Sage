@@ -88,7 +88,7 @@ pub use pending_send::{
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
-pub use threads::{ThreadResult, ThreadSummary};
+pub use threads::{MAX_THREADS, ThreadResult, ThreadSummary};
 pub use types::*;
 pub use voice_ops::{
     AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
@@ -233,7 +233,7 @@ pub struct WorkbenchState {
     /// Chats with an active fork/rewind operation in flight so double-clicks never duplicate (`P3-2`).
     pub(crate) fork_rewind_in_flight: HashSet<String>,
     pub open_requests: OpenRequests,
-    pub(super) new_thread: NewThreadDraft,
+    new_thread: NewThreadDraft,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
     pub(crate) harness_refresh_toast_id: Option<u64>,
     pub(crate) quota_refresh_toast_id: Option<u64>,

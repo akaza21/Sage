@@ -81,7 +81,7 @@ pub(super) fn render_approval_header(
 
 /// Renders either the scrollable Markdown plan preview (for `ExitPlanMode`) or the monospace
 /// command summary box (with a Deny-by-default warning when the command is hidden).
-pub(super) fn render_approval_summary_body(
+pub(crate) fn render_approval_summary_body(
     slot_tag: &str,
     item_id: &str,
     summary: &str,
