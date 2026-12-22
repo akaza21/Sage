@@ -17,6 +17,12 @@ pub fn switch_control(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    switch_track(id, on, palette)
+        .cursor_pointer()
+        .on_click(on_click)
+}
+
+pub fn switch_track(id: impl Into<SharedString>, on: bool, palette: SagePalette) -> Stateful<Div> {
     let id = id.into();
     let knob_selector = format!("{id}-knob");
     div()
@@ -31,8 +37,6 @@ pub fn switch_control(
         } else {
             palette.hairline_strong
         })
-        .cursor_pointer()
-        .on_click(on_click)
         .child(
             div()
                 .debug_selector(move || knob_selector)

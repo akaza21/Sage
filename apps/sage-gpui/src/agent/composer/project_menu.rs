@@ -192,13 +192,7 @@ pub(super) fn render_project_popover(
                 ),
         )
         .child(list)
-        .child(
-            div()
-                .h(px(1.0))
-                .bg(palette.hairline)
-                .my(px(3.0))
-                .mx(px(4.0)),
-        )
+        .child(crate::ui::menu_separator(palette))
         .child(
             crate::popover::popover_menu_row_shell(
                 SharedString::from(format!("proj-new-{slot_tag}")),
