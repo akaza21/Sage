@@ -111,7 +111,7 @@ fn zoom_pan_state_clamps_zoom_and_pan_and_resets_cleanly() {
     assert!(vp.zoom == MIN_ZOOM && vp.zoom_percent() == 25);
     vp.reset_to_100();
     assert!(!vp.fit_mode && vp.zoom_percent() == 100);
-    vp.apply_wheel_zoom_from(2.0, None);
+    vp.apply_wheel_zoom_from(2.0, None, None);
     assert!(vp.zoom > 1.0 && vp.zoom <= MAX_ZOOM);
     vp.set_zoom(2.0);
     vp.begin_drag(100.0, 100.0);
