@@ -451,3 +451,48 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
 }
+
+fn attached_chats(rt: &BackendRuntime) -> i64 {
+    let conn = rt.database().write_connection().unwrap();
+    conn.query_row("SELECT COUNT(*) FROM chat_tabs", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn creating_a_chat_never_archives_the_others_when_saved_state_is_damaged() {
+    let (profile, repo) = (temp_dir("layout-profile"), temp_dir("layout-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let open = attached_chats(&rt);
+    seed_parent_session(&rt, &project, &chat, "claude-code-sdk");
+    let damage = |sql: &str| {
+        let conn = rt.database().write_connection().unwrap();
+        conn.execute(sql, [&chat]).unwrap();
+    };
+
+    damage("UPDATE chats SET projection_revision=projection_revision+1 WHERE id=?1");
+    assert!(rt.bootstrap().is_err());
+    rt.create_chat(&project).unwrap();
+    assert_eq!(attached_chats(&rt), open + 1);
+
+    damage("UPDATE workbench_tabs SET metadata_json='{\"resource\":1}' WHERE id=?1");
+    rt.create_chat(&project).unwrap_err();
+    assert_eq!(attached_chats(&rt), open + 1);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn quitting_leaves_a_database_that_opens_again_at_once() {
+    let profile = temp_dir("quit-profile");
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    rt.create_private_chat().unwrap();
+    rt.shutdown_background_workers();
+    assert!(!profile.join("sage.db-wal").exists());
+    let reopened = BackendRuntime::open_in(profile.clone()).unwrap();
+    assert_eq!(attached_chats(&reopened), 1);
+    drop((rt, reopened));
+    let _ = fs::remove_dir_all(profile);
+}

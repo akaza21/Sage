@@ -399,6 +399,9 @@ impl super::BackendRuntime {
         self.cancel_voice_download();
         self.inner.voice.stop_dictation(false);
         let _ = self.inner.acp.shutdown_blocking();
+        if let Err(error) = self.inner.database.checkpoint_and_close() {
+            tracing::warn!(%error, "could not close the database cleanly");
+        }
     }
 }
 

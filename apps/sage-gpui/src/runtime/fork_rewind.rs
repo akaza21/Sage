@@ -219,12 +219,14 @@ impl BackendRuntime {
             .acp
             .fork_native_session(&source)
             .map_err(bad_req)?;
-        let layout = self.current_layout_for(project_id);
-        match self
-            .inner
-            .database
-            .create_fork_chat(&layout, &source, &external)
-        {
+        let created = self
+            .current_layout_for(project_id)
+            .map_err(ForkChatError::Refused)
+            .and_then(|layout| {
+                let database = &self.inner.database;
+                database.create_fork_chat(&layout, &source, &external)
+            });
+        match created {
             Ok(child_id) => {
                 let _ = self.inner.acp.release_native_fork(&source, &external, true);
                 if let Ok(child_cid) = SageChatId::parse(child_id.clone())
