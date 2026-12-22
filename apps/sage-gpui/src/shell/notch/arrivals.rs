@@ -1,0 +1,231 @@
+use std::time::Duration;
+
+use gpui::{App, Context, ScrollHandle, Window};
+use sage_acp_store::OpenRequest;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_workbench_store::UiTheme;
+
+use super::{FADE_OUT, Layer, Mode, Notch};
+use crate::requests::RequestCard;
+use crate::shell::titlebar_parts::editor_command_center_label;
+use crate::state::{ANSWER_HOLD, SurfacePage, WorkbenchState};
+use crate::theme::DarkThemePreset;
+
+const ARRIVAL_STAYS: Duration = Duration::from_secs(8);
+
+#[derive(PartialEq, Default)]
+pub(super) struct Seen {
+    pub(super) waiting: Vec<String>,
+    pub(super) held: Vec<String>,
+    pub(super) visible_chats: Vec<String>,
+    pub(super) on_now: bool,
+    pub(super) is_editor: bool,
+    pub(super) covered: bool,
+    rail_revision: u64,
+    palette: Option<(UiTheme, DarkThemePreset)>,
+    pub(super) search_label: String,
+}
+
+impl Seen {
+    pub(super) fn capture(state: &WorkbenchState) -> Self {
+        let mode = state.window_mode;
+        let requests = &state.open_requests;
+        Self {
+            waiting: requests
+                .waiting()
+                .map(|request| request.request_id.as_str().to_owned())
+                .collect(),
+            held: requests
+                .held()
+                .iter()
+                .map(|held| held.request_id().to_owned())
+                .collect(),
+            visible_chats: if mode == WorkbenchWindowMode::Agent {
+                state.visible_chat_ids()
+            } else {
+                Vec::new()
+            },
+            on_now: mode == WorkbenchWindowMode::Surface && state.surface_page == SurfacePage::Now,
+            is_editor: mode == WorkbenchWindowMode::Editor,
+            covered: state.overlay.is_some() || state.lightbox.is_some(),
+            rail_revision: state.rail_revision,
+            palette: Some((state.theme, state.dark_preset)),
+            search_label: if mode == WorkbenchWindowMode::Editor {
+                editor_command_center_label(state)
+            } else {
+                "Search threads".to_owned()
+            },
+        }
+    }
+
+    fn shows(&self, request: &OpenRequest) -> bool {
+        let chat = request.item.chat_id.as_str();
+        self.visible_chats.iter().any(|visible| visible == chat)
+    }
+}
+
+impl Notch {
+    pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = Seen::capture(self.state.read(cx));
+        if seen == self.seen {
+            return;
+        }
+        self.seen = seen;
+        self.refresh(cx);
+        let fresh = self.find_unannounced(cx);
+        let gone = self.layer.request.as_ref().is_some_and(|(request, _)| {
+            let id = request.request_id.as_str();
+            !self.seen.waiting.iter().any(|waiting| waiting == id)
+        });
+        let first = self.waiting.first().map(|(request, _)| request.clone());
+        match self.layer.mode {
+            Mode::Open if self.seen.covered => self.close(window, cx),
+            Mode::Open if gone => {
+                self.return_typed_reply(window, cx);
+                self.open(first, window, cx);
+            }
+            Mode::Open if self.layer.request.is_none() && first.is_some() => {
+                self.open(first, window, cx);
+            }
+            Mode::Arrived
+                if gone
+                    || self.seen.on_now
+                    || self
+                        .layer
+                        .request
+                        .as_ref()
+                        .is_some_and(|(r, _)| self.seen.shows(r)) =>
+            {
+                self.show(Mode::Rest, None, window, cx);
+            }
+            Mode::Rest if !self.seen.on_now && !fresh.is_empty() => {
+                let request = self.find_waiting(&fresh[0]);
+                self.show(Mode::Arrived, request, window, cx);
+            }
+            Mode::Answered => self.arrived_meanwhile.extend(fresh),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub(super) fn refresh(&mut self, cx: &App) {
+        let state = self.state.read(cx);
+        self.waiting = state
+            .open_requests
+            .waiting()
+            .filter(|request| !self.seen.shows(request))
+            .filter_map(|request| Some((request.clone(), RequestCard::new(state, request)?)))
+            .collect();
+        if let Some((request, card)) = &mut self.layer.request
+            && let Some(current) = RequestCard::new(state, request)
+        {
+            *card = current;
+        }
+    }
+
+    pub(super) fn find_unannounced(&mut self, cx: &App) -> Vec<String> {
+        let fresh = self
+            .waiting
+            .iter()
+            .map(|(request, _)| request.request_id.as_str())
+            .filter(|id| !self.announced.contains(*id))
+            .map(str::to_owned)
+            .collect();
+        let list = self.state.read(cx).open_requests.list();
+        self.announced = list
+            .iter()
+            .map(|request| request.request_id.as_str().to_owned())
+            .collect();
+        self.kept_replies
+            .retain(|id, _| self.announced.contains(id));
+        fresh
+    }
+
+    pub(super) fn find_waiting(&self, id: &str) -> Option<OpenRequest> {
+        self.waiting
+            .iter()
+            .find(|(request, _)| request.request_id.as_str() == id)
+            .map(|(request, _)| request.clone())
+    }
+
+    pub(super) fn show(
+        &mut self,
+        mode: Mode,
+        request: Option<OpenRequest>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_reply(cx);
+        let state = self.state.read(cx);
+        let request = request.and_then(|r| RequestCard::new(state, &r).map(|card| (r, card)));
+        if mode == Mode::Open {
+            let id = request.as_ref().map(|(r, _)| r.request_id.as_str());
+            let kept = id.and_then(|id| self.kept_replies.remove(id));
+            let title = request.as_ref().map_or("", |(_, card)| card.title.as_str());
+            let hint = format!("Or reply to {title}…");
+            self.reply.update(cx, |reply, cx| {
+                reply.set_placeholder(hint, window, cx);
+                reply.set_value(kept.unwrap_or_default(), window, cx);
+            });
+        }
+        let next = Layer {
+            seq: self.layer.seq + 1,
+            mode,
+            request,
+            text_scroll: ScrollHandle::new(),
+        };
+        let old = std::mem::replace(&mut self.layer, next);
+        if !cx.reduce_motion() {
+            self.leaving = Some(old);
+            self.leave_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(FADE_OUT).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.leaving = None;
+                    cx.notify();
+                });
+            }));
+        }
+        self.shown_at = cx.background_executor().now();
+        (self.picked, self.pick_task, self.reply_error) = (None, None, None);
+        self.shrink_after(
+            match mode {
+                Mode::Rest | Mode::Open => None,
+                Mode::Arrived => Some(ARRIVAL_STAYS),
+                Mode::Answered => Some(ANSWER_HOLD),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub(super) fn shrink_after(
+        &mut self,
+        stays: Option<Duration>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overdue = false;
+        self.shrink_task = stays.map(|stays| {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(stays).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.overdue = true;
+                    this.shrink_unless_hovered(window, cx);
+                });
+            })
+        });
+    }
+
+    pub(super) fn shrink_unless_hovered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.overdue || self.hovered {
+            return;
+        }
+        let meanwhile = std::mem::take(&mut self.arrived_meanwhile);
+        let next = meanwhile.iter().find_map(|id| self.find_waiting(id));
+        match next.filter(|_| self.layer.mode == Mode::Answered && !self.seen.on_now) {
+            Some(request) => self.show(Mode::Arrived, Some(request), window, cx),
+            None => self.show(Mode::Rest, None, window, cx),
+        }
+    }
+}

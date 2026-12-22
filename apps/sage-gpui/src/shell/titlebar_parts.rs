@@ -1,10 +1,10 @@
 //! TitleBar helpers: theme toggle, active titles,
-//! centered search pill, and `[ Surface | Agent | Editor ]` level switch.
+//! and `[ Surface | Agent | Editor ]` level switch.
 
 use gpui::{
     App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled,
-    Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+    Window, WindowControlArea, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
@@ -13,7 +13,7 @@ use sage_workbench_store::UiTheme;
 
 use super::close_guard;
 use crate::platform::label;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -64,8 +64,6 @@ pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
     }
 }
 
-const PILL_FULL_VIEWPORT_PX: f32 = 1200.0;
-
 /// Optical-size-preserving icon button for the `40px` TitleBar (`28×28`, `rounded(7)`)
 /// using `gpui_component::Button` managed tooltips so labels never stick after click/leave.
 pub(super) fn chrome_icon_btn(
@@ -111,82 +109,6 @@ pub(super) fn svg_chrome_btn(
         tooltip,
         palette,
     )
-}
-
-pub(super) struct SearchPill {
-    pub text: String,
-    pub shortcut: &'static str,
-    pub opens: ActiveOverlay,
-    pub icon_only: bool,
-}
-
-pub(super) fn render_search_pill(
-    state: &Entity<WorkbenchState>,
-    pill: SearchPill,
-    window: &Window,
-    palette: SagePalette,
-) -> impl IntoElement {
-    let SearchPill {
-        text,
-        shortcut,
-        opens,
-        icon_only,
-    } = pill;
-    let search_st = state.clone();
-    let width = if icon_only {
-        28.0
-    } else if window.viewport_size().width < px(PILL_FULL_VIEWPORT_PX) {
-        200.0
-    } else {
-        280.0
-    };
-    h_flex()
-        .id("titlebar-command-center")
-        .occlude()
-        .flex_shrink_0()
-        .w(px(width))
-        .h(px(28.0))
-        .when(!icon_only, |pill| pill.px(px(12.0)))
-        .when(icon_only, |pill| pill.justify_center())
-        .gap(px(6.0))
-        .items_center()
-        .rounded(px(8.0))
-        .bg(palette.row_hover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.fill_soft))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(move |_, _, cx| {
-            search_st.update(cx, |s, cx| {
-                s.overlay = Some(opens);
-                cx.notify();
-            });
-        })
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(14.0))
-                .text_color(palette.text_muted),
-        )
-        .labeled(format!("{text} ({shortcut})"))
-        .when(!icon_only, |pill| {
-            pill.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .child(text),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(shortcut),
-            )
-        })
 }
 
 pub(super) fn render_mode_toggle(
@@ -256,7 +178,6 @@ pub(super) fn render_mode_toggle(
 }
 
 const WINDOW_CONTROL_PX: f32 = 36.0;
-pub(super) const WINDOW_CONTROLS_PX: f32 = WINDOW_CONTROL_PX * 3.0;
 
 pub(super) fn render_window_controls(
     state: &Entity<WorkbenchState>,

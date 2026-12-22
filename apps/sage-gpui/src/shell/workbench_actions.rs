@@ -1,6 +1,6 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -58,6 +58,31 @@ pub(super) struct FocusTransition {
 }
 
 impl WorkbenchView {
+    /// Exposes the root workbench focus handle (used by contract tests).
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    /// Exposes the terminal dock focus handle (used by contract tests).
+    pub fn terminal_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.terminal_dock.read(cx).focus_handle()
+    }
+
+    pub fn composer_snapshot(
+        &self,
+        secondary: bool,
+        cx: &App,
+    ) -> (FocusHandle, String, bool, bool) {
+        self.agent_view.read(cx).composer_snapshot(secondary, cx)
+    }
+
+    pub fn primary_composer_textarea(
+        &self,
+        cx: &App,
+    ) -> Entity<gpui_component::input::TextareaState> {
+        self.agent_view.read(cx).primary_composer_textarea(cx)
+    }
+
     pub(super) fn on_dismiss(
         &mut self,
         _: &DismissOverlay,
@@ -66,6 +91,11 @@ impl WorkbenchView {
     ) {
         if crate::popover::PopoverDismissRegistry::dismiss_all(cx) {
             self.restore_focus_after_popover(window, cx);
+            return;
+        }
+        let snap = self.state.read(cx);
+        let covered = snap.overlay.is_some() || snap.lightbox.is_some();
+        if !covered && self.notch.update(cx, |notch, cx| notch.dismiss(window, cx)) {
             return;
         }
         let closed = self.state.update(cx, |s, cx| {
