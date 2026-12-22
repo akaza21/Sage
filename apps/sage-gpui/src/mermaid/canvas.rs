@@ -13,6 +13,7 @@ use super::canvas_header::{
 };
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
+use super::diagram_stage::{ArtifactZoomStageSpec, render_diagram_zoom_stage};
 use super::highlight::ScrollbarMode;
 use super::normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, HOVER_GUTTER_H, MAX_INLINE_DISPLAY_EDGE,
@@ -24,7 +25,7 @@ use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::zoom_stage::{ArtifactZoomStageSpec, ZoomStageState, render_diagram_zoom_stage};
+use super::zoom_stage::ZoomStageState;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -168,8 +169,9 @@ impl RenderOnce for DiagramCanvasView {
             )
         });
 
+        let show_controls = in_viewport || mode == DiagramMode::Source;
         let tracker = visibility_bounds_tracker(&canvas_state, viewport, cx);
-        v_flex()
+        let mut wrap = v_flex()
             .id(SharedString::from(format!("{id}-wrap")))
             .group(group)
             .relative()
@@ -182,12 +184,17 @@ impl RenderOnce for DiagramCanvasView {
                     .border_color(p.hairline)
                     .overflow_hidden()
             })
-            .child(tracker)
-            .when(in_viewport || mode == DiagramMode::Source, |d| {
-                d.child(hover_controls)
-            })
-            .child(body)
-            .when_some(popover, |d, pop| d.child(pop))
+            .child(tracker);
+        if self.opts.frameless {
+            wrap = wrap
+                .when(show_controls, |d| d.child(hover_controls))
+                .child(body);
+        } else {
+            wrap = wrap
+                .child(body)
+                .when(show_controls, |d| d.child(hover_controls));
+        }
+        wrap.when_some(popover, |d, pop| d.child(pop))
     }
 }
 
@@ -234,28 +241,17 @@ struct DiagramBodyCtx<'a> {
 }
 
 fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
-    let (opts, rendered, spec, col_w, last_height_px, cs, stage_state, wb, p) = (
-        ctx.opts,
-        ctx.rendered,
-        ctx.spec,
-        ctx.col_w,
-        ctx.last_height_px,
-        ctx.cs,
-        ctx.stage_state,
-        ctx.wb,
-        ctx.palette,
-    );
-    let id = &opts.id;
-    match rendered {
+    let (opts, id, spec, p) = (ctx.opts, &ctx.opts.id, ctx.spec, ctx.palette);
+    match ctx.rendered {
         DiagramEntryState::Pending => h_flex()
             .debug_selector({
                 let s = format!("{id}-diag-pending");
                 move || s.clone()
             })
             .w_full()
-            .h(px(
-                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_INLINE_DISPLAY_EDGE)
-            ))
+            .h(px((ctx.last_height_px
+                - if opts.frameless { HOVER_GUTTER_H } else { 0.0 })
+            .clamp(1.0, MAX_INLINE_DISPLAY_EDGE)))
             .justify_center()
             .items_center()
             .gap(px(6.0))
@@ -280,7 +276,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 None,
                 entry.text_overlay.map(|ov| (ov, bold)),
             );
-            if disp_w > col_w + 1.0 {
+            if disp_w > ctx.col_w + 1.0 {
                 div()
                     .debug_selector({
                         let s = format!("{id}-diag-wide-hscroll");
@@ -311,8 +307,19 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
             }
         }
         DiagramEntryState::Ready(Ok(entry)) => {
+            let k = super::card::make_diagram_cache_key(
+                &opts.source,
+                p.is_dark,
+                opts.is_raw_svg,
+                spec.scale_factor,
+            );
+            let ck = k.0 ^ u64::from(opts.is_raw_svg) ^ (u64::from(p.is_dark) << 1);
+            if ctx.stage_state.read(cx).interaction.content_key != ck {
+                ctx.stage_state
+                    .update(cx, |s, _| s.interaction.sync_content_key(ck));
+            }
             let (vp, measured_w, discrete_click) = {
-                let st = stage_state.read(cx);
+                let st = ctx.stage_state.read(cx);
                 let prev = st.last_viewport_discrete_gen.replace(st.discrete_zoom_gen);
                 (
                     st.viewport,
@@ -324,11 +331,11 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 vp,
                 measured_w,
                 opts.canvas_height_px,
-                col_w,
+                ctx.col_w,
                 (entry.width, entry.height),
                 spec.scale_factor,
             );
-            let weak_stage = stage_state.downgrade();
+            let weak_stage = ctx.stage_state.downgrade();
             let shown = viewport_raster_for_stage(
                 ViewportRasterRequest {
                     stage_id: id,
@@ -339,7 +346,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                     plan,
                     discrete_click,
                 },
-                wb,
+                ctx.wb,
                 move |cx| {
                     if let Some(ent) = weak_stage.upgrade() {
                         ent.update(cx, |_, cx| cx.notify());
@@ -357,14 +364,14 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                     plan,
                     max_stage_h,
                 },
-                stage_state,
+                ctx.stage_state,
                 p,
                 cx,
             )
         }
-        DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, cs, wb, p),
+        DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, ctx.cs, ctx.wb, p),
         DiagramEntryState::Ready(Err(reason)) => {
-            render_diagram_fallback(opts, spec, Some(&reason), cs, wb, p)
+            render_diagram_fallback(opts, spec, Some(&reason), ctx.cs, ctx.wb, p)
         }
     }
 }
@@ -374,10 +381,11 @@ pub fn render_diagram_canvas_with_options(
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
+    let palette = *p;
     ViewElement::new(DiagramCanvasView {
         opts,
         state,
-        palette: *p,
+        palette,
     })
     .into_any_element()
 }
@@ -390,11 +398,8 @@ pub fn render_diagram_canvas(
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
-    render_diagram_canvas_with_options(
-        DiagramCanvasOptions::artifact_pane(id, source, is_raw_svg, title),
-        state,
-        p,
-    )
+    let opts = DiagramCanvasOptions::artifact_pane(id, source, is_raw_svg, title);
+    render_diagram_canvas_with_options(opts, state, p)
 }
 
 pub fn render_mermaid_card(

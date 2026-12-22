@@ -109,6 +109,7 @@ impl WorkbenchState {
                                         height: entry.height,
                                         crop: entry.crop,
                                         text_overlay: entry.text_overlay,
+                                        hit_index: entry.hit_index,
                                     },
                                     my_gen,
                                     cx,

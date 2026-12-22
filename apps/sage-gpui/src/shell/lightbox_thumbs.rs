@@ -113,6 +113,7 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
             show_floating_controls: false,
             fit_padding_px: 12.0,
             effective_scale: Some(ctx.layout.effective_scale),
+            hit_index: ctx.current.hit_index.clone(),
         },
         ctx.stage_state,
         content,

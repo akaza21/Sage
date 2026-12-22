@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{ParsedSvg, RenderImage, SvgRenderer};
 
+use super::hit_index::DiagramHitIndex;
 use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_viewport_raster_plan};
 use super::svg_safe::{
     find_svg_open_tag, parse_svg_dimensions, parse_svg_locked, parse_viewbox_rect,
@@ -32,6 +33,7 @@ pub struct CachedDiagram {
     pub kind: &'static str,
     pub crop: Option<(f32, f32, f32, f32)>,
     pub text_overlay: Option<Arc<DiagramTextOverlay>>,
+    pub hit_index: Option<Arc<DiagramHitIndex>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,6 +57,7 @@ struct ParsedSvgEntry {
     svg: Arc<Vec<u8>>,
     text_boxes: Arc<Vec<(f32, f32, f32, f32)>>,
     text_overlay: Option<Arc<DiagramTextOverlay>>,
+    hit_index: Option<Arc<DiagramHitIndex>>,
     split_failed: bool,
     width: f32,
     height: f32,
@@ -69,6 +72,7 @@ pub(super) struct ResolvedParsedTree {
     pub kind: &'static str,
     pub plan: ViewportRasterPlan,
     pub text_overlay: Option<Arc<DiagramTextOverlay>>,
+    pub hit_index: Option<Arc<DiagramHitIndex>>,
 }
 
 #[derive(Default)]
@@ -247,31 +251,37 @@ fn quantize_crop(c: (f32, f32, f32, f32)) -> CropKey {
     )
 }
 
-fn make_entry(
-    full_svg: Arc<Vec<u8>>,
-    svg: Arc<Vec<u8>>,
-    text_boxes: Arc<Vec<(f32, f32, f32, f32)>>,
-    text_overlay: Option<Arc<DiagramTextOverlay>>,
-    split_failed: bool,
-    dims: (f32, f32, &'static str),
-) -> ParsedSvgEntry {
+type EntryExtras = (
+    Arc<Vec<(f32, f32, f32, f32)>>,
+    Option<Arc<DiagramTextOverlay>>,
+    Option<Arc<DiagramHitIndex>>,
+    bool,
+    (f32, f32, &'static str),
+);
+
+fn make_entry(full_svg: Arc<Vec<u8>>, svg: Arc<Vec<u8>>, x: EntryExtras) -> ParsedSvgEntry {
+    let (text_boxes, text_overlay, hit_index, split_failed, dims) = x;
     let full_extra = if Arc::ptr_eq(&svg, &full_svg) {
         0
     } else {
         full_svg.len()
     };
-    let ov_bytes = text_overlay
+    let ov_b = text_overlay
         .as_deref()
         .map_or(0, DiagramTextOverlay::estimated_bytes);
-    let box_bytes = text_boxes.len() * std::mem::size_of::<(f32, f32, f32, f32)>();
+    let hi_b = hit_index
+        .as_deref()
+        .map_or(0, DiagramHitIndex::estimated_bytes);
+    let box_b = text_boxes.len() * std::mem::size_of::<(f32, f32, f32, f32)>();
     ParsedSvgEntry {
         parsed: None,
         last_crop: None,
-        svg_bytes: svg.len() + full_extra + ov_bytes + box_bytes,
+        svg_bytes: svg.len() + full_extra + ov_b + hi_b + box_b,
         full_svg,
         svg,
         text_boxes,
         text_overlay,
+        hit_index,
         split_failed,
         width: dims.0,
         height: dims.1,
@@ -306,13 +316,12 @@ pub(super) fn resolve_parsed_tree(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .peek_any_weight(probe);
-    let (width, height, kind, full_svg, text_boxes, prev_split_failed) = if let Some(e) = existing {
+    let (dims, full_svg, text_boxes, hit_index, prev_failed) = if let Some(e) = existing {
         (
-            e.width,
-            e.height,
-            e.kind,
+            (e.width, e.height, e.kind),
             e.full_svg,
             e.text_boxes,
+            e.hit_index,
             e.split_failed,
         )
     } else {
@@ -322,14 +331,14 @@ pub(super) fn resolve_parsed_tree(
             render_mermaid_svg(src, dark)?
         };
         (
-            d.width,
-            d.height,
-            d.kind,
+            (d.width, d.height, d.kind),
             Arc::new(d.svg),
             Arc::new(d.text_boxes),
+            d.hit_index,
             false,
         )
     };
+    let (width, height, kind) = dims;
     let plan = compute_viewport_raster_plan(width, height, spec);
     let want_shapes = should_use_native_text_overlay(raw, plan.shown_scale, 1);
     let full_key = ParsedSvgCacheKey {
@@ -348,38 +357,30 @@ pub(super) fn resolve_parsed_tree(
             .unwrap_or_else(|e| e.into_inner())
             .get_exact(k)
     };
-    let build_full = |full: Arc<Vec<u8>>, boxes, failed| {
+    let build_full = |full: Arc<Vec<u8>>, boxes, hi, failed| {
         let svg = if raw {
             Arc::clone(&full)
         } else {
             Arc::new(apply_mermaid_text_weight(&full, full_key.bold_small_text))
         };
-        make_entry(full, svg, boxes, None, failed, (width, height, kind))
+        make_entry(full, svg, (boxes, None, hi, failed, dims))
     };
-    let (key, mut entry) = if want_shapes && !prev_split_failed {
+    let (key, mut entry) = if want_shapes && !prev_failed {
         if let Some(e) = get_cached(shapes_key) {
             (shapes_key, e)
         } else if let Some((s, ov)) =
             split_shapes_and_text_runs(&full_svg, &text_boxes, &diagram_theme_hex(dark).text)
         {
-            (
-                shapes_key,
-                make_entry(
-                    full_svg,
-                    Arc::new(s),
-                    text_boxes,
-                    Some(Arc::new(ov)),
-                    false,
-                    (width, height, kind),
-                ),
-            )
+            let ex = (text_boxes, Some(Arc::new(ov)), hit_index, false, dims);
+            (shapes_key, make_entry(full_svg, Arc::new(s), ex))
         } else {
-            let e = get_cached(full_key).unwrap_or_else(|| build_full(full_svg, text_boxes, true));
+            let e = get_cached(full_key)
+                .unwrap_or_else(|| build_full(full_svg, text_boxes, hit_index, true));
             (full_key, e)
         }
     } else {
         let e = get_cached(full_key)
-            .unwrap_or_else(|| build_full(full_svg, text_boxes, prev_split_failed));
+            .unwrap_or_else(|| build_full(full_svg, text_boxes, hit_index, prev_failed));
         (full_key, e)
     };
     let (tree, hit) = if let Some(crop) = plan.crop {
@@ -404,7 +405,7 @@ pub(super) fn resolve_parsed_tree(
         entry.parsed = Some(Arc::clone(&parsed));
         (parsed, false)
     };
-    let text_overlay = entry.text_overlay.clone();
+    let (text_overlay, hit_index) = (entry.text_overlay.clone(), entry.hit_index.clone());
     let mut g = parsed_lru().lock().unwrap_or_else(|e| e.into_inner());
     if hit {
         g.hits = g.hits.saturating_add(1);
@@ -419,5 +420,6 @@ pub(super) fn resolve_parsed_tree(
         kind,
         plan,
         text_overlay,
+        hit_index,
     })
 }

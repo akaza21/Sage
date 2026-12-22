@@ -82,6 +82,7 @@ pub(super) fn render_pending_send_turn(
                 render_image: None,
                 diagram_source: None,
                 text_overlay: None,
+                hit_index: None,
             },
         })
         .collect();

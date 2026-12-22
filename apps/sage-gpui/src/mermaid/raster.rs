@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 
+use super::hit_index::DiagramHitIndex;
 use super::normalize::{
     ViewportRasterPlan, ViewportRasterSpec, compute_inline_display_size, compute_inline_raster_size,
 };
@@ -112,6 +113,7 @@ pub fn rasterize_diagram_for_viewport(
         kind,
         plan,
         text_overlay,
+        hit_index,
     } = resolve_parsed_tree(src, raw, dark, spec, svg_renderer)?;
     let (rw, rh) = if plan.supersample_2x {
         (plan.px_w.saturating_mul(2), plan.px_h.saturating_mul(2))
@@ -143,14 +145,20 @@ pub fn rasterize_diagram_for_viewport(
     let overlay_bytes = text_overlay
         .as_deref()
         .map_or(0, DiagramTextOverlay::estimated_bytes);
+    let hit_bytes = hit_index
+        .as_deref()
+        .map_or(0, DiagramHitIndex::estimated_bytes);
     Ok(CachedDiagram {
         render_image,
         width,
         height,
-        byte_size: byte_size.saturating_add(overlay_bytes),
+        byte_size: byte_size
+            .saturating_add(overlay_bytes)
+            .saturating_add(hit_bytes),
         kind,
         crop: plan.crop,
         text_overlay,
+        hit_index,
     })
 }
 
@@ -210,14 +218,21 @@ pub fn rasterize_diagram_for_inline(
     let overlay_bytes = text_overlay
         .as_deref()
         .map_or(0, DiagramTextOverlay::estimated_bytes);
+    let hit_bytes = d
+        .hit_index
+        .as_deref()
+        .map_or(0, DiagramHitIndex::estimated_bytes);
     Ok(CachedDiagram {
         render_image,
         width: d.width,
         height: d.height,
-        byte_size: byte_size.saturating_add(overlay_bytes),
+        byte_size: byte_size
+            .saturating_add(overlay_bytes)
+            .saturating_add(hit_bytes),
         kind: d.kind,
         crop: None,
         text_overlay,
+        hit_index: d.hit_index,
     })
 }
 

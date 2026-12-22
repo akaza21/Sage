@@ -5,12 +5,17 @@ pub mod canvas;
 mod canvas_header;
 mod canvas_menu;
 mod card;
+mod diagram_stage;
 pub mod export;
 pub mod highlight;
+pub mod hit_index;
+mod hit_index_extract;
 mod markdown;
 pub mod normalize;
 mod raster;
 mod sanitize;
+mod stage_callout;
+pub mod stage_interactions;
 mod svg_safe;
 mod svg_theme;
 pub mod text_extract;
@@ -19,6 +24,7 @@ mod text_parse;
 pub mod viewers;
 mod viewport_pool;
 mod viewport_raster;
+mod zoom_controls;
 pub mod zoom_pan;
 pub mod zoom_stage;
 
@@ -87,7 +93,7 @@ pub use viewport_raster::{
     MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, cached_parsed_svg_bytes,
     clear_parsed_svg_cache, parsed_svg_cache_stats,
 };
-pub use zoom_pan::{ZoomPanState, artifact_stage_height};
+pub use zoom_pan::{DRAG_THRESHOLD_PX, ZoomPanState, artifact_stage_height};
 
 pub const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;
@@ -102,6 +108,7 @@ pub struct RenderedDiagram {
     pub height: f32,
     pub kind: &'static str,
     pub text_boxes: Vec<(f32, f32, f32, f32)>,
+    pub hit_index: Option<std::sync::Arc<hit_index::DiagramHitIndex>>,
 }
 
 /// Typed errors produced by the pure-Rust Mermaid renderer.
@@ -315,29 +322,18 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
     let header = first_header_line(source).ok_or(MermaidError::Empty)?;
     let detected_kind = detect_mermaid_kind(source);
     let normalized = normalize_mermaid_source(source, detected_kind == Some("Flowchart"));
-    let (svg, fallback_kind, text_boxes) =
+    let (svg, fallback_kind, text_boxes, hit_index) =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
                 if detected_kind.is_none() {
-                    MermaidError::Unsupported(
-                        header
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or(header)
-                            .to_owned(),
-                    )
+                    let tok = header.split_whitespace().next().unwrap_or(header);
+                    MermaidError::Unsupported(tok.to_owned())
                 } else {
                     MermaidError::Parse(err.to_string())
                 }
             })?;
             normalize::normalize_parsed_graph(&mut parsed.graph);
-            if parsed
-                .graph
-                .block
-                .as_ref()
-                .and_then(|b| b.columns)
-                .is_some_and(|c| c > MAX_BLOCK_COLUMNS)
-            {
+            if parsed.graph.block.as_ref().and_then(|b| b.columns) > Some(MAX_BLOCK_COLUMNS) {
                 return Err(MermaidError::Parse(format!(
                     "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
                 )));
@@ -346,13 +342,14 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
             let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
             raster::tighten_graph_layout_bounds(&mut layout);
             let text_boxes = text_extract::extract_layout_text_bounds(&layout);
-            let raw_svg = render_svg(&layout, &theme, &cfg);
-            let svg = inject_mermaid_theme_css(&raw_svg, dark);
-            let fallback_kind = match parsed.graph.kind {
-                DiagramKind::Flowchart => "Flowchart",
-                _ => "Mermaid",
+            let svg = inject_mermaid_theme_css(&render_svg(&layout, &theme, &cfg), dark);
+            let hit_index = hit_index::build_hit_index_for_svg(&layout, &svg);
+            let fb = if parsed.graph.kind == DiagramKind::Flowchart {
+                "Flowchart"
+            } else {
+                "Mermaid"
             };
-            Ok::<_, MermaidError>((svg, fallback_kind, text_boxes))
+            Ok::<_, MermaidError>((svg, fb, text_boxes, hit_index))
         }))
         .unwrap_or_else(|_| {
             Err(MermaidError::Parse(
@@ -362,12 +359,14 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
     validate_diagram_svg(svg.as_bytes(), false).map_err(MermaidError::UnsafeSvg)?;
     let (width, height) = parse_svg_dimensions(&svg);
     let kind = detect_mermaid_kind(source).unwrap_or(fallback_kind);
+    let svg = svg.into_bytes();
     Ok(RenderedDiagram {
-        svg: svg.into_bytes(),
+        svg,
         width,
         height,
         kind,
         text_boxes,
+        hit_index,
     })
 }
 
@@ -400,6 +399,7 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
         height,
         kind: "SVG",
         text_boxes: Vec::new(),
+        hit_index: None,
     })
 }
 

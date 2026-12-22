@@ -205,6 +205,7 @@ pub(super) fn render_attachments_row(
                                 render_image: None,
                                 diagram_source: None,
                                 text_overlay: None,
+                                hit_index: None,
                             }],
                             0,
                             cx,
