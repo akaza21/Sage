@@ -226,18 +226,26 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     let (profile, repo) = (temp_dir("profile"), temp_dir("thread"));
     let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let [root, fork, unrelated] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
+    let [root, archived, fork, unrelated] = [(); 4].map(|()| rt.create_chat(&project).unwrap());
     let root_ids = seed_turn(&rt, &project, &root, "completed", 10);
+    let archived_ids = seed_turn(&rt, &project, &archived, "completed", 90);
     let fork_ids = seed_turn(&rt, &project, &fork, "completed", 30);
     let folder: String = {
         let conn = rt.database().write_connection().unwrap();
-        conn.execute(
-            "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
+        for (child, parent, [session, turn]) in [
+            (&archived, &root, &root_ids),
+            (&fork, &archived, &archived_ids),
+        ] {
+            conn.execute(
+                "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
                parent_chat_id,source_session_id,source_turn_id,relation,created_at)
              VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',1)",
-            [&project, &fork, &root, &root_ids[0], &root_ids[1]],
-        )
-        .unwrap();
+                [&project, child, parent, session, turn],
+            )
+            .unwrap();
+        }
+        conn.execute("DELETE FROM chat_tabs WHERE chat_id=?1", [&archived])
+            .unwrap();
         let folder = "SELECT id FROM project_roots WHERE project_id=?1";
         conn.query_row(folder, [&project], |row| row.get(0))
             .unwrap()
@@ -304,6 +312,65 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(result(cx).as_deref(), Some("Third"));
+
+    let changed = |chat: &str| BackendEvent::ProjectionChanged {
+        project_id: project.clone(),
+        chat_id: chat.to_owned(),
+    };
+    cx.executor().advance_clock(Duration::from_secs(1));
+    state.update(cx, |s, cx| {
+        for chat in [&*root, "a-chat-new-to-the-thread"] {
+            s.handle_backend_event(changed(chat), cx);
+            s.ensure_threads([(&*project, &*root)], cx);
+        }
+    });
+    cx.run_until_parked();
+    seed_item(&rt, &fork, &fork_ids, "completed", &text("Fourth"), 60);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(result(cx).as_deref(), Some("Fourth"));
+    for dir in [profile, repo] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn the_newest_of_many_subagents_can_still_ask_to_start(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("many"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let parent = rt.create_chat(&project).unwrap();
+    seed_turn(&rt, &project, &parent, "completed", 1);
+    {
+        let conn = rt.database().write_connection().unwrap();
+        for sql in [
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<70)
+             INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at)
+             SELECT 'sub-'||i,?1,1000+i,?2,i,i FROM n",
+            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,
+               root_chat_id,depth,lifecycle,wait_reason,created_at,updated_at)
+             SELECT id,?1,?2,?2,1,IIF(created_at=70,'queued','completed'),
+               IIF(created_at=70,'spawnApproval',NULL),created_at,created_at
+             FROM chats WHERE id LIKE 'sub-%'",
+        ] {
+            conn.execute(sql, [&project, &parent]).unwrap();
+        }
+    }
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.ensure_threads([(&*project, &*parent)], cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        assert_eq!(s.thread_status(&parent), Some(Status::NeedsInput));
+        let subagents = &s
+            .thread_summary(&parent)
+            .expect("loaded")
+            .delegated_subagents;
+        assert_eq!(subagents.len(), 64);
+        assert!(subagents.is_sorted_by_key(|agent| agent.created_at));
+    });
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
