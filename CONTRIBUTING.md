@@ -20,13 +20,23 @@ names and empty projects, then start Sage on it:
 
 ```sh
 cargo run -p sage-workbench-store --example sample_profile -- create <new folder>
-SAGE_PROFILE_DIR=<new folder>/profile cargo run -p sage-gpui --bin sage-gpui
+SAGE_PROFILE_DIR=<new folder>/sample cargo run -p sage-gpui --bin sage-gpui
 cargo run -p sage-workbench-store --example sample_profile -- ask <new folder>
 ```
 
-Run the last command while Sage is open. It adds running turns and open requests
-with no agent behind them, so answering one reaches nobody. Sage ends them at its
-next start, so run it again after each restart.
+In PowerShell, start Sage with:
+
+```powershell
+$env:SAGE_PROFILE_DIR = "<new folder>\sample"
+cargo run -p sage-gpui --bin sage-gpui
+```
+
+Without `SAGE_PROFILE_DIR`, Sage opens your real profile.
+
+Run the `ask` command while Sage is open. It adds running turns and open requests
+with no agent behind them, so answering one reaches nobody. They hold 6 of the 8
+live agent slots until Sage restarts. Sage ends them at its next start, so run
+`ask` again after each restart.
 
 ## Checks
 

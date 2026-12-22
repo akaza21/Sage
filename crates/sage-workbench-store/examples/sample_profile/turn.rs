@@ -11,28 +11,32 @@ use sage_acp_store::{
     AdapterStoreOwner, CloseSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
     EncodedItemPayload, FinalizeCloseCommand, ItemIngressCommand, PrepareTurnCommand,
     SendObservation, StartSessionCommand, StoreMutation, StoreMutationResult, TurnMutationCommand,
-    TurnTerminalReasonCommand, hex_digest,
+    TurnTerminalReasonCommand, chat_projection_revision, hex_digest,
 };
+use sage_db::database::Database;
 use serde_json::{Value, json};
 
 use crate::profile::Outcome;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
 
-pub(crate) struct LiveTurn<'a> {
-    store: &'a mut DatabaseAcpStore,
+pub(crate) struct LiveTurn {
+    store: DatabaseAcpStore,
     owner: AdapterStoreOwner,
     seen: ProjectionRevision,
 }
 
-impl<'a> LiveTurn<'a> {
+impl LiveTurn {
     pub(crate) fn start(
-        store: &'a mut DatabaseAcpStore,
+        database: &Database,
         project: &str,
         chat: &str,
         prompt: &str,
         now_millis: i64,
     ) -> Outcome<Self> {
+        let revision =
+            chat_projection_revision(database, project, chat)?.ok_or("no such thread")?;
+        let mut store = DatabaseAcpStore::new(database.clone());
         let project_id = SageProjectId::parse(project)?;
         let chat_id = SageChatId::parse(chat)?;
         let runtime_epoch = RuntimeEpoch::new(1)?;
@@ -40,11 +44,11 @@ impl<'a> LiveTurn<'a> {
         let artifact_digest = hex_digest(b"sample artifact");
 
         let (seen, started) = commit(
-            store,
+            &mut store,
             StoreMutation::StartSession(StartSessionCommand {
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
-                expected_projection_revision: ProjectionRevision::ZERO,
+                expected_projection_revision: ProjectionRevision::new(u64::try_from(revision)?)?,
                 client_intent_id: ClientIntentId::new(),
                 binding_id: BindingId::new("bindingId", "codex-app-server")?,
                 binding_digest: binding_digest.clone(),
@@ -58,7 +62,7 @@ impl<'a> LiveTurn<'a> {
         };
         let session_id = session.session_id;
         commit(
-            store,
+            &mut store,
             StoreMutation::ActivateSession(ActivateSessionCommand {
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
@@ -73,7 +77,7 @@ impl<'a> LiveTurn<'a> {
         let external_session_id = ExternalId::new("externalSessionId", session_id.as_str())?;
         let capabilities: CapabilitySnapshotV1 = serde_json::from_str(CAPABILITIES)?;
         let (seen, _) = commit(
-            store,
+            &mut store,
             StoreMutation::CompleteActivation(CompleteActivationCommand {
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
@@ -87,7 +91,7 @@ impl<'a> LiveTurn<'a> {
             }),
         )?;
         let (_, prepared) = commit(
-            store,
+            &mut store,
             StoreMutation::PrepareTurn(PrepareTurnCommand {
                 project_id: project_id.clone(),
                 project_generation: ProjectGeneration::ZERO,
@@ -122,14 +126,14 @@ impl<'a> LiveTurn<'a> {
             now_millis,
         };
         let (_, sending) = commit(
-            store,
+            &mut store,
             StoreMutation::BeginSend(command(prepared.turn_revision)),
         )?;
         let StoreMutationResult::Turn(sending) = sending else {
             return Err("the store did not send the turn".into());
         };
         let (seen, _) = commit(
-            store,
+            &mut store,
             StoreMutation::ObserveSend {
                 command: command(sending.revision),
                 observation: SendObservation::Correlated,
@@ -187,9 +191,9 @@ impl<'a> LiveTurn<'a> {
             runtime_epoch: self.owner.runtime_epoch,
             now_millis,
         };
-        commit(self.store, StoreMutation::CloseSession(close.clone()))?;
+        commit(&mut self.store, StoreMutation::CloseSession(close.clone()))?;
         commit(
-            self.store,
+            &mut self.store,
             StoreMutation::FinalizeClose(FinalizeCloseCommand { request: close }),
         )?;
         Ok(())
@@ -222,7 +226,7 @@ impl<'a> LiveTurn<'a> {
 
     fn receive(&mut self, events: Vec<AdapterInboundEvent>) -> Outcome<()> {
         let batch = AdapterInboundBatchCommand::new(self.owner.clone(), 1, 1, events)?;
-        (self.seen, _) = commit(self.store, StoreMutation::AdapterInboundBatch(batch))?;
+        (self.seen, _) = commit(&mut self.store, StoreMutation::AdapterInboundBatch(batch))?;
         Ok(())
     }
 }

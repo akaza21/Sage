@@ -1,10 +1,10 @@
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{DatabaseAcpStore, open_migrated_database};
+use sage_acp_store::open_migrated_database;
+use sage_core::time::now_millis;
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
 use sage_domain::chat::{ProjectLayoutRequest, RenameChatRequest};
@@ -17,6 +17,7 @@ use crate::turn::LiveTurn;
 
 pub(crate) type Outcome<T> = Result<T, Box<dyn Error>>;
 
+const PROFILE: &str = "sample";
 const MARKER: &str = "sage-sample-profile";
 const MINUTE: i64 = 60_000;
 const PROJECTS: [(&str, usize); 6] = [
@@ -108,7 +109,7 @@ pub(crate) fn create(folder: &Path) -> Outcome<String> {
     if folder.exists() {
         return Err(format!("{} already exists; name a new folder", folder.display()).into());
     }
-    let profile = folder.join("profile");
+    let profile = folder.join(PROFILE);
     fs::create_dir_all(&profile)?;
     fs::write(folder.join(MARKER), "")?;
     let database = open(&profile)?;
@@ -120,8 +121,7 @@ pub(crate) fn create(folder: &Path) -> Outcome<String> {
         projects.push(database.create_project_from_root(&root)?.id);
     }
 
-    let mut store = DatabaseAcpStore::new(database.clone());
-    let now = now_millis()?;
+    let now = now_millis();
     let finished: usize = PROJECTS.iter().map(|(_, count)| count).sum();
     let mut number = 0;
     for (project, (_, count)) in projects.iter().zip(PROJECTS) {
@@ -130,7 +130,7 @@ pub(crate) fn create(folder: &Path) -> Outcome<String> {
             let title = format!("{task} in {}", AREAS[number / TASKS.len() % AREAS.len()]);
             let chat = add_thread(&database, project, &title)?;
             let ended = now - (number as i64 + 1) * 90 * MINUTE;
-            let turn = LiveTurn::start(&mut store, project, &chat, &title, ended - 4 * MINUTE)?;
+            let turn = LiveTurn::start(&database, project, &chat, &title, ended - 4 * MINUTE)?;
             turn.finish(
                 match number % 10 {
                     4 => TurnState::Failed,
@@ -158,9 +158,8 @@ pub(crate) fn ask(folder: &Path) -> Outcome<String> {
     if !folder.join(MARKER).is_file() {
         return Err(format!("{} was not made by this program", folder.display()).into());
     }
-    let database = open(&folder.join("profile"))?;
-    let mut store = DatabaseAcpStore::new(database.clone());
-    let now = now_millis()?;
+    let database = open(&folder.join(PROFILE))?;
+    let now = now_millis();
     let mut open_requests = 0;
     for (_, title, request) in waiting_threads() {
         let (project, chat): (String, String) = database.connection().query_row(
@@ -168,7 +167,7 @@ pub(crate) fn ask(folder: &Path) -> Outcome<String> {
             [title],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let turn = LiveTurn::start(&mut store, &project, &chat, title, now)?;
+        let turn = LiveTurn::start(&database, &project, &chat, title, now)?;
         if let Some(request) = request {
             turn.ask(request, now)?;
             open_requests += 1;
@@ -177,7 +176,7 @@ pub(crate) fn ask(folder: &Path) -> Outcome<String> {
     Ok(format!("{open_requests} requests are open."))
 }
 
-fn open(profile: &Path) -> Outcome<Database> {
+pub(crate) fn open(profile: &Path) -> Outcome<Database> {
     let options = DatabaseOptions {
         reader_busy_timeout: READER_BUSY_TIMEOUT,
         storage_limits: StorageLimits::production(),
@@ -201,10 +200,4 @@ fn add_thread(database: &Database, project: &str, title: &str) -> Outcome<String
         current_layout: layout,
     })?;
     Ok(chat)
-}
-
-fn now_millis() -> Outcome<i64> {
-    Ok(i64::try_from(
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-    )?)
 }
