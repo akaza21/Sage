@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled,
-    Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, Context, Div, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -18,6 +21,8 @@ use crate::surface::now::model::{InboxItem, question_title};
 use crate::surface::now::thread_rows::open_in_agent;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
+
+const TEXT_ARRIVES: Duration = Duration::from_millis(300);
 
 impl InboxCard {
     fn headline(&self) -> SharedString {
@@ -357,17 +362,7 @@ impl Render for InboxCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
         let hover = palette.text_primary;
-        v_flex()
-            .id(SharedString::from(format!("now-card-{}", self.item.key())))
-            .debug_selector(|| "now-card".to_owned())
-            .w_full()
-            .pt(px(16.0))
-            .px(px(22.0))
-            .pb(px(18.0))
-            .rounded(px(14.0))
-            .bg(palette.surface_elevated)
-            .border_1()
-            .border_color(palette.hairline_strong)
+        let content = v_flex()
             .child(self.render_header(&palette, cx))
             .child(
                 div()
@@ -412,6 +407,22 @@ impl Render for InboxCard {
                             })),
                     ),
                 )
-            })
+            });
+        div()
+            .id(SharedString::from(format!("now-card-{}", self.item.key())))
+            .debug_selector(|| "now-card".to_owned())
+            .w_full()
+            .pt(px(16.0))
+            .px(px(22.0))
+            .pb(px(18.0))
+            .rounded(px(14.0))
+            .bg(palette.surface_elevated)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .child(content.with_animation(
+                ("now-card-content", self.turns_in_front),
+                Animation::new(TEXT_ARRIVES),
+                |content, t| content.opacity(((t - 0.4) / 0.6).clamp(0.0, 1.0)),
+            ))
     }
 }

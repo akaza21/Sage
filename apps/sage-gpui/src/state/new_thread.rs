@@ -29,6 +29,7 @@ impl WorkbenchState {
 
     pub fn has_threads(&self) -> bool {
         !self.bootstrap_loaded
+            || self.bootstrap_error.is_some()
             || !self.pending_send_turns.is_empty()
             || self.all_chat_containers().any(|project| {
                 !project.rail_archived.is_empty()

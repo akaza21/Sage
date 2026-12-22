@@ -1,10 +1,13 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{PermissionTarget, WorkbenchState, open_request_attention};
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
@@ -216,6 +219,88 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         assert_eq!(s.settled_chat_ids(), [other_project].into());
     });
     for dir in [profile, repo_a, repo_b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let (profile, repo) = (temp_dir("profile"), temp_dir("now"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [asks, wants_permission] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    seed_request(&rt, &project, &asks, QUESTION, 10);
+    seed_request(&rt, &project, &wants_permission, PERMISSION, 20);
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let view_state = state.clone();
+    let (_view, cx) = cx.add_window_view(move |w, cx| WorkbenchView::new(view_state, w, cx));
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    let settle = |cx: &mut VisualTestContext, wait: u64| {
+        cx.executor().advance_clock(Duration::from_millis(wait));
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    let answering = |cx: &mut VisualTestContext| {
+        state.read_with(cx, |s, _| {
+            let requests = s.open_requests.list().iter();
+            let answering = requests.filter(|r| {
+                let target = PermissionTarget::from_item(&r.item).unwrap();
+                s.open_requests.is_answering(target.request_id.as_str())
+            });
+            let chats = answering.map(|r| r.item.chat_id.as_str().to_owned());
+            chats.collect::<Vec<_>>()
+        })
+    };
+    settle(cx, 0);
+    assert!(cx.debug_bounds("now-dismiss").is_some(), "question first");
+    assert!(cx.debug_bounds("now-next-1").is_some());
+    cx.simulate_keystrokes("1");
+    cx.executor().advance_clock(Duration::from_millis(150));
+    assert!(
+        answering(cx).is_empty(),
+        "a key pressed too early is ignored"
+    );
+
+    settle(cx, 350);
+    let skip = cx.debug_bounds("now-skip").unwrap();
+    cx.simulate_click(skip.center(), Modifiers::default());
+    settle(cx, 350);
+    assert!(
+        cx.debug_bounds("now-dismiss").is_none(),
+        "permission now in front"
+    );
+
+    let runtime = rt.clone();
+    let expected = wants_permission.clone();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let _watch = cx.update(|_, cx| {
+        cx.observe(&state, move |state, cx| {
+            let s = state.read(cx);
+            for request in s.open_requests.list().iter() {
+                let target = PermissionTarget::from_item(&request.item).unwrap();
+                if s.open_requests.is_answering(target.request_id.as_str()) {
+                    log.borrow_mut()
+                        .push(request.item.chat_id.as_str().to_owned());
+                }
+            }
+        })
+    });
+    cx.simulate_keystrokes("1");
+    settle(cx, 150);
+    assert_eq!(seen.borrow().first(), Some(&expected));
+    runtime.shutdown_background_workers();
+    for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }

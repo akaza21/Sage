@@ -15,7 +15,6 @@ use crate::state::SurfacePage;
 use crate::theme::SagePalette;
 
 const CARD_LEAVES: Duration = Duration::from_millis(150);
-const CARD_ARRIVES: Duration = Duration::from_millis(300);
 const EDGES_STEP: Duration = Duration::from_millis(280);
 const TITLES_SLIDE: Duration = Duration::from_millis(260);
 const UP_NEXT: usize = 3;
@@ -199,11 +198,7 @@ impl NowPage {
         div()
             .relative()
             .children(edges)
-            .child(div().relative().child(card.clone()).with_animation(
-                SharedString::from(format!("now-front-{turn}")),
-                Animation::new(CARD_ARRIVES),
-                |card, t| card.opacity(((t - 0.4) / 0.6).clamp(0.0, 1.0)),
-            ))
+            .child(div().relative().child(card.clone()))
             .children(self.leaving.as_ref().map(|(card, _)| {
                 div()
                     .id(SharedString::from(format!("now-leaving-{turn}")))

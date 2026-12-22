@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, linear_color_stop, linear_gradient, px,
+    Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -344,9 +344,12 @@ impl Render for NowPage {
                         .pt(px(36.0))
                         .pb(px(36.0))
                         .child(self.render_title(&palette))
-                        .children(self.render_error(palette))
-                        .children(self.render_away(&palette, cx))
-                        .child(self.render_columns(stacked, &palette, cx)),
+                        .map(|column| match self.render_error(palette) {
+                            Some(error) => column.child(div().mt(px(24.0)).child(error)),
+                            None => column
+                                .children(self.render_away(&palette, cx))
+                                .child(self.render_columns(stacked, &palette, cx)),
+                        }),
                 ),
         )
         .child(self.render_dock(&palette))

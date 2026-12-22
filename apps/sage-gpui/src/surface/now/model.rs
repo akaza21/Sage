@@ -100,10 +100,17 @@ impl NowModel {
             let summary = s.thread_summary(&chat.id);
             let error = s.thread_load_error(&chat.id);
             model.ready &= summary.is_some() || error.is_some();
-            let send_failed = s.last_send_errors.contains_key(&chat.id);
+            let send_error = s
+                .last_send_errors
+                .get(&chat.id)
+                .filter(|_| !s.done_chat_ids.contains(&chat.id));
+            let unsent = send_error.and_then(|_| {
+                let drafts = s.restored_drafts.get(&chat.id);
+                drafts.or_else(|| s.composer_drafts.get(&chat.id))
+            });
             let status = if s.pending_send_turns.contains_key(&chat.id) {
                 Status::Running
-            } else if send_failed {
+            } else if send_error.is_some() {
                 Status::Failed
             } else if let Some(status) = s.thread_status(&chat.id) {
                 status
@@ -117,14 +124,18 @@ impl NowModel {
                 id: chat.id.clone(),
                 project_id: Some(project.id.clone()),
                 project: project_name(s, &project.id),
-                title: display_chat_title(&chat.title),
-                line: match (status, summary.and_then(|summary| summary.result.as_ref())) {
-                    (Status::Running, _) if !started => "Starting…".to_owned(),
-                    (Status::Failed, _) if send_failed => {
-                        "This could not be sent. Open it to try again.".to_owned()
-                    }
-                    (_, Some(result)) => first_line(&result.text),
-                    (Status::Running, None) => "Working".to_owned(),
+                title: match unsent {
+                    Some(prompt) if !started => first_line(prompt),
+                    _ => display_chat_title(&chat.title),
+                },
+                line: match (
+                    send_error,
+                    summary.and_then(|summary| summary.result.as_ref()),
+                ) {
+                    _ if status == Status::Running && !started => "Starting…".to_owned(),
+                    (Some(send_error), _) => send_error.clone(),
+                    (None, Some(result)) => first_line(&result.text),
+                    _ if status == Status::Running => "Working".to_owned(),
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),
                 },
@@ -165,10 +176,10 @@ impl NowModel {
                 Status::NeedsInput => {
                     threads.insert(&chat.id, row);
                 }
-                Status::Review | Status::Failed if unread => {
+                Status::Review | Status::Failed if unread || send_error.is_some() => {
                     model.inbox.push(InboxItem::Result(row));
                 }
-                _ if started || error.is_some() || send_failed => {
+                _ if started || error.is_some() => {
                     model.results.push(row);
                 }
                 _ => {}

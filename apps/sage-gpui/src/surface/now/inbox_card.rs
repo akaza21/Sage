@@ -43,6 +43,7 @@ pub(super) struct InboxCard {
     inputs: HashMap<String, Entity<InputState>>,
     reply: Entity<InputState>,
     shown_at: Instant,
+    turns_in_front: usize,
     chosen: Option<usize>,
     sending: Option<Task<()>>,
     _input_subs: Vec<Subscription>,
@@ -191,6 +192,7 @@ impl InboxCard {
             inputs,
             reply,
             shown_at: cx.background_executor().now(),
+            turns_in_front: 0,
             chosen: None,
             sending: None,
             _input_subs: input_subs,
@@ -207,6 +209,8 @@ impl InboxCard {
 
     pub(super) fn came_to_front(&mut self, cx: &mut Context<Self>) {
         self.shown_at = cx.background_executor().now();
+        self.turns_in_front = self.turns_in_front.wrapping_add(1);
+        cx.notify();
     }
 
     pub(super) fn answers_by_number(&self) -> bool {
