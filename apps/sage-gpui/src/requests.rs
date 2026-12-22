@@ -1,0 +1,202 @@
+use std::collections::HashMap;
+
+use sage_acp_protocol::intent::ToolCategory;
+use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
+use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::{ItemContent, OpenRequest};
+use sage_ui_model::HarnessMark;
+
+use crate::agent::chat_pane::approval::{
+    build_approval_options_for_request, build_user_input_answers, deny_with_instruction,
+    extract_plan_markdown_body, is_hidden_command_summary, is_plan_approval_card,
+};
+use crate::shell::display_chat_title;
+use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
+
+const MAX_CONTEXT_CHARS: usize = 600;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestChoice {
+    pub label: String,
+    pub detail: String,
+    pub decision: PermissionDecision,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestCard {
+    pub title: String,
+    pub project: Option<String>,
+    pub mark: HarnessMark,
+    pub question: String,
+    pub context: String,
+    pub context_is_code: bool,
+    pub choices: Vec<RequestChoice>,
+    pub suggests_first: bool,
+    pub takes_reply: bool,
+}
+
+impl RequestCard {
+    pub fn new(state: &WorkbenchState, request: &OpenRequest) -> Option<Self> {
+        let ItemContent::PermissionRequest {
+            label,
+            summary,
+            offered_option_kinds,
+            always_allow_scopes,
+            category,
+            reason,
+            user_input,
+            is_plan_approval,
+            ..
+        } = &request.item.content
+        else {
+            return None;
+        };
+        let (label, summary) = (label.as_str().trim(), summary.as_str().trim());
+        let harness = resolve_harness_id_for_binding(&state.harnesses, &request.binding_id)
+            .and_then(|id| state.harnesses.iter().find(|h| h.id == id));
+        let title = state
+            .chat_title(request.thread_chat_id.as_str())
+            .unwrap_or(&request.thread_title);
+        let project = state
+            .projects
+            .iter()
+            .find(|project| project.id == request.item.project_id.as_str());
+        let mut card = Self {
+            title: display_chat_title(title),
+            project: project.map(|project| project.name.clone()),
+            mark: HarnessMark::from_harness(
+                harness.and_then(|h| h.brand),
+                harness.map_or(request.binding_id.as_str(), |h| h.name.as_str()),
+                harness.map(|h| h.id.as_str()),
+            ),
+            question: String::new(),
+            context: String::new(),
+            context_is_code: false,
+            choices: Vec::new(),
+            suggests_first: true,
+            takes_reply: true,
+        };
+        if let Some(input) = user_input
+            .as_deref()
+            .filter(|input| !input.is_confirmation())
+        {
+            card.ask(input, label, summary);
+            return Some(card);
+        }
+        let is_plan = is_plan_approval_card(*is_plan_approval, summary);
+        let confirms = user_input
+            .as_deref()
+            .and_then(|input| input.questions.as_slice().first());
+        card.question = match confirms.map(|q| q.question.as_str().trim()) {
+            Some(question) if !question.is_empty() => question.to_owned(),
+            _ if is_plan => "Review plan".to_owned(),
+            _ if label.is_empty() => "Allow this action?".to_owned(),
+            _ => label.to_owned(),
+        };
+        let context = match reason.as_ref().map(|reason| reason.as_str().trim()) {
+            _ if is_plan => extract_plan_markdown_body(summary),
+            Some(reason) if summary.is_empty() => reason,
+            _ => summary,
+        };
+        if context != card.question {
+            card.context = context.chars().take(MAX_CONTEXT_CHARS).collect();
+        }
+        let hidden = is_hidden_command_summary(summary);
+        card.context_is_code = *category == ToolCategory::Execute && !hidden;
+        card.suggests_first = !hidden;
+        card.choices = build_approval_options_for_request(
+            offered_option_kinds.as_ref().map(|kinds| kinds.as_slice()),
+            always_allow_scopes.as_slice(),
+            *is_plan_approval,
+        )
+        .into_iter()
+        .map(|option| RequestChoice {
+            label: option.label,
+            detail: String::new(),
+            decision: option.decision,
+        })
+        .collect();
+        Some(card)
+    }
+
+    fn ask(&mut self, input: &UserInputRequest, label: &str, summary: &str) {
+        let first = input.questions.as_slice().first();
+        self.question = [
+            first.map_or("", |q| q.question.as_str().trim()),
+            first.map_or("", |q| q.header.as_str().trim()),
+            summary,
+            label,
+        ]
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or("Question from agent")
+        .to_owned();
+        let Some(question) = single_question(input) else {
+            self.context = match (&input.url, input.questions.as_slice().len()) {
+                (Some(url), _) => format!("Asks to open {}.", url.host.as_str()),
+                (None, 2..) => "Asks several questions.".to_owned(),
+                _ => String::new(),
+            };
+            self.choices = vec![RequestChoice {
+                label: "Dismiss".to_owned(),
+                detail: String::new(),
+                decision: PermissionDecision::DENY,
+            }];
+            self.suggests_first = false;
+            self.takes_reply = false;
+            return;
+        };
+        let options = question
+            .options
+            .as_ref()
+            .map_or(&[][..], |options| options.as_slice());
+        self.choices = options
+            .iter()
+            .filter_map(|option| {
+                let picked = vec![option.label.as_str().to_owned()];
+                let picked = HashMap::from([(question.id.as_str().to_owned(), picked)]);
+                let answers = build_user_input_answers(input, &picked, &HashMap::new()).ok()?;
+                Some(RequestChoice {
+                    label: option.label.as_str().to_owned(),
+                    detail: option.description.as_str().to_owned(),
+                    decision: PermissionDecision::Answer(answers),
+                })
+            })
+            .collect();
+    }
+}
+
+fn single_question(input: &UserInputRequest) -> Option<&UserInputQuestion> {
+    match input.questions.as_slice() {
+        [question] if input.url.is_none() && !question.secret && !question.multi_select => {
+            Some(question)
+        }
+        _ => None,
+    }
+}
+
+pub fn typed_answer(
+    request: &OpenRequest,
+    text: &str,
+) -> Result<(PermissionDecision, Option<String>), String> {
+    let text = text.trim();
+    let ItemContent::PermissionRequest {
+        accepts_deny_reason,
+        user_input,
+        ..
+    } = &request.item.content
+    else {
+        return Err("This request can't be answered here.".to_owned());
+    };
+    if let Some(input) = user_input
+        .as_deref()
+        .filter(|input| !input.is_confirmation())
+        && let Some(question) = single_question(input)
+        && (question.options.is_none() || question.allows_other)
+    {
+        let typed = HashMap::from([(question.id.as_str().to_owned(), text.to_owned())]);
+        let answers = build_user_input_answers(input, &HashMap::new(), &typed)?;
+        return Ok((PermissionDecision::Answer(answers), None));
+    }
+    Ok(deny_with_instruction(*accepts_deny_reason, text.to_owned()))
+}

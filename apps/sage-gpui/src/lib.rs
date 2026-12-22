@@ -26,6 +26,7 @@ pub mod mermaid;
 pub mod native_dialog;
 pub mod platform;
 pub mod popover;
+pub mod requests;
 pub mod runtime;
 pub mod settings;
 pub mod shell;
