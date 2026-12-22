@@ -223,7 +223,7 @@ fn scan_unsafe_svg_tags(text: &str, is_raw_svg: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn find_tag_close(rest: &str) -> Option<usize> {
+pub(super) fn find_tag_close(rest: &str) -> Option<usize> {
     let mut quote: Option<u8> = None;
     for (idx, b) in rest.bytes().enumerate().skip(1) {
         if let Some(q) = quote {
@@ -254,7 +254,7 @@ pub(super) fn find_svg_open_tag(svg: &str) -> Option<(usize, usize)> {
     Some((start, svg[start..].find('>')? + start))
 }
 
-fn extract_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+pub(super) fn extract_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
     let lower = tag.to_ascii_lowercase();
     let mut pos = 0usize;
     while let Some(rel) = lower[pos..].find(attr) {

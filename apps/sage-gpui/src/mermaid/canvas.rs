@@ -2,8 +2,8 @@
 //! Chat replies, the Artifact pane, and Fullscreen Lightbox.
 
 use gpui::{
-    AnyElement, App, Bounds, Entity, ImageSource, ObjectFit, Pixels, SharedString, Size,
-    ViewElement, Window, div, img, prelude::*, px,
+    AnyElement, App, Bounds, Entity, ImageSource, Pixels, SharedString, Size, ViewElement, Window,
+    div, prelude::*, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -15,9 +15,11 @@ use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
 use super::highlight::ScrollbarMode;
 use super::normalize::{
-    HOVER_GUTTER_H, MAX_INLINE_DISPLAY_EDGE, compute_inline_display_size, inline_placeholder_height,
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, HOVER_GUTTER_H, MAX_INLINE_DISPLAY_EDGE,
+    compute_inline_display_size, inline_placeholder_height,
 };
 use super::svg_safe::MAX_DISPLAY_H;
+use super::text_overlay::render_image_with_optional_overlay;
 use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
@@ -269,16 +271,15 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
             .into_any_element(),
         DiagramEntryState::Ready(Ok(entry)) if opts.frameless => {
             let (disp_w, disp_h) = compute_inline_display_size(entry.width, entry.height);
-            let pic = img(ImageSource::Render(entry.render_image))
-                .debug_selector({
-                    let s = format!("{id}-diag-img");
-                    move || s.clone()
-                })
-                .w(px(disp_w))
-                .h(px(disp_h))
-                .flex_shrink_0()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element();
+            let inline_scale = (disp_w / entry.width.max(1.0)).min(disp_h / entry.height.max(1.0));
+            let bold = inline_scale < BOLD_SMALL_TEXT_SCALE_THRESHOLD;
+            let pic = render_image_with_optional_overlay(
+                format!("{id}-diag-img"),
+                ImageSource::Render(entry.render_image),
+                (disp_w, disp_h),
+                None,
+                entry.text_overlay.map(|ov| (ov, bold)),
+            );
             if disp_w > col_w + 1.0 {
                 div()
                     .debug_selector({

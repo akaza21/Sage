@@ -337,7 +337,7 @@ pub(super) fn render_diagram_more_popover(
         (st.bounds.clone(), st.more_btn_bounds.clone())
     };
     let png_image = match rendered {
-        DiagramEntryState::Ready(Ok(e)) => Some(e.render_image.clone()),
+        DiagramEntryState::Ready(Ok(e)) if e.text_overlay.is_none() => Some(e.render_image.clone()),
         _ => None,
     };
     let next_mode = match mode {

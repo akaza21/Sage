@@ -158,9 +158,11 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         );
 
     let expand_btn = opts.show_expand.then(|| {
-        let preview = match ctx.rendered {
-            DiagramEntryState::Ready(Ok(e)) => Some(e.render_image.clone()),
-            _ => None,
+        let (preview, preview_overlay) = match ctx.rendered {
+            DiagramEntryState::Ready(Ok(e)) => {
+                (Some(e.render_image.clone()), e.text_overlay.clone())
+            }
+            _ => (None, None),
         };
         let label = match ctx.rendered {
             DiagramEntryState::Ready(Ok(e)) => e.kind.to_owned(),
@@ -179,6 +181,7 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
             decoded: None,
             render_image: preview,
             diagram_source: Some((opts.source.clone(), opts.is_raw_svg)),
+            text_overlay: preview_overlay,
         };
         let wb_e = ctx.wb.clone();
         let cs_e = ctx.cs.clone();

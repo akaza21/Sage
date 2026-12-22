@@ -628,11 +628,23 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         decoded: None,
         render_image: Some(rendered[0].render_image.clone()),
         diagram_source: Some((sources[0].clone(), false)),
+        text_overlay: rendered[0].text_overlay.clone(),
     };
     let lb_key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0, 0, 0);
     state.update(cx, |s, cx| {
         s.open_lightbox(vec![lb_item.clone()], 0, cx);
-        s.set_lightbox_hi_res(lb_key.clone(), 0, hi_res, (1600.0, 700.0), None, cx);
+        s.set_lightbox_hi_res(
+            sage_gpui::state::LightboxHiResDiagram {
+                key: lb_key.clone(),
+                image: hi_res,
+                width: 1600.0,
+                height: 700.0,
+                crop: None,
+                text_overlay: None,
+            },
+            0,
+            cx,
+        );
     });
     let st_win = state.clone();
     let (_wb, vcx) =
@@ -690,11 +702,15 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
             cx,
         );
         s.set_lightbox_hi_res(
-            lb_key,
+            sage_gpui::state::LightboxHiResDiagram {
+                key: lb_key,
+                image: rendered[0].render_image.clone(),
+                width: 700.0,
+                height: 1400.0,
+                crop: None,
+                text_overlay: rendered[0].text_overlay.clone(),
+            },
             0,
-            rendered[0].render_image.clone(),
-            (700.0, 1400.0),
-            None,
             cx,
         );
     });
@@ -1024,6 +1040,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 decoded: Some(dec_img),
                 render_image: None,
                 diagram_source: None,
+                text_overlay: None,
             }],
             0,
             cx,
