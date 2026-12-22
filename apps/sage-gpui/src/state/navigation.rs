@@ -244,20 +244,19 @@ impl WorkbenchState {
         true
     }
 
-    pub fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let now_done = if self.done_chat_ids.remove(chat_id) {
-            false
+    pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
+        let full = self.done_chat_ids.len() >= MAX_DONE_CHATS;
+        if done && full && !self.done_chat_ids.contains(chat_id) {
+            self.push_toast("Done list limit reached; archive old chats first.", true);
         } else {
-            if self.done_chat_ids.len() >= MAX_DONE_CHATS {
-                self.push_toast("Done list limit reached; archive old chats first.", true);
-                cx.notify();
-                return;
+            if done {
+                self.done_chat_ids.insert(chat_id.to_owned());
+            } else {
+                self.done_chat_ids.remove(chat_id);
             }
-            self.done_chat_ids.insert(chat_id.to_owned());
-            true
-        };
-        if let Err(err) = self.runtime.set_chat_done(chat_id, now_done) {
-            self.push_toast(format!("Persist done state failed: {err}"), true);
+            if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
+                self.push_toast(format!("Persist done state failed: {err}"), true);
+            }
         }
         cx.notify();
     }

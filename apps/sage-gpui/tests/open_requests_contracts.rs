@@ -138,7 +138,7 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
     });
     cx.run_until_parked();
-    let answer = state.update(cx, |s, cx| {
+    let mut answer = state.update(cx, |s, cx| {
         assert_eq!(listed(s), [&*asks_question, &*other_project, &*child]);
         let list = s.open_requests.list().clone();
         for (chat, expected) in [
@@ -151,7 +151,9 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
             assert_eq!(open_request_attention(&list, chat), expected, "{chat}");
         }
 
-        s.done_chat_ids = [&other_project, &parent].map(String::clone).into();
+        for chat in [&other_project, &other_project, &parent] {
+            s.set_done(chat, true, cx);
+        }
         assert!(s.settled_chat_ids().is_empty());
         assert!(!s.chat_pages.contains_key(&other_project));
         let target = PermissionTarget::from_item(&list[1].item).expect("answerable");
@@ -163,11 +165,24 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         );
         first.expect("first answer is sent")
     });
-    answer.detach();
+    cx.run_until_parked();
+    assert_eq!(answer.try_recv(), Ok(false), "no agent is running");
+    state.update(cx, |s, cx| {
+        assert_eq!(listed(s), [&*asks_question, &*other_project, &*child]);
+        s.runtime
+            .database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE server_requests SET state='declinePending' WHERE chat_id=?1",
+                [&other_project],
+            )
+            .unwrap();
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
     cx.run_until_parked();
     state.update(cx, |s, _| {
-        let toasts: Vec<_> = s.toasts.iter().map(|t| &t.message).collect();
-        assert_eq!(listed(s), [&*asks_question, &*child], "{toasts:?}");
+        assert_eq!(listed(s), [&*asks_question, &*child]);
         assert_eq!(s.settled_chat_ids(), [other_project].into());
     });
     for dir in [profile, repo_a, repo_b] {

@@ -196,6 +196,7 @@ impl WorkbenchState {
         if events.is_empty() {
             return;
         }
+        let redraw = !matches!(events[..], [BackendEvent::OpenRequestsChanged]);
         let mut seen_proj: HashSet<(String, String)> = HashSet::new();
         for event in events {
             if let BackendEvent::ProjectionChanged {
@@ -208,7 +209,9 @@ impl WorkbenchState {
             }
             self.apply_backend_event(event, cx);
         }
-        cx.notify();
+        if redraw {
+            cx.notify();
+        }
     }
 
     pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {

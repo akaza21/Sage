@@ -182,9 +182,7 @@ pub(super) fn resolve_permission(
     decision: PermissionDecision,
     cx: &mut App,
 ) {
-    if let Some(answer) = state.update(cx, |s, cx| s.answer_request(target, decision, None, cx)) {
-        answer.detach();
-    }
+    let _ = state.update(cx, |s, cx| s.answer_request(target, decision, None, cx));
 }
 
 pub(super) fn resolve_permission_clearing(
@@ -203,7 +201,7 @@ pub(super) fn resolve_permission_clearing(
     };
     window
         .spawn(cx, async move |cx| {
-            if answer.await {
+            if answer.await == Ok(true) {
                 let _ = cx.update(|window, cx| {
                     for input in inputs {
                         input.update(cx, |i, cx| i.set_value("", window, cx));
