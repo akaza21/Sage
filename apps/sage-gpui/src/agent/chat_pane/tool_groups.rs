@@ -5,8 +5,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, hsla, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_store::{ItemContent, ItemProjection};
+use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
+use sage_ui_model::{HarnessMark, SubagentIdentity};
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
@@ -15,8 +16,9 @@ use super::display_prefs::{
     default_tool_expanded, default_tool_group_expanded, family_icon, group_summary_label,
     is_tool_live, resolve_disclosure, toggle_disclosure,
 };
-use super::format::ToolRunGroup;
+use super::format::{ToolFamily, ToolRunGroup};
 use super::shimmer::render_shimmer_text;
+use super::subagent_row::render_mark_stack;
 use crate::theme::SagePalette;
 
 pub(super) struct ToolGroupRenderCtx<'a> {
@@ -54,11 +56,11 @@ pub(super) fn render_tool_group(
                     item,
                     chat_id: ctx.chat_id,
                     harness_id: None,
-                    harness_brand: ctx.harness_brand,
                     presentation,
                     input_summary: input_summary.as_ref().map(|s| s.as_str()),
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
+                    subagent_ctx: &pane_ref.subagent_ctx,
                     shell_expanded: sh_open,
                     shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,
@@ -74,7 +76,10 @@ pub(super) fn render_tool_group(
     if group.items.len() == 1 {
         return render_one(group.items[0]);
     }
-    let group_live = ctx.live || group.items.iter().any(|it| is_tool_live(it.tool_state));
+    let group_live = ctx.live
+        || group.items.iter().any(|it| {
+            is_tool_live(it.tool_state) || pane_ref.subagent_ctx.is_pending_spawn_approval_item(it)
+        });
     let default_open = default_tool_group_expanded(ctx.transcript_display, group_live);
     let open = resolve_disclosure(&pane_ref.tool_group_overrides, &group_key, default_open);
     let header_live = group_live && !open;
@@ -102,6 +107,18 @@ pub(super) fn render_tool_group(
         IconName::ChevronRight
     };
 
+    let leading_mark: AnyElement = if group.family == ToolFamily::Subagents {
+        let marks = collect_group_subagent_marks(pane_ref, ctx.harness_brand, &group.items);
+        render_mark_stack(&marks, 14.0, palette)
+    } else if let Some(icon) = family_icon(group.family) {
+        Icon::new(icon)
+            .size(px(14.0))
+            .text_color(icon_color)
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+
     let mut box_el = v_flex().w_full().min_w_0().gap(px(2.0)).child(
         h_flex()
             .id(SharedString::from(group_key))
@@ -118,11 +135,7 @@ pub(super) fn render_tool_group(
                     cx.notify();
                 });
             })
-            .child(
-                Icon::new(family_icon(group.family))
-                    .size(px(14.0))
-                    .text_color(icon_color),
-            )
+            .child(leading_mark)
             .child(
                 div()
                     .text_size(px(12.5))
@@ -155,4 +168,47 @@ pub(super) fn render_tool_group(
         box_el = box_el.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
     }
     box_el.into_any_element()
+}
+
+fn collect_group_subagent_marks(
+    pane_ref: &ChatPane,
+    fallback_brand: Option<HarnessBrand>,
+    items: &[&ItemProjection],
+) -> Vec<HarnessMark> {
+    let mut marks = Vec::new();
+    for item in items {
+        let identity: SubagentIdentity = match &item.content {
+            ItemContent::ToolCall {
+                presentation:
+                    ToolPresentation::Subagent {
+                        label,
+                        activity_id,
+                        origin: SubagentPresentationOrigin::SageRun,
+                        ..
+                    },
+                input_summary,
+                ..
+            } => pane_ref.subagent_ctx.resolve_sagerun_item_identity(
+                activity_id.as_ref().map(|a| a.as_str()),
+                input_summary.as_ref().map(|s| s.as_str()),
+                label.as_str(),
+            ),
+            _ => {
+                let mut resolved = pane_ref.subagent_ctx.resolve_native(
+                    item.session_id.as_str(),
+                    None,
+                    None,
+                    None,
+                );
+                if matches!(resolved.mark, HarnessMark::Monogram { .. })
+                    && let Some(brand) = fallback_brand
+                {
+                    resolved.mark = HarnessMark::Brand(brand);
+                }
+                resolved
+            }
+        };
+        marks.push(identity.mark);
+    }
+    marks
 }

@@ -93,34 +93,55 @@ impl WorkbenchState {
                 .find(|p| p.id == project.id)
                 .map(|p| p.rail_chats.iter().map(|c| c.id.as_str()).collect())
                 .unwrap_or_default();
+            let transient_child = same_project
+                .then(|| {
+                    self.return_thread
+                        .as_ref()
+                        .map(|r| r.target_chat_id.clone())
+                })
+                .flatten();
+            let prev_transient_split = transient_child.as_deref().and_then(|cid| {
+                self.split_chats
+                    .clone()
+                    .filter(|s| s.primary_chat_id == cid || s.secondary_chat_id == cid)
+            });
             let loaded_split = self
                 .runtime
                 .settings()
                 .agent_chat_split(&project.id)
                 .ok()
                 .flatten();
-            self.split_chats = match loaded_split {
+            self.split_chats = if let Some(pair) = prev_transient_split {
                 Some(pair)
-                    if rail_ids.contains(pair.primary_chat_id.as_str())
-                        && rail_ids.contains(pair.secondary_chat_id.as_str()) =>
-                {
+            } else {
+                match loaded_split {
                     Some(pair)
+                        if rail_ids.contains(pair.primary_chat_id.as_str())
+                            && rail_ids.contains(pair.secondary_chat_id.as_str()) =>
+                    {
+                        Some(pair)
+                    }
+                    Some(_) => {
+                        let _ = self.runtime.settings().clear_agent_chat_split(&project.id);
+                        None
+                    }
+                    None => None,
                 }
-                Some(_) => {
-                    let _ = self.runtime.settings().clear_agent_chat_split(&project.id);
-                    None
-                }
-                None => None,
             };
             let explicit_pref = preferred_chat_id.filter(|p| rail_ids.contains(p.as_str()));
             if let Some(pref) = explicit_pref.clone() {
                 self.active_chat_id = Some(pref);
             }
-            if self.active_chat_id.is_none()
-                || self
-                    .active_chat_id
-                    .as_deref()
-                    .is_some_and(|cid| !rail_ids.contains(cid))
+            let keeping_transient_child = self
+                .active_chat_id
+                .as_deref()
+                .is_some_and(|cid| transient_child.as_deref() == Some(cid));
+            if !keeping_transient_child
+                && (self.active_chat_id.is_none()
+                    || self
+                        .active_chat_id
+                        .as_deref()
+                        .is_some_and(|cid| !rail_ids.contains(cid)))
             {
                 let persisted_active = snap
                     .active_tab_id
@@ -163,6 +184,7 @@ impl WorkbenchState {
             self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
         }
         self.queue_visible_chat_loads();
+        self.refresh_visible_delegated_subthreads();
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
@@ -206,12 +228,21 @@ impl WorkbenchState {
                     .as_ref()
                     .is_some_and(|p| p.id == project_id);
                 if active_matches && self.visible_chat_ids().iter().any(|id| id == &chat_id) {
-                    self.schedule_visible_chat_reload(project_id, chat_id, cx);
+                    self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
+                    self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
                 } else {
                     self.pending_send_turns.remove(&chat_id);
                     self.pending_sends.remove(&chat_id);
                     self.drain_background_queued_chat(&project_id, &chat_id, cx);
                 }
+                self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
+                self.schedule_rail_refresh(cx);
+            }
+            BackendEvent::SubthreadsChanged {
+                project_id,
+                parent_chat_id,
+            } => {
+                self.refresh_delegated_subthreads_async(project_id, parent_chat_id, cx);
                 self.schedule_rail_refresh(cx);
             }
             BackendEvent::ArtifactsChanged {

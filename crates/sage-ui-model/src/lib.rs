@@ -4,6 +4,7 @@ mod chat_turn_projection;
 mod composer;
 mod editor_review;
 mod rail_status;
+mod subagent_identity;
 mod workbench_split;
 
 pub use access_mode::{AccessModeViewModel, MAX_ACCESS_MODES, project_access_mode};
@@ -24,6 +25,10 @@ pub use editor_review::{
 pub use rail_status::{
     ChatRailStatusViewModel, ChatStatusView, RailAttention, RailSessionStatus, TurnStopOutcome,
     classify_turn_stop, project_chat_rail_status, project_chat_status,
+};
+pub use subagent_identity::{
+    HarnessCatalogEntry, HarnessMark, IdentitySource, SageRunIdentityInput, SubagentIdentity,
+    SubagentOrigin, SubagentUiState, resolve_native_identity, resolve_sagerun_identity,
 };
 pub use workbench_split::{
     AgentChatSplitIntent, AgentChatSplitTransition, normalize_agent_chat_split,

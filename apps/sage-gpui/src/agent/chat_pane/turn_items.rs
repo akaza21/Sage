@@ -8,6 +8,7 @@ use gpui_component::v_flex;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessBrand;
+use sage_ui_model::SubagentUiState;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
@@ -100,11 +101,11 @@ pub(super) fn render_working_item(
                     item,
                     chat_id: ctx.chat_id,
                     harness_id: ctx.harness_id,
-                    harness_brand: ctx.harness_brand,
                     presentation,
                     input_summary: input_summary.as_ref().map(|s| s.as_str()),
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
+                    subagent_ctx: &pane_ref.subagent_ctx,
                     shell_expanded: sh_open,
                     shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,
@@ -194,6 +195,9 @@ pub(super) fn render_working_item(
             receiver_labels,
             agent_key,
             agent_keys,
+            agent_states,
+            model,
+            reasoning_effort,
             ..
         } => {
             let role = receiver_labels
@@ -207,11 +211,23 @@ pub(super) fn render_working_item(
                 .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()));
             let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
             let dur = format_work_duration(start, end);
-            let status_tag = if item.terminal_at.is_none() {
-                Some("running")
-            } else {
-                dur.as_deref()
-            };
+            let raw_state = child_id
+                .and_then(|cid| {
+                    agent_states
+                        .as_slice()
+                        .iter()
+                        .find(|(k, _)| k.as_str() == cid)
+                        .map(|(_, st)| st.as_str())
+                })
+                .or_else(|| agent_states.as_slice().first().map(|(_, st)| st.as_str()));
+            let ui_state =
+                SubagentUiState::from_native(raw_state, item.tool_state, Some(item.lifecycle));
+            let identity = pane_ref.subagent_ctx.resolve_native(
+                item.session_id.as_str(),
+                ctx.harness_id,
+                model.as_ref().map(|m| m.as_str()),
+                reasoning_effort.as_ref().map(|e| e.as_str()),
+            );
             render_subagent_row(
                 &SubagentRowProps {
                     id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
@@ -223,9 +239,14 @@ pub(super) fn render_working_item(
                     child_thread_id: child_id,
                     role_label: role,
                     summary: summary.as_str(),
-                    status_tag,
-                    harness_id: ctx.harness_id,
-                    brand: ctx.harness_brand,
+                    identity,
+                    ui_state,
+                    state_reason: None,
+                    stalled: false,
+                    duration_tag: dur.as_deref(),
+                    is_followup: false,
+                    workspace_mode: None,
+                    access_mode: None,
                 },
                 &pane_ref.state,
                 palette,

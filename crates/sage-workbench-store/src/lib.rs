@@ -72,6 +72,7 @@ pub use delegation::lifecycle::{
 };
 pub use delegation::reconcile::{
     ReconcileReport, RedispatchChild, list_queued_redispatch, reconcile_delegation_on_startup,
+    reconcile_missing_delegation_parent_bindings,
 };
 pub use delegation::requests::{lookup_delegation_request, record_delegation_request};
 pub use delegation::store::{

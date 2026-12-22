@@ -206,6 +206,12 @@ impl BackendRuntime {
     }
 
     pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        let _ = self.inner.tokio.block_on(
+            self.inner
+                .acp
+                .delegation()
+                .prepare_parent_chat_purge(project_id.to_owned(), chat_id.to_owned()),
+        );
         self.inner
             .database
             .delete_archived_chat(&ChatDeleteRequest {

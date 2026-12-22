@@ -7,6 +7,7 @@
 mod acp;
 mod artifacts;
 mod chats;
+mod delegation;
 mod discovery;
 mod event_batch;
 mod fork_rewind;
@@ -32,9 +33,11 @@ mod session_lifecycle;
 mod slash_catalog;
 mod turn_access;
 mod turn_ops;
+mod turn_steer;
 mod voice;
 mod workspace;
 
+pub use self::preferences::resolve_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
@@ -81,6 +84,10 @@ pub enum BackendEvent {
     ArtifactsChanged {
         project_id: String,
         chat_id: String,
+    },
+    SubthreadsChanged {
+        project_id: String,
+        parent_chat_id: String,
     },
     HarnessesUpdated,
     HarnessRefreshFinished {
@@ -162,6 +169,8 @@ pub(super) struct RuntimeInner {
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
     pub harness_refresh_in_flight: std::sync::atomic::AtomicBool,
+    pub startup_reconcile_done: std::sync::atomic::AtomicBool,
+    pub startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,
     quota_probe_queue: Mutex<QuotaProbeQueue>,
     pub terminals: TerminalSessionPort,
     pub passwords: sage_browser::PasswordsState,
@@ -235,7 +244,6 @@ impl BackendRuntime {
                 "bounded ACP restart recovery failed; history preserved".into(),
             )
         })?;
-        acp.enable_agents_mcp();
         artifacts::wire_artifacts_mcp(&acp, &events);
         acp.acknowledge_projection_bootstrap();
 
@@ -254,6 +262,7 @@ impl BackendRuntime {
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
         let tokio_handle = tokio.handle().clone();
         let repo_state = repo_state::build(&database, &settings, &tokio_handle, &events);
+        let (reconcile_ready_tx, reconcile_ready_rx) = tokio::sync::watch::channel(false);
         let inner = Arc::new(RuntimeInner {
             profile_dir,
             tokio: tokio_handle,
@@ -265,6 +274,8 @@ impl BackendRuntime {
             harnesses,
             harness_version_cache,
             harness_refresh_in_flight: std::sync::atomic::AtomicBool::new(false),
+            startup_reconcile_done: std::sync::atomic::AtomicBool::new(false),
+            startup_reconcile_ready: reconcile_ready_rx,
             quota_probe_queue: Mutex::new(QuotaProbeQueue::default()),
             terminals: TerminalSessionPort::desktop(),
             passwords,
@@ -300,6 +311,7 @@ impl BackendRuntime {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
         turn_access::install_harness_turn_access(&inner);
+        delegation::wire_agents_mcp(&inner, reconcile_ready_tx);
         let runtime = Self { inner };
         runtime.sync_active_project_to_acp();
         Ok(runtime)
@@ -415,34 +427,4 @@ impl BackendRuntime {
             .ok_or_else(|| AppError::InvalidRequest("project has no roots".into()))?;
         Workspace::open(project_id, &first.id, Path::new(&first.absolute_path))
     }
-}
-
-pub fn resolve_profile_dir() -> PathBuf {
-    if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
-        return PathBuf::from(explicit);
-    }
-    #[cfg(windows)]
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata).join("Sage").join("profile");
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("Sage")
-            .join("profile");
-    }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(xdg).join("sage").join("profile");
-    }
-    std::env::var_os("HOME")
-        .map(|h| {
-            PathBuf::from(h)
-                .join(".local")
-                .join("share")
-                .join("sage")
-                .join("profile")
-        })
-        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
 }

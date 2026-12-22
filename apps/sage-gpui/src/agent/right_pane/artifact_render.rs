@@ -18,16 +18,15 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::annotations::SELECT_TEXT_COMMENT_HINT;
 use crate::agent::chat_pane::selectable_md::{
-    SelectionCapture, SelectionCaptureCallback, SelectionScope, scope_container,
+    SelectionCaptureCallback, SelectionScope, scope_container,
 };
-use crate::browser::SandboxSelectionHandler;
-use crate::mermaid::viewers::{ArtifactViewerKind, HtmlLivePreview, render_html_preview};
+use crate::mermaid::viewers::{ArtifactViewerKind, render_html_preview};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_body::{
     ArtifactBodyHooks, render_artifact_body, render_save_bar, resolve_viewer_kind,
 };
-use super::artifact_comments::render_comment_box;
+use super::artifact_comments::{render_comment_box, sync_html_live};
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
@@ -107,15 +106,24 @@ pub(super) fn render_artifacts(
         };
     let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
     let is_html = viewer_kind == ArtifactViewerKind::Html;
+    let pinned_version = pane.artifact_editor.selected_version.is_some();
     let html_target = (is_html && effective_mode == ArtifactViewMode::Preview).then(|| {
         let mut h = DefaultHasher::new();
-        (&chat_id, &sel.id, current).hash(&mut h);
-        (h.finish(), current)
+        (&chat_id, &sel.id, active_version, current).hash(&mut h);
+        let marks_key = AgentRightPane::sandbox_marks_key(
+            &pane.artifact_annotations,
+            &sel.id,
+            active_version,
+            pinned_version,
+        );
+        (h.finish(), current, marks_key)
     });
     let ent = cx.entity().downgrade();
+    let annotations = &pane.artifact_annotations;
     sync_html_live(
         &mut pane.html_live,
         html_target,
+        || AgentRightPane::sandbox_marks(annotations, &sel.id, active_version, pinned_version),
         &pane.state,
         ent,
         window,
@@ -228,43 +236,6 @@ pub(super) fn render_artifacts(
         .into_any_element()
 }
 
-type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
-
-/// Keeps the pane-owned live HTML sandbox in step with `target` (`(content key, source)`):
-/// drops it when no HTML artifact is in Preview, and stops the previous server and browser
-/// before serving a different artifact, chat, or revision so stale HTML is never shown.
-/// Finished page selections become the pane's `ArtifactPane` selection (annotate popover).
-fn sync_html_live(
-    slot: &mut HtmlLiveSlot,
-    target: Option<(u64, &str)>,
-    state: &gpui::Entity<crate::state::WorkbenchState>,
-    pane: gpui::WeakEntity<AgentRightPane>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) {
-    match target {
-        None => *slot = None,
-        Some((key, _)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {}
-        Some((key, source)) => {
-            *slot = None;
-            let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.artifact_editor.active_selection = sel.map(|s| SelectionCapture {
-                        selected_text: s.text,
-                        anchor_position: s.anchor,
-                        scope: SelectionScope::ArtifactPane,
-                        source_range: None,
-                        occurrence: None,
-                    });
-                    cx.notify();
-                });
-            });
-            let live = HtmlLivePreview::start(source, state.clone(), on_selection, window, cx);
-            *slot = Some((key, live));
-        }
-    }
-}
-
 /// Stacks a Preview body over its bounds tracker with the highlight-to-annotate popover for the
 /// pane's live selection (Markdown text or HTML sandbox page).
 fn with_selection_layer(
@@ -304,6 +275,7 @@ fn render_preview_mode(
     let entity = cx.entity().downgrade();
     let on_selection: SelectionCaptureCallback = Rc::new(move |capture, _, cx| {
         let _ = entity.update(cx, |this, cx| {
+            this.artifact_annotations.sandbox_copy_text = None;
             this.artifact_editor.active_selection = capture;
             cx.notify();
         });

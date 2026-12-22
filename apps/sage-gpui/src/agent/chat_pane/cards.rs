@@ -3,15 +3,13 @@
 use gpui::{AnyElement, Entity};
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::{ItemProjection, ToolPresentation};
-use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
-use super::display_prefs::{ToolRowEnv, is_tool_live};
-use super::format::{format_work_duration, turn_work_bounds};
+use super::display_prefs::ToolRowEnv;
 use super::plan_card::{SwitchModeRowProps, render_switch_mode_row};
 use super::shell_card::{ShellRowProps, render_shell_row};
-use super::subagent_row::{SubagentRowProps, render_subagent_row};
-use super::tool_extra::{render_think_row, resolve_subagent_child_binding};
+use super::subagent_row::{SubagentRenderCtx, SubagentToolRowInput, render_subagent_tool_item};
+use super::tool_extra::render_think_row;
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
     effective_search_query, effective_shell_command_and_input, render_edit_row,
@@ -29,11 +27,11 @@ pub(super) struct ToolItemProps<'a> {
     pub item: &'a ItemProjection,
     pub chat_id: Option<&'a str>,
     pub harness_id: Option<&'a str>,
-    pub harness_brand: Option<HarnessBrand>,
     pub presentation: &'a ToolPresentation,
     pub input_summary: Option<&'a str>,
     pub output_summary: Option<&'a str>,
     pub turn_items: &'a [ItemProjection],
+    pub subagent_ctx: &'a SubagentRenderCtx,
     pub shell_expanded: bool,
     pub shell_default_expanded: bool,
     pub shimmer_phase: f32,
@@ -46,11 +44,6 @@ pub(super) fn render_tool_item(
     palette: &SagePalette,
 ) -> AnyElement {
     let item_id = props.item.id.as_str();
-    let (created_at, ended_at) = turn_work_bounds(
-        props.item.created_at,
-        props.item.terminal_at,
-        props.item.updated_at,
-    );
     let (slot_tag, item, tool_state) = (props.slot_tag, props.item, props.item.tool_state);
     let (input_summary, output_summary) = (props.input_summary, props.output_summary);
     let env = ToolRowEnv {
@@ -69,36 +62,26 @@ pub(super) fn render_tool_item(
     let presentation = props.presentation;
     match presentation {
         ToolPresentation::Subagent {
-            label, activity_id, ..
-        } => {
-            let dur = format_work_duration(created_at, ended_at);
-            let (target_item_id, child_thread_id) = resolve_subagent_child_binding(
-                props.turn_items,
+            label,
+            activity_id,
+            origin,
+            ..
+        } => render_subagent_tool_item(
+            &SubagentToolRowInput {
+                slot_tag,
                 item,
-                activity_id.as_ref(),
-                label.as_str(),
-            )
-            .map_or((item_id, None), |(col_id, child_id)| {
-                (col_id, Some(child_id))
-            });
-            render_subagent_row(
-                &SubagentRowProps {
-                    id: format!("sub-tool-{slot_tag}-{item_id}"),
-                    parent_chat_id: props.chat_id,
-                    item_id: target_item_id,
-                    child_thread_id,
-                    role_label: label.as_str(),
-                    summary: output_summary.or(input_summary).unwrap_or(""),
-                    status_tag: is_tool_live(tool_state)
-                        .then_some("running")
-                        .or(dur.as_deref()),
-                    harness_id: props.harness_id,
-                    brand: props.harness_brand,
-                },
-                state,
-                palette,
-            )
-        }
+                chat_id: props.chat_id,
+                harness_id: props.harness_id,
+                label: label.as_str(),
+                activity_id: activity_id.as_ref(),
+                origin: *origin,
+                summary: output_summary.or(input_summary).unwrap_or(""),
+                turn_items: props.turn_items,
+                subagent_ctx: props.subagent_ctx,
+            },
+            state,
+            palette,
+        ),
         ToolPresentation::Execute {
             label,
             display_command,

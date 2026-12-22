@@ -15,13 +15,14 @@ use sage_ui_model::RailSessionStatus;
 use crate::agent::brand_color;
 use crate::popover::PopoverAnchor;
 use crate::shell::display_chat_title;
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 
 use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
 use super::row_actions::{
-    RowStatusMark, render_branch_pill, render_row_pr_pill, render_row_status_mark,
+    RowStatusMark, render_active_subagent_pill, render_branch_pill, render_row_pr_pill,
+    render_row_status_mark,
 };
 use super::row_quick_actions::{
     QuickActionStyle, render_row_done_slot, render_row_line1_right_slot,
@@ -115,6 +116,7 @@ impl AgentSidebar {
             || branch_name.is_some()
             || (row.enrichment.show_pr && row.linked_pr.is_some())
             || diff_stats.is_some()
+            || chat.active_subagent_count > 0
             || (row.enrichment.show_harness && row.harness_brand.is_some());
 
         let status_mark = render_row_status_mark(
@@ -227,13 +229,32 @@ impl AgentSidebar {
                     window,
                     cx,
                 ))
+                .when(chat.active_subagent_count > 0, |m| {
+                    m.child(render_active_subagent_pill(
+                        row.scope,
+                        &chat.id,
+                        chat.active_subagent_count,
+                        palette,
+                    ))
+                })
                 .when(has_harness_icon, |m| {
                     let brand_dbg = format!("brand-{}-{}", row.scope, chat.id);
+                    let binding = chat.last_binding_id.as_deref();
+                    let label = binding.unwrap_or("Chat");
                     m.child(
                         div()
                             .debug_selector(move || brand_dbg.clone())
                             .flex_shrink_0()
-                            .child(harness_brand_icon(row.harness_brand, 12.0, brand_tint)),
+                            .child(harness_mark_tinted(
+                                &sage_ui_model::HarnessMark::from_harness(
+                                    row.harness_brand,
+                                    label,
+                                    binding,
+                                ),
+                                12.0,
+                                brand_tint,
+                                &palette,
+                            )),
                     )
                 })
         });

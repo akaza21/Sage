@@ -61,17 +61,39 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
     let s = stop.clone();
     let srv = std::thread::spawn(move || {
         let eb = "001e# service=git-upload-pack\n00000060ERR https://u:ab)cd@host/x Authorization: Bearer tok1 [host credential helper not admitted]\n";
+        let r400 = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let r401 = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"s\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
         let rerr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{eb}", eb.len()).into_bytes();
         while !s.load(Ordering::Relaxed) {
             if let Ok((mut c, _)) = l.accept() {
+                let _ = c.set_nonblocking(false);
+                let _ = c.set_read_timeout(Some(Duration::from_secs(1)));
+                let _ = c.set_write_timeout(Some(Duration::from_secs(1)));
                 let mut b = [0u8; 1024];
-                let _ = c.set_read_timeout(Some(Duration::from_millis(200)));
-                let _ = c.read(&mut b);
-                let _ = c.write_all(match b[5] {
-                    b'4' => &r401,
-                    _ => &rerr,
-                });
+                let mut total = 0;
+                let mut header_complete = false;
+                while total < b.len() {
+                    match c.read(&mut b[total..]) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            total += n;
+                            if b[..total].windows(4).any(|w| w == b"\r\n\r\n") {
+                                header_complete = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                let resp: &[u8] = if header_complete && total >= 6 {
+                    match b[5] {
+                        b'4' => &r401,
+                        b'e' => &rerr,
+                        _ => r400,
+                    }
+                } else {
+                    r400
+                };
+                let _ = c.write_all(resp);
                 let _ = c.shutdown(std::net::Shutdown::Write);
             } else {
                 std::thread::sleep(Duration::from_millis(10));

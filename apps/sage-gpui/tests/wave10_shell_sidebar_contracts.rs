@@ -158,6 +158,7 @@ fn s68_cancelled_turns_not_attention_and_hover_stable_inbox_buckets() {
         updated_at: Some(5_000),
         finished_at: Some(5_000),
         last_binding_id: Some("antigravity-acp".into()),
+        active_subagent_count: 0,
     };
     let idle_vm = ChatRailStatusViewModel {
         status: RailSessionStatus::Idle,

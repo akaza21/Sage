@@ -1,14 +1,14 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    CreateSubthreadInput, CreateSubthreadOutcome, DelegatedSubthreadSummary, DelegationStoreError,
-    DelegationToolKind, DeliveryState, SubthreadState, WakeMode, WorkspaceMode, chat_turn_snapshot,
+    CreateSubthreadInput, CreateSubthreadOutcome, DelegatedSubthreadSummary, DelegationToolKind,
+    DeliveryState, SubthreadState, WakeMode, WorkspaceMode, chat_turn_snapshot,
     create_delegated_subthread, get_delegated_subthread, lookup_delegation_request,
     record_delegation_request,
 };
-use serde_json::json;
 
 use super::runner::AdmittedHarness;
+pub(super) use super::spawn_approval::map_store_error;
 use super::supervisor_handle::DelegationHandle;
 use super::supervisor_wait::resolve_display;
 use super::wire::{
@@ -130,6 +130,13 @@ pub(super) fn spawn_subthread_impl(
             .map(|m| m.display_name.clone())
     });
     let harness_brand = harness.brand;
+    let wait_reason = super::spawn_approval::spawn_wait_reason(
+        &ctx.supervisor.spawn_approval,
+        ctx.project_id,
+        ctx.parent_chat_id,
+        workspace_mode,
+        clamped_access,
+    );
 
     let outcome = create_delegated_subthread(
         ctx.database,
@@ -146,7 +153,7 @@ pub(super) fn spawn_subthread_impl(
             access_mode: access_wire,
             workspace_mode,
             wake_mode,
-            wait_reason: None,
+            wait_reason,
             client_request: client_req,
         },
         |created| {
@@ -169,7 +176,7 @@ pub(super) fn spawn_subthread_impl(
                         workspace_mode: workspace_mode.as_str().to_owned(),
                         state: SubthreadState::Queued,
                         state_reason: None,
-                        wait_reason: None,
+                        wait_reason,
                         wake_mode,
                         turn_count: 0,
                         changed_files_count: 0,
@@ -201,12 +208,17 @@ pub(super) fn spawn_subthread_impl(
             Ok(replayed)
         }
         CreateSubthreadOutcome::Created(created) => {
-            ctx.supervisor.dispatch_queued(
-                ctx.project_id.to_owned(),
-                created.child_chat_id.clone(),
-                args.prompt,
-                clamped_access,
-            );
+            if wait_reason.is_some() {
+                ctx.supervisor
+                    .notify_parent_ui_change(ctx.project_id, ctx.parent_chat_id);
+            } else {
+                ctx.supervisor.dispatch_queued(
+                    ctx.project_id.to_owned(),
+                    created.child_chat_id.clone(),
+                    args.prompt,
+                    clamped_access,
+                );
+            }
             let summary =
                 get_delegated_subthread(ctx.database, ctx.project_id, &created.child_chat_id)
                     .map_err(|_| {
@@ -346,48 +358,4 @@ pub(super) fn cancel_subthread_impl(
         );
     }
     Ok(result)
-}
-
-pub(super) fn map_store_error(err: DelegationStoreError) -> DelegationError {
-    match err {
-        DelegationStoreError::ParentNotFound => {
-            DelegationError::new(DelegationErrorCode::ParentNotActive, err.to_string())
-        }
-        DelegationStoreError::NotFound => {
-            DelegationError::new(DelegationErrorCode::NotFound, err.to_string())
-        }
-        DelegationStoreError::CapDepth { limit } => {
-            DelegationError::new(DelegationErrorCode::CapDepth, err.to_string())
-                .with_details(json!({ "limit": limit }))
-        }
-        DelegationStoreError::CapActiveParent { limit, active } => {
-            DelegationError::new(DelegationErrorCode::CapActiveParent, err.to_string())
-                .with_details(json!({ "limit": limit, "active": active }))
-        }
-        DelegationStoreError::CapActiveGlobal { limit, active } => {
-            DelegationError::new(DelegationErrorCode::CapActiveGlobal, err.to_string())
-                .with_details(json!({ "limit": limit, "active": active }))
-        }
-        DelegationStoreError::CapLifetime { limit, total } => {
-            DelegationError::new(DelegationErrorCode::CapLifetime, err.to_string())
-                .with_details(json!({ "limit": limit, "total": total }))
-        }
-        DelegationStoreError::WriterBusy => {
-            DelegationError::new(DelegationErrorCode::WriterBusy, err.to_string())
-        }
-        DelegationStoreError::WorktreeUnavailable => {
-            DelegationError::new(DelegationErrorCode::WorktreeUnavailable, err.to_string())
-        }
-        DelegationStoreError::RequestIdConflict => {
-            DelegationError::new(DelegationErrorCode::RequestIdConflict, err.to_string())
-        }
-        DelegationStoreError::CursorExpired { reset_cursor } => {
-            DelegationError::new(DelegationErrorCode::CursorExpired, "Read cursor expired.")
-                .with_details(json!({ "resetCursor": reset_cursor }))
-        }
-        DelegationStoreError::InvalidInput(msg) => DelegationError::invalid_arguments(msg),
-        DelegationStoreError::Storage(_) => {
-            DelegationError::new(DelegationErrorCode::Internal, "Delegation store fault.")
-        }
-    }
 }

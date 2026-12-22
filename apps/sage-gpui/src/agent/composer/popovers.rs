@@ -13,7 +13,7 @@ use super::ComposerView;
 use super::pill::access_mode_icon;
 use crate::popover::popover_surface;
 use crate::state::{RightPaneLens, SettingsSection, WorkbenchState, access_mode_to_key};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 
 pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl IntoElement {
     div()
@@ -175,10 +175,15 @@ pub(super) fn render_plus_popover(
                 .px(px(10.0))
                 .gap(px(6.0))
                 .items_center()
-                .child(harness_brand_icon(
-                    props.harness_brand,
+                .child(harness_mark_tinted(
+                    &sage_ui_model::HarnessMark::from_harness(
+                        props.harness_brand,
+                        props.harness_name,
+                        None,
+                    ),
                     12.0,
                     props.harness_dot,
+                    palette,
                 ))
                 .child(
                     div()
