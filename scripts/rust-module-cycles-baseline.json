@@ -1,5 +1,5 @@
 {
-  "total": 114,
+  "total": 113,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -80,7 +80,6 @@
         "sage_acp_service::service::goal <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::goal <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::goal <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::project_switch <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::runtime_slot::access <-> sage_acp_service::service::runtime_slot::recovery",
         "sage_acp_service::service::runtime_slot::access <-> sage_acp_service::service::runtime_slot::shutdown",
         "sage_acp_service::service::runtime_slot::recovery <-> sage_acp_service::service::runtime_slot::shutdown",

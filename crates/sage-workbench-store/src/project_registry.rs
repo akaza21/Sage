@@ -73,12 +73,6 @@ pub fn root_records(connection: &Connection, project_id: &str) -> AppResult<Vec<
 }
 
 pub trait ProjectRegistryStore {
-    fn selected_project_root_authority_for(
-        &self,
-        project_id: &SageProjectId,
-        generation: ProjectGeneration,
-    ) -> AppResult<ProjectRootAuthority>;
-
     fn project_root_authority_for(
         &self,
         project_id: &SageProjectId,
@@ -108,45 +102,16 @@ pub trait ProjectRegistryStore {
 }
 
 impl ProjectRegistryStore for Database {
-    fn selected_project_root_authority_for(
-        &self,
-        project_id: &SageProjectId,
-        generation: ProjectGeneration,
-    ) -> AppResult<ProjectRootAuthority> {
-        let root_id = self
-            .connection()
-            .query_row(
-                "SELECT selected_root_id FROM project_layouts WHERE project_id = ?1",
-                [project_id.as_str()],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .db()?
-            .ok_or_else(|| {
-                AppError::InvalidRequest("the active project has no selected root".into())
-            })?;
-        let root_id = SageRootId::parse(root_id).map_err(|_| {
-            AppError::InvalidRequest("selected project root identity is invalid".into())
-        })?;
-        self.project_root_authority_for(project_id, generation, &root_id)
-            .map_err(Into::into)
-    }
-
     fn project_root_authority_for(
         &self,
         project_id: &SageProjectId,
         generation: ProjectGeneration,
         root_id: &SageRootId,
     ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
-        if self.active_project_id()?.as_deref() != Some(project_id.as_str()) {
-            return Err(AppError::InvalidRequest(
-                "project changed while resolving the process root".into(),
-            )
-            .into());
-        }
         let record = self.root_record(root_id.as_str())?;
         if record.project_id != project_id.as_str() {
             return Err(AppError::InvalidRequest(
-                "selected root does not belong to the active project".into(),
+                "selected root does not belong to its project".into(),
             )
             .into());
         }

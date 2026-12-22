@@ -326,6 +326,98 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
 }
 
 #[gpui::test]
+fn first_message_and_attachment_survive_leaving_the_chat_before_it_starts(cx: &mut TestAppContext) {
+    let profile = temp_dir("left-send-profile");
+    let repo = temp_dir("left-send-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let sent_chat = runtime.create_chat(&pid).expect("create chat");
+    let next_chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.select_chat(next_chat, cx);
+        s.dispatch_prompt_with_snapshot(
+            Some(sent_chat.clone()),
+            "First message".into(),
+            false,
+            Vec::new(),
+            Some(PendingSendSnapshot {
+                raw_draft: "First message".into(),
+                attachments: vec![ComposerAttachment {
+                    id: "att-1".into(),
+                    label: "notes.txt".into(),
+                    kind: "text".into(),
+                    content: "notes".into(),
+                    byte_len: 5,
+                    image_media_type: None,
+                    image_bytes: None,
+                    image_preview: None,
+                }],
+                chips: Vec::new(),
+            }),
+            cx,
+        )
+        .expect("dispatch");
+
+        s.handle_backend_event(
+            BackendEvent::ProjectionChanged {
+                project_id: pid.clone(),
+                chat_id: sent_chat.clone(),
+            },
+            cx,
+        );
+        assert!(s.pending_send_turns.contains_key(&sent_chat));
+
+        s.handle_backend_event(
+            BackendEvent::SendFailed {
+                chat_id: sent_chat.clone(),
+                prompt: "First message".into(),
+                error: "Send failed: offline".into(),
+            },
+            cx,
+        );
+        assert_eq!(
+            s.restored_drafts.get(&sent_chat).map(String::as_str),
+            Some("First message")
+        );
+        assert_eq!(s.composer_attachments[&sent_chat].len(), 1);
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn archiving_a_chat_stops_its_starting_message(cx: &mut TestAppContext) {
+    let profile = temp_dir("archived-send-profile");
+    let repo = temp_dir("archived-send-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Archived".into(), false, cx)
+            .expect("dispatch");
+
+        s.purge_chat_ephemeral_state(&chat, cx);
+
+        assert!(!runtime.is_send_in_flight(&chat));
+        assert!(!s.is_chat_busy(&chat));
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
 fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     cx: &mut TestAppContext,
 ) {
