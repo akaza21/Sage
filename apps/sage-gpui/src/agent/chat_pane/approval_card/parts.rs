@@ -10,13 +10,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::super::ChatPane;
-use super::super::approval::{
-    ApprovalOptionSpec, PermissionTarget, deny_and_send_alternative, resolve_permission,
-};
+use super::super::approval::{ApprovalOptionSpec, deny_and_send_alternative, resolve_permission};
 use super::super::approval_ui::{
     render_kbd_badge, render_primary_submit_button, render_secondary_action_button,
 };
-use crate::state::WorkbenchState;
+use crate::state::{PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct ApprovalOptionRowsProps<'a> {

@@ -30,7 +30,7 @@ const REAP_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const REAP_POLLS_FLUSH: usize = 72; // 1.8 s budget for lossless Stop final decode
 const REAP_POLLS_CANCEL: usize = 12; // 300 ms fast exit on Cancel
 
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

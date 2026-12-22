@@ -197,6 +197,7 @@ impl SettingsView {
             (InitialSettingsSnapshot::load(s), s.theme, s.dark_preset)
         };
         crate::theme::sync_appearance_tokens(&snap.ui_appearance);
+        crate::ui::apply_reduced_motion(snap.ui_appearance.reduced_motion, cx);
         crate::theme::apply_sage_theme_preset(init_theme, init_preset, Some(window), cx);
         let inputs = SettingsInputs::new(&snap.device_name, window, cx);
         let browser_data = browser_data::BrowserDataState::new(window, cx);

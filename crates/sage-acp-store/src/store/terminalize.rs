@@ -251,7 +251,7 @@ impl DescendantScope<'_> {
     }
 }
 
-const OPEN_TURNS: &str = "state IN ('queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','cancelling')";
+pub(super) const OPEN_TURNS: &str = "state IN ('queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','cancelling')";
 const OPEN_ITEMS: &str = "lifecycle IN ('started','streaming')";
 const OPEN_TURN_ITEMS: &str = "lifecycle IN ('started','streaming') AND kind<>'permissionRequest'";
 const OPEN_ACTIVITIES: &str = "lifecycle IN ('observed','active')";

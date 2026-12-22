@@ -133,6 +133,7 @@ pub use store::native_import::{
     HELD_THREADS, ImportedSession, held_threads, import_lister, imported_session, imported_threads,
     install_import,
 };
+pub use store::open_requests::{OpenRequest, load_open_requests};
 pub use store::projection_decode::decode_payload;
 pub use store::projection_delta::{
     ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
@@ -198,6 +199,7 @@ pub use store::store_error::StoreError;
 pub use store::terminal::{apply_session_terminal, apply_turn_terminal};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::test_fixtures;
+pub use store::threads::{ThreadChat, load_thread};
 pub use store::title_attempt::{
     ClaimTiming, TitleAttempt, TitleClaim, apply as apply_title_attempt,
     apply_existing as apply_existing_title, claim as claim_title_attempt,
