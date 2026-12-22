@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::Connection;
 use sage_domain::chat::{WorkbenchLayout, WorkbenchWindowMode};
 use sage_test_support::TestTempDir;
@@ -12,11 +14,8 @@ const OLD_WRITE: &str = "INSERT INTO workbench_layout
     agent_sidebar_width=excluded.agent_sidebar_width, agent_pane_open=excluded.agent_pane_open,
     agent_pane_maximized=excluded.agent_pane_maximized";
 
-#[test]
-fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
-    let dir = TestTempDir::new("sage-window-level");
-    let path = dir.path().join("settings.db");
-    let old = Connection::open(&path).unwrap();
+fn seed_two_level_profile(path: &Path) {
+    let old = Connection::open(path).unwrap();
     old.execute_batch(
         "CREATE TABLE workbench_layout (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -32,7 +31,13 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
     )
     .unwrap();
     old.execute(OLD_WRITE, []).unwrap();
-    drop(old);
+}
+
+#[test]
+fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
+    let dir = TestTempDir::new("sage-window-level");
+    let path = dir.path().join("settings.db");
+    seed_two_level_profile(&path);
     let saved = WorkbenchLayout {
         editor_tool_rail_width: 300.0,
         window_mode: WorkbenchWindowMode::Editor,
@@ -49,7 +54,7 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
     assert_eq!(store.workbench_layout().unwrap(), Some(saved));
     store.set_workbench_layout(surface).unwrap();
     drop(store);
-    let mode = |path: &std::path::Path| -> String {
+    let mode = |path: &Path| -> String {
         Connection::open(path)
             .unwrap()
             .query_row("SELECT window_mode FROM workbench_layout", [], |row| {
@@ -70,4 +75,29 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
         .unwrap();
     let upgraded_again = SettingsStore::open(&path).unwrap();
     assert_eq!(upgraded_again.workbench_layout().unwrap(), Some(saved));
+}
+
+#[test]
+fn failed_backup_leaves_the_profile_alone_and_upgrades_on_the_next_start() {
+    let dir = TestTempDir::new("sage-window-level-backup");
+    let path = dir.path().join("settings.db");
+    seed_two_level_profile(&path);
+    let blocked = dir.path().join("settings.db.pre-surface-level.bak.partial");
+    std::fs::create_dir(&blocked).unwrap();
+
+    let store = SettingsStore::open(&path).unwrap();
+    let saved = store.workbench_layout().unwrap().unwrap();
+    assert_eq!(saved.window_mode, WorkbenchWindowMode::Editor);
+    let surface = WorkbenchLayout {
+        window_mode: WorkbenchWindowMode::Surface,
+        ..saved
+    };
+    assert!(store.set_workbench_layout(surface).is_err());
+    drop(store);
+
+    std::fs::remove_dir(&blocked).unwrap();
+    let store = SettingsStore::open(&path).unwrap();
+    assert_eq!(store.workbench_layout().unwrap(), Some(saved));
+    store.set_workbench_layout(surface).unwrap();
+    assert_eq!(store.workbench_layout().unwrap(), Some(surface));
 }

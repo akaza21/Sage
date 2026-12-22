@@ -22,7 +22,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `composer` / `input` | `#232321` | `#FFFFFF` | `24px`-rounded Composer pill, inline rename input, Approval card, URL pill, inline diff comment |
 | `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, Search, Sidebar options, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
 | `submenu` | `#2D2D2B` | `#F4F4F6` | Nested menus (`Group By`, `Decorations`) |
-| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), active `Agent/Editor` pill, Undo toast |
+| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), Undo toast |
 | `hairline` | `rgba(255,255,255,0.06)` | `rgba(17,17,20,0.08)` | Inset card border, subtle section dividers |
 | `hairline_strong` | `rgba(255,255,255,0.10)` | `rgba(17,17,20,0.14)` | Popover & composer borders (`0.20` when composer focused) |
 | `row_hover` | `rgba(255,255,255,0.05)` | `rgba(17,17,20,0.045)` | Hover rows (`0.07` active popover option, `0.09` active icon button) |

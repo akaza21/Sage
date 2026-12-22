@@ -7,7 +7,7 @@ use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::time::now_millis;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 
-use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
+use super::usage_popover::{CloseCard, build_provider_quota_view, render_provider_usage_popover};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{
@@ -33,6 +33,7 @@ pub(crate) fn quota_card_bottom(brand: HarnessBrand, viewport_h: f32) -> Pixels 
 pub(crate) fn render_quota_card(
     brand: HarnessBrand,
     state: &Entity<WorkbenchState>,
+    on_close: CloseCard,
     cx: &App,
 ) -> AnyElement {
     let snap = state.read(cx);
@@ -42,7 +43,7 @@ pub(crate) fn render_quota_card(
         snap.provider_usage.as_ref(),
         now_millis(),
     );
-    render_provider_usage_popover(&view, state, None, snap.palette())
+    render_provider_usage_popover(&view, state, Some(on_close), snap.palette())
 }
 
 pub(crate) fn probe_quota(brand: HarnessBrand, state: &WorkbenchState) {

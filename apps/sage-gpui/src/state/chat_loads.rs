@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
 use super::{CHAT_PAGE_REFRESH_MIN_INTERVAL, WorkbenchState};
@@ -20,6 +21,26 @@ impl WorkbenchState {
         ids
     }
 
+    pub(super) fn sync_shown_chats(&self) {
+        let shown = if self.window_mode == WorkbenchWindowMode::Surface {
+            Vec::new()
+        } else {
+            self.visible_chat_ids()
+        };
+        self.runtime.set_shown_chats(shown);
+    }
+
+    pub(super) fn sync_chats_with_level(&mut self) {
+        self.sync_shown_chats();
+        if self.window_mode == WorkbenchWindowMode::Agent
+            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
+        {
+            for chat_id in self.visible_chat_ids() {
+                self.mark_chat_read(&project_id, &chat_id);
+            }
+        }
+    }
+
     pub(super) fn queue_visible_chat_loads(&mut self) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.chat_pages.clear();
@@ -28,7 +49,7 @@ impl WorkbenchState {
             return;
         };
         let visible = self.visible_chat_ids();
-        self.runtime.set_shown_chats(visible.clone());
+        self.sync_shown_chats();
         self.chat_pages.retain(|id, _| visible.contains(id));
         self.async_refresh
             .last_chat_page_refresh
@@ -97,7 +118,9 @@ impl WorkbenchState {
             let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
             self.reconcile_pending_send_for_chat(chat_id);
             if was_running && !now_running {
-                self.mark_chat_read(project_id, chat_id);
+                if self.window_mode != WorkbenchWindowMode::Surface {
+                    self.mark_chat_read(project_id, chat_id);
+                }
                 self.sync_editor_review_for_chat(chat_id, true);
                 self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
                 self.runtime

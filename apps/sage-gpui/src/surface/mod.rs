@@ -15,6 +15,8 @@ use self::empty_page::render_empty_page;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
+const FRAME_PAD_PX: f32 = 8.0;
+
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
     open_usage: Option<HarnessBrand>,
@@ -84,8 +86,8 @@ impl Render for SurfaceView {
             .id("surface-view-root")
             .relative()
             .size_full()
-            .pr(px(8.0))
-            .pb(px(8.0))
+            .pr(px(FRAME_PAD_PX))
+            .pb(px(FRAME_PAD_PX))
             .bg(palette.window)
             .child(self.render_rail(cx))
             .child(

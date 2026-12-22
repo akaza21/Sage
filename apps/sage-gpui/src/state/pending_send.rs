@@ -303,7 +303,7 @@ impl WorkbenchState {
                                 .chat_pages
                                 .insert(chat_id.clone(), super::LoadedChat { page, cache, view });
                         }
-                        state.runtime.set_shown_chats(state.visible_chat_ids());
+                        state.sync_shown_chats();
                         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
                             state.insert_pending_send(chat_id.clone(), snap, turn);
                         }

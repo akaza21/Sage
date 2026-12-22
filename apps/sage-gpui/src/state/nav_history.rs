@@ -103,6 +103,7 @@ impl WorkbenchState {
         self.ensure_nav_history_seeded();
         if self.window_mode != WorkbenchWindowMode::Agent {
             self.window_mode = WorkbenchWindowMode::Agent;
+            self.sync_chats_with_level();
             self.persist_layout();
         }
         self.sidebar_rail_tab = tab;
@@ -224,9 +225,6 @@ impl WorkbenchState {
                 rail_tab,
             } => {
                 self.sidebar_rail_tab = rail_tab;
-                if self.window_mode != WorkbenchWindowMode::Agent {
-                    self.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                }
                 let same_project = self
                     .active_project
                     .as_ref()
@@ -241,6 +239,9 @@ impl WorkbenchState {
                     cx,
                 ) {
                     self.mark_chat_read(&project_id, &chat_id);
+                }
+                if self.window_mode != WorkbenchWindowMode::Agent {
+                    self.set_window_mode(WorkbenchWindowMode::Agent, cx);
                 }
             }
             NavHistoryEntry::AgentRailView { rail_tab } => {

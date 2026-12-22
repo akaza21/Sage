@@ -6,9 +6,10 @@
 //! and `Settings`.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{
-    Div, Entity, FocusHandle, Hsla, IntoElement, ParentElement as _, SharedString, Stateful,
+    App, Div, Entity, FocusHandle, Hsla, IntoElement, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -24,6 +25,7 @@ use crate::theme::SagePalette;
 use super::AgentSidebar;
 use super::menus::SidebarPopover;
 use super::quota_ring::{QUOTA_RING_BRANDS, probe_quota, render_quota_ring};
+use super::usage_popover::CloseCard;
 use crate::ui::Labeled as _;
 
 enum RailIcon {
@@ -282,6 +284,16 @@ fn with_quota_popover(
                 this.dismissed_hover_brand = Some(brand);
                 this.set_popover(None, win, cx);
             }
+        });
+    })
+}
+
+pub(super) fn close_quota_card(sidebar: &Entity<AgentSidebar>) -> CloseCard {
+    let sidebar = sidebar.clone();
+    Rc::new(move |cx: &mut App| {
+        sidebar.update(cx, |this, cx| {
+            this.hovered_usage_brand = None;
+            this.close_popover(cx);
         });
     })
 }

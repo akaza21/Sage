@@ -25,6 +25,7 @@ use super::chat_menu::{ChatMenuCtx, render_chat_menu};
 use super::filter_popover::{FilterPopoverProps, render_inbox_filter_popover};
 use super::project_menu::render_project_menu;
 use super::quota_ring::quota_card_bottom;
+use super::rail::close_quota_card;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::ui::copy_and_toast;
 
@@ -107,7 +108,7 @@ pub(super) fn render_popover(
             let qv =
                 build_provider_quota_view(*brand, ctx.harnesses, ctx.provider_usage, ctx.now_ms);
             (
-                render_provider_usage_popover(&qv, state, Some(sidebar), palette),
+                render_provider_usage_popover(&qv, state, Some(close_quota_card(sidebar)), palette),
                 div()
                     .absolute()
                     .bottom(quota_card_bottom(*brand, ctx.viewport_h))
