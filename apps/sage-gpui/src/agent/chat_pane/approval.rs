@@ -4,21 +4,16 @@ use std::collections::HashMap;
 
 use gpui::{App, Entity, Window};
 use gpui_component::input::InputState;
-use sage_acp_protocol::contract::{
-    BoundedVec, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
-    SageServerRequestId, SageTurnId,
-};
+use sage_acp_protocol::contract::{BoundedVec, RequiredText};
 use sage_acp_protocol::intent::user_input::{
     USER_INPUT_MAX_OPTIONS, USER_INPUT_TEXT_BYTES, UserInputAnswer, UserInputAnswers,
     UserInputQuestion, UserInputRequest,
 };
 use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind};
-use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::{DenyReason, PermissionDecision};
-use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{ItemContent, ItemProjection};
 
-use crate::state::{LoadedChat, WorkbenchState};
+use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalOptionSpec {
@@ -181,131 +176,42 @@ pub(super) fn build_approval_options_for_request(
     out
 }
 
-#[derive(Clone)]
-pub(super) struct PermissionTarget {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
-    pub request_id: SageServerRequestId,
-    pub accepts_deny_reason: bool,
-}
-
-impl PermissionTarget {
-    pub(super) fn from_item(item: &ItemProjection) -> Option<Self> {
-        let ItemContent::PermissionRequest {
-            request_id,
-            state,
-            accepts_deny_reason,
-            ..
-        } = &item.content
-        else {
-            return None;
-        };
-        if !matches!(
-            state,
-            ServerRequestState::Received | ServerRequestState::Asked
-        ) {
-            return None;
-        }
-        Some(Self {
-            project_id: item.project_id.clone(),
-            chat_id: item.chat_id.clone(),
-            session_id: item.session_id.clone(),
-            turn_id: item.turn_id.clone(),
-            runtime_epoch: item.runtime_epoch,
-            request_id: request_id.clone(),
-            accepts_deny_reason: *accepts_deny_reason,
-        })
-    }
-}
-
 pub(super) fn resolve_permission(
     state: &Entity<WorkbenchState>,
     target: &PermissionTarget,
     decision: PermissionDecision,
     cx: &mut App,
-) -> bool {
-    resolve_permission_inner(state, target, decision, None, None, cx)
+) {
+    if let Some(answer) = state.update(cx, |s, cx| s.answer_request(target, decision, None, cx)) {
+        answer.detach();
+    }
 }
 
-pub(super) fn resolve_permission_inner(
+pub(super) fn resolve_permission_clearing(
     state: &Entity<WorkbenchState>,
     target: &PermissionTarget,
     decision: PermissionDecision,
-    follow_up_prompt: Option<String>,
-    clear_on_ok: Option<(gpui::AnyWindowHandle, Vec<Entity<InputState>>)>,
+    follow_up: Option<String>,
+    inputs: Vec<Entity<InputState>>,
+    window: &mut Window,
     cx: &mut App,
-) -> bool {
-    let intent = PermissionDecisionIntent {
-        project_id: target.project_id.clone(),
-        chat_id: target.chat_id.clone(),
-        session_id: target.session_id.clone(),
-        turn_id: target.turn_id.clone(),
-        runtime_epoch: target.runtime_epoch,
-        request_id: target.request_id.clone(),
-        decision,
+) {
+    let Some(answer) = state.update(cx, |s, cx| {
+        s.answer_request(target, decision, follow_up, cx)
+    }) else {
+        return;
     };
-    let req_key = target.request_id.as_str().to_owned();
-    let runtime = state.update(cx, |s, cx| {
-        if !s.permissions_in_flight.insert(req_key.clone()) {
-            return None;
-        }
-        cx.notify();
-        Some(s.runtime.clone())
-    });
-    let Some(runtime) = runtime else {
-        return false;
-    };
-    let project_id = target.project_id.as_str().to_owned();
-    let chat_id = target.chat_id.as_str().to_owned();
-    let state_ent = state.clone();
-    cx.spawn(async move |cx| {
-        let res = cx
-            .background_executor()
-            .spawn(async move { runtime.resolve_permission(intent) })
-            .await;
-        cx.update(|cx| {
-            state_ent.update(cx, |s, cx| {
-                s.permissions_in_flight.remove(&req_key);
-                match res {
-                    Ok(()) => {
-                        s.reload_chat_page(&project_id, &chat_id, cx);
-                        if let Some((win, inputs)) = clear_on_ok {
-                            let _ = win.update(cx, |_, window, cx| {
-                                for inp in inputs {
-                                    inp.update(cx, |i, cx| i.set_value("", window, cx));
-                                }
-                            });
-                        }
-                        if let Some(instruction) = follow_up_prompt {
-                            let turn_active = s
-                                .chat_pages
-                                .get(&chat_id)
-                                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-                            if turn_active {
-                                let _ = s.queue_prompt(&chat_id, instruction, cx);
-                            } else {
-                                let _ = s.dispatch_prompt_to_chat(
-                                    Some(chat_id.clone()),
-                                    instruction,
-                                    false,
-                                    cx,
-                                );
-                            }
-                        }
+    window
+        .spawn(cx, async move |cx| {
+            if answer.await {
+                let _ = cx.update(|window, cx| {
+                    for input in inputs {
+                        input.update(cx, |i, cx| i.set_value("", window, cx));
                     }
-                    Err(err) => {
-                        s.push_toast(format!("Permission failed: {err}"), true);
-                    }
-                }
-                cx.notify();
-            });
-        });
-    })
-    .detach();
-    true
+                });
+            }
+        })
+        .detach();
 }
 
 pub(super) fn deny_and_send_alternative(
@@ -326,12 +232,13 @@ pub(super) fn deny_and_send_alternative(
     } else {
         (PermissionDecision::DENY, Some(instruction))
     };
-    resolve_permission_inner(
+    resolve_permission_clearing(
         state,
         target,
         decision,
         follow_up,
-        Some((window.window_handle(), vec![alt_input.clone()])),
+        vec![alt_input.clone()],
+        window,
         cx,
     );
 }

@@ -272,6 +272,7 @@ impl WorkbenchState {
                     }
                 }
             }
+            BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
                 if !self.apply_default_agent_to_active_untouched_draft() {
@@ -399,6 +400,7 @@ impl WorkbenchState {
             BackendEvent::Resync => {
                 self.runtime.acp().acknowledge_projection_bootstrap();
                 self.reload_bootstrap();
+                self.refresh_open_requests(cx);
                 let visible = self.visible_chat_ids();
                 for cid in visible {
                     self.drain_queued_prompt_if_idle(&cid, cx);

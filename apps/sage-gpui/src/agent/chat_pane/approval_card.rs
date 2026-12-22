@@ -17,10 +17,11 @@ use self::parts::{
 };
 use super::ChatPane;
 use super::approval::{
-    PermissionTarget, build_approval_options_for_request, deny_and_send_alternative,
-    is_hidden_command_summary, is_plan_approval_card, resolve_permission,
+    build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
+    is_plan_approval_card, resolve_permission,
 };
 use super::plan_card::{render_approval_header, render_approval_summary_body};
+use crate::state::PermissionTarget;
 use crate::theme::SagePalette;
 
 pub(super) fn render_docked_approval_card(
@@ -37,12 +38,10 @@ pub(super) fn render_docked_approval_card(
     let alt_input = &pane_ref.approval_input;
     let wb = &pane_ref.state;
     let ItemContent::PermissionRequest {
-        request_id,
         label,
         summary,
         offered_option_kinds,
         always_allow_scopes,
-        accepts_deny_reason,
         category,
         user_input,
         is_plan_approval,
@@ -51,14 +50,8 @@ pub(super) fn render_docked_approval_card(
     else {
         return div().into_any_element();
     };
-    let target = PermissionTarget {
-        project_id: item.project_id.clone(),
-        chat_id: item.chat_id.clone(),
-        session_id: item.session_id.clone(),
-        turn_id: item.turn_id.clone(),
-        runtime_epoch: item.runtime_epoch,
-        request_id: request_id.clone(),
-        accepts_deny_reason: *accepts_deny_reason,
+    let Some(target) = PermissionTarget::from_item(item) else {
+        return div().into_any_element();
     };
     if let Some(req) = user_input.as_deref().filter(|r| !r.is_confirmation()) {
         let heading = if label.as_str().trim().is_empty() {
@@ -90,8 +83,8 @@ pub(super) fn render_docked_approval_card(
     let write_in_active = !alt_input.read(cx).value().trim().is_empty();
     let in_flight = wb
         .read(cx)
-        .permissions_in_flight
-        .contains(target.request_id.as_str());
+        .open_requests
+        .is_answering(target.request_id.as_str());
     let heading = if is_plan {
         "Review plan".to_owned()
     } else if label.as_str().trim().is_empty() {

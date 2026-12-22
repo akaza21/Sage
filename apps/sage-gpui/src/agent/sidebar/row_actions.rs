@@ -42,7 +42,7 @@ pub(super) fn render_row_status_mark(
             .text_color(palette.danger)
             .into_any_element()
     } else if flags.attention {
-        Icon::new(AssetIcon::ShieldAlert)
+        Icon::new(AssetIcon::CircleQuestionMark)
             .size(px(14.0))
             .text_color(palette.warning)
             .into_any_element()

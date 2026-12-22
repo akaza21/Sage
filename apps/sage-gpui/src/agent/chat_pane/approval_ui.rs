@@ -11,8 +11,8 @@ use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest, 
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
-use super::approval::{PermissionTarget, latest_pending_permission_item};
-use crate::state::{LoadedChat, WorkbenchState};
+use super::approval::latest_pending_permission_item;
+use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) fn pending_permission_count(loaded: &LoadedChat) -> usize {
@@ -35,22 +35,11 @@ pub(super) fn pending_question_for_chat(
         .and_then(latest_pending_permission_item)
         .and_then(|item| match &item.content {
             ItemContent::PermissionRequest {
-                request_id,
-                accepts_deny_reason,
                 user_input: Some(req),
                 ..
-            } if !req.is_confirmation() => Some((
-                (**req).clone(),
-                PermissionTarget {
-                    project_id: item.project_id.clone(),
-                    chat_id: item.chat_id.clone(),
-                    session_id: item.session_id.clone(),
-                    turn_id: item.turn_id.clone(),
-                    runtime_epoch: item.runtime_epoch,
-                    request_id: request_id.clone(),
-                    accepts_deny_reason: *accepts_deny_reason,
-                },
-            )),
+            } if !req.is_confirmation() => {
+                Some(((**req).clone(), PermissionTarget::from_item(item)?))
+            }
             _ => None,
         })
 }
