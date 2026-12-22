@@ -148,6 +148,7 @@ impl ChatPane {
         self.image_cache.clear();
         self.image_cache_order.clear();
         self.attachment_name_cache.clear();
+        self.artifact_card_cache.clear();
         self.earlier_turns.clear();
         self.find_parse_cache.clear();
         self.find_match_items.clear();

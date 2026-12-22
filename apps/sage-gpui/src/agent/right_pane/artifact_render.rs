@@ -22,20 +22,21 @@ use crate::agent::chat_pane::annotations::{
 use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, scope_container,
 };
-use crate::mermaid::viewers::{ArtifactViewerKind, render_html_preview};
+use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_body::{
     ArtifactBodyHooks, render_artifact_body, render_save_bar, resolve_viewer_kind,
 };
-use super::artifact_comments::{render_comment_box, sync_html_live};
+use super::artifact_comments::render_comment_box;
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
 use super::artifact_model::{
     ArtifactComment, ArtifactHeaderInput, ArtifactOrigin, ArtifactViewMode, CommentSide,
-    build_artifact_header_model,
+    build_artifact_header_model, hash_artifact_text,
 };
+use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{
     HeaderTier, artifact_pane_width, header_tier, pane_bounds_tracker, render_artifact_header,
 };
@@ -51,7 +52,7 @@ pub(super) fn render_artifacts(
     pane.artifact_explorer.flush_pending_clear(window, cx);
     let artifacts = pane.resolved_artifacts(pane.state.read(cx));
     if artifacts.is_empty() {
-        pane.html_live = None;
+        pane.drop_html_live_capturing_thumb(cx);
         return empty_state(
             IconName::LayoutDashboard,
             "Plans, diagrams, documents, and media artifacts will appear here.",
@@ -73,7 +74,7 @@ pub(super) fn render_artifacts(
                 .find(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
         });
     let (Some(sel), false) = (previewable_sel, pane.artifact_explorer.open) else {
-        pane.html_live = None;
+        pane.drop_html_live_capturing_thumb(cx);
         return render_artifact_explorer(pane, &artifacts, previewable_sel.is_some(), p, cx);
     };
     let chat_id = pane
@@ -118,14 +119,26 @@ pub(super) fn render_artifacts(
             active_version,
             pinned_version,
         );
-        (h.finish(), current, marks_key)
+        HtmlLiveTarget {
+            slot_key: h.finish(),
+            source: current,
+            artifact_id: &sel.id,
+            active_version,
+            pinned_version,
+            marks_key,
+            thumb_key: HtmlThumbKey {
+                chat_id: chat_id.clone(),
+                artifact_id: sel.id.clone(),
+                content_hash: hash_artifact_text(current),
+                is_dark: p.is_dark,
+            },
+        }
     });
     let ent = cx.entity().downgrade();
-    let annotations = &pane.artifact_annotations;
     sync_html_live(
         &mut pane.html_live,
         html_target,
-        || AgentRightPane::sandbox_marks(annotations, &sel.id, active_version, pinned_version),
+        &pane.artifact_annotations,
         &pane.state,
         ent,
         window,
@@ -173,7 +186,7 @@ pub(super) fn render_artifacts(
                 Some((_, Err(reason))) => Err(reason.as_str()),
                 None => Err("Sandboxed preview is not running."),
             };
-            let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p);
+            let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
             with_selection_layer(pane, sel, active_version, html, p, cx)
         }
         ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
@@ -210,7 +223,9 @@ pub(super) fn render_artifacts(
         }
     });
 
+    let active_sel = format!("rp-artifact-active-{}", sel.id);
     let body_stack = v_flex()
+        .debug_selector(move || active_sel)
         .flex_1()
         .min_h_0()
         .relative()

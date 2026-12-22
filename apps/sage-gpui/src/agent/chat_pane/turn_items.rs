@@ -15,6 +15,7 @@ use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::annotations::ScopedAnnotationMarks;
 use super::approval_ui::render_resolved_permission_pill;
+use super::artifact_card::ArtifactCardRenderCtx;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{default_tool_expanded, resolve_disclosure};
 use super::error_format::format_turn_error_for_harness;
@@ -57,6 +58,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub resolved_attachments: &'a [Option<Arc<Image>>],
     pub resolved_attachment_names: &'a [Option<String>],
     pub turn_items: &'a [ItemProjection],
+    pub artifact_ctx: ArtifactCardRenderCtx<'a>,
     pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
 }
 
@@ -108,6 +110,7 @@ pub(super) fn render_working_item(
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
                     subagent_ctx: &pane_ref.subagent_ctx,
+                    artifact_ctx: &ctx.artifact_ctx,
                     shell_expanded: sh_open,
                     shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,

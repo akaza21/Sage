@@ -370,16 +370,6 @@ impl BrowserPane {
         }
     }
 
-    pub fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        match &self.surface {
-            EngineSurface::Live(f) => Some(std::sync::Arc::clone(&f.image)),
-            _ => self
-                .last_live_frame
-                .as_ref()
-                .map(|f| std::sync::Arc::clone(&f.image)),
-        }
-    }
-
     pub(super) fn apply_popup_and_new_tabs(
         &self,
         adopted_popups: Vec<super::target_handle::AdoptedPopupHandle>,

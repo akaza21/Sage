@@ -11,6 +11,7 @@ use sage_domain::harness::HarnessDefinition;
 use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
+use super::artifact_card::ArtifactCardRenderCtx;
 use super::header::FindMatch;
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
@@ -95,7 +96,7 @@ fn render_failed_attempts_disclosure(
 ) -> AnyElement {
     let key = format!("{slot_tag}-retries-{turn_id}");
     let label = if count == 1 {
-        "1 failed attempt".to_owned()
+        "1 failed attempt".into()
     } else {
         format!("{count} failed attempts")
     };
@@ -138,16 +139,14 @@ fn render_failed_attempts_disclosure(
             ),
     );
     if open && !attempts.is_empty() {
-        let mut inner = v_flex()
+        let inner = v_flex()
             .flex_1()
             .min_w_0()
             .pl(px(12.0))
             .border_l_1()
             .border_color(palette.hairline)
-            .gap(px(8.0));
-        for el in attempts {
-            inner = inner.child(el);
-        }
+            .gap(px(8.0))
+            .children(attempts);
         col = col.child(h_flex().w_full().min_w_0().pl(px(10.0)).child(inner));
     }
     col.into_any_element()
@@ -170,6 +169,10 @@ pub(super) fn render_chronological_turn_rows(
     pane: &Entity<ChatPane>,
 ) -> Vec<(String, AnyElement)> {
     let slot_tag = pane_ref.slot.tag();
+    let narrow_pane = pane_ref
+        .resize_anchor
+        .measured_width_px()
+        .is_some_and(|w| w < 360.0);
     let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
     let total_turns = chrono_turns.len();
     let retry_folding = compute_retry_folding(&chrono_turns);
@@ -199,13 +202,14 @@ pub(super) fn render_chronological_turn_rows(
         offset += proj.items.as_slice().len();
     }
     // P3-21: precompute per-session suffix turn counts, file-change flags, and next-turn targets in O(n).
-    let mut turns_removed_from = vec![0usize; total_turns];
-    let mut suffix_file_changes = vec![false; total_turns];
-    let mut next_turn_has_target = vec![false; total_turns];
-    let mut sess_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    let mut sess_files: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
-    let mut sess_next_target: std::collections::HashMap<&str, bool> =
-        std::collections::HashMap::new();
+    let (mut turns_removed_from, mut suffix_file_changes, mut next_turn_has_target) = (
+        vec![0usize; total_turns],
+        vec![false; total_turns],
+        vec![false; total_turns],
+    );
+    let mut sess_counts = std::collections::HashMap::<&str, usize>::new();
+    let mut sess_files = std::collections::HashMap::<&str, bool>::new();
+    let mut sess_next_target = std::collections::HashMap::<&str, bool>::new();
     for idx in (0..total_turns).rev() {
         let (_, proj, _) = &chrono_turns[idx];
         let sid = proj.session_id.as_str();
@@ -347,51 +351,55 @@ pub(super) fn render_chronological_turn_rows(
             resolved_attachments: &args.media.attachments[idx],
             resolved_attachment_names: &args.media.attachment_names[idx],
             turn_items: proj.items.as_slice(),
+            artifact_ctx: ArtifactCardRenderCtx {
+                chat_id: args.props.chat_id,
+                catalog: Some(pane_ref.artifact_card_cache.entries()),
+                thumb_cache: Some(&args.state_snap.html_thumb_cache),
+                narrow_pane,
+            },
             annotation_marks: citation_marks.as_ref(),
         }
     };
 
     let mut rows = Vec::with_capacity(total_turns);
-    for display_idx in 0..total_turns {
+    for (display_idx, (vm, proj, from_newest_page)) in chrono_turns.iter().enumerate() {
         if retry_folding.folded_into_next[display_idx] {
             continue;
         }
-        let (vm, proj, from_newest_page) = &chrono_turns[display_idx];
-        let failed_attempts_el =
-            (!retry_folding.prior_attempts[display_idx].is_empty()).then(|| {
-                let prior = &retry_folding.prior_attempts[display_idx];
-                let retry_key = format!("{slot_tag}-retries-{}", proj.id.as_str());
-                let open = pane_ref.expanded_turns.contains(&retry_key);
-                let rendered = if open {
-                    prior
-                        .iter()
-                        .map(|&pidx| {
-                            let (pvm, pproj, _) = &chrono_turns[pidx];
-                            render_turn(
-                                pane_ref,
-                                pvm,
-                                pproj,
-                                &make_ctx(pidx, false, true),
-                                None,
-                                palette,
-                                pane,
-                            )
-                            .into_any_element()
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                render_failed_attempts_disclosure(
-                    slot_tag,
-                    proj.id.as_str(),
-                    prior.len(),
-                    open,
-                    rendered,
-                    pane,
-                    palette,
-                )
-            });
+        let prior = &retry_folding.prior_attempts[display_idx];
+        let failed_attempts_el = (!prior.is_empty()).then(|| {
+            let retry_key = format!("{slot_tag}-retries-{}", proj.id.as_str());
+            let open = pane_ref.expanded_turns.contains(&retry_key);
+            let rendered = if open {
+                prior
+                    .iter()
+                    .map(|&pidx| {
+                        let (pvm, pproj, _) = &chrono_turns[pidx];
+                        render_turn(
+                            pane_ref,
+                            pvm,
+                            pproj,
+                            &make_ctx(pidx, false, true),
+                            None,
+                            palette,
+                            pane,
+                        )
+                        .into_any_element()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            render_failed_attempts_disclosure(
+                slot_tag,
+                proj.id.as_str(),
+                prior.len(),
+                open,
+                rendered,
+                pane,
+                palette,
+            )
+        });
         let is_latest =
             *from_newest_page && display_idx + 1 == total_turns && !args.has_pending_send;
         let el = render_turn(

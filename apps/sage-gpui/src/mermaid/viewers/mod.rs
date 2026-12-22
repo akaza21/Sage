@@ -5,6 +5,7 @@ pub mod csv;
 mod csv_parse;
 pub mod html;
 mod html_sandbox;
+pub mod html_thumb_cache;
 pub mod markdown;
 pub mod media;
 mod media_av;
@@ -23,7 +24,11 @@ pub use csv::{
 pub use html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, SANDBOX_HTTP_CSP,
     SANDBOX_META_CSP, inject_sandbox_csp_with_theme, render_html_preview, sage_theme_tokens_css,
-    validate_html_artifact,
+    should_show_boot_placeholder, validate_html_artifact,
+};
+pub use html_thumb_cache::{
+    HtmlThumbCache, HtmlThumbKey, MAX_HTML_THUMB_ENTRIES, MAX_HTML_THUMB_ENTRY_BYTES,
+    MAX_HTML_THUMB_TOTAL_BYTES,
 };
 pub use markdown::{TocHeading, extract_markdown_toc, render_markdown_viewer};
 pub use media::{

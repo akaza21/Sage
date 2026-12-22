@@ -135,7 +135,7 @@ impl WorkerCtx {
         res: Result<FrameSnapshot, CdpError>,
         is_navigation: bool,
     ) -> bool {
-        match res.map(|snap| LiveFrame::decode(snap, &self.svg)) {
+        match res.map(|snap| LiveFrame::decode(snap, self.is_sandbox, &self.svg)) {
             // The batch holds one frame. A screencast tick (seq 0) must never overwrite a pending
             // navigation/command frame: the pane drops seq-0 frames until that frame made the
             // surface live, so a static page would stay blank until its next repaint.
@@ -266,7 +266,7 @@ impl WorkerCtx {
                 Ok((res, snap)) => {
                     // JJ2: decode frame first and push match count + updated frame atomically in
                     // one outbox batch so the count and page highlights always update together.
-                    match LiveFrame::decode(snap, &self.svg) {
+                    match LiveFrame::decode(snap, self.is_sandbox, &self.svg) {
                         Ok(frame) => {
                             return self.ok(|b| {
                                 b.find = Some((seq, res));

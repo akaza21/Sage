@@ -359,15 +359,23 @@ pub fn write_artifact_file(
     Ok(SaveOutcome::Written)
 }
 
-/// Maps an artifact kind/language to an embedded Lucide icon for the compact header selector.
-pub(crate) fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
-    match (kind, lang) {
-        (_, "mermaid" | "svg") | ("Diagram", _) => AssetIcon::Layers,
-        ("Plan", _) => AssetIcon::ListChecks,
-        ("HTML", _) | (_, "html") => AssetIcon::Globe,
-        ("CSV", _) | (_, "csv" | "tsv") | ("Widget", _) => AssetIcon::LayoutGrid,
-        ("Code", _) | (_, "code") => AssetIcon::Terminal,
-        ("Image", _) | (_, "image" | "png" | "jpg" | "webp") => AssetIcon::Images,
+/// Maps an artifact kind/language to an embedded Lucide icon for headers and inline chat cards.
+pub fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
+    match (
+        kind.trim().to_ascii_lowercase().as_str(),
+        lang.trim().to_ascii_lowercase().as_str(),
+    ) {
+        ("mermaid" | "svg" | "diagram", _) | (_, "mermaid" | "svg") => AssetIcon::Layers,
+        ("plan", _) => AssetIcon::ListChecks,
+        ("html" | "htm", _) | (_, "html" | "htm") => AssetIcon::Globe,
+        ("csv" | "tsv" | "widget", _) | (_, "csv" | "tsv" | "widget") => AssetIcon::LayoutGrid,
+        ("code" | "source", _) | (_, "code") => AssetIcon::Terminal,
+        ("image" | "img" | "video", _)
+        | (
+            _,
+            "image" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "video" | "mp4" | "webm" | "mov",
+        ) => AssetIcon::Images,
+        ("audio", _) | (_, "audio" | "mp3" | "wav" | "ogg" | "flac") => AssetIcon::Volume2,
         _ => AssetIcon::FileText,
     }
 }
@@ -426,7 +434,7 @@ pub(crate) fn comment_badge_label(
     }
 }
 
-pub(crate) fn hash_artifact_text(text: &str) -> u64 {
+pub fn hash_artifact_text(text: &str) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();

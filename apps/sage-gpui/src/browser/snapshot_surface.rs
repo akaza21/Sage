@@ -272,6 +272,8 @@ impl BrowserPane {
             same_document: false,
             scroll_offset: None,
             nav_gen: 1,
+            dark_mode: false,
+            is_blank_frame: false,
         };
         self.current_url = Some(url.into());
         self.set_last_live_frame(Some(frame.clone()), cx);
@@ -335,5 +337,55 @@ impl BrowserPane {
                 }
             });
         }));
+    }
+
+    pub fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        match &self.surface {
+            EngineSurface::Live(f) => Some(std::sync::Arc::clone(&f.image)),
+            _ => self
+                .last_live_frame
+                .as_ref()
+                .map(|f| std::sync::Arc::clone(&f.image)),
+        }
+    }
+
+    pub fn is_surface_live(&self) -> bool {
+        matches!(self.surface, EngineSurface::Live(_))
+    }
+
+    pub fn is_surface_booting(&self) -> bool {
+        matches!(self.surface, EngineSurface::BlankPage)
+    }
+
+    /// Cheap zero-clone `(dark_mode, is_blank_frame)` metadata for the active sandbox frame.
+    pub fn latest_frame_meta(&self) -> Option<(bool, bool)> {
+        if !self.mode.is_artifact_sandbox() {
+            return None;
+        }
+        let frame = match &self.surface {
+            EngineSurface::Live(f) => Some(f),
+            _ => self.last_live_frame.as_ref(),
+        }?;
+        frame.jpeg_bytes.as_ref()?;
+        Some((frame.dark_mode, frame.is_blank_frame))
+    }
+
+    /// Returns the retained CDP JPEG bytes, CSS viewport dimensions, and rendered theme flag for
+    /// sandboxed HTML artifact previews (`None` for regular browser tabs).
+    pub fn latest_frame_jpeg(&self) -> Option<(std::sync::Arc<[u8]>, u32, u32, bool)> {
+        if !self.mode.is_artifact_sandbox() {
+            return None;
+        }
+        let frame = match &self.surface {
+            EngineSurface::Live(f) => Some(f),
+            _ => self.last_live_frame.as_ref(),
+        }?;
+        let bytes = frame.jpeg_bytes.as_ref()?;
+        Some((
+            std::sync::Arc::clone(bytes),
+            frame.viewport_width,
+            frame.viewport_height,
+            frame.dark_mode,
+        ))
     }
 }
