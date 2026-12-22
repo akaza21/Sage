@@ -92,6 +92,16 @@ pub enum SidebarRailTab {
     Archived,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfacePage {
+    #[default]
+    Now,
+    Threads,
+    Projects,
+    Recents,
+    Apps,
+}
+
 /// Sidebar chat grouping mode (`S09`, `S11`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SidebarGroupBy {
@@ -390,9 +400,12 @@ pub struct ImageLightboxState {
 }
 
 /// Single workbench navigation history entry supporting cross-project chats,
-/// Agent sidebar rail views, and Agent <-> Editor mode switches.
+/// Agent sidebar rail views, Surface pages, and level switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavHistoryEntry {
+    Surface {
+        page: SurfacePage,
+    },
     AgentChat {
         project_id: String,
         chat_id: String,

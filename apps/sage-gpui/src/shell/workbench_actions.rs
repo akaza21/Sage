@@ -120,10 +120,7 @@ impl WorkbenchView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |s, cx| {
-            s.sidebar_collapsed = !s.sidebar_collapsed;
-            cx.notify();
-        });
+        self.state.update(cx, |s, cx| s.toggle_sidebar(cx));
     }
 
     pub(super) fn on_toggle_overview(
@@ -158,7 +155,9 @@ impl WorkbenchView {
         self.state.update(cx, |s, cx| {
             let next = match s.window_mode {
                 WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Editor => WorkbenchWindowMode::Agent,
+                WorkbenchWindowMode::Surface | WorkbenchWindowMode::Editor => {
+                    WorkbenchWindowMode::Agent
+                }
             };
             s.set_window_mode(next, cx);
         });

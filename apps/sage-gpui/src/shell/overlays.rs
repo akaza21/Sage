@@ -10,7 +10,6 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{IconName, v_flex};
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::WorkspaceEntry;
 
 use crate::settings::SettingsView;
@@ -198,8 +197,8 @@ impl OverlayHost {
     fn select_chat_match(&self, project_id: String, chat_id: String, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
             s.overlay = None;
-            s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-            s.select_chat_in_project(&project_id, chat_id, cx);
+            s.open_chat_in_agent(&project_id, chat_id, cx);
+            cx.notify();
         });
     }
 

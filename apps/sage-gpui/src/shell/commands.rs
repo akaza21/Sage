@@ -10,14 +10,19 @@ use super::overlays::OverlayHost;
 use super::titlebar;
 
 #[cfg(target_os = "macos")]
-const SHORTCUT_AGENT_MODE: &str = "Cmd+1";
+const SHORTCUT_SURFACE: &str = "Cmd+1";
 #[cfg(not(target_os = "macos"))]
-const SHORTCUT_AGENT_MODE: &str = "Ctrl+1";
+const SHORTCUT_SURFACE: &str = "Ctrl+1";
 
 #[cfg(target_os = "macos")]
-const SHORTCUT_EDITOR_MODE: &str = "Cmd+2";
+const SHORTCUT_AGENT_MODE: &str = "Cmd+2";
 #[cfg(not(target_os = "macos"))]
-const SHORTCUT_EDITOR_MODE: &str = "Ctrl+2";
+const SHORTCUT_AGENT_MODE: &str = "Ctrl+2";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_EDITOR_MODE: &str = "Cmd+3";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_EDITOR_MODE: &str = "Ctrl+3";
 
 #[cfg(target_os = "macos")]
 const SHORTCUT_NEW_CHAT: &str = "Cmd+N";
@@ -69,6 +74,7 @@ pub enum CommandId {
     NewChat,
     SearchChats,
     QuickOpen,
+    SwitchToSurface,
     SwitchToAgent,
     SwitchToEditor,
     ToggleSidebar,
@@ -119,6 +125,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Switch to Agent Mode",
         shortcut: SHORTCUT_AGENT_MODE,
         icon: IconName::Bot,
+    },
+    CommandSpec {
+        id: CommandId::SwitchToSurface,
+        label: "Switch to Surface",
+        shortcut: SHORTCUT_SURFACE,
+        icon: IconName::LayoutDashboard,
     },
     CommandSpec {
         id: CommandId::ToggleSidebar,
@@ -199,6 +211,13 @@ pub fn filter_commands_for_mode(
                         | CommandId::ToggleOverview
                         | CommandId::FindInChat
                 ) | (Some(WorkbenchWindowMode::Agent), CommandId::SwitchToAgent)
+                    | (
+                        Some(WorkbenchWindowMode::Surface),
+                        CommandId::SwitchToSurface
+                            | CommandId::ToggleRightPane
+                            | CommandId::ToggleOverview
+                            | CommandId::FindInChat
+                    )
             );
             mode_ok
                 && (needle.is_empty()
@@ -228,6 +247,11 @@ pub(super) fn execute_command(
                 cx.notify();
             });
         }
+        CommandId::SwitchToSurface => {
+            state.update(cx, |s, cx| {
+                s.set_window_mode(WorkbenchWindowMode::Surface, cx)
+            });
+        }
         CommandId::SwitchToAgent => {
             state.update(cx, |s, cx| {
                 s.set_window_mode(WorkbenchWindowMode::Agent, cx)
@@ -239,10 +263,7 @@ pub(super) fn execute_command(
             });
         }
         CommandId::ToggleSidebar => {
-            state.update(cx, |s, cx| {
-                s.sidebar_collapsed = !s.sidebar_collapsed;
-                cx.notify();
-            });
+            state.update(cx, |s, cx| s.toggle_sidebar(cx));
         }
         CommandId::ToggleRightPane => {
             state.update(cx, |s, cx| {

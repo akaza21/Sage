@@ -5,7 +5,7 @@
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
 #[derive(PartialEq, Eq)]
@@ -13,7 +13,8 @@ pub(super) struct ShellRenderSig {
     mode: WorkbenchWindowMode,
     theme: UiTheme,
     dark_preset: DarkThemePreset,
-    sidebar_collapsed: bool,
+    surface_page: SurfacePage,
+    sidebar_open: bool,
     right_pane_open: bool,
     terminal_open: bool,
     overlay: Option<ActiveOverlay>,
@@ -39,7 +40,8 @@ impl ShellRenderSig {
             mode: s.window_mode,
             theme: s.theme,
             dark_preset: s.dark_preset,
-            sidebar_collapsed: s.sidebar_collapsed,
+            surface_page: s.surface_page,
+            sidebar_open: s.sidebar_open(),
             right_pane_open: s.right_pane_open,
             terminal_open: s.terminal_open,
             overlay: s.overlay,

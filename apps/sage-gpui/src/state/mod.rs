@@ -153,6 +153,8 @@ pub struct WorkbenchState {
     pub agent_right_pane_width: Option<f32>,
     pub editor_tool_rail_width: f32,
     pub sidebar_rail_tab: SidebarRailTab,
+    pub surface_page: SurfacePage,
+    pub surface_rail_open: bool,
     pub sidebar_group_by: SidebarGroupBy,
     pub sidebar_sort_by: SidebarSortBy,
     pub sidebar_show_subtitle: bool,
@@ -322,6 +324,8 @@ impl WorkbenchState {
             agent_right_pane_width: None,
             editor_tool_rail_width: layout.editor_tool_rail_width,
             sidebar_rail_tab: SidebarRailTab::Home,
+            surface_page: SurfacePage::Now,
+            surface_rail_open: false,
             sidebar_group_by: match rail_view.organize {
                 AgentRailOrganize::Project => SidebarGroupBy::Project,
                 AgentRailOrganize::Status => SidebarGroupBy::Status,

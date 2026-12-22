@@ -1,10 +1,10 @@
 //! TitleBar helpers: theme toggle, active titles,
-//! Editor Command Center pill, and `[ Agent | Editor ]` mode radiogroup.
+//! centered search pill, and `[ Surface | Agent | Editor ]` level switch.
 
 use gpui::{
     App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    WindowControlArea, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled,
+    Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
@@ -12,6 +12,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use super::close_guard;
+use crate::platform::label;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
@@ -73,6 +74,8 @@ pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
     }
 }
 
+const PILL_FULL_VIEWPORT_PX: f32 = 1200.0;
+
 /// Optical-size-preserving icon button for the `40px` TitleBar (`28×28`, `rounded(7)`)
 /// using `gpui_component::Button` managed tooltips so labels never stick after click/leave.
 pub(super) fn chrome_icon_btn(
@@ -120,20 +123,41 @@ pub(super) fn svg_chrome_btn(
     )
 }
 
-pub(super) fn render_editor_center(
+pub(super) struct SearchPill {
+    pub text: String,
+    pub shortcut: &'static str,
+    pub opens: ActiveOverlay,
+    pub icon_only: bool,
+}
+
+pub(super) fn render_search_pill(
     state: &Entity<WorkbenchState>,
-    label: String,
+    pill: SearchPill,
+    window: &Window,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let quick_st = state.clone();
+    let SearchPill {
+        text,
+        shortcut,
+        opens,
+        icon_only,
+    } = pill;
+    let search_st = state.clone();
+    let width = if icon_only {
+        28.0
+    } else if window.viewport_size().width < px(PILL_FULL_VIEWPORT_PX) {
+        200.0
+    } else {
+        280.0
+    };
     h_flex()
         .id("titlebar-command-center")
         .occlude()
         .flex_shrink_0()
-        .min_w(px(180.0))
-        .w(px(280.0))
+        .w(px(width))
         .h(px(28.0))
-        .px(px(12.0))
+        .when(!icon_only, |pill| pill.px(px(12.0)))
+        .when(icon_only, |pill| pill.justify_center())
         .gap(px(6.0))
         .items_center()
         .rounded(px(8.0))
@@ -144,8 +168,8 @@ pub(super) fn render_editor_center(
         .hover(move |s| s.bg(palette.fill_soft))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, _, cx| {
-            quick_st.update(cx, |s, cx| {
-                s.overlay = Some(ActiveOverlay::QuickOpen);
+            search_st.update(cx, |s, cx| {
+                s.overlay = Some(opens);
                 cx.notify();
             });
         })
@@ -154,22 +178,25 @@ pub(super) fn render_editor_center(
                 .size(px(14.0))
                 .text_color(palette.text_muted),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.0))
-                .text_color(palette.text_primary)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(crate::platform::label("Cmd+P", "Ctrl+P")),
-        )
+        .labeled(format!("{text} ({shortcut})"))
+        .when(!icon_only, |pill| {
+            pill.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_primary)
+                    .child(text),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_muted)
+                    .child(shortcut),
+            )
+        })
 }
 
 pub(super) fn render_mode_toggle(
@@ -177,29 +204,37 @@ pub(super) fn render_mode_toggle(
     active_mode: WorkbenchWindowMode,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let pill = |id: &'static str, label: &'static str, target: WorkbenchWindowMode| {
-        let active = active_mode == target;
-        let st = state.clone();
-        h_flex()
-            .id(id)
-            .h(px(24.0))
-            .items_center()
-            .px(px(10.0))
-            .rounded_full()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .when(active, |this| {
-                this.bg(palette.seg_active).text_color(palette.text_primary)
-            })
-            .when(!active, |this| {
-                this.text_color(palette.text_muted)
-                    .hover(|s| s.text_color(palette.text_primary))
-            })
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
-            .child(label)
-    };
+    let segment =
+        |id: &'static str, name: &'static str, tip: &'static str, target: WorkbenchWindowMode| {
+            let active = active_mode == target;
+            let st = state.clone();
+            h_flex()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .labeled(tip)
+                .aria_toggled(if active {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .h(px(24.0))
+                .items_center()
+                .px(px(10.0))
+                .rounded_full()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(active, |this| {
+                    this.bg(palette.seg_active).text_color(palette.text_primary)
+                })
+                .when(!active, |this| {
+                    this.text_color(palette.text_muted)
+                        .hover(|s| s.text_color(palette.text_primary))
+                })
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
+                .child(name)
+        };
     h_flex()
         .flex_shrink_0()
         .h(px(28.0))
@@ -210,17 +245,28 @@ pub(super) fn render_mode_toggle(
         .bg(palette.hairline)
         .border_1()
         .border_color(palette.hairline)
-        .child(pill(
+        .child(segment(
+            "mode-toggle-surface",
+            "Surface",
+            label("Surface (Cmd+1)", "Surface (Ctrl+1)"),
+            WorkbenchWindowMode::Surface,
+        ))
+        .child(segment(
             "mode-toggle-agent",
             "Agent",
+            label("Agent (Cmd+2)", "Agent (Ctrl+2)"),
             WorkbenchWindowMode::Agent,
         ))
-        .child(pill(
+        .child(segment(
             "mode-toggle-editor",
             "Editor",
+            label("Editor (Cmd+3)", "Editor (Ctrl+3)"),
             WorkbenchWindowMode::Editor,
         ))
 }
+
+const WINDOW_CONTROL_PX: f32 = 36.0;
+pub(super) const WINDOW_CONTROLS_PX: f32 = WINDOW_CONTROL_PX * 3.0;
 
 pub(super) fn render_window_controls(
     state: &Entity<WorkbenchState>,
@@ -250,7 +296,7 @@ pub(super) fn render_window_controls(
             .id(id)
             .role(gpui::Role::Button)
             .aria_label(label)
-            .w(px(36.0))
+            .w(px(WINDOW_CONTROL_PX))
             .h_full()
             .flex_shrink_0()
             .items_center()

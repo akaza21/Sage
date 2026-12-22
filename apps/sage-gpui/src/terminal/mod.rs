@@ -68,6 +68,7 @@ impl Default for ViewportGeometry {
 
 pub(crate) fn is_terminal_visible_in_ui(state: &WorkbenchState) -> bool {
     match state.window_mode {
+        WorkbenchWindowMode::Surface => false,
         WorkbenchWindowMode::Agent => {
             state.right_pane_open && state.right_pane_lens == RightPaneLens::Terminal
         }
@@ -229,7 +230,8 @@ impl TerminalDock {
             }
             let mode = state.read(cx).window_mode;
             let is_agent = mode == WorkbenchWindowMode::Agent;
-            if is_agent && this.last_mode == WorkbenchWindowMode::Editor {
+            if mode != WorkbenchWindowMode::Editor && this.last_mode == WorkbenchWindowMode::Editor
+            {
                 this.leave_editor_mode(visible);
             }
             this.last_mode = mode;

@@ -118,10 +118,10 @@ impl WorkbenchState {
         true
     }
 
-    /// Opens Settings: modal in Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).
+    /// Opens Settings: modal in Surface and Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         match self.window_mode {
-            WorkbenchWindowMode::Agent => {
+            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
                 self.overlay = Some(ActiveOverlay::SettingsModal);
             }
             WorkbenchWindowMode::Editor => {
