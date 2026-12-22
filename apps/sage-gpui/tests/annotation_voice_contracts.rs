@@ -102,6 +102,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
             AnnotationComposerCallbacks {
                 on_save: Rc::new(move |a, body, _, _| {
                     saved_clone.borrow_mut().push((a, body));
+                    true
                 }),
                 on_cancel: Rc::new(|_, _| {}),
                 on_delete: None,
@@ -404,8 +405,11 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
             quote: "line a\nline b".into(),
             comment: None,
             source_label: Some("Spec.md".into()),
+            message_id: None,
+            artifact_id: Some("spec-1".into()),
             occurrence: 0,
             anchor_pos: None,
+            anchor_scroll_y: None,
         }),
         "Regarding `Spec.md`:\n> line a\n> line b"
     );
@@ -424,8 +428,11 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
                     quote: "bounded queue invariant".into(),
                     comment: None,
                     source_label: Some("AGENTS.md".into()),
+                    message_id: None,
+                    artifact_id: Some("art-agents".into()),
                     occurrence: 0,
                     anchor_pos: None,
+                    anchor_scroll_y: None,
                 },
                 cx,
             )
@@ -440,8 +447,11 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
                     quote: "bounded queue".into(),
                     comment: None,
                     source_label: None,
+                    message_id: Some("item-1".into()),
+                    artifact_id: None,
                     occurrence: 0,
                     anchor_pos: None,
+                    anchor_scroll_y: None,
                 },
                 cx,
             )

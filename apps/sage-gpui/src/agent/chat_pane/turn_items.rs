@@ -13,6 +13,7 @@ use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
+use super::annotations::ScopedAnnotationMarks;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{default_tool_expanded, resolve_disclosure};
@@ -25,7 +26,7 @@ use super::items::{
     render_assistant_markdown, render_info_pill, render_working_markdown,
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
-use super::selectable_md::{AnnotationMarks, ChatScopeSlot, SelectionScope};
+use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
@@ -56,7 +57,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub resolved_attachments: &'a [Option<Arc<Image>>],
     pub resolved_attachment_names: &'a [Option<String>],
     pub turn_items: &'a [ItemProjection],
-    pub annotation_marks: Option<&'a AnnotationMarks>,
+    pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
 }
 
 pub(super) fn render_working_item(
@@ -310,7 +311,7 @@ pub(super) fn render_working_md(
     id: &str,
     text: &str,
     hl: FindHighlight<'_>,
-    annotation_marks: Option<&AnnotationMarks>,
+    annotation_marks: Option<&ScopedAnnotationMarks>,
     p: &SagePalette,
 ) -> AnyElement {
     let tag = pane.slot.tag();

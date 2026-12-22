@@ -1246,6 +1246,7 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         comment: "Confirm with QA".into(),
         meta: "You · Open".into(),
         occurrence,
+        kind: sage_gpui::agent::selectable_md::AnnotationMarkKind::ArtifactComment,
     };
     let mark = |quote: &str| mark_occ("a1", quote, 0);
     // (source, quote, linked source): only plain-prose occurrences become hoverable links.

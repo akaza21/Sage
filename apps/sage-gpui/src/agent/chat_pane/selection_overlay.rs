@@ -1,6 +1,6 @@
 //! Scope-isolated text selection popover (`Comment | Ask Sage | Copy`), floating ChatGPT-parity
-//! comment popover above highlighted transcript text, and live Blue `AnnotationMarks` projection
-//! over staged transcript citation chips.
+//! comment popover above highlighted transcript text, live scroll tracking, and message-scoped
+//! Blue `AnnotationMarks` projection over staged transcript citation chips.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,16 +16,15 @@ use super::super::composer::ComposerView;
 use super::super::resolve_slot_chat_id;
 use super::ChatPane;
 use super::annotations::{
-    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationEditSeed,
-    SelectionPopoverCallbacks, SelectionSource, TextSelectionAnchor, clamp_comment_popover,
-    comment_popover_width, render_selection_popover, stage_citation_chip_in_composer,
+    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationEditSeed, ScopedAnnotationMarks,
+    SelectionPopoverCallbacks, clamp_comment_popover, comment_popover_width,
+    render_selection_popover, stage_citation_chip_in_composer,
 };
 use super::draft::local_selection_anchor;
 use super::selectable_md::{
-    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectionCapture,
-    SelectionScope, scope_container,
+    ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope, scope_container,
 };
-use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{CitationSource, DRAFT_CHAT_KEY, PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, toast};
 
@@ -34,6 +33,11 @@ pub(super) struct ChatSelectionState {
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) transcript_focus: gpui::FocusHandle,
     pub(super) composer: Option<Entity<AnnotationComposerView>>,
+    /// `(message_id, quote, occurrence)` kept visibly Blue while the floating comment card is open.
+    pub(super) pending_highlight: Option<(String, String, usize)>,
+    /// Transcript `scroll_handle.offset().y` when the floating comment card opened (`None` when
+    /// anchored near the composer fallback).
+    pub(super) opened_scroll_y: Option<f32>,
 }
 
 impl ChatSelectionState {
@@ -43,12 +47,16 @@ impl ChatSelectionState {
             body_bounds: Rc::new(Cell::new(Bounds::default())),
             transcript_focus: cx.focus_handle(),
             composer: None,
+            pending_highlight: None,
+            opened_scroll_y: None,
         }
     }
 
     pub(super) fn clear(&mut self) {
         self.active_selection = None;
         self.composer = None;
+        self.pending_highlight = None;
+        self.opened_scroll_y = None;
     }
 }
 
@@ -78,61 +86,54 @@ pub(super) fn wire_composer_citation_edit(
     });
 }
 
-/// Projects staged `CitationSource::Transcript` chips for `chat_key` into live Blue
-/// `AnnotationMarks` so highlighted transcript text shows crisp Blue highlights with click-to-edit.
-/// Returns an empty `AnnotationMarks` when no transcript citations are staged so `SelectableMarkdown`
-/// clears stale Blue ranges immediately after send or delete.
 pub(super) fn transcript_citation_marks(
     state: &WorkbenchState,
     chat_key: &str,
+    pending_highlight: Option<&(String, String, usize)>,
     pane: &Entity<ChatPane>,
-) -> AnnotationMarks {
-    let marks: Vec<AnnotationMark> = state
-        .context_chips_for(chat_key)
-        .iter()
-        .filter_map(|chip| {
-            let meta = chip.citation.as_ref()?;
-            if meta.source != CitationSource::Transcript {
-                return None;
-            }
-            let comment = meta
-                .comment
-                .as_deref()
-                .map(str::trim)
-                .filter(|c| !c.is_empty())
-                .unwrap_or("Quoted in composer")
-                .to_owned();
-            Some(AnnotationMark {
-                id: chip.id.clone(),
-                quote: meta.quote.clone(),
-                comment,
-                meta: "Citation · Click to edit".to_owned(),
-                occurrence: meta.occurrence,
-            })
-        })
-        .collect();
+) -> Option<ScopedAnnotationMarks> {
     let weak = pane.downgrade();
-    AnnotationMarks {
-        marks: Arc::new(marks),
-        on_click: Arc::new(move |chip_id, win, cx| {
-            let id = chip_id.to_owned();
-            let _ = weak.update(cx, |pane, cx| {
-                pane.open_edit_citation_composer(id, win, cx);
-            });
-        }),
-    }
-}
-
-fn pane_viewport_size(bounds: Bounds<Pixels>) -> (f32, f32) {
-    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if bw > 20.0 && bh > 20.0 {
-        (bw, bh)
-    } else {
-        (640.0, 480.0)
-    }
+    let on_click = Arc::new(move |chip_id: &str, win: &mut Window, cx: &mut App| {
+        if chip_id == "__pending__" {
+            return;
+        }
+        let id = chip_id.to_owned();
+        let _ = weak.update(cx, |pane, cx| {
+            pane.open_edit_citation_composer(id, win, cx);
+        });
+    });
+    ScopedAnnotationMarks::for_transcript(state, chat_key, pending_highlight, on_click)
 }
 
 impl ChatPane {
+    pub(super) fn dismiss_composer_if_scrolled_out(&mut self, cx: &mut Context<Self>) {
+        let Some(comp) = self.selection.composer.as_ref() else {
+            return;
+        };
+        let (_, vh) = ScopedAnnotationMarks::pane_viewport_size(self.selection.body_bounds.get());
+        let anchor_y = comp.read(cx).anchor().anchor_y;
+        let cur_scroll_y = f32::from(self.scroll_handle.offset().y);
+        if ScopedAnnotationMarks::live_popover_y(
+            anchor_y,
+            self.selection.opened_scroll_y,
+            cur_scroll_y,
+            vh,
+        )
+        .is_none()
+        {
+            self.state
+                .update(cx, |s, cx| s.cancel_annotation_voice_dictation(cx));
+            self.close_selection_composer(cx);
+        }
+    }
+
+    fn close_selection_composer(&mut self, cx: &mut Context<Self>) {
+        self.selection.composer = None;
+        self.selection.pending_highlight = None;
+        self.selection.opened_scroll_y = None;
+        cx.notify();
+    }
+
     fn open_chat_annotation_composer(
         &mut self,
         capture: SelectionCapture,
@@ -145,15 +146,21 @@ impl ChatPane {
         ActiveSelectionScope::clear_scope(scope, cx);
 
         let (ax, ay, _, _) = local_selection_anchor(&capture, self.selection.body_bounds.get());
-        let occurrence = capture.occurrence.unwrap_or(0);
-        let anchor = TextSelectionAnchor {
-            source: SelectionSource::ChatTranscript,
-            target_id: chat_key.clone(),
-            quote: capture.selected_text,
-            anchor_label: "Transcript".to_owned(),
-            anchor_x: ax,
-            anchor_y: ay,
-        };
+        let (occ, message_id, scroll_y) = (
+            capture.occurrence.unwrap_or(0),
+            capture.source_item_id.clone(),
+            f32::from(self.scroll_handle.offset().y),
+        );
+        self.selection.pending_highlight = message_id
+            .clone()
+            .map(|mid| (mid, capture.selected_text.clone(), occ));
+        self.selection.opened_scroll_y = Some(scroll_y);
+        let anchor = ScopedAnnotationMarks::transcript_anchor(
+            chat_key.clone(),
+            capture.selected_text,
+            ax,
+            ay,
+        );
         let voice_target_id = format!("chat-{}-{chat_key}", self.slot.tag());
         let (ent, state) = (cx.entity().downgrade(), self.state.clone());
         let ent_save = ent.clone();
@@ -164,32 +171,32 @@ impl ChatPane {
                 anchor,
                 AnnotationComposerCallbacks {
                     on_save: Rc::new(move |saved_anchor, comment, _, cx| {
-                        let _ = ent_save.update(cx, |pane, cx| {
-                            let opt_comment = (!comment.trim().is_empty()).then_some(comment);
-                            stage_citation_chip_in_composer(
-                                &pane.state,
-                                Some(&saved_anchor.target_id),
-                                ComposerCitationMeta {
-                                    source: CitationSource::Transcript,
-                                    quote: saved_anchor.quote,
-                                    comment: opt_comment,
-                                    source_label: None,
-                                    occurrence,
-                                    anchor_pos: Some((
-                                        saved_anchor.anchor_x,
-                                        saved_anchor.anchor_y,
-                                    )),
-                                },
-                                cx,
-                            );
-                            pane.selection.composer = None;
-                            cx.notify();
-                        });
+                        ent_save
+                            .update(cx, |pane, cx| {
+                                let opt = (!comment.trim().is_empty()).then_some(comment);
+                                let meta = ScopedAnnotationMarks::transcript_meta(
+                                    saved_anchor.quote,
+                                    opt,
+                                    message_id.clone(),
+                                    occ,
+                                    (saved_anchor.anchor_x, saved_anchor.anchor_y),
+                                    scroll_y,
+                                );
+                                let ok = stage_citation_chip_in_composer(
+                                    &pane.state,
+                                    Some(&saved_anchor.target_id),
+                                    meta,
+                                    cx,
+                                )
+                                .is_some();
+                                if ok {
+                                    pane.close_selection_composer(cx);
+                                }
+                                ok
+                            })
+                            .unwrap_or(false)
                     }),
-                    on_cancel: on_chat(&ent, |pane, _, cx| {
-                        pane.selection.composer = None;
-                        cx.notify();
-                    }),
+                    on_cancel: on_chat(&ent, |pane, _, cx| pane.close_selection_composer(cx)),
                     on_delete: None,
                 },
                 window,
@@ -218,52 +225,58 @@ impl ChatPane {
         let Some(meta) = meta else {
             return;
         };
-        let (vw, vh) = pane_viewport_size(self.selection.body_bounds.get());
-        let (ax, ay) = meta.anchor_pos.unwrap_or((vw * 0.5, (vh - 24.0).max(80.0)));
-        let anchor = TextSelectionAnchor {
-            source: SelectionSource::ChatTranscript,
-            target_id: chat_key.clone(),
-            quote: meta.quote,
-            anchor_label: meta.source_label.unwrap_or_else(|| "Transcript".to_owned()),
-            anchor_x: ax,
-            anchor_y: ay,
-        };
+        if meta.source != CitationSource::Transcript {
+            if let Some(aid) = meta.artifact_id {
+                self.state.update(cx, |s, cx| {
+                    s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id(aid)), cx);
+                });
+            }
+            return;
+        }
+        let (vw, vh) = ScopedAnnotationMarks::pane_viewport_size(self.selection.body_bounds.get());
+        let cur_scroll_y = f32::from(self.scroll_handle.offset().y);
+        let ((ax, ay), track_scroll) = ScopedAnnotationMarks::resolve_edit_anchor(
+            meta.anchor_pos,
+            meta.anchor_scroll_y,
+            cur_scroll_y,
+            vw,
+            vh,
+        );
+        self.selection.pending_highlight = None;
+        self.selection.opened_scroll_y = track_scroll;
+        let anchor = ScopedAnnotationMarks::transcript_anchor(chat_key.clone(), meta.quote, ax, ay);
         let voice_target_id = format!("chat-{}-{chat_key}-edit-{chip_id}", self.slot.tag());
         let (ent, state) = (cx.entity().downgrade(), self.state.clone());
         let (ent_save, ent_del) = (ent.clone(), ent.clone());
-        let (save_key, save_id) = (chat_key.clone(), chip_id.clone());
-        let (del_key, del_id) = (chat_key, chip_id.clone());
+        let (save_key, save_id, del_key, del_id) =
+            (chat_key.clone(), chip_id.clone(), chat_key, chip_id.clone());
+        let seed = AnnotationEditSeed {
+            id: chip_id,
+            initial_comment: meta.comment,
+        };
         let composer = cx.new(|cx| {
             AnnotationComposerView::new_for_edit(
                 state,
                 voice_target_id,
                 anchor,
-                AnnotationEditSeed {
-                    id: chip_id,
-                    initial_comment: meta.comment,
-                },
+                seed,
                 AnnotationComposerCallbacks {
                     on_save: Rc::new(move |_, comment, _, cx| {
                         let _ = ent_save.update(cx, |pane, cx| {
                             let opt = (!comment.trim().is_empty()).then_some(comment);
                             pane.state.update(cx, |s, cx| {
-                                s.update_citation_chip(&save_key, &save_id, opt, cx);
+                                s.update_citation_chip(&save_key, &save_id, opt, cx)
                             });
-                            pane.selection.composer = None;
-                            cx.notify();
+                            pane.close_selection_composer(cx);
                         });
+                        true
                     }),
-                    on_cancel: on_chat(&ent, |pane, _, cx| {
-                        pane.selection.composer = None;
-                        cx.notify();
-                    }),
+                    on_cancel: on_chat(&ent, |pane, _, cx| pane.close_selection_composer(cx)),
                     on_delete: Some(Rc::new(move |_, cx| {
                         let _ = ent_del.update(cx, |pane, cx| {
-                            pane.state.update(cx, |s, cx| {
-                                s.remove_context_chip(&del_key, &del_id, cx);
-                            });
-                            pane.selection.composer = None;
-                            cx.notify();
+                            pane.state
+                                .update(cx, |s, cx| s.remove_context_chip(&del_key, &del_id, cx));
+                            pane.close_selection_composer(cx);
                         });
                     })),
                 },
@@ -296,19 +309,28 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
         .flatten()
         .filter(|cap| cap.scope == scope && !cap.selected_text.is_empty())
         .map(|cap| render_chat_selection_popover(pane_ref, cap, &chat_key, slot_tag, scope, p, cx));
-    let composer_overlay = pane_ref.selection.composer.clone().map(|comp| {
-        let (vw, vh) = pane_viewport_size(pane_ref.selection.body_bounds.get());
+    let composer_overlay = pane_ref.selection.composer.clone().and_then(|comp| {
+        let (vw, vh) =
+            ScopedAnnotationMarks::pane_viewport_size(pane_ref.selection.body_bounds.get());
         let anchor = comp.read(cx).anchor();
-        let width = comment_popover_width(vw);
-        let pos = clamp_comment_popover(anchor.anchor_x, anchor.anchor_y, vw, vh);
-        div()
-            .id(SharedString::from(format!("chat-ann-comp-{slot_tag}")))
-            .absolute()
-            .left(px(pos.left))
-            .top(px(pos.top))
-            .w(px(width))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(comp)
+        let cur_scroll_y = f32::from(pane_ref.scroll_handle.offset().y);
+        let live_y = ScopedAnnotationMarks::live_popover_y(
+            anchor.anchor_y,
+            pane_ref.selection.opened_scroll_y,
+            cur_scroll_y,
+            vh,
+        )?;
+        let pos = clamp_comment_popover(anchor.anchor_x, live_y, vw, vh);
+        Some(
+            div()
+                .id(SharedString::from(format!("chat-ann-comp-{slot_tag}")))
+                .absolute()
+                .left(px(pos.left))
+                .top(px(pos.top))
+                .w(px(comment_popover_width(vw)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(comp),
+        )
     });
     let transcript_fh = pane_ref.selection.transcript_focus.clone();
     let click_fh = transcript_fh.clone();
@@ -351,18 +373,17 @@ fn render_chat_selection_popover(
     cx: &Context<ChatPane>,
 ) -> AnyElement {
     let (ax, ay, vw, vh) = local_selection_anchor(cap, pane_ref.selection.body_bounds.get());
-    let anchor = TextSelectionAnchor {
-        source: SelectionSource::ChatTranscript,
-        target_id: chat_key.to_owned(),
-        quote: cap.selected_text.clone(),
-        anchor_label: "Transcript".to_owned(),
-        anchor_x: ax,
-        anchor_y: ay,
-    };
+    let anchor = ScopedAnnotationMarks::transcript_anchor(
+        chat_key.to_owned(),
+        cap.selected_text.clone(),
+        ax,
+        ay,
+    );
     let ent = cx.entity().downgrade();
     let (cap_c, key_c, key_a) = (cap.clone(), chat_key.to_owned(), chat_key.to_owned());
     let (q_a, q_cp) = (cap.selected_text.clone(), cap.selected_text.clone());
     let occurrence = cap.occurrence.unwrap_or(0);
+    let msg_id = cap.source_item_id.clone();
     render_selection_popover(
         &format!("chat-{slot_tag}"),
         &anchor,
@@ -377,21 +398,16 @@ fn render_chat_selection_popover(
             on_ask_sage: on_chat(&ent, move |pane, _, cx| {
                 pane.selection.active_selection = None;
                 ActiveSelectionScope::clear_scope(scope, cx);
-                if stage_citation_chip_in_composer(
-                    &pane.state,
-                    Some(&key_a),
-                    ComposerCitationMeta {
-                        source: CitationSource::Transcript,
-                        quote: q_a.clone(),
-                        comment: None,
-                        source_label: None,
-                        occurrence,
-                        anchor_pos: Some((ax, ay)),
-                    },
-                    cx,
-                )
-                .is_some()
-                {
+                let scroll_y = f32::from(pane.scroll_handle.offset().y);
+                let meta = ScopedAnnotationMarks::transcript_meta(
+                    q_a.clone(),
+                    None,
+                    msg_id.clone(),
+                    occurrence,
+                    (ax, ay),
+                    scroll_y,
+                );
+                if stage_citation_chip_in_composer(&pane.state, Some(&key_a), meta, cx).is_some() {
                     toast(&pane.state, "Added citation to composer.", false, cx);
                 }
                 cx.notify();

@@ -2,9 +2,9 @@
 //! `■` stop & keep) rendered inside the Annotation Composer while `VoiceTarget::Annotation` is active.
 
 use gpui::{
-    AnyElement, Entity, HighlightStyle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Entity, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
@@ -148,5 +148,84 @@ pub fn render_annotation_voice_strip(
                         .child(div().size(px(8.5)).rounded(px(2.0)).bg(p.text_primary)),
                 ),
         )
+        .into_any_element()
+}
+
+pub(super) struct ComposerIconBtnSpec {
+    pub id: String,
+    pub dbg: &'static str,
+    pub icon: IconName,
+    pub fg: Hsla,
+    pub bg: Option<Hsla>,
+    pub hover: Hsla,
+    pub label: &'static str,
+}
+
+pub(super) fn composer_icon_btn(
+    spec: ComposerIconBtnSpec,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let dbg = spec.dbg;
+    let hover = spec.bg.unwrap_or(spec.hover);
+    h_flex()
+        .id(SharedString::from(spec.id))
+        .debug_selector(move || dbg.into())
+        .size(px(28.0))
+        .rounded_full()
+        .when_some(spec.bg, |d, c| d.bg(c))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .labeled(spec.label)
+        .on_click(on_click)
+        .child(Icon::new(spec.icon).size(px(14.0)).text_color(spec.fg))
+        .into_any_element()
+}
+
+pub(super) struct ComposerPillBtnSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub bg: Option<Hsla>,
+    pub fg: Hsla,
+    pub border: Option<Hsla>,
+    pub hover_bg: Option<Hsla>,
+    pub enabled: bool,
+}
+
+pub(super) fn composer_pill_btn(
+    spec: ComposerPillBtnSpec,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let id = spec.id;
+    let hover_bg = spec.hover_bg;
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .h(px(28.0))
+        .px(px(if spec.bg.is_some() { 14.0 } else { 12.0 }))
+        .rounded_full()
+        .when_some(spec.bg, |d, c| d.bg(c))
+        .when_some(spec.border, |d, c| d.border_1().border_color(c))
+        .items_center()
+        .justify_center()
+        .text_size(px(12.0))
+        .font_weight(if spec.bg.is_some() {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(spec.fg)
+        .labeled(spec.label)
+        .when(spec.enabled, |d| {
+            d.cursor_pointer()
+                .hover(move |s| match hover_bg {
+                    Some(h) => s.bg(h),
+                    None => s.opacity(0.9),
+                })
+                .on_click(on_click)
+        })
+        .when(!spec.enabled, |d| d.opacity(0.4))
+        .child(spec.label)
         .into_any_element()
 }

@@ -15,7 +15,7 @@ use sage_git::LocalBranchList;
 use sage_workbench_store::{DevicePreferences, PullRequestRecord};
 
 use super::branch_menu::{BranchPopoverProps, render_branch_popover};
-use super::citation_chips::render_citations_popover;
+use super::citation_popover::render_citations_popover;
 use super::context_popover::{ContextUsage, render_context_popover};
 use super::dispatch::extract_mention_query;
 use super::inline_popovers::{MentionPopoverProps, render_mention_popover, render_slash_popover};

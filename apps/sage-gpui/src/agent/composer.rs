@@ -8,6 +8,7 @@ mod attachments;
 mod branch_menu;
 mod branch_ops;
 mod citation_chips;
+mod citation_popover;
 mod context_popover;
 pub(crate) mod dispatch;
 mod footer;

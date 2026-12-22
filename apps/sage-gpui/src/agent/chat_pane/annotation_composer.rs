@@ -6,23 +6,24 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
+    App, AppContext as _, Context, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Task, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 pub use super::popover::{
     COMMENT_POPOVER_HEIGHT, COMMENT_POPOVER_MAX_WIDTH, clamp_comment_popover, comment_popover_width,
 };
 pub use super::voice_strip::render_annotation_voice_strip;
+use super::voice_strip::{
+    ComposerIconBtnSpec, ComposerPillBtnSpec, composer_icon_btn, composer_pill_btn,
+};
 use super::{SelectionSource, TextSelectionAnchor};
 use crate::state::{WorkbenchState, append_voice_transcript};
-use crate::ui::Labeled as _;
 
-type SaveAnnotationFn = Rc<dyn Fn(TextSelectionAnchor, String, &mut Window, &mut App)>;
+type SaveAnnotationFn = Rc<dyn Fn(TextSelectionAnchor, String, &mut Window, &mut App) -> bool>;
 type CancelAnnotationFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Callbacks wired by the host pane (Artifact Preview or Chat Transcript).
@@ -45,6 +46,7 @@ pub struct AnnotationComposerView {
     anchor: TextSelectionAnchor,
     editing_id: Option<String>,
     allow_empty_comment: bool,
+    save_error: Option<String>,
     input: Entity<InputState>,
     focus_handle: FocusHandle,
     callbacks: AnnotationComposerCallbacks,
@@ -111,7 +113,6 @@ impl AnnotationComposerView {
             inp.focus(window, cx);
         });
         let focus_handle = cx.focus_handle();
-
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_voice_meter_timer(cx);
             cx.notify();
@@ -122,17 +123,20 @@ impl AnnotationComposerView {
                 window,
                 |this, _, event: &InputEvent, win, cx| match event {
                     InputEvent::PressEnter { .. } => this.submit(win, cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => {
+                        this.save_error = None;
+                        cx.notify();
+                    }
                     _ => {}
                 },
             );
-
         Self {
             state,
             voice_target_id,
             anchor,
             editing_id,
             allow_empty_comment,
+            save_error: None,
             input,
             focus_handle,
             callbacks,
@@ -151,6 +155,10 @@ impl AnnotationComposerView {
 
     pub fn allow_empty_comment(&self) -> bool {
         self.allow_empty_comment
+    }
+
+    pub fn save_error(&self) -> Option<&str> {
+        self.save_error.as_deref()
     }
 
     pub fn voice_target_id(&self) -> &str {
@@ -176,9 +184,14 @@ impl AnnotationComposerView {
             return;
         }
         let (anchor, on_save) = (self.anchor.clone(), Rc::clone(&self.callbacks.on_save));
-        self.input
-            .update(cx, |inp, cx| inp.set_value("", window, cx));
-        (on_save)(anchor, body, window, cx);
+        if (on_save)(anchor, body, window, cx) {
+            self.save_error = None;
+            self.input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+        } else {
+            self.save_error = Some("Maximum 8 citations reached".to_owned());
+            cx.notify();
+        }
     }
 
     fn cancel_active_voice(&mut self, cx: &mut Context<Self>) {
@@ -286,104 +299,81 @@ impl Render for AnnotationComposerView {
         } else {
             "Discard comment"
         };
-
-        let trash_btn = h_flex()
-            .id(SharedString::from(format!("ann-comp-trash-{tid}")))
-            .debug_selector(|| "ann-comp-trash".into())
-            .size(px(28.0))
-            .rounded_full()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .labeled(trash_label)
-            .on_click(cx.listener(|this, _, win, cx| {
-                cx.stop_propagation();
-                this.delete_or_discard(win, cx);
-            }))
-            .child(
-                Icon::new(IconName::Delete)
-                    .size(px(14.0))
-                    .text_color(p.text_muted),
-            );
-
-        let mic_btn = h_flex()
-            .id(SharedString::from(format!("ann-comp-mic-{tid}")))
-            .debug_selector(|| "ann-comp-mic".into())
-            .size(px(28.0))
-            .rounded_full()
-            .when(dictating, |d| d.bg(p.accent_surface))
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(if dictating { p.accent_surface } else { hover }))
-            .labeled("Dictate comment")
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let id = tid.clone();
-                mic_state.update(cx, |s, cx| s.start_annotation_voice_dictation(id, cx));
-            })
-            .child(
-                Icon::new(IconName::Mic)
-                    .size(px(14.0))
-                    .text_color(if dictating {
-                        p.accent_text
-                    } else {
-                        p.text_secondary
-                    }),
-            );
-
-        let cancel_btn = h_flex()
-            .id("ann-comp-cancel")
-            .debug_selector(|| "ann-comp-cancel".into())
-            .h(px(28.0))
-            .px(px(12.0))
-            .rounded_full()
-            .border_1()
-            .border_color(p.hairline_strong)
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.text_primary)
-            .on_click(cx.listener(|this, _, win, cx| {
-                cx.stop_propagation();
-                this.cancel(win, cx);
-            }))
-            .child("Cancel");
-
         let (save_bg, save_fg): (Hsla, Hsla) = if p.is_dark {
             (rgb(0xF4F4F5).into(), rgb(0x111113).into())
         } else {
             (rgb(0x18181B).into(), rgb(0xFFFFFF).into())
         };
-        let save_btn = h_flex()
-            .id("ann-comp-save")
-            .debug_selector(|| "ann-comp-save".into())
-            .h(px(28.0))
-            .px(px(14.0))
-            .rounded_full()
-            .bg(save_bg)
-            .items_center()
-            .justify_center()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(save_fg)
-            .when(can_save, |b| {
-                b.cursor_pointer()
-                    .hover(|s| s.opacity(0.9))
-                    .on_click(cx.listener(|this, _, win, cx| {
-                        cx.stop_propagation();
-                        this.submit(win, cx);
-                    }))
-            })
-            .when(!can_save, |b| b.opacity(0.4))
-            .child("Save");
+
+        let trash_btn = composer_icon_btn(
+            ComposerIconBtnSpec {
+                id: format!("ann-comp-trash-{tid}"),
+                dbg: "ann-comp-trash",
+                icon: IconName::Delete,
+                fg: p.text_muted,
+                bg: None,
+                hover,
+                label: trash_label,
+            },
+            cx.listener(|this, _, win, cx| {
+                cx.stop_propagation();
+                this.delete_or_discard(win, cx);
+            }),
+        );
+        let mic_btn = composer_icon_btn(
+            ComposerIconBtnSpec {
+                id: format!("ann-comp-mic-{tid}"),
+                dbg: "ann-comp-mic",
+                icon: IconName::Mic,
+                fg: if dictating {
+                    p.accent_text
+                } else {
+                    p.text_secondary
+                },
+                bg: dictating.then_some(p.accent_surface),
+                hover,
+                label: "Dictate comment",
+            },
+            move |_, _, cx| {
+                cx.stop_propagation();
+                let id = tid.clone();
+                mic_state.update(cx, |s, cx| s.start_annotation_voice_dictation(id, cx));
+            },
+        );
+        let cancel_btn = composer_pill_btn(
+            ComposerPillBtnSpec {
+                id: "ann-comp-cancel",
+                label: "Cancel",
+                bg: None,
+                fg: p.text_primary,
+                border: Some(p.hairline_strong),
+                hover_bg: Some(hover),
+                enabled: true,
+            },
+            cx.listener(|this, _, win, cx| {
+                cx.stop_propagation();
+                this.cancel(win, cx);
+            }),
+        );
+        let save_btn = composer_pill_btn(
+            ComposerPillBtnSpec {
+                id: "ann-comp-save",
+                label: "Save",
+                bg: Some(save_bg),
+                fg: save_fg,
+                border: None,
+                hover_bg: None,
+                enabled: can_save,
+            },
+            cx.listener(|this, _, win, cx| {
+                cx.stop_propagation();
+                this.submit(win, cx);
+            }),
+        );
 
         let voice_strip = dictating
             .then(|| render_annotation_voice_strip(&self.voice_target_id, &snap, &self.state, &p));
+        let save_err = self.save_error.clone();
 
         v_flex()
             .id(SharedString::from(format!(
@@ -416,6 +406,9 @@ impl Render for AnnotationComposerView {
                     .child(Input::new(&self.input).small().appearance(false)),
             )
             .when_some(voice_strip, |col, strip| col.child(strip))
+            .when_some(save_err, |col, err| {
+                col.child(div().text_size(px(11.0)).text_color(p.danger).child(err))
+            })
             .child(
                 h_flex()
                     .w_full()

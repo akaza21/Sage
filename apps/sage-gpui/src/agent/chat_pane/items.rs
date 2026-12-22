@@ -9,8 +9,9 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::{IconName, h_flex, v_flex};
 
+use super::annotations::ScopedAnnotationMarks;
 use super::format::format_relative_clock;
-use super::selectable_md::{AnnotationMarks, ChatScopeSlot, SelectableMarkdown, SelectionScope};
+use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
 use super::turn_actions::{TurnMessageActions, fork_turn_button, retry_turn_button};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -61,7 +62,7 @@ pub(super) struct AssistantMdProps<'a> {
     pub chat_id: Option<&'a str>,
     pub actions: TurnMessageActions,
     pub hl: FindHighlight<'a>,
-    pub annotation_marks: Option<&'a AnnotationMarks>,
+    pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
 }
 
 pub(super) fn render_assistant_footer(
@@ -142,7 +143,10 @@ pub(super) fn render_assistant_markdown(
     )
     .find_jump_nonce(props.hl.jump_nonce)
     .reveal_in(scroll_handle);
-    if let Some(marks) = props.annotation_marks {
+    if let Some(marks) = props
+        .annotation_marks
+        .and_then(|scoped| scoped.for_block(props.item_id, 0))
+    {
         md = md.annotation_marks(marks.clone());
     }
     let body = div()
@@ -173,7 +177,7 @@ pub(super) struct WorkingMdProps<'a> {
     pub item_id: &'a str,
     pub text: &'a str,
     pub hl: FindHighlight<'a>,
-    pub annotation_marks: Option<&'a AnnotationMarks>,
+    pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
 }
 
 /// Renders an intermediate working Markdown block with optional Find highlight.
@@ -197,7 +201,10 @@ pub(super) fn render_working_markdown(
     )
     .find_jump_nonce(hl.jump_nonce)
     .reveal_in(scroll_handle);
-    if let Some(marks) = props.annotation_marks {
+    if let Some(marks) = props
+        .annotation_marks
+        .and_then(|scoped| scoped.for_block(item_id, 0))
+    {
         md = md.annotation_marks(marks.clone());
     }
     v_flex()

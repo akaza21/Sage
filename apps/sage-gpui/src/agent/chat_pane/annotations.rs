@@ -26,8 +26,8 @@ pub use self::composer::{
     comment_popover_width, render_annotation_voice_strip,
 };
 pub use self::format::{
-    compose_annotations_feedback, format_citation_payload, stage_annotations_feedback_in_composer,
-    stage_citation_chip_in_composer,
+    ScopedAnnotationMarks, compose_annotations_feedback, format_citation_payload,
+    stage_annotations_feedback_in_composer, stage_citation_chip_in_composer,
 };
 pub use self::panel::{AnnotationPanelCallbacks, AnnotationPanelProps, render_annotation_panel};
 pub use self::popover::{

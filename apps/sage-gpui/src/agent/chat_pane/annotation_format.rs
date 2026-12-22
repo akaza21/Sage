@@ -1,10 +1,194 @@
 //! Structured Markdown feedback formatters and composer citation chip staging helpers.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use gpui::{App, Entity};
 
 use super::AnnotationItem;
+use super::marks::{
+    AnnotationMark, AnnotationMarkClick, AnnotationMarkKind, AnnotationMarks, transcript_block_key,
+};
 pub use crate::state::format_citation_payload;
-use crate::state::{ComposerCitationMeta, DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, WorkbenchState};
+
+/// Per-message/segment Blue highlight marks lookup so transcript citations only paint the
+/// exact message block they originated from, with O(1) `None` fast path for unmarked blocks.
+#[derive(Clone, Default)]
+pub struct ScopedAnnotationMarks {
+    by_block: HashMap<String, AnnotationMarks>,
+}
+
+impl ScopedAnnotationMarks {
+    pub fn from_map(by_block: HashMap<String, AnnotationMarks>) -> Self {
+        Self { by_block }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_block.is_empty()
+    }
+
+    pub fn for_block(&self, item_id: &str, seg_idx: usize) -> Option<&AnnotationMarks> {
+        if self.by_block.is_empty() {
+            return None;
+        }
+        let key = transcript_block_key(item_id, seg_idx);
+        self.by_block.get(&key)
+    }
+
+    /// Projects staged `CitationSource::Transcript` chips for `chat_key` plus any active
+    /// pending comment selection into per-block Blue `AnnotationMarks`. Returns `None` in O(1)
+    /// when no marks exist so normal streaming renders incur zero mark-scan overhead.
+    pub fn for_transcript(
+        state: &WorkbenchState,
+        chat_key: &str,
+        pending_highlight: Option<&(String, String, usize)>,
+        on_click: AnnotationMarkClick,
+    ) -> Option<Self> {
+        let mut grouped: HashMap<String, Vec<AnnotationMark>> = HashMap::new();
+        for chip in state.context_chips_for(chat_key) {
+            let Some(meta) = chip.citation.as_ref() else {
+                continue;
+            };
+            if meta.source != CitationSource::Transcript {
+                continue;
+            }
+            let Some(block_key) = meta.message_id.as_ref() else {
+                continue;
+            };
+            let comment = meta
+                .comment
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .unwrap_or("Quoted in composer")
+                .to_owned();
+            grouped
+                .entry(block_key.clone())
+                .or_default()
+                .push(AnnotationMark {
+                    id: chip.id.clone(),
+                    quote: meta.quote.clone(),
+                    comment,
+                    meta: "Citation".to_owned(),
+                    occurrence: meta.occurrence,
+                    kind: AnnotationMarkKind::TranscriptCitation,
+                });
+        }
+        if let Some((block_key, quote, occurrence)) = pending_highlight {
+            grouped
+                .entry(block_key.clone())
+                .or_default()
+                .push(AnnotationMark {
+                    id: "__pending__".to_owned(),
+                    quote: quote.clone(),
+                    comment: "Adding comment…".to_owned(),
+                    meta: "Selected text".to_owned(),
+                    occurrence: *occurrence,
+                    kind: AnnotationMarkKind::PendingHighlight,
+                });
+        }
+        if grouped.is_empty() {
+            return None;
+        }
+        let by_block = grouped
+            .into_iter()
+            .map(|(k, marks)| {
+                (
+                    k,
+                    AnnotationMarks {
+                        marks: Arc::new(marks),
+                        on_click: Arc::clone(&on_click),
+                    },
+                )
+            })
+            .collect();
+        Some(Self { by_block })
+    }
+
+    /// Resolves live anchor coordinates when re-opening a transcript citation chip for editing:
+    /// tracks exact scroll delta while the cited text remains inside the viewport, or falls back
+    /// near the composer when scrolled away so the card never opens at stale coordinates.
+    pub fn resolve_edit_anchor(
+        anchor_pos: Option<(f32, f32)>,
+        anchor_scroll_y: Option<f32>,
+        cur_scroll_y: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> ((f32, f32), Option<f32>) {
+        if let Some(((ax, ay), saved_y)) = anchor_pos.zip(anchor_scroll_y) {
+            let live_y = ay + (cur_scroll_y - saved_y);
+            if live_y >= 24.0 && live_y <= viewport_h - 24.0 {
+                return ((ax, live_y), Some(cur_scroll_y));
+            }
+        }
+        ((viewport_w * 0.5, (viewport_h - 16.0).max(80.0)), None)
+    }
+
+    /// Builds a `ComposerCitationMeta` for a transcript selection capture.
+    pub fn transcript_meta(
+        quote: String,
+        comment: Option<String>,
+        message_id: Option<String>,
+        occurrence: usize,
+        anchor_pos: (f32, f32),
+        scroll_y: f32,
+    ) -> ComposerCitationMeta {
+        ComposerCitationMeta {
+            source: CitationSource::Transcript,
+            quote,
+            comment,
+            source_label: None,
+            message_id,
+            artifact_id: None,
+            occurrence,
+            anchor_pos: Some(anchor_pos),
+            anchor_scroll_y: Some(scroll_y),
+        }
+    }
+
+    /// Returns live Y position for an open floating comment card, or `None` once its highlighted
+    /// text scrolls out of the visible viewport.
+    pub fn live_popover_y(
+        anchor_y: f32,
+        opened_scroll_y: Option<f32>,
+        cur_scroll_y: f32,
+        viewport_h: f32,
+    ) -> Option<f32> {
+        match opened_scroll_y {
+            Some(open_y) => {
+                let y = anchor_y + (cur_scroll_y - open_y);
+                (y >= 8.0 && y <= viewport_h - 8.0).then_some(y)
+            }
+            None => Some(anchor_y),
+        }
+    }
+
+    pub fn pane_viewport_size(bounds: gpui::Bounds<gpui::Pixels>) -> (f32, f32) {
+        let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if bw > 20.0 && bh > 20.0 {
+            (bw, bh)
+        } else {
+            (640.0, 480.0)
+        }
+    }
+
+    pub fn transcript_anchor(
+        chat_key: String,
+        quote: String,
+        ax: f32,
+        ay: f32,
+    ) -> super::TextSelectionAnchor {
+        super::TextSelectionAnchor {
+            source: super::SelectionSource::ChatTranscript,
+            target_id: chat_key,
+            quote,
+            anchor_label: "Transcript".to_owned(),
+            anchor_x: ax,
+            anchor_y: ay,
+        }
+    }
+}
 
 fn push_quoted_comment(out: &mut String, item: &AnnotationItem) {
     for line in item.quote.trim().lines() {

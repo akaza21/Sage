@@ -12,8 +12,9 @@ use gpui::{
 use gpui_component::text::{TextView, TextViewState};
 
 use super::annotations::marks::{
-    AnnotationMark, AnnotationMarks, link_annotation_marks_with_spans, mark_index_from_url,
-    mark_tooltip, occurrence_index_for_range, sync_annotation_mark_highlights,
+    AnnotationMark, AnnotationMarks, clear_annotation_mark_highlights_if_set,
+    link_annotation_marks_with_spans, mark_index_from_url, mark_tooltip,
+    occurrence_index_for_range, sync_annotation_mark_highlights, transcript_block_key,
 };
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{
@@ -147,6 +148,7 @@ impl RenderOnce for SelectableMarkdown {
                 },
             ) as SelectionCaptureCallback
         });
+        let scope_src = text.clone();
         let tv_state = sync_retained_markdown(
             &self.id,
             text,
@@ -160,6 +162,10 @@ impl RenderOnce for SelectableMarkdown {
             window,
             cx,
         );
+        let item_key = self
+            .find_item
+            .as_ref()
+            .map(|(item_id, seg_idx)| transcript_block_key(item_id.as_str(), *seg_idx));
         if let Some((item_id, seg_idx)) = self.find_item {
             RenderedFindRegistry::register_view(
                 self.scope,
@@ -190,8 +196,16 @@ impl RenderOnce for SelectableMarkdown {
                 window,
                 cx,
             );
+        } else {
+            clear_annotation_mark_highlights_if_set(&self.id, &tv_state, window, cx);
         }
-        ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), cx);
+        ActiveSelectionScope::register_view_with_source(
+            self.scope,
+            tv_state.downgrade(),
+            item_key,
+            Some(scope_src),
+            cx,
+        );
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         scope_container(self.id, self.scope, on_selection)
             .w_full()

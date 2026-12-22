@@ -118,6 +118,26 @@ impl ArtifactAnnotationsState {
             .cloned()
             .collect()
     }
+
+    pub(super) fn pending_mark_for(
+        &self,
+        artifact_id: &str,
+        cx: &App,
+    ) -> Option<crate::agent::chat_pane::selectable_md::AnnotationMark> {
+        let a = self.composer.as_ref()?.read(cx).anchor();
+        (a.target_id == artifact_id && !a.quote.trim().is_empty()).then(|| {
+            crate::agent::chat_pane::selectable_md::AnnotationMark {
+                id: "__pending__".to_owned(),
+                quote: a.quote.clone(),
+                comment: "Adding comment…".to_owned(),
+                meta: "Selected text".to_owned(),
+                occurrence: crate::agent::chat_pane::selectable_md::occurrence_from_anchor(
+                    &a.anchor_label,
+                ),
+                kind: crate::agent::chat_pane::selectable_md::AnnotationMarkKind::PendingHighlight,
+            }
+        })
+    }
 }
 
 fn local_anchor(capture: &SelectionCapture, bounds: Bounds<Pixels>) -> (f32, f32, f32, f32) {
@@ -197,7 +217,7 @@ impl AgentRightPane {
             .sandbox_copy_text
             .clone()
             .unwrap_or_else(|| capture.selected_text.clone());
-        let (q_a, t_a, q_cp) = (raw_sel.clone(), sel.title.clone(), raw_sel);
+        let (q_a, t_a, id_a, q_cp) = (raw_sel.clone(), sel.title.clone(), sel.id.clone(), raw_sel);
         render_selection_popover(
             "rp-art",
             &anchor,
@@ -227,8 +247,11 @@ impl AgentRightPane {
                             quote: q_a.clone(),
                             comment: None,
                             source_label: Some(t_a.clone()),
+                            message_id: None,
+                            artifact_id: Some(id_a.clone()),
                             occurrence: 0,
                             anchor_pos: None,
+                            anchor_scroll_y: None,
                         },
                         cx,
                     )
@@ -300,15 +323,17 @@ impl AgentRightPane {
                 anchor,
                 AnnotationComposerCallbacks {
                     on_save: Rc::new(move |saved_anchor, comment, _, cx| {
-                        let _ = ent_save.update(cx, |pane, cx| {
-                            pane.save_artifact_annotation(
-                                saved_anchor,
-                                comment,
-                                active_version,
-                                from_db,
-                                cx,
-                            );
-                        });
+                        ent_save
+                            .update(cx, |pane, cx| {
+                                pane.save_artifact_annotation(
+                                    saved_anchor,
+                                    comment,
+                                    active_version,
+                                    from_db,
+                                    cx,
+                                )
+                            })
+                            .unwrap_or(false)
                     }),
                     on_cancel: on_pane(&ent, |pane, _, cx| {
                         pane.artifact_annotations.composer = None;
@@ -331,9 +356,9 @@ impl AgentRightPane {
         active_version: u32,
         from_db: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.can_enqueue_annotation_db_op(from_db, cx) {
-            return;
+            return false;
         }
         let added = match self.artifact_annotations.store.add(NewAnnotation {
             target_id: anchor.target_id,
@@ -347,7 +372,7 @@ impl AgentRightPane {
             Ok(item) => item,
             Err(msg) => {
                 toast(&self.state, msg, true, cx);
-                return;
+                return false;
             }
         };
         self.artifact_annotations.composer = None;
@@ -355,5 +380,6 @@ impl AgentRightPane {
             self.persist_add_annotation_async(&added, active_version, cx);
         }
         cx.notify();
+        true
     }
 }

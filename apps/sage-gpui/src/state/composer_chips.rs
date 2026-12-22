@@ -191,6 +191,8 @@ impl WorkbenchState {
                 list.iter_mut().find(|c| {
                     c.citation.as_ref().is_some_and(|m| {
                         m.source == meta.source
+                            && m.message_id == meta.message_id
+                            && m.artifact_id == meta.artifact_id
                             && m.quote == meta.quote
                             && m.occurrence == meta.occurrence
                             && m.source_label == meta.source_label
@@ -216,7 +218,7 @@ impl WorkbenchState {
             .get(chat_key)
             .is_some_and(|l| l.len() >= MAX_CONTEXT_CHIPS)
         {
-            self.reject_draft_toast("Context chip limit reached (max 8 per message).", cx);
+            self.reject_draft_toast("Maximum 8 citations reached.", cx);
             return None;
         }
         let id = format!("chip-{}", self.next_chip_id);

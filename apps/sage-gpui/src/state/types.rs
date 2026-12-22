@@ -189,8 +189,15 @@ pub struct ComposerCitationMeta {
     pub quote: String,
     pub comment: Option<String>,
     pub source_label: Option<String>,
+    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) so Blue marks and dedupe
+    /// never collide across distinct assistant messages.
+    pub message_id: Option<String>,
+    /// Source artifact ID for `CitationSource::Artifact` chips so clicking focuses the artifact.
+    pub artifact_id: Option<String>,
     pub occurrence: usize,
     pub anchor_pos: Option<(f32, f32)>,
+    /// Transcript scroll offset when `anchor_pos` was captured (used to detect stale coordinates).
+    pub anchor_scroll_y: Option<f32>,
 }
 
 /// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).

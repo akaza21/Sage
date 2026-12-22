@@ -256,8 +256,12 @@ pub(super) fn render_chronological_turn_rows(
                 });
         later_ok_here || args.state_snap.harness_auth_recovered_after(hid, failed_at)
     };
-    let citation_marks =
-        super::selection_overlay::transcript_citation_marks(args.state_snap, args.chat_key, pane);
+    let citation_marks = super::selection_overlay::transcript_citation_marks(
+        args.state_snap,
+        args.chat_key,
+        pane_ref.selection.pending_highlight.as_ref(),
+        pane,
+    );
     let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| -> TurnRenderCtx<'_> {
         let (vm, proj, _) = chrono_turns[idx];
         let h = turn_harnesses[idx];
@@ -343,7 +347,7 @@ pub(super) fn render_chronological_turn_rows(
             resolved_attachments: &args.media.attachments[idx],
             resolved_attachment_names: &args.media.attachment_names[idx],
             turn_items: proj.items.as_slice(),
-            annotation_marks: Some(&citation_marks),
+            annotation_marks: citation_marks.as_ref(),
         }
     };
 
