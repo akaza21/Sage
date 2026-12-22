@@ -157,7 +157,8 @@ fn quit_question_takes_focus_and_closes_without_quitting(cx: &mut TestAppContext
 
         state.update(vcx, |s, cx| {
             let other = match s.window_mode {
-                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
+                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Surface,
+                WorkbenchWindowMode::Surface => WorkbenchWindowMode::Editor,
                 WorkbenchWindowMode::Editor => WorkbenchWindowMode::Agent,
             };
             s.set_window_mode(other, cx);

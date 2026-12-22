@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, App, Div, Entity, Hsla, InteractiveElement as _, MouseButton, ParentElement as _,
-    Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, hsla,
-    prelude::FluentBuilder as _, px, rgb, svg,
+    Pixels, SharedString, Stateful, Styled as _, div, hsla, prelude::FluentBuilder as _, px, rgb,
+    svg,
 };
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::time::now_millis;
