@@ -247,8 +247,10 @@ impl LoadingAnimView {
                             return false;
                         }
                         v.missed_ticks = v.missed_ticks.saturating_add(1);
-                        v.step = v.step.wrapping_add(1);
-                        cx.notify();
+                        if !cx.reduce_motion() {
+                            v.step = v.step.wrapping_add(1);
+                            cx.notify();
+                        }
                         true
                     })
                     .unwrap_or(false);

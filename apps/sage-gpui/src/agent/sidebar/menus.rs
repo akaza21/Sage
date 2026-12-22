@@ -306,7 +306,7 @@ pub(super) fn run_chat_op(
         }
         ChatOp::CloseSide => state.update(cx, |s, cx| s.close_split_slot(&target.chat_id, cx)),
         ChatOp::Pin => toggle_pin_chat(state, &target.project_id, &target.chat_id, cx),
-        ChatOp::Done => state.update(cx, |s, cx| s.toggle_done_chat(&target.chat_id, cx)),
+        ChatOp::Done => state.update(cx, |s, cx| s.set_done(&target.chat_id, !target.done, cx)),
         ChatOp::CopyTitle => {
             copy_and_toast(state, target.title.clone(), "Copied chat title", cx);
         }

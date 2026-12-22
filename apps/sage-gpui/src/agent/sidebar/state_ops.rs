@@ -17,7 +17,9 @@ pub(super) use super::snapshot::SidebarSnapshot;
 use super::{AgentSidebar, MAX_RAIL_CHATS};
 use crate::popover::{BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds};
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
-use crate::state::{DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, prompt_open_project_folder};
+use crate::state::{
+    DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, open_request_attention, prompt_open_project_folder,
+};
 
 const MAX_BRANCH_PROBED_PROJECTS: usize = 16;
 
@@ -82,7 +84,7 @@ impl AgentSidebar {
         let refresh_gen = self.status_refresh_gen;
 
         self.status_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let (rail_statuses, read_marks, created_at, branches, pinned_apps) = cx
+            let (mut rail_statuses, read_marks, created_at, branches, pinned_apps) = cx
                 .background_executor()
                 .spawn(async move {
                     let pinned = reload_pinned.then(|| runtime.pinned_apps(active_pid.as_deref()));
@@ -132,6 +134,10 @@ impl AgentSidebar {
                     return;
                 }
                 sidebar.status_refresh_task = None;
+                let requests = sidebar.state.read(cx).open_requests.list();
+                for (cid, vm) in &mut rail_statuses {
+                    *vm = vm.with_open_request(open_request_attention(requests, cid));
+                }
                 let first_load = !sidebar.statuses_loaded || !sidebar.read_marks_loaded;
                 if first_load {
                     sidebar.inbox_buckets.clear_pins();

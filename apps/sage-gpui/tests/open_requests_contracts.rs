@@ -1,0 +1,310 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui::{AppContext as _, TestAppContext};
+use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::hex_digest;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::state::{PermissionTarget, WorkbenchState, open_request_attention};
+use sage_gpui::ui::Status;
+use sage_ui_model::RailAttention;
+use uuid::Uuid;
+
+const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
+const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sage-open-requests-{tag}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i64) -> [String; 2] {
+    let (session, turn) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let digest = "a".repeat(64);
+    let mut conn = rt.database().write_connection().unwrap();
+    let tx = conn.transaction().unwrap();
+    tx.execute(
+        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+           external_session_id,capabilities_json,state,residency,legacy,revision,
+           projection_revision,created_at,updated_at)
+         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,'{}','active','hot',0,1,0,1,1)",
+        [project, chat, &session, &digest],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,
+           installed_at) VALUES(?1,?2,?3,1,1)",
+        [project, chat, &session],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+           artifact_digest,started_at) VALUES(?1,?2,?3,1,'running',?4,1)",
+        [project, chat, &session, &digest],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         VALUES(?4,?1,?2,?3,1,1,?4,?5,'correlated',1,?6,?6,IIF(?5='running',NULL,?6))",
+        (project, chat, &session, &turn, state, at),
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
+           item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+         VALUES(?1,?2,?3,1,1,1024,0,0,1024,1)",
+        [project, chat, &session],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT OR IGNORE INTO acp_project_usage(project_id,chat_count,session_count,turn_count,
+           item_count,fact_count,payload_bytes,revision) VALUES(?1,2,2,2,2,0,4096,1)",
+        [project],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    [session, turn]
+}
+
+fn seed_item(
+    rt: &BackendRuntime,
+    chat: &str,
+    [session, turn]: &[String; 2],
+    lifecycle: &str,
+    payload: &str,
+    at: i64,
+) -> String {
+    let id = Uuid::new_v4().to_string();
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
+               payload_digest,revision,created_at,updated_at,terminal_at)
+             SELECT ?1,project_id,id,?3,?4,1,?8,'primary',json_extract(?6,'$.kind'),?5,
+               IIF(?5='started','waitingForApproval',NULL),?1,?6,length(CAST(?6 AS BLOB)),?7,0,
+               ?8,?8,IIF(?5='started',NULL,?8) FROM chats WHERE id=?2",
+            (
+                &id,
+                chat,
+                session,
+                turn,
+                lifecycle,
+                payload,
+                hex_digest(payload.as_bytes()),
+                at,
+            ),
+        )
+        .unwrap();
+    id
+}
+
+fn seed_request(rt: &BackendRuntime, project: &str, chat: &str, payload: &str, at: i64) {
+    let ids = seed_turn(rt, project, chat, "running", 1);
+    let request = seed_item(rt, chat, &ids, "started", payload, at);
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO server_requests(id,project_id,chat_id,session_id,turn_id,runtime_epoch,
+               binding_digest,external_request_id,kind,payload_digest_version,payload_digest,state,
+               normalized_payload_json,revision,created_at,updated_at)
+             VALUES(?5,?1,?2,?3,?4,1,?6,?5,'permission',1,?7,'received',?8,0,?9,?9)",
+            (
+                project,
+                chat,
+                &ids[0],
+                &ids[1],
+                &request,
+                "a".repeat(64),
+                hex_digest(payload.as_bytes()),
+                payload,
+                at,
+            ),
+        )
+        .unwrap();
+}
+
+fn seed_subagent(rt: &BackendRuntime, project: &str, parent: &str) -> String {
+    let child = rt.create_chat(project).unwrap();
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,
+               depth,lifecycle,created_at,updated_at) VALUES(?1,?2,?3,?3,1,'running',1,1)",
+            (&child, project, parent),
+        )
+        .unwrap();
+    child
+}
+
+fn listed(state: &WorkbenchState) -> Vec<String> {
+    let requests = state.open_requests.list().iter();
+    requests
+        .map(|r| r.item.chat_id.as_str().to_owned())
+        .collect()
+}
+
+#[gpui::test]
+fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo_a, repo_b) = (temp_dir("profile"), temp_dir("a"), temp_dir("b"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project_a = rt.create_project(&repo_a).unwrap().project.unwrap().id;
+    let asks_question = rt.create_chat(&project_a).unwrap();
+    let parent = rt.create_chat(&project_a).unwrap();
+    let project_b = rt.create_project(&repo_b).unwrap().project.unwrap().id;
+    let other_project = rt.create_chat(&project_b).unwrap();
+    let child = seed_subagent(&rt, &project_a, &parent);
+    seed_request(&rt, &project_b, &other_project, PERMISSION, 20);
+    seed_request(&rt, &project_a, &asks_question, QUESTION, 10);
+    seed_request(&rt, &project_a, &child, PERMISSION, 30);
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    cx.run_until_parked();
+    let mut answer = state.update(cx, |s, cx| {
+        assert_eq!(listed(s), [&*asks_question, &*other_project, &*child]);
+        let list = s.open_requests.list().clone();
+        for (chat, expected) in [
+            (&asks_question, Some(RailAttention::Input)),
+            (&other_project, Some(RailAttention::Approval)),
+            (&child, Some(RailAttention::Approval)),
+            (&parent, Some(RailAttention::Approval)),
+            (&"another-chat".to_owned(), None),
+        ] {
+            assert_eq!(open_request_attention(&list, chat), expected, "{chat}");
+        }
+
+        for chat in [&other_project, &other_project, &parent] {
+            s.set_done(chat, true, cx);
+        }
+        assert!(s.settled_chat_ids().is_empty());
+        assert!(!s.chat_pages.contains_key(&other_project));
+        let target = PermissionTarget::from_item(&list[1].item).expect("answerable");
+        let first = s.answer_request(&target, PermissionDecision::AllowOnce, None, cx);
+        assert!(
+            s.answer_request(&target, PermissionDecision::DENY, None, cx)
+                .is_none(),
+            "a second answer must be refused while the first is on its way"
+        );
+        first.expect("first answer is sent")
+    });
+    cx.run_until_parked();
+    assert_eq!(answer.try_recv(), Ok(false), "no agent is running");
+    state.update(cx, |s, cx| {
+        assert_eq!(listed(s), [&*asks_question, &*other_project, &*child]);
+        s.runtime
+            .database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE server_requests SET state='declinePending' WHERE chat_id=?1",
+                [&other_project],
+            )
+            .unwrap();
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        assert_eq!(listed(s), [&*asks_question, &*child]);
+        assert_eq!(s.settled_chat_ids(), [other_project].into());
+    });
+    for dir in [profile, repo_a, repo_b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("thread"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [root, fork, unrelated] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
+    let root_ids = seed_turn(&rt, &project, &root, "completed", 10);
+    let fork_ids = seed_turn(&rt, &project, &fork, "completed", 30);
+    let folder: String = {
+        let conn = rt.database().write_connection().unwrap();
+        conn.execute(
+            "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
+               parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+             VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',1)",
+            [&project, &fork, &root, &root_ids[0], &root_ids[1]],
+        )
+        .unwrap();
+        let folder = "SELECT id FROM project_roots WHERE project_id=?1";
+        conn.query_row(folder, [&project], |row| row.get(0))
+            .unwrap()
+    };
+    let subagent = seed_subagent(&rt, &project, &fork);
+    seed_request(&rt, &project, &subagent, PERMISSION, 40);
+    let text = |text: &str| format!(r#"{{"kind":"text","payload":{{"text":"{text}"}}}}"#);
+    let edit = |path: &str, additions: u32| {
+        format!(
+            r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"{path}"}}}},"summary":"{path}","additions":{additions},"deletions":1,"operation":"updated","truncated":false}}}}"#
+        )
+    };
+    seed_item(&rt, &root, &root_ids, "completed", &edit("a.rs", 5), 11);
+    seed_item(&rt, &root, &root_ids, "completed", &text("First"), 12);
+    seed_item(&rt, &fork, &fork_ids, "completed", &edit("a.rs", 2), 31);
+    seed_item(&rt, &fork, &fork_ids, "completed", &edit("b.rs", 1), 32);
+    seed_item(&rt, &fork, &fork_ids, "failed", &edit("c.rs", 9), 33);
+    seed_item(&rt, &fork, &fork_ids, "completed", &text("Second"), 34);
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let ask = |cx: &mut TestAppContext| {
+        state.update(cx, |s, cx| {
+            s.ensure_threads([(&*project, &*root), (&*project, &*unrelated)], cx);
+        });
+        cx.run_until_parked();
+    };
+    let result = |cx: &mut TestAppContext| {
+        state.update(cx, |s, _| {
+            let summary = s.thread_summary(&root).expect("loaded");
+            summary.result.as_ref().map(|result| result.text.clone())
+        })
+    };
+    ask(cx);
+    state.update(cx, |s, _| {
+        let summary = s.thread_summary(&root).expect("loaded");
+        assert_eq!(summary.chat_ids.len(), 3);
+        assert_eq!(summary.changed_file_count, 2);
+        assert_eq!((summary.additions, summary.deletions), (8, 3));
+        let subagents = summary.delegated_subagents.iter();
+        let subagents: Vec<_> = subagents.map(|agent| &agent.subthread_id).collect();
+        assert_eq!(subagents, [&subagent]);
+        assert_eq!(s.thread_status(&root), Some(Status::Running));
+        assert_eq!(s.thread_status(&unrelated), None);
+        assert!(!s.chat_pages.contains_key(&fork));
+    });
+    assert_eq!(result(cx).as_deref(), Some("Second"));
+
+    seed_item(&rt, &fork, &fork_ids, "completed", &text("Third"), 50);
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        s.handle_backend_event(
+            BackendEvent::ProjectionChanged {
+                project_id: project.clone(),
+                chat_id: fork.clone(),
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let status = state.update(cx, |s, _| s.thread_status(&root));
+    assert_eq!(status, Some(Status::NeedsInput));
+    ask(cx);
+    assert_eq!(result(cx).as_deref(), Some("Second"), "one load a second");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(result(cx).as_deref(), Some("Third"));
+    for dir in [profile, repo] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

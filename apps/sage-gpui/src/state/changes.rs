@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use gpui::Hsla;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
-use sage_acp_store::{FileOperation, ItemContent, ToolPresentation};
+use sage_acp_store::{FileOperation, ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
@@ -221,9 +221,30 @@ fn collect_edits_for_single_turn(
     } else {
         total_turns.saturating_sub(t_idx).max(1)
     };
-    let turn_id = turn.id.as_str();
+    let items = turn.items.as_slice();
+    collect_edits_from_items(items, turn_num, turn.id.as_str(), repo_changes, seen, out);
+}
+
+pub(super) fn edited_files_in_turns<'a>(
+    turns: impl IntoIterator<Item = &'a [ItemProjection]>,
+) -> Vec<FileChange> {
+    let (mut seen, mut out) = (HashMap::new(), Vec::new());
+    for items in turns {
+        collect_edits_from_items(items, 0, "", &[], &mut seen, &mut out);
+    }
+    out.into_iter().map(|entry| entry.change).collect()
+}
+
+fn collect_edits_from_items(
+    items: &[ItemProjection],
+    turn_num: usize,
+    turn_id: &str,
+    repo_changes: &[FileChange],
+    seen: &mut HashMap<(String, String), (usize, bool)>,
+    out: &mut Vec<ChatEditedFile>,
+) {
     let mut turn_diff_files: HashSet<(String, String)> = HashSet::new();
-    for item in turn.items.as_slice() {
+    for item in items {
         let ItemContent::FileChangeDiff { changes, .. } = &item.content else {
             continue;
         };
@@ -268,7 +289,7 @@ fn collect_edits_for_single_turn(
             );
         }
     }
-    for item in turn.items.as_slice() {
+    for item in items {
         let ItemContent::ToolCall { presentation, .. } = &item.content else {
             continue;
         };

@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    App, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Size, StatefulInteractiveElement as _, Styled as _,
-    Task, Window, div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, Context, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Size, StatefulInteractiveElement as _, Styled as _, Task, Window,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
@@ -15,7 +15,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 
 use crate::state::{ArchivedUndo, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, modal_card};
 
 pub(super) fn sync_toast_timers<V: 'static>(
     toast_timers: &mut HashMap<u64, Task<()>>,
@@ -72,18 +72,6 @@ pub(super) fn modal_header(
                 ),
         )
         .child(ghost_icon_button("overlay-close-btn", IconName::Close, "Close").on_click(on_close))
-}
-
-pub(super) fn modal_card(width: f32, palette: SagePalette) -> Div {
-    v_flex()
-        .w(px(width))
-        .rounded(px(14.0))
-        .bg(palette.popover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 pub(super) fn palette_row(
@@ -172,7 +160,7 @@ pub(super) fn render_palette_shell(
     palette: SagePalette,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    modal_card(width, palette)
+    modal_card(width, &palette)
         .rounded(px(12.0))
         .max_h(px(460.0))
         .child(modal_header(title, icon, palette, on_close))
@@ -213,7 +201,7 @@ pub(super) fn settings_modal_shell(
         f32::from(viewport.width),
         f32::from(viewport.height),
     );
-    modal_card(modal_w, palette)
+    modal_card(modal_w, &palette)
         .max_w(relative(0.94))
         .h(px(modal_h))
         .max_h(relative(0.92))

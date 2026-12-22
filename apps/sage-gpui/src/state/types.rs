@@ -468,6 +468,7 @@ pub(super) struct AsyncRefreshState {
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,
+    pub threads: super::threads::Threads,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
