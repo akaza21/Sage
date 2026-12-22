@@ -50,7 +50,8 @@ pub(super) struct Threads {
     entries: HashMap<String, ThreadEntry>,
     wanted: HashSet<String>,
     uses: u64,
-    load: Option<(String, Task<()>)>,
+    load: Option<Task<()>>,
+    changed_during_load: HashSet<String>,
     wait: Option<Task<()>>,
 }
 
@@ -65,14 +66,15 @@ struct ThreadEntry {
 
 impl Threads {
     pub(super) fn chat_changed(&mut self, chat_id: &str) {
-        let loading = self.load.as_ref().map(|(thread_id, _)| thread_id);
+        if self.load.is_some() {
+            self.changed_during_load.insert(chat_id.to_owned());
+        }
         for (thread_id, entry) in &mut self.entries {
-            entry.stale |= Some(thread_id) == loading
-                || thread_id == chat_id
+            entry.stale |= thread_id == chat_id
                 || entry
                     .summary
                     .as_ref()
-                    .is_none_or(|summary| summary.chat_ids.iter().any(|id| id == chat_id));
+                    .is_some_and(|summary| summary.chat_ids.iter().any(|id| id == chat_id));
         }
     }
 
@@ -124,9 +126,17 @@ impl Threads {
     }
 
     fn apply(&mut self, thread_id: &str, loaded: Result<Option<ThreadSummary>, String>) -> bool {
+        self.load = None;
+        let changed_chats = std::mem::take(&mut self.changed_during_load);
         let Some(entry) = self.entries.get_mut(thread_id) else {
             return false;
         };
+        if let Ok(Some(summary)) = &loaded
+            && summary.chat_ids.iter().any(|id| changed_chats.contains(id))
+        {
+            entry.stale = true;
+            self.wanted.insert(thread_id.to_owned());
+        }
         let (summary, error) = match loaded {
             Ok(summary) => (summary.map(Arc::new), None),
             Err(error) => {
@@ -199,9 +209,9 @@ impl WorkbenchState {
         entry.stale = false;
         entry.loaded_at = Some(now);
         threads.wanted.remove(&thread_id);
-        let (project_id, loading) = (entry.project_id.clone(), thread_id.clone());
+        let project_id = entry.project_id.clone();
         let runtime = self.runtime.clone();
-        let task = cx.spawn(async move |this, cx| {
+        threads.load = Some(cx.spawn(async move |this, cx| {
             let (thread_id, summary) = cx
                 .background_executor()
                 .spawn(async move {
@@ -211,14 +221,12 @@ impl WorkbenchState {
                 .await;
             let _ = this.update(cx, |state, cx| {
                 let threads = &mut state.async_refresh.threads;
-                threads.load = None;
                 if threads.apply(&thread_id, summary) {
                     cx.notify();
                 }
                 state.load_wanted_threads(cx);
             });
-        });
-        self.async_refresh.threads.load = Some((loading, task));
+        }));
     }
 }
 
