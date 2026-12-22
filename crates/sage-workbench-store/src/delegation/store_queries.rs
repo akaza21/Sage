@@ -98,21 +98,22 @@ pub(crate) fn list_delegated_subthreads_in(
     parent_chat_id: Option<&str>,
     active_only: bool,
 ) -> AppResult<Vec<DelegatedSubthreadSummary>> {
-    let active = "d.lifecycle IN ('queued','starting','running','waiting')";
     let active_clause = if active_only {
-        format!(" AND {active}")
+        " AND d.lifecycle IN ('queued','starting','running','waiting')"
     } else {
-        String::new()
+        ""
     };
-    let (parent_clause, limit) = if parent_chat_id.is_some() {
-        (" AND d.parent_chat_id = ?2", 64)
+    let sql = if parent_chat_id.is_some() {
+        format!(
+            "{SUMMARY_SELECT} WHERE d.project_id = ?1 AND d.parent_chat_id = ?2{active_clause}
+             ORDER BY d.created_at ASC LIMIT 64"
+        )
     } else {
-        ("", 128)
+        format!(
+            "{SUMMARY_SELECT} WHERE d.project_id = ?1{active_clause}
+             ORDER BY d.created_at ASC LIMIT 128"
+        )
     };
-    let sql = format!(
-        "{SUMMARY_SELECT} WHERE d.project_id = ?1{parent_clause}{active_clause}
-         ORDER BY {active} DESC, d.created_at DESC, d.rowid DESC LIMIT {limit}"
-    );
     let mut stmt = connection.prepare(&sql).db()?;
     let rows = if let Some(parent) = parent_chat_id {
         stmt.query_map(params![project_id, parent], map_summary_row)
@@ -120,10 +121,7 @@ pub(crate) fn list_delegated_subthreads_in(
     } else {
         stmt.query_map(params![project_id], map_summary_row).db()?
     };
-    let mut summaries = rows.collect::<Result<Vec<_>, _>>().db()?;
-    summaries.reverse();
-    summaries.sort_by_key(|summary| summary.created_at);
-    Ok(summaries)
+    rows.collect::<Result<Vec<_>, _>>().db()
 }
 
 pub fn get_delegated_subthread(
