@@ -4,11 +4,6 @@
 //   node scripts/gate.mjs fast     policy, layering, rustfmt, and Clippy
 //   node scripts/gate.mjs changed  fast, plus `cargo test --workspace`
 //   node scripts/gate.mjs full     changed, plus `cargo check --release -p sage-gpui`
-//   node scripts/gate.mjs touched --base <branch>
-//                                  only the crates that differ from <branch>:
-//                                  `cargo check` for them and everything built
-//                                  on them, then their own tests. --list only
-//                                  shows the plan. Never a substitute for full.
 //
 // Every step writes its output to work/gate-logs/<step>.log (gitignored) and
 // prints one PASS/FAIL line with timing. The process exits non-zero if any
@@ -76,7 +71,6 @@ function touchedPlan() {
     const files = changedFiles(repo, options.base);
     steps = touchedSteps(files, workspaceCrates(repo));
   } catch (error) {
-    // Git or Cargo has already printed the reason.
     return usageError(error.message);
   }
   for (const { name, command } of steps)
