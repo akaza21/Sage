@@ -312,7 +312,8 @@ impl StandardAcpRuntime {
 
     pub(super) fn loading_session_id(&self) -> Option<&str> {
         self.pending.values().find_map(|pending| match pending {
-            PendingRequest::LoadSession { expected_id } => Some(expected_id.as_str()),
+            PendingRequest::LoadSession { expected_id }
+            | PendingRequest::ResumeSession { expected_id } => Some(expected_id.as_str()),
             _ => None,
         })
     }

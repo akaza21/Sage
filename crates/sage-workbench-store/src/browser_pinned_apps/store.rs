@@ -18,6 +18,7 @@ use super::types::{
 
 const SCHEMA_VERSION: i64 = 2;
 static PINNED_STORE_REV: AtomicU64 = AtomicU64::new(1);
+static OPEN_SERIALIZER: Mutex<()> = Mutex::new(());
 
 fn bump_store_rev() -> u64 {
     PINNED_STORE_REV.fetch_add(1, Ordering::AcqRel) + 1
@@ -208,10 +209,14 @@ impl PinnedAppStore {
 }
 
 fn open_connection(path: &str) -> rusqlite::Result<Connection> {
+    let _open_guard = OPEN_SERIALIZER.lock().unwrap_or_else(|e| e.into_inner());
     let mut conn = Connection::open(path)?;
-    let _: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
+    let mode: String = conn.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        let _: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+    }
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "cache_size", -512)?;
     conn.pragma_update(None, "wal_autocheckpoint", 256)?;
     conn.pragma_update(None, "journal_size_limit", 4_194_304)?;

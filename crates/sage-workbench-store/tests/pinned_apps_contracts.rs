@@ -224,6 +224,18 @@ fn pinned_apps_v2_migration_keeps_newest_last_active_and_concurrent_toggle_seria
         assert_eq!(reader.list_for_project(Some("p1")).unwrap().1.len(), 1);
     }
 
+    // Cold-boot concurrent open on a fresh SQLite DB must wait on busy_timeout before WAL switch.
+    let fresh_db = dir.join("cold-boot-concurrent.sqlite");
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let p = fresh_db.clone();
+            std::thread::spawn(move || PinnedAppStore::open(&p).unwrap().list_for_project(None))
+        })
+        .collect();
+    for h in handles {
+        assert!(h.join().unwrap().unwrap().1.is_empty());
+    }
+
     // W52-P3-1: open() returns Err instead of silently falling back to :memory:.
     let bad_path = dir
         .join("missing-parent")

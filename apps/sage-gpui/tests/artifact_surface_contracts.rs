@@ -1583,20 +1583,36 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
         .center();
     vcx.simulate_click(send_b, Modifiers::default());
     settle(vcx);
-    let draft = state.read_with(vcx, |s, _| {
-        s.composer_drafts.get(&chat_id).cloned().unwrap_or_default()
+    let (draft, chips) = state.read_with(vcx, |s, _| {
+        (
+            s.composer_drafts.get(&chat_id).cloned().unwrap_or_default(),
+            s.composer_context_chips
+                .get(&chat_id)
+                .cloned()
+                .unwrap_or_default(),
+        )
     });
-    assert_eq!(
-        draft.matches("Review feedback on \"Launch plan\"").count(),
-        1,
-        "double-clicking Send on fallback must keep artifact A staged once: {draft:?}"
+    assert!(
+        draft.trim().is_empty(),
+        "fallback Send must stage structured composer chips without pasting raw markdown into textarea: {draft:?}"
     );
     assert_eq!(
-        draft
-            .matches("Review feedback on \"Release notes\"")
+        chips
+            .iter()
+            .filter(|c| c.payload.contains("Review feedback on \"Launch plan\""))
             .count(),
         1,
-        "sending artifact B on fallback must append without replacing artifact A: {draft:?}"
+        "double-clicking Send on fallback must keep artifact A staged once: {:?}",
+        chips.iter().map(|c| &c.label).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        chips
+            .iter()
+            .filter(|c| c.payload.contains("Review feedback on \"Release notes\""))
+            .count(),
+        1,
+        "sending artifact B on fallback must append without replacing artifact A: {:?}",
+        chips.iter().map(|c| &c.label).collect::<Vec<_>>()
     );
     // Poll briefly for the background SQLite persist queue to flush, then reopen BackendRuntime
     // and rebuild WorkbenchView to confirm both occurrence marks and the edit survive restart.
