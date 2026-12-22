@@ -2818,7 +2818,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             cx,
         );
         s.set_theme_and_preset(UiTheme::Dark, DarkThemePreset::Original, None, cx);
-        s.toggle_done_chat(&first_chat, cx);
+        s.set_done(&first_chat, true, cx);
         // Seed real Codex (ReadOnly/WorkspaceWrite) & Claude (Plan/Ask) capabilities from curated defs
         // so `effective_access_mode(true)` resolves Codex Plan -> ReadOnly and survives a harness switch.
         use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};

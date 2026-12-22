@@ -158,7 +158,7 @@ impl SidebarSnapshot {
             pull_requests: state.chat_pull_requests.clone(),
             active_cid: state.active_chat_id.clone(),
             split_pair: state.split_chats.clone(),
-            done_ids: state.done_chat_ids.clone(),
+            done_ids: state.settled_chat_ids(),
             has_overlay: state.overlay.is_some(),
         }
     }

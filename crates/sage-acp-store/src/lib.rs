@@ -133,6 +133,7 @@ pub use store::native_import::{
     HELD_THREADS, ImportedSession, held_threads, import_lister, imported_session, imported_threads,
     install_import,
 };
+pub use store::open_requests::{OpenRequest, load_open_requests};
 pub use store::projection_decode::decode_payload;
 pub use store::projection_delta::{
     ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,

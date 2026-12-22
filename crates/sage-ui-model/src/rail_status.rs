@@ -34,6 +34,17 @@ pub struct ChatRailStatusViewModel {
     pub live: bool,
 }
 
+impl ChatRailStatusViewModel {
+    pub fn with_open_request(self, attention: Option<RailAttention>) -> Self {
+        attention.map_or(self, |attention| Self {
+            status: RailSessionStatus::Waiting,
+            attention: Some(attention),
+            label: "Needs input",
+            live: true,
+        })
+    }
+}
+
 /// Wire envelope combining durable `ChatStatus` with its Rust-projected rail view model.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,7 +129,7 @@ fn rail_label(status: RailSessionStatus, attention: Option<RailAttention>) -> &'
     }
     match status {
         RailSessionStatus::Working => "Working…",
-        RailSessionStatus::Waiting => "Waiting",
+        RailSessionStatus::Waiting => "Needs input",
         RailSessionStatus::Interrupted => "Interrupted",
         RailSessionStatus::Failed => "Failed",
         RailSessionStatus::Complete => "Done",

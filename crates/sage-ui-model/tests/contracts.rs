@@ -256,11 +256,11 @@ fn access_split_and_rail_status_contracts() {
         ),
         (
             Some((T::WaitingApproval, false, false, false)),
-            (S::Waiting, Some(A::Approval), "Waiting", true),
+            (S::Waiting, Some(A::Approval), "Needs input", true),
         ),
         (
             Some((T::WaitingUser, false, false, false)),
-            (S::Waiting, Some(A::Input), "Waiting", true),
+            (S::Waiting, Some(A::Input), "Needs input", true),
         ),
         (
             Some((T::Failed, true, false, false)),
@@ -297,6 +297,12 @@ fn access_split_and_rail_status_contracts() {
         );
         let r = project_chat_rail_status(ts.as_ref());
         assert_eq!((r.status, r.attention, r.label, r.live), exp);
+        assert_eq!(r.with_open_request(None), r);
+        let asked = r.with_open_request(Some(A::Input));
+        assert_eq!(
+            (asked.status, asked.attention, asked.label, asked.live),
+            (S::Waiting, Some(A::Input), "Needs input", true)
+        );
     }
 }
 

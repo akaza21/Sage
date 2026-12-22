@@ -166,6 +166,7 @@ impl AcpService {
         let user_deny_note = decision
             .deny_reason()
             .and_then(|r| sage_acp_protocol::contract::SafeText::new("userDenyNote", r).ok());
+        let host = self.host_for(&owner).map_err(|_| HostError::Intent)?;
         let label = decision.label();
         tracing::info!(
             acp_request_resolved = request_id.as_str(),
@@ -200,9 +201,7 @@ impl AcpService {
             )
             .and_then(|ticket| ticket.blocking_committed())
             .map_err(|_| HostError::RecoveryRequired)?;
-        self.host_for(&owner)
-            .map_err(|_| HostError::Intent)?
-            .resolve_permission(owner, request_id.clone(), decision)?;
+        host.resolve_permission(owner, request_id.clone(), decision)?;
         if let Some(url) = link
             && self
                 .app_host()

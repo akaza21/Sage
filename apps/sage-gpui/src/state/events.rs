@@ -196,6 +196,7 @@ impl WorkbenchState {
         if events.is_empty() {
             return;
         }
+        let redraw = !matches!(events[..], [BackendEvent::OpenRequestsChanged]);
         let mut seen_proj: HashSet<(String, String)> = HashSet::new();
         for event in events {
             if let BackendEvent::ProjectionChanged {
@@ -208,7 +209,9 @@ impl WorkbenchState {
             }
             self.apply_backend_event(event, cx);
         }
-        cx.notify();
+        if redraw {
+            cx.notify();
+        }
     }
 
     pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
@@ -272,6 +275,7 @@ impl WorkbenchState {
                     }
                 }
             }
+            BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
                 if !self.apply_default_agent_to_active_untouched_draft() {
@@ -399,6 +403,7 @@ impl WorkbenchState {
             BackendEvent::Resync => {
                 self.runtime.acp().acknowledge_projection_bootstrap();
                 self.reload_bootstrap();
+                self.refresh_open_requests(cx);
                 let visible = self.visible_chat_ids();
                 for cid in visible {
                     self.drain_queued_prompt_if_idle(&cid, cx);

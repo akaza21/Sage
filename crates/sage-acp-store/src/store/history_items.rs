@@ -248,7 +248,7 @@ fn load_turn_items(
     Ok(LoadedItems { items, more_before })
 }
 
-fn permission(
+pub(super) fn permission(
     row: &rusqlite::Row<'_>,
     item: &ItemRow,
 ) -> Result<
