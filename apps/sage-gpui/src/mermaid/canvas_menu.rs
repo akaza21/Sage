@@ -17,12 +17,12 @@ use super::export::{
     export_diagram_png, export_diagram_png_from_source, export_diagram_svg, export_raw_bytes,
 };
 use crate::popover::{
-    BoundsCell, PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_menu_row,
-    popover_surface, render_anchored_popover,
+    BoundsCell, PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_surface,
+    render_anchored_popover,
 };
 use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{MenuRow, copy_and_toast, menu_separator};
 
 const MENU_WIDTH_PX: f32 = 224.0;
 
@@ -119,27 +119,23 @@ fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Statef
         })
     };
     let png_row = trigger_png.clone();
-    popover_menu_row(
-        SharedString::from(format!("{id_prefix}-download")),
-        Some(IconName::ArrowDown),
-        "Download image",
-        false,
-        &p,
-    )
-    .on_click(move |_, window, cx| png_row(window, cx))
-    .child(
-        format_pill(format!("{id_prefix}-dl-png"), "PNG", p).on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            trigger_png(window, cx);
-        }),
-    )
-    .child(
-        format_pill(format!("{id_prefix}-dl-svg"), "SVG", p).on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            on_close(cx);
-            export_diagram_svg(source.clone(), raw, dark, &stem, wb.clone(), window, cx);
-        }),
-    )
+    MenuRow::new(format!("{id_prefix}-download"), "Download image")
+        .icon(IconName::ArrowDown)
+        .build(&p)
+        .on_click(move |_, window, cx| png_row(window, cx))
+        .child(
+            format_pill(format!("{id_prefix}-dl-png"), "PNG", p).on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                trigger_png(window, cx);
+            }),
+        )
+        .child(
+            format_pill(format!("{id_prefix}-dl-svg"), "SVG", p).on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                on_close(cx);
+                export_diagram_svg(source.clone(), raw, dark, &stem, wb.clone(), window, cx);
+            }),
+        )
 }
 
 /// Renders one unified, anchored `…` actions popover shared by `DiagramCanvas` and `Lightbox`.
@@ -188,17 +184,13 @@ pub(crate) fn render_diagram_actions_menu(
         spec.wb.clone(),
         spec.on_close.clone(),
     );
-    let copy_row = popover_menu_row(
-        SharedString::from(format!("{}-copy", spec.id_prefix)),
-        Some(IconName::Copy),
-        spec.copy_label,
-        false,
-        &p,
-    )
-    .on_click(move |_, _, cx| {
-        copy_close(cx);
-        copy_and_toast(&copy_wb, copy_payload.clone(), copy_msg, cx);
-    });
+    let copy_row = MenuRow::new(format!("{}-copy", spec.id_prefix), spec.copy_label)
+        .icon(IconName::Copy)
+        .build(&p)
+        .on_click(move |_, _, cx| {
+            copy_close(cx);
+            copy_and_toast(&copy_wb, copy_payload.clone(), copy_msg, cx);
+        });
 
     let download_row = match spec.download {
         DiagramDownloadKind::Diagram {
@@ -219,79 +211,63 @@ pub(crate) fn render_diagram_actions_menu(
         DiagramDownloadKind::RenderImage { image, stem } => {
             let (wb, close) = (spec.wb.clone(), spec.on_close.clone());
             Some(
-                popover_menu_row(
-                    SharedString::from(format!("{}-download", spec.id_prefix)),
-                    Some(IconName::ArrowDown),
-                    "Download image",
-                    false,
-                    &p,
-                )
-                .on_click(move |_, window, cx| {
-                    close(cx);
-                    export_diagram_png(image.clone(), &stem, wb.clone(), window, cx);
-                }),
+                MenuRow::new(format!("{}-download", spec.id_prefix), "Download image")
+                    .icon(IconName::ArrowDown)
+                    .build(&p)
+                    .on_click(move |_, window, cx| {
+                        close(cx);
+                        export_diagram_png(image.clone(), &stem, wb.clone(), window, cx);
+                    }),
             )
         }
         DiagramDownloadKind::EncodedImage { image, stem } => {
             let (wb, close) = (spec.wb.clone(), spec.on_close.clone());
             Some(
-                popover_menu_row(
-                    SharedString::from(format!("{}-download", spec.id_prefix)),
-                    Some(IconName::ArrowDown),
-                    "Download image",
-                    false,
-                    &p,
-                )
-                .on_click(move |_, window, cx| {
-                    close(cx);
-                    let name = format!("{stem}.{}", image.format().extension());
-                    export_raw_bytes(
-                        image.bytes().to_vec(),
-                        &name,
-                        "image",
-                        wb.clone(),
-                        window,
-                        cx,
-                    );
-                }),
+                MenuRow::new(format!("{}-download", spec.id_prefix), "Download image")
+                    .icon(IconName::ArrowDown)
+                    .build(&p)
+                    .on_click(move |_, window, cx| {
+                        close(cx);
+                        let name = format!("{stem}.{}", image.format().extension());
+                        export_raw_bytes(
+                            image.bytes().to_vec(),
+                            &name,
+                            "image",
+                            wb.clone(),
+                            window,
+                            cx,
+                        );
+                    }),
             )
         }
         DiagramDownloadKind::None => None,
     };
 
     let mode_row = spec.mode_toggle.map(|(label, on_toggle)| {
-        popover_menu_row(
-            SharedString::from(format!("{}-code", spec.id_prefix)),
-            Some(IconName::File),
-            label,
-            false,
-            &p,
-        )
-        .on_click(move |_, _, cx| on_toggle(cx))
+        MenuRow::new(format!("{}-code", spec.id_prefix), label)
+            .icon(IconName::File)
+            .build(&p)
+            .on_click(move |_, _, cx| on_toggle(cx))
     });
 
     let art_row = spec.artifacts_source.map(|(src_a, close_lightbox)| {
         let (wb_a, close_a) = (spec.wb.clone(), spec.on_close.clone());
-        popover_menu_row(
-            SharedString::from(format!("{}-artifacts", spec.id_prefix)),
-            Some(IconName::PanelRight),
-            "Open in Artifacts",
-            false,
-            &p,
-        )
-        .on_click(move |_, _, cx| {
-            close_a(cx);
-            let target = PendingArtifactFocus::DiagramSource(src_a.clone());
-            wb_a.update(cx, |s, cx| {
-                if close_lightbox {
-                    let _ = s.close_lightbox(cx);
-                }
-                s.open_artifact_in_right_pane(Some(target), cx);
-                if close_lightbox {
-                    s.open_right_pane_lens(RightPaneLens::Artifacts, cx);
-                }
-            });
-        })
+        MenuRow::new(format!("{}-artifacts", spec.id_prefix), "Open in Artifacts")
+            .icon(IconName::PanelRight)
+            .build(&p)
+            .on_click(move |_, _, cx| {
+                close_a(cx);
+                let target = PendingArtifactFocus::DiagramSource(src_a.clone());
+                wb_a.update(cx, |s, cx| {
+                    if close_lightbox {
+                        let _ = s.close_lightbox(cx);
+                    }
+                    s.open_artifact_in_right_pane(Some(target), cx);
+                    if close_lightbox {
+                        s.open_right_pane_lens(RightPaneLens::Artifacts, cx);
+                    }
+                });
+            })
     });
 
     let card = popover_surface(&p)
@@ -299,9 +275,7 @@ pub(crate) fn render_diagram_actions_menu(
         .p(px(4.0))
         .child(copy_row)
         .when_some(download_row, |c, r| c.child(r))
-        .when(has_lower, |c| {
-            c.child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(p.hairline))
-        })
+        .when(has_lower, |c| c.child(menu_separator(&p)))
         .when_some(mode_row, |c, r| c.child(r))
         .when_some(art_row, |c, r| c.child(r))
         .into_any_element();

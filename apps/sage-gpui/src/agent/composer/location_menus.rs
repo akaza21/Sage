@@ -204,69 +204,63 @@ pub(super) fn render_device_popover(
         }
     }
 
-    pop.child(
-        div()
-            .h(px(1.0))
-            .bg(palette.hairline)
-            .my(px(4.0))
-            .mx(px(4.0)),
-    )
-    .child(
-        crate::popover::popover_menu_row_shell(
-            SharedString::from(format!("dev-rename-{slot_tag}")),
-            palette,
-        )
-        .on_click(move |_, _, cx| {
-            rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
-            rename_st.update(cx, |s, cx| {
-                s.open_settings_section(SettingsSection::Appearance, cx);
-            });
-        })
+    pop.child(crate::ui::menu_separator(palette))
         .child(
-            Icon::new(AssetIcon::Pencil)
-                .size(px(13.0))
-                .text_color(palette.text_muted),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.0))
-                .text_color(palette.text_body)
-                .child("Rename this device"),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(palette.text_dim)
-                .child(local_name),
-        ),
-    )
-    .child(
-        h_flex()
-            .h(px(28.0))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .items_center()
+            crate::popover::popover_menu_row_shell(
+                SharedString::from(format!("dev-rename-{slot_tag}")),
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
+                rename_st.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Appearance, cx);
+                });
+            })
             .child(
-                Icon::new(IconName::Plus)
+                Icon::new(AssetIcon::Pencil)
                     .size(px(13.0))
-                    .text_color(palette.text_dim),
+                    .text_color(palette.text_muted),
             )
             .child(
                 div()
                     .flex_1()
                     .text_size(px(12.0))
-                    .text_color(palette.text_dim)
-                    .child("Link remote device…"),
+                    .text_color(palette.text_body)
+                    .child("Rename this device"),
             )
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .text_color(palette.text_dim)
-                    .child("Later"),
+                    .child(local_name),
             ),
-    )
-    .into_any_element()
+        )
+        .child(
+            h_flex()
+                .h(px(28.0))
+                .px(px(8.0))
+                .gap(px(8.0))
+                .items_center()
+                .child(
+                    Icon::new(IconName::Plus)
+                        .size(px(13.0))
+                        .text_color(palette.text_dim),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_dim)
+                        .child("Link remote device…"),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(palette.text_dim)
+                        .child("Later"),
+                ),
+        )
+        .into_any_element()
 }
 
 /// Renders the `@` mention empty prompt when no project is attached, offering a direct
