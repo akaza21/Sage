@@ -8,7 +8,7 @@
 //! 3. `ranked_slash_entries` matches both raw `/slug` queries and friendly display titles while
 //!    preserving the raw command slug on every returned entry.
 
-#[path = "../src/agent/composer/slash_format.rs"]
+#[path = "../../src/agent/composer/slash_format.rs"]
 mod slash_format;
 
 use gpui::AssetSource as _;
