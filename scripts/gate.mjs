@@ -4,6 +4,11 @@
 //   node scripts/gate.mjs fast     policy, layering, rustfmt, and Clippy
 //   node scripts/gate.mjs changed  fast, plus `cargo test --workspace`
 //   node scripts/gate.mjs full     changed, plus `cargo check --release -p sage-gpui`
+//   node scripts/gate.mjs touched --base <branch>
+//                                  only the crates that differ from <branch>:
+//                                  `cargo check` for them and everything built
+//                                  on them, then their own tests. --list only
+//                                  shows the plan. Never a substitute for full.
 //
 // Every step writes its output to work/gate-logs/<step>.log (gitignored) and
 // prints one PASS/FAIL line with timing. The process exits non-zero if any
@@ -14,27 +19,73 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
+import { environmentForGateStep } from "./gate-env.mjs";
 import { plans, stepConfiguration } from "./gate-plan.mjs";
+import {
+  changedFiles,
+  touchedSteps,
+  workspaceCrates,
+} from "./touched-crates.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const logDir = resolve(repo, "work", "gate-logs");
 mkdirSync(logDir, { recursive: true });
 
-const args = process.argv.slice(2);
-const stopOnFail = args.includes("--stop-on-fail");
-const mode = args.find((a) => !a.startsWith("--")) ?? "fast";
-const unknown = args.filter((a) => a.startsWith("-") && a !== "--stop-on-fail");
-if (unknown.length > 0) {
-  console.error(`unknown option ${unknown.join(" ")}; expected --stop-on-fail`);
+const { values: options, positionals } = parseCommandLine();
+const stopOnFail = options["stop-on-fail"];
+const mode = positionals[0] ?? "fast";
+const plan = mode === "touched" ? touchedPlan() : fixedPlan();
+
+function usageError(message) {
+  console.error(message);
   process.exit(2);
 }
-const plan = plans[mode]?.map((name) => ({ name, ...stepConfiguration(name) }));
-if (!plan) {
-  console.error(
-    `unknown mode "${mode}"; expected one of ${Object.keys(plans).join(", ")}`,
-  );
-  process.exit(2);
+
+function parseCommandLine() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        "stop-on-fail": { type: "boolean", default: false },
+        base: { type: "string" },
+        list: { type: "boolean", default: false },
+      },
+    });
+  } catch (error) {
+    return usageError(error.message);
+  }
+}
+
+function fixedPlan() {
+  if (options.base || options.list)
+    usageError("--base and --list only go with touched");
+  if (!Object.hasOwn(plans, mode))
+    usageError(
+      `unknown mode "${mode}"; expected one of ${[...Object.keys(plans), "touched"].join(", ")}`,
+    );
+  return plans[mode].map((name) => ({ name, ...stepConfiguration(name) }));
+}
+
+function touchedPlan() {
+  if (!options.base)
+    usageError("touched needs --base <branch>, the branch to compare with");
+  let steps;
+  try {
+    const files = changedFiles(repo, options.base);
+    steps = touchedSteps(files, workspaceCrates(repo));
+  } catch (error) {
+    // Git or Cargo has already printed the reason.
+    return usageError(error.message);
+  }
+  for (const { name, command } of steps)
+    console.log(`${name}: ${command.join(" ")}`);
+  if (options.list) process.exit(0);
+  return steps.map((step) => ({
+    ...step,
+    env: environmentForGateStep(step.name),
+  }));
 }
 
 const shell = process.platform === "win32";
