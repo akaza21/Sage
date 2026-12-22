@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
-use crate::popover::{bounds_tracker, popover_menu_row, popover_surface};
+use crate::popover::{bounds_tracker, popover_surface};
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 
@@ -15,7 +15,7 @@ use super::BrowserPane;
 use super::clear_data::{clear_site_data_for_origin, origin_of_url};
 use super::omnibox::UrlSecurityKind;
 use super::toolbar::{current_security_kind, render_security_icon};
-use crate::ui::toast;
+use crate::ui::{MenuRow, toast};
 
 pub(super) fn render_site_info_popover(
     pane: &BrowserPane,
@@ -115,13 +115,12 @@ pub(super) fn render_site_info_popover(
             .child(div().h(px(1.0)).mx(px(4.0)).bg(p.hairline))
         })
         .child(
-            popover_menu_row(
+            MenuRow::new(
                 "browser-site-open-settings",
-                Some(IconName::Settings2),
                 "Browser data & history settings…",
-                false,
-                &p,
             )
+            .icon(IconName::Settings2)
+            .build(&p)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.omnibox.site_info_open = false;
                 this.state.update(cx, |s, cx| {

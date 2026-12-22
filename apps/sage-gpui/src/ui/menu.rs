@@ -1,0 +1,228 @@
+use gpui::{
+    Div, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Toggled, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{Icon, IconName, h_flex};
+
+use crate::popover::{popover_menu_row_shell, popover_surface};
+use crate::theme::SagePalette;
+
+pub struct MenuRow {
+    id: SharedString,
+    label: SharedString,
+    icon: Option<Icon>,
+    color: Option<Hsla>,
+    shortcut: Option<SharedString>,
+    checked: Option<bool>,
+    submenu: bool,
+    disabled: bool,
+}
+
+impl MenuRow {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            color: None,
+            shortcut: None,
+            checked: None,
+            submenu: false,
+            disabled: false,
+        }
+    }
+
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub const fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+
+    pub const fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
+    }
+
+    pub const fn submenu(mut self, submenu: bool) -> Self {
+        self.submenu = submenu;
+        self
+    }
+
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn build(self, palette: &SagePalette) -> Stateful<Div> {
+        let base = if self.disabled {
+            h_flex()
+                .id(self.id.clone())
+                .h(px(30.0))
+                .px(px(8.0))
+                .gap(px(8.0))
+                .items_center()
+        } else {
+            popover_menu_row_shell(self.id.clone(), palette)
+        };
+        let label_color = self.label_color(palette);
+        let icon_color = self.icon_color(palette);
+        self.describe(base)
+            .when_some(self.icon, |row, icon| {
+                row.child(icon.size(px(13.0)).text_color(icon_color))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(label_color)
+                    .child(self.label),
+            )
+            .when_some(self.shortcut, |row, keys| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.0))
+                        .text_color(palette.text_muted)
+                        .child(keys),
+                )
+            })
+            .when(self.checked == Some(true), |row| {
+                row.child(
+                    Icon::new(IconName::Check)
+                        .size(px(13.0))
+                        .text_color(palette.accent),
+                )
+            })
+            .when(self.submenu, |row| {
+                row.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(13.0))
+                        .text_color(palette.text_muted),
+                )
+            })
+    }
+
+    pub fn build_compact(self, palette: &SagePalette) -> Stateful<Div> {
+        let label_color = self.label_color(palette);
+        let icon_color = self.icon_color(palette);
+        let hover = palette.row_pressed;
+        let keys_color = if self.disabled {
+            palette.text_disabled
+        } else {
+            palette.text_muted
+        };
+        let base = h_flex()
+            .id(self.id.clone())
+            .h(px(24.0))
+            .pr(px(10.0))
+            .items_center()
+            .rounded(px(6.0))
+            .when(!self.disabled, |row| {
+                row.cursor_pointer().hover(move |s| s.bg(hover))
+            });
+        self.describe(base)
+            .child(
+                h_flex()
+                    .w(px(26.0))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .when_some(self.icon, |slot, icon| {
+                        slot.child(icon.size(px(13.0)).text_color(icon_color))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .text_color(label_color)
+                    .child(self.label),
+            )
+            .when_some(self.shortcut, |row, keys| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .pl(px(32.0))
+                        .text_size(px(12.0))
+                        .text_color(keys_color)
+                        .child(keys),
+                )
+            })
+    }
+
+    fn label_color(&self, palette: &SagePalette) -> Hsla {
+        if self.disabled {
+            palette.text_disabled
+        } else {
+            self.color.unwrap_or(palette.text_body)
+        }
+    }
+
+    fn icon_color(&self, palette: &SagePalette) -> Hsla {
+        if self.disabled {
+            palette.text_disabled
+        } else {
+            self.color.unwrap_or(palette.text_secondary)
+        }
+    }
+
+    fn describe(&self, row: Stateful<Div>) -> Stateful<Div> {
+        let selector = self.id.clone();
+        row.debug_selector(move || selector.to_string())
+            .role(if self.checked.is_some() {
+                Role::MenuItemCheckBox
+            } else {
+                Role::MenuItem
+            })
+            .aria_label(self.label.clone())
+            .when_some(self.shortcut.clone(), |row, keys| {
+                row.aria_keyshortcuts(keys)
+            })
+            .when_some(self.checked, |row, on| row.aria_toggled(Toggled::from(on)))
+    }
+}
+
+pub fn context_menu_surface(palette: &SagePalette) -> Div {
+    popover_surface(palette)
+        .min_w(px(200.0))
+        .p(px(4.0))
+        .rounded(px(8.0))
+}
+
+pub fn menu_separator(palette: &SagePalette) -> Div {
+    div()
+        .h(px(1.0))
+        .mx(px(6.0))
+        .my(px(4.0))
+        .flex_shrink_0()
+        .bg(palette.hairline)
+}
+
+pub fn context_menu_separator(palette: &SagePalette) -> Div {
+    menu_separator(palette)
+        .mx(px(-4.0))
+        .my(px(5.0))
+        .bg(palette.hairline_strong)
+}
+
+pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div {
+    div()
+        .px(px(8.0))
+        .py(px(3.0))
+        .truncate()
+        .text_size(px(11.0))
+        .text_color(palette.text_muted)
+        .child(text.into())
+}

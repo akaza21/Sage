@@ -320,7 +320,7 @@ impl Render for ChatPane {
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
-        let shimmer_phase = (has_live_turn || has_pending_send)
+        let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
         let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);

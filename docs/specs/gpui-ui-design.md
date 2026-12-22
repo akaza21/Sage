@@ -42,6 +42,18 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `brand_antigravity` | `#A78BFA` | `#6441C4` | Antigravity icon & quota ring |
 | `brand_pi` | `#B5B4AC` | `#256D34` | Pi harness icon |
 
+### Shared Parts (`apps/sage-gpui/src/ui/`)
+
+| Part | Use |
+| --- | --- |
+| `Status`, `status_label` | What a thread is doing, always an icon with its word: Needs input, Review, Running, Interrupted, Waiting, Done, Failed. |
+| `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
+| `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach, access and model menus and the sidebar options keep their own rows and captions. |
+| `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
+| `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
+
+"Reduce Motion" in Settings stops springs, spinners, pulses and the chat shimmer. When it is off, Sage follows the operating system's animation setting.
+
 ---
 
 ## 2. Exact Layout & Board-by-Board Spec
