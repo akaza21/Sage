@@ -53,6 +53,7 @@ pub(super) fn enqueue_worker_command(
             | C::SetMuted(_)
             | C::CommentHover(_, _)
             | C::SetConsoleSubscribed(_)
+            | C::SyncSandboxMarks(_)
     ) {
         let tag = std::mem::discriminant(&cmd);
         pending_cmds.retain(|(_, c)| std::mem::discriminant(c) != tag);
@@ -207,7 +208,9 @@ impl WorkerCtx {
                 click_count,
                 capture,
             } => {
-                note_gesture(s);
+                if kind != "mouseMoved" || click_count > 0 {
+                    note_gesture(s);
+                }
                 match s.pointer_event(kind, x, y, click_count, capture) {
                     Ok(Some(snap)) => return self.frame(seq, Ok(snap), false),
                     Ok(None) => return true,
@@ -250,6 +253,12 @@ impl WorkerCtx {
             }
             C::ReadSelection(intent) => match s.read_sandbox_selection() {
                 Ok(text) => return self.ok(|b| b.sandbox_selection = Some((intent, text))),
+                Err(e) if e.is_transport() => e,
+                Err(_) => return true,
+            },
+            C::SyncSandboxMarks(marks) => match s.sync_sandbox_marks(&marks) {
+                Ok(Some(snap)) => return self.frame(0, Ok(snap), false),
+                Ok(None) => return true,
                 Err(e) if e.is_transport() => e,
                 Err(_) => return true,
             },

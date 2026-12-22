@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::ARTIFACTS_MCP_SERVER_NAME;
 
-const SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. ALWAYS call sage_create_artifact with kind 'mermaid', 'svg', or 'html' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode text boxes, and use 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables. Use sage_update_artifact or sage_patch_artifact to publish v2..vN revisions, and sage_list_artifacts / sage_read_artifact to inspect artifacts and unresolved user highlight annotations.";
+const SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. ALWAYS call sage_create_artifact with kind 'mermaid', 'svg', or 'html' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode text boxes, and use 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables. HTML artifacts run offline with auto-synced Light/Dark CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Use sage_update_artifact or sage_patch_artifact to publish v2..vN revisions, and sage_list_artifacts / sage_read_artifact to inspect artifacts and unresolved user highlight annotations.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactsPortError {

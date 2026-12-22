@@ -111,7 +111,12 @@ fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() 
         ARTIFACTS_MCP_SERVER_NAME
     );
     let instructions = init["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.contains("mermaid") && instructions.contains("ASCII"));
+    assert!(
+        instructions.contains("mermaid")
+            && instructions.contains("ASCII")
+            && instructions.contains("--sage-bg")
+            && instructions.contains("--sage-chart-1..6")
+    );
 
     let listed = tcp_rpc(
         &mut tcp,

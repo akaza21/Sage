@@ -37,43 +37,39 @@ pub fn validate_html_artifact(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Wraps validated HTML with a strict sandbox CSP meta tag and returns a `data:text/html;charset=utf-8,...` URI.
-pub fn build_sandboxed_html_data_url(raw: &str) -> Result<String, String> {
-    validate_html_artifact(raw)?;
-    let doc = inject_sandbox_csp(raw);
-    let mut encoded = String::with_capacity(doc.len() + 64);
-    encoded.push_str("data:text/html;charset=utf-8,");
-    for b in doc.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(*b as char);
-        } else {
-            encoded.push_str(&format!("%{:02X}", b));
-        }
-    }
-    Ok(encoded)
+const SAGE_DARK_TOKENS: &str = "--sage-bg:#121213;--sage-surface:#1a1a1b;--sage-fg:#ececed;--sage-muted:#84848a;--sage-border:#222223;--sage-accent:#4b8ce6;--sage-success:#6bb87b;--sage-warning:#e5a43b;--sage-danger:#e05d5d;--sage-chart-1:#4b8ce6;--sage-chart-2:#6bb87b;--sage-chart-3:#e5a43b;--sage-chart-4:#a78bfa;--sage-chart-5:#eb8a60;--sage-chart-6:#38bdf8;--sage-mark-bg:rgba(75,140,230,.24);--sage-mark-hover:rgba(75,140,230,.38);--sage-mark-border:rgba(75,140,230,.72);";
+const SAGE_LIGHT_TOKENS: &str = "--sage-bg:#ffffff;--sage-surface:#f9f9fa;--sage-fg:#111114;--sage-muted:#52525b;--sage-border:#e6e6ea;--sage-accent:#2563eb;--sage-success:#256d34;--sage-warning:#b45309;--sage-danger:#b82e2b;--sage-chart-1:#2563eb;--sage-chart-2:#256d34;--sage-chart-3:#b45309;--sage-chart-4:#6441c4;--sage-chart-5:#c25124;--sage-chart-6:#0284c7;--sage-mark-bg:rgba(59,130,246,.18);--sage-mark-hover:rgba(59,130,246,.30);--sage-mark-border:rgba(37,99,235,.68);";
+const SAGE_SHARED_AND_MARK_CSS: &str = "--sage-radius:8px;--sage-font-sans:\"Google Sans Flex\",system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;--sage-font-mono:\"Cascadia Code\",\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}mark[data-sage-mark-id]{background:var(--sage-mark-bg);color:inherit;border-radius:2px;border-bottom:1.5px solid var(--sage-mark-border);padding:0 1px;cursor:pointer;transition:background .12s ease}mark[data-sage-mark-id]:hover,mark[data-sage-mark-id][data-sage-hover=\"1\"]{background:var(--sage-mark-hover)}#sage-mark-tooltip[data-sage-internal=\"1\"]{position:fixed;z-index:2147483647;pointer-events:none;max-width:260px;padding:6px 9px;border-radius:6px;background:var(--sage-surface);color:var(--sage-fg);border:1px solid var(--sage-border);box-shadow:0 6px 20px rgba(0,0,0,.28);font:500 12px/1.35 var(--sage-font-sans);display:none;white-space:normal;word-break:break-word}#sage-mark-tooltip[data-sage-internal=\"1\"] .sage-mt-meta{margin-top:3px;font:400 10.5px/1.3 var(--sage-font-sans);color:var(--sage-muted)}";
+
+pub fn sage_theme_tokens_css(dark: bool) -> String {
+    let (p, m, a) = if dark {
+        (SAGE_DARK_TOKENS, "light", SAGE_LIGHT_TOKENS)
+    } else {
+        (SAGE_LIGHT_TOKENS, "dark", SAGE_DARK_TOKENS)
+    };
+    format!(":root{{{p}{SAGE_SHARED_AND_MARK_CSS}@media(prefers-color-scheme:{m}){{:root{{{a}}}}}")
 }
 
-/// Strips `<meta http-equiv="refresh">` and child-frame/plugin tags in one pass, then injects `SANDBOX_META_CSP`.
-pub fn inject_sandbox_csp(raw: &str) -> String {
+/// Strips `<meta http-equiv="refresh">` and child-frame/plugin tags, then injects
+/// `SANDBOX_META_CSP` and Sage's `--sage-*` custom properties synced to `dark`.
+pub fn inject_sandbox_csp_with_theme(raw: &str, dark: bool) -> String {
     const BLOCKED: &[&str] = &["iframe", "frame", "frameset", "object", "embed"];
     let cleaned = strip_matching_tags(raw, |name, tag| {
-        if BLOCKED.iter().any(|b| name.eq_ignore_ascii_case(b)) {
-            return true;
-        }
-        if name.eq_ignore_ascii_case("meta") {
-            let lower = tag.to_ascii_lowercase();
-            return lower.contains("http-equiv") && lower.contains("refresh");
-        }
-        false
+        BLOCKED.iter().any(|b| name.eq_ignore_ascii_case(b))
+            || (name.eq_ignore_ascii_case("meta") && {
+                let l = tag.to_ascii_lowercase();
+                l.contains("http-equiv") && l.contains("refresh")
+            })
     });
-    let meta =
-        format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{SANDBOX_META_CSP}\">");
-    if let Some(insert_idx) = find_head_open_end(&cleaned) {
-        format!("{}{meta}{}", &cleaned[..insert_idx], &cleaned[insert_idx..])
-    } else {
-        format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\">{meta}</head><body>{cleaned}</body></html>"
-        )
+    let head = format!(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"{SANDBOX_META_CSP}\"><style id=\"sage-theme-tokens\">{}</style>",
+        sage_theme_tokens_css(dark)
+    );
+    match find_head_open_end(&cleaned) {
+        Some(i) => format!("{}{head}{}", &cleaned[..i], &cleaned[i..]),
+        None => format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\">{head}</head><body>{cleaned}</body></html>"
+        ),
     }
 }
 
@@ -210,39 +206,26 @@ fn handle_preview_request(
     let n = stream.read(&mut req_buf).unwrap_or(0);
     let req_text = String::from_utf8_lossy(&req_buf[..n]);
     let mut lines = req_text.lines();
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let target = parts.next().unwrap_or("");
+    let mut parts = lines.next().unwrap_or("").split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     if !method.eq_ignore_ascii_case("GET") {
-        write_error_response(stream, "405 Method Not Allowed");
-        return;
+        return write_error_response(stream, "405 Method Not Allowed");
     }
     if target != expected_path {
-        write_error_response(stream, "404 Not Found");
-        return;
+        return write_error_response(stream, "404 Not Found");
     }
-    let mut token_ok = false;
-    let mut cross_site = false;
-    for line in lines {
-        if line.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim();
-            let val = v.trim();
-            if key.eq_ignore_ascii_case(ARTIFACT_TOKEN_HEADER) && val == expected_token {
-                token_ok = true;
-            } else if key.eq_ignore_ascii_case("Sec-Fetch-Site")
-                && val.eq_ignore_ascii_case("cross-site")
-            {
-                cross_site = true;
-            }
-        }
+    let (mut token_ok, mut cross_site) = (false, false);
+    for (k, v) in lines
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+    {
+        let (key, val) = (k.trim(), v.trim());
+        token_ok |= key.eq_ignore_ascii_case(ARTIFACT_TOKEN_HEADER) && val == expected_token;
+        cross_site |=
+            key.eq_ignore_ascii_case("Sec-Fetch-Site") && val.eq_ignore_ascii_case("cross-site");
     }
     if !token_ok || cross_site {
-        write_error_response(stream, "403 Forbidden");
-        return;
+        return write_error_response(stream, "403 Forbidden");
     }
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: {SANDBOX_HTTP_CSP}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

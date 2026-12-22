@@ -58,6 +58,8 @@ pub(super) struct ArtifactAnnotationsState {
     /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
     pub(super) focused_id: Option<String>,
     pub(super) focus_nonce: usize,
+    /// Raw browser selection text (`\n`/`\t` preserved) for HTML sandbox Copy / Ask Sage.
+    pub(super) sandbox_copy_text: Option<String>,
 }
 
 const MAX_STAGED_COMPOSER_BLOCKS: usize = 32;
@@ -79,6 +81,7 @@ impl ArtifactAnnotationsState {
             staged_composer_blocks: HashMap::new(),
             focused_id: None,
             focus_nonce: 0,
+            sandbox_copy_text: None,
         }
     }
 
@@ -107,6 +110,7 @@ impl ArtifactAnnotationsState {
         self.deferred_db_sync = false;
         self.staged_composer_blocks.clear();
         self.focused_id = None;
+        self.sandbox_copy_text = None;
     }
 
     pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
@@ -202,11 +206,12 @@ impl AgentRightPane {
         };
         let ent = cx.entity().downgrade();
         let (cap_c, art_c) = (capture.clone(), sel.clone());
-        let (q_a, t_a, q_cp) = (
-            capture.selected_text.clone(),
-            sel.title.clone(),
-            capture.selected_text.clone(),
-        );
+        let raw_sel = self
+            .artifact_annotations
+            .sandbox_copy_text
+            .clone()
+            .unwrap_or_else(|| capture.selected_text.clone());
+        let (q_a, t_a, q_cp) = (raw_sel.clone(), sel.title.clone(), raw_sel);
         render_selection_popover(
             "rp-art",
             &anchor,
@@ -226,6 +231,7 @@ impl AgentRightPane {
                 }),
                 on_ask_sage: on_pane(&ent, move |pane, _, cx| {
                     pane.artifact_editor.active_selection = None;
+                    pane.artifact_annotations.sandbox_copy_text = None;
                     ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
                     quote_selection_to_active_composer(&pane.state, &q_a, Some(&t_a), cx);
                     toast(&pane.state, "Quoted selection in composer.", false, cx);
@@ -233,9 +239,11 @@ impl AgentRightPane {
                 }),
                 on_copy: on_pane(&ent, move |pane, _, cx| {
                     pane.artifact_editor.active_selection = None;
+                    pane.artifact_annotations.sandbox_copy_text = None;
                     ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
                     pane.artifact_editor.open_menu = None;
                     copy_and_toast(&pane.state, q_cp.clone(), "Copied selection.", cx);
+                    cx.notify();
                 }),
             },
         )
@@ -251,6 +259,7 @@ impl AgentRightPane {
     ) {
         self.pin_active_artifact(cx);
         self.artifact_editor.active_selection = None;
+        self.artifact_annotations.sandbox_copy_text = None;
         self.artifact_editor.open_menu = None;
         ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
 

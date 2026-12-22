@@ -7,6 +7,28 @@ const MIN_VIEWPORT_PX: f64 = 240.0;
 const MAX_VIEWPORT_PX: f64 = 2560.0;
 const MAX_PHYSICAL_PX: f64 = 4096.0;
 const RESIZE_SYNC_THRESHOLD_PX: u32 = 4;
+pub const HOVER_MOVE_INTERVAL_MS: u128 = 36;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoverMoveDecision {
+    Ignore,
+    SendNow,
+    DeferTrailing,
+}
+
+pub fn decide_hover_move(
+    visible: bool,
+    frozen: bool,
+    has_worker: bool,
+    blocked: bool,
+    elapsed_ms: Option<u128>,
+) -> HoverMoveDecision {
+    match (visible && !frozen && has_worker && !blocked, elapsed_ms) {
+        (false, _) => HoverMoveDecision::Ignore,
+        (true, Some(ms)) if ms < HOVER_MOVE_INTERVAL_MS => HoverMoveDecision::DeferTrailing,
+        (true, _) => HoverMoveDecision::SendNow,
+    }
+}
 
 /// Physical-pixel-exact CDP viewport metrics (`EE5`).
 ///
@@ -255,6 +277,16 @@ fn fragment_has_sensitive_param(fragment: &str) -> bool {
     })
 }
 
+/// One persisted open annotation mark synced into a sandboxed HTML artifact DOM.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SandboxAnnotationMark {
+    pub id: String,
+    pub quote: String,
+    pub comment: String,
+    pub meta: String,
+    pub occurrence: usize,
+}
+
 /// Isolation config for a locked-down HTML artifact preview browser context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactSandboxConfig {
@@ -292,126 +324,8 @@ impl BrowserPaneMode {
 
 /// Pre-document JS guard injected into sandboxed HTML artifact previews via CDP
 /// `Page.addScriptToEvaluateOnNewDocument` as defense-in-depth alongside CSP `sandbox`,
-/// `Fetch.enable` interception, and `--host-resolver-rules`.
-pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
-  'use strict';
-  const freeze = (obj, prop, value) => {
-    try { Object.defineProperty(obj, prop, { value, writable: false, configurable: false }); } catch (_) {}
-  };
-  const removeApi = (obj, prop) => {
-    if (!obj) return;
-    try { delete obj[prop]; } catch (_) {}
-    freeze(obj, prop, undefined);
-  };
-  const blocked = (name) => () => { throw new TypeError(name + ' is blocked in sandboxed preview'); };
-  freeze(window, 'open', () => null);
-  if (typeof Navigator !== 'undefined' && Navigator.prototype) {
-    freeze(Navigator.prototype, 'sendBeacon', () => false);
-    removeApi(Navigator.prototype, 'getUserMedia');
-    removeApi(Navigator.prototype, 'webkitGetUserMedia');
-    removeApi(Navigator.prototype, 'mozGetUserMedia');
-  }
-  if (typeof MediaDevices !== 'undefined' && MediaDevices.prototype) {
-    removeApi(MediaDevices.prototype, 'getUserMedia');
-    removeApi(MediaDevices.prototype, 'getDisplayMedia');
-  }
-  if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
-    removeApi(navigator.mediaDevices, 'getUserMedia');
-    removeApi(navigator.mediaDevices, 'getDisplayMedia');
-  }
-  freeze(window, 'fetch', blocked('fetch'));
-  freeze(window, 'WebSocket', blocked('WebSocket'));
-  freeze(window, 'EventSource', blocked('EventSource'));
-  for (const rtc of [
-    'RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection',
-    'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate'
-  ]) {
-    removeApi(window, rtc);
-  }
-  const blockFrameAccess = (proto) => {
-    if (!proto) return;
-    try { Object.defineProperty(proto, 'contentWindow', { get: () => null, configurable: false }); } catch (_) {}
-    try { Object.defineProperty(proto, 'contentDocument', { get: () => null, configurable: false }); } catch (_) {}
-  };
-  if (typeof HTMLIFrameElement !== 'undefined') blockFrameAccess(HTMLIFrameElement.prototype);
-  if (typeof HTMLFrameElement !== 'undefined') blockFrameAccess(HTMLFrameElement.prototype);
-  if (typeof HTMLObjectElement !== 'undefined') blockFrameAccess(HTMLObjectElement.prototype);
-  if (typeof HTMLEmbedElement !== 'undefined') blockFrameAccess(HTMLEmbedElement.prototype);
-  const frameTagRe = /<\/?(?:iframe|frame|frameset|object|embed)\b[^>]*>/gi;
-  const scrubHtml = (s) => (typeof s === 'string' && frameTagRe.test(s)) ? s.replace(frameTagRe, '') : s;
-  if (typeof Element !== 'undefined' && Element.prototype) {
-    for (const prop of ['innerHTML', 'outerHTML']) {
-      const desc = Object.getOwnPropertyDescriptor(Element.prototype, prop);
-      if (desc && typeof desc.set === 'function') {
-        try {
-          Object.defineProperty(Element.prototype, prop, {
-            get: desc.get,
-            set(v) { desc.set.call(this, scrubHtml(v == null ? '' : String(v))); },
-            configurable: false
-          });
-        } catch (_) {}
-      }
-    }
-    const origAdj = Element.prototype.insertAdjacentHTML;
-    if (typeof origAdj === 'function') {
-      freeze(Element.prototype, 'insertAdjacentHTML', function(pos, html) {
-        return origAdj.call(this, pos, scrubHtml(String(html)));
-      });
-    }
-  }
-  if (typeof Document !== 'undefined' && Document.prototype) {
-    const blockedTags = { iframe: 1, frame: 1, frameset: 1, object: 1, embed: 1 };
-    const origCreate = Document.prototype.createElement;
-    if (typeof origCreate === 'function') {
-      freeze(Document.prototype, 'createElement', function(tag, opts) {
-        if (typeof tag === 'string' && blockedTags[tag.toLowerCase()]) {
-          throw new TypeError('child frame elements are blocked in sandboxed preview');
-        }
-        return origCreate.call(this, tag, opts);
-      });
-    }
-    const origCreateNS = Document.prototype.createElementNS;
-    if (typeof origCreateNS === 'function') {
-      freeze(Document.prototype, 'createElementNS', function(ns, tag, opts) {
-        if (typeof tag === 'string' && blockedTags[tag.toLowerCase()]) {
-          throw new TypeError('child frame elements are blocked in sandboxed preview');
-        }
-        return origCreateNS.call(this, ns, tag, opts);
-      });
-    }
-    for (const m of ['write', 'writeln']) {
-      const origW = Document.prototype[m];
-      if (typeof origW === 'function') {
-        freeze(Document.prototype, m, function(...args) {
-          return origW.apply(this, args.map((a) => scrubHtml(String(a))));
-        });
-      }
-    }
-  }
-  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
-    freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
-  }
-  if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype) {
-    freeze(HTMLFormElement.prototype, 'submit', () => {});
-    freeze(HTMLFormElement.prototype, 'requestSubmit', () => {});
-  }
-  document.addEventListener('submit', (e) => {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  }, true);
-  const blockNavClick = (e) => {
-    const a = e.target && e.target.closest ? e.target.closest('a[href],area[href]') : null;
-    if (!a) return;
-    const href = (a.getAttribute('href') || '').trim();
-    const target = (a.getAttribute('target') || '').trim().toLowerCase();
-    if (!href.startsWith('#') || (target && target !== '_self')) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
-  };
-  document.addEventListener('click', blockNavClick, true);
-  document.addEventListener('auxclick', blockNavClick, true);
-})();"#;
+/// `form-action 'none'`, `Fetch.enable` interception, and `--host-resolver-rules`.
+pub const ARTIFACT_SANDBOX_GUARD_JS: &str = include_str!("sandbox_guard.js");
 
 /// Returns `true` only when a CDP-intercepted request in artifact sandbox mode is a `GET`
 /// for the exact pre-authorized ephemeral preview URL.
@@ -461,35 +375,25 @@ pub fn sandbox_fetch_command(
     if cdp_msg["method"].as_str() != Some("Fetch.requestPaused") {
         return None;
     }
-    let request_id = cdp_msg
-        .pointer("/params/requestId")
-        .and_then(Value::as_str)?;
-    let url = cdp_msg
-        .pointer("/params/request/url")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let method = cdp_msg
-        .pointer("/params/request/method")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if is_sandbox_request_allowed(config, url, method) {
-        Some(("Fetch.continueRequest", json!({ "requestId": request_id })))
-    } else {
-        // W56: reply 204 No Content to blocked top-level Document navigations so Chromium cancels
-        // the navigation without replacing the active sandboxed artifact with an error page.
-        if cdp_msg
-            .pointer("/params/resourceType")
-            .and_then(Value::as_str)
-            == Some("Document")
-        {
-            return Some((
-                "Fetch.fulfillRequest",
-                json!({ "requestId": request_id, "responseCode": 204, "responseHeaders": [] }),
-            ));
-        }
-        Some((
-            "Fetch.failRequest",
-            json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
-        ))
+    let ptr = |p| cdp_msg.pointer(p).and_then(Value::as_str);
+    let request_id = ptr("/params/requestId")?;
+    if is_sandbox_request_allowed(
+        config,
+        ptr("/params/request/url").unwrap_or(""),
+        ptr("/params/request/method").unwrap_or(""),
+    ) {
+        return Some(("Fetch.continueRequest", json!({ "requestId": request_id })));
     }
+    // W56: reply 204 No Content to blocked top-level Document navigations so Chromium cancels
+    // the navigation without replacing the active sandboxed artifact with an error page.
+    if ptr("/params/resourceType") == Some("Document") {
+        return Some((
+            "Fetch.fulfillRequest",
+            json!({ "requestId": request_id, "responseCode": 204, "responseHeaders": [] }),
+        ));
+    }
+    Some((
+        "Fetch.failRequest",
+        json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
+    ))
 }

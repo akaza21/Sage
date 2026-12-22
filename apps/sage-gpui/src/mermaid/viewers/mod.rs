@@ -21,7 +21,7 @@ pub use csv::{
 };
 pub use html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, SANDBOX_HTTP_CSP,
-    SANDBOX_META_CSP, build_sandboxed_html_data_url, inject_sandbox_csp, render_html_preview,
+    SANDBOX_META_CSP, inject_sandbox_csp_with_theme, render_html_preview, sage_theme_tokens_css,
     validate_html_artifact,
 };
 pub use markdown::{TocHeading, extract_markdown_toc, render_markdown_viewer};

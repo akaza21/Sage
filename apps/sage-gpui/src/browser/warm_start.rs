@@ -13,7 +13,7 @@ use super::cdp_input::KeyInputSpec;
 use super::dom_scripts::AutofillOutcome;
 use super::preview_fallback::BrowserNavError;
 use super::target_handle::AdoptedPopupHandle;
-use super::viewport_hygiene::ArtifactSandboxConfig;
+use super::viewport_hygiene::{ArtifactSandboxConfig, SandboxAnnotationMark};
 
 #[derive(Default)]
 pub(super) enum EngineSurface {
@@ -88,6 +88,7 @@ pub(super) enum WorkerCommand {
     Key(KeyInputSpec),
     InsertText(String),
     ReadSelection(SelectionIntent),
+    SyncSandboxMarks(Vec<SandboxAnnotationMark>),
     Find {
         query: String,
         step: i32,
