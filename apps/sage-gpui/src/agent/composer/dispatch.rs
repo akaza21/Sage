@@ -16,9 +16,9 @@ pub use dispatch_model::{HarnessAccessSwitchOutcome, resolve_harness_switch_acce
 use super::inline_popovers::{SlashAction, parse_sage_builtin_slash};
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::runtime::SlashCommandEntry;
+pub(super) use crate::state::compose_prompt;
 use crate::state::{
-    ActiveOverlay, ComposerAttachment, ComposerContextChip, DRAFT_CHAT_KEY, LoadedChat,
-    PendingSendSnapshot, RightPaneLens, WorkbenchState,
+    ActiveOverlay, DRAFT_CHAT_KEY, LoadedChat, PendingSendSnapshot, RightPaneLens, WorkbenchState,
 };
 
 pub fn resolve_composer_slash_commands(
@@ -121,42 +121,6 @@ pub(super) fn can_dispatch_composer(
     let vm = compute_composer_view_model(s, chat_key, loaded, composed, has_images);
     let allowed = vm.can_send || vm.can_queue;
     (vm, allowed)
-}
-
-pub(super) fn compose_prompt(
-    body: &str,
-    attachments: &[ComposerAttachment],
-    chips: &[ComposerContextChip],
-) -> String {
-    let trimmed = body.trim_start();
-    let lower_cmd = trimmed
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if matches!(lower_cmd.as_str(), "/compact" | "/clear") {
-        return body.to_owned();
-    }
-    let mut parts: Vec<String> = Vec::with_capacity(attachments.len() + chips.len() + 1);
-    let slash_first = trimmed.starts_with('/');
-    if slash_first && !body.is_empty() {
-        parts.push(body.to_owned());
-    }
-    parts.extend(
-        attachments
-            .iter()
-            .filter(|a| a.image_bytes.is_none())
-            .map(|a| format!("[Attachment: {} ({})]\n{}", a.label, a.kind, a.content)),
-    );
-    parts.extend(
-        chips
-            .iter()
-            .map(|c| format!("[Context: {}]\n{}", c.label, c.payload)),
-    );
-    if !slash_first && !body.is_empty() {
-        parts.push(body.to_owned());
-    }
-    parts.join("\n\n")
 }
 
 pub(super) fn extract_mention_at_cursor(

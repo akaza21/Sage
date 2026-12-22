@@ -183,8 +183,8 @@ impl ChatPane {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
         let approval_focus = cx.focus_handle();
-        let (selection, selection_edit_sub) =
-            selection_overlay::ChatSelectionState::new(window, cx);
+        let selection = selection_overlay::ChatSelectionState::new(cx);
+        selection_overlay::wire_composer_citation_edit(&composer, cx);
         draft::register_chat_selection_listener(slot.tag(), cx);
         register_chat_find_invalidator(slot.tag(), cx);
 
@@ -268,7 +268,7 @@ impl ChatPane {
             pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             selection,
-            _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
+            _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }
 }

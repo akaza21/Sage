@@ -15,6 +15,7 @@ use sage_git::LocalBranchList;
 use sage_workbench_store::{DevicePreferences, PullRequestRecord};
 
 use super::branch_menu::{BranchPopoverProps, render_branch_popover};
+use super::citation_popover::render_citations_popover;
 use super::context_popover::{ContextUsage, render_context_popover};
 use super::dispatch::extract_mention_query;
 use super::inline_popovers::{MentionPopoverProps, render_mention_popover, render_slash_popover};
@@ -29,7 +30,7 @@ use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
 use crate::popover::PopoverDismissRegistry;
 use crate::runtime::SlashCommandEntry;
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{ComposerContextChip, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 impl ComposerView {
@@ -196,6 +197,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub creating_branch: bool,
     pub repositories: &'a ProjectRepositoryStatus,
     pub chat_prs: &'a [PullRequestRecord],
+    pub chips: &'a [ComposerContextChip],
 }
 
 pub(super) fn render_active_popover(
@@ -292,6 +294,15 @@ pub(super) fn render_active_popover(
             },
             branch_filter_input,
             new_branch_input,
+            palette,
+            state,
+            composer,
+        ),
+        ComposerPopover::Citations => render_citations_popover(
+            ctx.chips,
+            ctx.chat_key,
+            ctx.slot_tag,
+            ctx.narrow,
             palette,
             state,
             composer,

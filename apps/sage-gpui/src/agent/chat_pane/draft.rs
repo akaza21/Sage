@@ -227,7 +227,6 @@ impl ChatPane {
         };
         if self.selection.active_selection.is_some()
             || self.selection.composer.is_some()
-            || self.selection.editing_id.is_some()
             || !ActiveSelectionScope::selected_text_in_scope(scope, cx)
                 .0
                 .is_empty()

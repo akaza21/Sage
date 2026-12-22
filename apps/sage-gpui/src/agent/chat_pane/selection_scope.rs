@@ -22,9 +22,11 @@ use std::rc::Rc;
 
 use gpui::{
     App, Div, ElementId, Entity, Global, InteractiveElement as _, MouseButton, Pixels, Point,
-    Stateful, StatefulInteractiveElement as _, WeakEntity, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement as _, WeakEntity, Window, div,
 };
 use gpui_component::text::TextViewState;
+
+use super::annotations::marks::occurrence_index_for_range;
 
 /// Identifies which split pane owns text selection in the Agent workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,6 +64,14 @@ pub struct SelectionCapture {
     pub source_range: Option<Range<usize>>,
     /// Zero-based occurrence index of `selected_text` in the rendered Markdown source.
     pub occurrence: Option<usize>,
+    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) when captured from one block.
+    pub source_item_id: Option<String>,
+}
+
+struct RegisteredScopeView {
+    view: WeakEntity<TextViewState>,
+    item_key: Option<String>,
+    source_text: Option<SharedString>,
 }
 
 /// Callback invoked when a selection gesture finishes or clears in a scope.
@@ -71,7 +81,7 @@ pub type SelectionCaptureCallback = Rc<dyn Fn(Option<SelectionCapture>, &mut Win
 pub struct ActiveSelectionScope {
     active_scope: SelectionScope,
     dragging_scope: Option<SelectionScope>,
-    views: HashMap<SelectionScope, Vec<WeakEntity<TextViewState>>>,
+    views: HashMap<SelectionScope, Vec<RegisteredScopeView>>,
     last_capture: Option<SelectionCapture>,
     listeners: HashMap<SelectionScope, SelectionCaptureCallback>,
 }
@@ -124,11 +134,31 @@ impl ActiveSelectionScope {
     }
 
     pub fn register_view(scope: SelectionScope, view: WeakEntity<TextViewState>, cx: &mut App) {
+        Self::register_view_with_source(scope, view, None, None, cx);
+    }
+
+    pub(crate) fn register_view_with_source(
+        scope: SelectionScope,
+        view: WeakEntity<TextViewState>,
+        item_key: Option<String>,
+        source_text: Option<SharedString>,
+        cx: &mut App,
+    ) {
         let target_id = view.entity_id();
         let entry = Self::ensure(cx).views.entry(scope).or_default();
-        entry.retain(|weak| weak.upgrade().is_some());
-        if !entry.iter().any(|weak| weak.entity_id() == target_id) {
-            entry.push(view);
+        entry.retain(|reg| reg.view.upgrade().is_some());
+        if let Some(existing) = entry
+            .iter_mut()
+            .find(|reg| reg.view.entity_id() == target_id)
+        {
+            existing.item_key = item_key;
+            existing.source_text = source_text;
+        } else {
+            entry.push(RegisteredScopeView {
+                view,
+                item_key,
+                source_text,
+            });
         }
     }
 
@@ -136,25 +166,45 @@ impl ActiveSelectionScope {
         scope: SelectionScope,
         cx: &App,
     ) -> (String, Option<Range<usize>>) {
+        let (text, range, _, _) = Self::selected_details_in_scope(scope, cx);
+        (text, range)
+    }
+
+    fn selected_details_in_scope(
+        scope: SelectionScope,
+        cx: &App,
+    ) -> (String, Option<Range<usize>>, Option<String>, Option<usize>) {
         let Some(views) = cx.try_global::<Self>().and_then(|s| s.views.get(&scope)) else {
-            return (String::new(), None);
+            return (String::new(), None, None, None);
         };
         let mut parts: Vec<String> = Vec::new();
         let mut single_range: Option<Range<usize>> = None;
-        for entity in views.iter().filter_map(WeakEntity::upgrade) {
+        let mut single_item: Option<String> = None;
+        let mut single_occ: Option<usize> = None;
+        for reg in views {
+            let Some(entity) = reg.view.upgrade() else {
+                continue;
+            };
             let tv = entity.read(cx);
             let text = tv.selected_text();
             let trimmed = text.trim();
             if !trimmed.is_empty() {
-                single_range = if parts.is_empty() {
-                    tv.selected_source_range()
+                if parts.is_empty() {
+                    single_range = tv.selected_source_range();
+                    single_item = reg.item_key.clone();
+                    single_occ = single_range
+                        .as_ref()
+                        .zip(reg.source_text.as_ref())
+                        .map(|(r, src)| occurrence_index_for_range(src.as_str(), trimmed, r.start));
                 } else {
-                    None
-                };
+                    single_range = None;
+                    single_item = None;
+                    single_occ = None;
+                }
                 parts.push(trimmed.to_owned());
             }
         }
-        (parts.join("\n"), single_range)
+        (parts.join("\n"), single_range, single_item, single_occ)
     }
 
     /// Switches ownership to `scope`, clearing any selection in all other scopes.
@@ -256,13 +306,15 @@ impl ActiveSelectionScope {
         if Self::current(cx) != scope {
             return false;
         }
-        let (selected_text, source_range) = Self::selected_text_in_scope(scope, cx);
+        let (selected_text, source_range, source_item_id, occurrence) =
+            Self::selected_details_in_scope(scope, cx);
         let capture = (!selected_text.is_empty()).then_some(SelectionCapture {
             selected_text,
             anchor_position: position,
             scope,
             source_range,
-            occurrence: None,
+            occurrence,
+            source_item_id,
         });
         let (changed, listener) = {
             let state = Self::ensure(cx);
@@ -298,13 +350,13 @@ impl ActiveSelectionScope {
                     .get(&sc)
                     .into_iter()
                     .flatten()
-                    .filter_map(WeakEntity::upgrade)
+                    .filter_map(|r| r.view.upgrade())
                     .collect(),
                 None => s
                     .views
                     .values()
                     .flatten()
-                    .filter_map(WeakEntity::upgrade)
+                    .filter_map(|r| r.view.upgrade())
                     .collect(),
             })
             .unwrap_or_default();
@@ -331,9 +383,9 @@ impl ActiveSelectionScope {
         let state = Self::ensure(cx);
         let mut out = Vec::new();
         for (&scope, list) in &mut state.views {
-            list.retain(|weak| weak.upgrade().is_some());
+            list.retain(|reg| reg.view.upgrade().is_some());
             if scope != keep {
-                out.extend(list.iter().filter_map(WeakEntity::upgrade));
+                out.extend(list.iter().filter_map(|reg| reg.view.upgrade()));
             }
         }
         out

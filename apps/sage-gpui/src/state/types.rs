@@ -186,6 +186,31 @@ pub enum RightPaneLens {
     Subagent(u64),
 }
 
+/// Origin surface of a staged composer citation chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitationSource {
+    Transcript,
+    Artifact,
+}
+
+/// Structured metadata for a highlighted quote and optional comment staged in the composer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposerCitationMeta {
+    pub source: CitationSource,
+    pub quote: String,
+    pub comment: Option<String>,
+    pub source_label: Option<String>,
+    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) so Blue marks and dedupe
+    /// never collide across distinct assistant messages.
+    pub message_id: Option<String>,
+    /// Source artifact ID for `CitationSource::Artifact` chips so clicking focuses the artifact.
+    pub artifact_id: Option<String>,
+    pub occurrence: usize,
+    pub anchor_pos: Option<(f32, f32)>,
+    /// Transcript scroll offset when `anchor_pos` was captured (used to detect stale coordinates).
+    pub anchor_scroll_y: Option<f32>,
+}
+
 /// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
 #[derive(Debug, Clone)]
 pub struct ComposerContextChip {
@@ -196,6 +221,8 @@ pub struct ComposerContextChip {
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub thumbnails: Vec<std::sync::Arc<gpui::RenderImage>>,
     pub expanded: bool,
+    pub citation: Option<ComposerCitationMeta>,
+    pub dedupe_key: Option<String>,
 }
 
 /// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).
