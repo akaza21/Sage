@@ -87,27 +87,28 @@ impl AgentRightPane {
                 s.runtime.clone(),
             )
         };
-        if self.pinned_apps_project.as_ref() == Some(&pid) && self.pinned_apps_rev == expected_rev {
+        let req = (pid.clone(), expected_rev);
+        if self.pinned_apps_requested.as_ref() == Some(&req) {
             return;
         }
-        self.pinned_apps_project = Some(pid.clone());
-        let expected_pid = pid.clone();
+        self.pinned_apps_requested = Some(req.clone());
         self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move { runtime.pinned_apps(pid.as_deref()) })
                 .await;
             let _ = this.update(cx, |pane, cx| {
-                if pane.pinned_apps_project.as_ref() == Some(&expected_pid) {
+                if pane.pinned_apps_requested.as_ref() == Some(&req) {
+                    pane.pinned_apps_task = None;
                     match outcome {
                         Ok((_, apps)) => {
                             pane.pinned_apps_cache = apps;
-                            pane.pinned_apps_rev = expected_rev;
+                            cx.notify();
                         }
-                        Err(err) => tracing::warn!(error = %err, "Failed to load pinned web apps"),
+                        Err(err) => {
+                            tracing::warn!(error = %err, "Failed to load pinned web apps");
+                        }
                     }
-                    pane.pinned_apps_task = None;
-                    cx.notify();
                 }
             });
         }));

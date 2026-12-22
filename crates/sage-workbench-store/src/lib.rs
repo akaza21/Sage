@@ -130,6 +130,7 @@ pub use project_registry::{
     MAX_EXPANDED_RAIL_CHATS, ProjectRegistryStore, RailChatLimits, active_project_id, folder_name,
     root_records,
 };
+pub use sage_images::encode_bgra_snapshot_jpeg;
 pub use session_events::SessionEventStore;
 #[cfg(any(test, feature = "test-support"))]
 pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;

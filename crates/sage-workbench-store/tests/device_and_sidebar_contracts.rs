@@ -209,6 +209,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
                 title: Some("Tab B".into()),
                 position: 1,
                 is_active: false,
+                pinned_app_id: Some("app-pin-2".into()),
             })
             .expect("upsert tab 2")
     );
@@ -225,6 +226,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
                 title: Some("Tab B Updated".into()),
                 position: 1,
                 is_active: false,
+                pinned_app_id: Some("app-pin-2".into()),
             })
             .expect("update tab 2")
     );
@@ -237,6 +239,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
                 title: Some("Gone".into()),
                 position: 0,
                 is_active: false,
+                pinned_app_id: None,
             })
             .expect("upsert gone tab")
     );

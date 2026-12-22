@@ -193,6 +193,7 @@ impl BrowserPane {
     pub(super) fn cleanup_on_release(&mut self, cx: &mut gpui::App) {
         let old = std::mem::replace(&mut self.surface, EngineSurface::Idle);
         super::snapshot_surface::drop_replaced_surface(old, None, cx);
+        self.release_tab_ram_snapshot(cx);
         if let Some(prev) = self.last_live_frame.take() {
             crate::editor::image_tab::drop_render_image(prev.image, cx);
         }

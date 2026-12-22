@@ -88,8 +88,7 @@ pub struct AgentRightPane {
     pub(super) file_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
-    pub(super) pinned_apps_project: Option<Option<String>>,
-    pub(super) pinned_apps_rev: u64,
+    pub(super) pinned_apps_requested: Option<(Option<String>, u64)>,
     pub(super) pinned_apps_task: Option<Task<()>>,
     rail_hover_prewarm: browser_tabs::RailHoverPrewarmState,
     pub(super) ask_input: Entity<InputState>,
@@ -133,6 +132,7 @@ impl AgentRightPane {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.dismiss_browser_tab_hover(cx);
+                    this.dismiss_rail_hover_prewarm(cx);
                 }
             }),
             cx.observe_in(&state, window, |this, s, w, cx| {
@@ -249,8 +249,7 @@ impl AgentRightPane {
             file_context_menu: None,
             root_bounds: Default::default(),
             pinned_apps_cache: Vec::new(),
-            pinned_apps_project: None,
-            pinned_apps_rev: 0,
+            pinned_apps_requested: None,
             pinned_apps_task: None,
             rail_hover_prewarm: Default::default(),
             ask_input,

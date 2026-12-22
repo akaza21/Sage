@@ -117,7 +117,8 @@ pub use shared_host::{
 pub use snapshot_cache::{
     BrowserSnapshotCache, CachedSnapshotFrame, MAX_DISK_BYTES, MAX_DISK_FILES, MAX_RAM_BYTES,
     MAX_RAM_ENTRIES, MAX_SNAPSHOT_JPEG_BYTES, SnapshotKey, SnapshotRecord, decode_snapshot_record,
-    is_cacheable_snapshot_url,
+    is_cacheable_snapshot_url, scrub_origin_snapshots, snapshot_clear_generation,
+    write_pinned_to_disk_checked,
 };
 pub(crate) use target_handle::AdoptedPopupHandle;
 pub use viewport_hygiene::{

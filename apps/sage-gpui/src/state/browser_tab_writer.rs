@@ -38,6 +38,7 @@ pub(super) fn build_persisted_row(tabs: &[BrowserTabMeta], id: u64) -> Option<Pe
         title: target.title.clone(),
         position,
         is_active: target.is_active,
+        pinned_app_id: target.pinned_app_id.clone(),
     })
 }
 
@@ -54,6 +55,7 @@ pub(super) fn hydrate_persisted_browser_tabs(
                 project_id: row.project_id,
                 url: row.url,
                 title: row.title,
+                pinned_app_id: row.pinned_app_id,
                 lifecycle_state: BrowserTabState::Unloaded,
                 is_active: row.is_active,
                 ..Default::default()

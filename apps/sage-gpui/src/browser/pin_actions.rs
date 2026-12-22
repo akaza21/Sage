@@ -157,14 +157,13 @@ impl BrowserPane {
             .active_project
             .as_ref()
             .map(|p| p.id.clone());
+        let cur_rev = PinnedAppStore::current_rev();
         if next != self.pinned_project_id {
             self.pinned_project_id = next.clone();
             self.applied_pinned_rev = 0;
-            self.refresh_pinned_apps_async(next, cx);
-        } else if PinnedAppStore::current_rev() > self.applied_pinned_rev
-            && self.pin_refresh_task.is_none()
-        {
-            self.refresh_pinned_apps_async(next, cx);
+            self.refresh_pinned_apps_async(next, cur_rev, cx);
+        } else if cur_rev > self.applied_pinned_rev && self.pin_refresh_task.is_none() {
+            self.refresh_pinned_apps_async(next, cur_rev, cx);
         }
     }
 
@@ -186,6 +185,7 @@ impl BrowserPane {
     pub(super) fn refresh_pinned_apps_async(
         &mut self,
         project_id: Option<String>,
+        attempted_rev: u64,
         cx: &mut Context<Self>,
     ) {
         let runtime = self.state.read(cx).runtime.clone();
@@ -199,9 +199,12 @@ impl BrowserPane {
                 this.pin_refresh_task = None;
                 match outcome {
                     Ok((rev, apps)) => {
-                        this.apply_pinned_apps(&expected_pid, rev, apps, cx);
+                        this.apply_pinned_apps(&expected_pid, rev.max(attempted_rev), apps, cx);
                     }
                     Err(err) => {
+                        if this.pinned_project_id == expected_pid {
+                            this.applied_pinned_rev = this.applied_pinned_rev.max(attempted_rev);
+                        }
                         tracing::warn!(error = %err, "Failed to load pinned web apps");
                         let msg = format!("Could not load pinned apps: {err}");
                         toast(&this.state, msg, true, cx);

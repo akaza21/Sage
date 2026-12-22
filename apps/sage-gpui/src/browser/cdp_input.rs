@@ -31,11 +31,27 @@ pub(super) struct LiveFrame {
 
 impl LiveFrame {
     pub(super) fn decode(s: FrameSnapshot, svg: &SvgRenderer) -> Result<Self, String> {
-        let jpeg_bytes =
+        let mut jpeg_bytes =
             super::snapshot_cache::retain_snapshot_jpeg(&s.url, s.is_error_page, &s.image_bytes);
+        let raw_oversized = !s.is_error_page
+            && jpeg_bytes.is_none()
+            && !s.image_bytes.is_empty()
+            && super::snapshot_cache::is_cacheable_snapshot_url(&s.url);
         let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
+        if raw_oversized && let Some(bgra) = image.as_bytes(0) {
+            let sz = image.size(0);
+            let target_edge = s.viewport_width.max(s.viewport_height);
+            jpeg_bytes = sage_workbench_store::encode_bgra_snapshot_jpeg(
+                bgra,
+                u32::from(sz.width),
+                u32::from(sz.height),
+                target_edge,
+                super::snapshot_cache::MAX_SNAPSHOT_JPEG_BYTES,
+            )
+            .map(Arc::from);
+        }
         let draw_w = s.draw_width.max(1.0);
         let draw_h = s.draw_height.max(1.0);
         let edge_bg = sample_right_edge_bg(&image, s.viewport_width);

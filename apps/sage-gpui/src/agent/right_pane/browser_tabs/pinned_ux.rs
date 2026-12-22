@@ -1,5 +1,5 @@
 //! Pinned browser tab exact-ID unpin (`A3`), wake snapshot handoff (`T1.2`), and debounced
-//! left-rail pinned-icon hover pre-decode (`180 ms`) + Frozen-only pre-thaw (`500 ms`, `T1.5`).
+//! left-rail pinned-icon hover pre-decode (`180 ms`) + Frozen-only pre-thaw (`500 ms`, `T1.5`, `F6`).
 
 use std::time::{Duration, Instant};
 
@@ -7,7 +7,7 @@ use gpui::{App, Context, Entity, Task};
 use sage_workbench_store::PinnedAppScope;
 
 use crate::browser::snapshot_cache::{
-    CachedSnapshotFrame, SnapshotKey, decode_snapshot_record, shared_snapshot_cache,
+    CachedSnapshotFrame, SnapshotKey, decode_snapshot_record, lookup_shared_snapshot,
 };
 use crate::browser::{BrowserPane, BrowserTabState, normalize_pin_url};
 use crate::state::HoveredRailPinnedApp;
@@ -15,6 +15,7 @@ use crate::state::HoveredRailPinnedApp;
 use super::super::AgentRightPane;
 
 const RAIL_HOVER_PREDECODE_DELAY: Duration = Duration::from_millis(180);
+const RAIL_HOVER_PRETHAW_MAX_DURATION: Duration = Duration::from_secs(15);
 
 struct PredecodedHoverSnapshot {
     app_id: String,
@@ -124,15 +125,8 @@ impl AgentRightPane {
         }
     }
 
-    /// Drives the two-stage debounced rail pinned-icon hover pre-warm (`T1.5`):
-    /// - `180 ms`: off-thread JPEG pre-decode into a single transient `RenderImage` slot.
-    /// - `500 ms`: `Frozen`-only pre-thaw (`d2` invariant: NEVER wakes `Unloaded` or launches Chromium).
-    pub(in crate::agent::right_pane) fn sync_rail_hover_prewarm(&mut self, cx: &mut Context<Self>) {
-        let hovered = self.state.read(cx).hovered_rail_pinned_app.clone();
-        let next_id = hovered.as_ref().map(|h| h.app_id.as_str());
-        if next_id == self.rail_hover_prewarm.active_app_id.as_deref() {
-            return;
-        }
+    fn cancel_rail_hover_prewarm(&mut self, cx: &mut Context<Self>) {
+        self.rail_hover_prewarm.active_app_id = None;
         self.rail_hover_prewarm.predecode_task = None;
         self.rail_hover_prewarm.prethaw_task = None;
         self.rail_hover_prewarm.drop_predecoded(cx);
@@ -141,6 +135,37 @@ impl AgentRightPane {
         {
             self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
         }
+    }
+
+    /// Cancels hover pre-decode/pre-thaw and clears `hovered_rail_pinned_app` on window
+    /// deactivation, Editor mode switch, or modal overlay (`F6`).
+    pub(in crate::agent::right_pane) fn dismiss_rail_hover_prewarm(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let had_local = self.rail_hover_prewarm.active_app_id.is_some()
+            || self.rail_hover_prewarm.prethawed_tab_id.is_some()
+            || self.rail_hover_prewarm.predecoded.is_some();
+        if had_local {
+            self.cancel_rail_hover_prewarm(cx);
+        }
+        if self.state.read(cx).hovered_rail_pinned_app.is_some() {
+            self.state
+                .update(cx, |s, cx| s.clear_hovered_rail_pinned_app(cx));
+        }
+    }
+
+    /// Drives the two-stage debounced rail pinned-icon hover pre-warm (`T1.5`):
+    /// - `180 ms`: off-thread JPEG pre-decode into a single transient `RenderImage` slot.
+    /// - `500 ms`: `Frozen`-only pre-thaw (`d2` invariant: NEVER wakes `Unloaded` or launches Chromium),
+    ///   with a bounded `15 s` safety auto-refreeze timeout (`F6`).
+    pub(in crate::agent::right_pane) fn sync_rail_hover_prewarm(&mut self, cx: &mut Context<Self>) {
+        let hovered = self.state.read(cx).hovered_rail_pinned_app.clone();
+        let next_id = hovered.as_ref().map(|h| h.app_id.as_str());
+        if next_id == self.rail_hover_prewarm.active_app_id.as_deref() {
+            return;
+        }
+        self.cancel_rail_hover_prewarm(cx);
         self.rail_hover_prewarm.active_app_id = hovered.as_ref().map(|h| h.app_id.clone());
         let Some(target) = hovered else {
             return;
@@ -173,11 +198,7 @@ impl AgentRightPane {
             let decoded = cx
                 .background_executor()
                 .spawn(async move {
-                    let cache = shared_snapshot_cache(&profile_dir);
-                    let rec = cache
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .lookup(&key, &origin, dark_mode)?;
+                    let rec = lookup_shared_snapshot(&profile_dir, &key, &origin, dark_mode)?;
                     decode_snapshot_record(&rec, &svg)
                 })
                 .await;
@@ -223,14 +244,32 @@ impl AgentRightPane {
         let delay = self.browser_lifecycle.policy().hover_prethaw_delay;
         self.rail_hover_prewarm.prethaw_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
+            let prethawed = this
+                .update(cx, |pane, cx| {
+                    if pane.rail_hover_prewarm.active_app_id.as_deref() != Some(app_id.as_str()) {
+                        return false;
+                    }
+                    if let Some(action) = pane.browser_lifecycle.on_hover_rest(tid) {
+                        pane.rail_hover_prewarm.prethawed_tab_id = Some(tid);
+                        pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+                        return true;
+                    }
+                    false
+                })
+                .unwrap_or(false);
+            if !prethawed {
+                return;
+            }
+            cx.background_executor()
+                .timer(RAIL_HOVER_PRETHAW_MAX_DURATION)
+                .await;
             let _ = this.update(cx, |pane, cx| {
                 pane.rail_hover_prewarm.prethaw_task = None;
-                if pane.rail_hover_prewarm.active_app_id.as_deref() != Some(app_id.as_str()) {
-                    return;
-                }
-                if let Some(action) = pane.browser_lifecycle.on_hover_rest(tid) {
-                    pane.rail_hover_prewarm.prethawed_tab_id = Some(tid);
-                    pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+                if pane.rail_hover_prewarm.prethawed_tab_id == Some(tid) {
+                    pane.rail_hover_prewarm.prethawed_tab_id = None;
+                    if let Some(action) = pane.browser_lifecycle.on_hover_leave(tid) {
+                        pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+                    }
                 }
             });
         }));

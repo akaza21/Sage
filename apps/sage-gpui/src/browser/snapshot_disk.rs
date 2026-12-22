@@ -1,11 +1,12 @@
-//! Snapshot types, bounds, URL privacy/matching rules, and symlink-safe `0o600` disk cache
-//! (`<profile_dir>/browser-snapshots/<sha256-hex(app_id)>.jpg` + bounded `index.json`).
+//! Snapshot types, bounds, URL privacy/matching rules, and serialized symlink-safe `0o600` disk
+//! cache (`<profile_dir>/browser-snapshots/<sha256-hex(app_id)>.jpg` + bounded `index.json`).
 //! Leaf module: depends only on `fetch` and `omnibox_rules` (zero cycles).
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use sage_workbench_store::{content_sha256_hex, is_sensitive_origin};
@@ -20,6 +21,17 @@ pub const MAX_RAM_ENTRIES: usize = 8;
 pub const MAX_RAM_BYTES: usize = 1_536 * 1024;
 pub const MAX_DISK_FILES: usize = 16;
 pub const MAX_DISK_BYTES: usize = 4 * 1024 * 1024;
+
+static DISK_LOCK: Mutex<()> = Mutex::new(());
+static CLEAR_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub fn snapshot_clear_generation() -> u64 {
+    CLEAR_GEN.load(Ordering::Acquire)
+}
+
+pub(super) fn bump_clear_generation() -> u64 {
+    CLEAR_GEN.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SnapshotKey {
@@ -52,16 +64,11 @@ pub struct CachedSnapshotFrame {
 }
 
 pub fn is_cacheable_snapshot_url(url: &str) -> bool {
-    let Ok(parsed) = Url::parse(url) else {
-        return false;
-    };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return false;
-    }
-    let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) else {
-        return false;
-    };
-    parsed.origin().ascii_serialization() != "null" && !is_sensitive_origin(host)
+    let Ok(p) = Url::parse(url) else { return false };
+    matches!(p.scheme(), "http" | "https")
+        && p.origin().ascii_serialization() != "null"
+        && p.host_str()
+            .is_some_and(|h| !h.is_empty() && !is_sensitive_origin(h))
 }
 
 pub(super) fn retain_snapshot_jpeg(
@@ -125,17 +132,14 @@ fn is_symlink_or_reparse(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;
-        (meta.file_attributes() & 0x0400) != 0
+        meta.file_type().is_symlink() || (meta.file_attributes() & 0x0400) != 0
     }
     #[cfg(not(windows))]
     {
-        false
+        meta.file_type().is_symlink()
     }
 }
 
@@ -162,11 +166,8 @@ fn ensure_safe_dir(dir: &Path) -> bool {
 }
 
 fn write_file_restricted(dir: &Path, name: &str, data: &[u8]) -> bool {
-    if !ensure_safe_dir(dir) {
-        return false;
-    }
     let dest = dir.join(name);
-    if is_symlink_or_reparse(&dest) {
+    if !ensure_safe_dir(dir) || is_symlink_or_reparse(&dest) {
         return false;
     }
     let tmp = dir.join(format!(".{name}.tmp-{}", uuid::Uuid::new_v4()));
@@ -177,26 +178,15 @@ fn write_file_restricted(dir: &Path, name: &str, data: &[u8]) -> bool {
         use std::os::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
     }
-    let Ok(mut f) = opts.open(&tmp) else {
-        return false;
-    };
-    if f.write_all(data).is_err() {
+    let ok = opts.open(&tmp).and_then(|mut f| f.write_all(data)).is_ok()
+        && (fs::rename(&tmp, &dest).is_ok()
+            || (!is_symlink_or_reparse(&dest)
+                && fs::remove_file(&dest).is_ok()
+                && fs::rename(&tmp, &dest).is_ok()));
+    if !ok {
         let _ = fs::remove_file(&tmp);
-        return false;
     }
-    drop(f);
-    if fs::rename(&tmp, &dest).is_err() {
-        if is_symlink_or_reparse(&dest) {
-            let _ = fs::remove_file(&tmp);
-            return false;
-        }
-        let _ = fs::remove_file(&dest);
-        if fs::rename(&tmp, &dest).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return false;
-        }
-    }
-    true
+    ok
 }
 
 fn disk_file_name(app_id: &str) -> String {
@@ -227,21 +217,19 @@ fn read_disk_index(dir: &Path) -> Vec<DiskEntry> {
     let Ok(raw) = fs::read_to_string(&path) else {
         return Vec::new();
     };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&raw) else {
-        return Vec::new();
-    };
+    let items = serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| match v {
+            Value::Array(a) => Some(a),
+            _ => None,
+        })
+        .unwrap_or_default();
     items
         .into_iter()
         .filter_map(|v| {
+            let f = |a: &[Value], i: usize, d: f64| a[i].as_f64().unwrap_or(d) as f32;
             let edge = v.get("edgeBg").and_then(Value::as_array).and_then(|a| {
-                (a.len() == 4).then(|| {
-                    [
-                        a[0].as_f64().unwrap_or(0.0) as f32,
-                        a[1].as_f64().unwrap_or(0.0) as f32,
-                        a[2].as_f64().unwrap_or(0.0) as f32,
-                        a[3].as_f64().unwrap_or(1.0) as f32,
-                    ]
-                })
+                (a.len() == 4).then(|| [f(a, 0, 0.0), f(a, 1, 0.0), f(a, 2, 0.0), f(a, 3, 1.0)])
             });
             Some(DiskEntry {
                 app_id: v.get("appId")?.as_str()?.to_owned(),
@@ -278,19 +266,36 @@ fn write_disk_index(dir: &Path, entries: &[DiskEntry]) -> bool {
 }
 
 pub(super) fn disk_stats_in(dir: &Path) -> (usize, usize) {
+    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let entries = read_disk_index(dir);
     (entries.len(), entries.iter().map(|e| e.bytes).sum())
 }
 
-pub(crate) fn write_pinned_to_disk_in(dir: &Path, app_id: &str, rec: &SnapshotRecord) -> bool {
+pub fn write_pinned_to_disk_checked(
+    dir: &Path,
+    app_id: &str,
+    rec: &SnapshotRecord,
+    expected_gen: Option<u64>,
+) -> bool {
     if rec.jpeg.is_empty()
         || rec.jpeg.len() > MAX_SNAPSHOT_JPEG_BYTES
         || !is_cacheable_snapshot_url(&rec.url)
     {
         return false;
     }
+    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if expected_gen.is_some_and(|g| CLEAR_GEN.load(Ordering::Acquire) != g) {
+        return false;
+    }
     let file = disk_file_name(app_id);
     if !write_file_restricted(dir, &file, &rec.jpeg) {
+        return false;
+    }
+    if expected_gen.is_some_and(|g| CLEAR_GEN.load(Ordering::Acquire) != g) {
+        let p = dir.join(&file);
+        if !is_symlink_or_reparse(&p) {
+            let _ = fs::remove_file(p);
+        }
         return false;
     }
     let mut entries = read_disk_index(dir);
@@ -328,6 +333,7 @@ pub(super) fn load_pinned_from_disk_in(
     expected_url_or_origin: &str,
     dark_mode: bool,
 ) -> Option<SnapshotRecord> {
+    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if is_symlink_or_reparse(dir) {
         return None;
     }
@@ -365,6 +371,7 @@ pub(super) fn load_pinned_from_disk_in(
 }
 
 fn remove_disk_entries(dir: &Path, pred: impl Fn(&DiskEntry) -> bool, direct: Option<String>) {
+    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if is_symlink_or_reparse(dir) || !dir.is_dir() {
         return;
     }
@@ -397,6 +404,7 @@ pub(super) fn remove_origin_disk_entries(dir: &Path, origin: &str) {
 }
 
 pub(super) fn clear_disk_dir(dir: &Path) {
+    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if is_symlink_or_reparse(dir) || !dir.is_dir() {
         return;
     }

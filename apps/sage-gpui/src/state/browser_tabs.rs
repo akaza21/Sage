@@ -374,13 +374,6 @@ impl WorkbenchState {
             .url
             .filter(|u| meta.url.as_deref() != Some(u.as_str()))
         {
-            if patch.pinned_app_id.is_none()
-                && meta.pinned_app_id.is_some()
-                && let Some(prev_orig) = meta.url.as_deref().and_then(crate::browser::origin_of_url)
-                && crate::browser::origin_of_url(&u).as_deref() != Some(prev_orig.as_str())
-            {
-                meta.pinned_app_id = None;
-            }
             meta.url = Some(u);
             durable = true;
         }
@@ -388,7 +381,7 @@ impl WorkbenchState {
             && meta.pinned_app_id != next_pin
         {
             meta.pinned_app_id = next_pin;
-            changed = true;
+            durable = true;
         }
         if let Some(t) = patch
             .title

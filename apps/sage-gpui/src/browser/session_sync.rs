@@ -362,6 +362,7 @@ impl BrowserPane {
             (frame.can_go_back, frame.can_go_forward, false);
         self.set_last_live_frame(Some(frame.clone()), cx);
         self.replace_surface(EngineSurface::Live(frame), cx);
+        self.release_tab_ram_snapshot(cx);
         self.probe_autofill_for_current_origin(cx);
         self.sync_tab_meta(cx);
         if self.find_open {

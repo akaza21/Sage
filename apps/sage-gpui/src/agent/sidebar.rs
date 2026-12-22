@@ -145,7 +145,13 @@ impl AgentSidebar {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.clear_more_press_and_hover(cx);
+                    this.state
+                        .update(cx, |s, cx| s.clear_hovered_rail_pinned_app(cx));
                 }
+            }),
+            cx.on_release(|this, cx| {
+                this.state
+                    .update(cx, |s, cx| s.clear_hovered_rail_pinned_app(cx));
             }),
         ];
 
