@@ -191,6 +191,7 @@ impl BrowserPane {
             find_task: None,
             pin_task: None,
             pin_refresh_task: None,
+            snapshot_decode_task: None,
             standby: false,
             autofill_open: false,
             autofill_loading: false,

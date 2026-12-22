@@ -257,7 +257,14 @@ impl BrowserPane {
         if let Some((seq, frame)) = batch.frame {
             if self.nav_seq == seq {
                 self.apply_live_frame(frame, cx);
-            } else if seq == 0 && matches!(self.surface, EngineSurface::Live(_)) {
+            } else if seq == 0
+                && matches!(
+                    self.surface,
+                    EngineSurface::Live(_)
+                        | EngineSurface::Snapshot(_)
+                        | EngineSurface::FrozenEvicted
+                )
+            {
                 // W54-P2-1: title-only changes travel through `batch.nav_meta` in place; never
                 // run `apply_live_frame` (history writes + Find re-runs) on title ticks.
                 let meta_changed = self.current_url.as_deref() != Some(frame.url.as_str())
@@ -385,7 +392,10 @@ impl BrowserPane {
         self.reset_worker_runtime_state(cx);
         if matches!(
             self.surface,
-            EngineSurface::Live(_) | EngineSurface::BlankPage
+            EngineSurface::Live(_)
+                | EngineSurface::BlankPage
+                | EngineSurface::Snapshot(_)
+                | EngineSurface::FrozenEvicted
         ) {
             self.replace_surface(EngineSurface::Idle, cx);
         }

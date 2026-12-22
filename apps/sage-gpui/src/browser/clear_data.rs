@@ -164,6 +164,7 @@ pub fn clear_browsing_data(
         if !cleared_live {
             clear_offline_profile_storage(browser_profile_dir, want_cookies, want_cache)?;
         }
+        super::snapshot_cache::scrub_profile_snapshots(browser_profile_dir);
         report.cookies_cleared = want_cookies;
         report.cache_cleared = want_cache;
     }
@@ -183,6 +184,7 @@ pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, Strin
         );
     }
     super::favicons::remove_cached_favicon(&origin);
+    super::snapshot_cache::scrub_origin_snapshots(&origin);
     Ok(true)
 }
 

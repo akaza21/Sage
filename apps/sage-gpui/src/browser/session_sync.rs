@@ -40,6 +40,9 @@ impl BrowserPane {
         self.frozen = frozen;
         if frozen {
             self.pending_wake_capture = false;
+            self.stash_snapshot_and_evict_bgra(cx);
+        } else if matches!(self.surface, EngineSurface::FrozenEvicted) {
+            self.restore_snapshot_for_wake(None, cx);
         }
         self.send_worker(WorkerCommand::SetFrozen(frozen));
         if !frozen && self.visible && !self.standby && self.worker.is_some() {
@@ -132,14 +135,11 @@ impl BrowserPane {
         if !matches!(next, EngineSurface::Live(_)) {
             self.pending_wake_capture = false;
         }
-        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next)
-            && !self
-                .last_live_frame
-                .as_ref()
-                .is_some_and(|f| std::sync::Arc::ptr_eq(&f.image, &old.image))
-        {
-            crate::editor::image_tab::drop_render_image(old.image, cx);
+        if !next.is_waking_or_blank() {
+            self.snapshot_decode_task = None;
         }
+        let old = std::mem::replace(&mut self.surface, next);
+        super::snapshot_surface::drop_replaced_surface(old, self.last_live_frame.as_ref(), cx);
     }
 
     pub(super) fn set_last_live_frame(&mut self, next: Option<LiveFrame>, cx: &mut Context<Self>) {
@@ -182,7 +182,9 @@ impl BrowserPane {
                 }
             }
             EngineSurface::Error(err) => Some(err.heading.clone()),
-            EngineSurface::BlankPage => self
+            EngineSurface::BlankPage
+            | EngineSurface::Snapshot(_)
+            | EngineSurface::FrozenEvicted => self
                 .current_url
                 .as_deref()
                 .map(|u| super::omnibox::format_display_url(u, false))
@@ -412,7 +414,7 @@ impl BrowserPane {
             audible: Some(self.audible),
             muted: Some(self.muted),
             loading: Some(self.nav.loading),
-            lifecycle_state: None,
+            ..Default::default()
         };
         self.state.update(cx, |s, cx| {
             s.apply_browser_tab_patch(tab_id, patch, cx);

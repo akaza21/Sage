@@ -79,14 +79,15 @@ impl AgentRightPane {
     }
 
     pub(super) fn sync_pinned_apps_async(&mut self, cx: &mut Context<Self>) {
-        let (pid, runtime) = {
+        let (pid, expected_rev, runtime) = {
             let s = self.state.read(cx);
             (
                 s.active_project.as_ref().map(|p| p.id.clone()),
+                s.pinned_apps_rev,
                 s.runtime.clone(),
             )
         };
-        if self.pinned_apps_project.as_ref() == Some(&pid) {
+        if self.pinned_apps_project.as_ref() == Some(&pid) && self.pinned_apps_rev == expected_rev {
             return;
         }
         self.pinned_apps_project = Some(pid.clone());
@@ -99,7 +100,10 @@ impl AgentRightPane {
             let _ = this.update(cx, |pane, cx| {
                 if pane.pinned_apps_project.as_ref() == Some(&expected_pid) {
                     match outcome {
-                        Ok((_, apps)) => pane.pinned_apps_cache = apps,
+                        Ok((_, apps)) => {
+                            pane.pinned_apps_cache = apps;
+                            pane.pinned_apps_rev = expected_rev;
+                        }
                         Err(err) => tracing::warn!(error = %err, "Failed to load pinned web apps"),
                     }
                     pane.pinned_apps_task = None;
@@ -209,6 +213,26 @@ impl AgentRightPane {
         if self
             .state
             .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
+            .is_some()
+        {
+            self.sync_browser_tabs_lifecycle(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_pinned_app(
+        &mut self,
+        app_id: String,
+        url: String,
+        scope: sage_workbench_store::PinnedAppScope,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .state
+            .update(cx, |s, cx| {
+                s.open_or_focus_pinned_app(app_id, url, scope, cx)
+            })
             .is_some()
         {
             self.sync_browser_tabs_lifecycle(window, cx);

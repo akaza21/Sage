@@ -113,6 +113,9 @@ impl BrowserPane {
             return;
         }
         self.last_dark_mode = is_dark;
+        if matches!(&self.surface, EngineSurface::Snapshot(f) if f.dark_mode != is_dark) {
+            self.replace_surface(EngineSurface::BlankPage, cx);
+        }
         self.send_worker(WorkerCommand::SetColorScheme(is_dark));
     }
 
@@ -188,10 +191,8 @@ impl BrowserPane {
     }
 
     pub(super) fn cleanup_on_release(&mut self, cx: &mut gpui::App) {
-        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, EngineSurface::Idle)
-        {
-            crate::editor::image_tab::drop_render_image(old.image, cx);
-        }
+        let old = std::mem::replace(&mut self.surface, EngineSurface::Idle);
+        super::snapshot_surface::drop_replaced_surface(old, None, cx);
         if let Some(prev) = self.last_live_frame.take() {
             crate::editor::image_tab::drop_render_image(prev.image, cx);
         }
@@ -213,7 +214,7 @@ impl BrowserPane {
     }
 
     pub(super) fn stop_loading(&mut self, cx: &mut Context<Self>) {
-        if !self.nav.loading && !matches!(self.surface, EngineSurface::BlankPage) {
+        if !self.nav.loading && !self.surface.is_waking_or_blank() {
             return;
         }
         let prev_nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
@@ -246,7 +247,7 @@ impl BrowserPane {
         let was_standby = std::mem::take(&mut self.standby);
         // EE1: keep the last live page visible during subsequent navigations; show only the
         // plain page background on a brand-new tab's first load (never "Loading…" or raw URL).
-        if !matches!(self.surface, EngineSurface::Live(_)) {
+        if !self.surface.is_painted() {
             self.replace_surface(EngineSurface::BlankPage, cx);
         }
         if let Some(worker) = &self.worker {

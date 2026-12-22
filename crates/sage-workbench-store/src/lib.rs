@@ -38,7 +38,7 @@ pub use browser_pinned_apps::store::PinnedAppStore;
 pub use browser_pinned_apps::types::{
     FILE_NAME as PINNED_APPS_FILE_NAME, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind,
     PinnedAppPatch, PinnedAppRecord, PinnedAppScope, canonical_origin as canonical_app_origin,
-    default_access_for_url, sanitize_title as sanitize_pinned_app_title,
+    default_access_for_url, is_sensitive_origin, sanitize_title as sanitize_pinned_app_title,
     validate_icon as validate_pinned_app_icon,
 };
 pub use chat::archive::ChatArchiveStore;

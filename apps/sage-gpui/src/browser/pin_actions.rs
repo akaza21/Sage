@@ -3,13 +3,45 @@
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Window};
+use sage_workbench_store::{PinnedAppRecord, PinnedAppStore};
 
-use crate::state::WorkbenchState;
+use crate::state::{BrowserTabMetaPatch, WorkbenchState};
 
 use super::BrowserPane;
 use super::fetch;
+use super::omnibox_rules::origin_of_url;
+use super::snapshot_cache::scrub_pinned_app_snapshot;
 use super::worker::WorkerCommand;
 use crate::ui::{copy_and_toast, toast};
+
+/// Normalizes a URL for pin matching by clearing any `#fragment` while keeping distinct paths.
+pub fn normalize_pin_url(raw: &str) -> Option<String> {
+    let mut parsed = fetch::validate_and_normalize_url(raw).ok()?;
+    parsed.set_fragment(None);
+    Some(parsed.to_string())
+}
+
+/// Resolves whether a browser tab matches a pinned app, honoring an explicit `pinned_app_id`
+/// across in-origin redirects and falling back to fragment-stripped canonical URL equality.
+pub fn match_pinned_app<'a>(
+    pinned_apps: &'a [PinnedAppRecord],
+    pinned_app_id: Option<&str>,
+    url: &str,
+) -> Option<&'a PinnedAppRecord> {
+    if let Some(aid) = pinned_app_id
+        && let Some(app) = pinned_apps.iter().find(|a| a.id == aid)
+    {
+        let same_origin = url.trim().is_empty()
+            || origin_of_url(url).as_deref() == Some(app.allowed_origin.as_str());
+        if same_origin {
+            return Some(app);
+        }
+    }
+    let norm = normalize_pin_url(url)?;
+    pinned_apps
+        .iter()
+        .find(|app| normalize_pin_url(&app.url).as_deref() == Some(norm.as_str()))
+}
 
 const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -129,6 +161,10 @@ impl BrowserPane {
             self.pinned_project_id = next.clone();
             self.applied_pinned_rev = 0;
             self.refresh_pinned_apps_async(next, cx);
+        } else if PinnedAppStore::current_rev() > self.applied_pinned_rev
+            && self.pin_refresh_task.is_none()
+        {
+            self.refresh_pinned_apps_async(next, cx);
         }
     }
 
@@ -193,14 +229,54 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(crate) fn is_url_pinned(&self, url: &str) -> bool {
-        self.pinned_apps.iter().any(|app| app.url == url)
+    pub fn is_url_pinned(&self, url: &str) -> bool {
+        match_pinned_app(&self.pinned_apps, None, url).is_some()
+    }
+
+    /// Removes a pinned web app by its exact SQLite `app_id`, clearing bound tab identities and
+    /// scrubbing its cached snapshot (`A2`, `A3`, `T1.2`).
+    pub(crate) fn unpin_app_by_id_for_state(
+        state: Entity<WorkbenchState>,
+        app_id: String,
+        cx: &mut App,
+    ) {
+        let (runtime, project_id, profile_dir) = state.update(cx, |s, cx| {
+            s.clear_pinned_app_binding(&app_id, cx);
+            (
+                s.runtime.clone(),
+                s.active_project.as_ref().map(|p| p.id.clone()),
+                s.runtime.profile_dir().to_path_buf(),
+            )
+        });
+        cx.spawn(async move |cx| {
+            let id_for_db = app_id.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    scrub_pinned_app_snapshot(&profile_dir, &id_for_db);
+                    runtime.delete_pinned_app(&id_for_db, project_id.as_deref())
+                })
+                .await;
+            state.update(cx, |s, cx| {
+                match outcome {
+                    Ok(_) => {
+                        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
+                        s.rail_revision = s.rail_revision.wrapping_add(1);
+                        s.push_toast("Pinned web app removed.", false);
+                    }
+                    Err(err) => s.push_toast(format!("Could not remove pinned app: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Single shared Pin / Unpin toggle (`W51-P3-3`): executes one atomic SQLite transaction via
     /// `runtime.toggle_pinned_app`, safe across rapid clicks, sleeping tabs, refreshes, and panes.
     pub(crate) fn toggle_pin_url_for_state(
         state: Entity<WorkbenchState>,
+        tab_id: Option<u64>,
         browser: Option<gpui::WeakEntity<BrowserPane>>,
         title: Option<String>,
         url: String,
@@ -228,6 +304,7 @@ impl BrowserPane {
             )
         };
         let expected_pid = project_id.clone();
+        let bind_url = normalized.clone();
         cx.spawn(async move |cx| {
             let outcome = cx
                 .background_executor()
@@ -238,6 +315,19 @@ impl BrowserPane {
             state.update(cx, |s, cx| {
                 match outcome {
                     Ok((pinned, rev, updated)) => {
+                        if let Some(tid) = tab_id {
+                            let bound = pinned.then(|| {
+                                match_pinned_app(&updated, None, &bind_url).map(|a| a.id.clone())
+                            });
+                            s.apply_browser_tab_patch(
+                                tid,
+                                BrowserTabMetaPatch {
+                                    pinned_app_id: Some(bound.flatten()),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                        }
                         if let Some(b) = browser {
                             let _ = b.update(cx, |pane, cx| {
                                 pane.apply_pinned_apps(&expected_pid, rev, updated, cx);
@@ -290,6 +380,7 @@ impl BrowserPane {
                         this.pin_form_open = false;
                         this.pending_clear_pin_inputs = true;
                         this.state.update(cx, |s, cx| {
+                            s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
                             s.rail_revision = s.rail_revision.wrapping_add(1);
                             s.push_toast("Pinned web app saved.", false);
                             cx.notify();

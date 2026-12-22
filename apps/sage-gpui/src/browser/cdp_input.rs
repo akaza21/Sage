@@ -13,6 +13,7 @@ use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
 #[derive(Clone)]
 pub(super) struct LiveFrame {
     pub image: Arc<RenderImage>,
+    pub jpeg_bytes: Option<Arc<[u8]>>,
     pub title: String,
     pub url: String,
     pub can_go_back: bool,
@@ -30,6 +31,8 @@ pub(super) struct LiveFrame {
 
 impl LiveFrame {
     pub(super) fn decode(s: FrameSnapshot, svg: &SvgRenderer) -> Result<Self, String> {
+        let jpeg_bytes =
+            super::snapshot_cache::retain_snapshot_jpeg(&s.url, s.is_error_page, &s.image_bytes);
         let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
@@ -38,6 +41,7 @@ impl LiveFrame {
         let edge_bg = sample_right_edge_bg(&image, s.viewport_width);
         Ok(Self {
             image,
+            jpeg_bytes,
             title: s.title,
             url: s.url,
             can_go_back: s.can_go_back,
