@@ -254,9 +254,9 @@ fn inline_4096_crisp_cap_vs_viewport_16384_crop() {
 #[test]
 fn cursor_anchored_wheel_zoom_and_artifact_pane_stage_stability() {
     // N2 + F3: Artifact Pane Fit stays compact (~135 px for 1800x400 in 524 px pane), and stage
-    // height growth during Ctrl+Wheel zoom keeps upper (17%) AND bottom-quarter (90%) cursors
-    // pinned within <= 1.0 px across multi-tick zoom.
-    for (cdx, frac_y) in [(110.0f32, 0.17f32), (-80.0f32, 0.90f32)] {
+    // height growth during Ctrl+Wheel zoom keeps upper (5%), mid, and bottom-quarter (90%/98%)
+    // cursors pinned within <= 1.0 px across multi-tick zoom.
+    for (cdx, frac_y) in [(110.0f32, 0.05f32), (-80.0f32, 0.90f32), (40.0f32, 0.98f32)] {
         let mut vp = ZoomPanState::fit();
         let (v0, p0) =
             compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
@@ -283,6 +283,45 @@ fn cursor_anchored_wheel_zoom_and_artifact_pane_stage_stability() {
             assert!((vp.pan_x + ux * vp.zoom - cdx).abs() <= 1.0);
             assert!((next_h * 0.5 + vp.pan_y + uy * vp.zoom - cursor_y).abs() <= 1.0);
             cur_h = next_h;
+        }
+        // N6: After bottom-row wheel zoom, dragging further off-stage is blocked (no jump) while
+        // dragging back moves smoothly, and pressing `-` twice re-clamps diagram cleanly on stage.
+        if frac_y >= 0.90 {
+            let wheel_y = vp.pan_y;
+            vp.begin_drag(200.0, 200.0);
+            vp.update_drag(200.0, -500.0, 1800.0, 400.0, 524.0, cur_h);
+            assert!((vp.pan_y - wheel_y).abs() < 1e-3);
+            vp.update_drag(200.0, -480.0, 1800.0, 400.0, 524.0, cur_h);
+            assert!(vp.pan_y > wheel_y && vp.pan_y <= wheel_y + 20.1);
+            vp.end_drag();
+            for _ in 0..2 {
+                vp.zoom_out_from(None);
+                let nh = artifact_stage_height(400.0 * vp.zoom, 640.0);
+                vp.clamp_pan(1800.0, 400.0, 524.0, nh);
+            }
+            let final_h = artifact_stage_height(400.0 * vp.zoom, 640.0);
+            let diag_h = 400.0 * vp.zoom;
+            let top = final_h * 0.5 + vp.pan_y - diag_h * 0.5;
+            let bot = final_h * 0.5 + vp.pan_y + diag_h * 0.5;
+            assert!(bot.min(final_h) - top.max(0.0) >= diag_h.min(final_h) * 0.5);
+        }
+    }
+    // N6: Extreme drag & plain-wheel pan at 100%, 150%, 200% in Artifact Pane keep diagram on stage.
+    for (z, stage_h) in [(1.0f32, 424.0f32), (1.5, 624.0), (2.0, 640.0)] {
+        let diag_h = 400.0 * z;
+        for dir in [-5000.0f32, 5000.0] {
+            let mut vp = ZoomPanState::natural_100();
+            vp.set_zoom(z);
+            vp.begin_drag(100.0, 100.0);
+            vp.update_drag(100.0, 100.0 + dir, 1800.0, 400.0, 524.0, stage_h);
+            vp.end_drag();
+            vp.pan_by(0.0, dir, 1800.0, 400.0, 524.0, stage_h);
+            let visible = (stage_h * 0.5 + vp.pan_y + diag_h * 0.5).min(stage_h)
+                - (stage_h * 0.5 + vp.pan_y - diag_h * 0.5).max(0.0);
+            assert!(
+                visible >= diag_h.min(stage_h) * 0.74,
+                "z={z} dir={dir} must keep diagram cleanly visible (got {visible} px)"
+            );
         }
     }
     // N5: Lightbox/Image viewer clamp_pan keeps base behavior (small content locked centered at 0,

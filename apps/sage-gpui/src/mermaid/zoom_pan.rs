@@ -196,21 +196,6 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) {
-        self.update_drag_for_stage(
-            (x, y),
-            (content_w, content_h),
-            (viewport_w, viewport_h),
-            false,
-        );
-    }
-
-    pub(super) fn update_drag_for_stage(
-        &mut self,
-        (x, y): (f32, f32),
-        (content_w, content_h): (f32, f32),
-        (viewport_w, viewport_h): (f32, f32),
-        growing_stage: bool,
-    ) {
         if !self.dragging || !x.is_finite() || !y.is_finite() {
             return;
         }
@@ -228,9 +213,10 @@ impl ZoomPanState {
         if !overflows_fit {
             self.fit_mode = false;
         }
+        let (prev_x, prev_y) = (self.pan_x, self.pan_y);
         self.pan_x += dx;
         self.pan_y += dy;
-        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, growing_stage);
+        self.clamp_pan_without_jump(prev_x, prev_y, content_w, content_h, viewport_w, viewport_h);
     }
 
     /// Pans by `(dx, dy)` pixels (used for smooth 2D scroll-wheel / trackpad panning on wide
@@ -244,28 +230,13 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) -> bool {
-        self.pan_by_for_stage(
-            (dx, dy),
-            (content_w, content_h),
-            (viewport_w, viewport_h),
-            false,
-        )
-    }
-
-    pub(super) fn pan_by_for_stage(
-        &mut self,
-        (dx, dy): (f32, f32),
-        (content_w, content_h): (f32, f32),
-        (viewport_w, viewport_h): (f32, f32),
-        growing_stage: bool,
-    ) -> bool {
         if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 0.01 && dy.abs() < 0.01) {
             return false;
         }
         let (prev_x, prev_y) = (self.pan_x, self.pan_y);
         self.pan_x += dx;
         self.pan_y += dy;
-        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, growing_stage);
+        self.clamp_pan_without_jump(prev_x, prev_y, content_w, content_h, viewport_w, viewport_h);
         (self.pan_x - prev_x).abs() > 0.01 || (self.pan_y - prev_y).abs() > 0.01
     }
 
@@ -276,13 +247,16 @@ impl ZoomPanState {
     }
 
     /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen
-    /// (exact base bounds for Lightbox and Image viewer: `0.25 * viewport` only when overflowing).
+    /// (exact base bounds for Lightbox, Image viewer, drag, plain-wheel pan, and zoom buttons).
     pub fn clamp_pan(&mut self, content_w: f32, content_h: f32, viewport_w: f32, viewport_h: f32) {
-        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, false);
+        let (max_x, max_y) = self.pan_limits(content_w, content_h, viewport_w, viewport_h, false);
+        self.pan_x = self.pan_x.clamp(-max_x, max_x);
+        self.pan_y = self.pan_y.clamp(-max_y, max_y);
     }
 
-    /// Clamps `pan_x` / `pan_y` for the Artifact Pane's growing stage (`F3`), allowing full
-    /// vertical pan over the diagram height so lower-quarter cursor anchoring never drifts.
+    /// Clamps `pan_x` / `pan_y` strictly for `Ctrl+Wheel` zoom on the Artifact Pane's growing
+    /// stage (`F3`), allowing full vertical pan over diagram height so lower-quarter anchoring
+    /// never drifts while the cursor pins the diagram on stage.
     pub fn clamp_pan_growing_stage(
         &mut self,
         content_w: f32,
@@ -290,21 +264,35 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) {
-        self.clamp_pan_inner(content_w, content_h, viewport_w, viewport_h, true);
+        let (max_x, max_y) = self.pan_limits(content_w, content_h, viewport_w, viewport_h, true);
+        self.pan_x = self.pan_x.clamp(-max_x, max_x);
+        self.pan_y = self.pan_y.clamp(-max_y, max_y);
     }
 
-    fn clamp_pan_inner(
+    fn clamp_pan_without_jump(
         &mut self,
+        prev_x: f32,
+        prev_y: f32,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) {
+        let (max_x, max_y) = self.pan_limits(content_w, content_h, viewport_w, viewport_h, false);
+        self.pan_x = clamp_axis_without_jump(prev_x, self.pan_x, max_x);
+        self.pan_y = clamp_axis_without_jump(prev_y, self.pan_y, max_y);
+    }
+
+    fn pan_limits(
+        &self,
         content_w: f32,
         content_h: f32,
         viewport_w: f32,
         viewport_h: f32,
         growing_stage: bool,
-    ) {
+    ) -> (f32, f32) {
         if viewport_w <= 0.0 || viewport_h <= 0.0 {
-            self.pan_x = 0.0;
-            self.pan_y = 0.0;
-            return;
+            return (0.0, 0.0);
         }
         let sw = if self.fit_mode {
             content_w.max(1.0)
@@ -317,9 +305,7 @@ impl ZoomPanState {
             content_h.max(1.0) * self.zoom
         };
         if self.fit_mode && sw <= viewport_w + 1.0 && sh <= viewport_h + 1.0 {
-            self.pan_x = 0.0;
-            self.pan_y = 0.0;
-            return;
+            return (0.0, 0.0);
         }
         let pad_x = if self.fit_mode {
             24.0
@@ -338,8 +324,17 @@ impl ZoomPanState {
         } else {
             ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { pad_y } else { 0.0 }).max(0.0)
         };
-        self.pan_x = self.pan_x.clamp(-max_x, max_x);
-        self.pan_y = self.pan_y.clamp(-max_y, max_y);
+        (max_x, max_y)
+    }
+}
+
+fn clamp_axis_without_jump(prev: f32, next: f32, limit: f32) -> f32 {
+    if prev.abs() <= limit {
+        next.clamp(-limit, limit)
+    } else if prev < -limit {
+        next.clamp(prev, limit)
+    } else {
+        next.clamp(-limit, prev)
     }
 }
 
