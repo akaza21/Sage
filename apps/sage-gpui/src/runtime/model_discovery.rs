@@ -9,13 +9,15 @@ use sage_acp_protocol::session_config::{
     SessionConfigOverlay,
 };
 use sage_acp_service::{
-    AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, GetCodexDiscoveryRequest,
-    ProjectRoots,
+    AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, CodexRunError,
+    GetCodexDiscoveryRequest, ProjectRoots,
 };
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::ProjectRegistryStore;
+
+const DISCOVERY_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(super) struct DirectProjectRoots {
     pub(super) project_id: sage_acp_protocol::contract::SageProjectId,
@@ -233,22 +235,32 @@ pub(super) async fn resolve_launch_model_for_session(
     }
     let deadline = CodexDiscoveryWindow::new()
         .map_err(|e| AppError::InvalidRequest(format!("model discovery window failed: {e:?}")))?;
-    let owned_root = admitted
-        .project_root(database, roots)
-        .map_err(|e| AppError::InvalidRequest(format!("codex project root unavailable: {e:?}")))?;
-    let BindingProjectRoot::Codex(codex_root) = owned_root else {
-        return Ok((requested, false));
-    };
     let request = GetCodexDiscoveryRequest {
-        refresh: false,
+        refresh: true,
         project_id: project_id.clone(),
         project_generation,
         binding_id: binding_id.clone(),
     };
     let manager = acp.codex_discovery_manager();
-    let prepared = manager
-        .prepare(request, codex_root, deadline)
-        .map_err(|e| AppError::InvalidRequest(format!("model discovery prepare failed: {e:?}")))?;
+    let busy_until = std::time::Instant::now() + DISCOVERY_BUSY_WAIT;
+    let prepared = loop {
+        let owned_root = admitted.project_root(database, roots).map_err(|e| {
+            AppError::InvalidRequest(format!("codex project root unavailable: {e:?}"))
+        })?;
+        let BindingProjectRoot::Codex(codex_root) = owned_root else {
+            return Ok((requested, false));
+        };
+        match manager.prepare(request.clone(), codex_root, deadline) {
+            Err(CodexRunError::Busy) if std::time::Instant::now() < busy_until => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            prepared => {
+                break prepared.map_err(|e| {
+                    AppError::InvalidRequest(format!("model discovery prepare failed: {e:?}"))
+                })?;
+            }
+        }
+    };
     let on_timeout = manager.cancellation(&prepared);
     let task = tokio::task::spawn_blocking(move || manager.discover(prepared));
     match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline.cleanup_end()), task)

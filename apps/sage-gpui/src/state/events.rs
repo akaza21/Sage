@@ -230,7 +230,7 @@ impl WorkbenchState {
                 if active_matches && self.visible_chat_ids().iter().any(|id| id == &chat_id) {
                     self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
                     self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
-                } else {
+                } else if !self.runtime.is_send_in_flight(&chat_id) {
                     self.pending_send_turns.remove(&chat_id);
                     self.pending_sends.remove(&chat_id);
                     self.drain_background_queued_chat(&project_id, &chat_id, cx);
