@@ -1,14 +1,15 @@
 //! Offline Voice settings page: Parakeet ONNX download/cancel/delete, input device selector,
 //! and idle unload preferences in Linear multi-row card grammar.
 
-use std::path::Path;
+#[path = "voice_permission.rs"]
+mod permission;
 
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
-use sage_voice::{VoicePaths, current_ort_runtime_spec, total_disk_bytes};
 
+pub(super) use self::permission::VoiceRuntimeStatus;
 use super::SettingsView;
 use super::ui::{
     SegmentSize, action_button, card_row, card_section, divider, format_mb, icon_action_button,
@@ -25,33 +26,6 @@ const IDLE_UNLOAD_OPTIONS: &[(Option<u32>, &str)] = &[
     (Some(900), "15 min"),
     (None, "Never"),
 ];
-
-#[derive(Debug, Clone)]
-pub(super) struct VoiceRuntimeStatus {
-    pub(super) ort_platform: Option<&'static str>,
-    pub(super) ort_library: Option<&'static str>,
-    pub(super) ready: bool,
-    pub(super) installed_bytes: u64,
-    pub(super) expected_bytes: u64,
-}
-
-impl VoiceRuntimeStatus {
-    pub(super) fn probe(profile_dir: &Path) -> Self {
-        let ort = current_ort_runtime_spec();
-        let paths = VoicePaths::new(profile_dir.join("voice"));
-        let (ready, installed_bytes) = match ort {
-            Some(spec) => (paths.is_ready_fast(spec), paths.installed_bytes(spec)),
-            None => (false, 0),
-        };
-        Self {
-            ort_platform: ort.map(|spec| spec.platform_id),
-            ort_library: ort.map(|spec| spec.library_filename),
-            ready,
-            installed_bytes,
-            expected_bytes: total_disk_bytes(ort),
-        }
-    }
-}
 
 pub(super) fn render_voice(
     view: &SettingsView,
@@ -255,6 +229,8 @@ pub(super) fn render_voice(
         );
 
     let prefs_card = linear_card(palette)
+        .child(permission::render_permission_row(view, palette, cx))
+        .child(divider(palette))
         .child(setting_row(
             "Input Device",
             "Microphone used when starting dictation from the composer.",
