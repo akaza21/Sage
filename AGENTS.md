@@ -4,14 +4,16 @@
 
 - Chat is a workbench tab.
 - Agent mode allows a bounded pair of side-by-side visible chats (max 2).
-  That owner restatement supersedes “one primary tab strip and no automatic
-  splits” for Agent chat panes only.
-- Editor mode keeps one File / Diff tab strip and no automatic splits. No
-  persistent non-resource tab is admitted to this strip; Settings lives in
-  Surface (owner decision 2026-12-22). A chat-launched review session may
-  open at most one temporary, ephemeral Review tab that switches repositories
-  cleanly and is never persisted to `workbench_tabs` (owner decision
-  2026-12-14).
+- Editor mode shows one side, or two side by side (max 2, left and right),
+  each with its own tab strip. Only the user splits; Sage never splits
+  automatically (owner decision 2026-12-22).
+- Editor tabs are File and Diff resources. Editor Settings, Keyboard
+  Shortcuts, and Welcome may also open as tabs, at most one of each across
+  both sides and never persisted to `workbench_tabs`. Editor Settings holds
+  only code-editing options; Sage's own Settings lives in Surface (owner
+  decision 2026-12-22). A chat-launched review session may open at most one
+  temporary, ephemeral Review tab that switches repositories cleanly and is
+  never persisted to `workbench_tabs` (owner decision 2026-12-14).
 - The title bar owns a three-level Surface / Agent / Editor window switch
   (owner decision 2026-12-22, replaces the two-mode toggle D0). Do not reopen
   this decision. Nothing leaves Agent or Editor until its Surface replacement
@@ -36,15 +38,19 @@
   2026-12-18). It is hidden while the right pane is open, because both use
   the same space (owner decision 2026-12-22). There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
-- Editor view is a pure editor: Explorer, Search, Git, Outline (and Problems
-  once a diagnostics backend is admitted) live on the left tool rail; the center
-  is the File / Diff tab strip. There is no project/chat navigation
-  and no persistent chat-as-primary. When entering Editor mode from an Agent
-  chat (file link, Files tree, or Changes), a conditional Back-to-chat control
-  returns to the originating chat (owner decision 2026-12-15), and an Agent
-  review may also show a bounded, dismissible single-chat review popover
-  (floating card, right-edge drawer, or minimized pill—never a center tab or
-  chat list).
+- Editor view is a pure editor that follows RS Code's layout with Sage's
+  fonts, colors, and icons: a menu bar in the title bar; Explorer, Search,
+  Git, and Pull Request on the left tool rail; Outline and Timeline under the
+  file tree in Explorer; Terminal and Output in the bottom panel (Problems
+  joins it once a diagnostics backend is admitted); and a status bar.
+  Extensions are not supported for now (owner decision 2026-12-22).
+- Editor has no project/chat navigation and no persistent chat-as-primary.
+  When entering Editor mode from an Agent chat (file link, Files tree, or
+  Changes), a conditional Back-to-chat control returns to the originating
+  chat (owner decision 2026-12-15). Only that one chat may show beside the
+  code, during a review or not: docked in the right side bar, as a floating
+  card, or as a minimized pill. It is always dismissible and never a center
+  tab or chat list (owner decision 2026-12-22).
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.
