@@ -175,6 +175,24 @@ pub enum RightPaneLens {
     Subagent(u64),
 }
 
+/// Origin surface of a staged composer citation chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitationSource {
+    Transcript,
+    Artifact,
+}
+
+/// Structured metadata for a highlighted quote and optional comment staged in the composer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposerCitationMeta {
+    pub source: CitationSource,
+    pub quote: String,
+    pub comment: Option<String>,
+    pub source_label: Option<String>,
+    pub occurrence: usize,
+    pub anchor_pos: Option<(f32, f32)>,
+}
+
 /// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
 #[derive(Debug, Clone)]
 pub struct ComposerContextChip {
@@ -185,6 +203,8 @@ pub struct ComposerContextChip {
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub thumbnails: Vec<std::sync::Arc<gpui::RenderImage>>,
     pub expanded: bool,
+    pub citation: Option<ComposerCitationMeta>,
+    pub dedupe_key: Option<String>,
 }
 
 /// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).

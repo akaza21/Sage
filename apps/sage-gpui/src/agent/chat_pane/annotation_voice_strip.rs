@@ -2,9 +2,9 @@
 //! `■` stop & keep) rendered inside the Annotation Composer while `VoiceTarget::Annotation` is active.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Entity, HighlightStyle, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
@@ -147,41 +147,6 @@ pub fn render_annotation_voice_strip(
                         })
                         .child(div().size(px(8.5)).rounded(px(2.0)).bg(p.text_primary)),
                 ),
-        )
-        .into_any_element()
-}
-
-/// Shared compact rounded-full pill button for Annotation Composer voice controls.
-pub(super) fn voice_pill_button(
-    id: String,
-    height: f32,
-    bg: Hsla,
-    fg: Hsla,
-    icon: Option<(IconName, f32, Hsla)>,
-    label: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    h_flex()
-        .id(SharedString::from(id))
-        .h(px(height))
-        .px(px(8.0))
-        .gap(px(4.0))
-        .rounded_full()
-        .bg(bg)
-        .text_color(fg)
-        .items_center()
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .on_click(on_click)
-        .when_some(icon, |row, (ic, sz, col)| {
-            row.child(Icon::new(ic).size(px(sz)).text_color(col))
-        })
-        .child(
-            div()
-                .text_size(px(10.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .child(label),
         )
         .into_any_element()
 }

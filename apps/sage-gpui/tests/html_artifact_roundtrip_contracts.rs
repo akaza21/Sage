@@ -173,7 +173,7 @@ fn add_comment_at(vcx: &mut VisualTestContext, dx: f32, dy: f32, label: &str, bo
         if let Some(b) = v.debug_bounds("rp-art-sel-comment") {
             v.simulate_click(b.center(), Modifiers::default());
             settle(v);
-            return v.debug_bounds("rp-art-sel-comment").is_none();
+            return v.debug_bounds("ann-comment-popover").is_some();
         }
         click_frame(v, dx, dy);
         std::thread::sleep(Duration::from_millis(60));
@@ -382,6 +382,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         vcx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
         wait_until(vcx, 15, "n1-br-ctrl-c", |v| {
             copy_at(v, 35.0, 104.0).as_deref() == Some("Line one\nLine two")
+                && v.debug_bounds("rp-art-sel-comment").is_some()
         });
         wait_until(vcx, 5, "n1-dismiss-popover", |v| {
             click_frame(v, 350.0, 20.0);
@@ -498,15 +499,23 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             });
             settle(vcx);
         }
-        let draft = state.read_with(vcx, |s, _| {
-            s.composer_drafts.get(&chat_id).cloned().unwrap_or_default()
+        let (has_raw_draft, matching_chips) = state.read_with(vcx, |s, _| {
+            let has_raw = s.composer_drafts.contains_key(&chat_id);
+            let chips = s
+                .context_chips_for(&chat_id)
+                .iter()
+                .filter(|c| {
+                    c.dedupe_key.as_deref() == Some("art-feedback:dash")
+                        && c.payload
+                            .matches("Review feedback on \"Metrics Dashboard\"")
+                            .count()
+                            == 1
+                })
+                .count();
+            (has_raw, chips)
         });
-        assert_eq!(
-            draft
-                .matches("Review feedback on \"Metrics Dashboard\"")
-                .count(),
-            1
-        );
+        assert!(!has_raw_draft);
+        assert_eq!(matching_chips, 1);
         state.update(vcx, |s, cx| s.set_window_mode(Mode::Editor, cx));
         settle(vcx);
         assert_eq!(EphemeralHtmlServer::live_count(), 0);

@@ -10,7 +10,7 @@ use gpui_component::button::Button;
 use gpui_component::{IconName, h_flex, v_flex};
 
 use super::format::format_relative_clock;
-use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
+use super::selectable_md::{AnnotationMarks, ChatScopeSlot, SelectableMarkdown, SelectionScope};
 use super::turn_actions::{TurnMessageActions, fork_turn_button, retry_turn_button};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -61,6 +61,7 @@ pub(super) struct AssistantMdProps<'a> {
     pub chat_id: Option<&'a str>,
     pub actions: TurnMessageActions,
     pub hl: FindHighlight<'a>,
+    pub annotation_marks: Option<&'a AnnotationMarks>,
 }
 
 pub(super) fn render_assistant_footer(
@@ -125,6 +126,25 @@ pub(super) fn render_assistant_markdown(
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
+    let mut md = SelectableMarkdown::new(
+        SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
+        props.text.to_owned(),
+        SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
+    )
+    .state(st.clone())
+    .find_item(props.item_id.to_owned(), 0)
+    .find_highlight(
+        props.hl.query.map(|q| SharedString::from(q.to_owned())),
+        props
+            .hl
+            .active_occurrence
+            .filter(|_| props.hl.active_seg == Some(0)),
+    )
+    .find_jump_nonce(props.hl.jump_nonce)
+    .reveal_in(scroll_handle);
+    if let Some(marks) = props.annotation_marks {
+        md = md.annotation_marks(marks.clone());
+    }
     let body = div()
         .w_full()
         .text_size(px(14.0))
@@ -138,24 +158,7 @@ pub(super) fn render_assistant_markdown(
         })
         .when(props.hl.is_active, |d| d.border_2())
         .when(props.hl.is_match && !props.hl.is_active, |d| d.border_1())
-        .child(
-            SelectableMarkdown::new(
-                SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
-                props.text.to_owned(),
-                SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
-            )
-            .state(st.clone())
-            .find_item(props.item_id.to_owned(), 0)
-            .find_highlight(
-                props.hl.query.map(|q| SharedString::from(q.to_owned())),
-                props
-                    .hl
-                    .active_occurrence
-                    .filter(|_| props.hl.active_seg == Some(0)),
-            )
-            .find_jump_nonce(props.hl.jump_nonce)
-            .reveal_in(scroll_handle),
-        );
+        .child(md);
 
     v_flex()
         .w_full()
@@ -165,16 +168,38 @@ pub(super) fn render_assistant_markdown(
         .into_any_element()
 }
 
+pub(super) struct WorkingMdProps<'a> {
+    pub slot_tag: &'a str,
+    pub item_id: &'a str,
+    pub text: &'a str,
+    pub hl: FindHighlight<'a>,
+    pub annotation_marks: Option<&'a AnnotationMarks>,
+}
+
 /// Renders an intermediate working Markdown block with optional Find highlight.
 pub(super) fn render_working_markdown(
-    slot_tag: &str,
-    item_id: &str,
-    text: String,
-    hl: FindHighlight<'_>,
+    props: &WorkingMdProps<'_>,
     scroll_handle: ScrollHandle,
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
+    let (slot_tag, item_id, hl) = (props.slot_tag, props.item_id, props.hl);
+    let mut md = SelectableMarkdown::new(
+        SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
+        props.text.to_owned(),
+        SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
+    )
+    .state(st)
+    .find_item(item_id.to_owned(), 0)
+    .find_highlight(
+        hl.query.map(|q| SharedString::from(q.to_owned())),
+        hl.active_occurrence.filter(|_| hl.active_seg == Some(0)),
+    )
+    .find_jump_nonce(hl.jump_nonce)
+    .reveal_in(scroll_handle);
+    if let Some(marks) = props.annotation_marks {
+        md = md.annotation_marks(marks.clone());
+    }
     v_flex()
         .w_full()
         .gap(px(4.0))
@@ -189,21 +214,7 @@ pub(super) fn render_working_markdown(
         })
         .when(hl.is_active, |d| d.border_2())
         .when(hl.is_match && !hl.is_active, |d| d.border_1())
-        .child(
-            SelectableMarkdown::new(
-                SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
-                text,
-                SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
-            )
-            .state(st)
-            .find_item(item_id.to_owned(), 0)
-            .find_highlight(
-                hl.query.map(|q| SharedString::from(q.to_owned())),
-                hl.active_occurrence.filter(|_| hl.active_seg == Some(0)),
-            )
-            .find_jump_nonce(hl.jump_nonce)
-            .reveal_in(scroll_handle),
-        )
+        .child(md)
         .into_any_element()
 }
 

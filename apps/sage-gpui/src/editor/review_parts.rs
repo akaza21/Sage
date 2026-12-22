@@ -116,14 +116,7 @@ pub(super) fn render_chip_strip(
 }
 
 pub(super) fn compose_with_chips(body: &str, chips: &[ComposerContextChip]) -> String {
-    let mut parts: Vec<String> = chips
-        .iter()
-        .map(|c| format!("[Context: {}]\n{}", c.label, c.payload))
-        .collect();
-    if !body.is_empty() {
-        parts.push(body.to_owned());
-    }
-    parts.join("\n\n")
+    crate::state::compose_prompt(body, &[], chips)
 }
 
 pub(super) fn set_popover_mode(

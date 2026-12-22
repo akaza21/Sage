@@ -266,15 +266,14 @@ impl AgentRightPane {
             }
         });
         if !sent {
-            let prev = self
-                .artifact_annotations
-                .staged_composer_blocks
-                .get(&key)
-                .map(String::as_str);
-            let staged =
-                stage_annotations_feedback_in_composer(&self.state, prev, prompt.clone(), cx);
-            self.artifact_annotations
-                .record_staged_composer_block(key, prompt);
+            let staged = stage_annotations_feedback_in_composer(
+                &self.state,
+                &art.id,
+                &art.title,
+                open_anns.len(),
+                prompt,
+                cx,
+            );
             let msg = if staged {
                 "Added artifact feedback to chat composer (comments stay open until resolved)."
             } else {
@@ -285,9 +284,6 @@ impl AgentRightPane {
             cx.notify();
             return;
         }
-        self.artifact_annotations
-            .staged_composer_blocks
-            .remove(&key);
         if !open_anns.is_empty() && self.can_enqueue_annotation_db_op(art.from_db, cx) {
             let now_ms = now_millis();
             let mut db_updates = Vec::with_capacity(open_anns.len());

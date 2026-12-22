@@ -387,7 +387,14 @@ pub(crate) fn mark_tooltip(
         let mark = live_marks.read(cx).get(idx).cloned();
         let (comment, meta) = mark.map_or_else(
             || (String::new(), String::new()),
-            |m| (m.comment, format!("{} · Click to open in Comments", m.meta)),
+            |m| {
+                let footer = if m.meta.contains("Click ") {
+                    m.meta
+                } else {
+                    format!("{} · Click to open in Comments", m.meta)
+                };
+                (m.comment, footer)
+            },
         );
         v_flex()
             .debug_selector(|| "annotation-mark-tooltip".into())

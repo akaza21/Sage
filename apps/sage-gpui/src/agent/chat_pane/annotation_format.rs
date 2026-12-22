@@ -1,9 +1,10 @@
-//! Pure structured Markdown feedback formatters for artifact and transcript annotations.
+//! Structured Markdown feedback formatters and composer citation chip staging helpers.
 
 use gpui::{App, Entity};
 
 use super::AnnotationItem;
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+pub use crate::state::format_citation_payload;
+use crate::state::{ComposerCitationMeta, DRAFT_CHAT_KEY, WorkbenchState};
 
 fn push_quoted_comment(out: &mut String, item: &AnnotationItem) {
     for line in item.quote.trim().lines() {
@@ -67,94 +68,32 @@ pub fn compose_annotations_feedback(
     out
 }
 
-/// Composes structured Markdown context for chat transcript quote annotations (`Annotation 1..N`).
-///
-/// Resolved annotations are excluded. Returns an empty string if no open annotations exist.
-pub fn compose_transcript_quotes_feedback(annotations: &[AnnotationItem]) -> String {
-    let open: Vec<&AnnotationItem> = annotations.iter().filter(|a| !a.is_resolved()).collect();
-    if open.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("Referenced transcript annotations:\n");
-    for (idx, item) in open.iter().enumerate() {
-        let suffix = match item.anchor.trim() {
-            "" => String::new(),
-            a => format!(" ({a})"),
-        };
-        out.push_str(&format!("\nAnnotation {}{suffix}:\n", idx + 1));
-        push_quoted_comment(&mut out, item);
-    }
-    out
-}
-
-/// Formats an exact highlighted selection as a Markdown blockquote ready for `Ask Sage`.
-pub fn format_ask_sage_quote(quote: &str, source_label: Option<&str>) -> String {
-    let trimmed = quote.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let quoted = trimmed
-        .lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    match source_label.map(str::trim).filter(|s| !s.is_empty()) {
-        None => format!("{quoted}\n\n"),
-        Some(label) => format!("Regarding `{label}`:\n{quoted}\n\n"),
-    }
-}
-
-fn append_block_to_active_composer(state: &Entity<WorkbenchState>, block: String, cx: &mut App) {
-    if block.trim().is_empty() {
-        return;
-    }
+/// Stages a highlighted quote (and optional comment) as a compact Citation Chip in the target
+/// chat's composer without mutating `composer_drafts`.
+pub fn stage_citation_chip_in_composer(
+    state: &Entity<WorkbenchState>,
+    chat_key: Option<&str>,
+    meta: ComposerCitationMeta,
+    cx: &mut App,
+) -> Option<String> {
     state.update(cx, |s, cx| {
-        let key = s
-            .active_chat_id
-            .clone()
+        let key = chat_key
+            .map(str::to_owned)
+            .or_else(|| s.active_chat_id.clone())
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        let existing = s
-            .composer_drafts
-            .get(&key)
-            .map(String::as_str)
-            .unwrap_or("");
-        let next = if !existing.trim().is_empty() {
-            format!("{}\n\n{block}", existing.trim_end())
-        } else {
-            block
-        };
-        s.composer_drafts.insert(key, next);
-        cx.notify();
-    });
+        s.upsert_citation_chip(&key, meta, cx)
+    })
 }
 
-/// Inserts a quoted highlight directly into the active chat's Composer draft (`Ask Sage`),
-/// preserving its trailing blank line so the user types below the blockquote.
-pub fn quote_selection_to_active_composer(
-    state: &Entity<WorkbenchState>,
-    quote: &str,
-    source_label: Option<&str>,
-    cx: &mut App,
-) {
-    let block = format_ask_sage_quote(quote, source_label);
-    append_block_to_active_composer(state, block, cx);
-}
-
-/// Inserts formatted annotation feedback directly into the active chat's Composer draft.
-pub fn send_annotations_feedback_to_active_composer(
-    state: &Entity<WorkbenchState>,
-    feedback_markdown: String,
-    cx: &mut App,
-) {
-    append_block_to_active_composer(state, feedback_markdown, cx);
-}
-
-/// Idempotently stages an artifact's `feedback_markdown` in the active chat's Composer draft:
-/// returns `false` when `prev_block` (or this exact feedback block) is already staged unchanged,
-/// replaces `prev_block` in place when updated, or appends once otherwise.
+/// Idempotently stages an artifact's `feedback_markdown` as a compact deduped context chip
+/// keyed by `art-feedback:<artifact_id>` instead of pasting a raw Markdown wall into the draft.
+///
+/// Returns `false` when unchanged or rejected by chip capacity limits.
 pub fn stage_annotations_feedback_in_composer(
     state: &Entity<WorkbenchState>,
-    prev_block: Option<&str>,
+    artifact_id: &str,
+    artifact_title: &str,
+    open_count: usize,
     feedback_markdown: String,
     cx: &mut App,
 ) -> bool {
@@ -162,31 +101,33 @@ pub fn stage_annotations_feedback_in_composer(
     if trimmed.is_empty() {
         return false;
     }
+    let title = match artifact_title.trim() {
+        "" => "Artifact",
+        t => t,
+    };
+    let label = if open_count > 0 {
+        let noun = if open_count == 1 {
+            "comment"
+        } else {
+            "comments"
+        };
+        format!("{title} ({open_count} {noun})")
+    } else {
+        format!("{title} feedback")
+    };
+    let details: Vec<String> = trimmed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(6)
+        .map(str::to_owned)
+        .collect();
+    let dedupe_key = format!("art-feedback:{artifact_id}");
     state.update(cx, |s, cx| {
         let key = s
             .active_chat_id
             .clone()
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        let existing = s
-            .composer_drafts
-            .get(&key)
-            .map(String::as_str)
-            .unwrap_or("");
-        let prev = prev_block.map(str::trim).filter(|p| !p.is_empty());
-        if prev == Some(trimmed) && existing.contains(trimmed) {
-            return false;
-        }
-        let next = if let Some(prev) = prev.filter(|p| existing.contains(p)) {
-            existing.replacen(prev, trimmed, 1)
-        } else if existing.contains(trimmed) {
-            return false;
-        } else if !existing.trim().is_empty() {
-            format!("{}\n\n{trimmed}", existing.trim_end())
-        } else {
-            trimmed.to_owned()
-        };
-        s.composer_drafts.insert(key, next);
-        cx.notify();
-        true
+        s.upsert_deduped_context_chip(&key, dedupe_key, label, trimmed.to_owned(), details, cx)
     })
 }

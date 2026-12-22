@@ -5,8 +5,13 @@ use std::sync::Arc;
 use gpui::{App, Context, Image, ImageFormat, RenderImage, SvgRenderer};
 use sage_acp_protocol::intent::ImageMediaType;
 
+use super::citation_format::{
+    MAX_CITATION_COMMENT_BYTES, MAX_CITATION_LABEL_BYTES, MAX_CITATION_QUOTE_BYTES,
+    citation_chip_label, format_citation_payload, sanitize_multiline_bounded,
+    sanitize_single_line_bounded,
+};
 use super::composer::{MAX_ATTACHMENTS, MAX_DRAFT_CHATS, retain_nonempty};
-use super::{ComposerContextChip, MAX_CONTEXT_CHIPS, WorkbenchState};
+use super::{ComposerCitationMeta, ComposerContextChip, MAX_CONTEXT_CHIPS, WorkbenchState};
 
 const CHIP_THUMB_EDGE: u32 = 48;
 
@@ -97,6 +102,8 @@ impl WorkbenchState {
                 images,
                 thumbnails: Vec::new(),
                 expanded: false,
+                citation: None,
+                dedupe_key: None,
             });
         if !decode_inputs.is_empty() {
             let svg = cx.svg_renderer();
@@ -145,6 +152,180 @@ impl WorkbenchState {
     pub fn remove_context_chip(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {
         if retain_nonempty(&mut self.composer_context_chips, chat_key, |c| {
             if c.id == id {
+                drop_chip_thumbnails(c, cx);
+                false
+            } else {
+                true
+            }
+        }) {
+            cx.notify();
+        }
+    }
+
+    pub fn upsert_citation_chip(
+        &mut self,
+        chat_key: &str,
+        mut meta: ComposerCitationMeta,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        meta.quote = sanitize_multiline_bounded(&meta.quote, MAX_CITATION_QUOTE_BYTES);
+        if meta.quote.trim().is_empty() {
+            return None;
+        }
+        meta.comment = meta
+            .comment
+            .take()
+            .map(|c| sanitize_multiline_bounded(&c, MAX_CITATION_COMMENT_BYTES))
+            .filter(|c| !c.trim().is_empty());
+        meta.source_label = meta
+            .source_label
+            .take()
+            .map(|s| sanitize_single_line_bounded(&s, MAX_CITATION_LABEL_BYTES))
+            .filter(|s| !s.trim().is_empty());
+        let label = citation_chip_label(&meta.quote);
+        let payload = format_citation_payload(&meta);
+        if let Some(existing) = self
+            .composer_context_chips
+            .get_mut(chat_key)
+            .and_then(|list| {
+                list.iter_mut().find(|c| {
+                    c.citation.as_ref().is_some_and(|m| {
+                        m.source == meta.source
+                            && m.quote == meta.quote
+                            && m.occurrence == meta.occurrence
+                            && m.source_label == meta.source_label
+                    })
+                })
+            })
+        {
+            let id = existing.id.clone();
+            existing.label = label;
+            existing.payload = payload;
+            existing.citation = Some(meta);
+            cx.notify();
+            return Some(id);
+        }
+        if !self.composer_context_chips.contains_key(chat_key)
+            && self.composer_context_chips.len() >= MAX_DRAFT_CHATS
+        {
+            self.reject_draft_toast("Too many chats have pending context chips.", cx);
+            return None;
+        }
+        if self
+            .composer_context_chips
+            .get(chat_key)
+            .is_some_and(|l| l.len() >= MAX_CONTEXT_CHIPS)
+        {
+            self.reject_draft_toast("Context chip limit reached (max 8 per message).", cx);
+            return None;
+        }
+        let id = format!("chip-{}", self.next_chip_id);
+        self.next_chip_id += 1;
+        self.composer_context_chips
+            .entry(chat_key.to_owned())
+            .or_default()
+            .push(ComposerContextChip {
+                id: id.clone(),
+                label,
+                payload,
+                details: Vec::new(),
+                images: Vec::new(),
+                thumbnails: Vec::new(),
+                expanded: false,
+                citation: Some(meta),
+                dedupe_key: None,
+            });
+        cx.notify();
+        Some(id)
+    }
+
+    pub fn update_citation_chip(
+        &mut self,
+        chat_key: &str,
+        chip_id: &str,
+        comment: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(chip) = self
+            .composer_context_chips
+            .get_mut(chat_key)
+            .and_then(|list| list.iter_mut().find(|c| c.id == chip_id))
+        else {
+            return false;
+        };
+        let Some(meta) = chip.citation.as_mut() else {
+            return false;
+        };
+        meta.comment = comment
+            .map(|c| sanitize_multiline_bounded(&c, MAX_CITATION_COMMENT_BYTES))
+            .filter(|c| !c.trim().is_empty());
+        chip.payload = format_citation_payload(meta);
+        cx.notify();
+        true
+    }
+
+    pub fn upsert_deduped_context_chip(
+        &mut self,
+        chat_key: &str,
+        dedupe_key: String,
+        label: String,
+        payload: String,
+        details: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(existing) = self
+            .composer_context_chips
+            .get_mut(chat_key)
+            .and_then(|list| {
+                list.iter_mut()
+                    .find(|c| c.dedupe_key.as_deref() == Some(dedupe_key.as_str()))
+            })
+        {
+            if existing.payload == payload && existing.label == label && existing.details == details
+            {
+                return false;
+            }
+            existing.label = label;
+            existing.payload = payload;
+            existing.details = details;
+            cx.notify();
+            return true;
+        }
+        if !self.composer_context_chips.contains_key(chat_key)
+            && self.composer_context_chips.len() >= MAX_DRAFT_CHATS
+        {
+            return self.reject_draft_toast("Too many chats have pending context chips.", cx);
+        }
+        if self
+            .composer_context_chips
+            .get(chat_key)
+            .is_some_and(|l| l.len() >= MAX_CONTEXT_CHIPS)
+        {
+            return self.reject_draft_toast("Context chip limit reached (max 8 per message).", cx);
+        }
+        let id = format!("chip-{}", self.next_chip_id);
+        self.next_chip_id += 1;
+        self.composer_context_chips
+            .entry(chat_key.to_owned())
+            .or_default()
+            .push(ComposerContextChip {
+                id,
+                label,
+                payload,
+                details,
+                images: Vec::new(),
+                thumbnails: Vec::new(),
+                expanded: false,
+                citation: None,
+                dedupe_key: Some(dedupe_key),
+            });
+        cx.notify();
+        true
+    }
+
+    pub fn clear_citation_chips(&mut self, chat_key: &str, cx: &mut Context<Self>) {
+        if retain_nonempty(&mut self.composer_context_chips, chat_key, |c| {
+            if c.citation.is_some() {
                 drop_chip_thumbnails(c, cx);
                 false
             } else {

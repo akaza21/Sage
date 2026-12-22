@@ -5,9 +5,9 @@
 //!    Settings -> Voice deep-link when models are missing, live interim + multi-utterance final
 //!    transcript streaming into `AnnotationComposerView` with zero leakage to `composer_drafts`,
 //!    flush-on-stop fallback, and clean `Cancel` discard.
-//! 2. Structured annotation Markdown feedback formatting (`compose_annotations_feedback` and
-//!    `compose_transcript_quotes_feedback`) with quoted anchors, resolved-item filtering, `Ask Sage`
-//!    composer quoting, and viewport-clamped floating popover placement.
+//! 2. Structured annotation Markdown feedback formatting (`compose_annotations_feedback`) with
+//!    quoted anchors, resolved-item filtering, `Ask Sage` citation chip staging, and
+//!    viewport-clamped floating popover placement.
 //! 3. `AnnotationStore` state machine transitions (`Add`, `Resolve`, `Reopen`, `Toggle`, `Edit`,
 //!    `Delete`) and bounded capacity enforcement.
 
@@ -21,11 +21,12 @@ use sage_gpui::agent::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStatus, AnnotationStore,
     MAX_ANNOTATIONS_PER_TARGET, NewAnnotation, SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH,
     SelectionSource, TextSelectionAnchor, clamp_selection_popover, compose_annotations_feedback,
-    compose_transcript_quotes_feedback, format_ask_sage_quote, quote_selection_to_active_composer,
+    format_citation_payload, stage_citation_chip_in_composer,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{
-    ActiveOverlay, DRAFT_CHAT_KEY, SettingsSection, VoiceTarget, WorkbenchState,
+    ActiveOverlay, CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, SettingsSection,
+    VoiceTarget, WorkbenchState,
 };
 use uuid::Uuid;
 
@@ -103,6 +104,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                     saved_clone.borrow_mut().push((a, body));
                 }),
                 on_cancel: Rc::new(|_, _| {}),
+                on_delete: None,
             },
             win,
             cx,
@@ -341,11 +343,6 @@ fn annotation_store_state_machine_and_markdown_formatter_contracts() {
     assert!(md_two.contains("> First line\n> Second line\n"));
     assert!(md_two.contains("Comment: Split into two endpoints"));
 
-    // Transcript quote formatter numbers open quotes cleanly as Annotation 1..N.
-    let tx_md = compose_transcript_quotes_feedback(&both_items);
-    assert!(tx_md.contains("Annotation 1 (Section: API):"));
-    assert!(tx_md.contains("Annotation 2 (L42):"));
-
     // Delete removes item permanently; resolving remaining item yields empty feedback.
     assert!(store.delete(&first.id));
     assert!(store.get(&first.id).is_none());
@@ -402,43 +399,63 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
     }
 
     assert_eq!(
-        format_ask_sage_quote("line a\nline b", Some("Spec.md")),
-        "Regarding `Spec.md`:\n> line a\n> line b\n\n"
+        format_citation_payload(&ComposerCitationMeta {
+            source: CitationSource::Artifact,
+            quote: "line a\nline b".into(),
+            comment: None,
+            source_label: Some("Spec.md".into()),
+            occurrence: 0,
+            anchor_pos: None,
+        }),
+        "Regarding `Spec.md`:\n> line a\n> line b"
     );
 
-    // Ask Sage injects exact quoted highlight with trailing blank line and appends shorter quotes.
+    // Ask Sage stages a compact citation chip without dumping raw `> ` markdown into composer_drafts.
     let profile = temp_dir("ask-sage-profile");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
     cx.update(|cx| {
-        quote_selection_to_active_composer(
-            &state,
-            "bounded queue invariant",
-            Some("AGENTS.md"),
-            cx,
-        );
-        let first = state
-            .read(cx)
-            .composer_drafts
-            .get(DRAFT_CHAT_KEY)
-            .cloned()
-            .unwrap_or_default();
-        assert!(first.contains("Regarding `AGENTS.md`:"));
-        assert!(first.contains("> bounded queue invariant"));
         assert!(
-            first.ends_with("\n\n"),
-            "Ask Sage must preserve trailing blank line: {first:?}"
+            stage_citation_chip_in_composer(
+                &state,
+                None,
+                ComposerCitationMeta {
+                    source: CitationSource::Artifact,
+                    quote: "bounded queue invariant".into(),
+                    comment: None,
+                    source_label: Some("AGENTS.md".into()),
+                    occurrence: 0,
+                    anchor_pos: None,
+                },
+                cx,
+            )
+            .is_some()
         );
-        quote_selection_to_active_composer(&state, "bounded queue", None, cx);
-        let both = state
-            .read(cx)
-            .composer_drafts
-            .get(DRAFT_CHAT_KEY)
-            .cloned()
-            .unwrap_or_default();
-        assert!(both.contains("> bounded queue invariant"));
-        assert!(both.contains("\n\n> bounded queue\n\n"));
-        assert!(both.ends_with("\n\n"));
+        assert!(
+            stage_citation_chip_in_composer(
+                &state,
+                None,
+                ComposerCitationMeta {
+                    source: CitationSource::Transcript,
+                    quote: "bounded queue".into(),
+                    comment: None,
+                    source_label: None,
+                    occurrence: 0,
+                    anchor_pos: None,
+                },
+                cx,
+            )
+            .is_some()
+        );
+        let s = state.read(cx);
+        assert!(!s.composer_drafts.contains_key(DRAFT_CHAT_KEY));
+        let chips = s.context_chips_for(DRAFT_CHAT_KEY);
+        assert_eq!(chips.len(), 2);
+        assert_eq!(
+            chips[0].payload,
+            "Regarding `AGENTS.md`:\n> bounded queue invariant"
+        );
+        assert_eq!(chips[1].payload, "> bounded queue");
     });
     let _ = fs::remove_dir_all(&profile);
 }

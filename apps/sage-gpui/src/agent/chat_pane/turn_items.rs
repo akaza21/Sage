@@ -21,11 +21,11 @@ use super::format::{format_work_duration, turn_work_bounds};
 use super::header::FindMatch;
 use super::image_cache::CollectedImage;
 use super::items::{
-    AssistantMdProps, FindHighlight, render_assistant_footer, render_assistant_markdown,
-    render_info_pill, render_working_markdown,
+    AssistantMdProps, FindHighlight, WorkingMdProps, render_assistant_footer,
+    render_assistant_markdown, render_info_pill, render_working_markdown,
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
-use super::selectable_md::{ChatScopeSlot, SelectionScope};
+use super::selectable_md::{AnnotationMarks, ChatScopeSlot, SelectionScope};
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
@@ -56,6 +56,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub resolved_attachments: &'a [Option<Arc<Image>>],
     pub resolved_attachment_names: &'a [Option<String>],
     pub turn_items: &'a [ItemProjection],
+    pub annotation_marks: Option<&'a AnnotationMarks>,
 }
 
 pub(super) fn render_working_item(
@@ -157,9 +158,14 @@ pub(super) fn render_working_item(
                 render_resolved_permission_pill(item, palette)
             }
         }
-        ItemContent::Text { text, .. } => {
-            render_working_md(pane_ref, item.id.as_str(), text.as_str(), hl, palette)
-        }
+        ItemContent::Text { text, .. } => render_working_md(
+            pane_ref,
+            item.id.as_str(),
+            text.as_str(),
+            hl,
+            ctx.annotation_marks,
+            palette,
+        ),
         ItemContent::Error { message, .. } => {
             let formatted = format_turn_error_for_harness(
                 None,
@@ -286,6 +292,7 @@ pub(super) fn render_final_md(
                             .pending_jump_anchor
                             .as_ref()
                             .map(|(id, c)| (id.as_str(), c.clone())),
+                        annotation_marks: props.annotation_marks,
                     }),
                     scope,
                     pane.state.clone(),
@@ -303,6 +310,7 @@ pub(super) fn render_working_md(
     id: &str,
     text: &str,
     hl: FindHighlight<'_>,
+    annotation_marks: Option<&AnnotationMarks>,
     p: &SagePalette,
 ) -> AnyElement {
     let tag = pane.slot.tag();
@@ -328,6 +336,7 @@ pub(super) fn render_working_md(
                         .pending_jump_anchor
                         .as_ref()
                         .map(|(aid, c)| (aid.as_str(), c.clone())),
+                    annotation_marks,
                 }),
                 scope,
                 pane.state.clone(),
@@ -336,10 +345,13 @@ pub(super) fn render_working_md(
         }
     }
     render_working_markdown(
-        tag,
-        id,
-        text.to_owned(),
-        hl,
+        &WorkingMdProps {
+            slot_tag: tag,
+            item_id: id,
+            text,
+            hl,
+            annotation_marks,
+        },
         pane.scroll_handle.clone(),
         pane.state.clone(),
         p,

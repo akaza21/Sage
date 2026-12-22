@@ -193,6 +193,7 @@ pub struct SegmentedFindCtx<'a> {
     pub jump_nonce: u64,
     pub scroll_handle: ScrollHandle,
     pub jump_anchor: Option<(&'a str, JumpAnchorSlot)>,
+    pub annotation_marks: Option<&'a crate::agent::selectable_md::AnnotationMarks>,
 }
 
 /// Renders segmented Markdown prose + inline interactive Mermaid/SVG `DiagramCanvas` cards.
@@ -230,6 +231,9 @@ pub fn render_markdown_with_mermaid(
                         )
                         .find_jump_nonce(fctx.jump_nonce)
                         .reveal_in(fctx.scroll_handle.clone());
+                    if let Some(marks) = fctx.annotation_marks {
+                        md_el = md_el.annotation_marks(marks.clone());
+                    }
                 }
                 let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
                 d.text_color(p.text_body).child(md_el).into_any_element()

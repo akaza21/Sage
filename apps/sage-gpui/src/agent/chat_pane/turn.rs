@@ -319,6 +319,7 @@ pub(super) fn render_turn(
                 chat_id: ctx.chat_id,
                 actions: ctx.turn_actions,
                 hl,
+                annotation_marks: ctx.annotation_marks,
             },
             palette,
         ));

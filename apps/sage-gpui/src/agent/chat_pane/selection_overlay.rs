@@ -1,32 +1,31 @@
-//! Scope-isolated text selection popover (`Comment | Ask Sage | Copy`), voice-enabled
-//! `AnnotationComposerView`, and transcript notes panel for `ChatPane`.
+//! Scope-isolated text selection popover (`Comment | Ask Sage | Copy`), floating ChatGPT-parity
+//! comment popover above highlighted transcript text, and live Blue `AnnotationMarks` projection
+//! over staged transcript citation chips.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, prelude::*, px,
+    IntoElement, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, WeakEntity,
+    Window, div, prelude::*, px,
 };
-use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::v_flex;
-use sage_core::time::now_millis;
 
+use super::super::composer::ComposerView;
+use super::super::resolve_slot_chat_id;
 use super::ChatPane;
 use super::annotations::{
-    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationPanelCallbacks,
-    AnnotationPanelProps, AnnotationStore, NewAnnotation, SelectionPopoverCallbacks,
-    SelectionSource, TextSelectionAnchor, compose_transcript_quotes_feedback,
-    quote_selection_to_active_composer, render_annotation_panel, render_selection_popover,
-    send_annotations_feedback_to_active_composer,
+    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationEditSeed,
+    SelectionPopoverCallbacks, SelectionSource, TextSelectionAnchor, clamp_comment_popover,
+    comment_popover_width, render_selection_popover, stage_citation_chip_in_composer,
 };
 use super::draft::local_selection_anchor;
 use super::selectable_md::{
-    ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope, scope_container,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectionCapture,
+    SelectionScope, scope_container,
 };
-use crate::state::DRAFT_CHAT_KEY;
+use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, toast};
 
@@ -34,50 +33,26 @@ pub(super) struct ChatSelectionState {
     pub(super) active_selection: Option<SelectionCapture>,
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) transcript_focus: gpui::FocusHandle,
-    pub(super) annotations: AnnotationStore,
     pub(super) composer: Option<Entity<AnnotationComposerView>>,
-    pub(super) panel_collapsed: bool,
-    pub(super) show_resolved: bool,
-    pub(super) editing_id: Option<String>,
-    pub(super) edit_input: Entity<InputState>,
 }
 
 impl ChatSelectionState {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<ChatPane>) -> (Self, Subscription) {
-        let edit_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Update annotation comment…"));
-        let edit_sub = cx.subscribe_in(&edit_input, window, |this, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. })
-                && let Some(id) = this.selection.editing_id.clone()
-            {
-                this.save_chat_annotation_edit(id, cx);
-            }
-        });
-        (
-            Self {
-                active_selection: None,
-                body_bounds: Rc::new(Cell::new(Bounds::default())),
-                transcript_focus: cx.focus_handle(),
-                annotations: AnnotationStore::new(),
-                composer: None,
-                panel_collapsed: true,
-                show_resolved: false,
-                editing_id: None,
-                edit_input,
-            },
-            edit_sub,
-        )
+    pub(super) fn new(cx: &mut Context<ChatPane>) -> Self {
+        Self {
+            active_selection: None,
+            body_bounds: Rc::new(Cell::new(Bounds::default())),
+            transcript_focus: cx.focus_handle(),
+            composer: None,
+        }
     }
 
     pub(super) fn clear(&mut self) {
         self.active_selection = None;
         self.composer = None;
-        self.editing_id = None;
     }
 }
 
 type ChatActionCb = Rc<dyn Fn(&mut Window, &mut App)>;
-type ChatIdActionCb = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 fn on_chat(
     ent: &WeakEntity<ChatPane>,
@@ -89,14 +64,72 @@ fn on_chat(
     })
 }
 
-fn on_chat_id(
-    ent: &WeakEntity<ChatPane>,
-    f: impl Fn(&mut ChatPane, String, &mut Window, &mut Context<ChatPane>) + 'static,
-) -> ChatIdActionCb {
-    let ent = ent.clone();
-    Rc::new(move |id, win, cx| {
-        let _ = ent.update(cx, |pane, cx| f(pane, id, win, cx));
-    })
+pub(super) fn wire_composer_citation_edit(
+    composer: &Entity<ComposerView>,
+    cx: &mut Context<ChatPane>,
+) {
+    let weak = cx.entity().downgrade();
+    composer.update(cx, |comp, _| {
+        comp.set_on_edit_citation(Rc::new(move |chip_id, win, cx| {
+            let _ = weak.update(cx, |pane, cx| {
+                pane.open_edit_citation_composer(chip_id, win, cx);
+            });
+        }));
+    });
+}
+
+/// Projects staged `CitationSource::Transcript` chips for `chat_key` into live Blue
+/// `AnnotationMarks` so highlighted transcript text shows crisp Blue highlights with click-to-edit.
+/// Returns an empty `AnnotationMarks` when no transcript citations are staged so `SelectableMarkdown`
+/// clears stale Blue ranges immediately after send or delete.
+pub(super) fn transcript_citation_marks(
+    state: &WorkbenchState,
+    chat_key: &str,
+    pane: &Entity<ChatPane>,
+) -> AnnotationMarks {
+    let marks: Vec<AnnotationMark> = state
+        .context_chips_for(chat_key)
+        .iter()
+        .filter_map(|chip| {
+            let meta = chip.citation.as_ref()?;
+            if meta.source != CitationSource::Transcript {
+                return None;
+            }
+            let comment = meta
+                .comment
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .unwrap_or("Quoted in composer")
+                .to_owned();
+            Some(AnnotationMark {
+                id: chip.id.clone(),
+                quote: meta.quote.clone(),
+                comment,
+                meta: "Citation · Click to edit".to_owned(),
+                occurrence: meta.occurrence,
+            })
+        })
+        .collect();
+    let weak = pane.downgrade();
+    AnnotationMarks {
+        marks: Arc::new(marks),
+        on_click: Arc::new(move |chip_id, win, cx| {
+            let id = chip_id.to_owned();
+            let _ = weak.update(cx, |pane, cx| {
+                pane.open_edit_citation_composer(id, win, cx);
+            });
+        }),
+    }
+}
+
+fn pane_viewport_size(bounds: Bounds<Pixels>) -> (f32, f32) {
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if bw > 20.0 && bh > 20.0 {
+        (bw, bh)
+    } else {
+        (640.0, 480.0)
+    }
 }
 
 impl ChatPane {
@@ -112,6 +145,7 @@ impl ChatPane {
         ActiveSelectionScope::clear_scope(scope, cx);
 
         let (ax, ay, _, _) = local_selection_anchor(&capture, self.selection.body_bounds.get());
+        let occurrence = capture.occurrence.unwrap_or(0);
         let anchor = TextSelectionAnchor {
             source: SelectionSource::ChatTranscript,
             target_id: chat_key.clone(),
@@ -131,21 +165,24 @@ impl ChatPane {
                 AnnotationComposerCallbacks {
                     on_save: Rc::new(move |saved_anchor, comment, _, cx| {
                         let _ = ent_save.update(cx, |pane, cx| {
-                            match pane.selection.annotations.add(NewAnnotation {
-                                target_id: saved_anchor.target_id,
-                                source: SelectionSource::ChatTranscript,
-                                version: None,
-                                quote: saved_anchor.quote,
-                                anchor: saved_anchor.anchor_label,
-                                comment,
-                                now_ms: now_millis(),
-                            }) {
-                                Ok(_) => {
-                                    pane.selection.composer = None;
-                                    pane.selection.panel_collapsed = false;
-                                }
-                                Err(msg) => toast(&pane.state, msg, true, cx),
-                            }
+                            let opt_comment = (!comment.trim().is_empty()).then_some(comment);
+                            stage_citation_chip_in_composer(
+                                &pane.state,
+                                Some(&saved_anchor.target_id),
+                                ComposerCitationMeta {
+                                    source: CitationSource::Transcript,
+                                    quote: saved_anchor.quote,
+                                    comment: opt_comment,
+                                    source_label: None,
+                                    occurrence,
+                                    anchor_pos: Some((
+                                        saved_anchor.anchor_x,
+                                        saved_anchor.anchor_y,
+                                    )),
+                                },
+                                cx,
+                            );
+                            pane.selection.composer = None;
                             cx.notify();
                         });
                     }),
@@ -153,6 +190,7 @@ impl ChatPane {
                         pane.selection.composer = None;
                         cx.notify();
                     }),
+                    on_delete: None,
                 },
                 window,
                 cx,
@@ -162,41 +200,79 @@ impl ChatPane {
         cx.notify();
     }
 
-    pub(super) fn save_chat_annotation_edit(&mut self, id: String, cx: &mut Context<Self>) {
-        let text = self.selection.edit_input.read(cx).value().to_string();
-        match self.selection.annotations.edit_comment(&id, text) {
-            Ok(_) => {
-                self.selection.editing_id = None;
-                cx.notify();
-            }
-            Err(msg) => toast(&self.state, msg, true, cx),
-        }
-    }
-
-    fn send_chat_annotations_to_composer(&mut self, chat_key: &str, cx: &mut Context<Self>) {
-        let open: Vec<_> = self
-            .selection
-            .annotations
-            .open_items_for(chat_key)
-            .into_iter()
-            .cloned()
-            .collect();
-        let feedback = compose_transcript_quotes_feedback(&open);
-        if feedback.is_empty() {
+    pub(super) fn open_edit_citation_composer(
+        &mut self,
+        chip_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat_key = resolve_slot_chat_id(self.state.read(cx), self.slot)
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let meta = self
+            .state
+            .read(cx)
+            .context_chips_for(&chat_key)
+            .iter()
+            .find(|c| c.id == chip_id)
+            .and_then(|c| c.citation.clone());
+        let Some(meta) = meta else {
             return;
-        }
-        send_annotations_feedback_to_active_composer(&self.state, feedback, cx);
-        let now_ms = now_millis();
-        for item in &open {
-            self.selection.annotations.resolve(&item.id, now_ms);
-        }
-        self.selection.panel_collapsed = true;
-        toast(
-            &self.state,
-            "Added transcript annotations to composer.",
-            false,
-            cx,
-        );
+        };
+        let (vw, vh) = pane_viewport_size(self.selection.body_bounds.get());
+        let (ax, ay) = meta.anchor_pos.unwrap_or((vw * 0.5, (vh - 24.0).max(80.0)));
+        let anchor = TextSelectionAnchor {
+            source: SelectionSource::ChatTranscript,
+            target_id: chat_key.clone(),
+            quote: meta.quote,
+            anchor_label: meta.source_label.unwrap_or_else(|| "Transcript".to_owned()),
+            anchor_x: ax,
+            anchor_y: ay,
+        };
+        let voice_target_id = format!("chat-{}-{chat_key}-edit-{chip_id}", self.slot.tag());
+        let (ent, state) = (cx.entity().downgrade(), self.state.clone());
+        let (ent_save, ent_del) = (ent.clone(), ent.clone());
+        let (save_key, save_id) = (chat_key.clone(), chip_id.clone());
+        let (del_key, del_id) = (chat_key, chip_id.clone());
+        let composer = cx.new(|cx| {
+            AnnotationComposerView::new_for_edit(
+                state,
+                voice_target_id,
+                anchor,
+                AnnotationEditSeed {
+                    id: chip_id,
+                    initial_comment: meta.comment,
+                },
+                AnnotationComposerCallbacks {
+                    on_save: Rc::new(move |_, comment, _, cx| {
+                        let _ = ent_save.update(cx, |pane, cx| {
+                            let opt = (!comment.trim().is_empty()).then_some(comment);
+                            pane.state.update(cx, |s, cx| {
+                                s.update_citation_chip(&save_key, &save_id, opt, cx);
+                            });
+                            pane.selection.composer = None;
+                            cx.notify();
+                        });
+                    }),
+                    on_cancel: on_chat(&ent, |pane, _, cx| {
+                        pane.selection.composer = None;
+                        cx.notify();
+                    }),
+                    on_delete: Some(Rc::new(move |_, cx| {
+                        let _ = ent_del.update(cx, |pane, cx| {
+                            pane.state.update(cx, |s, cx| {
+                                s.remove_context_chip(&del_key, &del_id, cx);
+                            });
+                            pane.selection.composer = None;
+                            cx.notify();
+                        });
+                    })),
+                },
+                window,
+                cx,
+            )
+        });
+        self.selection.active_selection = None;
+        self.selection.composer = Some(composer);
         cx.notify();
     }
 }
@@ -221,15 +297,19 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
         .filter(|cap| cap.scope == scope && !cap.selected_text.is_empty())
         .map(|cap| render_chat_selection_popover(pane_ref, cap, &chat_key, slot_tag, scope, p, cx));
     let composer_overlay = pane_ref.selection.composer.clone().map(|comp| {
+        let (vw, vh) = pane_viewport_size(pane_ref.selection.body_bounds.get());
+        let anchor = comp.read(cx).anchor();
+        let width = comment_popover_width(vw);
+        let pos = clamp_comment_popover(anchor.anchor_x, anchor.anchor_y, vw, vh);
         div()
             .id(SharedString::from(format!("chat-ann-comp-{slot_tag}")))
             .absolute()
-            .bottom(px(12.0))
-            .right(px(16.0))
+            .left(px(pos.left))
+            .top(px(pos.top))
+            .w(px(width))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(comp)
     });
-    let notes_panel = render_chat_notes_panel(pane_ref, &chat_key, slot_tag, p, cx);
     let transcript_fh = pane_ref.selection.transcript_focus.clone();
     let click_fh = transcript_fh.clone();
     let scoped = scope_container(
@@ -249,7 +329,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
     }))
     .size_full()
     .child(scroll_area);
-    let body_box = div()
+    div()
         .relative()
         .flex_1()
         .min_h_0()
@@ -257,13 +337,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
         .child(tracker)
         .child(scoped)
         .when_some(popover, |d, pop| d.child(pop))
-        .when_some(composer_overlay, |d, comp| d.child(comp));
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .child(body_box)
-        .when_some(notes_panel, |col, panel| col.child(panel))
+        .when_some(composer_overlay, |d, comp| d.child(comp))
         .into_any_element()
 }
 
@@ -286,8 +360,9 @@ fn render_chat_selection_popover(
         anchor_y: ay,
     };
     let ent = cx.entity().downgrade();
-    let (cap_c, key_c) = (cap.clone(), chat_key.to_owned());
+    let (cap_c, key_c, key_a) = (cap.clone(), chat_key.to_owned(), chat_key.to_owned());
     let (q_a, q_cp) = (cap.selected_text.clone(), cap.selected_text.clone());
+    let occurrence = cap.occurrence.unwrap_or(0);
     render_selection_popover(
         &format!("chat-{slot_tag}"),
         &anchor,
@@ -302,8 +377,23 @@ fn render_chat_selection_popover(
             on_ask_sage: on_chat(&ent, move |pane, _, cx| {
                 pane.selection.active_selection = None;
                 ActiveSelectionScope::clear_scope(scope, cx);
-                quote_selection_to_active_composer(&pane.state, &q_a, None, cx);
-                toast(&pane.state, "Quoted selection in composer.", false, cx);
+                if stage_citation_chip_in_composer(
+                    &pane.state,
+                    Some(&key_a),
+                    ComposerCitationMeta {
+                        source: CitationSource::Transcript,
+                        quote: q_a.clone(),
+                        comment: None,
+                        source_label: None,
+                        occurrence,
+                        anchor_pos: Some((ax, ay)),
+                    },
+                    cx,
+                )
+                .is_some()
+                {
+                    toast(&pane.state, "Added citation to composer.", false, cx);
+                }
                 cx.notify();
             }),
             on_copy: on_chat(&ent, move |pane, _, cx| {
@@ -313,87 +403,5 @@ fn render_chat_selection_popover(
                 cx.notify();
             }),
         },
-    )
-}
-
-fn render_chat_notes_panel(
-    pane_ref: &ChatPane,
-    chat_key: &str,
-    slot_tag: &str,
-    p: &SagePalette,
-    cx: &Context<ChatPane>,
-) -> Option<AnyElement> {
-    let items: Vec<_> = pane_ref
-        .selection
-        .annotations
-        .items_for(chat_key)
-        .into_iter()
-        .cloned()
-        .collect();
-    if items.is_empty() {
-        return None;
-    }
-    let ent = cx.entity().downgrade();
-    let key_send = chat_key.to_owned();
-    let cb = AnnotationPanelCallbacks {
-        on_toggle_collapse: on_chat(&ent, |t, _, cx| {
-            t.selection.panel_collapsed = !t.selection.panel_collapsed;
-            cx.notify();
-        }),
-        on_toggle_show_resolved: on_chat(&ent, |t, _, cx| {
-            t.selection.show_resolved = !t.selection.show_resolved;
-            cx.notify();
-        }),
-        on_toggle_resolve: on_chat_id(&ent, |t, id, _, cx| {
-            t.selection.annotations.toggle_resolved(&id, now_millis());
-            cx.notify();
-        }),
-        on_start_edit: on_chat_id(&ent, |t, id, win, cx| {
-            if let Some(body) = t.selection.annotations.get(&id).map(|i| i.comment.clone()) {
-                t.selection.editing_id = Some(id);
-                t.selection.edit_input.update(cx, |inp, cx| {
-                    inp.set_value(body, win, cx);
-                    inp.focus(win, cx);
-                });
-                cx.notify();
-            }
-        }),
-        on_save_edit: on_chat_id(&ent, |t, id, _, cx| t.save_chat_annotation_edit(id, cx)),
-        on_cancel_edit: on_chat(&ent, |t, _, cx| {
-            t.selection.editing_id = None;
-            cx.notify();
-        }),
-        on_delete: on_chat_id(&ent, |t, id, _, cx| {
-            t.selection.annotations.delete(&id);
-            cx.notify();
-        }),
-        on_send_to_chat: on_chat(&ent, move |t, _, cx| {
-            t.send_chat_annotations_to_composer(&key_send, cx);
-        }),
-    };
-    let panel = render_annotation_panel(
-        &AnnotationPanelProps {
-            id_prefix: &format!("chat-{slot_tag}"),
-            collapsed: pane_ref.selection.panel_collapsed,
-            show_resolved: pane_ref.selection.show_resolved,
-            annotations: &items,
-            empty_hint: super::annotations::SELECT_TEXT_COMMENT_HINT,
-            editing_id: pane_ref.selection.editing_id.as_deref(),
-            edit_input: Some(&pane_ref.selection.edit_input),
-            focused_id: None,
-            send_label: None,
-        },
-        p,
-        cb,
-    );
-    Some(
-        div()
-            .id(SharedString::from(format!("chat-ann-panel-{slot_tag}")))
-            .flex_shrink_0()
-            .max_h(px(220.0))
-            .overflow_y_scrollbar()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(panel)
-            .into_any_element(),
     )
 }
