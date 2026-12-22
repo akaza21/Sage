@@ -348,6 +348,26 @@ impl BrowserPane {
         }
     }
 
+    pub fn is_surface_live(&self) -> bool {
+        matches!(self.surface, EngineSurface::Live(_))
+    }
+
+    /// Returns the retained CDP JPEG bytes, CSS viewport dimensions, and rendered theme flag for
+    /// sandboxed HTML artifact previews (`None` for regular browser tabs).
+    pub fn latest_frame_jpeg(&self) -> Option<(std::sync::Arc<[u8]>, u32, u32, bool)> {
+        let frame = match &self.surface {
+            EngineSurface::Live(f) => Some(f),
+            _ => self.last_live_frame.as_ref(),
+        }?;
+        let bytes = frame.jpeg_bytes.as_ref()?;
+        Some((
+            std::sync::Arc::clone(bytes),
+            frame.viewport_width,
+            frame.viewport_height,
+            frame.dark_mode,
+        ))
+    }
+
     pub(super) fn apply_popup_and_new_tabs(
         &self,
         adopted_popups: Vec<super::target_handle::AdoptedPopupHandle>,

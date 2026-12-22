@@ -235,4 +235,44 @@ impl WorkbenchState {
             self.select_chat_in_project(&origin.project_id, origin.chat_id, cx);
         }
     }
+
+    /// Stores a captured HTML artifact q90 JPEG frame in the bounded LRU cache and decodes its
+    /// `112x72` inline-card miniature off the UI thread, freeing GPU textures if evicted early.
+    pub fn store_html_thumb(
+        &mut self,
+        key: crate::mermaid::viewers::html_thumb_cache::HtmlThumbKey,
+        jpeg: std::sync::Arc<[u8]>,
+        size: (u32, u32),
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .html_thumb_cache
+            .insert(key.clone(), std::sync::Arc::clone(&jpeg), size, cx)
+            || self.html_thumb_cache.has_card_thumb(&key)
+        {
+            return;
+        }
+        let svg = cx.svg_renderer();
+        cx.spawn(async move |this, cx| {
+            let thumb = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::mermaid::viewers::html_thumb_cache::decode_card_thumb(&jpeg, svg)
+                })
+                .await;
+            if let Some(thumb) = thumb {
+                cx.update(|cx| {
+                    if let Some(ent) = this.upgrade() {
+                        ent.update(cx, |s, cx| {
+                            s.html_thumb_cache.set_card_thumb(&key, thumb, cx);
+                            cx.notify();
+                        });
+                    } else {
+                        crate::editor::image_tab::drop_render_image(thumb, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }

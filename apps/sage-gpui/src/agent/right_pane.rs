@@ -124,7 +124,13 @@ impl AgentRightPane {
         let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
 
         let subscriptions = vec![
-            cx.on_release(|this, cx| this.browser_hover.drop_all_thumbnails(cx)),
+            cx.on_release(|this, cx| {
+                this.browser_hover.drop_all_thumbnails(cx);
+                if let Some((_, Ok(mut preview))) = this.html_live.take() {
+                    preview.clear_placeholder_thumb(cx);
+                }
+                this.state.update(cx, |s, cx| s.html_thumb_cache.clear(cx));
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.dismiss_browser_tab_hover(cx);
@@ -335,7 +341,7 @@ impl Render for AgentRightPane {
             _ => {}
         }
         if lens != RightPaneLens::Artifacts {
-            self.html_live = None;
+            self.drop_html_live_capturing_thumb(cx);
         }
         if self.state.read(cx).right_pane_subagents.tabs.is_empty() {
             self.subagent_pane = None;

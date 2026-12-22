@@ -2,11 +2,15 @@
 //! `WorkbenchState` (`state/async_refresh.rs`).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use sage_acp_protocol::intent::PageCursor;
 use sage_core::artifacts::ArtifactAnnotation;
 use sage_domain::repository::FileChange;
 
+use crate::agent::chat_pane::selectable_md::{SelectionCapture, SelectionScope};
+use crate::browser::SandboxSelectionHandler;
+use crate::mermaid::viewers::{HtmlLivePreview, HtmlThumbKey};
 use crate::runtime::BackendRuntime;
 
 use super::artifact_catalog::{push_edited_file_artifacts, record_to_chat_artifact};
@@ -172,6 +176,152 @@ impl super::AgentRightPane {
             self.artifact_editor.selected_version = None;
             self.artifact_editor.open_menu = None;
             self.artifact_editor.active_selection = None;
+        }
+    }
+
+    /// Captures the latest live sandbox JPEG into `WorkbenchState::html_thumb_cache` before
+    /// dropping `self.html_live` (tearing down loopback server + Chromium so idle RAM stays 0).
+    pub(super) fn drop_html_live_capturing_thumb(&mut self, cx: &mut gpui::App) {
+        drop_html_live_slot(&mut self.html_live, &self.state, cx);
+    }
+
+    /// Invoked when the live HTML sandbox commits a live Chromium frame: immediately drops the
+    /// boot placeholder GPU texture, caches the frame for inline chat cards, and repaints.
+    pub(super) fn on_html_live_frame_ready(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some((_, Ok(preview))) = self.html_live.as_mut() else {
+            return;
+        };
+        preview.clear_placeholder_thumb(cx);
+        if let Some((jpeg, w, h, frame_dark)) = preview.latest_frame_jpeg(cx) {
+            let mut key = preview.thumb_key().clone();
+            key.is_dark = frame_dark;
+            let already_cached = preview.first_frame_captured()
+                && self.state.read(cx).html_thumb_cache.contains_key(&key);
+            if !already_cached {
+                preview.mark_first_frame_captured();
+                self.state
+                    .update(cx, |s, cx| s.store_html_thumb(key, jpeg, (w, h), cx));
+            }
+        }
+        cx.notify();
+    }
+}
+
+pub(super) type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
+
+pub(super) fn drop_html_live_slot(
+    slot: &mut HtmlLiveSlot,
+    state: &gpui::Entity<crate::state::WorkbenchState>,
+    cx: &mut gpui::App,
+) {
+    let Some((_, Ok(mut preview))) = slot.take() else {
+        return;
+    };
+    preview.clear_placeholder_thumb(cx);
+    if let Some((jpeg, w, h, frame_dark)) = preview.latest_frame_jpeg(cx) {
+        let mut key = preview.thumb_key().clone();
+        key.is_dark = frame_dark;
+        state.update(cx, |s, cx| s.store_html_thumb(key, jpeg, (w, h), cx));
+    }
+}
+
+pub(super) struct HtmlLiveTarget<'a> {
+    pub slot_key: u64,
+    pub source: &'a str,
+    pub artifact_id: &'a str,
+    pub active_version: u32,
+    pub pinned_version: bool,
+    pub marks_key: u64,
+    pub thumb_key: HtmlThumbKey,
+}
+
+pub(super) fn sync_html_live(
+    slot: &mut HtmlLiveSlot,
+    target: Option<HtmlLiveTarget<'_>>,
+    annotations: &super::artifact_annotations::ArtifactAnnotationsState,
+    state: &gpui::Entity<crate::state::WorkbenchState>,
+    pane: gpui::WeakEntity<super::AgentRightPane>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    match target {
+        None => drop_html_live_slot(slot, state, cx),
+        Some(t) if slot.as_ref().is_some_and(|(k, _)| *k == t.slot_key) => {
+            if let Some((_, Ok(preview))) = slot.as_mut() {
+                if preview.is_surface_live(cx) {
+                    preview.clear_placeholder_thumb(cx);
+                }
+                if preview.marks_key() != t.marks_key {
+                    let marks = super::AgentRightPane::sandbox_marks(
+                        annotations,
+                        t.artifact_id,
+                        t.active_version,
+                        t.pinned_version,
+                    );
+                    preview.sync_marks(marks, t.marks_key, cx);
+                }
+            }
+        }
+        Some(t) => {
+            drop_html_live_slot(slot, state, cx);
+            let marks = if t.marks_key == 0 {
+                Vec::new()
+            } else {
+                super::AgentRightPane::sandbox_marks(
+                    annotations,
+                    t.artifact_id,
+                    t.active_version,
+                    t.pinned_version,
+                )
+            };
+            let sel_pane = pane.clone();
+            let frame_pane = pane;
+            let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
+                let _ = sel_pane.update(cx, |pane, cx| {
+                    pane.artifact_annotations.sandbox_copy_text = None;
+                    if let Some(id) = sel.as_ref().and_then(|s| s.clicked_mark_id.as_deref()) {
+                        pane.artifact_editor.active_selection = None;
+                        pane.focus_artifact_annotation(id, cx);
+                        return;
+                    }
+                    pane.artifact_editor.active_selection = sel
+                        .filter(|s| !s.quote.is_empty() || !s.text.is_empty())
+                        .map(|s| {
+                            let selected_text = if s.quote.is_empty() {
+                                s.text.clone()
+                            } else {
+                                s.quote
+                            };
+                            pane.artifact_annotations.sandbox_copy_text =
+                                (!s.text.is_empty()).then_some(s.text);
+                            SelectionCapture {
+                                selected_text,
+                                anchor_position: s.anchor,
+                                scope: SelectionScope::ArtifactPane,
+                                source_range: None,
+                                occurrence: Some(s.occurrence),
+                            }
+                        });
+                    cx.notify();
+                });
+            });
+            let on_live_frame = move |cx: &mut gpui::App| {
+                let _ = frame_pane.update(cx, |pane, cx| pane.on_html_live_frame_ready(cx));
+            };
+            *slot = Some((
+                t.slot_key,
+                HtmlLivePreview::start(
+                    t.source,
+                    marks,
+                    t.marks_key,
+                    t.thumb_key,
+                    state.clone(),
+                    on_selection,
+                    on_live_frame,
+                    window,
+                    cx,
+                ),
+            ));
         }
     }
 }

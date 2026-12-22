@@ -11,6 +11,7 @@ use sage_ui_model::{HarnessMark, SubagentIdentity};
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
+use super::artifact_card::ArtifactCardRenderCtx;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{
     default_tool_expanded, default_tool_group_expanded, family_icon, group_summary_label,
@@ -28,6 +29,7 @@ pub(super) struct ToolGroupRenderCtx<'a> {
     pub shimmer_phase: f32,
     pub transcript_display: TranscriptDisplayPrefs,
     pub turn_items: &'a [ItemProjection],
+    pub artifact_ctx: &'a ArtifactCardRenderCtx<'a>,
 }
 
 pub(super) fn render_tool_group(
@@ -61,6 +63,7 @@ pub(super) fn render_tool_group(
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
                     subagent_ctx: &pane_ref.subagent_ctx,
+                    artifact_ctx: ctx.artifact_ctx,
                     shell_expanded: sh_open,
                     shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,

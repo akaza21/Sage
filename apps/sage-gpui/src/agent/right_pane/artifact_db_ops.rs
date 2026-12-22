@@ -78,7 +78,7 @@ impl AgentRightPane {
         if !(agent_mode && cur_open && cur_lens == RightPaneLens::Artifacts)
             || cur_chat != prev_chat
         {
-            self.html_live = None;
+            self.drop_html_live_capturing_thumb(cx);
         }
         self.focus_tracker.last_open = cur_open;
         self.focus_tracker.last_lens = cur_lens;

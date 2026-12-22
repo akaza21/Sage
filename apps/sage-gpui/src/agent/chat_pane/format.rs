@@ -117,62 +117,42 @@ pub enum ToolFamily {
     Web,
     Shell,
     Subagents,
+    Artifact,
     Mcp,
     Other,
 }
 
 impl ToolFamily {
     pub fn group_label(self, count: usize) -> String {
+        let plural = |one: &str, many: &str| {
+            if count == 1 {
+                one.to_owned()
+            } else {
+                format!("{many} ({count})")
+            }
+        };
+        let counted = |verb: &str, one: &str, many: &str| {
+            if count == 1 {
+                format!("{verb} 1 {one}")
+            } else {
+                format!("{verb} {count} {many}")
+            }
+        };
         match self {
-            Self::Edited => {
+            Self::Edited => counted("Edited", "file", "files"),
+            Self::Explored => counted("Explored", "file", "files"),
+            Self::Web => plural("Searched the web", "Searched the web"),
+            Self::Shell => counted("Ran", "command", "commands"),
+            Self::Subagents => counted("Ran", "subagent", "subagents"),
+            Self::Artifact => {
                 if count == 1 {
-                    "Edited 1 file".to_owned()
+                    "1 artifact".to_owned()
                 } else {
-                    format!("Edited {count} files")
+                    format!("{count} artifacts")
                 }
             }
-            Self::Explored => {
-                if count == 1 {
-                    "Explored 1 file".to_owned()
-                } else {
-                    format!("Explored {count} files")
-                }
-            }
-            Self::Web => {
-                if count == 1 {
-                    "Searched the web".to_owned()
-                } else {
-                    format!("Searched the web ({count})")
-                }
-            }
-            Self::Shell => {
-                if count == 1 {
-                    "Ran 1 command".to_owned()
-                } else {
-                    format!("Ran {count} commands")
-                }
-            }
-            Self::Subagents => {
-                if count == 1 {
-                    "Ran 1 subagent".to_owned()
-                } else {
-                    format!("Ran {count} subagents")
-                }
-            }
-            Self::Mcp => {
-                if count == 1 {
-                    "Called 1 MCP tool".to_owned()
-                } else {
-                    format!("Called {count} MCP tools")
-                }
-            }
-            Self::Other => {
-                if count == 1 {
-                    "Ran 1 tool".to_owned()
-                } else {
-                    format!("Ran {count} tools")
-                }
-            }
+            Self::Mcp => counted("Called", "MCP tool", "MCP tools"),
+            Self::Other => counted("Ran", "tool", "tools"),
         }
     }
 }
@@ -251,7 +231,32 @@ pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
     }
 }
 
+/// Detects a Sage artifact mutation tool (`sage_create_artifact`, `sage_update_artifact`, or
+/// `sage_patch_artifact`) across Claude, Codex, Antigravity/ACP, and Pi without harness branching.
+pub fn canonical_artifact_mutation_tool(p: &ToolPresentation) -> Option<&'static str> {
+    let check = |raw: &str| {
+        let stripped = strip_mcp_prefix(raw);
+        sage_acp_core::canonical_artifact_tool_name(stripped)
+            .or_else(|| sage_acp_core::canonical_artifact_tool_name(raw))
+    };
+    match p {
+        ToolPresentation::Mcp {
+            tool_label,
+            display_title,
+            label,
+            ..
+        } => check(tool_label.as_str())
+            .or_else(|| display_title.as_ref().and_then(|t| check(t.as_str())))
+            .or_else(|| check(label.as_str())),
+        ToolPresentation::Other { label, .. } => check(label.as_str()),
+        _ => None,
+    }
+}
+
 pub fn tool_family(p: &ToolPresentation) -> ToolFamily {
+    if canonical_artifact_mutation_tool(p).is_some() {
+        return ToolFamily::Artifact;
+    }
     match p {
         ToolPresentation::Edit { .. }
         | ToolPresentation::Create { .. }
@@ -283,7 +288,8 @@ pub struct ToolRunGroup<'a> {
 }
 
 /// Groups consecutive tool-call items belonging to the same family while preserving order
-/// (including consecutive shell commands into `"Ran N commands"`).
+/// (including consecutive shell commands into `"Ran N commands"`). Artifact mutations always stay
+/// standalone so each renders its own clickable summary card.
 pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>> {
     let mut groups: Vec<ToolRunGroup<'a>> = Vec::new();
     for &item in items {
@@ -291,7 +297,8 @@ pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>
             continue;
         };
         let fam = tool_family(presentation);
-        if let Some(last) = groups.last_mut()
+        if fam != ToolFamily::Artifact
+            && let Some(last) = groups.last_mut()
             && last.family == fam
         {
             last.items.push(item);

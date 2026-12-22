@@ -278,6 +278,7 @@ impl WorkbenchState {
         self.restored_drafts.remove(chat_id);
         self.composer_drafts.remove(chat_id);
         self.composer_plan_modes.remove(chat_id);
+        self.html_thumb_cache.purge_chat(chat_id, cx);
         self.prune_chat_from_history(chat_id);
         if self.done_chat_ids.remove(chat_id) {
             let _ = self.runtime.set_chat_done(chat_id, false);

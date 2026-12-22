@@ -37,6 +37,7 @@ pub(super) struct FrameSnapshot {
     pub same_document: bool,
     pub scroll_offset: Option<(f64, f64)>,
     pub nav_gen: u64,
+    pub dark_mode: bool,
 }
 
 pub(super) struct ChromiumSession {

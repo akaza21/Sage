@@ -16,6 +16,7 @@ use sage_ui_model::ToolRollupView;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
+use super::artifact_card::{ArtifactCardRenderCtx, is_hoisted_artifact_card_item};
 use super::display_prefs::{default_thought_expanded, resolve_disclosure, toggle_disclosure};
 use super::format::{format_work_duration, group_tool_runs, turn_work_bounds};
 use super::shimmer::render_shimmer_text;
@@ -149,6 +150,8 @@ pub(super) struct RollupRenderCtx<'a> {
     pub shimmer_phase: f32,
     pub transcript_display: TranscriptDisplayPrefs,
     pub turn_items: &'a [ItemProjection],
+    pub artifact_ctx: &'a ArtifactCardRenderCtx<'a>,
+    pub exclude_hoisted_artifacts: bool,
 }
 
 pub(super) fn render_rollup(
@@ -159,12 +162,16 @@ pub(super) fn render_rollup(
     ctx: &RollupRenderCtx<'_>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
-) -> AnyElement {
+) -> Option<AnyElement> {
     let items: Vec<&ItemProjection> = rollup
         .item_ids
         .iter()
         .filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item))
+        .filter(|item| !(ctx.exclude_hoisted_artifacts && is_hoisted_artifact_card_item(item)))
         .collect();
+    if items.is_empty() {
+        return None;
+    }
     let groups = group_tool_runs(&items);
     let mut stack = v_flex().gap(px(3.0));
     let grp_ctx = ToolGroupRenderCtx {
@@ -174,6 +181,7 @@ pub(super) fn render_rollup(
         shimmer_phase: ctx.shimmer_phase,
         transcript_display: ctx.transcript_display,
         turn_items: ctx.turn_items,
+        artifact_ctx: ctx.artifact_ctx,
     };
     for (gidx, grp) in groups.iter().enumerate() {
         stack = stack.child(render_tool_group(
@@ -185,7 +193,7 @@ pub(super) fn render_rollup(
             palette,
         ));
     }
-    stack.into_any_element()
+    Some(stack.into_any_element())
 }
 
 struct DisclosureProps<'a> {

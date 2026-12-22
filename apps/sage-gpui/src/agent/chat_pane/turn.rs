@@ -13,6 +13,7 @@ use sage_ui_model::TurnViewModel;
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::approval::is_plan_approval_card;
+use super::artifact_card::{is_hoisted_artifact_card_item, render_turn_artifact_cards};
 use super::display_prefs::{
     is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
     render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
@@ -126,12 +127,15 @@ pub(super) fn render_turn(
         col = col.child(attempts_el);
     }
 
+    let hoist_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
     let rollup_ctx = RollupRenderCtx {
         chat_id: ctx.chat_id,
         harness_brand: ctx.harness_brand,
         shimmer_phase: ctx.shimmer_phase,
         transcript_display: ctx.transcript_display,
         turn_items: turn.items.as_slice(),
+        artifact_ctx: &ctx.artifact_ctx,
+        exclude_hoisted_artifacts: hoist_artifacts,
     };
     let has_plan_card = turn
         .items
@@ -151,7 +155,9 @@ pub(super) fn render_turn(
         )
     });
     let suppress_working = |item: &ItemProjection| -> bool {
-        is_persistent_plan_card_item(item) || (has_plan_card && is_redundant_plan_draft_item(item))
+        is_persistent_plan_card_item(item)
+            || (has_plan_card && is_redundant_plan_draft_item(item))
+            || (hoist_artifacts && is_hoisted_artifact_card_item(item))
     };
     let visible_working_items: Vec<&ItemProjection> = vm
         .working_item_ids
@@ -181,15 +187,11 @@ pub(super) fn render_turn(
                 && let Some(rollup) = vm.tool_rollups.get(ridx)
             {
                 let key = format!("{slot_tag}-{}-r{ridx}", turn.id.as_str());
-                working_nodes.push(render_rollup(
-                    pane_ref,
-                    &key,
-                    rollup,
-                    &by_id,
-                    &rollup_ctx,
-                    palette,
-                    pane,
-                ));
+                if let Some(el) =
+                    render_rollup(pane_ref, &key, rollup, &by_id, &rollup_ctx, palette, pane)
+                {
+                    working_nodes.push(el);
+                }
                 continue;
             }
             if let Some(&(idx, item)) = by_id.get(wid.as_str())
@@ -296,6 +298,20 @@ pub(super) fn render_turn(
             &pane_ref.state,
             palette,
         ));
+    }
+
+    if hoist_artifacts {
+        for card in render_turn_artifact_cards(
+            slot_tag,
+            vm,
+            &by_id,
+            ctx.shimmer_phase,
+            &ctx.artifact_ctx,
+            &pane_ref.state,
+            palette,
+        ) {
+            col = col.child(card);
+        }
     }
 
     if let Some(aid) = &vm.final_answer_id

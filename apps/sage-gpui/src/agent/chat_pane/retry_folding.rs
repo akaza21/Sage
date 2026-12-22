@@ -11,6 +11,7 @@ use sage_domain::harness::HarnessDefinition;
 use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
+use super::artifact_card::ArtifactCardRenderCtx;
 use super::header::FindMatch;
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
@@ -170,6 +171,11 @@ pub(super) fn render_chronological_turn_rows(
     pane: &Entity<ChatPane>,
 ) -> Vec<(String, AnyElement)> {
     let slot_tag = pane_ref.slot.tag();
+    let artifact_catalog = args.state_snap.active_chat_artifact_catalog();
+    let narrow_pane = pane_ref
+        .resize_anchor
+        .measured_width_px()
+        .is_some_and(|w| w < 360.0);
     let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
     let total_turns = chrono_turns.len();
     let retry_folding = compute_retry_folding(&chrono_turns);
@@ -341,6 +347,12 @@ pub(super) fn render_chronological_turn_rows(
             resolved_attachments: &args.media.attachments[idx],
             resolved_attachment_names: &args.media.attachment_names[idx],
             turn_items: proj.items.as_slice(),
+            artifact_ctx: ArtifactCardRenderCtx {
+                chat_id: args.props.chat_id,
+                catalog: &artifact_catalog,
+                thumb_cache: Some(&args.state_snap.html_thumb_cache),
+                narrow_pane,
+            },
         }
     };
 

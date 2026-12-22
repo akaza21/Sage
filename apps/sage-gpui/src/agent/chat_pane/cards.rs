@@ -5,6 +5,7 @@ use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::{ItemProjection, ToolPresentation};
 
 use super::ChatPane;
+use super::artifact_card::{ArtifactCardRenderCtx, render_inline_artifact_card};
 use super::display_prefs::ToolRowEnv;
 use super::plan_card::{SwitchModeRowProps, render_switch_mode_row};
 use super::shell_card::{ShellRowProps, render_shell_row};
@@ -32,6 +33,7 @@ pub(super) struct ToolItemProps<'a> {
     pub output_summary: Option<&'a str>,
     pub turn_items: &'a [ItemProjection],
     pub subagent_ctx: &'a SubagentRenderCtx,
+    pub artifact_ctx: &'a ArtifactCardRenderCtx<'a>,
     pub shell_expanded: bool,
     pub shell_default_expanded: bool,
     pub shimmer_phase: f32,
@@ -180,14 +182,26 @@ pub(super) fn render_tool_item(
             display_title,
             progress,
             ..
-        } => render_mcp_row(
-            server_label.as_str(),
-            opt_str(display_title).unwrap_or(tool_label.as_str()),
-            input_summary,
-            output_summary,
-            opt_str(progress),
-            &env,
-        ),
+        } => {
+            if let Some(card) = render_inline_artifact_card(
+                slot_tag,
+                item,
+                props.shimmer_phase,
+                props.artifact_ctx,
+                state,
+                palette,
+            ) {
+                return card;
+            }
+            render_mcp_row(
+                server_label.as_str(),
+                opt_str(display_title).unwrap_or(tool_label.as_str()),
+                input_summary,
+                output_summary,
+                opt_str(progress),
+                &env,
+            )
+        }
         ToolPresentation::WebSearch { label, .. } => {
             let display = match input_summary.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(q) if label.as_str().eq_ignore_ascii_case("Web search") => {
@@ -301,12 +315,24 @@ pub(super) fn render_tool_item(
                 palette,
             )
         }
-        ToolPresentation::Other { label, raw_kind } => render_other_row(
-            label.as_str(),
-            opt_str(raw_kind),
-            input_summary,
-            output_summary,
-            &env,
-        ),
+        ToolPresentation::Other { label, raw_kind } => {
+            if let Some(card) = render_inline_artifact_card(
+                slot_tag,
+                item,
+                props.shimmer_phase,
+                props.artifact_ctx,
+                state,
+                palette,
+            ) {
+                return card;
+            }
+            render_other_row(
+                label.as_str(),
+                opt_str(raw_kind),
+                input_summary,
+                output_summary,
+                &env,
+            )
+        }
     }
 }

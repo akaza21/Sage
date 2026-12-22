@@ -3,7 +3,6 @@
 //! inline comment composer.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -20,10 +19,9 @@ use crate::agent::chat_pane::annotations::{
     AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus, render_annotation_panel,
 };
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMark, AnnotationMarks, SelectionCapture, SelectionScope, occurrence_from_anchor,
+    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
 };
-use crate::browser::{SandboxAnnotationMark, SandboxSelectionHandler};
-use crate::mermaid::viewers::HtmlLivePreview;
+use crate::browser::SandboxAnnotationMark;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -269,73 +267,6 @@ impl AgentRightPane {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(panel)
             .into_any_element()
-    }
-}
-
-pub(super) type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
-
-pub(super) fn sync_html_live(
-    slot: &mut HtmlLiveSlot,
-    target: Option<(u64, &str, u64)>,
-    build_marks: impl FnOnce() -> Vec<SandboxAnnotationMark>,
-    state: &gpui::Entity<crate::state::WorkbenchState>,
-    pane: gpui::WeakEntity<AgentRightPane>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) {
-    match target {
-        None => *slot = None,
-        Some((key, _, marks_key)) if slot.as_ref().is_some_and(|(k, _)| *k == key) => {
-            if let Some((_, Ok(preview))) = slot.as_mut()
-                && preview.marks_key() != marks_key
-            {
-                preview.sync_marks(build_marks(), marks_key, cx);
-            }
-        }
-        Some((key, source, marks_key)) => {
-            *slot = None;
-            let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.artifact_annotations.sandbox_copy_text = None;
-                    if let Some(id) = sel.as_ref().and_then(|s| s.clicked_mark_id.as_deref()) {
-                        pane.artifact_editor.active_selection = None;
-                        pane.focus_artifact_annotation(id, cx);
-                        return;
-                    }
-                    pane.artifact_editor.active_selection = sel
-                        .filter(|s| !s.quote.is_empty() || !s.text.is_empty())
-                        .map(|s| {
-                            let selected_text = if s.quote.is_empty() {
-                                s.text.clone()
-                            } else {
-                                s.quote
-                            };
-                            pane.artifact_annotations.sandbox_copy_text =
-                                (!s.text.is_empty()).then_some(s.text);
-                            SelectionCapture {
-                                selected_text,
-                                anchor_position: s.anchor,
-                                scope: SelectionScope::ArtifactPane,
-                                source_range: None,
-                                occurrence: Some(s.occurrence),
-                            }
-                        });
-                    cx.notify();
-                });
-            });
-            *slot = Some((
-                key,
-                HtmlLivePreview::start(
-                    source,
-                    build_marks(),
-                    marks_key,
-                    state.clone(),
-                    on_selection,
-                    window,
-                    cx,
-                ),
-            ));
-        }
     }
 }
 

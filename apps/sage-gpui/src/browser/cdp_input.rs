@@ -10,9 +10,12 @@ use serde_json::{Value, json};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
 
+const MAX_RETAINED_JPEG_BYTES: usize = 256 * 1024;
+
 #[derive(Clone)]
 pub(super) struct LiveFrame {
     pub image: Arc<RenderImage>,
+    pub jpeg_bytes: Option<Arc<[u8]>>,
     pub title: String,
     pub url: String,
     pub can_go_back: bool,
@@ -26,10 +29,20 @@ pub(super) struct LiveFrame {
     pub same_document: bool,
     pub scroll_offset: Option<(f64, f64)>,
     pub nav_gen: u64,
+    pub dark_mode: bool,
 }
 
 impl LiveFrame {
-    pub(super) fn decode(s: FrameSnapshot, svg: &SvgRenderer) -> Result<Self, String> {
+    pub(super) fn decode(
+        s: FrameSnapshot,
+        retain_jpeg: bool,
+        svg: &SvgRenderer,
+    ) -> Result<Self, String> {
+        let jpeg_bytes = (retain_jpeg
+            && !s.is_error_page
+            && !s.image_bytes.is_empty()
+            && s.image_bytes.len() <= MAX_RETAINED_JPEG_BYTES)
+            .then(|| Arc::<[u8]>::from(s.image_bytes.as_slice()));
         let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
@@ -38,6 +51,7 @@ impl LiveFrame {
         let edge_bg = sample_right_edge_bg(&image, s.viewport_width);
         Ok(Self {
             image,
+            jpeg_bytes,
             title: s.title,
             url: s.url,
             can_go_back: s.can_go_back,
@@ -51,6 +65,7 @@ impl LiveFrame {
             same_document: s.same_document,
             scroll_offset: s.scroll_offset,
             nav_gen: s.nav_gen,
+            dark_mode: s.dark_mode,
         })
     }
 }
@@ -343,6 +358,7 @@ impl ChromiumSession {
             same_document,
             scroll_offset,
             nav_gen: self.audio.top_frame_nav_gen,
+            dark_mode: self.dark_mode,
         }
     }
 

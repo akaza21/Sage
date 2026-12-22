@@ -4,6 +4,7 @@ pub mod annotations;
 mod approval;
 mod approval_card;
 mod approval_ui;
+pub mod artifact_card;
 mod cards;
 pub mod display_prefs;
 mod draft;
@@ -279,11 +280,9 @@ impl Render for ChatPane {
         if self.slot == ChatSlot::RightSubagent {
             return render_right_pane_subagent(self, &pane, window, cx);
         }
-        let slot_tag = self.slot.tag();
-        let find_query = self.find_debounced_query.clone();
-
-        let viewport_w = f32::from(window.viewport_size().width);
-        let viewport_h = f32::from(window.viewport_size().height);
+        let (slot_tag, find_query) = (self.slot.tag(), self.find_debounced_query.clone());
+        let vp = window.viewport_size();
+        let (viewport_w, viewport_h) = (f32::from(vp.width), f32::from(vp.height));
         let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
@@ -365,26 +364,16 @@ impl Render for ChatPane {
                 cx,
             )
         };
-        let (focus_st, focus_cid, focus_comp) =
-            (self.state.clone(), chat_id.clone(), self.composer.clone());
+        let (st, cid, comp) = (self.state.clone(), chat_id.clone(), self.composer.clone());
         v_flex()
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .debug_selector(move || format!("chat-pane-{slot_tag}"))
             .size_full()
-            .on_action(
-                cx.listener(|this, _: &crate::shell::DismissOverlay, _, cx| {
-                    this.dismiss_rewind_menu_overlay(cx);
-                }),
-            )
-            .on_click(move |_, window, cx| {
-                handle_pane_focus_click(
-                    &focus_st,
-                    focus_cid.as_deref(),
-                    slot_tag,
-                    &focus_comp,
-                    window,
-                    cx,
-                );
+            .on_action(cx.listener(|t, _: &crate::shell::DismissOverlay, _, cx| {
+                t.dismiss_rewind_menu_overlay(cx);
+            }))
+            .on_click(move |_, w, cx| {
+                handle_pane_focus_click(&st, cid.as_deref(), slot_tag, &comp, w, cx);
             })
             .child(snap.hdr)
             .when_some(snap.return_pill, |this, o| {
