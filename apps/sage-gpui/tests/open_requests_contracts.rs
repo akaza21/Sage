@@ -5,7 +5,7 @@ use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::state::{PermissionTarget, WorkbenchState, open_request_attention};
+use sage_gpui::state::{ANSWER_HOLD, PermissionTarget, WorkbenchState, open_request_attention};
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
 use uuid::Uuid;
@@ -217,6 +217,84 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         assert_eq!(s.settled_chat_ids(), [other_project].into());
     });
     for dir in [profile, repo_a, repo_b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("held"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [approval, question] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    seed_request(&rt, &project, &approval, PERMISSION, 10);
+    seed_request(&rt, &project, &question, QUESTION, 20);
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    cx.run_until_parked();
+    let waiting = |s: &WorkbenchState| s.open_requests.waiting().count();
+    let list = state.update(cx, |s, _| s.open_requests.list().clone());
+    let id = list[0].request_id.as_str();
+    let hold = |s: &mut WorkbenchState, cx: &mut gpui::Context<WorkbenchState>| {
+        s.hold_answer(
+            &list[0],
+            PermissionDecision::DENY,
+            Some("Use pnpm".into()),
+            cx,
+        )
+    };
+
+    state.update(cx, |s, cx| {
+        assert_eq!(waiting(s), 2);
+        assert!(hold(s, cx));
+        assert!(!hold(s, cx), "one answer for one request");
+        assert!(s.open_requests.is_answering(id));
+        assert_eq!(waiting(s), 1);
+        let undone = s.undo_answer(id, cx).expect("still held");
+        assert_eq!(undone.typed_text(), Some("Use pnpm"));
+        assert_eq!(waiting(s), 2);
+    });
+    cx.executor().advance_clock(ANSWER_HOLD);
+    cx.run_until_parked();
+    state.update(cx, |s, cx| {
+        assert!(s.toasts.is_empty(), "an undone answer is never sent");
+        assert!(hold(s, cx));
+    });
+    cx.executor().advance_clock(ANSWER_HOLD);
+    cx.run_until_parked();
+    state.update(cx, |s, cx| {
+        assert_eq!(
+            waiting(s),
+            2,
+            "an answer that fails leaves the request open"
+        );
+        assert_eq!(s.restored_drafts[&approval], "Use pnpm");
+        assert!(hold(s, cx));
+        s.send_held_answers_before_quit();
+        assert!(s.open_requests.held().is_empty());
+        assert!(s.undo_answer(id, cx).is_none());
+        assert!(hold(s, cx));
+        s.runtime
+            .database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE server_requests SET state='cancelled',resolved_at=99 WHERE id=?1",
+                [id],
+            )
+            .unwrap();
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        assert_eq!(waiting(s), 1);
+        assert!(s.open_requests.held().is_empty(), "withdrawn");
+    });
+    for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }

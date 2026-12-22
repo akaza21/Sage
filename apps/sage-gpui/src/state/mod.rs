@@ -21,6 +21,7 @@ mod layout;
 mod models_cache;
 mod nav_history;
 mod navigation;
+mod held_answers;
 mod open_requests;
 mod overview_ops;
 mod pending_send;
@@ -78,6 +79,7 @@ pub use layout::{
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
+pub use held_answers::{ANSWER_HOLD, HeldAnswer};
 pub use open_requests::{OpenRequests, PermissionTarget, open_request_attention};
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,

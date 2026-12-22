@@ -11,12 +11,13 @@ use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
 use sage_ui_model::RailAttention;
 
-use super::WorkbenchState;
+use super::{HeldAnswer, WorkbenchState};
 
 #[derive(Default)]
 pub struct OpenRequests {
-    list: Arc<[OpenRequest]>,
+    pub(super) list: Arc<[OpenRequest]>,
     answering: HashSet<String>,
+    pub(super) held: Vec<HeldAnswer>,
     refresh_gen: u64,
 }
 
@@ -27,6 +28,25 @@ impl OpenRequests {
 
     pub fn is_answering(&self, request_id: &str) -> bool {
         self.answering.contains(request_id)
+            || self.held.iter().any(|h| h.request_id() == request_id)
+    }
+
+    pub fn waiting(&self) -> impl Iterator<Item = &OpenRequest> {
+        self.list
+            .iter()
+            .filter(|open| !self.is_answering(open.request_id.as_str()))
+    }
+
+    pub fn held(&self) -> &[HeldAnswer] {
+        &self.held
+    }
+
+    pub(super) fn take_held(&mut self, request_id: &str) -> Option<HeldAnswer> {
+        let index = self
+            .held
+            .iter()
+            .position(|held| held.request_id() == request_id)?;
+        Some(self.held.remove(index))
     }
 }
 
@@ -74,6 +94,18 @@ impl PermissionTarget {
             accepts_deny_reason: *accepts_deny_reason,
         })
     }
+
+    pub(super) fn intent(&self, decision: PermissionDecision) -> PermissionDecisionIntent {
+        PermissionDecisionIntent {
+            project_id: self.project_id.clone(),
+            chat_id: self.chat_id.clone(),
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            runtime_epoch: self.runtime_epoch,
+            request_id: self.request_id.clone(),
+            decision,
+        }
+    }
 }
 
 impl WorkbenchState {
@@ -111,6 +143,7 @@ impl WorkbenchState {
     fn set_open_requests(&mut self, list: Arc<[OpenRequest]>, cx: &mut Context<Self>) {
         if self.open_requests.list != list {
             self.open_requests.list = list;
+            self.drop_withdrawn_answers(cx);
             self.rail_revision = self.rail_revision.wrapping_add(1);
             cx.notify();
         }
@@ -128,15 +161,7 @@ impl WorkbenchState {
             return None;
         }
         cx.notify();
-        let intent = PermissionDecisionIntent {
-            project_id: target.project_id.clone(),
-            chat_id: target.chat_id.clone(),
-            session_id: target.session_id.clone(),
-            turn_id: target.turn_id.clone(),
-            runtime_epoch: target.runtime_epoch,
-            request_id: target.request_id.clone(),
-            decision,
-        };
+        let intent = target.intent(decision);
         let runtime = self.runtime.clone();
         let project_id = target.project_id.as_str().to_owned();
         let chat_id = target.chat_id.as_str().to_owned();
@@ -152,6 +177,9 @@ impl WorkbenchState {
                 if let Err(error) = result {
                     state.push_toast(format!("Permission failed: {error}"), true);
                 } else {
+                    let open = state.open_requests.list.iter();
+                    let open = open.filter(|open| open.request_id.as_str() != request_id);
+                    state.set_open_requests(open.cloned().collect(), cx);
                     if state.chat_pages.contains_key(&chat_id) {
                         state.reload_chat_page(&project_id, &chat_id, cx);
                     }
@@ -213,7 +241,12 @@ impl WorkbenchState {
         }
     }
 
-    fn keep_unsent_text(&mut self, chat_id: String, text: String, cx: &mut Context<Self>) {
+    pub(super) fn keep_unsent_text(
+        &mut self,
+        chat_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
         self.merge_restored_draft(chat_id, text);
         self.push_toast(
             "Your message could not be sent. It is waiting in the chat's text box.",
