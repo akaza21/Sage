@@ -180,6 +180,9 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
         "mailto:u@e.co\r\nBcc:x@e.co",
         "mailto:u@e.co\n",
         "mailto:u@e.co\0x",
+        "mailto:u@e.co%0d%0aBcc:x@e.co",
+        "mailto:u@e.co?subject=hi%0ABcc:x@e.co",
+        "mailto:u@e.co?subject=hi%0D",
         "mailto:",
         &oversized,
     ] {
@@ -189,10 +192,10 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
             "dead link must not render clickable: {dead}"
         );
     }
-    let ok_mail = classify_markdown_link("mailto:u@e.co?subject=Hi", &roots, false);
+    let ok_mail = classify_markdown_link("mailto:u@e.co?subject=Hi%20There", &roots, false);
     assert_eq!(
         ok_mail,
-        MarkdownLinkTarget::WebUrl("mailto:u@e.co?subject=Hi".into())
+        MarkdownLinkTarget::WebUrl("mailto:u@e.co?subject=Hi%20There".into())
     );
     let val = sage_gpui::browser::validate_and_normalize_url;
     let bad = "https://t.co@e.co https://u:p@e.co https://@e.co https://:p@e.co t.co@e.co";

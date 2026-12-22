@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::io::Write;
+use std::net::{Shutdown, TcpStream};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -9,7 +9,6 @@ use std::sync::{
 use std::time::Duration;
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 #[path = "mcp_bridge.rs"]
 mod mcp_bridge;
@@ -22,8 +21,10 @@ use mcp_bridge::{
 use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::supervisor_wait::WaitCancelToken;
 use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV};
+use crate::mcp_tcp::{
+    ActiveConnectionGuard, LoopbackMcpListener, authenticate_connection, read_bounded_line,
+};
 
-const MAX_AUTH_LINE_BYTES: usize = 256;
 pub(super) const MAX_LINE_BYTES: usize = 131_072 + 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 8;
 const MAX_QUEUED_FRAMES: usize = 32;
@@ -44,86 +45,36 @@ impl AgentsMcpStopHandle {
     }
 }
 
-struct ActiveConnectionGuard {
-    active: Arc<AtomicUsize>,
-}
-
-impl ActiveConnectionGuard {
-    fn try_acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
-        let mut current = active.load(Ordering::Acquire);
-        loop {
-            if current >= MAX_CONCURRENT_CONNECTIONS {
-                return None;
-            }
-            match active.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    return Some(Self {
-                        active: Arc::clone(active),
-                    });
-                }
-                Err(next) => current = next,
-            }
-        }
-    }
-}
-
-impl Drop for ActiveConnectionGuard {
-    fn drop(&mut self) {
-        self.active.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 pub struct AgentsMcpTcpHost {
-    listener: TcpListener,
-    addr: String,
-    token: String,
-    token_digest: [u8; 32],
+    listener: LoopbackMcpListener,
 }
 
 impl AgentsMcpTcpHost {
     pub fn bind() -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let addr = listener.local_addr()?.to_string();
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        let token_digest = Sha256::digest(token.as_bytes()).into();
         Ok(Self {
-            listener,
-            addr,
-            token,
-            token_digest,
+            listener: LoopbackMcpListener::bind(false)?,
         })
     }
 
     pub fn addr(&self) -> &str {
-        &self.addr
+        &self.listener.addr
     }
 
     pub fn token(&self) -> &str {
-        &self.token
+        &self.listener.token
     }
 
     pub fn stop_handle(&self, stop: Arc<AtomicBool>) -> AgentsMcpStopHandle {
         AgentsMcpStopHandle {
-            addr: self.addr.clone(),
+            addr: self.listener.addr.clone(),
             stop,
             disconnect: Arc::new(WaitCancelToken::new()),
         }
     }
 
     pub fn child_env(&self) -> Vec<(String, String)> {
-        vec![
-            (AGENTS_MCP_ADDR_ENV.to_owned(), self.addr.clone()),
-            (AGENTS_MCP_TOKEN_ENV.to_owned(), self.token.clone()),
-        ]
+        self.listener
+            .child_env(AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV)
     }
 
     pub fn serve_with_handle<P: AgentsOrchestrationPort>(
@@ -136,18 +87,20 @@ impl AgentsMcpTcpHost {
         let disconnect = stop_handle.disconnect;
         let active = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) && is_alive() {
-            match self.listener.accept() {
+            match self.listener.listener.accept() {
                 Ok((stream, _)) => {
                     if stop.load(Ordering::Acquire) || !is_alive() {
                         drop(stream);
                         break;
                     }
-                    let Some(guard) = ActiveConnectionGuard::try_acquire(&active) else {
+                    let Some(guard) =
+                        ActiveConnectionGuard::try_acquire(&active, MAX_CONCURRENT_CONNECTIONS)
+                    else {
                         drop(stream);
                         continue;
                     };
                     let srv = Arc::clone(&server);
-                    let digest = self.token_digest;
+                    let digest = self.listener.token_digest;
                     let stop_conn = Arc::clone(&stop);
                     let disconnect_conn = Arc::clone(&disconnect);
                     if std::thread::Builder::new()
@@ -165,36 +118,6 @@ impl AgentsMcpTcpHost {
             }
         }
         disconnect.cancel();
-    }
-}
-
-pub(super) fn read_bounded_line<R: BufRead>(
-    reader: &mut R,
-    buf: &mut String,
-    limit: usize,
-) -> std::io::Result<Option<usize>> {
-    buf.clear();
-    let mut total = 0usize;
-    loop {
-        let remaining = (limit + 1).saturating_sub(total);
-        if remaining == 0 {
-            return Ok(None);
-        }
-        let mut limited = reader.take(remaining as u64);
-        match limited.read_line(buf) {
-            Ok(0) => return Ok(Some(total)),
-            Ok(n) => {
-                total += n;
-                if total > limit {
-                    return Ok(None);
-                }
-                if buf.ends_with('\n') {
-                    return Ok(Some(total));
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err),
-        }
     }
 }
 
@@ -286,24 +209,12 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     stop: Arc<AtomicBool>,
     disconnect: Arc<WaitCancelToken>,
 ) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
-    let Ok(writer_stream) = stream.try_clone() else {
+    // Clear SO_RCVTIMEO after auth (`None`) so the blocking reader thread never hits
+    // partial-read timeouts or Winsock timeout hazards (S1).
+    let Some((mut reader, writer_stream)) = authenticate_connection(stream, expected_digest, None)
+    else {
         return;
     };
-    let mut reader = BufReader::new(stream);
-    let mut auth_line = String::new();
-    match read_bounded_line(&mut reader, &mut auth_line, MAX_AUTH_LINE_BYTES) {
-        Ok(Some(n)) if n > 0 => {}
-        _ => return,
-    }
-    let got: [u8; 32] = Sha256::digest(auth_line.trim_end_matches(['\r', '\n']).as_bytes()).into();
-    if got != expected_digest {
-        return;
-    }
-    // Clear SO_RCVTIMEO after auth so the blocking reader thread never hits partial-read
-    // timeouts or Winsock timeout hazards (S1).
-    let _ = reader.get_ref().set_read_timeout(None);
     let writer = Arc::new(Mutex::new(writer_stream));
     let (tx, rx) = mpsc::sync_channel::<ReaderEvent>(MAX_QUEUED_FRAMES);
     let reader_tx = tx.clone();

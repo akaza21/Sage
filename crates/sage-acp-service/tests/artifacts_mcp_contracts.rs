@@ -4,7 +4,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sage_acp_core::{McpAdmission, McpEnv, McpServerDescriptor};
 use sage_acp_service::{
@@ -354,19 +354,71 @@ fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() 
         assert!(tcp_rpc(&mut s, &mut r, &req)["result"]["tools"].is_array());
         (s, r)
     };
+    let closed = |res: std::io::Result<usize>| {
+        use std::io::ErrorKind as EK;
+        matches!(res, Ok(0))
+            || matches!(&res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe))
+    };
     let held: Vec<_> = (0..16).map(|_| open()).collect();
     let mut extra = TcpStream::connect(&addr).unwrap();
     let _ = extra.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = extra.write_all(format!("{token}\n{req}\n").as_bytes());
-    let res = BufReader::new(extra).read_line(&mut String::new());
-    use std::io::ErrorKind as EK;
     assert!(
-        matches!(res, Ok(0))
-            || matches!(&res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe)),
-        "17th conn must close cleanly, got {res:?}"
+        closed(BufReader::new(extra).read_line(&mut String::new())),
+        "17th conn must close cleanly"
     );
     drop(held);
-    (0..20).for_each(|_| drop(open()));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut recovered = false;
+    while Instant::now() < deadline {
+        if let Ok(mut s) = TcpStream::connect(&addr)
+            && s.set_read_timeout(Some(Duration::from_secs(2))).is_ok()
+            && s.write_all(format!("{token}\n{req}\n").as_bytes()).is_ok()
+            && BufReader::new(s).read_line(&mut String::new()).unwrap_or(0) > 0
+        {
+            recovered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(recovered, "freed connection slots must recover after drop");
+    (0..19).for_each(|_| drop(open()));
+
+    // Total 2 s pre-auth deadline defeats both idle and slow-drip partial-line senders.
+    let drip_addr = addr.clone();
+    let drip = std::thread::spawn(move || {
+        let t0 = Instant::now();
+        let mut s = TcpStream::connect(&drip_addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let w = std::thread::spawn(move || {
+            for _ in 0..8 {
+                if s.write_all(b"a").is_err() || s.flush().is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(450));
+            }
+        });
+        let res = r.read_line(&mut String::new());
+        let _ = w.join();
+        (res, t0.elapsed())
+    });
+    let idle_t0 = Instant::now();
+    let idle = TcpStream::connect(&addr).unwrap();
+    idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let idle_res = BufReader::new(idle).read_line(&mut String::new());
+    let idle_dt = idle_t0.elapsed();
+    let (drip_res, drip_dt) = drip.join().unwrap();
+    for (label, res, dt) in [
+        ("idle", idle_res, idle_dt),
+        ("slow-drip", drip_res, drip_dt),
+    ] {
+        assert!(
+            closed(res) && dt >= Duration::from_millis(1500) && dt <= Duration::from_secs(4),
+            "{label} pre-auth peer must close on 2 s deadline (got {dt:?})"
+        );
+    }
+    drop(open());
 
     stop.store(true, Ordering::Release);
     handle.join().unwrap();

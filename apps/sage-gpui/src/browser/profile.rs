@@ -11,35 +11,6 @@ pub const PROFILE_LOCK_FALLBACK_TOAST: &str =
     "Another Sage window is using the browser profile; this window's tabs won't stay signed in.";
 pub const LEGACY_PROFILE_RESET_TOAST: &str = "Browser sign-ins were reset for improved security.";
 
-fn default_os_sage_profile_dir() -> Option<PathBuf> {
-    if std::env::var_os("SAGE_PROFILE_DIR").is_some() {
-        return None;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Sage").join("profile"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("Sage")
-                .join("profile")
-        })
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
-            })
-            .map(|base| base.join("sage").join("profile"))
-    }
-}
-
 fn has_sage_legacy_profile_marker(legacy: &Path) -> bool {
     if legacy.join(PROFILE_LOCK_FILENAME).is_file() {
         return true;
@@ -55,7 +26,10 @@ fn has_sage_legacy_profile_marker(legacy: &Path) -> bool {
 /// OS app-data profile (`BB9`), verifying a Sage marker, refusing symlinks/junctions, and taking
 /// the profile lock first so an older running build cannot lose its live profile.
 pub fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
-    let expected = default_os_sage_profile_dir();
+    let expected = std::env::var_os("SAGE_PROFILE_DIR")
+        .is_none()
+        .then(crate::runtime::default_os_sage_profile_dir)
+        .flatten();
     cleanup_legacy_sibling_browser_profile_checked(profile_dir, expected.as_deref())
 }
 
