@@ -15,6 +15,19 @@ Set `SAGE_PROFILE_DIR` to a throwaway folder when experimenting so your real
 Sage profile stays untouched, and `SAGE_OPEN_PROJECT` to open a repository on
 startup.
 
+To try Sage with a full sidebar, build a sample profile with 108 threads, long
+names and empty projects, then start Sage on it:
+
+```sh
+cargo run -p sage-workbench-store --example sample_profile -- create <new folder>
+SAGE_PROFILE_DIR=<new folder>/profile cargo run -p sage-gpui --bin sage-gpui
+cargo run -p sage-workbench-store --example sample_profile -- ask <new folder>
+```
+
+Run the last command while Sage is open. It adds running turns and open requests
+with no agent behind them, so answering one reaches nobody. Sage ends them at its
+next start, so run it again after each restart.
+
 ## Checks
 
 ```sh
