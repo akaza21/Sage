@@ -104,7 +104,6 @@ pub use self::subagent_project::{
 };
 pub(crate) use self::subagent_row::render_subagent_status_chip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
-pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
 pub use self::user_bubble_body::{
     UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
@@ -320,7 +319,7 @@ impl Render for ChatPane {
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
-        let shimmer_phase = (has_live_turn || has_pending_send)
+        let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
         let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);

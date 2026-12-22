@@ -1,11 +1,13 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    App, ClickEvent, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnimationExt as _, App, ClickEvent, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 
+use super::motion::SETTLE;
 use crate::theme::SagePalette;
 
 /// Understated Linear-style toggle switch (`32x18`).
@@ -15,8 +17,10 @@ pub fn switch_control(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let id = id.into();
+    let knob_selector = format!("{id}-knob");
     div()
-        .id(id.into())
+        .id(id)
         .w(px(32.0))
         .h(px(18.0))
         .flex_shrink_0()
@@ -27,16 +31,27 @@ pub fn switch_control(
         } else {
             palette.hairline_strong
         })
-        .flex()
-        .items_center()
-        .when(on, |el| el.justify_end())
         .cursor_pointer()
         .on_click(on_click)
-        .child(div().size(px(13.0)).rounded_full().bg(if on {
-            palette.text_inverse
-        } else {
-            palette.text_secondary
-        }))
+        .child(
+            div()
+                .debug_selector(move || knob_selector)
+                .relative()
+                .size(px(13.0))
+                .rounded_full()
+                .bg(if on {
+                    palette.text_inverse
+                } else {
+                    palette.text_secondary
+                })
+                .with_spring(
+                    "knob",
+                    SpringAnimation::new(SETTLE)
+                        .to(px(if on { 14.0 } else { 0.0 }))
+                        .with_epsilon(0.1),
+                    |knob, left| knob.left(left),
+                ),
+        )
 }
 
 /// Hairline track that groups `segment_pill`s.

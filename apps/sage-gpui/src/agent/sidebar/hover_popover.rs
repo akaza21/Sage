@@ -2,13 +2,12 @@
 //! to the right of the sidebar when hovering a thread row or PR badge.
 
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    deferred, div, prelude::FluentBuilder as _, px,
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
-use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{PullRequestRecord, PullRequestState};
 
 use super::AgentSidebar;
@@ -18,10 +17,12 @@ use super::state_ops::SidebarSnapshot;
 use crate::agent::brand_color;
 use crate::shell::overview_git_model::{pr_state_color, pr_state_label};
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::{Status, status_label};
 
 pub(super) struct ThreadHoverInfo<'a> {
     pub title: &'a str,
-    pub status_label: &'a str,
+    pub chat_id: &'a str,
+    pub status: Status,
     pub project_name: Option<&'a str>,
     pub device_name: &'a str,
     pub harness_name: Option<&'a str>,
@@ -99,16 +100,11 @@ pub(super) fn render_thread_hover_popover(
                             .truncate()
                             .child(info.title.to_owned()),
                     )
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded_full()
-                            .bg(palette.fill_soft)
-                            .text_size(px(10.0))
-                            .text_color(palette.text_secondary)
-                            .child(info.status_label.to_owned()),
-                    ),
+                    .child(status_label(
+                        SharedString::from(format!("hover-status-{}", info.chat_id)),
+                        info.status,
+                        &palette,
+                    )),
             )
             .child(
                 h_flex()
@@ -346,19 +342,7 @@ impl AgentSidebar {
             .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
             .find(|(_, c)| c.id == hid)?;
         let vm = self.rail_statuses.get(&chat.id).copied();
-        let status_label = if snap.done_ids.contains(&chat.id) {
-            "Done"
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Failed) {
-            "Failed"
-        } else if vm.and_then(|v| v.attention).is_some() {
-            "Needs input"
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Interrupted) {
-            "Interrupted"
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
-            "Working"
-        } else {
-            "Ready to review"
-        };
+        let status = Status::of_chat(vm, snap.done_ids.contains(&chat.id));
         let h_brand = resolve_chat_brand(chat, &snap.chat_brands, &snap.harnesses);
         let h_name = h_brand
             .and_then(|b| snap.harnesses.iter().find(|h| h.brand == Some(b)))
@@ -383,7 +367,8 @@ impl AgentSidebar {
         Some(render_thread_hover_popover(
             &ThreadHoverInfo {
                 title: &display_title,
-                status_label,
+                chat_id: &chat.id,
+                status,
                 project_name: (!proj.name.trim().is_empty()).then_some(proj.name.as_str()),
                 device_name: &snap.device_name,
                 harness_name: h_name,

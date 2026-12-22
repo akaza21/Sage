@@ -11,11 +11,13 @@ use sage_domain::chat::ProjectLayoutRequest;
 use tokio::sync::broadcast;
 
 use super::BackendEvent;
+use super::open_requests::OpenRequestWatch;
 
 pub(super) struct GpuiProjectionSink {
     pub(super) tx: broadcast::Sender<BackendEvent>,
     pub(super) active_project_id: Arc<Mutex<Option<String>>>,
     pub(super) last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+    pub(super) open_request_watch: Arc<OpenRequestWatch>,
 }
 
 impl GpuiProjectionSink {
@@ -28,8 +30,20 @@ impl GpuiProjectionSink {
 }
 
 impl NotificationSink for GpuiProjectionSink {
+    fn observe_committed_projection(&self, event: &ProjectionChangedV1) {
+        if self.open_request_watch.committed(event.chat_id.as_str()) {
+            let _ = self.tx.send(BackendEvent::OpenRequestsChanged);
+        }
+    }
+
     fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
         self.invalidate_layout();
+        if self
+            .open_request_watch
+            .may_have_opened(event.chat_id.as_str())
+        {
+            let _ = self.tx.send(BackendEvent::OpenRequestsChanged);
+        }
         // Active-project events are delivered by `publish()`; only forward turn notices for
         // inactive projects whose `publish()` is suppressed so background chats still update.
         let is_active = self
@@ -138,7 +152,8 @@ pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
             BackendEvent::RepoStateChanged { project_id } => {
                 seen_repo_state.insert(project_id.clone())
             }
-            BackendEvent::HarnessRefreshFinished { .. }
+            BackendEvent::OpenRequestsChanged
+            | BackendEvent::HarnessRefreshFinished { .. }
             | BackendEvent::QuotaProbeFinished { .. }
             | BackendEvent::VoiceDownloadFinished(_)
             | BackendEvent::VoiceDictationEvent { .. }
