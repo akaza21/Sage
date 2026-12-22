@@ -167,7 +167,7 @@ impl WorkbenchState {
         Some(answer)
     }
 
-    fn send_after_answer(
+    pub fn send_after_answer(
         &mut self,
         project_id: &str,
         chat_id: &str,
@@ -178,10 +178,47 @@ impl WorkbenchState {
             .chat_pages
             .get(chat_id)
             .map(|loaded| loaded.view.cancellable_turn_id.is_none());
-        if idle == Some(true) {
-            let _ = self.dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt, false, cx);
-        } else if self.queue_prompt(chat_id, prompt, cx) && idle.is_none() {
-            self.drain_background_queued_chat(project_id, chat_id, cx);
+        let sent = match idle {
+            Some(true) => self
+                .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), false, cx)
+                .is_ok(),
+            Some(false) => self.queue_prompt(chat_id, prompt.clone(), cx),
+            None => {
+                self.with_unloaded_page(
+                    project_id,
+                    chat_id,
+                    cx,
+                    |state, project, chat, page, cx| {
+                        if !state.chat_selections.contains_key(&chat)
+                            && let Some(selection) = page
+                                .and_then(|page| state.selection_from_page(&page, true))
+                                .filter(|selection| selection.harness_id.is_some())
+                        {
+                            state.insert_chat_selection(chat.clone(), selection);
+                        }
+                        if state.chat_selections.contains_key(&chat)
+                            && state.queue_prompt(&chat, prompt.clone(), cx)
+                        {
+                            state.drain_background_queued_chat(&project, &chat, cx);
+                        } else {
+                            state.keep_unsent_text(chat, prompt, cx);
+                        }
+                    },
+                );
+                return;
+            }
+        };
+        if !sent {
+            self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
         }
+    }
+
+    fn keep_unsent_text(&mut self, chat_id: String, text: String, cx: &mut Context<Self>) {
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "Your message could not be sent. It is waiting in the chat's text box.",
+            true,
+        );
+        cx.notify();
     }
 }

@@ -10,6 +10,7 @@ use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
 use uuid::Uuid;
 
+const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
 const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
@@ -27,8 +28,8 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
         "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
            external_session_id,capabilities_json,state,residency,legacy,revision,
            projection_revision,created_at,updated_at)
-         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,'{}','active','hot',0,1,0,1,1)",
-        [project, chat, &session, &digest],
+         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,?5,'active','hot',0,1,0,1,1)",
+        [project, chat, &session, &digest, CAPABILITIES],
     )
     .unwrap();
     tx.execute(
@@ -216,6 +217,41 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         assert_eq!(s.settled_chat_ids(), [other_project].into());
     });
     for dir in [profile, repo_a, repo_b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("outside"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [chat, never_started] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    seed_turn(&rt, &project, &chat, "running", 1);
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute("DELETE FROM chat_tabs", [])
+        .unwrap();
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.harnesses = s.runtime.harness_definitions();
+        s.selected_harness_id = Some("codex".into());
+        for chat in [&chat, &never_started] {
+            s.send_after_answer(&project, chat, "Use pnpm".into(), cx);
+        }
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        let queued = s.queued_prompts_for(&chat);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].harness_id.as_deref(), Some("antigravity"));
+        assert!(s.queued_prompts_for(&never_started).is_empty());
+        assert_eq!(s.restored_drafts[&never_started], "Use pnpm");
+    });
+    for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
