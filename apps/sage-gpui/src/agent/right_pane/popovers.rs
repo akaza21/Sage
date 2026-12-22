@@ -1,21 +1,19 @@
 //! Scope and diff view-options popovers for the Agent right-pane `Changes` view (`R02`, `R03`).
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
-use crate::popover::{
-    popover_menu_row, popover_menu_row_shell, popover_surface, render_anchored_popover,
-};
+use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::header_model::ChangeScope;
-use crate::ui::ghost_icon_button;
+use crate::ui::{MenuRow, ghost_icon_button, menu_caption, menu_separator, switch_track};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RightPopover {
@@ -84,7 +82,7 @@ fn render_scope_popover(
         let on = pane.scope == scope;
         let ent = cx.entity();
         menu = menu.child(
-            menu_row(SharedString::from(format!("rp-scope-{scope:?}")), p)
+            popover_menu_row_shell(SharedString::from(format!("rp-scope-{scope:?}")), p)
                 .when(on, |d| d.bg(p.fill_soft))
                 .on_click(move |_, _, cx| {
                     ent.update(cx, |t, cx| {
@@ -144,83 +142,54 @@ fn render_view_opts_popover(
     popover_surface(p)
         .w(px(210.0))
         .p(px(4.0))
+        .child(menu_caption("Diff style", p))
         .child(
-            div()
-                .px(px(8.0))
-                .py(px(4.0))
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_muted)
-                .child("Diff style"),
+            MenuRow::new("rp-vo-unified", "Unified")
+                .checked(!split)
+                .build(p)
+                .on_click(move |_, _, cx| {
+                    e_uni.update(cx, |t, cx| {
+                        t.split_diff_override = Some(false);
+                        t.diff_surface.reset_interaction();
+                        t.open_popover = None;
+                        cx.notify();
+                    });
+                }),
         )
         .child(
-            check_row("rp-vo-unified", "Unified", !split, p).on_click(move |_, _, cx| {
-                e_uni.update(cx, |t, cx| {
-                    t.split_diff_override = Some(false);
-                    t.diff_surface.reset_interaction();
-                    t.open_popover = None;
-                    cx.notify();
-                });
-            }),
+            MenuRow::new("rp-vo-split", "Split")
+                .checked(split)
+                .build(p)
+                .on_click(move |_, _, cx| {
+                    e_spl.update(cx, |t, cx| {
+                        t.split_diff_override = Some(true);
+                        t.diff_surface.reset_interaction();
+                        t.open_popover = None;
+                        cx.notify();
+                    });
+                }),
         )
+        .child(menu_separator(p))
         .child(
-            check_row("rp-vo-split", "Split", split, p).on_click(move |_, _, cx| {
-                e_spl.update(cx, |t, cx| {
-                    t.split_diff_override = Some(true);
-                    t.diff_surface.reset_interaction();
-                    t.open_popover = None;
-                    cx.notify();
-                });
-            }),
-        )
-        .child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(p.hairline))
-        .child(
-            menu_row("rp-vo-file-list", p)
+            MenuRow::new("rp-vo-file-list", "Show file list")
+                .build(p)
                 .on_click(move |_, _, cx| {
                     e_lst.update(cx, |t, cx| {
                         t.show_file_list = !t.show_file_list;
                         cx.notify();
                     });
                 })
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(p.text_body)
-                        .child("Show file list"),
-                )
-                .child(
-                    div()
-                        .w(px(26.0))
-                        .h(px(15.0))
-                        .rounded_full()
-                        .p(px(2.0))
-                        .flex()
-                        .items_center()
-                        .bg(if pane.show_file_list {
-                            p.accent
-                        } else {
-                            p.fill_soft
-                        })
-                        .when(pane.show_file_list, |d| d.justify_end())
-                        .child(div().size(px(11.0)).rounded_full().bg(p.text_inverse)),
-                ),
+                .child(switch_track(
+                    "rp-vo-file-list-switch",
+                    pane.show_file_list,
+                    *p,
+                )),
         )
         .child(
-            menu_row("rp-vo-refresh", p)
-                .on_click(move |_, _, cx| e_ref.update(cx, |t, cx| t.refresh_changes(cx)))
-                .child(
-                    Icon::new(IconName::RefreshCw)
-                        .size(px(12.0))
-                        .text_color(p.text_secondary),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(p.text_body)
-                        .child("Refresh changes"),
-                ),
+            MenuRow::new("rp-vo-refresh", "Refresh changes")
+                .icon(IconName::RefreshCw)
+                .build(p)
+                .on_click(move |_, _, cx| e_ref.update(cx, |t, cx| t.refresh_changes(cx))),
         )
         .into_any_element()
 }
@@ -256,14 +225,6 @@ fn scope_counts(
         (ChangeScope::Unstaged, unstaged.min(MAX_GIT_CHANGES)),
         (ChangeScope::Staged, staged.min(MAX_GIT_CHANGES)),
     ]
-}
-
-fn menu_row(id: impl Into<ElementId>, p: &SagePalette) -> Stateful<Div> {
-    popover_menu_row_shell(id, p)
-}
-
-fn check_row(id: &'static str, label: &'static str, on: bool, p: &SagePalette) -> Stateful<Div> {
-    popover_menu_row(id, None, label, on, p)
 }
 
 pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {

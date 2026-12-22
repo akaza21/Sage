@@ -12,9 +12,9 @@ use sage_workbench_store::SidebarEnrichment;
 use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{SegmentSize, segment_pill, segmented_bar};
+use crate::ui::{SegmentSize, menu_separator, segment_pill, segmented_bar};
 
-use super::project_menu::{sep, switch_row};
+use super::project_menu::switch_row;
 
 pub(super) struct FilterPopoverProps {
     pub(super) enrichment: SidebarEnrichment,
@@ -188,7 +188,7 @@ pub(super) fn render_inbox_filter_popover(
             ),
             ("if-flt-pr", "Has PR", SidebarEnrichment::FILTER_HAS_PR),
         ]))
-        .child(sep(palette))
+        .child(menu_separator(&palette))
         .child(section_caption("Show", palette));
 
     type ShowToggle = (&'static str, &'static str, bool, fn(&mut SidebarEnrichment));
