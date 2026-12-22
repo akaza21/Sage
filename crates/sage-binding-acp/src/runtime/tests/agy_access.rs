@@ -582,3 +582,93 @@ fn plan_mode_allows_user_approved_execute_without_safety_violation() {
         }
     )));
 }
+
+#[test]
+fn resume_session_absorbs_interleaved_session_info_update_and_rejects_foreign_session() {
+    let mut fix = agy_runtime("resume-update", false, false);
+    let init = fix.runtime.command(AdapterCommand::Initialize).unwrap();
+    written(&mut fix.runtime, init);
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": true,
+                        "sessionCapabilities": { "resume": {}, "close": {} }
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    let resume = fix
+        .runtime
+        .command(AdapterCommand::ResumeSession {
+            external_session_id: sage_acp_protocol::intent::ExternalId::new(
+                "externalSessionId",
+                SESSION,
+            )
+            .unwrap(),
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        })
+        .unwrap();
+    let req = written(&mut fix.runtime, resume);
+    assert_eq!(req["method"], "session/resume");
+    let req_id = req["id"].as_u64().unwrap();
+
+    // Antigravity ACP emits session_info_update before answering session/resume.
+    let interleaved = fix
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": { "sessionUpdate": "session_info_update", "title": "Resumed Thread" }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("interleaved session_info_update during session/resume must be absorbed");
+    assert!(matches!(interleaved.events(), [AdapterEvent::Absorbed]));
+
+    // Foreign sessionId during session/resume still fails closed.
+    assert!(
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "foreign-session",
+                        "update": { "sessionUpdate": "session_info_update", "title": "Spoofed" }
+                    }
+                })),
+                &Mapper,
+            )
+            .is_err()
+    );
+
+    let ready = fix
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": { "sessionId": SESSION }
+            })),
+            &Mapper,
+        )
+        .expect("session/resume response completes activation");
+    assert!(
+        ready
+            .events()
+            .iter()
+            .any(|e| matches!(e, AdapterEvent::SessionReady { .. }))
+    );
+}

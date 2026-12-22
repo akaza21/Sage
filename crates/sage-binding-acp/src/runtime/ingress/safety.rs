@@ -56,6 +56,9 @@ impl StandardAcpRuntime {
         if self.active.is_none()
             && let Some(expected_id) = self.loading_session_id().map(str::to_owned)
         {
+            if value["params"]["sessionId"].as_str() != Some(expected_id.as_str()) {
+                return Err(AdapterRuntimeError::Frame);
+            }
             let _ =
                 sage_acp_core::update_commands(&value, &expected_id, &mut self.loading_commands)?;
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
