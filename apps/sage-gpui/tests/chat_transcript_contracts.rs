@@ -2361,7 +2361,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         state.read_with(vcx, |s, _| {
             s.toasts
                 .iter()
-                .any(|t| t.message.starts_with("Permission failed:"))
+                .any(|t| t.message.starts_with("Your answer wasn't sent"))
         }),
         "R9/L-S2: pressing Enter in approval write-in must invoke real resolve_permission handler"
     );

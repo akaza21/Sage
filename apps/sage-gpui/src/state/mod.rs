@@ -17,7 +17,6 @@ mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;
-mod held_answers;
 mod layout;
 mod models_cache;
 mod nav_history;
@@ -76,14 +75,13 @@ pub use draft_ops::{
     eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
     resolve_default_agent_harness, resolve_default_model_for_harness,
 };
-pub use held_answers::{ANSWER_HOLD, HeldAnswer};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
 pub use new_thread::UnsentPrompt;
-pub use open_requests::{OpenRequests, PermissionTarget, open_request_attention};
+pub use open_requests::*;
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
 };
@@ -92,10 +90,7 @@ pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
 pub use threads::{MAX_THREADS, ThreadResult, ThreadSummary};
 pub use types::*;
-pub use voice_ops::{
-    AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
-    append_voice_transcript,
-};
+pub use voice_ops::*;
 pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
 
 /// Root reactive workbench state shared across all GPUI seams.

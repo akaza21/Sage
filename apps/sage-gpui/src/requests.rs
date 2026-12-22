@@ -13,8 +13,6 @@ use crate::agent::chat_pane::approval::{
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
 
-const MAX_CONTEXT_CHARS: usize = 600;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestChoice {
     pub label: String,
@@ -99,7 +97,7 @@ impl RequestCard {
             _ => summary,
         };
         if context != card.question {
-            card.context = context.chars().take(MAX_CONTEXT_CHARS).collect();
+            card.context = context.to_owned();
         }
         let hidden = is_hidden_command_summary(summary);
         card.context_is_code = *category == ToolCategory::Execute && !hidden;

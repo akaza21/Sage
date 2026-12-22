@@ -4,7 +4,8 @@ use gpui::{Context, Task};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::OpenRequest;
 
-use super::{PermissionTarget, WorkbenchState};
+use super::PermissionTarget;
+use crate::state::WorkbenchState;
 
 pub const ANSWER_HOLD: Duration = Duration::from_secs(4);
 
