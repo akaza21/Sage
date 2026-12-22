@@ -24,9 +24,14 @@ pub enum ArtifactKind {
     Image,
     Audio,
     Video,
+    Widget,
 }
 
 impl ArtifactKind {
+    pub const ALL_NAMES: [&'static str; 10] = [
+        "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video", "widget",
+    ];
+
     pub fn parse(value: &str) -> AppResult<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "markdown" => Ok(Self::Markdown),
@@ -38,8 +43,9 @@ impl ArtifactKind {
             "image" => Ok(Self::Image),
             "audio" => Ok(Self::Audio),
             "video" => Ok(Self::Video),
+            "widget" => Ok(Self::Widget),
             _ => Err(AppError::InvalidRequest(
-                "artifact kind must be one of markdown, mermaid, svg, html, csv, code, image, audio, or video".into(),
+                "artifact kind must be one of markdown, mermaid, svg, html, csv, code, image, audio, video, or widget".into(),
             )),
         }
     }
@@ -55,6 +61,7 @@ impl ArtifactKind {
             Self::Image => "image",
             Self::Audio => "audio",
             Self::Video => "video",
+            Self::Widget => "widget",
         }
     }
 
@@ -69,6 +76,7 @@ impl ArtifactKind {
             Self::Image => "img",
             Self::Audio => "audio",
             Self::Video => "video",
+            Self::Widget => "json",
         }
     }
 }

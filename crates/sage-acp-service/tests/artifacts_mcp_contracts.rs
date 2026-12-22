@@ -149,7 +149,8 @@ fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() 
     assert_eq!(
         kind_enum,
         vec![
-            "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"
+            "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video",
+            "widget"
         ]
     );
 
@@ -506,7 +507,7 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
     assert_eq!(wire[0]["name"], ARTIFACTS_MCP_SERVER_NAME);
     assert_eq!(wire[0]["args"][0], ARTIFACTS_MCP_BRIDGE_ARG);
 
-    // 4. Pi direct ArtifactCapability seam persists and notifies identically.
+    // 4. Pi direct ArtifactCapability seam persists and notifies identically (including widget).
     let cap = admission.artifact_capability().unwrap();
     let pi_res = cap
         .call(
@@ -520,9 +521,176 @@ fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
         )
         .unwrap();
     assert_eq!(pi_res["version"], 1);
+    let pi_widget = cap
+        .call(
+            "sage_create_artifact",
+            json!({
+                "artifact_id": "pi-widget",
+                "title": "Pi KPI",
+                "kind": "widget",
+                "content": "{\"root\":{\"type\":\"kpi\",\"label\":\"RAM\",\"value\":\"108 MB\"}}"
+            }),
+        )
+        .unwrap();
+    assert_eq!(pi_widget["kind"], "widget");
     assert_eq!(
         store.list_artifacts("proj-all", "chat-all").unwrap().len(),
-        1
+        2
     );
-    assert_eq!(notices.lock().unwrap().len(), 1);
+    assert_eq!(notices.lock().unwrap().len(), 2);
+
+    // 5. All three schemas (sage-artifacts MCP, browser/acp-core MCP, Pi extension.mjs) advertise
+    // "widget" and carry the identical canonical widget JSON grammar + example (W-10).
+    let expected_grammar = sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
+    let svc_create = sage_acp_service::artifacts_mcp_tools()
+        .into_iter()
+        .find(|t| t["name"] == "sage_create_artifact")
+        .unwrap();
+    assert!(
+        svc_create["inputSchema"]["properties"]["content"]["description"]
+            .as_str()
+            .unwrap()
+            .contains(expected_grammar)
+    );
+    let acp_core_tools = sage_acp_core::artifact_mcp_tools();
+    let acp_create = acp_core_tools
+        .iter()
+        .find(|t| t["name"] == "sage_create_artifact")
+        .unwrap();
+    let acp_kinds: Vec<&str> = acp_create["inputSchema"]["properties"]["kind"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(acp_kinds.contains(&"widget"));
+    assert!(
+        acp_create["inputSchema"]["properties"]["content"]["description"]
+            .as_str()
+            .unwrap()
+            .contains(expected_grammar)
+    );
+    let pi_ext = include_str!("../../sage-binding-pi/src/bridge/extension.mjs").replace("\\'", "'");
+    assert!(pi_ext.contains("\"widget\""));
+    assert!(pi_ext.contains(expected_grammar));
+}
+
+#[test]
+fn mcp_widget_artifact_lifecycle_and_boundary_validation_contract() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let port = Arc::new(StoreArtifactsPort::new(
+        store.clone(),
+        "proj-w",
+        "chat-w",
+        Arc::new(Mutex::new(None)),
+    ));
+    let server = ArtifactsMcpServer::new(port);
+
+    let init_req = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+    let init_raw = server
+        .handle(serde_json::to_string(&init_req).unwrap().as_bytes())
+        .unwrap();
+    let init: Value = serde_json::from_slice(&init_raw).unwrap();
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("widget")
+    );
+
+    let v1 = json!({
+        "title": "Build Health",
+        "root": { "type": "kpi", "label": "Pass Rate", "value": "99.4%", "tone": "positive" }
+    })
+    .to_string();
+    let created = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({
+            "artifact_id": "dash-1",
+            "title": "Build Health",
+            "kind": "widget",
+            "content": v1
+        }),
+    );
+    assert_eq!(created["result"]["isError"], false);
+    assert_eq!(created["result"]["structuredContent"]["kind"], "widget");
+    assert_eq!(created["result"]["structuredContent"]["version"], 1);
+
+    let v2 = json!({
+        "title": "Build Health",
+        "root": { "type": "kpi", "label": "Pass Rate", "value": "100%", "tone": "positive" }
+    })
+    .to_string();
+    let updated = direct_call(
+        &server,
+        "sage_update_artifact",
+        json!({ "artifact_id": "dash-1", "content": v2 }),
+    );
+    assert_eq!(updated["result"]["isError"], false);
+    assert_eq!(updated["result"]["structuredContent"]["version"], 2);
+
+    let read_v1 = direct_call(
+        &server,
+        "sage_read_artifact",
+        json!({ "artifact_id": "dash-1", "version": 1 }),
+    );
+    assert!(
+        read_v1["result"]["structuredContent"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("99.4%")
+    );
+
+    let bad = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({
+            "artifact_id": "dash-bad",
+            "title": "Bad",
+            "kind": "widget",
+            "content": "{\"root\":{\"type\":\"divider\"},\"unknown\":1}"
+        }),
+    );
+    assert_eq!(bad["result"]["isError"], true);
+
+    // Oversized > 128 KiB widget maps to Capacity error at the MCP boundary.
+    let huge = format!(
+        "{{\"root\":{{\"type\":\"text\",\"content\":\"{}\"}}}}",
+        "x".repeat(sage_core::widget_spec::MAX_WIDGET_JSON_BYTES + 64)
+    );
+    let err = sage_acp_service::validate_artifact_payload(ArtifactKind::Widget, &huge).unwrap_err();
+    assert!(matches!(
+        err,
+        sage_acp_service::ArtifactsPortError::Capacity(_)
+    ));
+    let huge_mcp = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({
+            "artifact_id": "dash-huge",
+            "title": "Huge",
+            "kind": "widget",
+            "content": huge
+        }),
+    );
+    assert_eq!(huge_mcp["result"]["isError"], true);
+
+    // Patching an existing widget into invalid JSON fails closed and preserves v2 intact.
+    let bad_patch = direct_call(
+        &server,
+        "sage_patch_artifact",
+        json!({
+            "artifact_id": "dash-1",
+            "find": "\"type\":\"kpi\"",
+            "replace": "\"type\":\"bogus\""
+        }),
+    );
+    assert_eq!(bad_patch["result"]["isError"], true);
+    let latest = direct_call(
+        &server,
+        "sage_read_artifact",
+        json!({ "artifact_id": "dash-1" }),
+    );
+    assert_eq!(latest["result"]["structuredContent"]["version"], 2);
 }
