@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Entity, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, deferred, div, px,
+    StatefulInteractiveElement as _, Styled as _, deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -18,7 +18,7 @@ use super::hover_popover::pr_state_style;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{Status, ghost_icon_button};
 
 pub(super) struct RowStatusMark {
     pub failed: bool,
@@ -37,34 +37,22 @@ pub(super) fn render_row_status_mark(
     palette: SagePalette,
 ) -> AnyElement {
     if flags.failed {
-        Icon::new(IconName::CircleAlert)
-            .size(px(14.0))
-            .text_color(palette.danger)
-            .into_any_element()
+        Status::Failed.icon(&palette).into_any_element()
     } else if flags.attention {
-        Icon::new(AssetIcon::ShieldAlert)
-            .size(px(14.0))
-            .text_color(palette.warning)
-            .into_any_element()
+        Status::NeedsInput.icon(&palette).into_any_element()
     } else if flags.interrupted {
-        Icon::new(IconName::CircleAlert)
-            .size(px(14.0))
-            .text_color(if flags.unread || flags.is_active {
-                palette.text_secondary
-            } else {
-                palette.text_muted
+        Status::Interrupted
+            .icon(&palette)
+            .when(flags.unread || flags.is_active, |icon| {
+                icon.text_color(palette.text_secondary)
             })
             .into_any_element()
     } else if flags.working {
         render_equalizer(chat_id, palette).into_any_element()
     } else if flags.is_done {
-        Icon::new(IconName::CircleCheck)
-            .size(px(13.5))
-            .text_color(if flags.is_active {
-                palette.success
-            } else {
-                palette.text_dim
-            })
+        Status::Done
+            .icon(&palette)
+            .when(!flags.is_active, |icon| icon.text_color(palette.text_dim))
             .into_any_element()
     } else if flags.unread || flags.show_badges {
         div()
