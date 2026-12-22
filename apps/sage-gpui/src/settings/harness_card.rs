@@ -20,7 +20,7 @@ use super::harness_strip::{InlineStripProps, render_inline_strip};
 use super::ui::{
     action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
 };
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_row(
@@ -145,10 +145,15 @@ pub(super) fn render_harness_row(
                                 .min_w(px(220.0))
                                 .items_center()
                                 .gap(px(12.0))
-                                .child(div().flex_shrink_0().child(harness_brand_icon(
-                                    harness.brand,
+                                .child(div().flex_shrink_0().child(harness_mark_tinted(
+                                    &sage_ui_model::HarnessMark::from_harness(
+                                        harness.brand,
+                                        &harness.name,
+                                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
+                                    ),
                                     18.0,
                                     dot_color,
+                                    &palette,
                                 )))
                                 .child(
                                     v_flex()

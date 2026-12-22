@@ -1,5 +1,7 @@
 pub mod batch;
 pub mod branch_create;
+pub mod branch_diff;
+mod branch_diff_parse;
 mod branches;
 pub mod budget;
 pub mod change_stamp;
@@ -33,6 +35,11 @@ pub mod summary;
 pub mod test_fixture;
 mod workspace;
 
+pub use crate::branch_diff::{
+    BranchDiffGap, BranchDiffResolution, BranchDiffTarget, MAX_BRANCH_DIFF_FILES_PER_ROOT,
+    MAX_BRANCH_DIFF_ROOTS, MultiRepoBranchDiff, RootBranchDiff, multi_repo_branch_diff,
+    root_branch_diff,
+};
 pub use crate::branches::{LocalBranchList, list_local_branches};
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;

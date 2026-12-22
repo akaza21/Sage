@@ -79,7 +79,11 @@ pub(super) fn render_diff_toolbar(
                         .text_xs()
                         .text_color(palette.text_secondary)
                         .truncate()
-                        .child(view.resource.relative_path.clone()),
+                        .child(
+                            view.state
+                                .read(cx)
+                                .disambiguated_resource_path(&view.resource),
+                        ),
                 )
                 .child(stat_pill(
                     format!("+{adds}"),

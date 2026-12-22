@@ -7,7 +7,10 @@
   That owner restatement supersedes “one primary tab strip and no automatic
   splits” for Agent chat panes only.
 - Editor mode keeps one File / Diff / Settings tab strip and no automatic
-  splits. Settings is the only non-resource tab admitted to this strip.
+  splits. Settings is the only persistent non-resource tab admitted to this
+  strip; a chat-launched review session may additionally open at most one
+  temporary, ephemeral Review tab that switches repositories cleanly and is
+  never persisted to `workbench_tabs` (owner decision 2026-12-14).
 - The title bar owns a two-mode Agent / Editor window toggle (D0). Do not
   reopen this decision.
 - Agent view: project and persistent chat navigation live on the left; the
@@ -36,9 +39,13 @@
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.
-- Selecting a changed file opens a per-file Diff tab; there is no dedicated
-  Review tab. No `review` tab kind is admitted to `workbench_tabs`; Agent
-  mode's transient `Changes` right-pane view is a disposable lens over
+- Selecting a changed file opens a per-file Diff tab. Editor mode admits at
+  most one temporary Review tab for an active chat-launched review session
+  that switches repositories cleanly (owner decision 2026-12-14); no `review`
+  tab kind is ever persisted to `workbench_tabs`. Code review in Sage is not
+  another GitHub: never approve, merge, or resolve review threads in Sage
+  (PR state, CI, and review decision stay read-only via `gh pr view`). Agent
+  mode's transient `Changes` right-pane view remains a disposable lens over
   per-file diffs.
 - Explorer and Source Control follow the active File or Diff resource.
 - ACP is the first-class agent protocol.

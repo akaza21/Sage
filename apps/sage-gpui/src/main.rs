@@ -1,9 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-mod logging;
-
 use gpui::{App, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
+use sage_gpui::logging;
 use sage_gpui::runtime::{
     BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
 };
@@ -135,6 +134,11 @@ fn main() {
                 load_startup_window_options(&runtime, cx);
             let mut titlebar = TitleBar::title_bar_options();
             titlebar.title = Some("Sage".into());
+            let chrome =
+                sage_gpui::platform::titlebar_chrome(sage_gpui::platform::TargetPlatform::CURRENT);
+            if let Some((x, y)) = chrome.traffic_light_position {
+                titlebar.traffic_light_position = Some(gpui::point(gpui::px(x), gpui::px(y)));
+            }
             let mut options = WindowOptions {
                 window_bounds: Some(window_bounds),
                 display_id,

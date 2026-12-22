@@ -28,17 +28,24 @@ pub(super) fn handoff_reaper(
             let _ = timeout(TEST_RELEASE_GATE_TIMEOUT, control.release_wait.notified()).await;
         }
         for _ in 0..GIT_REAPER_ATTEMPTS {
+            if child.id().is_none() {
+                tree.mark_root_reaped();
+            }
             let _ = tree.terminate();
             let _ = child.start_kill();
             if registry.abandoning.load(Ordering::Acquire) {
                 break;
             }
-            if wait_for_exit(
+            let exited = wait_for_exit(
                 &mut child,
                 #[cfg(any(test, feature = "test-support"))]
                 control.as_deref(),
             )
-            .await
+            .await;
+            if exited {
+                tree.mark_root_reaped();
+            }
+            if exited
                 && wait_until_empty(&tree, REAPER_WAIT_TIMEOUT).await
                 && readers.wait_for_eof(REAPER_WAIT_TIMEOUT).await
             {
@@ -117,6 +124,9 @@ fn quarantine(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if registry.abandoning.load(Ordering::Acquire) {
+        if git.root.id().is_none() {
+            git.tree.mark_root_reaped();
+        }
         let _ = git.tree.terminate();
         let mut child = git.root;
         let _ = child.start_kill();

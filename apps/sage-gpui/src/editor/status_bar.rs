@@ -218,7 +218,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-quick-open",
                     "Quick Open",
-                    "Ctrl+P",
+                    crate::platform::label("Cmd+P", "Ctrl+P"),
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         if has_proj {
@@ -234,7 +234,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-palette",
                     "Command Palette",
-                    "Ctrl+Shift+P",
+                    crate::platform::label("Cmd+Shift+P", "Ctrl+Shift+P"),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |st, cx| {
@@ -253,7 +253,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-switch-agent",
                     "Switch to Agent",
-                    "Ctrl+Shift+E",
+                    crate::platform::label("Cmd+Shift+E", "Ctrl+Shift+E"),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |st, cx| {
@@ -264,7 +264,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-settings",
                     "Open Settings",
-                    "Ctrl+,",
+                    crate::platform::label("Cmd+,", "Ctrl+,"),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |st, cx| st.open_settings(cx));

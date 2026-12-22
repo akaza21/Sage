@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
-use crate::agent::widgets::{OpenInEditorMode, open_in_editor_button};
+use crate::agent::widgets::open_in_editor_button;
 use crate::editor::diff_render::{DiffListChrome, render_diff_body};
 use crate::theme::SagePalette;
 
@@ -32,6 +32,10 @@ pub(super) fn render_diff_panel(
         .and_then(|d| d.hunks.first())
         .map(|h| h.header.clone());
 
+    let header_path = pane
+        .state
+        .read(cx)
+        .disambiguated_resource_path(&ch.resource);
     let header = h_flex()
         .h(px(34.0))
         .flex_shrink_0()
@@ -48,7 +52,7 @@ pub(super) fn render_diff_panel(
                 .min_w_0()
                 .truncate()
                 .text_color(p.text_secondary)
-                .child(ch.resource.relative_path.clone()),
+                .child(header_path),
         )
         .when(refreshing, |d| {
             d.child(div().text_color(p.text_muted).child("Refreshing…"))
@@ -65,7 +69,6 @@ pub(super) fn render_diff_panel(
         .child(open_in_editor_button(
             "rp-open-file-editor",
             Some(editor_res),
-            OpenInEditorMode::Review,
             editor_st,
         ));
 

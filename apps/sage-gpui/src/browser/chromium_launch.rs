@@ -1,21 +1,28 @@
 //! OS Chromium/Edge discovery and headless pipe-transport process launch for CDP sessions (`W1`).
 
 mod identity;
-pub(super) use identity::{ClientIdentity, probe_startup_identity};
+pub(super) use identity::{ClientIdentity, identity_live_probe_count, probe_startup_identity};
 
 #[cfg(unix)]
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(windows)]
 use sage_process::pipe_spawn::{PipedProcess, spawn_with_fd34_pipes};
+#[cfg(unix)]
+use sage_process::process_group::{self, ProcessGroup};
 use serde_json::json;
+
+#[cfg(unix)]
+const UNIX_GROUP_TERM_GRACE: Duration = Duration::from_millis(300);
 
 #[cfg(unix)]
 pub(super) struct PipedProcess {
     child: std::process::Child,
+    group: Option<ProcessGroup>,
 }
 
 #[cfg(unix)]
@@ -29,8 +36,15 @@ impl PipedProcess {
     }
 
     pub(super) fn terminate(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if self.child.try_wait().ok().flatten().is_none() {
+            if let Some(group) = self.group.take() {
+                group.terminate_gracefully(UNIX_GROUP_TERM_GRACE);
+            }
+            if self.child.try_wait().ok().flatten().is_none() {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+        }
     }
 }
 
@@ -103,6 +117,7 @@ fn spawn_unix_fd34(program: &Path, args: &[String]) -> Result<(PipedProcess, Fil
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    process_group::isolate(&mut cmd);
     // SAFETY: closure invokes only async-signal-safe POSIX syscalls before exec.
     unsafe {
         cmd.pre_exec(move || {
@@ -153,11 +168,12 @@ fn spawn_unix_fd34(program: &Path, args: &[String]) -> Result<(PipedProcess, Fil
             ));
         }
     };
+    let group = ProcessGroup::led_by(child.id()).ok();
     // SAFETY: parent uniquely owns both valid pipe fds (both created with FD_CLOEXEC).
     let to_child = unsafe { File::from_raw_fd(parent_write) };
     // SAFETY: parent uniquely owns both valid pipe fds (both created with FD_CLOEXEC).
     let from_child = unsafe { File::from_raw_fd(parent_read) };
-    Ok((PipedProcess { child }, to_child, from_child))
+    Ok((PipedProcess { child, group }, to_child, from_child))
 }
 
 use super::cdp_pipe::CdpPipeBus;
@@ -186,71 +202,38 @@ impl Drop for LaunchedTarget {
     }
 }
 
-/// Detects an installed OS Chromium/Edge binary without spawning any process.
+static CACHED_CHROMIUM_BIN: Mutex<Option<PathBuf>> = Mutex::new(None);
+static STALE_SWEEP_RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("SAGE_CHROMIUM_PATH")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-    {
-        return Some(p);
+    let mut slot = CACHED_CHROMIUM_BIN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some(p) = slot.as_ref().filter(|p| p.is_file()) {
+        return Some(p.clone());
     }
-    #[cfg(target_os = "windows")]
-    {
-        let rels = [
-            r"Google\Chrome\Application\chrome.exe",
-            r"Chromium\Application\chrome.exe",
-            r"Microsoft\Edge\Application\msedge.exe",
-        ];
-        let bases = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
-        for rel in rels {
-            for var in bases {
-                if let Some(base) = std::env::var_os(var) {
-                    let p = PathBuf::from(base).join(rel);
-                    if p.is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
+    let env = crate::platform::ChromiumDiscoveryEnv::from_process_env();
+    *slot =
+        crate::platform::chromium_binary_candidates(crate::platform::TargetPlatform::CURRENT, &env)
+            .into_iter()
+            .find(|path| path.is_file());
+    slot.clone()
+}
+
+fn spawn_stale_profile_sweep() {
+    if STALE_SWEEP_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
     }
-    #[cfg(target_os = "macos")]
+    if std::thread::Builder::new()
+        .name("sage-profile-sweep".into())
+        .spawn(|| {
+            sweep_stale_profiles();
+            STALE_SWEEP_RUNNING.store(false, Ordering::Release);
+        })
+        .is_err()
     {
-        for path in [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        ] {
-            let p = PathBuf::from(path);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
+        STALE_SWEEP_RUNNING.store(false, Ordering::Release);
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let names = [
-            "chromium",
-            "chromium-browser",
-            "google-chrome",
-            "google-chrome-stable",
-            "microsoft-edge",
-            "microsoft-edge-stable",
-        ];
-        if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths) {
-                if !dir.is_absolute() {
-                    continue;
-                }
-                for name in names {
-                    let p = dir.join(name);
-                    if p.is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,PasswordManager,AutofillServerCommunication,AutofillEnableAccountWalletStorage";
@@ -352,7 +335,6 @@ pub(super) fn spawn_headless_target(
     artifact_sandbox_allowed_url: Option<&str>,
     profile: Option<PreparedProfile>,
 ) -> Result<LaunchedTarget, String> {
-    sweep_stale_profiles();
     let (profile_dir, ephemeral_profile, profile_lock) = match profile {
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
@@ -364,7 +346,8 @@ pub(super) fn spawn_headless_target(
         artifact_sandbox_allowed_url,
         display_scale,
     );
-    let job_cap = if artifact_sandbox_allowed_url.is_some() {
+    #[cfg(windows)]
+    let job_cap: u32 = if artifact_sandbox_allowed_url.is_some() {
         32
     } else {
         64
@@ -396,5 +379,6 @@ pub(super) fn spawn_headless_target(
                 e.into_message()
             )
         })?;
+    spawn_stale_profile_sweep();
     Ok(target)
 }

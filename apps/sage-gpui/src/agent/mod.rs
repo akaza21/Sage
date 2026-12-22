@@ -48,7 +48,7 @@ pub use self::composer::{
     split_voice_display_segments, voice_active_word_color,
 };
 use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
-use self::right_pane::AgentRightPane;
+pub use self::right_pane::AgentRightPane;
 pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
     pub use super::right_pane::artifact_model::*;

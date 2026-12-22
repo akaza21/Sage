@@ -7,18 +7,16 @@ use sage_acp_core::{
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    ClientIntentId, ProjectGeneration, RequiredText, SageAgentSessionId, SageChatId, SageProjectId,
-    SageTurnId,
+    ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_protocol::intent::{BindingId, ImageMediaType};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{HostCancelIntent, HostPromptIntent, HostSteerIntent};
+use sage_acp_runtime::{HostCancelIntent, HostPromptIntent};
 use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::PrepareTurnCommand;
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::ProjectRegistryStore as _;
 
-use super::model_discovery::SteerTurnRequest;
 use super::{BackendEvent, BackendRuntime, RuntimeInner};
 
 fn bad_req(err: impl std::fmt::Display) -> AppError {
@@ -214,9 +212,20 @@ impl BackendRuntime {
                 rt.cancel_turn(&pid, &cid, &session_id, &turn_id, &binding_id)
             })
             .await;
+            // F7: stopping the parent stops its non-settled delegated descendants.
+            let _ = emit_rt
+                .inner
+                .acp
+                .delegation()
+                .cancel_descendants(project_id.clone(), chat_id.clone(), "parentStopped".into())
+                .await;
             emit_rt.emit(BackendEvent::ProjectionChanged {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+            });
+            emit_rt.emit(BackendEvent::SubthreadsChanged {
                 project_id,
-                chat_id,
+                parent_chat_id: chat_id,
             });
             match res {
                 Ok(Ok(())) => {}
@@ -239,79 +248,6 @@ impl BackendRuntime {
             .resolve_permission_decision(intent)
             .map(|_| ())
             .map_err(|e| AppError::InvalidRequest(format!("permission failed: {e:?}")))
-    }
-
-    /// Dispatches a continuous mid-turn follow-up via native `dispatch_session_steer` when the
-    /// active harness supports `active_turn_steer`; emits `SteerAccepted` (removing the
-    /// `↳ Waiting to be read` badge) or `SteerFallback` (letting turn-end drain deliver it).
-    pub fn steer_turn_async(&self, req: SteerTurnRequest) {
-        let rt = self.clone();
-        self.inner.tokio.spawn(async move {
-            if rt.steer_turn_inner(&req).is_ok() {
-                rt.emit(BackendEvent::SteerAccepted {
-                    chat_id: req.chat_id.clone(),
-                    queue_id: req.queue_id,
-                });
-                rt.emit(BackendEvent::ProjectionChanged {
-                    project_id: req.project_id,
-                    chat_id: req.chat_id,
-                });
-            } else {
-                rt.emit(BackendEvent::SteerFallback {
-                    chat_id: req.chat_id,
-                    queue_id: req.queue_id,
-                });
-            }
-        });
-    }
-
-    fn steer_turn_inner(&self, req: &SteerTurnRequest) -> AppResult<()> {
-        let project_id = SageProjectId::parse(&req.project_id).map_err(bad_req)?;
-        let chat_id = SageChatId::parse(&req.chat_id).map_err(bad_req)?;
-        let session_id = SageAgentSessionId::parse(&req.session_id).map_err(bad_req)?;
-        let turn_id = SageTurnId::parse(&req.turn_id).map_err(bad_req)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(bad_req)?;
-        let runtime_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == session_id)
-            .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| bad_req("No active epoch to steer."))?;
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
-        let prompt = build_session_prompt(
-            &self.inner,
-            &owner,
-            &req.binding_id,
-            &req.prompt_text,
-            &req.images,
-        )?;
-        let binding = BindingId::new("bindingId", &req.binding_id).map_err(bad_req)?;
-        let client_message_id =
-            RequiredText::new("clientMessageId", uuid::Uuid::new_v4().to_string())
-                .map_err(bad_req)?;
-        self.inner
-            .acp
-            .dispatch_session_steer(
-                &binding,
-                HostSteerIntent {
-                    owner,
-                    turn_id,
-                    prompt,
-                    client_message_id,
-                },
-            )
-            .map(|_| ())
-            .map_err(|_| AppError::InvalidRequest("steer unavailable".into()))
     }
 
     /// Translates a `GoalCommand` returned by `mutate_goal` (Claude / Antigravity)

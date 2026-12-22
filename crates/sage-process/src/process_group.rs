@@ -6,7 +6,15 @@
 //! Invariant: a group is signalled only while its leader is unreaped. Once
 //! the leader is reaped and its group empties, the id may be reused.
 
-use std::{io, os::unix::process::CommandExt, process::Command};
+use std::{
+    io,
+    os::unix::process::CommandExt,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+
+const GRACE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Starts the command's child as the leader of a new process group.
 pub fn isolate(command: &mut Command) {
@@ -37,6 +45,55 @@ impl ProcessGroup {
         reach(sent, io::Error::last_os_error().raw_os_error()) != Reach::Refused
     }
 
+    /// Sends `SIGTERM` to the group, waits up to `grace` for all live members
+    /// to exit, and escalates to `SIGKILL` if any remain.
+    pub fn terminate_gracefully(&self, grace: Duration) -> bool {
+        // SAFETY: killpg targets a group this process created while leader is unreaped.
+        let sent = unsafe { libc::killpg(self.0, libc::SIGTERM) };
+        match reach(sent, io::Error::last_os_error().raw_os_error()) {
+            Reach::Empty => return true,
+            Reach::Refused => return self.terminate(),
+            Reach::Members => {}
+        }
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            if self.no_live_members() {
+                return true;
+            }
+            thread::sleep(
+                GRACE_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+        self.no_live_members() || self.terminate()
+    }
+
+    fn no_live_members(&self) -> bool {
+        self.is_empty() || (self.leader_exited() && !other_live_members(self.0))
+    }
+
+    fn leader_exited(&self) -> bool {
+        // SAFETY: siginfo_t is plain data and all-zero is a valid representation.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: WNOWAIT checks leader exit without reaping it so the PGID stays reserved.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                self.0 as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if rc != 0 {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        // SAFETY: waitid populated child fields of siginfo_t on rc == 0.
+        let pid = unsafe { info.si_pid() };
+        #[cfg(not(target_os = "linux"))]
+        let pid = info.si_pid;
+        pid != 0
+    }
+
     /// True once the group has no member to signal. Signal 0 delivers
     /// nothing, so it may also ask after the leader is reaped: a reused id
     /// can only make the group look occupied.
@@ -64,6 +121,46 @@ fn reach(result: libc::c_int, error: Option<i32>) -> Reach {
         (_, Some(libc::ESRCH)) => Reach::Empty,
         _ => Reach::Refused,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn other_live_members(pgid: libc::pid_t) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return true;
+    };
+    for (i, entry) in entries.enumerate() {
+        if i >= 65_536 {
+            return true;
+        }
+        let Some(pid) = entry
+            .ok()
+            .and_then(|e| e.file_name().into_string().ok())
+            .and_then(|s| s.parse::<libc::pid_t>().ok())
+            .filter(|&p| p != pgid)
+        else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        if let Some((_, rest)) = stat.rsplit_once(')') {
+            let mut f = rest.split_whitespace();
+            let state = f.next();
+            if f.nth(1).and_then(|s| s.parse().ok()) == Some(pgid)
+                && !matches!(state, Some("Z" | "X"))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn other_live_members(_pgid: libc::pid_t) -> bool {
+    // Non-Linux (macOS/BSD): `killpg(pgid, 0)` returns `ESRCH` once only the
+    // unreaped zombie leader remains, so `!is_empty()` implies live members.
+    true
 }
 
 #[cfg(test)]

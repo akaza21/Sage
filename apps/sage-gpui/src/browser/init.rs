@@ -209,6 +209,8 @@ impl BrowserPane {
             pointer_selecting: false,
             last_pointer_css: None,
             last_pointer_move: None,
+            hover_trailing: None,
+            hover_flush_task: None,
             ime_marked_text: None,
             last_click_pos: None,
             nav: sage_browser::TabNavigation::new(false),

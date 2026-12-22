@@ -2,6 +2,8 @@
 //! single `BrowserTabLifecycle` owner driving Awake / Frozen / Unloaded / Waking transitions,
 //! hover pre-thaw (frozen only), per-tab mute, and cached loopback dev-server discovery.
 
+mod keep_alive;
+
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -47,7 +49,13 @@ impl AgentRightPane {
                 lc_state,
                 BrowserTabState::Unloaded | BrowserTabState::Waking
             );
+        let (sw, sh, scale) = keep_alive::estimated_browser_content_bounds(
+            self.root_bounds.get(),
+            self.state.read(cx),
+            window,
+        );
         browser.update(cx, |b, cx| {
+            b.seed_initial_viewport_bounds(sw, sh, scale);
             b.set_frozen(false, cx);
             b.set_visible(true, cx);
             if let Some(handle) = pending_popup {
@@ -69,30 +77,49 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let (pending_navs, pending_unloads, tabs_snapshot, active_visible_id, hover_sig) =
-            self.state.update(cx, |s, _| {
-                let navs = std::mem::take(&mut s.pending_browser_navs);
-                let unloads = s.take_pending_browser_unloads();
-                let tabs: Vec<(u64, bool, bool)> = s
-                    .browser_tabs
-                    .iter()
-                    .map(|t| (t.id, t.audible, t.muted))
-                    .collect();
-                let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                    && s.right_pane_open
-                    && s.overlay.is_none();
-                let active = in_agent.then_some(s.right_pane_lens).and_then(|l| match l {
-                    RightPaneLens::Browser(id) => Some(id),
-                    _ => None,
-                });
-                let sig = (
-                    in_agent,
-                    s.active_chat_id.clone(),
-                    s.right_pane_lens,
-                    active.and_then(|id| s.browser_tab_meta(id)?.url.clone()),
-                );
-                (navs, unloads, tabs, active, sig)
+        let (
+            pending_navs,
+            pending_unloads,
+            tabs_snapshot,
+            tab_descriptors,
+            open_projects,
+            active_visible_id,
+            hover_sig,
+            pinned_rev,
+        ) = self.state.update(cx, |s, _| {
+            let navs = std::mem::take(&mut s.pending_browser_navs);
+            let unloads = s.take_pending_browser_unloads();
+            let tabs: Vec<(u64, bool, bool)> = s
+                .browser_tabs
+                .iter()
+                .map(|t| (t.id, t.audible, t.muted))
+                .collect();
+            let descs = keep_alive::tab_keep_alive_descriptors(&s.browser_tabs);
+            let projects = keep_alive::distinct_tab_projects(&s.browser_tabs);
+            let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                && s.right_pane_open
+                && s.overlay.is_none();
+            let active = in_agent.then_some(s.right_pane_lens).and_then(|l| match l {
+                RightPaneLens::Browser(id) => Some(id),
+                _ => None,
             });
+            let sig = (
+                in_agent,
+                s.active_chat_id.clone(),
+                s.right_pane_lens,
+                active.and_then(|id| s.browser_tab_meta(id)?.url.clone()),
+            );
+            (
+                navs,
+                unloads,
+                tabs,
+                descs,
+                projects,
+                active,
+                sig,
+                s.pinned_apps_rev,
+            )
+        });
         if self.browser_hover.last_context_sig.as_ref() != Some(&hover_sig) {
             self.browser_hover.last_context_sig = Some(hover_sig);
             self.dismiss_browser_tab_hover(cx);
@@ -107,6 +134,25 @@ impl AgentRightPane {
             }
         }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
+        if !tabs_snapshot.is_empty()
+            && self
+                .browser_lifecycle
+                .begin_keep_alive_refresh(pinned_rev, &open_projects)
+        {
+            let rt = self.state.read(cx).runtime.clone();
+            cx.spawn(async move |this, cx| {
+                let rules = cx
+                    .background_executor()
+                    .spawn(async move { keep_alive::load_keep_alive_rules(&rt, &open_projects) })
+                    .await;
+                let _ = this.update(cx, |pane, cx| {
+                    pane.browser_lifecycle
+                        .apply_keep_alive_rules(pinned_rev, rules);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         self.sync_browser_tab_bounds_and_evict_closed(&open_ids, cx);
         if self.browser_hover.last_active_tab != active_visible_id {
             if let Some(prev_id) = self.browser_hover.last_active_tab
@@ -132,6 +178,11 @@ impl AgentRightPane {
             self.browser_lifecycle
                 .set_audio_state(id, audible, muted, now);
         }
+        let desc_refs: Vec<crate::browser::lifecycle::KeepAliveTabRef<'_>> = tab_descriptors
+            .iter()
+            .map(|(id, pid, url, orig)| (*id, pid.as_deref(), url.as_deref(), orig.as_deref()))
+            .collect();
+        self.browser_lifecycle.resolve_keep_alive_tabs(&desc_refs);
         for (id, url) in pending_navs {
             if open_ids.contains(&id) {
                 let b = self.mount_browser_tab(id, false, window, cx);

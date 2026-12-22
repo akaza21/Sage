@@ -7,6 +7,10 @@ use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 
 use crate::runtime::VoiceProgressDto;
 
+#[path = "subagent_types.rs"]
+mod subagent_types;
+pub use subagent_types::*;
+
 pub const MAX_TOASTS: usize = 5;
 pub const MAX_EDITOR_TABS: usize = 32;
 pub const MAX_QUEUED_PROMPTS: usize = 16;
@@ -14,8 +18,6 @@ pub const MAX_QUEUED_CHATS: usize = 32;
 pub const MAX_CONTEXT_CHIPS: usize = 8;
 pub const MAX_DONE_CHATS: usize = 200;
 pub const MAX_CHAT_SELECTIONS: usize = 64;
-pub const MAX_SUBAGENT_DEPTH: usize = 16;
-pub const MAX_RIGHT_PANE_SUBAGENTS: usize = 8;
 
 /// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,22 +289,6 @@ pub struct PendingChatJump {
     pub item_anchor_id: Option<String>,
 }
 
-/// Active read-only subagent child transcript frame in `WorkbenchState::subagent_stack` (`F2`).
-#[derive(Debug, Clone)]
-pub struct SubagentTranscriptView {
-    pub parent_chat_id: String,
-    pub child_thread_id: String,
-    pub role_label: String,
-    pub harness_id: Option<String>,
-    pub brand: Option<sage_domain::harness::HarnessBrand>,
-    pub saved_parent_scroll_y: Option<f32>,
-    pub saved_parent_following: bool,
-    pub loading: bool,
-    pub error: Option<String>,
-    pub snapshot: Option<sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot>,
-    pub snapshot_rev: u64,
-}
-
 /// Responsive Overview placement shared by the owning chat pane and the global toggles:
 /// `collapsed` is written by the owning chat pane each frame when its column is too narrow to
 /// dock Overview; `popover_open` is the transient floating popover shown under the chat
@@ -311,20 +297,6 @@ pub struct SubagentTranscriptView {
 pub struct OverviewDock {
     pub collapsed: bool,
     pub popover_open: bool,
-}
-
-/// Bounded registry of right-pane Subagent tabs (`RightPaneLens::Subagent(id)`), owned per
-/// parent chat and evicted oldest-first beyond `MAX_RIGHT_PANE_SUBAGENTS`.
-#[derive(Debug, Clone, Default)]
-pub struct RightPaneSubagents {
-    pub tabs: Vec<(u64, SubagentTranscriptView)>,
-    pub next_id: u64,
-}
-
-impl RightPaneSubagents {
-    pub fn get(&self, id: u64) -> Option<&SubagentTranscriptView> {
-        self.tabs.iter().find(|(tid, _)| *tid == id).map(|(_, v)| v)
-    }
 }
 
 /// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).

@@ -203,18 +203,16 @@ pub(super) fn content(
             locations,
             command_activity,
             execution,
-        } => ItemContent::ToolCall {
-            presentation: presentation(PresentationInput {
-                category,
-                label,
-                locations,
-                command_activity,
-                execution,
-                activity_id: activity.cloned(),
-            })?,
+        } => decode_tool_call(ToolCallDecodeInput {
+            category,
+            label,
             input_summary,
             output_summary,
-        },
+            locations,
+            command_activity,
+            execution,
+            activity_id: activity.cloned(),
+        })?,
         NormalizedPayload::FileChangeDiff {
             resource,
             summary,
@@ -369,7 +367,7 @@ pub(crate) mod legacy_text;
 pub(crate) mod tool_presentation;
 use file_pair::admitted_pair_view;
 use legacy_text::parse_legacy_text;
-use tool_presentation::{PresentationInput, presentation, retain_live_progress};
+use tool_presentation::{ToolCallDecodeInput, decode_tool_call, retain_live_progress};
 
 fn bounded_text<const N: usize>(
     field: &'static str,
@@ -392,17 +390,17 @@ fn nonnegative(value: i64, label: &'static str) -> Result<u64, StoreError> {
 }
 fn positive<T, E>(
     value: i64,
-    constructor: fn(u64) -> Result<T, E>,
+    ctor: fn(u64) -> Result<T, E>,
     label: &'static str,
 ) -> Result<T, StoreError> {
-    constructor(nonnegative(value, label)?).map_err(|_| StoreError::Corrupt(label))
+    ctor(nonnegative(value, label)?).map_err(|_| StoreError::Corrupt(label))
 }
 fn parse<T, E>(
     value: String,
-    constructor: fn(String) -> Result<T, E>,
+    ctor: fn(String) -> Result<T, E>,
     label: &'static str,
 ) -> Result<T, StoreError> {
-    constructor(value).map_err(|_| StoreError::Corrupt(label))
+    ctor(value).map_err(|_| StoreError::Corrupt(label))
 }
 fn contract(_: ContractError) -> StoreError {
     StoreError::Corrupt("projection contract")

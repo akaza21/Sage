@@ -284,3 +284,78 @@ assert.deepEqual(
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn pi_bridge_registers_seven_agents_tools_only_when_capability_enabled() {
+    let f = Fixture::new();
+    let stub_pkg = f.path.join("node_modules/@earendil-works/pi-coding-agent");
+    std::fs::create_dir_all(&stub_pkg).unwrap();
+    std::fs::write(
+        stub_pkg.join("package.json"),
+        r#"{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stub_pkg.join("index.js"),
+        "export function createBashToolDefinition(){return{name:'bash',parameters:{},async execute(){return{content:[],details:{}}}};}export function createReadToolDefinition(){return{name:'read',parameters:{},async execute(){return{content:[],details:{}}}};}",
+    )
+    .unwrap();
+    let bridge = f.path.join("extension.mjs");
+    std::fs::write(&bridge, include_bytes!("extension.mjs")).unwrap();
+    let probe = f.path.join("probe_agents.mjs");
+    std::fs::write(
+        &probe,
+        r#"
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const run = (enabled) => {
+  if (enabled) process.env.SAGE_AGENTS_TOOLS = "1";
+  else delete process.env.SAGE_AGENTS_TOOLS;
+  const handlers = {};
+  const registered = [];
+  const pi = {
+    registerTool(def) { registered.push(def.name); },
+    registerCommand() {},
+    setActiveTools() {},
+    getActiveTools() { return []; },
+    getAllTools() { return []; },
+    on(name, fn) { handlers[name] = fn; },
+  };
+  mod.default(pi);
+  handlers.session_start({}, { ui: { setStatus() {} } });
+  return registered;
+};
+const off = run(false);
+const on = run(true);
+for (const name of [
+  "sage_list_harnesses",
+  "sage_spawn_subthread",
+  "sage_message_subthread",
+  "sage_list_subthreads",
+  "sage_read_subthread",
+  "sage_wait_subthread",
+  "sage_cancel_subthread",
+]) {
+  assert.ok(!off.includes(name), `${name} must not register without SAGE_AGENTS_TOOLS=1`);
+  assert.ok(on.includes(name), `${name} must register when SAGE_AGENTS_TOOLS=1`);
+}
+"#,
+    )
+    .unwrap();
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(&probe).arg(&bridge);
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = cmd.output().expect("spawn node agents probe");
+    assert!(
+        output.status.success(),
+        "agents probe failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

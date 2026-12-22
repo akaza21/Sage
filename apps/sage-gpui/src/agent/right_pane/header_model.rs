@@ -216,15 +216,27 @@ impl ChangeScope {
     }
 }
 
-pub(super) fn icon_for_lens(lens: RightPaneLens) -> gpui_component::IconName {
+#[derive(Clone)]
+pub(super) enum LensIcon {
+    Icon(gpui_component::IconName),
+    Mark(sage_ui_model::HarnessMark),
+}
+
+pub(super) fn lens_icon(
+    lens: RightPaneLens,
+    subagent_mark: Option<sage_ui_model::HarnessMark>,
+) -> LensIcon {
     use gpui_component::IconName;
     match lens {
-        RightPaneLens::Changes => IconName::Replace,
-        RightPaneLens::Files => IconName::FolderOpen,
-        RightPaneLens::Browser(_) => IconName::Globe,
-        RightPaneLens::Artifacts => IconName::LayoutDashboard,
-        RightPaneLens::Terminal => IconName::SquareTerminal,
-        RightPaneLens::Subagent(_) => IconName::Bot,
-        RightPaneLens::NewTab => IconName::Plus,
+        RightPaneLens::Changes => LensIcon::Icon(IconName::Replace),
+        RightPaneLens::Files => LensIcon::Icon(IconName::FolderOpen),
+        RightPaneLens::Browser(_) => LensIcon::Icon(IconName::Globe),
+        RightPaneLens::Artifacts => LensIcon::Icon(IconName::LayoutDashboard),
+        RightPaneLens::Terminal => LensIcon::Icon(IconName::SquareTerminal),
+        RightPaneLens::Subagent(_) => LensIcon::Mark(
+            subagent_mark
+                .unwrap_or_else(|| sage_ui_model::HarnessMark::from_harness(None, "Agent", None)),
+        ),
+        RightPaneLens::NewTab => LensIcon::Icon(IconName::Plus),
     }
 }
