@@ -191,14 +191,15 @@ pub(crate) fn render_confirm_quit_modal(
     let quit_state = state.clone();
     let tray_state = state.clone();
 
-    Dialog::new(
-        "confirm-quit-modal",
-        Icon::new(IconName::TriangleAlert).text_color(palette.warning),
-        title,
-        detail,
+    Dialog {
+        id: "confirm-quit-modal",
+        icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
+        title: title.into(),
+        detail: detail.into(),
+        buttons: Vec::new(),
         focus,
         palette,
-    )
+    }
     .when(has_tray, |dialog| {
         dialog.button(
             "confirm-quit-tray",

@@ -1,8 +1,12 @@
-use gpui::{Div, ElementId, Hsla, IntoElement as _, ParentElement as _, Styled as _, px};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt as _, Div, ElementId, Hsla, IntoElement as _, ParentElement as _,
+    Styled as _, percentage, px,
+};
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::SagePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +50,16 @@ pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePale
     let (label, _, color) = status.look(palette);
     let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
     let icon = if status == Status::Running {
-        render_spinner(id, SpinnerSize::Sm, color, true)
+        status
+            .icon(palette)
+            .with_animation(
+                id,
+                Animation::new(Duration::from_secs(1))
+                    .repeat()
+                    .with_max_fps(20.0),
+                |icon, turn| icon.rotate(percentage(turn)),
+            )
+            .into_any_element()
     } else {
         status.icon(palette).into_any_element()
     };

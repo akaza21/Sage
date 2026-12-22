@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use gpui::{AnyElement, App, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px};
+use gpui::{
+    AnyElement, App, AsyncApp, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px,
+};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -16,6 +18,12 @@ use crate::agent::resolve_slot_chat_id;
 use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
 
+pub(super) async fn next_shimmer_frame(cx: &AsyncApp) {
+    let ms = cx.update(|cx| if cx.reduce_motion() { 1_000 } else { 60 });
+    let frame = Duration::from_millis(ms);
+    cx.background_executor().timer(frame).await;
+}
+
 /// Keeps the shimmer animation ticking smoothly at ~16fps while a `PendingSendTurn` is visible
 /// in Agent mode (even before `chat_pages` has a live ACP turn), and sleeps immediately once cleared.
 pub(super) fn sync_pending_shimmer_timer(
@@ -27,9 +35,7 @@ pub(super) fn sync_pending_shimmer_timer(
         if pane.pending_shimmer_task.is_none() {
             pane.pending_shimmer_task = Some(cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(60))
-                        .await;
+                    next_shimmer_frame(cx).await;
                     let keep = this
                         .update(cx, |pane, cx| {
                             let s = pane.state.read(cx);

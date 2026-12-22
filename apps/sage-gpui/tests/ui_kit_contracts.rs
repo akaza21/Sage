@@ -4,16 +4,18 @@
 //! 3. The saved "Reduce Motion" setting drives GPUI's reduced motion from launch.
 //! 4. A switch turned back mid-slide continues from where it is, and never slides under
 //!    reduced motion.
-//! 5. The quit question takes focus, and Escape or Cancel closes it without quitting.
+//! 5. The quit question takes and keeps focus, an abandoned press on a button does not arm Enter,
+//!    and Escape or Cancel closes it without quitting.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _,
-    TestAppContext, VisualTestContext, Window, div,
+    AppContext as _, Context, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, WorkbenchState};
@@ -140,6 +142,30 @@ fn quit_question_takes_focus_and_closes_without_quitting(cx: &mut TestAppContext
         draw(vcx);
         let dialog = focused(vcx);
         assert!(dialog.is_some() && dialog != before);
+
+        let stop = vcx.debug_bounds("confirm-quit-stop").expect("Stop & quit");
+        let modal = vcx.debug_bounds("confirm-quit-modal").expect("dialog");
+        let aside = modal.origin + point(px(6.0), px(6.0));
+        vcx.simulate_mouse_down(stop.center(), MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_up(aside, MouseButton::Left, Modifiers::default());
+        draw(vcx);
+        assert_eq!(
+            focused(vcx),
+            dialog,
+            "an abandoned press must not arm Enter"
+        );
+
+        state.update(vcx, |s, cx| {
+            let other = match s.window_mode {
+                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
+                WorkbenchWindowMode::Editor => WorkbenchWindowMode::Agent,
+            };
+            s.set_window_mode(other, cx);
+        });
+        draw(vcx);
+        draw(vcx);
+        assert_eq!(focused(vcx), dialog, "switching level must not take focus");
+
         if escape {
             vcx.simulate_keystrokes("escape");
         } else {

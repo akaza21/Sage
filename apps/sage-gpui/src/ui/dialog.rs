@@ -31,7 +31,7 @@ pub enum ButtonTone {
     Danger,
 }
 
-struct DialogButton {
+pub struct DialogButton {
     id: &'static str,
     label: SharedString,
     tone: ButtonTone,
@@ -40,35 +40,16 @@ struct DialogButton {
 
 #[derive(IntoElement)]
 pub struct Dialog {
-    id: &'static str,
-    title: SharedString,
-    detail: SharedString,
-    icon: Icon,
-    buttons: Vec<DialogButton>,
-    focus: FocusHandle,
-    palette: SagePalette,
+    pub id: &'static str,
+    pub title: SharedString,
+    pub detail: SharedString,
+    pub icon: Icon,
+    pub buttons: Vec<DialogButton>,
+    pub focus: FocusHandle,
+    pub palette: SagePalette,
 }
 
 impl Dialog {
-    pub fn new(
-        id: &'static str,
-        icon: impl Into<Icon>,
-        title: impl Into<SharedString>,
-        detail: impl Into<SharedString>,
-        focus: FocusHandle,
-        palette: SagePalette,
-    ) -> Self {
-        Self {
-            id,
-            title: title.into(),
-            detail: detail.into(),
-            icon: icon.into(),
-            buttons: Vec::new(),
-            focus,
-            palette,
-        }
-    }
-
     pub fn button(
         mut self,
         id: &'static str,
@@ -114,6 +95,7 @@ fn render_button(button: DialogButton, p: SagePalette) -> impl IntoElement {
         .cursor_pointer()
         .hover(|s| s.opacity(0.85))
         .focus_visible(move |s| s.border_color(p.accent))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(button.label)
 }

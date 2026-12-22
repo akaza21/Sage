@@ -70,18 +70,27 @@ impl OverlayHost {
             },
         );
 
+        let dialog_focus = cx.focus_handle();
+        let dialog_sub = cx.on_focus_out(&dialog_focus, window, |this, _, window, cx| {
+            if this.state.read(cx).overlay == Some(ActiveOverlay::ConfirmQuit)
+                && !this.dialog_focus.contains_focused(window, cx)
+            {
+                window.focus(&this.dialog_focus, cx);
+            }
+        });
+
         Self {
             state,
             query_input,
             settings_view,
             onboarding_view,
-            dialog_focus: cx.focus_handle(),
+            dialog_focus,
             last_overlay: None,
             quick_open: QuickOpenState::new(),
             chat_search: ChatSearchState::new(),
             chat_search_task: None,
             toast_timers: HashMap::new(),
-            _subscriptions: vec![state_sub, input_sub],
+            _subscriptions: vec![state_sub, input_sub, dialog_sub],
         }
     }
 
