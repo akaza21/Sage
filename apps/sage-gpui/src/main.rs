@@ -1,9 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-mod logging;
-
 use gpui::{App, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
+use sage_gpui::logging;
 use sage_gpui::runtime::{
     BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
 };

@@ -336,9 +336,33 @@ fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() 
     );
     assert_eq!(captured.last().unwrap().version, 2);
 
-    stop.store(true, Ordering::Release);
     drop(reader);
     drop(tcp);
+    // Cap concurrent connections at 16 and reuse slots cleanly across >16 sequential connections.
+    let req = json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/list" });
+    let open = || {
+        let mut s = TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(format!("{token}\n").as_bytes()).unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        assert!(tcp_rpc(&mut s, &mut r, &req)["result"]["tools"].is_array());
+        (s, r)
+    };
+    let held: Vec<_> = (0..16).map(|_| open()).collect();
+    let mut extra = TcpStream::connect(&addr).unwrap();
+    let _ = extra.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = extra.write_all(format!("{token}\n{req}\n").as_bytes());
+    let res = BufReader::new(extra).read_line(&mut String::new());
+    use std::io::ErrorKind as EK;
+    assert!(
+        matches!(res, Ok(0))
+            || matches!(&res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe)),
+        "17th conn must close cleanly, got {res:?}"
+    );
+    drop(held);
+    (0..20).for_each(|_| drop(open()));
+
+    stop.store(true, Ordering::Release);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }

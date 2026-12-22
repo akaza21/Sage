@@ -9,6 +9,23 @@ pub fn clip_utf8(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+/// Overwrites every byte in `bytes` with zero using volatile writes and a
+/// compiler fence so secret buffers are not optimized away before release.
+pub fn wipe_bytes(bytes: &mut [u8]) {
+    for byte in bytes {
+        // SAFETY: Each reference points to valid initialized memory inside `bytes`.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Overwrites the UTF-8 buffer of `s` with zero bytes before clearing it.
+pub fn wipe_string(s: &mut String) {
+    // SAFETY: Writing zero bytes preserves UTF-8 validity (ASCII NUL) before clearing.
+    unsafe { wipe_bytes(s.as_bytes_mut()) };
+    s.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::clip_utf8;
