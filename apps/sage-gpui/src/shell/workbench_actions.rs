@@ -293,10 +293,7 @@ impl WorkbenchView {
         let overlay_closed = self.last_overlay.is_some() && overlay.is_none();
         let overlay_swapped =
             self.last_overlay.is_some() && overlay.is_some() && self.last_overlay != overlay;
-        let non_input_overlay = matches!(
-            overlay,
-            Some(ActiveOverlay::SettingsModal | ActiveOverlay::ConfirmQuit)
-        );
+        let settings_open = overlay == Some(ActiveOverlay::SettingsModal);
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
         }
@@ -308,7 +305,7 @@ impl WorkbenchView {
         }
         if mode_changed {
             self.saved_focus = None;
-            if overlay.is_none() || non_input_overlay {
+            if overlay.is_none() || settings_open {
                 window.focus(&self.focus_handle, cx);
             }
         } else if overlay_closed {
@@ -323,7 +320,7 @@ impl WorkbenchView {
                 saved.unwrap_or_else(|| self.focus_handle.clone())
             };
             window.focus(&target, cx);
-        } else if (overlay_opened || overlay_swapped) && non_input_overlay {
+        } else if (overlay_opened || overlay_swapped) && settings_open {
             window.focus(&self.focus_handle, cx);
         } else if terminal_closed {
             if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
