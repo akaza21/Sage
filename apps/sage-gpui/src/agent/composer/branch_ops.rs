@@ -3,6 +3,7 @@
 use gpui::{Context, Window};
 
 use super::ComposerView;
+use super::target::{slot_project, slot_repositories};
 use crate::ui::toast;
 
 impl ComposerView {
@@ -15,8 +16,11 @@ impl ComposerView {
         let (pid, rid, rt) = {
             let s = self.state.read(cx);
             (
-                s.active_project.as_ref().map(|p| p.id.clone()),
-                s.repositories.roots.first().map(|r| r.root_id.clone()),
+                slot_project(s, self.slot).map(|project| project.id),
+                slot_repositories(s, self.slot)
+                    .roots
+                    .first()
+                    .map(|r| r.root_id.clone()),
                 s.runtime.clone(),
             )
         };
@@ -65,7 +69,7 @@ impl ComposerView {
         let (pid, rt) = {
             let s = self.state.read(cx);
             (
-                s.active_project.as_ref().map(|p| p.id.clone()),
+                slot_project(s, self.slot).map(|project| project.id),
                 s.runtime.clone(),
             )
         };
@@ -109,7 +113,7 @@ impl ComposerView {
         let (pid, rt) = {
             let s = self.state.read(cx);
             (
-                s.active_project.as_ref().map(|p| p.id.clone()),
+                slot_project(s, self.slot).map(|project| project.id),
                 s.runtime.clone(),
             )
         };

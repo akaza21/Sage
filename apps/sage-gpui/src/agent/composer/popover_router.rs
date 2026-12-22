@@ -27,10 +27,10 @@ use super::popovers::{
 use super::project_menu::{ProjectPopoverProps, render_project_popover};
 use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
-use crate::agent::resolve_slot_chat_id;
+use crate::agent::slot_chat_key;
 use crate::popover::PopoverDismissRegistry;
 use crate::runtime::SlashCommandEntry;
-use crate::state::{ComposerContextChip, DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
 
 impl ComposerView {
@@ -128,8 +128,7 @@ impl ComposerView {
         self.confirm_full_access = false;
         self.project_anchor_hero = false;
         if target == ComposerPopover::Model {
-            let ckey = resolve_slot_chat_id(self.state.read(cx), self.slot)
-                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let ckey = slot_chat_key(self.state.read(cx), self.slot);
             self.state.update(cx, |s, cx| {
                 if let Some(hid) = s.harness_for_chat(&ckey).map(|h| h.id.clone()) {
                     if s.cached_models_for_harness(&hid).is_empty() {

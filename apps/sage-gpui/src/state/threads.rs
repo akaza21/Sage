@@ -227,6 +227,7 @@ impl WorkbenchState {
                     changed |= threads.apply(&thread_id, summary);
                 }
                 if changed {
+                    state.forget_started_sends();
                     cx.notify();
                 }
                 state.load_wanted_threads(cx);

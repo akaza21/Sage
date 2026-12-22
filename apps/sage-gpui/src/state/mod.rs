@@ -21,6 +21,7 @@ mod layout;
 mod models_cache;
 mod nav_history;
 mod navigation;
+mod new_thread;
 mod open_requests;
 mod overview_ops;
 mod pending_send;
@@ -53,6 +54,7 @@ use sage_workbench_store::{
     EditorValue, PullRequestRecord, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
+use self::new_thread::NewThreadDraft;
 use self::types::OverviewArtifactsState;
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
@@ -65,8 +67,8 @@ pub use changes::{
 pub use citation_format::{compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, access_mode_label,
-    access_mode_to_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, access_mode_label,
+    access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::{
@@ -78,6 +80,7 @@ pub use layout::{
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
+pub use new_thread::UnsentPrompt;
 pub use open_requests::{OpenRequests, PermissionTarget, open_request_attention};
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
@@ -230,6 +233,7 @@ pub struct WorkbenchState {
     /// Chats with an active fork/rewind operation in flight so double-clicks never duplicate (`P3-2`).
     pub(crate) fork_rewind_in_flight: HashSet<String>,
     pub open_requests: OpenRequests,
+    pub(super) new_thread: NewThreadDraft,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
     pub(crate) harness_refresh_toast_id: Option<u64>,
     pub(crate) quota_refresh_toast_id: Option<u64>,
@@ -402,6 +406,7 @@ impl WorkbenchState {
             focused_composer_handle: None,
             fork_rewind_in_flight: HashSet::new(),
             open_requests: OpenRequests::default(),
+            new_thread: NewThreadDraft::default(),
             harness_refresh_toast_id: None,
             quota_refresh_toast_id: None,
             root_focus_handle: None,

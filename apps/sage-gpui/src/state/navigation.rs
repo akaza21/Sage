@@ -2,6 +2,7 @@
 //! and Done/Undo archive transitions.
 
 use gpui::{App, Context, Entity, PathPromptOptions};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
@@ -24,8 +25,8 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                 if let Some(folder) = paths.into_iter().next() {
                     cx.update(|cx| {
                         state.update(cx, |s, cx| {
-                            let attach_private = s
-                                .is_active_project_private()
+                            let from_surface = s.window_mode == WorkbenchWindowMode::Surface;
+                            let attach_private = (!from_surface && s.is_active_project_private())
                                 .then(|| s.active_chat_id.clone())
                                 .flatten()
                                 .filter(|cid| {
@@ -45,7 +46,9 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                                         s.active_chat_id = None;
                                         s.reload_bootstrap();
                                     }
-                                    if let Some(pid) = new_pid {
+                                    if from_surface {
+                                        s.choose_new_thread_project(new_pid.as_deref(), cx);
+                                    } else if let Some(pid) = new_pid {
                                         s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
                                     }
                                     s.push_toast(format!("Opened {}", folder.display()), false);

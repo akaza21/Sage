@@ -20,7 +20,7 @@ use sage_domain::harness::HarnessBrand;
 use crate::shell::splitter::{
     SplitterDrag, SplitterKind, render_vertical_splitter, render_vertical_splitter_with_click,
 };
-use crate::state::{AgentRightPaneMode, WorkbenchState};
+use crate::state::{AgentRightPaneMode, DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
@@ -41,6 +41,7 @@ pub use self::chat_pane::{
     project_child_transcript_chunks, selectable_md, should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
+pub(crate) use self::composer::ComposerView;
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
 pub use self::composer::{
@@ -71,9 +72,10 @@ pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card}
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChatSlot {
+pub(crate) enum ChatSlot {
     Primary,
     Secondary,
+    NewThread,
     /// Read-only host for the active right-pane Subagent tab (never owns a chat or composer).
     RightSubagent,
 }
@@ -83,6 +85,7 @@ impl ChatSlot {
         match self {
             Self::Primary => "primary",
             Self::Secondary => "secondary",
+            Self::NewThread => "new-thread",
             Self::RightSubagent => "subagent",
         }
     }
@@ -93,8 +96,17 @@ pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Op
         (Some(split), ChatSlot::Primary) => Some(split.primary_chat_id.clone()),
         (Some(split), ChatSlot::Secondary) => Some(split.secondary_chat_id.clone()),
         (None, ChatSlot::Primary) => state.active_chat_id.clone(),
-        (_, ChatSlot::RightSubagent) | (None, ChatSlot::Secondary) => None,
+        (_, ChatSlot::NewThread | ChatSlot::RightSubagent) | (None, ChatSlot::Secondary) => None,
     }
+}
+
+pub(super) fn slot_chat_key(state: &WorkbenchState, slot: ChatSlot) -> String {
+    let unsent = if slot == ChatSlot::NewThread {
+        NEW_THREAD_KEY
+    } else {
+        DRAFT_CHAT_KEY
+    };
+    resolve_slot_chat_id(state, slot).unwrap_or_else(|| unsent.to_owned())
 }
 
 pub(crate) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) -> Hsla {

@@ -128,6 +128,19 @@ pub fn create(
     current: Option<&ProjectLayoutRequest>,
     chat: &str,
 ) -> AppResult<()> {
+    create_chat(database, current, chat, true)
+}
+
+pub fn create_in_background(database: &Database, chat: &str) -> AppResult<()> {
+    create_chat(database, None, chat, false)
+}
+
+fn create_chat(
+    database: &Database,
+    current: Option<&ProjectLayoutRequest>,
+    chat: &str,
+    activate: bool,
+) -> AppResult<()> {
     if !Uuid::parse_str(chat).is_ok_and(|uuid| uuid.to_string() == chat) {
         return Err(AppError::InvalidRequest(
             "Chat identity must be a canonical UUID".into(),
@@ -141,7 +154,16 @@ pub fn create(
         if let Some(current) = current {
             persist_layout_in(&transaction, current)?;
         }
+        let previous = sage_acp_store::active_project_in(&transaction)?;
         insert_in(&transaction, &project, &folder, Some(chat))?;
+        if !activate {
+            transaction
+                .execute(
+                    "UPDATE app_state SET active_project_id=?1 WHERE singleton=1",
+                    [previous],
+                )
+                .db()?;
+        }
         transaction.commit().db()
     })();
     drop(storage);
