@@ -1,0 +1,63 @@
+use gpui::{Div, ElementId, Hsla, IntoElement as _, ParentElement as _, Styled as _, px};
+use gpui_component::{Icon, StyledExt as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+
+use crate::loading::{SpinnerSize, render_spinner};
+use crate::theme::SagePalette;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    NeedsInput,
+    Review,
+    Running,
+    Interrupted,
+    Waiting,
+    Done,
+    Failed,
+}
+
+impl Status {
+    const fn look(self, palette: &SagePalette) -> (&'static str, AssetIcon, Hsla) {
+        match self {
+            Self::NeedsInput => (
+                "Needs input",
+                AssetIcon::CircleQuestionMark,
+                palette.warning,
+            ),
+            Self::Review => ("Review", AssetIcon::GitPullRequest, palette.accent_text),
+            Self::Running => ("Running", AssetIcon::LoaderCircle, palette.accent),
+            Self::Interrupted => ("Interrupted", AssetIcon::CirclePause, palette.text_muted),
+            Self::Waiting => ("Waiting", AssetIcon::Clock3, palette.text_muted),
+            Self::Done => ("Done", AssetIcon::CircleCheck, palette.success),
+            Self::Failed => ("Failed", AssetIcon::CircleAlert, palette.danger),
+        }
+    }
+
+    pub fn icon(self, palette: &SagePalette) -> Icon {
+        let (_, icon, color) = self.look(palette);
+        Icon::new(icon)
+            .size(px(14.0))
+            .flex_shrink_0()
+            .text_color(color)
+    }
+}
+
+pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
+    let (label, _, color) = status.look(palette);
+    let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
+    let icon = if status == Status::Running {
+        render_spinner(id, SpinnerSize::Sm, color, true)
+    } else {
+        status.icon(palette).into_any_element()
+    };
+    h_flex()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .items_center()
+        .whitespace_nowrap()
+        .text_size(px(12.0))
+        .font_medium()
+        .text_color(if asks { color } else { palette.text_secondary })
+        .child(icon)
+        .child(label)
+}
