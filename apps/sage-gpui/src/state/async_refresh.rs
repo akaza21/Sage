@@ -7,6 +7,7 @@ use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
 
 use super::WorkbenchState;
+use super::types::AsyncRefreshState;
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -22,6 +23,15 @@ struct OlderArtifactScan {
     stop_cursor: Option<PageCursor>,
     max_pages: usize,
     prepend_gap: bool,
+}
+
+impl AsyncRefreshState {
+    pub(super) fn snapshot_replaced(&mut self) {
+        self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
+        self.rail_refresh_in_flight = false;
+        self.last_rail_refresh = Some(Instant::now());
+        self.threads.all_changed();
+    }
 }
 
 impl WorkbenchState {
