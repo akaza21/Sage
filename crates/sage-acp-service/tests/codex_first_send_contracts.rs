@@ -1,16 +1,17 @@
+#![cfg(windows)]
+
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId, SageRootId},
     intent::BindingId,
+};
+use sage_acp_service::{
+    AcpService, BindingProjectRoot, CodexDiscoveryWindow, GetCodexDiscoveryRequest,
+    test_support::{ChatCreateStore, ProjectCreateStore, block_on, open_database},
 };
 use sage_acp_store::StartSessionCommand;
 use sage_binding_codex::{CODEX_BINDING_ID, CodexBindingRegistration, CodexProjectRootAuthority};
 use sage_domain::chat::ProjectLayoutRequest;
 use sage_project::ProjectRootAuthority;
-use sage_workbench_store::ProjectRegistryStore;
-
-use crate::ipc::GetCodexDiscoveryRequest;
-use crate::service::{AcpService, CodexDiscoveryWindow, registry::BindingProjectRoot};
-use crate::test_support::{ChatCreateStore, ProjectCreateStore, block_on, open_database};
 
 #[test]
 fn first_codex_message_starts_after_the_user_switches_projects() {

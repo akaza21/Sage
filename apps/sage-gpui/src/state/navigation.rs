@@ -263,8 +263,8 @@ impl WorkbenchState {
     }
 
     pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut gpui::App) {
+        self.discard_pending_send(chat_id);
         self.queued_prompts.remove(chat_id);
-        self.pending_sends.remove(chat_id);
         self.chat_selections.remove(chat_id);
         self.composer_attachments.remove(chat_id);
         for mut chip in self

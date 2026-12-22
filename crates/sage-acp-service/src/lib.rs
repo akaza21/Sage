@@ -158,8 +158,6 @@ pub use transcript_quote::{
 #[cfg(test)]
 mod tests {
     mod access_policy;
-    #[cfg(windows)]
-    mod codex_first_send;
     mod contract;
     mod permission_requests;
     mod render_parity;

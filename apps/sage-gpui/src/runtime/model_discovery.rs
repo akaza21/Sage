@@ -17,8 +17,6 @@ use sage_db::database::Database;
 use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::ProjectRegistryStore;
 
-const DISCOVERY_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
 pub(super) struct DirectProjectRoots {
     pub(super) project_id: sage_acp_protocol::contract::SageProjectId,
     pub(super) generation: ProjectGeneration,
@@ -242,7 +240,6 @@ pub(super) async fn resolve_launch_model_for_session(
         binding_id: binding_id.clone(),
     };
     let manager = acp.codex_discovery_manager();
-    let busy_until = std::time::Instant::now() + DISCOVERY_BUSY_WAIT;
     let prepared = loop {
         let owned_root = admitted.project_root(database, roots).map_err(|e| {
             AppError::InvalidRequest(format!("codex project root unavailable: {e:?}"))
@@ -251,8 +248,13 @@ pub(super) async fn resolve_launch_model_for_session(
             return Ok((requested, false));
         };
         match manager.prepare(request.clone(), codex_root, deadline) {
-            Err(CodexRunError::Busy) if std::time::Instant::now() < busy_until => {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            Err(CodexRunError::Busy) => {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            Err(CodexRunError::Timeout) => {
+                return Err(AppError::InvalidRequest(
+                    "Codex is still busy starting another chat. Try again in a moment.".into(),
+                ));
             }
             prepared => {
                 break prepared.map_err(|e| {
@@ -282,15 +284,10 @@ pub(super) async fn resolve_launch_model_for_session(
             return Err(AppError::InvalidRequest("model discovery timed out".into()));
         }
     }
-    let resolved = if acp
+    let offered = acp
         .launch_model(admitted, project_root, requested.as_ref())
-        .is_some()
-    {
-        requested
-    } else {
-        None
-    };
-    Ok((resolved, true))
+        .is_some();
+    Ok((requested.filter(|_| offered), true))
 }
 
 #[derive(Debug, PartialEq, Eq)]

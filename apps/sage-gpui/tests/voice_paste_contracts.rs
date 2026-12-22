@@ -392,6 +392,32 @@ fn first_message_and_attachment_survive_leaving_the_chat_before_it_starts(cx: &m
 }
 
 #[gpui::test]
+fn archiving_a_chat_stops_its_starting_message(cx: &mut TestAppContext) {
+    let profile = temp_dir("archived-send-profile");
+    let repo = temp_dir("archived-send-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Archived".into(), false, cx)
+            .expect("dispatch");
+
+        s.purge_chat_ephemeral_state(&chat, cx);
+
+        assert!(!runtime.is_send_in_flight(&chat));
+        assert!(!s.is_chat_busy(&chat));
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
 fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     cx: &mut TestAppContext,
 ) {
