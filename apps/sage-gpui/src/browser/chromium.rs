@@ -21,6 +21,11 @@ use super::viewport_hygiene::{
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
+static SCREENCAST_START_COUNT: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn screencast_start_count() -> u64 {
+    SCREENCAST_START_COUNT.load(Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
@@ -53,6 +58,8 @@ pub(super) struct ChromiumSession {
     pub(super) mobile: bool,
     pub(super) dark_mode: bool,
     pub(super) screencast_active: bool,
+    pub(super) frozen: bool,
+    pub(super) settle_capture_at: Option<Instant>,
     /// PR03-LIVE-D1 settle echo: `Some(None)` right after a settle capture restarted the screencast,
     /// then `Some(hash)` of its forced redraw; frames repeating it are dropped until the page changes.
     pub(super) settle_echo: Option<Option<u64>>,
@@ -123,6 +130,8 @@ impl ChromiumSession {
             mobile: vp.mobile,
             dark_mode,
             screencast_active: false,
+            frozen: false,
+            settle_capture_at: None,
             settle_echo: None,
             capture_count: Arc::default(),
             last_title_poll: None,
@@ -290,6 +299,7 @@ impl ChromiumSession {
             "maxWidth": vp.physical_width, "maxHeight": vp.physical_height, "everyNthFrame": 1,
         });
         let sid = Some(self.session_id.as_str());
+        SCREENCAST_START_COUNT.fetch_add(1, Ordering::Relaxed);
         self.bus.send_command_timeout(
             sid,
             "Page.startScreencast",
@@ -297,6 +307,13 @@ impl ChromiumSession {
             super::cdp_pipe::INPUT_TIMEOUT,
         )?;
         self.screencast_active = true;
+        if self
+            .settle_capture_at
+            .take()
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
+            self.settle_echo = Some(None);
+        }
         Ok(())
     }
 
