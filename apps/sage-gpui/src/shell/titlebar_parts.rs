@@ -136,12 +136,10 @@ pub(super) fn render_mode_toggle(
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
+                .text_color(palette.text_muted)
+                .hover(|s| s.text_color(palette.text_primary))
                 .when(active, |this| {
                     this.bg(palette.seg_active).text_color(palette.text_primary)
-                })
-                .when(!active, |this| {
-                    this.text_color(palette.text_muted)
-                        .hover(|s| s.text_color(palette.text_primary))
                 })
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))

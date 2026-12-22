@@ -48,6 +48,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | --- | --- |
 | `Status`, `status_label` | What a thread is doing, always an icon with its word: Needs input, Review, Running, Interrupted, Waiting, Done, Failed. |
 | `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
+| `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach, access and model menus and the sidebar options keep their own rows and captions. |
 | `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
 | `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
 

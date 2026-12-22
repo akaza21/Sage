@@ -1,7 +1,8 @@
 //! Project actions popover and inline Remove project confirmation (`S07–S08`).
 
 use gpui::{
-    App, ClickEvent, Div, Entity, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    App, ClickEvent, Div, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
@@ -12,16 +13,8 @@ use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::actions::remove_project_with_cleanup;
-use super::menus::{SidebarPopover, menu_row};
-use crate::ui::switch_control;
-
-pub(super) fn sep(palette: SagePalette) -> Div {
-    div()
-        .h(px(1.0))
-        .mx(px(6.0))
-        .my(px(4.0))
-        .bg(palette.hairline)
-}
+use super::menus::SidebarPopover;
+use crate::ui::{MenuRow, menu_caption, menu_separator, switch_control};
 
 pub(super) fn switch_row(
     id: &'static str,
@@ -111,62 +104,46 @@ pub(super) fn render_project_menu(
     };
 
     box_el
+        .child(menu_caption(name.to_owned(), &palette))
         .child(
-            div()
-                .px(px(8.0))
-                .py(px(3.0))
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child(name.to_owned()),
+            MenuRow::new("pa-new", "New chat in project")
+                .icon(IconName::Plus)
+                .build(&palette)
+                .on_click(move |_, _, cx| {
+                    new_sb.update(cx, |this, cx| {
+                        this.close_popover(cx);
+                        this.new_chat_in_project(Some(new_pid.clone()), cx);
+                    });
+                }),
         )
-        .child(menu_row(
-            "pa-new",
-            IconName::Plus,
-            "New chat in project",
-            "",
-            palette.text_body,
-            palette,
-            move |_, _, cx| {
-                new_sb.update(cx, |this, cx| {
-                    this.close_popover(cx);
-                    this.new_chat_in_project(Some(new_pid.clone()), cx);
-                });
-            },
-        ))
-        .child(menu_row(
-            "pa-open",
-            IconName::FolderOpen,
-            "Open project",
-            "",
-            palette.text_body,
-            palette,
-            move |_, _, cx| {
-                open_st.update(cx, |s, cx| {
-                    match s.runtime.switch_project(&open_pid) {
-                        Ok(_) => {
-                            s.active_chat_id = None;
-                            s.reload_bootstrap();
+        .child(
+            MenuRow::new("pa-open", "Open project")
+                .icon(IconName::FolderOpen)
+                .build(&palette)
+                .on_click(move |_, _, cx| {
+                    open_st.update(cx, |s, cx| {
+                        match s.runtime.switch_project(&open_pid) {
+                            Ok(_) => {
+                                s.active_chat_id = None;
+                                s.reload_bootstrap();
+                            }
+                            Err(err) => s.push_toast(format!("Switch failed: {err}"), true),
                         }
-                        Err(err) => s.push_toast(format!("Switch failed: {err}"), true),
-                    }
-                    cx.notify();
-                });
-                open_sb.update(cx, |this, cx| this.close_popover(cx));
-            },
-        ))
-        .child(sep(palette))
-        .child(menu_row(
-            "pa-rm",
-            IconName::Delete,
-            "Remove project…",
-            "",
-            palette.danger,
-            palette,
-            move |_, window, cx| {
-                rm_sb.update(cx, |this, cx| {
-                    this.set_popover(Some(rm_pop.clone()), window, cx);
-                });
-            },
-        ))
+                        cx.notify();
+                    });
+                    open_sb.update(cx, |this, cx| this.close_popover(cx));
+                }),
+        )
+        .child(menu_separator(&palette))
+        .child(
+            MenuRow::new("pa-rm", "Remove project…")
+                .icon(IconName::Delete)
+                .color(palette.danger)
+                .build(&palette)
+                .on_click(move |_, window, cx| {
+                    rm_sb.update(cx, |this, cx| {
+                        this.set_popover(Some(rm_pop.clone()), window, cx);
+                    });
+                }),
+        )
 }

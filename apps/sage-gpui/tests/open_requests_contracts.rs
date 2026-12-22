@@ -132,18 +132,16 @@ fn seed_request(rt: &BackendRuntime, project: &str, chat: &str, payload: &str, a
         .unwrap();
 }
 
-fn seed_subagent(rt: &BackendRuntime, project: &str, parent: &str) -> String {
-    let child = rt.create_chat(project).unwrap();
+fn seed_subagent(rt: &BackendRuntime, project: &str, parent: &str, child: &str) {
     rt.database()
         .write_connection()
         .unwrap()
         .execute(
             "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,
                depth,lifecycle,created_at,updated_at) VALUES(?1,?2,?3,?3,1,'running',1,1)",
-            (&child, project, parent),
+            [child, project, parent],
         )
         .unwrap();
-    child
 }
 
 fn listed(state: &WorkbenchState) -> Vec<String> {
@@ -163,7 +161,8 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
     let parent = rt.create_chat(&project_a).unwrap();
     let project_b = rt.create_project(&repo_b).unwrap().project.unwrap().id;
     let other_project = rt.create_chat(&project_b).unwrap();
-    let child = seed_subagent(&rt, &project_a, &parent);
+    let child = rt.create_chat(&project_a).unwrap();
+    seed_subagent(&rt, &project_a, &parent, &child);
     seed_request(&rt, &project_b, &other_project, PERMISSION, 20);
     seed_request(&rt, &project_a, &asks_question, QUESTION, 10);
     seed_request(&rt, &project_a, &child, PERMISSION, 30);
@@ -344,7 +343,9 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     let (profile, repo) = (temp_dir("profile"), temp_dir("thread"));
     let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let [root, archived, fork, unrelated] = [(); 4].map(|()| rt.create_chat(&project).unwrap());
+    let [root, archived, fork, subagent, new_to_thread, unrelated] =
+        [(); 6].map(|()| rt.create_chat(&project).unwrap());
+    rt.archive_chat(&project, &archived).unwrap();
     let root_ids = seed_turn(&rt, &project, &root, "completed", 10);
     let archived_ids = seed_turn(&rt, &project, &archived, "completed", 90);
     let fork_ids = seed_turn(&rt, &project, &fork, "completed", 30);
@@ -362,13 +363,11 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
             )
             .unwrap();
         }
-        conn.execute("DELETE FROM chat_tabs WHERE chat_id=?1", [&archived])
-            .unwrap();
         let folder = "SELECT id FROM project_roots WHERE project_id=?1";
         conn.query_row(folder, [&project], |row| row.get(0))
             .unwrap()
     };
-    let subagent = seed_subagent(&rt, &project, &fork);
+    seed_subagent(&rt, &project, &fork, &subagent);
     seed_request(&rt, &project, &subagent, PERMISSION, 40);
     let text = |text: &str| format!(r#"{{"kind":"text","payload":{{"text":"{text}"}}}}"#);
     let edit = |path: &str, additions: u32| {
@@ -435,7 +434,7 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
         project_id: project.clone(),
         chat_id: chat.to_owned(),
     };
-    let new_to_thread = seed_subagent(&rt, &project, &fork);
+    seed_subagent(&rt, &project, &fork, &new_to_thread);
     for (at, chat, answer, shown) in [
         (60, &new_to_thread, "Fourth", "Fourth"),
         (61, &unrelated, "Fifth", "Fourth"),
