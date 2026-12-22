@@ -13,15 +13,10 @@ use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
 use super::pane_ops;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
+use crate::platform::MOD_KEY;
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
-
-const MOD_KEY: &str = if cfg!(target_os = "macos") {
-    "Cmd"
-} else {
-    "Ctrl"
-};
 
 const STARTER_PROMPTS: [(&str, &str); 3] = [
     (

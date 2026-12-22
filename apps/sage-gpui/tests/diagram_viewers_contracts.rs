@@ -15,8 +15,8 @@ use sage_gpui::browser::{
 };
 use sage_gpui::mermaid::viewers::{
     ARTIFACT_TOKEN_HEADER, ArtifactViewerKind, CsvSort, EphemeralHtmlServer, SortDirection,
-    build_sandboxed_html_data_url, extract_markdown_toc, format_media_duration, inject_sandbox_csp,
-    parse_csv, sort_and_filter_rows, validate_html_artifact, validate_safe_media_url,
+    extract_markdown_toc, format_media_duration, inject_sandbox_csp_with_theme, parse_csv,
+    sort_and_filter_rows, validate_html_artifact, validate_safe_media_url,
 };
 use sage_gpui::mermaid::zoom_pan::{MAX_ZOOM, MIN_ZOOM, ZoomPanState};
 use sage_gpui::mermaid::{
@@ -207,9 +207,7 @@ fn markdown_toc_html_sandbox_and_viewer_registry_contracts() {
     assert!(validate_html_artifact("<h1>Hello</h1>").is_ok());
     assert!(validate_html_artifact("<img src=\"file:///etc/passwd\">").is_err());
     assert!(validate_html_artifact("<a href=\"\\\\corp\\share\\x\">x</a>").is_err());
-    let data_url = build_sandboxed_html_data_url("<h1>Hi</h1>").expect("safe html data url");
-    assert!(data_url.starts_with("data:text/html;charset=utf-8,"));
-    assert!(data_url.contains("Content-Security-Policy"));
+    assert!(inject_sandbox_csp_with_theme("<h1>Hi</h1>", true).contains("Content-Security-Policy"));
 
     assert!(validate_safe_media_url("https://example.com/demo.mp4").is_ok());
     assert!(validate_safe_media_url("file:///tmp/demo.mp4").is_err());
@@ -251,13 +249,14 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
 
     // 1. Meta refresh neutralization + CSP injection + iframe/object stripping.
     let raw = r#"<html><head lang="en"><meta http-equiv="refresh" content="0;url=https://evil.example"></head><body><form action="https://evil.example" method="post"></form></body></html>"#;
-    let doc = inject_sandbox_csp(raw);
+    let doc = inject_sandbox_csp_with_theme(raw, true);
     assert!(
         !doc.to_ascii_lowercase().contains("http-equiv=\"refresh\"")
             && doc.contains("form-action 'none'")
     );
-    let stripped = inject_sandbox_csp(
+    let stripped = inject_sandbox_csp_with_theme(
         "<html><body><iframe src='about:blank'></iframe><object data='x'></object><p>ok</p></body></html>",
+        true,
     );
     assert!(
         !stripped.to_ascii_lowercase().contains("<iframe")

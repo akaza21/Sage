@@ -7,7 +7,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use sage_process::error::LaunchError;
+use sage_process::{
+    error::LaunchError,
+    process_group::{self, ProcessGroup},
+};
 use sha2::{Digest, Sha256};
 
 use crate::{process::TreeCapacityLease, redaction::StderrRing};
@@ -61,18 +64,20 @@ pub(in crate::process) fn launch(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    process_group::isolate(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => return fail_pre_spawn(LaunchError::Io, lease, spec.runtime_epoch),
     };
+    let group = ProcessGroup::led_by(child.id()).ok();
     let Some(stdin) = child.stdin.take() else {
-        return fail_after_spawn(child, LaunchError::Io, lease, spec.runtime_epoch);
+        return fail_after_spawn(child, group, LaunchError::Io, lease, spec.runtime_epoch);
     };
     let Some(stdout) = child.stdout.take() else {
-        return fail_after_spawn(child, LaunchError::Io, lease, spec.runtime_epoch);
+        return fail_after_spawn(child, group, LaunchError::Io, lease, spec.runtime_epoch);
     };
     let Some(stderr) = child.stderr.take() else {
-        return fail_after_spawn(child, LaunchError::Io, lease, spec.runtime_epoch);
+        return fail_after_spawn(child, group, LaunchError::Io, lease, spec.runtime_epoch);
     };
     lease.activate();
     let (done, completion) = mpsc::sync_channel(1);
@@ -89,6 +94,7 @@ pub(in crate::process) fn launch(
         .unwrap_or(u64::MAX);
     let control = TreeControl::new(TreeAuthority {
         child: Mutex::new(child),
+        group,
         termination: Mutex::default(),
         lease: Mutex::new(Some(lease)),
         stderr: ring,

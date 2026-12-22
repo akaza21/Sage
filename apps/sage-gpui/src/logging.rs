@@ -9,6 +9,75 @@ const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const LOG_KEEP_FILES: usize = 3;
 const PANIC_LOG_MAX_BYTES: u64 = 512 * 1024;
 
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn is_symlink_path(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| is_symlink_or_reparse(&meta))
+}
+
+fn open_log_file(path: &Path, truncate: bool) -> io::Result<File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if is_symlink_path(path) {
+        let _ = io::stderr().write_all(b"Sage warning: refusing symlinked log file.\n");
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "log file must not be a symbolic link",
+        ));
+    }
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if is_symlink_or_reparse(&meta) || !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "log path must be a regular file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
+/// Redacts secrets (Bearer/Authorization headers, URL userinfo, API keys, and
+/// `SAGE_*_TOKEN=` values) from panic/startup payloads while preserving diagnostic text.
+pub fn redact_panic_payload(payload: &str) -> String {
+    sage_acp_core::sanitize_diagnostic_text(payload)
+}
+
 struct RollingLog {
     path: PathBuf,
     file: Option<File>,
@@ -17,13 +86,11 @@ struct RollingLog {
 
 impl RollingLog {
     fn open(path: PathBuf) -> Self {
-        let _ = path.parent().map(fs::create_dir_all);
-        let written = fs::metadata(&path).map_or(0, |m| m.len());
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .ok();
+        let file = open_log_file(&path, false).ok();
+        let written = file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .map_or(0, |m| m.len());
         Self {
             path,
             file,
@@ -40,15 +107,13 @@ impl RollingLog {
                 } else {
                     rotated(&self.path, idx - 1)
                 };
-                let _ = fs::rename(&from, rotated(&self.path, idx));
+                let to = rotated(&self.path, idx);
+                if !is_symlink_path(&from) && !is_symlink_path(&to) {
+                    let _ = fs::rename(&from, &to);
+                }
             }
             self.written = 0;
-            self.file = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&self.path)
-                .ok();
+            self.file = open_log_file(&self.path, true).ok();
         }
         if let Some(f) = self.file.as_mut()
             && f.write_all(buf).is_ok()
@@ -89,7 +154,7 @@ impl Write for TeeLogGuard<'_> {
     }
 }
 
-pub(crate) fn install_logging_and_panic_hook(logs_dir: &Path) {
+pub fn install_logging_and_panic_hook(logs_dir: &Path) {
     let maker = TeeLogMaker(Arc::new(Mutex::new(RollingLog::open(
         logs_dir.join("sage-gpui.log"),
     ))));
@@ -100,12 +165,13 @@ pub(crate) fn install_logging_and_panic_hook(logs_dir: &Path) {
         .try_init();
     let panic_path = logs_dir.join("sage-panic.log");
     std::panic::set_hook(Box::new(move |info| {
-        let payload = info
+        let raw_payload = info
             .payload()
             .downcast_ref::<&str>()
             .copied()
             .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
             .unwrap_or("non-string panic payload");
+        let payload = redact_panic_payload(raw_payload);
         let loc = info.location().map_or_else(
             || "<unknown>".to_owned(),
             |l| format!("{}:{}:{}", l.file(), l.line(), l.column()),
@@ -124,23 +190,30 @@ pub(crate) fn install_logging_and_panic_hook(logs_dir: &Path) {
     }));
 }
 
-fn append_panic_log(path: &Path, entry: &str) {
-    let _ = path.parent().map(fs::create_dir_all);
-    if fs::metadata(path).is_ok_and(|m| m.len() >= PANIC_LOG_MAX_BYTES) {
-        let _ = fs::rename(path, rotated(path, 1));
+pub fn append_panic_log(path: &Path, entry: &str) {
+    if is_symlink_path(path) {
+        let _ = io::stderr().write_all(b"Sage warning: refusing symlinked log file.\n");
+        return;
     }
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+    let rotated_path = rotated(path, 1);
+    if fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() >= PANIC_LOG_MAX_BYTES)
+        && !is_symlink_path(&rotated_path)
+    {
+        let _ = fs::rename(path, &rotated_path);
+    }
+    if let Ok(mut f) = open_log_file(path, false) {
         let _ = f.write_all(entry.as_bytes());
     }
 }
 
-pub(crate) fn report_startup_failure(logs_dir: &Path, detail: &str) {
+pub fn report_startup_failure(logs_dir: &Path, detail: &str) {
     let path = logs_dir.join("sage-panic.log");
-    tracing::error!(error = %detail, "Sage failed to start");
+    let redacted = redact_panic_payload(detail);
+    tracing::error!(error = %redacted, "Sage failed to start");
     append_panic_log(
         &path,
         &format!(
-            "=== STARTUP FAILURE ts_ms={} ===\n{detail}\n",
+            "=== STARTUP FAILURE ts_ms={} ===\n{redacted}\n",
             sage_core::time::now_millis()
         ),
     );

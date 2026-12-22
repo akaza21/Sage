@@ -27,6 +27,25 @@ pub trait ArtifactCapability: Send + Sync {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentsToolError {
+    InvalidParams(String),
+    Unavailable(String),
+    Execution(String),
+}
+
+impl AgentsToolError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::InvalidParams(msg) | Self::Unavailable(msg) | Self::Execution(msg) => msg,
+        }
+    }
+}
+
+pub trait AgentsCapability: Send + Sync {
+    fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, AgentsToolError>;
+}
+
 pub const AGENTS_MCP_SERVER_NAME: &str = "sage-agents";
 pub const ARTIFACTS_MCP_SERVER_NAME: &str = "sage-artifacts";
 

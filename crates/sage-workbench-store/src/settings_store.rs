@@ -27,6 +27,8 @@ pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
 pub(crate) mod pull_requests;
+pub(crate) mod review_authorship;
+pub(crate) mod review_snapshots;
 mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;

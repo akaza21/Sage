@@ -2,7 +2,38 @@
 //! and pinned browser apps for `BackendRuntime`.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
+
+pub fn resolve_profile_dir() -> PathBuf {
+    if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
+        return PathBuf::from(explicit);
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("Sage").join("profile");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Sage")
+            .join("profile");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(xdg).join("sage").join("profile");
+    }
+    std::env::var_os("HOME")
+        .map(|h| {
+            PathBuf::from(h)
+                .join(".local")
+                .join("share")
+                .join("sage")
+                .join("profile")
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
+}
 
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::error::{AppError, AppResult};

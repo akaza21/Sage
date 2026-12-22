@@ -1285,24 +1285,23 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext) {
-    use sage_domain::harness::HarnessBrand;
-    use sage_gpui::theme::{harness_brand_svg_path, load_embedded_harness_svg};
+    use sage_gpui::theme::load_embedded_harness_svg;
 
-    for brand in [
-        Some(HarnessBrand::Claude),
-        Some(HarnessBrand::Codex),
-        Some(HarnessBrand::Antigravity),
-        Some(HarnessBrand::Pi),
-        Some(HarnessBrand::OpenCode),
-        None,
+    for path in [
+        "harnesses/claude.svg",
+        "harnesses/codex.svg",
+        "harnesses/pi.svg",
+        "harnesses/opencode.svg",
+        "harnesses/sage-mark.svg",
     ] {
-        let path = harness_brand_svg_path(brand);
         let bytes = load_embedded_harness_svg(path).expect("embedded harness SVG present");
         let text = std::str::from_utf8(&bytes).expect("valid UTF-8 SVG");
         assert!(text.contains("<svg"), "{path} must contain <svg");
     }
-    let mark = load_embedded_harness_svg("harnesses/sage-mark.svg").expect("sage-mark.svg");
-    assert!(std::str::from_utf8(&mark).expect("utf8").contains("<svg"));
+    assert!(
+        load_embedded_harness_svg("harnesses/generic.svg").is_none(),
+        "robot generic.svg must be removed (R0)"
+    );
 
     // Creating a chat with zero user projects open must succeed via private chat storage.
     let profile = temp_dir("projectless-chat");
@@ -1507,6 +1506,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
         finished_at: None,
         status: None,
         last_binding_id: None,
+        active_subagent_count: 0,
     };
     let mut manual = vec![
         make_chat("new-pos2", 2, 500),

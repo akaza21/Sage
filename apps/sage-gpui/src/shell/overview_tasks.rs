@@ -396,7 +396,7 @@ pub(super) fn render_surfaces(
                     div()
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
-                        .child("Ctrl+J"),
+                        .child(crate::platform::label("Cmd+J", "Ctrl+J")),
                 ),
         )
 }

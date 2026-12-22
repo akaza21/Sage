@@ -78,7 +78,7 @@ pub(super) fn render_toolbar(
                     ghost_icon_button(
                         ("code-find", eid),
                         IconName::Search,
-                        "Find & Replace (Ctrl+F)",
+                        crate::platform::label("Find & Replace (Cmd+F)", "Find & Replace (Ctrl+F)"),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_find(cx))),
                 )
@@ -88,7 +88,10 @@ pub(super) fn render_toolbar(
                         .ghost()
                         .compact()
                         .label("Line")
-                        .tooltip("Go to Line (Ctrl+G)")
+                        .tooltip(crate::platform::label(
+                            "Go to Line (Cmd+G)",
+                            "Go to Line (Ctrl+G)",
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_goto(cx))),
                 )
                 .child({

@@ -132,6 +132,7 @@ impl AdmittedPiBinding {
         epoch: u64,
         root: sage_project::ProjectRootAuthority,
         artifact_tools: bool,
+        agents_tools: bool,
         launch_model: Option<&str>,
         launch_thinking: Option<&str>,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
@@ -179,6 +180,9 @@ impl AdmittedPiBinding {
                 let mut env = launch_environment();
                 if artifact_tools {
                     env.push((OsString::from("SAGE_ARTIFACT_TOOLS"), OsString::from("1")));
+                }
+                if agents_tools {
+                    env.push((OsString::from("SAGE_AGENTS_TOOLS"), OsString::from("1")));
                 }
                 env
             })

@@ -31,12 +31,16 @@ impl ChromiumSession {
         // the sharp settle capture and left a static page upscaled.
         let streaming = self.screencast_active;
         let _ = self.stop_screencast();
+        if !self.frozen {
+            self.ensure_front(true);
+        }
         self.apply_device_metrics()?;
         if mobile_changed
             && self.sandbox.is_none()
             && !self.last_url.is_empty()
             && !self.last_url.starts_with("about:")
         {
+            self.drain_and_process_events();
             let _ = self.send_cdp("Page.reload", json!({ "ignoreCache": true }));
             thread::sleep(Duration::from_millis(200));
             self.wait_for_ready();
@@ -44,8 +48,9 @@ impl ChromiumSession {
             thread::sleep(Duration::from_millis(80));
         }
         let snap = self.capture_frame()?;
-        if streaming && self.start_screencast().is_ok() {
-            self.settle_echo = Some(None);
+        self.settle_capture_at = Some(Instant::now());
+        if streaming {
+            let _ = self.start_screencast();
         }
         Ok(snap)
     }
@@ -124,10 +129,74 @@ impl ChromiumSession {
     /// CDP `frozen` -> `active` round trip leaves the page's task queues frozen (no timers, resize
     /// or wheel handling), so the woken pane froze on an upscaled compositor-only frame.
     pub(super) fn set_frozen(&mut self, frozen: bool) {
+        self.frozen = frozen;
+        self.settle_capture_at = None;
         if frozen {
             let _ = self.stop_screencast();
         } else {
             self.drain_and_process_events();
+        }
+    }
+
+    pub(super) fn wait_for_ready(&mut self) {
+        self.wait_for_ready_for(None, false);
+    }
+
+    pub(super) fn wait_for_ready_for(&mut self, nav_frame_id: Option<&str>, same_document: bool) {
+        self.settle_capture_at = None;
+        let mut deadline = Instant::now() + Duration::from_millis(1200);
+        let mut saw_dcl = false;
+        let mut queued = self.bus.drain_session_events(&self.session_id).into_iter();
+        loop {
+            let msg = match queued.next() {
+                Some(m) => Some(m),
+                None => {
+                    let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                        return;
+                    };
+                    match self.bus.try_recv_session_event(
+                        &self.session_id,
+                        rem.min(Duration::from_millis(120)),
+                    ) {
+                        Ok(m) => m,
+                        Err(_) => return,
+                    }
+                }
+            };
+            let Some(msg) = msg else {
+                match self.eval_value("document.readyState") {
+                    Ok(v) if v.as_str() == Some("complete") => return,
+                    Ok(v) if v.as_str() == Some("interactive") => {
+                        if std::mem::replace(&mut saw_dcl, true) {
+                            return;
+                        }
+                        deadline = deadline.min(Instant::now() + Duration::from_millis(80));
+                    }
+                    Err(err) if err.is_transport() => return,
+                    _ => {}
+                }
+                continue;
+            };
+            let m = msg["method"].as_str().unwrap_or("");
+            if m == "Page.screencastFrame" {
+                let _ = super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg);
+                self.audio.pending_screencast = Some(msg);
+                continue;
+            }
+            let top = nav_frame_id.or(self.audio.top_frame_id.as_deref());
+            let fid = msg.pointer("/params/frameId").and_then(Value::as_str);
+            let same_top = top.is_some() && fid == top;
+            let done = m == "Page.loadEventFired"
+                || (m == "Page.frameStoppedLoading" && same_top)
+                || (same_document && m == "Page.navigatedWithinDocument" && same_top);
+            if m == "Page.domContentEventFired" {
+                saw_dcl = true;
+                deadline = deadline.min(Instant::now() + Duration::from_millis(80));
+            }
+            self.handle_session_event(&msg);
+            if done {
+                return;
+            }
         }
     }
 

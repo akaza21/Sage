@@ -6,11 +6,22 @@
 - Agent mode allows a bounded pair of side-by-side visible chats (max 2).
   That owner restatement supersedes “one primary tab strip and no automatic
   splits” for Agent chat panes only.
-- Editor mode keeps one File / Diff / Settings tab strip and no automatic
-  splits. Settings is the only non-resource tab admitted to this strip.
-- The title bar owns a two-mode Agent / Editor window toggle (D0). Do not
-  reopen this decision.
-- Agent view: project and persistent chat navigation live on the left; the
+- Editor mode keeps one File / Diff tab strip and no automatic splits. No
+  persistent non-resource tab is admitted to this strip; Settings lives in
+  Surface (owner decision 2026-12-22). A chat-launched review session may
+  open at most one temporary, ephemeral Review tab that switches repositories
+  cleanly and is never persisted to `workbench_tabs` (owner decision
+  2026-12-14).
+- The title bar owns a three-level Surface / Agent / Editor window switch
+  (owner decision 2026-12-22, replaces the two-mode toggle D0). Do not reopen
+  this decision. Nothing leaves Agent or Editor until its Surface replacement
+  works.
+- Surface view is the hands-off level: the user starts work, sees every
+  thread's outcome, and answers questions without steering an agent. It owns
+  project navigation, the list of all threads, and Settings (owner decision
+  2026-12-22).
+- Agent view: the left side lists only the open thread's chats; project and
+  all-thread navigation live in Surface (owner decision 2026-12-22). The
   center is one or two concurrent Chat panes. The right pane shows the chat’s
   diffs, in-app browser Preview, terminal tabs scoped to the chat’s project
   (Editor mode keeps the bottom terminal dock), Changes, Files tree, and
@@ -22,11 +33,12 @@
   persistent and non-modal: it opens on launch by default, never occupies
   the modal overlay or intercepts input outside its bounds, and closes only
   from its `X`, the titlebar toggle, or `Ctrl+Alt+O` (owner decision
-  2026-12-18). There is no Explorer /
+  2026-12-18). It is hidden while the right pane is open, because both use
+  the same space (owner decision 2026-12-22). There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor: Explorer, Search, Git, Outline (and Problems
   once a diagnostics backend is admitted) live on the left tool rail; the center
-  is the File / Diff / Settings tab strip. There is no project/chat navigation
+  is the File / Diff tab strip. There is no project/chat navigation
   and no persistent chat-as-primary. When entering Editor mode from an Agent
   chat (file link, Files tree, or Changes), a conditional Back-to-chat control
   returns to the originating chat (owner decision 2026-12-15), and an Agent
@@ -36,9 +48,13 @@
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.
-- Selecting a changed file opens a per-file Diff tab; there is no dedicated
-  Review tab. No `review` tab kind is admitted to `workbench_tabs`; Agent
-  mode's transient `Changes` right-pane view is a disposable lens over
+- Selecting a changed file opens a per-file Diff tab. Editor mode admits at
+  most one temporary Review tab for an active chat-launched review session
+  that switches repositories cleanly (owner decision 2026-12-14); no `review`
+  tab kind is ever persisted to `workbench_tabs`. Code review in Sage is not
+  another GitHub: never approve, merge, or resolve review threads in Sage
+  (PR state, CI, and review decision stay read-only via `gh pr view`). Agent
+  mode's transient `Changes` right-pane view remains a disposable lens over
   per-file diffs.
 - Explorer and Source Control follow the active File or Diff resource.
 - ACP is the first-class agent protocol.

@@ -6,30 +6,9 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use super::SettingsView;
 use super::ui::{card_section, divider, linear_card, section_header};
+use crate::platform::{TargetPlatform, format_shortcut_for};
 use crate::theme::SagePalette;
 
-#[cfg(target_os = "macos")]
-pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
-    ("Cmd+1", "Switch to Agent mode"),
-    ("Cmd+2", "Switch to Editor mode"),
-    ("Cmd+Shift+E", "Toggle Agent / Editor mode"),
-    ("Cmd+B", "Toggle left sidebar"),
-    ("Cmd+N", "New chat"),
-    ("Cmd+K", "Search chats"),
-    ("Cmd+F", "Find in chat (Agent mode)"),
-    ("Cmd+P", "Quick Open file"),
-    ("Cmd+Shift+P", "Command Palette"),
-    ("Cmd+Alt+O", "Toggle chat Overview"),
-    ("Cmd+` / Cmd+J", "Toggle integrated terminal"),
-    ("Cmd+Shift+D", "Toggle voice dictation"),
-    ("Cmd+,", "Open Settings"),
-    ("Cmd+Shift+L", "Toggle Dark / Light theme"),
-    ("Cmd+[", "Navigate back"),
-    ("Cmd+]", "Navigate forward"),
-    ("Escape", "Dismiss overlay or Find bar"),
-];
-
-#[cfg(not(target_os = "macos"))]
 pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+1", "Switch to Agent mode"),
     ("Ctrl+2", "Switch to Editor mode"),
@@ -50,16 +29,6 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Escape", "Dismiss overlay or Find bar"),
 ];
 
-#[cfg(target_os = "macos")]
-pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
-    ("Cmd+W", "Close active tab"),
-    ("Cmd+F", "Find in active file"),
-    ("Cmd+G", "Go to line"),
-    ("Cmd+S", "Save active file"),
-    ("Escape", "Close Find bar"),
-];
-
-#[cfg(not(target_os = "macos"))]
 pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+W", "Close active tab"),
     ("Ctrl+F", "Find in active file"),
@@ -68,29 +37,11 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Escape", "Close Find bar"),
 ];
 
-#[cfg(target_os = "macos")]
-pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
-    ("Cmd+C", "Copy visible output"),
-    ("Cmd+V", "Paste clipboard into terminal"),
-];
-
-#[cfg(not(target_os = "macos"))]
 pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+C", "Copy visible output"),
     ("Ctrl+Shift+V", "Paste clipboard into terminal"),
 ];
 
-#[cfg(target_os = "macos")]
-pub const BROWSER_SHORTCUTS: &[(&str, &str)] = &[
-    ("Cmd+T", "New browser tab"),
-    ("Cmd+W", "Close browser tab"),
-    ("Cmd+L / F6", "Focus address bar"),
-    ("Cmd+F", "Find in page"),
-    ("Cmd+Shift+.", "Comment on page element or area"),
-    ("Cmd+Shift+J / F12", "Toggle page console"),
-];
-
-#[cfg(not(target_os = "macos"))]
 pub const BROWSER_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+T", "New browser tab"),
     ("Ctrl+W / Ctrl+F4", "Close browser tab"),
@@ -183,7 +134,7 @@ fn render_shortcut_table(
                         .font_family(mono.clone())
                         .text_color(palette.text_secondary)
                         .flex_shrink_0()
-                        .child(*keys),
+                        .child(format_shortcut_for(TargetPlatform::CURRENT, keys)),
                 ),
         );
     }

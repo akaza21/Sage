@@ -88,6 +88,8 @@ fn render_scope_popover(
                 .when(on, |d| d.bg(p.fill_soft))
                 .on_click(move |_, _, cx| {
                     ent.update(cx, |t, cx| {
+                        t.state
+                            .update(cx, |st, _| st.right_pane_diff_turn_id = None);
                         t.scope = scope;
                         t.selected_change_idx = 0;
                         t.clear_diff_cache();
@@ -238,20 +240,15 @@ fn scope_counts(
             staged += 1;
         }
     }
-    let chat_count = |last_turn_only: bool| {
-        s.active_chat_edited_files(last_turn_only)
-            .len()
-            .min(MAX_GIT_CHANGES)
-    };
     let this_turn = if active_scope == ChangeScope::ThisTurn {
         active_count
     } else {
-        chat_count(true)
+        s.right_pane_this_turn_files().len().min(MAX_GIT_CHANGES)
     };
     let this_chat = if active_scope == ChangeScope::ThisChat {
         active_count
     } else {
-        chat_count(false)
+        s.active_chat_edited_files(false).len().min(MAX_GIT_CHANGES)
     };
     [
         (ChangeScope::ThisTurn, this_turn),

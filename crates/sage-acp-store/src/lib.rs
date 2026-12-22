@@ -55,8 +55,9 @@ pub use projection::permission_source::PermissionRequestSource;
 pub use projection::session_activity::TurnSessionActivityProjection;
 pub use projection::{
     AcpChatPage, ActivityProjection, FileChangeProjection, FileOperation, FilePairState,
-    ItemContent, ItemProjection, PlanEntry, PlanEntryState, SessionProjection, ToolPresentation,
-    TurnProjection, TurnTerminalReasonProjection, TurnUsageProjection,
+    ItemContent, ItemProjection, PlanEntry, PlanEntryState, SessionProjection,
+    SubagentPresentationOrigin, ToolPresentation, TurnProjection, TurnTerminalReasonProjection,
+    TurnUsageProjection,
 };
 pub use recovery::{RecoveryReport, recover_after_restart};
 pub use sage_acp_protocol::intent::PageCursor as TurnPageCursor;

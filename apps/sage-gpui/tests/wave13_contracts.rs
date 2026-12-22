@@ -108,6 +108,7 @@ fn s98_cold_start_read_marks_place_read_finished_chats_in_ready_to_review() {
         updated_at: Some(4000),
         finished_at: Some(4000),
         last_binding_id: Some("claude-acp".into()),
+        active_subagent_count: 0,
     };
     let finished_vm = project_chat_rail_status(Some(&TurnStatus {
         state: TurnState::Completed,

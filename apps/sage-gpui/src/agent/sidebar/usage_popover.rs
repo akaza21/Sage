@@ -15,7 +15,7 @@ use super::AgentSidebar;
 pub(super) use super::usage_bars::UsageRowView as QuotaRowView;
 use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 
 /// Summary extracted for one provider ring (`5-hour` and `weekly` used percentages,
 /// `None` when no quota data is available so the ring draws track-only instead of fake 100%).
@@ -223,7 +223,16 @@ pub(super) fn render_provider_usage_popover(
                 .h(px(22.0))
                 .items_center()
                 .gap(px(7.0))
-                .child(harness_brand_icon(Some(view.brand), 14.0, color))
+                .child(harness_mark_tinted(
+                    &sage_ui_model::HarnessMark::from_harness(
+                        Some(view.brand),
+                        view.display_name,
+                        None,
+                    ),
+                    14.0,
+                    color,
+                    &palette,
+                ))
                 .child(
                     div()
                         .text_size(px(12.5))

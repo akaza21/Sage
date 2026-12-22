@@ -12,8 +12,52 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ChatPane;
 use super::image_cache::CollectedImage;
+use super::user_bubble::UserImageChip;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+
+pub(super) fn collect_attached_user_images(
+    attachment_item_ids: &[sage_acp_protocol::contract::SageItemId],
+    by_id: &std::collections::HashMap<&str, (usize, &sage_acp_store::ItemProjection)>,
+    resolved_names: &[Option<String>],
+    resolved_images: &[Option<Arc<Image>>],
+) -> Vec<UserImageChip> {
+    attachment_item_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, aid)| {
+            let sage_acp_store::ItemContent::Image {
+                media_type,
+                data_url,
+                ..
+            } = &by_id.get(aid.as_str())?.1.content
+            else {
+                return None;
+            };
+            let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
+            let label = resolved_names
+                .get(idx)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| format!("image-{}.{ext}", idx + 1));
+            let decoded = resolved_images.get(idx).cloned().flatten();
+            Some(UserImageChip {
+                lightbox: LightboxImageItem {
+                    label: label.clone(),
+                    caption: "Attached image".to_owned(),
+                    data_url: Some(data_url.as_str().to_owned()),
+                    resource: None,
+                    decoded: decoded.clone(),
+                    render_image: None,
+                    diagram_source: None,
+                    text_overlay: None,
+                },
+                label,
+                decoded,
+            })
+        })
+        .collect()
+}
 
 pub(super) struct ViewedImagesProps<'a> {
     pub slot_tag: &'a str,

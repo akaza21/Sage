@@ -25,7 +25,7 @@ use crate::state::{
     ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
     WorkbenchState, classify_clipboard_paste,
 };
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::Labeled as _;
 
 pub(super) struct PillProps<'a> {
@@ -46,6 +46,8 @@ pub(super) struct PillProps<'a> {
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
     pub harness_status: Option<String>,
+    pub harness_name: &'a str,
+    pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
     pub model_name: String,
@@ -257,10 +259,15 @@ pub(super) fn render_composer_pill(
                                     c.toggle_popover(ComposerPopover::Model, win, cx);
                                 });
                             })
-                            .child(harness_brand_icon(
-                                props.harness_brand,
+                            .child(harness_mark_tinted(
+                                &sage_ui_model::HarnessMark::from_harness(
+                                    props.harness_brand,
+                                    props.harness_name,
+                                    props.harness_id,
+                                ),
                                 16.0,
                                 props.harness_dot,
+                                palette,
                             ))
                             .child(
                                 div()

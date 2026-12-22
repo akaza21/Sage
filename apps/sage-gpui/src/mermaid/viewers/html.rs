@@ -11,9 +11,9 @@ use gpui_component::v_flex;
 
 pub use super::html_sandbox::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, MAX_HTML_BYTES, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
-    build_sandboxed_html_data_url, inject_sandbox_csp, validate_html_artifact,
+    inject_sandbox_csp_with_theme, sage_theme_tokens_css, validate_html_artifact,
 };
-use crate::browser::{BrowserPane, SandboxSelectionHandler};
+use crate::browser::{BrowserPane, SandboxAnnotationMark, SandboxSelectionHandler};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -21,32 +21,54 @@ use crate::theme::SagePalette;
 pub struct HtmlLivePreview {
     browser: Entity<BrowserPane>,
     _server: EphemeralHtmlServer,
+    marks_key: u64,
 }
 
 impl HtmlLivePreview {
-    /// Validates `source`, serves it with the sandbox CSP on loopback, and loads it in a fresh
-    /// artifact-sandbox `BrowserPane` (no autofill, navigation, or outbound requests) that reports
-    /// finished text selections to `on_selection`.
+    /// Validates `source`, serves it with the sandbox CSP and active Light/Dark `--sage-*` CSS
+    /// tokens on loopback, and loads it in a fresh artifact-sandbox `BrowserPane` (no autofill,
+    /// navigation, or outbound requests) that reports selections and mark clicks to `on_selection`.
     pub fn start(
         source: &str,
+        initial_marks: Vec<SandboxAnnotationMark>,
+        initial_marks_key: u64,
         state: Entity<WorkbenchState>,
         on_selection: SandboxSelectionHandler,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self, String> {
         validate_html_artifact(source)?;
-        let server = EphemeralHtmlServer::start(inject_sandbox_csp(source))?;
+        let dark = state.read(cx).palette().is_dark;
+        let server = EphemeralHtmlServer::start(inject_sandbox_csp_with_theme(source, dark))?;
         let (url, token) = (server.url.clone(), server.auth_token.clone());
         let browser =
             cx.new(|cx| BrowserPane::new_artifact_sandbox(state, url.clone(), token, window, cx));
         browser.update(cx, |b, cx| {
             b.set_sandbox_selection_handler(on_selection);
             b.load_url(url, window, cx);
+            if initial_marks_key != 0 {
+                b.sync_sandbox_marks(initial_marks);
+            }
         });
         Ok(Self {
             browser,
             _server: server,
+            marks_key: initial_marks_key,
         })
+    }
+
+    /// Last synced mark-set fingerprint (`0` when empty), used by the host pane to skip rebuilding
+    /// or cloning mark lists on steady-state repaints.
+    pub const fn marks_key(&self) -> u64 {
+        self.marks_key
+    }
+
+    /// Updates persistent annotation marks in the live sandboxed DOM without reloading Chromium.
+    pub fn sync_marks(&mut self, marks: Vec<SandboxAnnotationMark>, marks_key: u64, cx: &mut App) {
+        if self.marks_key != marks_key {
+            self.marks_key = marks_key;
+            self.browser.update(cx, |b, _| b.sync_sandbox_marks(marks));
+        }
     }
 }
 

@@ -158,12 +158,13 @@ pub use harness_discovery::{
     KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery,
     ProbeLimits, authentic_harness_file, authentic_npm_global_descendant, authentic_regular_file,
     cached_sha256_file, claude_sdk_executable, clean_display_path,
-    discover_installed_harness_presence_with_overrides, discover_pi_launch_near,
-    discover_windows_claude_desktop_bundle, enrich_installed_harness_versions_each_with_sources,
-    find_local_executable_in_path, harness_update_command, is_local_probe_root,
-    known_harness_id_for_binding, known_harness_spec, minimum_harness_version, now_epoch_ms,
-    path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
-    validate_override_file, write_json_atomic,
+    discover_installed_harness_presence_with_overrides, discover_nvm_node_bins,
+    discover_pi_launch_near, discover_windows_claude_desktop_bundle,
+    enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
+    harness_update_command, is_local_probe_root, known_harness_id_for_binding, known_harness_spec,
+    minimum_harness_version, now_epoch_ms, path_candidates_for_basename, read_binary_identity,
+    revalidate_harness_version, unix_known_install_roots, unix_node_candidate_roots,
+    unix_npm_global_roots, validate_override_file, write_json_atomic,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};
@@ -174,7 +175,8 @@ pub use host_browse::{
 };
 pub use host_tools::{
     AGENTS_MCP_SERVER_NAME, AGENTS_TOOL_NAMES, ARTIFACT_TOOL_NAMES, ARTIFACTS_MCP_SERVER_NAME,
-    ArtifactCapability, ArtifactToolError, HELPER_ARGUMENT, is_agents_tool,
+    AgentsCapability, AgentsToolError, ArtifactCapability, ArtifactToolError, HELPER_ARGUMENT,
+    is_agents_tool,
 };
 pub use intent_validation::{IntentError, IntentSnapshot, validate_base_intent};
 pub use later_permission::{LaterPermissionError, resolve_later_permission};

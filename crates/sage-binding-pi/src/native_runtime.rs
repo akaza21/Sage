@@ -34,10 +34,17 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
         } else {
             false
         };
+        let agents_tools = if let Some(capability) = self.mcp.agents_capability() {
+            adapter.set_agents_capability(Arc::clone(capability));
+            true
+        } else {
+            false
+        };
         Ok(NativeRuntime::new(adapter.with_launch(InstalledPi {
             binding: self.binding,
             root: Some(self.root),
             artifact_tools,
+            agents_tools,
             launch_model: None,
             launch_thinking: None,
         })))
@@ -48,6 +55,7 @@ struct InstalledPi {
     binding: Arc<AdmittedPiBinding>,
     root: Option<sage_project::ProjectRootAuthority>,
     artifact_tools: bool,
+    agents_tools: bool,
     launch_model: Option<String>,
     launch_thinking: Option<String>,
 }
@@ -76,6 +84,7 @@ impl PiLaunch for InstalledPi {
             epoch.get(),
             root,
             self.artifact_tools,
+            self.agents_tools,
             self.launch_model.as_deref(),
             self.launch_thinking.as_deref(),
         )

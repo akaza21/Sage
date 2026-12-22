@@ -246,7 +246,7 @@ pub(super) fn render_page_context_menu(
                     div()
                         .text_size(px(11.0))
                         .text_color(p.text_muted)
-                        .child("Ctrl+C"),
+                        .child(crate::platform::label("Cmd+C", "Ctrl+C")),
                 ),
             );
         }

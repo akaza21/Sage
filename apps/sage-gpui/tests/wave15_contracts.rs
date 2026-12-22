@@ -167,12 +167,21 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
         classify_markdown_link("https://example.com/docs", &roots, false),
         MarkdownLinkTarget::WebUrl("https://example.com/docs".to_owned())
     );
+    let oversized = format!("mailto:u@e.co?body={}", "a".repeat(2050));
     for dead in [
         "8bb83247-11cb-4860-99f8-5fd8d921f8cd",
         "C:/Users/me/chat-workspaces/8bb83247-11cb-4860-99f8-5fd8d921f8cd",
         "crates/does-not-exist",
         "../outside.rs",
         "\\\\server\\share\\file.rs",
+        "https://trusted.com@evil.com",
+        "https://user:pass@evil.com/login",
+        "https://@evil.com",
+        "mailto:u@e.co\r\nBcc:x@e.co",
+        "mailto:u@e.co\n",
+        "mailto:u@e.co\0x",
+        "mailto:",
+        &oversized,
     ] {
         assert_eq!(
             classify_markdown_link(dead, &roots, false),
@@ -180,6 +189,14 @@ fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
             "dead link must not render clickable: {dead}"
         );
     }
+    let ok_mail = classify_markdown_link("mailto:u@e.co?subject=Hi", &roots, false);
+    assert_eq!(
+        ok_mail,
+        MarkdownLinkTarget::WebUrl("mailto:u@e.co?subject=Hi".into())
+    );
+    let val = sage_gpui::browser::validate_and_normalize_url;
+    let bad = "https://t.co@e.co https://u:p@e.co https://@e.co https://:p@e.co t.co@e.co";
+    assert!(bad.split(' ').all(|u| val(u).is_err()) && val("https://example.com/@user").is_ok());
     let _ = std::fs::remove_dir_all(&tmp_root);
 
     // S-121: binding IDs resolve to their owning harness so Pi chats never drift to Claude.
