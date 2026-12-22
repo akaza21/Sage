@@ -94,6 +94,16 @@ impl AgentRightPane {
         } else if !on_new_tab {
             self.last_probed_new_tab = false;
         }
+        self.sync_pinned_apps_async(cx);
+        let rail_active = {
+            let s = state.read(cx);
+            s.window_mode == WorkbenchWindowMode::Agent && s.overlay.is_none()
+        };
+        if rail_active {
+            self.sync_rail_hover_prewarm(cx);
+        } else {
+            self.dismiss_rail_hover_prewarm(cx);
+        }
         self.sync_browser_tabs_lifecycle(window, cx);
         cx.notify();
     }

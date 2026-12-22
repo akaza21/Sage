@@ -357,6 +357,14 @@ pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool
     true
 }
 
+/// Returns the persistent Chromium profile directory of the currently live shared host, if any.
+pub(super) fn live_shared_host_profile_dir() -> Option<PathBuf> {
+    let host = lock(&SHARED_HOST).upgrade()?;
+    let target = lock(&host.target);
+    (!target.ephemeral_profile && !target.profile_dir.as_os_str().is_empty())
+        .then(|| target.profile_dir.clone())
+}
+
 pub(super) fn acquire_shared_host_tab(
     binary: &Path,
     width: u32,

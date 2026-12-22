@@ -255,23 +255,27 @@ fn render_tab_pill(
         _ => None,
     };
     let browser_meta = hover_browser_id.and_then(|id| {
-        pane.state
-            .read(cx)
-            .browser_tab_meta(id)
-            .map(|m| (id, m.audible || m.muted, m.muted, m.loading, m.url.clone()))
+        pane.state.read(cx).browser_tab_meta(id).map(|m| {
+            (
+                id,
+                m.audible || m.muted,
+                m.muted,
+                m.loading,
+                m.url.clone(),
+                m.pinned_app_id.clone(),
+            )
+        })
     });
     let audio_state = browser_meta
         .as_ref()
-        .and_then(|&(id, has_audio, muted, _, _)| has_audio.then_some((id, muted)));
-    let pin_state = browser_meta.as_ref().and_then(|(id, _, _, _, url)| {
+        .and_then(|&(id, has_audio, muted, _, _, _)| has_audio.then_some((id, muted)));
+    let pin_state = browser_meta.as_ref().and_then(|(id, _, _, _, url, pid)| {
         let u = url
             .as_deref()
             .filter(|s| s.starts_with("http://") || s.starts_with("https://"))?;
-        let pinned = pane
-            .browsers
-            .get(id)
-            .is_some_and(|b| b.read(cx).is_url_pinned(u));
-        Some((*id, u.to_owned(), pinned))
+        let matched = crate::browser::match_pinned_app(&pane.pinned_apps_cache, pid.as_deref(), u)
+            .map(|app| app.id.clone());
+        Some((*id, u.to_owned(), matched))
     });
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = match lens {
@@ -286,7 +290,7 @@ fn render_tab_pill(
     };
     let subagent_dot = subagent.as_ref().and_then(|m| m.status_dot);
     let leading_icon = match browser_meta.as_ref() {
-        Some((bid, _, _, loading, url)) => {
+        Some((bid, _, _, loading, url, _)) => {
             crate::browser::render_browser_tab_icon(*bid, *loading, true, url.as_deref(), fg, p)
         }
         None => match lens_icon(lens, subagent.as_ref().map(|m| m.mark)) {
@@ -359,11 +363,11 @@ fn render_tab_pill(
                     .bg(p.accent),
             )
         })
-        .when_some(pin_state, |d, (bid, pin_url, is_pinned)| {
+        .when_some(pin_state, |d, (bid, pin_url, matched_app_id)| {
             d.child(super::browser_tab_ui::render_browser_tab_pin_btn(
                 bid,
                 pin_url,
-                is_pinned,
+                matched_app_id,
                 group_name.clone(),
                 ent_pin,
                 p,

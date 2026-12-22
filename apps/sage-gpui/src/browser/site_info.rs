@@ -255,7 +255,10 @@ impl BrowserPane {
     ) {
         self.omnibox.site_info_open = false;
         let reload_after = self.is_live();
-        let history = self.state.read(cx).runtime.browsing_history();
+        let (history, profile_dir) = {
+            let rt = &self.state.read(cx).runtime;
+            (rt.browsing_history(), rt.profile_dir().to_path_buf())
+        };
         let origin_bg = origin.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
@@ -264,6 +267,10 @@ impl BrowserPane {
                     let out = clear_site_data_for_origin(&origin_bg);
                     if out.is_ok() {
                         let _ = history.remove_favicon(&origin_bg);
+                        super::snapshot_cache::scrub_origin_snapshots(
+                            &origin_bg,
+                            Some(&profile_dir),
+                        );
                     }
                     out
                 })

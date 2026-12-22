@@ -164,6 +164,7 @@ pub fn clear_browsing_data(
         if !cleared_live {
             clear_offline_profile_storage(browser_profile_dir, want_cookies, want_cache)?;
         }
+        super::snapshot_cache::scrub_profile_snapshots(browser_profile_dir);
         report.cookies_cleared = want_cookies;
         report.cache_cleared = want_cache;
     }
@@ -175,6 +176,7 @@ pub fn clear_browsing_data(
 pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, String> {
     let origin = origin_of_url(raw_url_or_origin)
         .ok_or_else(|| "Only http:// and https:// sites have clearable site data.".to_owned())?;
+    let profile_dir = super::shared_host::live_shared_host_profile_dir();
     let ran = run_on_live_shared_host(|bus, sid| clear_origin_storage(bus, sid, &origin));
     if !ran {
         return Err(
@@ -183,6 +185,7 @@ pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<bool, Strin
         );
     }
     super::favicons::remove_cached_favicon(&origin);
+    super::snapshot_cache::scrub_origin_snapshots(&origin, profile_dir.as_deref());
     Ok(true)
 }
 

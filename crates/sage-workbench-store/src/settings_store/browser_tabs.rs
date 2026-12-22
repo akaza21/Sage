@@ -8,6 +8,7 @@ use super::SettingsStore;
 const MAX_PERSISTED_BROWSER_TABS: usize = 512;
 const MAX_PERSISTED_URL_BYTES: usize = 8192;
 const MAX_PERSISTED_TITLE_BYTES: usize = 512;
+const MAX_PERSISTED_PINNED_ID_BYTES: usize = 128;
 
 fn cap_utf8_bytes(raw: &str, max_bytes: usize) -> String {
     if raw.len() <= max_bytes {
@@ -30,6 +31,8 @@ pub struct PersistedBrowserTab {
     pub position: usize,
     #[serde(default)]
     pub is_active: bool,
+    #[serde(default)]
+    pub pinned_app_id: Option<String>,
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -41,7 +44,8 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            url TEXT,
            title TEXT,
            position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
-           is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1))
+           is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+           pinned_app_id TEXT
          ) STRICT;
          CREATE INDEX IF NOT EXISTS idx_browser_tabs_project_pos
            ON browser_tabs(project_id, position, id);",
@@ -61,6 +65,11 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             )
             .db()?;
     }
+    if !cols.iter().any(|c| c == "pinned_app_id") {
+        connection
+            .execute("ALTER TABLE browser_tabs ADD COLUMN pinned_app_id TEXT", [])
+            .db()?;
+    }
     Ok(())
 }
 
@@ -72,7 +81,7 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut stmt = connection
             .prepare(
-                "SELECT id, project_id, url, title, position, is_active
+                "SELECT id, project_id, url, title, position, is_active, pinned_app_id
                  FROM browser_tabs
                  ORDER BY project_id ASC, position ASC, id ASC
                  LIMIT ?1",
@@ -86,6 +95,7 @@ impl SettingsStore {
                 let title: Option<String> = row.get(3)?;
                 let pos_raw: i64 = row.get(4)?;
                 let active_raw: i64 = row.get(5)?;
+                let pinned_app_id: Option<String> = row.get(6)?;
                 Ok(PersistedBrowserTab {
                     id: u64::try_from(id_raw).unwrap_or(1).max(1),
                     project_id: (!project_raw.is_empty()).then_some(project_raw),
@@ -93,6 +103,9 @@ impl SettingsStore {
                     title: title.map(|t| cap_utf8_bytes(&t, MAX_PERSISTED_TITLE_BYTES)),
                     position: usize::try_from(pos_raw).unwrap_or(0),
                     is_active: active_raw != 0,
+                    pinned_app_id: pinned_app_id
+                        .map(|p| cap_utf8_bytes(&p, MAX_PERSISTED_PINNED_ID_BYTES))
+                        .filter(|p| !p.is_empty()),
                 })
             })
             .db()?;
@@ -121,6 +134,11 @@ impl SettingsStore {
             .title
             .as_deref()
             .map(|t| cap_utf8_bytes(t, MAX_PERSISTED_TITLE_BYTES));
+        let pinned_app_id = tab
+            .pinned_app_id
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|p| cap_utf8_bytes(p, MAX_PERSISTED_PINNED_ID_BYTES));
         let position = i64::try_from(tab.position).unwrap_or(0);
         let exists: bool = connection
             .query_row(
@@ -140,14 +158,22 @@ impl SettingsStore {
         connection
             .execute(
                 "INSERT INTO browser_tabs
-                 (id, project_id, url, title, position, is_active)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 0)
+                 (id, project_id, url, title, position, is_active, pinned_app_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
                  ON CONFLICT(id) DO UPDATE SET
                    project_id = excluded.project_id,
                    url = excluded.url,
                    title = excluded.title,
-                   position = excluded.position",
-                params![id, project_id, url.as_deref(), title.as_deref(), position],
+                   position = excluded.position,
+                   pinned_app_id = excluded.pinned_app_id",
+                params![
+                    id,
+                    project_id,
+                    url.as_deref(),
+                    title.as_deref(),
+                    position,
+                    pinned_app_id.as_deref()
+                ],
             )
             .db()?;
         Ok(true)

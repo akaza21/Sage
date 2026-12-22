@@ -85,6 +85,12 @@ pub(super) fn load_keep_alive_rules(
 
 pub(super) type OwnedTabDescriptor = (u64, Option<String>, Option<String>, Option<String>);
 
+pub(super) fn tab_pinned_app_ids(tabs: &[BrowserTabMeta]) -> Vec<(u64, String)> {
+    tabs.iter()
+        .filter_map(|t| t.pinned_app_id.as_ref().map(|aid| (t.id, aid.clone())))
+        .collect()
+}
+
 pub(super) fn tab_keep_alive_descriptors(tabs: &[BrowserTabMeta]) -> Vec<OwnedTabDescriptor> {
     tabs.iter()
         .map(|t| {

@@ -144,6 +144,7 @@ pub struct BrowserTabMeta {
     pub project_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
+    pub pinned_app_id: Option<String>,
     pub lifecycle_state: crate::browser::lifecycle::BrowserTabState,
     pub audible: bool,
     pub muted: bool,
@@ -155,10 +156,20 @@ pub struct BrowserTabMeta {
 pub struct BrowserTabMetaPatch {
     pub url: Option<String>,
     pub title: Option<String>,
+    pub pinned_app_id: Option<Option<String>>,
     pub audible: Option<bool>,
     pub muted: Option<bool>,
     pub loading: Option<bool>,
     pub lifecycle_state: Option<crate::browser::BrowserTabState>,
+}
+
+/// Active hovered pinned-app icon in the left icon rail (`T1.5` cycle-free hover signal).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoveredRailPinnedApp {
+    pub app_id: String,
+    pub url: String,
+    pub origin: String,
+    pub scope: sage_workbench_store::PinnedAppScope,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).

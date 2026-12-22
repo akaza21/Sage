@@ -49,17 +49,27 @@ impl KeepAliveState {
     pub(super) fn resolve(
         &mut self,
         tabs: &[KeepAliveTabRef<'_>],
+        pinned_tab_apps: &[(u64, &str)],
         use_seqs: &HashMap<u64, u64>,
     ) -> HashSet<u64> {
         let mut claimed = HashSet::new();
         for rule in &mut self.rules {
             let in_scope =
                 |pid: Option<&str>| rule.project_id.is_none() || rule.project_id.as_deref() == pid;
-            let exact = tabs.iter().find_map(|&(id, pid, url, _)| {
-                (!claimed.contains(&id)
-                    && in_scope(pid)
-                    && url == Some(rule.normalized_url.as_str()))
-                .then_some(id)
+            let by_app_id = tabs.iter().find_map(|&(id, pid, _, orig)| {
+                let bound_app = pinned_tab_apps
+                    .iter()
+                    .any(|&(tid, aid)| tid == id && aid == rule.app_id.as_str());
+                let origin_ok = orig.is_none() || orig == Some(rule.allowed_origin.as_str());
+                (!claimed.contains(&id) && in_scope(pid) && bound_app && origin_ok).then_some(id)
+            });
+            let exact = by_app_id.or_else(|| {
+                tabs.iter().find_map(|&(id, pid, url, _)| {
+                    (!claimed.contains(&id)
+                        && in_scope(pid)
+                        && url == Some(rule.normalized_url.as_str()))
+                    .then_some(id)
+                })
             });
             let sticky = exact.or_else(|| {
                 let bound = rule.bound_tab_id?;

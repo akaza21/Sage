@@ -116,11 +116,12 @@ pub(super) fn render_browser_audio_btn(
 pub(super) fn render_browser_tab_pin_btn(
     bid: u64,
     pin_url: String,
-    is_pinned: bool,
+    matched_app_id: Option<String>,
     group_name: SharedString,
     ent_pin: Entity<AgentRightPane>,
     p: &SagePalette,
 ) -> AnyElement {
+    let is_pinned = matched_app_id.is_some();
     let pin_id = format!("rp-tab-browser-{bid}-pin");
     let icon = Icon::new(if is_pinned {
         AssetIcon::PinOff
@@ -142,7 +143,10 @@ pub(super) fn render_browser_tab_pin_btn(
         p,
         move |cx| {
             let u = pin_url.clone();
-            ent_pin.update(cx, |pane, cx| pane.toggle_browser_tab_pin(bid, u, cx));
+            let app_id = matched_app_id.clone();
+            ent_pin.update(cx, |pane, cx| {
+                pane.toggle_browser_tab_pin(bid, u, app_id, cx)
+            });
         },
     )
     .into_any_element()

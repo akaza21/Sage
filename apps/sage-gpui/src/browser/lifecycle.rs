@@ -176,12 +176,20 @@ impl BrowserTabLifecycle {
     }
 
     pub fn resolve_keep_alive_tabs(&mut self, tabs: &[KeepAliveTabRef<'_>]) {
+        self.resolve_keep_alive_tabs_with_pinned(tabs, &[]);
+    }
+
+    pub fn resolve_keep_alive_tabs_with_pinned(
+        &mut self,
+        tabs: &[KeepAliveTabRef<'_>],
+        pinned_tab_apps: &[(u64, &str)],
+    ) {
         let seqs: HashMap<u64, u64> = self
             .tabs
             .iter()
             .map(|(&id, s)| (id, s.last_used_seq))
             .collect();
-        let claimed = self.keep_alive.resolve(tabs, &seqs);
+        let claimed = self.keep_alive.resolve(tabs, pinned_tab_apps, &seqs);
         for (&id, slot) in &mut self.tabs {
             slot.keep_alive = claimed.contains(&id);
         }

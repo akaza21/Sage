@@ -88,8 +88,9 @@ pub struct AgentRightPane {
     pub(super) file_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
-    pub(super) pinned_apps_project: Option<Option<String>>,
+    pub(super) pinned_apps_requested: Option<(Option<String>, u64)>,
     pub(super) pinned_apps_task: Option<Task<()>>,
+    rail_hover_prewarm: browser_tabs::RailHoverPrewarmState,
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
     new_tab_search: new_tab_lists::NewTabSearchState,
@@ -124,10 +125,14 @@ impl AgentRightPane {
         let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
 
         let subscriptions = vec![
-            cx.on_release(|this, cx| this.browser_hover.drop_all_thumbnails(cx)),
+            cx.on_release(|this, cx| {
+                this.browser_hover.drop_all_thumbnails(cx);
+                this.rail_hover_prewarm.drop_predecoded(cx);
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.dismiss_browser_tab_hover(cx);
+                    this.dismiss_rail_hover_prewarm(cx);
                 }
             }),
             cx.observe_in(&state, window, |this, s, w, cx| {
@@ -244,8 +249,9 @@ impl AgentRightPane {
             file_context_menu: None,
             root_bounds: Default::default(),
             pinned_apps_cache: Vec::new(),
-            pinned_apps_project: None,
+            pinned_apps_requested: None,
             pinned_apps_task: None,
+            rail_hover_prewarm: Default::default(),
             ask_input,
             new_tab_url_input,
             new_tab_search: Default::default(),
@@ -259,6 +265,7 @@ impl AgentRightPane {
             subagent_pane: None,
             _subscriptions: subscriptions,
         };
+        pane.sync_pinned_apps_async(cx);
         if start_on_new_tab {
             pane.probe_dev_servers_async(cx);
         }
@@ -278,6 +285,7 @@ impl AgentRightPane {
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_browser_tabs_lifecycle(window, cx);
+        self.sync_pinned_apps_async(cx);
         self.diff_surface.focus_pending_comment(window, cx);
         if let Some((rid, rel)) = self
             .state
@@ -328,7 +336,6 @@ impl Render for AgentRightPane {
                 .file_tree
                 .sync_for_active_project(&self.state.clone(), cx),
             RightPaneLens::NewTab => {
-                self.sync_pinned_apps_async(cx);
                 self.sync_db_artifacts_async(cx);
             }
             RightPaneLens::Artifacts => self.sync_artifacts_lens(window, cx),

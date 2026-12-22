@@ -2,6 +2,8 @@
 //! atomic single-valued active-tab restore (`L6`/`Y4`), URL deduplication (`P3-13`),
 //! secret-bearing query/fragment stripping (`W9`), and audio/unload state (`BP-0`, `BP-1`, `W7`).
 
+mod pinned;
+
 use gpui::Context;
 
 use crate::browser::lifecycle::{BrowserTabState, MAX_BROWSER_TABS_PER_PROJECT};
@@ -373,6 +375,12 @@ impl WorkbenchState {
             .filter(|u| meta.url.as_deref() != Some(u.as_str()))
         {
             meta.url = Some(u);
+            durable = true;
+        }
+        if let Some(next_pin) = patch.pinned_app_id
+            && meta.pinned_app_id != next_pin
+        {
+            meta.pinned_app_id = next_pin;
             durable = true;
         }
         if let Some(t) = patch
