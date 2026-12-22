@@ -1,0 +1,141 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { cargoFeatureArgs } from "./cargo-features.mjs";
+
+const WORKSPACE_FILE = /^(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml)$/u;
+const SHARED_DATA = /^(?:tests\/|docs\/performance\/)/u;
+const FINDS_CHECKOUT = /CARGO_MANIFEST_DIR/u;
+const RELATIVE_INCLUDE = /\binclude(?:_str|_bytes)?!\s*\(\s*"(\.\.?\/[^"]+)"/gu;
+
+const slashes = (file) => file.replaceAll("\\", "/");
+
+function run(command, args, cwd) {
+  return execFileSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+}
+
+export function changedFiles(repo, base) {
+  const fork = run("git", ["merge-base", base, "HEAD"], repo).trim();
+  const list = (args) => run("git", args, repo).split("\0").filter(Boolean);
+  return [
+    ...new Set([
+      ...list(["diff", "--name-only", "--no-renames", "-z", fork]),
+      ...list(["ls-files", "--others", "--exclude-standard", "-z"]),
+    ]),
+  ].sort();
+}
+
+export function workspaceCrates(repo) {
+  const metadata = JSON.parse(
+    run("cargo", ["metadata", "--format-version", "1", "--locked"], repo),
+  );
+  const root = metadata.workspace_root;
+  const members = new Set(metadata.workspace_members);
+  const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
+  const names = new Map(metadata.packages.map((pkg) => [pkg.id, pkg.name]));
+  return metadata.packages
+    .filter((pkg) => members.has(pkg.id))
+    .map((pkg) => {
+      const dir = path.dirname(pkg.manifest_path);
+      const node = nodes.get(pkg.id);
+      return {
+        name: pkg.name,
+        dir: slashes(path.relative(root, dir)),
+        features: node.features.filter((feature) => feature !== "default"),
+        dependencies: node.deps
+          .filter((dep) => members.has(dep.pkg))
+          .map((dep) => names.get(dep.pkg)),
+        ...outsideReads(root, dir),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function outsideReads(root, dir) {
+  const files = run("git", ["ls-files", "-z", "--", "*.rs"], dir)
+    .split("\0")
+    .filter(Boolean)
+    .map((file) => path.join(dir, file))
+    .filter((file) => existsSync(file));
+  const includes = new Set();
+  let findsCheckout = false;
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    findsCheckout ||= FINDS_CHECKOUT.test(source);
+    for (const [, target] of source.matchAll(RELATIVE_INCLUDE)) {
+      const resolved = path.resolve(path.dirname(file), target);
+      if (path.relative(dir, resolved).startsWith("..")) {
+        includes.add(slashes(path.relative(root, resolved)));
+      }
+    }
+  }
+  return { includes: [...includes].sort(), findsCheckout };
+}
+
+export function selectCrates(files, crates) {
+  const touched = new Set();
+  const all = () => crates.forEach((crate) => touched.add(crate.name));
+  for (const file of files) {
+    const owner = crates.find((crate) => file.startsWith(`${crate.dir}/`));
+    if (
+      WORKSPACE_FILE.test(file) ||
+      (!owner && /^(?:apps|crates)\//u.test(file))
+    )
+      all();
+    if (owner) touched.add(owner.name);
+    for (const crate of crates) {
+      if (
+        crate.includes.includes(file) ||
+        (crate.findsCheckout && SHARED_DATA.test(file))
+      )
+        touched.add(crate.name);
+    }
+  }
+  const reached = new Set(touched);
+  for (const name of reached) {
+    for (const crate of crates) {
+      if (crate.dependencies.includes(name)) reached.add(crate.name);
+    }
+  }
+  return {
+    touched: [...touched].sort(),
+    dependents: [...reached].filter((name) => !touched.has(name)).sort(),
+  };
+}
+
+function packageArgs(names, crates) {
+  const chosen = crates.filter((crate) => names.includes(crate.name));
+  const features = chosen.flatMap((crate) =>
+    crate.features.map((feature) => `${crate.name}/${feature}`),
+  );
+  return [
+    ...chosen.flatMap((crate) => ["-p", crate.name]),
+    ...cargoFeatureArgs(features),
+  ];
+}
+
+export function touchedSteps({ touched, dependents }, crates) {
+  if (touched.length === 0) return [];
+  const check = packageArgs([...touched, ...dependents], crates);
+  return [
+    {
+      name: "rust-check",
+      command: ["cargo", "check", ...check, "--all-targets", "--keep-going"],
+    },
+    {
+      name: "rust-test",
+      command: [
+        "cargo",
+        "test",
+        ...packageArgs(touched, crates),
+        "--no-fail-fast",
+      ],
+    },
+  ];
+}

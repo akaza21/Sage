@@ -165,6 +165,11 @@ pub(super) fn build_settings_subscriptions(
                 }
             },
         ),
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                gpui_base::apply_system_reduce_motion(cx);
+            }
+        }),
         cx.observe(state, |this, _, cx| this.sync_for_state_change(cx)),
         cx.on_app_quit(|this, cx| {
             this.state

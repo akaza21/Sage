@@ -1,11 +1,7 @@
 //! Sidebar popover host (cursor-anchored Chat context menu with cascading `Move` &
 //! `Sidebar enrichment` submenus, Project actions, and Headerless per-provider Usage popovers).
 
-use gpui::{
-    AnyElement, App, ClickEvent, Entity, Hsla, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_component::{Icon, IconName};
+use gpui::{AnyElement, App, Entity, IntoElement, Styled as _, Window, div, px};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
@@ -244,39 +240,6 @@ pub(super) fn render_popover(
         move |cx| close_sb.update(cx, |this, cx| this.close_popover_if_open(cx)),
         cx,
     )
-}
-
-pub(super) fn menu_row(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    tail: &'static str,
-    fg: Hsla,
-    palette: SagePalette,
-    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    crate::popover::popover_menu_row_shell(id, &palette)
-        .h(px(29.0))
-        .gap(px(9.0))
-        .on_click(click)
-        .child(Icon::new(icon).size(px(13.0)).text_color(fg))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(fg)
-                .child(label),
-        )
-        .when(!tail.is_empty(), |d| {
-            d.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_dim)
-                    .child(tail),
-            )
-        })
 }
 
 #[derive(Clone, Copy)]

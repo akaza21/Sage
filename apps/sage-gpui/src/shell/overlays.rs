@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, Window, div, hsla,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, Window,
+    div, hsla, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{IconName, v_flex};
@@ -33,6 +33,7 @@ pub(crate) struct OverlayHost {
     query_input: Entity<InputState>,
     settings_view: Entity<SettingsView>,
     onboarding_view: Entity<OnboardingView>,
+    dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
     quick_open: QuickOpenState,
     chat_search: ChatSearchState,
@@ -69,17 +70,27 @@ impl OverlayHost {
             },
         );
 
+        let dialog_focus = cx.focus_handle();
+        let dialog_sub = cx.on_focus_out(&dialog_focus, window, |this, _, window, cx| {
+            if this.state.read(cx).overlay == Some(ActiveOverlay::ConfirmQuit)
+                && !this.dialog_focus.contains_focused(window, cx)
+            {
+                window.focus(&this.dialog_focus, cx);
+            }
+        });
+
         Self {
             state,
             query_input,
             settings_view,
             onboarding_view,
+            dialog_focus,
             last_overlay: None,
             quick_open: QuickOpenState::new(),
             chat_search: ChatSearchState::new(),
             chat_search_task: None,
             toast_timers: HashMap::new(),
-            _subscriptions: vec![state_sub, input_sub],
+            _subscriptions: vec![state_sub, input_sub, dialog_sub],
         }
     }
 
@@ -147,6 +158,7 @@ impl OverlayHost {
                     self.onboarding_view
                         .update(cx, |v, cx| v.reset_to_step_zero(window, cx));
                 }
+                Some(ActiveOverlay::ConfirmQuit) => window.focus(&self.dialog_focus, cx),
                 _ => {}
             }
         }
@@ -244,8 +256,13 @@ impl OverlayHost {
             ActiveOverlay::ConfirmQuit => {
                 let s = self.state.read(cx);
                 let active = s.active_turn_count().max(s.confirm_quit_active_turns);
-                super::close_guard::render_confirm_quit_modal(&self.state, active, palette)
-                    .into_any_element()
+                super::close_guard::render_confirm_quit_modal(
+                    &self.state,
+                    active,
+                    self.dialog_focus.clone(),
+                    palette,
+                )
+                .into_any_element()
             }
         };
 
