@@ -1,3 +1,5 @@
+mod held_answers;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -11,7 +13,8 @@ use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
 use sage_ui_model::RailAttention;
 
-use super::{HeldAnswer, WorkbenchState};
+pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
+use super::WorkbenchState;
 
 #[derive(Default)]
 pub struct OpenRequests {
@@ -175,7 +178,8 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 state.open_requests.answering.remove(&request_id);
                 if let Err(error) = result {
-                    state.push_toast(format!("Permission failed: {error}"), true);
+                    tracing::warn!(%error, "an answer was refused");
+                    state.push_toast("Your answer wasn't sent. Try again or open the chat.", true);
                 } else {
                     let open = state.open_requests.list.iter();
                     let open = open.filter(|open| open.request_id.as_str() != request_id);
@@ -241,7 +245,7 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn keep_unsent_text(
+    pub(crate) fn keep_unsent_text(
         &mut self,
         chat_id: String,
         text: String,
