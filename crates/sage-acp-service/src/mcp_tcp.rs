@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-pub(crate) const MAX_AUTH_LINE_BYTES: usize = 256;
-pub(crate) const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_AUTH_LINE_BYTES: usize = 256;
+const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct ActiveConnectionGuard {
     active: Arc<AtomicUsize>,
@@ -40,7 +40,7 @@ impl Drop for ActiveConnectionGuard {
     }
 }
 
-pub(crate) fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
+fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
     let mut diff = 0u8;
     for (&lhs, &rhs) in a.iter().zip(b.iter()) {
         diff |= std::hint::black_box(lhs ^ rhs);
@@ -186,11 +186,7 @@ pub(crate) fn run_stdio_tcp_bridge_if_requested(
     std::process::exit(code);
 }
 
-pub(crate) fn run_stdio_tcp_bridge(
-    addr_env: &str,
-    token_env: &str,
-    max_line_bytes: usize,
-) -> io::Result<()> {
+fn run_stdio_tcp_bridge(addr_env: &str, token_env: &str, max_line_bytes: usize) -> io::Result<()> {
     let addr = std::env::var(addr_env)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "missing addr"))?;
     let token = std::env::var(token_env)

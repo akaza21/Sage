@@ -188,12 +188,6 @@ pub(super) struct RuntimeInner {
 }
 
 impl BackendRuntime {
-    pub fn open_default() -> AppResult<Self> {
-        let profile_dir = resolve_profile_dir();
-        std::fs::create_dir_all(&profile_dir)?;
-        Self::open_in(profile_dir)
-    }
-
     pub fn open_in(profile_dir: PathBuf) -> AppResult<Self> {
         std::fs::create_dir_all(&profile_dir)?;
         let tokio = tokio::runtime::Builder::new_multi_thread()

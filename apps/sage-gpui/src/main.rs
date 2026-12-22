@@ -36,7 +36,7 @@ fn main() {
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
 
-    let runtime = match BackendRuntime::open_in(profile_dir.clone()) {
+    let runtime = match BackendRuntime::open_in(profile_dir) {
         Ok(runtime) => runtime,
         Err(err) => {
             logging::report_startup_failure(&logs_dir, &err.to_string());

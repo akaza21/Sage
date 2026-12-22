@@ -1597,21 +1597,29 @@ fn sage_agents_tcp_transport_handles_nine_sequential_reconnects_and_clean_stop()
     let thread = std::thread::spawn(move || host.serve_with_handle(server, serve_handle, || true));
 
     // Bad-token rejection (1-bit-flipped & wrong-length) and 2 s pre-auth timeout parity.
+    let closed = |res: &std::io::Result<usize>| {
+        use std::io::ErrorKind as EK;
+        matches!(res, Ok(0))
+            || matches!(res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe))
+    };
     let mut flipped = token.clone().into_bytes();
     flipped[0] ^= 1;
     for bad in [
         String::from_utf8_lossy(&flipped).into_owned(),
         "short".into(),
     ] {
+        let t0 = std::time::Instant::now();
         let mut s = TcpStream::connect(&addr).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let _ = write!(
             s,
             "{bad}\n{{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}}\n"
         );
-        assert_eq!(
-            BufReader::new(s).read_line(&mut String::new()).unwrap_or(0),
-            0
+        let res = BufReader::new(s).read_line(&mut String::new());
+        let dt = t0.elapsed();
+        assert!(
+            closed(&res) && dt < Duration::from_secs(2),
+            "bad-token peer must close immediately (res={res:?}, dt={dt:?})"
         );
     }
     let t0 = std::time::Instant::now();
@@ -1619,12 +1627,8 @@ fn sage_agents_tcp_transport_handles_nine_sequential_reconnects_and_clean_stop()
     idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let idle_res = BufReader::new(idle).read_line(&mut String::new());
     let dt = t0.elapsed();
-    use std::io::ErrorKind as EK;
     assert!(
-        (matches!(idle_res, Ok(0))
-            || matches!(&idle_res, Err(e) if matches!(e.kind(), EK::ConnectionReset | EK::ConnectionAborted | EK::BrokenPipe)))
-            && dt >= Duration::from_millis(1500)
-            && dt <= Duration::from_secs(4),
+        closed(&idle_res) && dt >= Duration::from_millis(1500) && dt <= Duration::from_secs(4),
         "agents MCP pre-auth timeout must close on 2 s deadline (res={idle_res:?}, dt={dt:?})"
     );
 

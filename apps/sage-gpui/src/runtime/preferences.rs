@@ -39,7 +39,21 @@ pub fn resolve_profile_dir() -> PathBuf {
     if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
         return PathBuf::from(explicit);
     }
-    default_os_sage_profile_dir().unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
+    default_os_sage_profile_dir()
+        .or_else(|| {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(|xdg| PathBuf::from(xdg).join("sage").join("profile"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| {
+                PathBuf::from(h)
+                    .join(".local")
+                    .join("share")
+                    .join("sage")
+                    .join("profile")
+            })
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
 }
 
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
