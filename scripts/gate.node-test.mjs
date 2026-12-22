@@ -130,10 +130,10 @@ test("a changed file selects the crates that own or read it", () => {
 });
 
 test("dependents are checked but not tested, with their workspace features", () => {
-  const files = ["crates/store/src/lib.rs"];
+  const selected = selectCrates(["crates/store/src/lib.rs"], crates);
   const features = ["--features", "store/fixture,store/test-support"];
   const reached = ["-p", "app", "-p", "service", "-p", "store", ...features];
-  assert.deepEqual(touchedSteps(files, crates), [
+  assert.deepEqual(touchedSteps(selected, crates), [
     {
       name: "rust-check",
       command: ["cargo", "check", ...reached, "--all-targets", "--keep-going"],
@@ -143,5 +143,8 @@ test("dependents are checked but not tested, with their workspace features", () 
       command: ["cargo", "test", "-p", "store", ...features, "--no-fail-fast"],
     },
   ]);
-  assert.deepEqual(touchedSteps(["README.md"], crates), []);
+  assert.deepEqual(
+    touchedSteps(selectCrates(["README.md"], crates), crates),
+    [],
+  );
 });

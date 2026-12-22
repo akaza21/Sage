@@ -120,8 +120,7 @@ function packageArgs(names, crates) {
   ];
 }
 
-export function touchedSteps(files, crates) {
-  const { touched, dependents } = selectCrates(files, crates);
+export function touchedSteps({ touched, dependents }, crates) {
   if (touched.length === 0) return [];
   const check = packageArgs([...touched, ...dependents], crates);
   return [

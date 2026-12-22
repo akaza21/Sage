@@ -4,6 +4,7 @@
 //   node scripts/gate.mjs fast     policy, layering, rustfmt, and Clippy
 //   node scripts/gate.mjs changed  fast, plus `cargo test --workspace`
 //   node scripts/gate.mjs full     changed, plus `cargo check --release -p sage-gpui`
+//   node scripts/gate.mjs touched  only the crates changed since --base <branch>
 //
 // Every step writes its output to work/gate-logs/<step>.log (gitignored) and
 // prints one PASS/FAIL line with timing. The process exits non-zero if any
@@ -20,6 +21,7 @@ import { environmentForGateStep } from "./gate-env.mjs";
 import { plans, stepConfiguration } from "./gate-plan.mjs";
 import {
   changedFiles,
+  selectCrates,
   touchedSteps,
   workspaceCrates,
 } from "./touched-crates.mjs";
@@ -66,15 +68,19 @@ function fixedPlan() {
 function touchedPlan() {
   if (!options.base)
     usageError("touched needs --base <branch>, the branch to compare with");
+  let selected;
   let steps;
   try {
-    const files = changedFiles(repo, options.base);
-    steps = touchedSteps(files, workspaceCrates(repo));
+    const crates = workspaceCrates(repo);
+    selected = selectCrates(changedFiles(repo, options.base), crates);
+    steps = touchedSteps(selected, crates);
   } catch (error) {
     return usageError(error.message);
   }
   for (const { name, command } of steps)
     console.log(`${name}: ${command.join(" ")}`);
+  if (selected.dependents.length > 0)
+    console.log(`compiled, not tested: ${selected.dependents.join(", ")}`);
   if (options.list) process.exit(0);
   return steps.map((step) => ({
     ...step,
