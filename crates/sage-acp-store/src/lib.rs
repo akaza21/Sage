@@ -199,7 +199,9 @@ pub use store::store_error::StoreError;
 pub use store::terminal::{apply_session_terminal, apply_turn_terminal};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::test_fixtures;
-pub use store::threads::{ThreadChat, load_thread};
+pub use store::threads::{
+    ListedThread, ThreadChat, ThreadMember, list_threads, load_thread, load_thread_members,
+};
 pub use store::title_attempt::{
     ClaimTiming, TitleAttempt, TitleClaim, apply as apply_title_attempt,
     apply_existing as apply_existing_title, claim as claim_title_attempt,

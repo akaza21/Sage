@@ -328,8 +328,7 @@ pub fn load_chat_status(
     excluded_turn: Option<&str>,
 ) -> Result<ChatStatus, StoreError> {
     let row = connection
-        .query_row(
-            concat!(
+        .prepare_cached(concat!(
                 "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id,t.runtime_epoch FROM chats c LEFT JOIN turns t ON t.id=(
                  SELECT latest.id FROM turns latest
                  WHERE latest.session_id=(SELECT s.id FROM agent_sessions s
@@ -342,7 +341,8 @@ pub fn load_chat_status(
                 crate::store::turn_undo::visible_turn!("latest.session_id", "latest.id"),
                 " ORDER BY latest.ordinal DESC,latest.id DESC LIMIT 1)
                  WHERE c.project_id=?1 AND c.id=?2"
-            ),
+        ))?
+        .query_row(
             params![
                 project_id.as_str(),
                 chat_id.as_str(),
