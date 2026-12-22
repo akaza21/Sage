@@ -397,3 +397,44 @@ pub fn sandbox_fetch_command(
         json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
     ))
 }
+
+pub const MAX_SANDBOX_RETAINED_JPEG_BYTES: usize = 256 * 1024;
+
+/// Retains CDP q90 JPEG bytes strictly for non-error sandboxed HTML artifact frames within the
+/// `256 KiB` cap. Regular browser tabs (`retain_jpeg == false`) always return `None` (`0 B`).
+pub fn retain_sandbox_frame_jpeg(
+    retain_jpeg: bool,
+    is_error_page: bool,
+    bytes: &[u8],
+) -> Option<std::sync::Arc<[u8]>> {
+    (retain_jpeg
+        && !is_error_page
+        && !bytes.is_empty()
+        && bytes.len() <= MAX_SANDBOX_RETAINED_JPEG_BYTES)
+        .then(|| std::sync::Arc::<[u8]>::from(bytes))
+}
+
+/// Samples a 4x4 interior grid to detect uniform solid-color pre-paint frames so transient blank
+/// boot frames do not lock in as cached HTML thumbnails (`A6`).
+pub(super) fn is_uniform_bgra_frame(img: &gpui::RenderImage) -> bool {
+    let (sz, Some(bgra)) = (img.size(0), img.as_bytes(0)) else {
+        return true;
+    };
+    let (w, h) = (u32::from(sz.width) as usize, u32::from(sz.height) as usize);
+    if w < 4 || h < 4 || bgra.len() < w * h * 4 {
+        return true;
+    }
+    let px_at = |x: usize, y: usize| {
+        let o = (y * w + x) * 4;
+        (bgra[o], bgra[o + 1], bgra[o + 2])
+    };
+    let first = px_at(w / 5, h / 5);
+    for gy in 1..=4 {
+        for gx in 1..=4 {
+            if px_at((gx * w) / 5, (gy * h) / 5) != first {
+                return false;
+            }
+        }
+    }
+    true
+}

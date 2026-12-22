@@ -1,52 +1,55 @@
 //! Black-box contracts for `ARTIFACT-INLINE-CARD-1`:
-//! 1. Cross-harness artifact tool card extraction, all 10 artifact kinds (incl. `widget`),
-//!    streaming/truncated JSON fallback, non-grouping (`ToolFamily::Artifact`), and collapsed-turn
-//!    `artifact_id` deduplication keeping latest `vN`.
-//! 2. Click-to-focus routing from an inline card to the exact artifact ID in the right pane even
-//!    with multiple artifacts in the chat or starting from another right-pane lens.
-//! 3. Hard-bounded `HtmlThumbCache` LRU (`8` entries, `256 KiB`/entry, `1.5 MiB` total), theme and
-//!    content-hash invalidation, and per-chat purge.
+//! 1. Cross-harness card extraction, all 10 kinds (incl. `widget`), HTML-only hashing, A9 version
+//!    honesty, `ToolFamily::Artifact` non-grouping, and collapsed-turn `artifact_id` deduplication.
+//! 2. Real GPUI rendered card click-to-focus (exact older artifact ID), collapsed-turn dedupe
+//!    without duplication on expand, and non-active split-pane click routing (`A3`, `A4`).
+//! 3. Bounded `HtmlThumbCache` LRU (`8` entries, `256 KiB`/entry, `1.5 MiB` total), invalidation,
+//!    chat purge, sandbox-only JPEG retention (`retain_jpeg == false` -> `None`), and boot-only
+//!    placeholder gating (`A1`).
 
 use std::fs;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, TestAppContext, px};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::contract::{
-    EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
+    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
     SageProjectId, SageTurnId,
 };
-use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
-use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
+use sage_acp_store::{
+    ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation, TurnProjection,
+};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
-use sage_domain::chat::WorkbenchWindowMode as Mode;
+use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode as Mode};
 use sage_gpui::agent::artifact_card::{
-    ArtifactCardStatus, collect_turn_artifact_cards, extract_artifact_card_model,
-    normalize_artifact_kind,
+    ArtifactCardStatus as St, build_artifact_card_meta_map, collect_turn_artifact_cards,
+    extract_artifact_card_model, normalize_artifact_kind,
 };
 use sage_gpui::agent::artifact_surface::{
     ArtifactOrigin, ChatArtifact, artifact_kind_icon, hash_artifact_text,
 };
 use sage_gpui::agent::transcript_format::{ToolFamily, group_tool_runs, tool_family};
+use sage_gpui::browser::{MAX_SANDBOX_RETAINED_JPEG_BYTES, retain_sandbox_frame_jpeg};
 use sage_gpui::mermaid::viewers::{
     HtmlThumbCache, HtmlThumbKey, MAX_HTML_THUMB_ENTRIES, MAX_HTML_THUMB_ENTRY_BYTES,
-    MAX_HTML_THUMB_TOTAL_BYTES,
+    MAX_HTML_THUMB_TOTAL_BYTES, should_show_boot_placeholder,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+use sage_gpui::state::{LoadedChat, RightPaneLens, WorkbenchState};
+use sage_ui_model::ChatViewModelCache;
+use sage_workbench_store::ToolTurnDisplay;
 
 fn st<const N: usize>(s: &str) -> SafeText<N> {
     SafeText::new("t", s).unwrap()
 }
 
-fn tool_item(
-    id: &str,
-    presentation: ToolPresentation,
-    input: Option<&str>,
-    output: Option<&str>,
-    state: ToolState,
-) -> ItemProjection {
+fn opt<const N: usize>(s: &str) -> Option<SafeText<N>> {
+    (!s.is_empty()).then(|| st(s))
+}
+
+fn item_with(id: &str, state: ToolState, content: ItemContent) -> ItemProjection {
     ItemProjection {
         id: SageItemId::parse(id).unwrap(),
         project_id: SageProjectId::parse("p-1").unwrap(),
@@ -63,141 +66,197 @@ fn tool_item(
         updated_at: 2,
         terminal_at: Some(2),
         revision: EntityRevision::new(1).unwrap(),
-        content: ItemContent::ToolCall {
-            presentation,
-            input_summary: input.map(st),
-            output_summary: output.map(st),
-        },
+        content,
     }
 }
 
-fn mcp(tool: &str, title: Option<&str>) -> ToolPresentation {
-    ToolPresentation::Mcp {
+fn mcp_it(id: &str, tool: &str, inp: &str, out: &str, s: ToolState) -> ItemProjection {
+    let presentation = ToolPresentation::Mcp {
         label: st(tool),
         server_label: st("sage-artifacts"),
         tool_label: st(tool),
-        display_title: title.map(st),
+        display_title: tool.starts_with("MCP ").then(|| st(tool)),
         progress: None,
         read_only: false,
-    }
+    };
+    item_with(
+        id,
+        s,
+        ItemContent::ToolCall {
+            presentation,
+            input_summary: opt(inp),
+            output_summary: opt(out),
+        },
+    )
 }
 
-#[test]
-fn cross_harness_artifact_card_extraction_kinds_grouping_and_dedupe_contracts() {
-    let html_body = "<!doctype html><h1>v2</h1>";
-    let catalog = vec![ChatArtifact {
-        id: "dash".into(),
-        title: "Live Dashboard".into(),
-        kind: "HTML",
-        lang: "html".into(),
-        markdown: html_body.into(),
-        version: 2,
-        version_count: 2,
+fn mk_art(id: &str, title: &str, kind: &'static str, body: &str, v: u32) -> ChatArtifact {
+    ChatArtifact {
+        id: id.into(),
+        title: title.into(),
+        kind,
+        lang: kind.to_ascii_lowercase(),
+        markdown: body.into(),
+        version: v,
+        version_count: v,
         summary: None,
         from_db: true,
         origin: ArtifactOrigin::Db,
         origin_turn: None,
         origin_anchor: None,
-    }];
-    let claude = tool_item(
+    }
+}
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        vcx.run_until_parked();
+    }
+}
+
+fn loaded_chat(
+    rt: &BackendRuntime,
+    pid: &str,
+    cid: &str,
+    items: Vec<ItemProjection>,
+) -> LoadedChat {
+    let mut page = rt.load_chat_page(pid, cid).unwrap();
+    let empty_a = BoundedVec::new("a", Vec::new()).unwrap();
+    let empty_b = BoundedVec::new("b", Vec::new()).unwrap();
+    let turn = TurnProjection {
+        conversation_target: true,
+        attached_context: Vec::new(),
+        session_action: None,
+        command: None,
+        id: SageTurnId::parse("t-1").unwrap(),
+        session_id: SageAgentSessionId::parse("s-1").unwrap(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 1,
+        state: TurnState::Completed,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1,
+        updated_at: 2,
+        terminal_at: Some(2),
+        usage: None,
+        terminal_reason: None,
+        items: BoundedVec::new("items", items).unwrap(),
+        activities: empty_a,
+        browser_operations: empty_b,
+        browser_operations_collapsed: 0,
+        session_activities: Vec::new(),
+    };
+    page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    LoadedChat { page, cache, view }
+}
+
+#[test]
+fn cross_harness_artifact_card_extraction_kinds_grouping_and_dedupe_contracts() {
+    let html = "<!doctype html><h1>v5</h1>";
+    let cat = build_artifact_card_meta_map(&[
+        mk_art("dash", "Live Dashboard", "HTML", html, 5),
+        mk_art("doc", "Design Doc", "Markdown", "# Body", 3),
+    ]);
+    assert_eq!(
+        cat["dash"].html_content_hash,
+        Some(hash_artifact_text(html))
+    );
+    assert_eq!(cat["doc"].html_content_hash, None);
+
+    let c1 = mcp_it(
         "i1",
-        mcp("mcp__sage-artifacts__sage_create_artifact", None),
-        Some(r#"{"id":"dash","title":"Dash","kind":"html","content":"<h1>v1"#),
-        Some(r#"{"id":"dash","title":"Dash","kind":"html","version":1}"#),
+        "mcp__sage-artifacts__sage_create_artifact",
+        r#"{"id":"dash","title":"Dash","kind":"html","content":"<h1>v1"#,
+        r#"{"id":"dash","title":"Dash","kind":"html","version":1}"#,
         ToolState::Completed,
     );
-    let codex = tool_item(
+    let nv = mcp_it(
+        "i1b",
+        "mcp__sage-artifacts__sage_create_artifact",
+        r#"{"id":"dash","title":"Dash","kind":"html"}"#,
+        "",
+        ToolState::Completed,
+    );
+    let cx = mcp_it(
         "i2",
-        mcp("sage-artifacts/sage_update_artifact", None),
-        Some(r#"{"id":"dash","content":"<h1>v2</h1>"}"#),
-        Some(r#"{"artifact_id":"dash","title":"Dash","kind":"html","version":2}"#),
+        "sage-artifacts/sage_update_artifact",
+        r#"{"id":"dash","content":"<h1>v2</h1>"}"#,
+        r#"{"artifact_id":"dash","title":"Dash","kind":"html","version":2}"#,
         ToolState::Completed,
     );
-    let acp = tool_item(
+    let acp = mcp_it(
         "i3",
-        mcp(
-            "MCP Tool sage_patch_artifact",
-            Some("MCP Tool sage_patch_artifact"),
-        ),
-        Some(r#"{"id":"spec","title":"Spec","kind":"markdown"}"#),
-        None,
+        "MCP Tool sage_patch_artifact",
+        r#"{"id":"spec","title":"Spec","kind":"markdown"}"#,
+        "",
         ToolState::InProgress,
     );
-    let pi = tool_item(
+    let pi = item_with(
         "i4",
-        ToolPresentation::Other {
-            label: st("sage_create_artifact"),
-            raw_kind: None,
-        },
-        Some(r#"{"id":"w1","title":"KPI Grid","kind":"widget"}"#),
-        Some(r#"{"id":"w1","title":"KPI Grid","kind":"widget","version":1}"#),
         ToolState::Completed,
+        ItemContent::ToolCall {
+            presentation: ToolPresentation::Other {
+                label: st("sage_create_artifact"),
+                raw_kind: None,
+            },
+            input_summary: opt(r#"{"id":"w1","title":"KPI Grid","kind":"widget"}"#),
+            output_summary: opt(r#"{"id":"w1","title":"KPI Grid","kind":"widget","version":1}"#),
+        },
     );
-    let failed_new = tool_item(
+    let fail = mcp_it(
         "i5",
-        mcp("sage_create_artifact", None),
-        Some(r#"{"title":"Broken","kind":"code"}"#),
-        None,
+        "sage_create_artifact",
+        r#"{"title":"Broken","kind":"code"}"#,
+        "",
         ToolState::Failed,
     );
-    let ro_list = tool_item(
+    let ro1 = mcp_it(
         "i6",
-        mcp("mcp__sage-artifacts__sage_list_artifacts", None),
-        None,
-        Some(r#"{"artifacts":[]}"#),
+        "mcp__sage-artifacts__sage_list_artifacts",
+        "",
+        r#"{"artifacts":[]}"#,
         ToolState::Completed,
     );
-    let ro_read = tool_item(
+    let ro2 = mcp_it(
         "i7",
-        mcp("sage-artifacts/sage_read_artifact", None),
-        Some(r#"{"id":"dash"}"#),
-        None,
+        "sage-artifacts/sage_read_artifact",
+        r#"{"id":"dash"}"#,
+        "",
         ToolState::Completed,
     );
 
-    let m_claude = extract_artifact_card_model(&claude, &catalog).unwrap();
+    let cases = [
+        (&c1, "HTML · v1", St::Completed, true),
+        (&nv, "HTML", St::Completed, true),
+        (&cx, "HTML · Updated to v2", St::Completed, true),
+        (&acp, "Updating…", St::Updating, true),
+        (&pi, "Widget · v1", St::Completed, true),
+        (&fail, "Failed", St::Failed, false),
+    ];
+    for (it, sub, st_v, click) in cases {
+        let m = extract_artifact_card_model(it, &cat).unwrap();
+        assert_eq!(
+            (m.subtitle().as_str(), m.status, m.clickable),
+            (sub, st_v, click)
+        );
+    }
+    let mc = extract_artifact_card_model(&c1, &cat).unwrap();
     assert_eq!(
-        (m_claude.tool_name, m_claude.title.as_str(), m_claude.kind),
-        ("sage_create_artifact", "Live Dashboard", "HTML")
+        (mc.title.as_str(), mc.content_hash),
+        ("Live Dashboard", Some(hash_artifact_text(html)))
     );
-    assert_eq!(
-        (
-            m_claude.subtitle().as_str(),
-            m_claude.content_hash,
-            m_claude.clickable
-        ),
-        ("HTML · v1", Some(hash_artifact_text(html_body)), true)
-    );
-    assert_eq!(
-        extract_artifact_card_model(&codex, &catalog)
-            .unwrap()
-            .subtitle(),
-        "HTML · Updated to v2"
-    );
-    let m_acp = extract_artifact_card_model(&acp, &catalog).unwrap();
-    assert_eq!(
-        (m_acp.status, m_acp.subtitle().as_str()),
-        (ArtifactCardStatus::Updating, "Updating…")
-    );
-    let m_pi = extract_artifact_card_model(&pi, &catalog).unwrap();
-    assert_eq!(
-        (m_pi.kind, m_pi.subtitle().as_str()),
-        ("Widget", "Widget · v1")
-    );
-    let m_fail = extract_artifact_card_model(&failed_new, &catalog).unwrap();
-    assert_eq!(
-        (m_fail.status, m_fail.clickable),
-        (ArtifactCardStatus::Failed, false)
-    );
-
-    for ro in [&ro_list, &ro_read] {
-        assert!(extract_artifact_card_model(ro, &catalog).is_none());
+    for ro in [&ro1, &ro2] {
+        assert!(extract_artifact_card_model(ro, &cat).is_none());
         let ItemContent::ToolCall { presentation, .. } = &ro.content else {
             unreachable!()
         };
         assert_eq!(tool_family(presentation), ToolFamily::Mcp);
     }
-    for (raw, want_kind, want_icon) in [
+    let kinds = [
         ("markdown", "Markdown", AssetIcon::FileText),
         ("code", "Code", AssetIcon::Terminal),
         ("mermaid", "Mermaid", AssetIcon::Layers),
@@ -209,54 +268,61 @@ fn cross_harness_artifact_card_extraction_kinds_grouping_and_dedupe_contracts() 
         ("video", "Video", AssetIcon::Images),
         ("widget", "Widget", AssetIcon::LayoutGrid),
         ("Widget", "Widget", AssetIcon::LayoutGrid),
-    ] {
+    ];
+    for (raw, want_k, want_i) in kinds {
         assert_eq!(
             (normalize_artifact_kind(raw), artifact_kind_icon(raw, "")),
-            (want_kind, want_icon)
+            (want_k, want_i)
         );
     }
-
-    let groups = group_tool_runs(&[&claude, &codex, &ro_list, &ro_read]);
+    let grp: Vec<_> = group_tool_runs(&[&c1, &cx, &ro1, &ro2])
+        .into_iter()
+        .map(|g| (g.family, g.items.len()))
+        .collect();
     assert_eq!(
-        groups
-            .iter()
-            .map(|g| (g.family, g.items.len()))
-            .collect::<Vec<_>>(),
+        grp,
         vec![
             (ToolFamily::Artifact, 1),
             (ToolFamily::Artifact, 1),
             (ToolFamily::Mcp, 2)
         ]
     );
-    let deduped = collect_turn_artifact_cards(&[&claude, &pi, &codex, &failed_new], &catalog);
+    let ded: Vec<_> = collect_turn_artifact_cards(&[&c1, &pi, &cx, &fail], &cat)
+        .into_iter()
+        .map(|(_, m)| (m.artifact_id, m.version))
+        .collect();
     assert_eq!(
-        deduped
-            .iter()
-            .map(|(_, m)| (m.artifact_id.as_deref(), m.version))
-            .collect::<Vec<_>>(),
-        vec![(Some("dash"), Some(2)), (Some("w1"), Some(1))]
+        ded,
+        vec![(Some("dash".into()), Some(2)), (Some("w1".into()), Some(1))]
     );
 }
 
 #[gpui::test]
-fn inline_card_click_focuses_exact_artifact_in_right_pane(cx: &mut TestAppContext) {
+fn rendered_card_click_collapsed_dedupe_and_split_pane_isolation_contracts(
+    cx: &mut TestAppContext,
+) {
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
-    let base = std::env::temp_dir().join(format!("sage-art-focus-{}", uuid::Uuid::new_v4()));
+    let base = std::env::temp_dir().join(format!("sage-art-click-{}", uuid::Uuid::new_v4()));
     let (profile, repo) = (base.join("profile"), base.join("repo"));
     fs::create_dir_all(&profile).unwrap();
     fs::create_dir_all(&repo).unwrap();
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
-    let chat_id = rt.create_chat(&proj.id).unwrap();
-    for (id, title, body, now_ms) in [
-        ("art-old", "Architecture Spec", "# Spec\n\nDetails.", 1000),
-        ("art-new", "Release Notes", "# Notes\n\nShipped.", 2000),
-    ] {
+    let (chat_a, chat_b) = (
+        rt.create_chat(&proj.id).unwrap(),
+        rt.create_chat(&proj.id).unwrap(),
+    );
+    let seed = [
+        (&chat_a, "art-old", "Architecture Spec", "# Old Spec", 1000),
+        (&chat_a, "art-new", "Release Notes", "# Newer Notes", 2000),
+        (&chat_b, "art-b", "Secondary Plan", "# Chat B Plan", 3000),
+    ];
+    for (cid, id, title, body, now_ms) in seed {
         rt.upsert_chat_artifact(&CreateArtifactInput {
             id: id.into(),
             project_id: proj.id.clone(),
-            chat_id: chat_id.clone(),
+            chat_id: cid.clone(),
             turn_id: None,
             title: title.into(),
             kind: ArtifactKind::Markdown,
@@ -268,118 +334,167 @@ fn inline_card_click_focuses_exact_artifact_in_right_pane(cx: &mut TestAppContex
         })
         .unwrap();
     }
+    let page_a = loaded_chat(
+        &rt,
+        &proj.id,
+        &chat_a,
+        vec![
+            mcp_it(
+                "i0",
+                "mcp__sage-artifacts__sage_list_artifacts",
+                "",
+                r#"{"artifacts":[]}"#,
+                ToolState::Completed,
+            ),
+            mcp_it(
+                "i1",
+                "mcp__sage-artifacts__sage_create_artifact",
+                r#"{"id":"art-old","kind":"markdown"}"#,
+                r#"{"id":"art-old","kind":"markdown","version":1}"#,
+                ToolState::Completed,
+            ),
+            mcp_it(
+                "i2",
+                "sage-artifacts/sage_update_artifact",
+                r#"{"id":"art-old"}"#,
+                r#"{"id":"art-old","kind":"markdown","version":2}"#,
+                ToolState::Completed,
+            ),
+            item_with(
+                "i3",
+                ToolState::Completed,
+                ItemContent::Text {
+                    role: TextRole::Assistant,
+                    text: st("Done."),
+                    phase: None,
+                },
+            ),
+        ],
+    );
+    let page_b = loaded_chat(
+        &rt,
+        &proj.id,
+        &chat_b,
+        vec![mcp_it(
+            "ib1",
+            "sage_create_artifact",
+            r#"{"id":"art-b","kind":"markdown"}"#,
+            r#"{"id":"art-b","kind":"markdown","version":1}"#,
+            ToolState::Completed,
+        )],
+    );
+    let (ca, cb) = (chat_a.clone(), chat_b.clone());
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt);
         s.window_mode = Mode::Agent;
-        s.active_project = Some(proj);
-        s.active_chat_id = Some(chat_id);
-        s.right_pane_open = false;
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(ca.clone());
+        s.split_chats = Some(AgentChatSplit {
+            project_id: proj.id.clone(),
+            primary_chat_id: ca.clone(),
+            secondary_chat_id: cb.clone(),
+            split_percent: 50,
+        });
+        (s.sidebar_collapsed, s.overview_open, s.right_pane_open) = (true, false, false);
         s.right_pane_lens = RightPaneLens::Changes;
+        s.transcript_display.tool_turn_display = ToolTurnDisplay::Collapsed;
+        s.chat_pages.insert(ca, page_a);
+        s.chat_pages.insert(cb, page_b);
         s
     });
     let st_win = state.clone();
     let (_v, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st_win, w, cx));
     let wh = vcx.update(|w, _| w.window_handle());
-    vcx.simulate_window_resize(wh, gpui::size(px(1280.0), px(720.0)));
-    state.update(vcx, |s, cx| {
-        s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id("art-old".into())), cx);
-    });
-    for _ in 0..8 {
-        vcx.update(|w, cx| {
-            w.simulate_next_frame(cx);
-            w.draw(cx).clear(cx);
-        });
-        vcx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+    vcx.simulate_window_resize(wh, gpui::size(px(1440.0), px(800.0)));
+    settle(vcx);
+
+    assert!(vcx.debug_bounds("artifact-card-item-primary-i2").is_some());
+    assert!(vcx.debug_bounds("artifact-card-item-primary-i1").is_none());
+    let hdr = vcx
+        .debug_bounds("turn-work-hdr:closed:Worked · 1 action")
+        .expect("work header");
+    vcx.simulate_click(hdr.center(), Modifiers::default());
+    settle(vcx);
+    assert!(vcx.debug_bounds("artifact-card-item-primary-i2").is_some());
+    assert!(vcx.debug_bounds("artifact-card-item-primary-i1").is_none());
+
+    let card_a = vcx
+        .debug_bounds("artifact-card-primary-art-old")
+        .expect("primary card");
+    vcx.simulate_click(card_a.center(), Modifiers::default());
+    settle(vcx);
+    assert!(vcx.debug_bounds("rp-artifact-active-art-old").is_some());
+    assert!(vcx.debug_bounds("rp-artifact-active-art-new").is_none());
+
+    let card_b = vcx
+        .debug_bounds("artifact-card-secondary-art-b")
+        .expect("secondary card");
+    vcx.simulate_click(card_b.center(), Modifiers::default());
+    settle(vcx);
     state.read_with(vcx, |s, _| {
+        assert_eq!(s.active_chat_id.as_deref(), Some(chat_b.as_str()));
         assert!(s.right_pane_open && s.right_pane_lens == RightPaneLens::Artifacts);
-        assert!(s.pending_focus_artifact.is_none());
-        let ids: Vec<_> = s
-            .active_chat_artifact_catalog()
-            .into_iter()
-            .map(|a| a.id)
-            .collect();
-        assert!(ids.contains(&"art-old".to_owned()) && ids.contains(&"art-new".to_owned()));
     });
-    assert!(vcx.debug_bounds("rp-artifact-preview").is_some());
+    assert!(vcx.debug_bounds("rp-artifact-active-art-b").is_some());
     let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
-fn html_thumb_cache_bounds_lru_invalidation_and_chat_purge_contracts() {
-    let mut cache = HtmlThumbCache::default();
-    let key = |chat: &str, art: &str, hash: u64, dark: bool| HtmlThumbKey {
+fn html_thumb_cache_bounds_sandbox_retention_and_boot_placeholder_contracts() {
+    assert!(should_show_boot_placeholder(true, true));
+    assert!(!should_show_boot_placeholder(false, true));
+    assert!(!should_show_boot_placeholder(true, false));
+    let over = vec![1u8; MAX_SANDBOX_RETAINED_JPEG_BYTES + 1];
+    let ret_cases = [
+        (false, false, b"jpeg".as_slice(), false),
+        (true, true, b"jpeg".as_slice(), false),
+        (true, false, &[][..], false),
+        (true, false, over.as_slice(), false),
+        (true, false, b"jpeg".as_slice(), true),
+    ];
+    for (ret, err, buf, want) in ret_cases {
+        assert_eq!(retain_sandbox_frame_jpeg(ret, err, buf).is_some(), want);
+    }
+    let mut c = HtmlThumbCache::default();
+    let k = |chat: &str, art: &str, h: u64, d: bool| HtmlThumbKey {
         chat_id: chat.into(),
         artifact_id: art.into(),
-        content_hash: hash,
-        is_dark: dark,
+        content_hash: h,
+        is_dark: d,
     };
-    assert!(
-        !cache
-            .insert_bytes(key("c1", "a0", 1, true), Arc::from([]), (800, 600))
-            .0
-    );
-    assert!(
-        !cache
-            .insert_bytes(
-                key("c1", "a0", 1, true),
-                Arc::from(vec![0u8; MAX_HTML_THUMB_ENTRY_BYTES + 1]),
-                (800, 600)
-            )
-            .0
-    );
-    assert!(cache.is_empty());
-
+    let ins = |c: &mut HtmlThumbCache, chat: &str, art: &str, h: u64, n: usize| {
+        c.insert_bytes(
+            k(chat, art, h, true),
+            Arc::from(vec![h as u8; n]),
+            (800, 600),
+        )
+        .0
+    };
+    assert!(!ins(&mut c, "c1", "a0", 1, 0));
+    assert!(!ins(&mut c, "c1", "a0", 1, MAX_HTML_THUMB_ENTRY_BYTES + 1));
     for i in 0..MAX_HTML_THUMB_ENTRIES {
-        assert!(
-            cache
-                .insert_bytes(
-                    key("c1", &format!("a{i}"), i as u64, true),
-                    Arc::from(vec![i as u8; 1024]),
-                    (800, 600)
-                )
-                .0
-        );
+        assert!(ins(&mut c, "c1", &format!("a{i}"), i as u64, 1024));
     }
-    assert!(cache.get_jpeg(&key("c1", "a0", 0, true)).is_some());
+    assert!(c.get_jpeg(&k("c1", "a0", 0, true)).is_some());
+    assert!(ins(&mut c, "c1", "a8", 8, 1024));
+    assert_eq!(c.stats().0, MAX_HTML_THUMB_ENTRIES);
+    assert!(c.contains_key(&k("c1", "a0", 0, true)) && !c.contains_key(&k("c1", "a1", 1, true)));
     assert!(
-        cache
-            .insert_bytes(
-                key("c1", "a8", 8, true),
-                Arc::from(vec![8u8; 1024]),
-                (800, 600)
-            )
-            .0
+        !c.contains_key(&k("c1", "a0", 0, false)) && !c.contains_key(&k("c1", "a0", 999, true))
     );
-    assert_eq!(cache.len(), MAX_HTML_THUMB_ENTRIES);
-    assert!(
-        cache.contains_key(&key("c1", "a0", 0, true))
-            && !cache.contains_key(&key("c1", "a1", 1, true))
-    );
-    assert!(cache.peek_jpeg(&key("c1", "a0", 0, false)).is_none());
-    assert!(cache.peek_jpeg(&key("c1", "a0", 999, true)).is_none());
 
-    cache.clear_raw();
+    c.clear_raw();
     let chunk = 250 * 1024;
-    for i in 0..7u8 {
+    for i in 0..7u64 {
         let chat = if i < 4 { "chat-a" } else { "chat-b" };
-        assert!(
-            cache
-                .insert_bytes(
-                    key(chat, &format!("big-{i}"), u64::from(i), true),
-                    Arc::from(vec![i; chunk]),
-                    (1024, 768)
-                )
-                .0
-        );
-        assert!(cache.total_bytes() <= MAX_HTML_THUMB_TOTAL_BYTES);
+        assert!(ins(&mut c, chat, &format!("big-{i}"), i, chunk));
+        assert!(c.stats().1 <= MAX_HTML_THUMB_TOTAL_BYTES);
     }
-    assert_eq!(cache.len(), 6);
-    assert!(!cache.contains_key(&key("chat-a", "big-0", 0, true)));
-    cache.purge_chat_raw("chat-a");
-    assert_eq!((cache.len(), cache.total_bytes()), (3, 3 * chunk));
-    assert!(cache.contains_key(&key("chat-b", "big-4", 4, true)));
-    cache.clear_raw();
-    assert!(cache.is_empty() && cache.total_bytes() == 0);
+    assert_eq!(c.stats().0, 6);
+    assert!(!c.contains_key(&k("chat-a", "big-0", 0, true)));
+    c.purge_chat_raw("chat-a");
+    assert_eq!(c.stats(), (3, 3 * chunk));
+    assert!(c.contains_key(&k("chat-b", "big-4", 4, true)));
+    c.clear_raw();
+    assert_eq!(c.stats(), (0, 0));
 }

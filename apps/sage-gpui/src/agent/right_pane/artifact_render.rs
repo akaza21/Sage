@@ -231,7 +231,9 @@ pub(super) fn render_artifacts(
         }
     });
 
+    let active_sel = format!("rp-artifact-active-{}", sel.id);
     let body_stack = v_flex()
+        .debug_selector(move || active_sel)
         .flex_1()
         .min_h_0()
         .relative()

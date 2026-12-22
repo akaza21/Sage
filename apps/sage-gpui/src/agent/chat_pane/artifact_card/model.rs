@@ -1,5 +1,7 @@
-//! Pure cross-harness artifact tool card extraction, normalization, catalog enrichment, and
-//! collapsed-turn `artifact_id` deduplication (`ARTIFACT-INLINE-CARD-1`).
+//! Pure cross-harness artifact tool card extraction, normalization, HTML-only metadata lookup,
+//! and collapsed-turn `artifact_id` deduplication (`ARTIFACT-INLINE-CARD-1`).
+
+use std::collections::HashMap;
 
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, ItemProjection};
@@ -15,6 +17,39 @@ pub enum ArtifactCardStatus {
     Completed,
     Failed,
     Stopped,
+}
+
+/// Lightweight per-artifact catalog metadata used to enrich inline chat cards without cloning
+/// non-HTML bodies or hashing on every transcript render (`A2`, `A3`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactCardMeta {
+    pub id: String,
+    pub title: String,
+    pub kind: &'static str,
+    pub language: Option<String>,
+    /// Populated strictly for `HTML` artifacts for `HtmlThumbCache` lookup.
+    pub html_content_hash: Option<u64>,
+}
+
+impl ArtifactCardMeta {
+    pub fn from_chat_artifact(art: &ChatArtifact) -> Self {
+        let kind = normalize_artifact_kind(art.kind);
+        let html_content_hash = (kind == "HTML").then(|| hash_artifact_text(&art.markdown));
+        Self {
+            id: art.id.clone(),
+            title: art.title.clone(),
+            kind,
+            language: (!art.lang.trim().is_empty()).then(|| art.lang.clone()),
+            html_content_hash,
+        }
+    }
+}
+
+pub fn build_artifact_card_meta_map(items: &[ChatArtifact]) -> HashMap<String, ArtifactCardMeta> {
+    items
+        .iter()
+        .map(|a| (a.id.clone(), ArtifactCardMeta::from_chat_artifact(a)))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,10 +232,11 @@ fn parse_fields(raw: &str) -> ParsedFields {
     }
 }
 
-/// Extracts a normalized `ArtifactCardModel` from a tool call item, enriching from `catalog`.
+/// Extracts a normalized `ArtifactCardModel` from a tool call item, enriching from per-chat
+/// `catalog` metadata without borrowing a newer catalog version for historical calls (`A9`).
 pub fn extract_artifact_card_model(
     item: &ItemProjection,
-    catalog: &[ChatArtifact],
+    catalog: &HashMap<String, ArtifactCardMeta>,
 ) -> Option<ArtifactCardModel> {
     let ItemContent::ToolCall {
         presentation,
@@ -220,9 +256,7 @@ pub fn extract_artifact_card_model(
         .map(|s| parse_fields(s.as_str()))
         .unwrap_or_default();
     let artifact_id = out.artifact_id.or(inp.artifact_id);
-    let hit = artifact_id
-        .as_deref()
-        .and_then(|id| catalog.iter().find(|a| a.id == id));
+    let hit = artifact_id.as_deref().and_then(|id| catalog.get(id));
     let kind = out
         .kind
         .as_deref()
@@ -230,11 +264,10 @@ pub fn extract_artifact_card_model(
         .or_else(|| hit.map(|a| a.kind))
         .map(normalize_artifact_kind)
         .unwrap_or("Artifact");
-    let language = out.language.or(inp.language).or_else(|| {
-        hit.map(|a| a.lang.as_str())
-            .filter(|l| !l.trim().is_empty())
-            .map(ToOwned::to_owned)
-    });
+    let language = out
+        .language
+        .or(inp.language)
+        .or_else(|| hit.and_then(|a| a.language.clone()));
     let title = hit
         .map(|a| a.title.as_str())
         .filter(|t| !t.trim().is_empty())
@@ -272,8 +305,8 @@ pub fn extract_artifact_card_model(
         title,
         kind,
         language,
-        version: out.version.or_else(|| hit.map(|a| a.version)),
-        content_hash: hit.map(|a| hash_artifact_text(&a.markdown)),
+        version: out.version,
+        content_hash: hit.and_then(|a| a.html_content_hash),
         status,
         clickable,
     })
@@ -283,7 +316,7 @@ pub fn extract_artifact_card_model(
 /// keeping the latest version `vN` produced in that turn.
 pub fn collect_turn_artifact_cards<'a>(
     items: &[&'a ItemProjection],
-    catalog: &[ChatArtifact],
+    catalog: &HashMap<String, ArtifactCardMeta>,
 ) -> Vec<(&'a ItemProjection, ArtifactCardModel)> {
     let mut out: Vec<(&'a ItemProjection, ArtifactCardModel)> = Vec::new();
     for &item in items {

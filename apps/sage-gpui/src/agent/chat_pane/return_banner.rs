@@ -140,6 +140,7 @@ pub(super) fn render_loaded_chat_body(
         newest
     };
     let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
+    pane_ref.sync_artifact_card_cache(chat_id, active_pid, cx);
     let restored_scroll = TranscriptScrollOwner::sync_chat_scroll_memory(
         scope,
         chat_id,

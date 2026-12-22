@@ -23,7 +23,7 @@ pub use csv::{
 pub use html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, SANDBOX_HTTP_CSP,
     SANDBOX_META_CSP, inject_sandbox_csp_with_theme, render_html_preview, sage_theme_tokens_css,
-    validate_html_artifact,
+    should_show_boot_placeholder, validate_html_artifact,
 };
 pub use html_thumb_cache::{
     HtmlThumbCache, HtmlThumbKey, MAX_HTML_THUMB_ENTRIES, MAX_HTML_THUMB_ENTRY_BYTES,

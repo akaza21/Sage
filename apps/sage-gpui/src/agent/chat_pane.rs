@@ -167,6 +167,7 @@ pub(super) struct ChatPane {
     pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     subagent_ctx: subagent_row::SubagentRenderCtx,
+    pub(super) artifact_card_cache: artifact_card::ArtifactCardCatalogCache,
     selection: selection_overlay::ChatSelectionState,
     _subscriptions: Vec<Subscription>,
 }
@@ -268,6 +269,7 @@ impl ChatPane {
             rewind_menu_turn_id: None,
             pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
+            artifact_card_cache: Default::default(),
             selection,
             _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
         }

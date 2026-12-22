@@ -352,6 +352,20 @@ impl BrowserPane {
         matches!(self.surface, EngineSurface::Live(_))
     }
 
+    pub fn is_surface_booting(&self) -> bool {
+        matches!(self.surface, EngineSurface::BlankPage)
+    }
+
+    /// Cheap zero-clone `(dark_mode, is_blank_frame)` metadata for the active sandbox frame.
+    pub fn latest_frame_meta(&self) -> Option<(bool, bool)> {
+        let frame = match &self.surface {
+            EngineSurface::Live(f) => Some(f),
+            _ => self.last_live_frame.as_ref(),
+        }?;
+        frame.jpeg_bytes.as_ref()?;
+        Some((frame.dark_mode, frame.is_blank_frame))
+    }
+
     /// Returns the retained CDP JPEG bytes, CSS viewport dimensions, and rendered theme flag for
     /// sandboxed HTML artifact previews (`None` for regular browser tabs).
     pub fn latest_frame_jpeg(&self) -> Option<(std::sync::Arc<[u8]>, u32, u32, bool)> {

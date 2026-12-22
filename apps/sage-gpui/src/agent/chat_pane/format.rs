@@ -144,13 +144,7 @@ impl ToolFamily {
             Self::Web => plural("Searched the web", "Searched the web"),
             Self::Shell => counted("Ran", "command", "commands"),
             Self::Subagents => counted("Ran", "subagent", "subagents"),
-            Self::Artifact => {
-                if count == 1 {
-                    "1 artifact".to_owned()
-                } else {
-                    format!("{count} artifacts")
-                }
-            }
+            Self::Artifact => "Artifact".to_owned(),
             Self::Mcp => counted("Called", "MCP tool", "MCP tools"),
             Self::Other => counted("Ran", "tool", "tools"),
         }

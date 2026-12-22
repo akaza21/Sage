@@ -112,9 +112,10 @@ pub use shared_host::{
 };
 pub(crate) use target_handle::AdoptedPopupHandle;
 pub use viewport_hygiene::{
-    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, PhysicalViewport,
-    compute_physical_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
-    is_sandbox_request_allowed, prefers_color_scheme_value, sandbox_fetch_command,
+    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode,
+    MAX_SANDBOX_RETAINED_JPEG_BYTES, PhysicalViewport, compute_physical_browser_viewport,
+    desktop_viewport_needs_sync, emulated_color_scheme_params, is_sandbox_request_allowed,
+    prefers_color_scheme_value, retain_sandbox_frame_jpeg, sandbox_fetch_command,
     sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
 

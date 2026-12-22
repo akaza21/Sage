@@ -171,7 +171,6 @@ pub(super) fn render_chronological_turn_rows(
     pane: &Entity<ChatPane>,
 ) -> Vec<(String, AnyElement)> {
     let slot_tag = pane_ref.slot.tag();
-    let artifact_catalog = args.state_snap.active_chat_artifact_catalog();
     let narrow_pane = pane_ref
         .resize_anchor
         .measured_width_px()
@@ -349,7 +348,7 @@ pub(super) fn render_chronological_turn_rows(
             turn_items: proj.items.as_slice(),
             artifact_ctx: ArtifactCardRenderCtx {
                 chat_id: args.props.chat_id,
-                catalog: &artifact_catalog,
+                catalog: Some(pane_ref.artifact_card_cache.entries()),
                 thumb_cache: Some(&args.state_snap.html_thumb_cache),
                 narrow_pane,
             },

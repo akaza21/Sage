@@ -2,14 +2,15 @@
 //! `BrowserPane`. The host pane owns it while the artifact is in Preview and drops it on leave,
 //! which stops the server and releases the sandbox browser (zero idle RAM). Finished page text
 //! selections reach the host through `on_selection` for Copy / Comment / Ask (`PR-06c`).
-//! While Chromium boots on re-open (`BlankPage`), a cached q90 JPEG placeholder paints immediately
-//! (`< 15 ms`) and its GPU texture is dropped the instant frame 1 commits.
+//! While Chromium boots on re-open (`EngineSurface::BlankPage` only), a cached thumbnail paints
+//! immediately (O(1) cached `card_thumb` fallback while full-res JPEG decodes off-thread) and
+//! clears on frame 1 or any error/idle transition.
 
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, ImageSource, IntoElement, ObjectFit, ParentElement as _,
-    RenderImage, Styled as _, Subscription, Window, div, img, prelude::*, px,
+    RenderImage, Styled as _, Subscription, Task, Window, div, img, prelude::*, px,
 };
 use gpui_component::v_flex;
 
@@ -22,6 +23,12 @@ use crate::browser::{BrowserPane, SandboxAnnotationMark, SandboxSelectionHandler
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
+/// Returns `true` only while the sandbox is booting (`BlankPage`) and has a cached thumbnail,
+/// never masking `Error`, `Idle`, or `Live` surfaces (`A1`).
+pub const fn should_show_boot_placeholder(is_booting: bool, has_placeholder: bool) -> bool {
+    is_booting && has_placeholder
+}
+
 /// A running sandboxed preview of one HTML artifact revision.
 pub struct HtmlLivePreview {
     browser: Entity<BrowserPane>,
@@ -29,7 +36,9 @@ pub struct HtmlLivePreview {
     marks_key: u64,
     thumb_key: HtmlThumbKey,
     placeholder_thumb: Option<Arc<RenderImage>>,
-    first_frame_captured: bool,
+    placeholder_owned: bool,
+    captured_theme_dark: Option<bool>,
+    _placeholder_task: Option<Task<()>>,
     _browser_sub: Subscription,
 }
 
@@ -48,20 +57,21 @@ impl HtmlLivePreview {
         thumb_key: HtmlThumbKey,
         state: Entity<WorkbenchState>,
         on_selection: SandboxSelectionHandler,
-        on_live_frame: impl Fn(&mut App) + 'static,
+        on_browser_update: impl Fn(&mut App) + 'static,
+        on_placeholder_decoded: impl Fn(Arc<RenderImage>, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self, String> {
         validate_html_artifact(source)?;
         let dark = state.read(cx).palette().is_dark;
-        let cached_jpeg = state.update(cx, |s, _| {
-            s.html_thumb_cache
+        let (cached_jpeg, fallback_thumb) = state.update(cx, |s, _| {
+            let jpeg = s
+                .html_thumb_cache
                 .get_jpeg(&thumb_key)
-                .map(|(bytes, _)| bytes)
+                .map(|(bytes, _)| bytes);
+            let card = s.html_thumb_cache.card_thumb(&thumb_key);
+            (jpeg, card)
         });
-        let placeholder_thumb = cached_jpeg
-            .as_deref()
-            .and_then(|bytes| decode_jpeg_render_image(bytes, cx.svg_renderer()));
         let server = EphemeralHtmlServer::start(inject_sandbox_csp_with_theme(source, dark))?;
         let (url, token) = (server.url.clone(), server.auth_token.clone());
         let browser =
@@ -73,9 +83,21 @@ impl HtmlLivePreview {
                 b.sync_sandbox_marks(initial_marks);
             }
         });
+        let placeholder_task = cached_jpeg.map(|bytes| {
+            let svg = cx.svg_renderer();
+            cx.spawn(async move |cx| {
+                let decoded = cx
+                    .background_executor()
+                    .spawn(async move { decode_jpeg_render_image(&bytes, svg) })
+                    .await;
+                if let Some(img) = decoded {
+                    cx.update(|cx| on_placeholder_decoded(img, cx));
+                }
+            })
+        });
         let browser_sub = cx.observe(&browser, move |b, cx| {
-            if b.read(cx).is_surface_live() {
-                on_live_frame(cx);
+            if !b.read(cx).is_surface_booting() {
+                on_browser_update(cx);
             }
         });
         Ok(Self {
@@ -83,8 +105,10 @@ impl HtmlLivePreview {
             _server: server,
             marks_key: initial_marks_key,
             thumb_key,
-            placeholder_thumb,
-            first_frame_captured: false,
+            placeholder_thumb: fallback_thumb,
+            placeholder_owned: false,
+            captured_theme_dark: None,
+            _placeholder_task: placeholder_task,
             _browser_sub: browser_sub,
         })
     }
@@ -101,23 +125,51 @@ impl HtmlLivePreview {
         self.browser.read(cx).is_surface_live()
     }
 
+    pub fn is_surface_booting(&self, cx: &App) -> bool {
+        self.browser.read(cx).is_surface_booting()
+    }
+
+    pub fn latest_frame_meta(&self, cx: &App) -> Option<(bool, bool)> {
+        self.browser.read(cx).latest_frame_meta()
+    }
+
     pub fn latest_frame_jpeg(&self, cx: &App) -> Option<(Arc<[u8]>, u32, u32, bool)> {
         self.browser.read(cx).latest_frame_jpeg()
     }
 
-    pub fn first_frame_captured(&self) -> bool {
-        self.first_frame_captured
+    pub const fn captured_theme_dark(&self) -> Option<bool> {
+        self.captured_theme_dark
     }
 
-    pub fn mark_first_frame_captured(&mut self) {
-        self.first_frame_captured = true;
+    pub fn set_captured_theme_dark(&mut self, dark: bool) {
+        self.captured_theme_dark = Some(dark);
     }
 
-    /// Drops the boot placeholder GPU texture once Chromium commits frame 1 or on preview teardown.
-    pub fn clear_placeholder_thumb(&mut self, cx: &mut App) {
-        if let Some(img) = self.placeholder_thumb.take() {
+    /// Attaches an off-thread decoded full-res boot placeholder if still booting; otherwise frees
+    /// the GPU texture immediately (`A7`).
+    pub fn accept_decoded_placeholder(&mut self, img: Arc<RenderImage>, cx: &mut App) -> bool {
+        self._placeholder_task = None;
+        if !self.is_surface_booting(cx) {
+            crate::editor::image_tab::drop_render_image(img, cx);
+            return false;
+        }
+        self.clear_placeholder_thumb(cx);
+        self.placeholder_thumb = Some(img);
+        self.placeholder_owned = true;
+        true
+    }
+
+    /// Drops the boot placeholder (freeing its GPU texture only if owned, never evicting a shared
+    /// `HtmlThumbCache::card_thumb` sprite). Returns `true` if a placeholder was removed.
+    pub fn clear_placeholder_thumb(&mut self, cx: &mut App) -> bool {
+        self._placeholder_task = None;
+        let Some(img) = self.placeholder_thumb.take() else {
+            return false;
+        };
+        if std::mem::take(&mut self.placeholder_owned) {
             crate::editor::image_tab::drop_render_image(img, cx);
         }
+        true
     }
 
     /// Updates persistent annotation marks in the live sandboxed DOM without reloading Chromium.
@@ -129,8 +181,8 @@ impl HtmlLivePreview {
     }
 }
 
-/// Renders the full-height, edge-to-edge live preview (with cached JPEG boot placeholder during
-/// `BlankPage` startup), or why the sandbox refused the HTML.
+/// Renders the full-height, edge-to-edge live preview (with cached boot placeholder strictly during
+/// `EngineSurface::BlankPage` startup), or why the sandbox refused the HTML.
 pub fn render_html_preview(
     id: &str,
     live: Result<&HtmlLivePreview, &str>,
@@ -140,7 +192,10 @@ pub fn render_html_preview(
     let selector = format!("{id}-html-live");
     match live {
         Ok(preview) => {
-            let show_placeholder = !preview.is_surface_live(cx);
+            let show_placeholder = should_show_boot_placeholder(
+                preview.is_surface_booting(cx),
+                preview.placeholder_thumb.is_some(),
+            );
             let placeholder = show_placeholder
                 .then(|| preview.placeholder_thumb.as_ref().map(Arc::clone))
                 .flatten();

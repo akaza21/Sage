@@ -41,16 +41,9 @@ pub struct HtmlThumbCache {
 }
 
 impl HtmlThumbCache {
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub const fn total_bytes(&self) -> usize {
-        self.total_bytes
+    /// Returns `(entry_count, total_jpeg_bytes)` currently retained in the cache.
+    pub fn stats(&self) -> (usize, usize) {
+        (self.entries.len(), self.total_bytes)
     }
 
     pub fn contains_key(&self, key: &HtmlThumbKey) -> bool {
@@ -130,14 +123,6 @@ impl HtmlThumbCache {
         let out = (Arc::clone(&entry.jpeg_bytes), entry.aspect_size);
         self.entries.push_back(entry);
         Some(out)
-    }
-
-    /// Read-only lookup of cached JPEG bytes without mutating LRU order.
-    pub fn peek_jpeg(&self, key: &HtmlThumbKey) -> Option<CachedHtmlJpeg> {
-        self.entries
-            .iter()
-            .find(|e| &e.key == key)
-            .map(|e| (Arc::clone(&e.jpeg_bytes), e.aspect_size))
     }
 
     /// Read-only lookup of the downscaled `112x72` GPU thumbnail for the inline chat card.

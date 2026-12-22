@@ -145,33 +145,34 @@ impl super::AgentRightPane {
         cx.notify();
     }
 
-    /// Applies any queued `PendingArtifactFocus` (from `DiagramCanvas` `Open in Artifacts`).
+    /// Applies any queued `PendingArtifactFocus` (from inline Artifact cards or `DiagramCanvas`).
     pub(super) fn consume_pending_artifact_focus(
         &mut self,
         artifacts: &[ChatArtifact],
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.state.read(cx).pending_focus_artifact.is_none() {
-            return;
-        }
-        if artifacts.is_empty() && self.state.read(cx).overview_artifacts.task.is_some() {
-            return;
-        }
-        let Some(focus) = self
-            .state
-            .update(cx, |s, _| s.pending_focus_artifact.take())
-        else {
-            return;
-        };
-        let found = artifacts.iter().find(|art| match &focus {
-            crate::state::PendingArtifactFocus::Id(id) => art.id == *id,
-            crate::state::PendingArtifactFocus::DiagramSource(src) => {
-                let target = src.trim();
-                !target.is_empty() && art.markdown.trim() == target
+        let found_id = {
+            let s = self.state.read(cx);
+            let Some(focus) = s.pending_focus_artifact.as_ref() else {
+                return;
+            };
+            let hit = artifacts.iter().find(|art| match focus {
+                crate::state::PendingArtifactFocus::Id(id) => art.id == *id,
+                crate::state::PendingArtifactFocus::DiagramSource(src) => {
+                    let target = src.trim();
+                    !target.is_empty() && art.markdown.trim() == target
+                }
+            });
+            if hit.is_none() && s.overview_artifacts.task.is_some() {
+                return;
             }
-        });
-        if let Some(art) = found {
-            self.selected_artifact_id = Some(art.id.clone());
+            hit.map(|art| art.id.clone())
+        };
+        let _ = self
+            .state
+            .update(cx, |s, _| s.pending_focus_artifact.take());
+        if let Some(art_id) = found_id {
+            self.selected_artifact_id = Some(art_id);
             self.artifact_explorer.open = false;
             self.artifact_editor.selected_version = None;
             self.artifact_editor.open_menu = None;
@@ -185,25 +186,60 @@ impl super::AgentRightPane {
         drop_html_live_slot(&mut self.html_live, &self.state, cx);
     }
 
-    /// Invoked when the live HTML sandbox commits a live Chromium frame: immediately drops the
-    /// boot placeholder GPU texture, caches the frame for inline chat cards, and repaints.
+    /// Invoked when the live HTML sandbox leaves `BlankPage` (frame 1, Error, or Idle): clears the
+    /// boot placeholder once, caches the first non-blank frame per theme, and stays a zero-alloc
+    /// no-op on subsequent scroll/hover/screencast updates (`A1`, `A6`).
     pub(super) fn on_html_live_frame_ready(&mut self, cx: &mut gpui::Context<Self>) {
         let Some((_, Ok(preview))) = self.html_live.as_mut() else {
             return;
         };
-        preview.clear_placeholder_thumb(cx);
-        if let Some((jpeg, w, h, frame_dark)) = preview.latest_frame_jpeg(cx) {
-            let mut key = preview.thumb_key().clone();
-            key.is_dark = frame_dark;
-            let already_cached = preview.first_frame_captured()
-                && self.state.read(cx).html_thumb_cache.contains_key(&key);
-            if !already_cached {
-                preview.mark_first_frame_captured();
-                self.state
-                    .update(cx, |s, cx| s.store_html_thumb(key, jpeg, (w, h), cx));
+        if preview.is_surface_booting(cx) {
+            return;
+        }
+        let dropped_placeholder = preview.clear_placeholder_thumb(cx);
+        if !preview.is_surface_live(cx) {
+            if dropped_placeholder {
+                cx.notify();
             }
+            return;
+        }
+        let Some((frame_dark, is_blank_frame)) = preview.latest_frame_meta(cx) else {
+            if dropped_placeholder {
+                cx.notify();
+            }
+            return;
+        };
+        if preview.captured_theme_dark() == Some(frame_dark) || is_blank_frame {
+            if dropped_placeholder {
+                cx.notify();
+            }
+            return;
+        }
+        if let Some((jpeg, w, h, dark)) = preview.latest_frame_jpeg(cx) {
+            let mut key = preview.thumb_key().clone();
+            key.is_dark = dark;
+            preview.set_captured_theme_dark(dark);
+            self.state
+                .update(cx, |s, cx| s.store_html_thumb(key, jpeg, (w, h), cx));
         }
         cx.notify();
+    }
+
+    pub(super) fn on_html_placeholder_decoded(
+        &mut self,
+        slot_key: u64,
+        img: std::sync::Arc<gpui::RenderImage>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some((k, Ok(preview))) = self.html_live.as_mut()
+            && *k == slot_key
+        {
+            if preview.accept_decoded_placeholder(img, cx) {
+                cx.notify();
+            }
+        } else {
+            crate::editor::image_tab::drop_render_image(img, cx);
+        }
     }
 }
 
@@ -248,7 +284,7 @@ pub(super) fn sync_html_live(
         None => drop_html_live_slot(slot, state, cx),
         Some(t) if slot.as_ref().is_some_and(|(k, _)| *k == t.slot_key) => {
             if let Some((_, Ok(preview))) = slot.as_mut() {
-                if preview.is_surface_live(cx) {
+                if !preview.is_surface_booting(cx) {
                     preview.clear_placeholder_thumb(cx);
                 }
                 if preview.marks_key() != t.marks_key {
@@ -275,7 +311,9 @@ pub(super) fn sync_html_live(
                 )
             };
             let sel_pane = pane.clone();
-            let frame_pane = pane;
+            let frame_pane = pane.clone();
+            let ph_pane = pane;
+            let slot_key = t.slot_key;
             let on_selection: SandboxSelectionHandler = Rc::new(move |sel, cx| {
                 let _ = sel_pane.update(cx, |pane, cx| {
                     pane.artifact_annotations.sandbox_copy_text = None;
@@ -308,6 +346,17 @@ pub(super) fn sync_html_live(
             let on_live_frame = move |cx: &mut gpui::App| {
                 let _ = frame_pane.update(cx, |pane, cx| pane.on_html_live_frame_ready(cx));
             };
+            let on_placeholder = move |img: std::sync::Arc<gpui::RenderImage>,
+                                       cx: &mut gpui::App| {
+                if ph_pane
+                    .update(cx, |pane, cx| {
+                        pane.on_html_placeholder_decoded(slot_key, img.clone(), cx);
+                    })
+                    .is_err()
+                {
+                    crate::editor::image_tab::drop_render_image(img, cx);
+                }
+            };
             *slot = Some((
                 t.slot_key,
                 HtmlLivePreview::start(
@@ -318,6 +367,7 @@ pub(super) fn sync_html_live(
                     state.clone(),
                     on_selection,
                     on_live_frame,
+                    on_placeholder,
                     window,
                     cx,
                 ),

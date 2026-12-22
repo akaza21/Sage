@@ -106,10 +106,9 @@ pub(super) fn family_icon(family: ToolFamily) -> Option<AssetIcon> {
         ToolFamily::Explored => Some(AssetIcon::Eye),
         ToolFamily::Edited => Some(AssetIcon::FileDiff),
         ToolFamily::Web => Some(AssetIcon::Globe),
-        ToolFamily::Artifact => Some(AssetIcon::FileText),
         ToolFamily::Mcp => Some(AssetIcon::Plug),
         ToolFamily::Other => Some(AssetIcon::Wrench),
-        ToolFamily::Subagents => None,
+        ToolFamily::Subagents | ToolFamily::Artifact => None,
     }
 }
 
@@ -160,9 +159,10 @@ pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> Strin
                     format!("Running {n} subagents…")
                 }
             }
-            ToolFamily::Artifact => "Updating artifact…".into(),
             ToolFamily::Mcp => format!("Calling {} MCP tools…", group.items.len()),
-            ToolFamily::Other => format!("Running {} tools…", group.items.len()),
+            ToolFamily::Other | ToolFamily::Artifact => {
+                format!("Running {} tools…", group.items.len())
+            }
         };
     }
     if group.family == ToolFamily::Subagents {

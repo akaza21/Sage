@@ -236,6 +236,23 @@ impl WorkbenchState {
         }
     }
 
+    /// Focuses `chat_id` first when clicked from a non-active split pane, then opens the right-pane
+    /// Artifacts lens focused on `focus` so `sync_right_pane_tabs_for_chat` never clobbers it (`A3`).
+    pub fn open_chat_artifact_in_right_pane(
+        &mut self,
+        chat_id: Option<&str>,
+        focus: Option<super::PendingArtifactFocus>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(cid) = chat_id
+            && self.active_chat_id.as_deref() != Some(cid)
+        {
+            self.focus_visible_chat(cid.to_owned(), cx);
+            self.sync_overview_db_artifacts_async(cx);
+        }
+        self.open_artifact_in_right_pane(focus, cx);
+    }
+
     /// Stores a captured HTML artifact q90 JPEG frame in the bounded LRU cache and decodes its
     /// `112x72` inline-card miniature off the UI thread, freeing GPU textures if evicted early.
     pub fn store_html_thumb(

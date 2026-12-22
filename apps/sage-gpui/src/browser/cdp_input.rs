@@ -10,8 +10,6 @@ use serde_json::{Value, json};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
 
-const MAX_RETAINED_JPEG_BYTES: usize = 256 * 1024;
-
 #[derive(Clone)]
 pub(super) struct LiveFrame {
     pub image: Arc<RenderImage>,
@@ -30,6 +28,7 @@ pub(super) struct LiveFrame {
     pub scroll_offset: Option<(f64, f64)>,
     pub nav_gen: u64,
     pub dark_mode: bool,
+    pub is_blank_frame: bool,
 }
 
 impl LiveFrame {
@@ -38,14 +37,16 @@ impl LiveFrame {
         retain_jpeg: bool,
         svg: &SvgRenderer,
     ) -> Result<Self, String> {
-        let jpeg_bytes = (retain_jpeg
-            && !s.is_error_page
-            && !s.image_bytes.is_empty()
-            && s.image_bytes.len() <= MAX_RETAINED_JPEG_BYTES)
-            .then(|| Arc::<[u8]>::from(s.image_bytes.as_slice()));
+        let jpeg_bytes = super::viewport_hygiene::retain_sandbox_frame_jpeg(
+            retain_jpeg,
+            s.is_error_page,
+            &s.image_bytes,
+        );
         let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
             .to_image_data(svg.clone())
             .map_err(|e| format!("Screenshot decode failed: {e}"))?;
+        let is_blank_frame =
+            jpeg_bytes.is_some() && super::viewport_hygiene::is_uniform_bgra_frame(&image);
         let draw_w = s.draw_width.max(1.0);
         let draw_h = s.draw_height.max(1.0);
         let edge_bg = sample_right_edge_bg(&image, s.viewport_width);
@@ -66,6 +67,7 @@ impl LiveFrame {
             scroll_offset: s.scroll_offset,
             nav_gen: s.nav_gen,
             dark_mode: s.dark_mode,
+            is_blank_frame,
         })
     }
 }
