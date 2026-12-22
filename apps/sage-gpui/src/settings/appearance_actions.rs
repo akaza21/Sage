@@ -12,7 +12,7 @@ use super::SettingsView;
 use super::actions::harness_signature;
 use super::curated_themes::CuratedTheme;
 use crate::theme::{apply_sage_theme_preset, sync_appearance_tokens};
-use crate::ui::toast;
+use crate::ui::{apply_reduced_motion, toast};
 
 impl SettingsView {
     pub(super) fn apply_curated_theme(
@@ -91,6 +91,7 @@ impl SettingsView {
         match runtime.settings().set_ui_appearance(next) {
             Ok(saved) => {
                 sync_appearance_tokens(&saved);
+                apply_reduced_motion(saved.reduced_motion, cx);
                 self.ui_appearance = saved;
                 apply_sage_theme_preset(theme, preset, window, cx);
                 self.state.update(cx, |_, cx| cx.notify());
