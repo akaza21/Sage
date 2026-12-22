@@ -104,9 +104,7 @@ impl ChatPane {
             if self.shimmer_task.is_none() {
                 self.shimmer_task = Some(cx.spawn(async move |this, cx| {
                     loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(60))
-                            .await;
+                        super::pending_turn::next_shimmer_frame(cx).await;
                         let keep = this
                             .update(cx, |pane, cx| {
                                 let s = pane.state.read(cx);

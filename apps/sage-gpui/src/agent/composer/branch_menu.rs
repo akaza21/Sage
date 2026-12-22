@@ -293,38 +293,32 @@ pub(super) fn render_branch_popover(
         );
     }
 
-    pop.child(
-        div()
-            .h(px(1.0))
-            .bg(palette.hairline)
-            .my(px(2.0))
-            .mx(px(4.0)),
-    )
-    .child(
-        popover_menu_row_shell(
-            SharedString::from(format!("br-open-git-{slot_tag}")),
-            palette,
-        )
-        .on_click(move |_, _, cx| {
-            ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
-            ed_st.update(cx, |s, cx| {
-                s.editor_rail_tab = EditorRailTab::Git;
-                s.set_window_mode(WorkbenchWindowMode::Editor, cx);
-            });
-        })
+    pop.child(crate::ui::menu_separator(palette))
         .child(
-            Icon::new(AssetIcon::FileDiff)
-                .size(px(13.0))
-                .text_color(palette.text_muted),
+            popover_menu_row_shell(
+                SharedString::from(format!("br-open-git-{slot_tag}")),
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
+                ed_st.update(cx, |s, cx| {
+                    s.editor_rail_tab = EditorRailTab::Git;
+                    s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+                });
+            })
+            .child(
+                Icon::new(AssetIcon::FileDiff)
+                    .size(px(13.0))
+                    .text_color(palette.text_muted),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_body)
+                    .child("Open Source Control in Editor"),
+            ),
         )
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(palette.text_body)
-                .child("Open Source Control in Editor"),
-        ),
-    )
-    .into_any_element()
+        .into_any_element()
 }
 
 fn branch_input_box(
