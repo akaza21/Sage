@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -21,6 +21,24 @@ const UP_NEXT: usize = 3;
 
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
+}
+
+fn text_button(id: &'static str, label: &'static str, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.text_primary;
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .px(px(10.0))
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font_medium()
+        .text_color(palette.text_secondary)
+        .hover(move |s| s.text_color(hover))
+        .focus_visible(move |s| s.text_color(hover))
+        .child(label)
 }
 
 impl NowPage {
@@ -110,6 +128,26 @@ impl NowPage {
         }
     }
 
+    fn can_undo(&self, cx: &Context<Self>) -> bool {
+        !self.state.read(cx).open_requests.held().is_empty()
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let undone = self.state.update(cx, |s, cx| {
+            let last = s.open_requests.held().last()?.request_id().to_owned();
+            s.undo_answer(&last, cx)
+        });
+        let Some(undone) = undone else {
+            return;
+        };
+        self.sync(window, cx);
+        self.bring_to_front(undone.request_id(), window, cx);
+        self.deck_backwards = true;
+        if let (Some(card), Some(text)) = (self.front_card().cloned(), undone.typed_text()) {
+            card.update(cx, |card, cx| card.restore_reply(text, window, cx));
+        }
+    }
+
     pub(super) fn bring_to_front(
         &mut self,
         key: &str,
@@ -140,7 +178,7 @@ impl NowPage {
                 Some(card) => self.render_deck(card, palette),
                 None => self.render_nothing_waiting(palette),
             }))
-            .when(count > 1, |inbox| {
+            .when(count > 1 || self.can_undo(cx), |inbox| {
                 inbox.child(self.render_up_next(palette, cx))
             })
     }
@@ -217,7 +255,7 @@ impl NowPage {
     }
 
     fn render_up_next(&self, palette: &SagePalette, cx: &Context<Self>) -> Div {
-        let (hover, row_hover) = (palette.text_primary, palette.row_hover);
+        let row_hover = palette.row_hover;
         let from = if self.deck_backwards { -32.0 } else { 32.0 };
         let next = self.order.iter().skip(1).take(UP_NEXT);
         let items = next.filter_map(|key| self.model.inbox.iter().find(|item| item.key() == key));
@@ -232,24 +270,24 @@ impl NowPage {
                     .items_center()
                     .text_size(px(12.5))
                     .text_color(palette.text_muted)
-                    .child("Up next")
                     .child(
                         div()
-                            .id("now-skip")
-                            .debug_selector(|| "now-skip".to_owned())
-                            .role(Role::Button)
-                            .aria_label("Skip for now")
-                            .tab_index(0)
-                            .px(px(10.0))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .hover(move |s| s.text_color(hover))
-                            .focus_visible(move |s| s.text_color(hover))
-                            .on_click(cx.listener(|page, _, window, cx| page.skip(window, cx)))
-                            .child("Skip for now"),
-                    ),
+                            .flex_1()
+                            .when(self.order.len() > 1, |label| label.child("Up next")),
+                    )
+                    .when(self.can_undo(cx), |row| {
+                        row.child(
+                            text_button("now-undo", "Undo", palette)
+                                .text_color(palette.accent_text)
+                                .on_click(cx.listener(|page, _, window, cx| page.undo(window, cx))),
+                        )
+                    })
+                    .when(self.order.len() > 1, |row| {
+                        row.child(
+                            text_button("now-skip", "Skip for now", palette)
+                                .on_click(cx.listener(|page, _, window, cx| page.skip(window, cx))),
+                        )
+                    }),
             )
             .child(
                 v_flex()

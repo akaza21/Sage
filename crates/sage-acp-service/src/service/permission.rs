@@ -102,10 +102,9 @@ impl AcpService {
             turn_id.as_str(),
             epoch,
         )
-        .map_err(|_| HostError::RecoveryRequired)?;
-        Ok(payload_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<NormalizedPayload>(json).ok()))
+        .map_err(|_| HostError::RecoveryRequired)?
+        .ok_or(HostError::Intent)?;
+        Ok(serde_json::from_str(&payload_json).ok())
     }
 
     pub fn resolve_permission_decision(
@@ -127,30 +126,26 @@ impl AcpService {
             session_id: session_id.clone(),
             runtime_epoch,
         };
+        let payload = self.pending_permission_payload(&owner, &turn_id, &request_id)?;
         if decision.deny_reason().is_some()
-            && !self
-                .pending_permission_payload(&owner, &turn_id, &request_id)?
-                .is_some_and(|payload| {
-                    matches!(
-                        payload,
-                        NormalizedPayload::PermissionRequest {
-                            accepts_deny_reason: true,
-                            ..
-                        }
-                    )
-                })
+            && !payload.as_ref().is_some_and(|payload| {
+                matches!(
+                    payload,
+                    NormalizedPayload::PermissionRequest {
+                        accepts_deny_reason: true,
+                        ..
+                    }
+                )
+            })
         {
             decision = PermissionDecision::DENY;
         }
         let mut link = None;
         let mut kept_answers = None;
         if decision.resolves_allowed() {
-            let payload = self
-                .pending_permission_payload(&owner, &turn_id, &request_id)?
-                .filter(|payload| admits(&decision, payload));
-            let Some(payload) = payload else {
-                return Err(HostError::Intent);
-            };
+            let payload = payload
+                .filter(|payload| admits(&decision, payload))
+                .ok_or(HostError::Intent)?;
             link = link_to_open(&payload);
             if let (
                 PermissionDecision::Answer(answers),
@@ -167,6 +162,7 @@ impl AcpService {
             .deny_reason()
             .and_then(|r| sage_acp_protocol::contract::SafeText::new("userDenyNote", r).ok());
         let host = self.host_for(&owner).map_err(|_| HostError::Intent)?;
+        host.resolve_permission(owner.clone(), request_id.clone(), PermissionDecision::Ask)?;
         let label = decision.label();
         tracing::info!(
             acp_request_resolved = request_id.as_str(),
@@ -201,7 +197,9 @@ impl AcpService {
             )
             .and_then(|ticket| ticket.blocking_committed())
             .map_err(|_| HostError::RecoveryRequired)?;
-        host.resolve_permission(owner, request_id.clone(), decision)?;
+        if decision != PermissionDecision::Ask {
+            host.resolve_permission(owner, request_id.clone(), decision)?;
+        }
         if let Some(url) = link
             && self
                 .app_host()

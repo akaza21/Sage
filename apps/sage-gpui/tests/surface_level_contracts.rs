@@ -193,11 +193,10 @@ fn a_new_thread_from_now_stays_there_unless_asked_to_open(cx: &mut TestAppContex
     let mut bench = open_bench(cx);
     let state = bench.state.clone();
     state.update(bench.vcx, |s, cx| {
-        s.harnesses = serde_json::from_value(serde_json::json!([{
-            "id": "test-harness", "name": "Test", "description": "", "installState": "available",
-            "source": "builtin", "transport": "acp", "bindingId": "test-binding"
-        }]))
-        .unwrap();
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+        }
         s.set_window_mode(WorkbenchWindowMode::Surface, cx);
     });
     bench.settle();

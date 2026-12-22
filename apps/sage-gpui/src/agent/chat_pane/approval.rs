@@ -43,7 +43,7 @@ pub(crate) fn is_plan_approval_card(is_plan_approval: bool, summary: &str) -> bo
 }
 
 /// Strips a redundant `"Ready to code?\n\n"` header prefix from `ExitPlanMode` summaries.
-pub(super) fn extract_plan_markdown_body(summary: &str) -> &str {
+pub(crate) fn extract_plan_markdown_body(summary: &str) -> &str {
     let trimmed = summary.trim();
     for prefix in ["Ready to code?\n\n", "Ready to code?\n"] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
@@ -212,7 +212,18 @@ pub(super) fn resolve_permission_clearing(
         .detach();
 }
 
-pub(crate) fn deny_and_send_alternative(
+pub(crate) fn deny_with_instruction(
+    accepts_deny_reason: bool,
+    instruction: String,
+) -> (PermissionDecision, Option<String>) {
+    if accepts_deny_reason && let Ok(Some(reason)) = DenyReason::parse(&instruction) {
+        (PermissionDecision::Deny(Some(reason)), None)
+    } else {
+        (PermissionDecision::DENY, Some(instruction))
+    }
+}
+
+pub(super) fn deny_and_send_alternative(
     state: &Entity<WorkbenchState>,
     target: &PermissionTarget,
     alt_input: &Entity<InputState>,
@@ -223,13 +234,7 @@ pub(crate) fn deny_and_send_alternative(
     if instruction.is_empty() {
         return;
     }
-    let (decision, follow_up) = if target.accepts_deny_reason
-        && let Ok(Some(reason)) = DenyReason::parse(&instruction)
-    {
-        (PermissionDecision::Deny(Some(reason)), None)
-    } else {
-        (PermissionDecision::DENY, Some(instruction))
-    };
+    let (decision, follow_up) = deny_with_instruction(target.accepts_deny_reason, instruction);
     resolve_permission_clearing(
         state,
         target,

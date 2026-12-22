@@ -1,7 +1,7 @@
 //! Agent Mode chat pane (`sage-ui-refresh` `C01`, `C09–C14`): entity, Find cache, render root.
 
 pub mod annotations;
-mod approval;
+pub(crate) mod approval;
 mod approval_card;
 mod approval_ui;
 pub mod artifact_card;
@@ -70,10 +70,7 @@ use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
-pub(crate) use self::approval::{
-    build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
-    is_plan_approval_card,
-};
+pub(crate) use self::approval::{is_hidden_command_summary, is_plan_approval_card};
 pub use self::approval_ui::format_resolved_approval_summary;
 pub(crate) use self::approval_ui::render_question_url_row;
 pub(crate) use self::draft::STARTER_PROMPTS;

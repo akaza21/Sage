@@ -246,8 +246,10 @@ impl WorkbenchView {
         })
         .detach();
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            this.state
-                .update(cx, |s, _| s.flush_browser_tab_persistence());
+            this.state.update(cx, |s, _| {
+                s.send_held_answers_before_quit();
+                s.flush_browser_tab_persistence();
+            });
             async {}
         });
 

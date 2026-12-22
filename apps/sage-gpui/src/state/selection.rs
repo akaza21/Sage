@@ -3,11 +3,11 @@
 
 use gpui::Context;
 use sage_acp_protocol::session_config::ConfigKind;
+use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::{
-    ChatComposerSelection, DRAFT_CHAT_KEY, LoadedChat, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY,
-    WorkbenchState,
+    ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
 };
 
 impl WorkbenchState {
@@ -28,7 +28,7 @@ impl WorkbenchState {
             }
         } else if chat_key != DRAFT_CHAT_KEY {
             if let Some(loaded) = self.chat_pages.get(chat_key)
-                && let Some(seeded) = self.selection_from_loaded_chat(loaded, false)
+                && let Some(seeded) = self.selection_from_page(&loaded.page, false)
             {
                 return seeded;
             }
@@ -59,46 +59,36 @@ impl WorkbenchState {
         let seeded = self
             .chat_pages
             .get(chat_id)
-            .and_then(|loaded| self.selection_from_loaded_chat(loaded, true))
+            .and_then(|loaded| self.selection_from_page(&loaded.page, true))
             .or_else(|| self.selection_from_rail_binding(chat_id, true));
         if let Some(seeded) = seeded {
             self.insert_chat_selection(chat_id.to_owned(), seeded);
         }
     }
 
-    fn selection_from_loaded_chat(
+    pub(super) fn selection_from_page(
         &self,
-        loaded: &LoadedChat,
+        page: &AcpChatPage,
         read_persisted: bool,
     ) -> Option<ChatComposerSelection> {
-        let session = loaded
-            .page
+        let sessions = page.sessions.as_slice();
+        let session = page
             .current_session_id
             .as_ref()
-            .and_then(|sid| {
-                loaded
-                    .page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|s| &s.id == sid)
-            })
-            .or_else(|| loaded.page.sessions.as_slice().last())?;
+            .and_then(|sid| sessions.iter().find(|s| &s.id == sid))
+            .or_else(|| sessions.last())?;
         let harness_id = super::composer::resolve_harness_id_for_binding(
             &self.harnesses,
             session.binding_id.as_str(),
         );
         let mut model_id = session.model_id.as_ref().map(|m| m.as_str().to_owned());
         let mut effort: Option<String> = None;
-        if let Some(opts) = loaded
-            .page
+        if let Some(opts) = page
             .session_config
             .as_ref()
             .map(|c| c.config.config_options.as_slice())
             .or_else(|| {
-                loaded
-                    .page
-                    .restored_session_config
+                page.restored_session_config
                     .as_ref()
                     .map(|c| c.config.config_options.as_slice())
             })
@@ -128,10 +118,7 @@ impl WorkbenchState {
         }
         let access_mode = read_persisted
             .then(|| {
-                self.persisted_access_mode_for(
-                    Some(session.id.as_str()),
-                    loaded.page.chat_id.as_str(),
-                )
+                self.persisted_access_mode_for(Some(session.id.as_str()), page.chat_id.as_str())
             })
             .flatten();
         Some(ChatComposerSelection {

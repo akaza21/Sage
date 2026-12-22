@@ -10,14 +10,13 @@ use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::ItemContent;
-use sage_ui_model::HarnessMark;
 
-use super::{InboxCard, question, single_choice};
+use super::{InboxCard, form, question};
 use crate::agent::{
     is_hidden_command_summary, is_plan_approval_card, render_approval_summary_body,
     render_question_url_row,
 };
-use crate::surface::now::model::{InboxItem, question_title};
+use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
@@ -60,9 +59,9 @@ impl InboxCard {
                             .child(format!("{} · {device}", thread.project)),
                     )
                     .children(
-                        thread
-                            .brand
-                            .map(|brand| harness_mark(&HarnessMark::Brand(brand), 12.0, palette)),
+                        self.item
+                            .mark()
+                            .map(|mark| harness_mark(&mark, 12.0, palette)),
                     ),
             )
             .child(open_in_agent("now-card-open", &self.state, thread, palette))
@@ -111,7 +110,7 @@ impl InboxCard {
     }
 
     fn render_form(&self, palette: &SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let form = question(&self.item).filter(|form| single_choice(form).is_none());
+        let form = form(&self.item);
         let key = self.item.key().to_owned();
         let questions = form.map_or(&[][..], |form| form.questions.as_slice());
         let several = questions.len() > 1;
@@ -132,7 +131,11 @@ impl InboxCard {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(palette.text_primary)
-                                .child(question_title(question)),
+                                .child({
+                                    let asked = question.question.as_str().trim();
+                                    let header = question.header.as_str().trim();
+                                    if asked.is_empty() { header } else { asked }.to_owned()
+                                }),
                         )
                     })
                     .children(options.iter().map(|option| {
@@ -174,14 +177,8 @@ impl InboxCard {
         palette: &SagePalette,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let hidden_command = matches!(
-            &self.item,
-            InboxItem::Request { request, .. } if matches!(
-                &request.item.content,
-                ItemContent::PermissionRequest { summary, .. }
-                    if is_hidden_command_summary(summary.as_str())
-            )
-        );
+        let suggests_first = !matches!(&self.item, InboxItem::Request { card, .. } if !card.suggests_first)
+            || !self.answers_by_number();
         let numbered = self.answers_by_number();
         v_flex()
             .id("now-choices")
@@ -189,7 +186,7 @@ impl InboxCard {
             .overflow_y_scroll()
             .gap(px(6.0))
             .children(self.choices.iter().enumerate().map(|(index, choice)| {
-                let primary = index == 0 && !hidden_command;
+                let primary = index == 0 && suggests_first;
                 let badge = if self.chosen == Some(index) {
                     Some(tick(if primary {
                         palette.text_inverse
@@ -382,7 +379,7 @@ impl Render for InboxCard {
                 card.child(div().mt(px(14.0)).child(self.render_form(&palette, cx)))
             })
             .child(div().mt(px(14.0)).child(self.render_choices(&palette, cx)))
-            .when(self.takes_reply(cx), |card| {
+            .when(self.answers_by_number(), |card| {
                 card.child(self.render_reply(&palette, cx))
             })
             .when(question(&self.item).is_some(), |card| {
@@ -402,7 +399,7 @@ impl Render for InboxCard {
                             .child("Dismiss question")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if this.sending.is_none() {
-                                    this.send(PermissionDecision::DENY, None, cx);
+                                    this.send(PermissionDecision::DENY, None, None, cx);
                                 }
                             })),
                     ),

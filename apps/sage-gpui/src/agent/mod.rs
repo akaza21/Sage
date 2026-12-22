@@ -42,9 +42,8 @@ pub use self::chat_pane::{
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
 pub(crate) use self::chat_pane::{
-    STARTER_PROMPTS, build_approval_options_for_request, deny_and_send_alternative,
-    is_hidden_command_summary, is_plan_approval_card, render_approval_summary_body,
-    render_question_url_row,
+    STARTER_PROMPTS, is_hidden_command_summary, is_plan_approval_card,
+    render_approval_summary_body, render_question_url_row,
 };
 pub(crate) use self::composer::ComposerView;
 pub use self::composer::dispatch::resolve_composer_slash_commands;

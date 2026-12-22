@@ -1,16 +1,18 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use sage_acp_protocol::intent::user_input::UserInputQuestion;
-use sage_acp_store::{ItemContent, OpenRequest};
+use sage_acp_service::SubthreadView;
+use sage_acp_store::OpenRequest;
 use sage_core::text::clip_utf8;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
-use sage_ui_model::SubagentUiState;
+use sage_ui_model::{HarnessMark, SubagentUiState};
 
-use crate::agent::{chat_brands, is_chat_unread, is_plan_approval_card, resolve_chat_brand};
+use crate::agent::{chat_brands, is_chat_unread, resolve_chat_brand};
+use crate::requests::RequestCard;
 use crate::shell::{clean_search_snippet_markdown, display_chat_title};
-use crate::state::{MAX_THREADS, PermissionTarget, WorkbenchState, is_unsent_key};
+use crate::state::{MAX_THREADS, ThreadSummary, WorkbenchState, is_unsent_key};
 use crate::ui::Status;
 
 const MAX_LINE_BYTES: usize = 240;
@@ -33,6 +35,7 @@ pub(super) struct ThreadRow {
 pub(super) enum InboxItem {
     Request {
         request: OpenRequest,
+        card: RequestCard,
         thread: ThreadRow,
     },
     Result(ThreadRow),
@@ -41,7 +44,7 @@ pub(super) enum InboxItem {
 impl InboxItem {
     pub(super) fn key(&self) -> &str {
         match self {
-            Self::Request { request, .. } => request.item.id.as_str(),
+            Self::Request { request, .. } => request.request_id.as_str(),
             Self::Result(thread) => &thread.id,
         }
     }
@@ -54,9 +57,16 @@ impl InboxItem {
 
     pub(super) fn headline(&self) -> String {
         match self {
-            Self::Request { request, .. } => request_title(request),
+            Self::Request { card, .. } => card.question.clone(),
             Self::Result(thread) if thread.line.is_empty() => thread.title.clone(),
             Self::Result(thread) => thread.line.clone(),
+        }
+    }
+
+    pub(super) fn mark(&self) -> Option<HarnessMark> {
+        match self {
+            Self::Request { card, .. } => Some(card.mark.clone()),
+            Self::Result(thread) => thread.brand.map(HarnessMark::Brand),
         }
     }
 
@@ -94,8 +104,6 @@ impl NowModel {
             ..Self::default()
         };
         let brands = chat_brands(s);
-        let requests = s.open_requests.list();
-        let mut threads: HashMap<&str, ThreadRow> = HashMap::new();
         for (project, chat) in recent_threads(s) {
             let summary = s.thread_summary(&chat.id);
             let error = s.thread_load_error(&chat.id);
@@ -150,10 +158,7 @@ impl NowModel {
                         .delegated_subagents
                         .iter()
                         .map(|subagent| {
-                            let state = SubagentUiState::from_sagerun(
-                                subagent.state.as_str(),
-                                subagent.wait_reason.map(|reason| reason.as_str()),
-                            );
+                            let state = subagent_state(subagent);
                             (subagent.subthread_id.clone(), subagent.title.clone(), state)
                         })
                         .filter(|(_, _, state)| state.is_active())
@@ -173,9 +178,13 @@ impl NowModel {
             });
             match status {
                 Status::Running => model.running.push(row),
-                Status::NeedsInput => {
-                    threads.insert(&chat.id, row);
+                Status::NeedsInput if waits_to_start_subagent(summary) => {
+                    model.inbox.push(InboxItem::Result(ThreadRow {
+                        line: "Wants to start a subagent. Open it to answer.".to_owned(),
+                        ..row
+                    }));
                 }
+                Status::NeedsInput => {}
                 Status::Review | Status::Failed if unread || send_error.is_some() => {
                     model.inbox.push(InboxItem::Result(row));
                 }
@@ -205,20 +214,26 @@ impl NowModel {
         model.running.sort_by_key(|row| Reverse(row.at));
         model.results.sort_by_key(|row| Reverse(row.at));
         model.inbox.sort_by_key(|item| Reverse(item.at()));
-        let mut waiting: Vec<InboxItem> = requests
-            .iter()
-            .filter(|request| PermissionTarget::from_item(&request.item).is_some())
-            .map(|request| {
-                let thread_id = request.thread_chat_id.as_str();
-                InboxItem::Request {
-                    request: request.clone(),
-                    thread: threads
-                        .get(thread_id)
-                        .cloned()
-                        .unwrap_or_else(|| unlisted_thread(s, request)),
-                }
+        let waiting = s.open_requests.waiting().filter_map(|request| {
+            let card = RequestCard::new(s, request)?;
+            let thread = ThreadRow {
+                id: request.thread_chat_id.as_str().to_owned(),
+                project_id: Some(request.item.project_id.as_str().to_owned()),
+                project: card.project.clone().unwrap_or_else(no_project),
+                title: card.title.clone(),
+                line: String::new(),
+                brand: None,
+                status: Status::NeedsInput,
+                at: Some(request.item.created_at),
+                subagents: Vec::new(),
+            };
+            Some(InboxItem::Request {
+                request: request.clone(),
+                card,
+                thread,
             })
-            .collect();
+        });
+        let mut waiting: Vec<_> = waiting.collect();
         waiting.sort_by_key(InboxItem::at);
         waiting.append(&mut model.inbox);
         model.inbox = waiting;
@@ -262,31 +277,27 @@ fn project_name(s: &WorkbenchState, project_id: &str) -> String {
     s.projects
         .iter()
         .find(|project| project.id == project_id)
-        .map_or_else(|| "No project".to_owned(), |project| project.name.clone())
+        .map_or_else(no_project, |project| project.name.clone())
 }
 
-fn unlisted_thread(s: &WorkbenchState, request: &OpenRequest) -> ThreadRow {
-    let project_id = request.item.project_id.as_str();
-    let id = request.thread_chat_id.as_str();
-    let title = s
-        .all_chat_containers()
-        .flat_map(|project| &project.rail_chats)
-        .find(|chat| chat.id == id)
-        .map_or_else(
-            || "Older thread".to_owned(),
-            |chat| display_chat_title(&chat.title),
-        );
-    ThreadRow {
-        id: id.to_owned(),
-        project_id: Some(project_id.to_owned()),
-        project: project_name(s, project_id),
-        title,
-        line: String::new(),
-        brand: None,
-        status: Status::NeedsInput,
-        at: Some(request.item.created_at),
-        subagents: Vec::new(),
-    }
+fn no_project() -> String {
+    "No project".to_owned()
+}
+
+fn waits_to_start_subagent(summary: Option<&Arc<ThreadSummary>>) -> bool {
+    summary.is_some_and(|summary| {
+        summary
+            .delegated_subagents
+            .iter()
+            .any(|subagent| subagent_state(subagent) == SubagentUiState::WaitingSpawnApproval)
+    })
+}
+
+fn subagent_state(subagent: &SubthreadView) -> SubagentUiState {
+    SubagentUiState::from_sagerun(
+        subagent.state.as_str(),
+        subagent.wait_reason.map(|reason| reason.as_str()),
+    )
 }
 
 fn subagent_status(state: SubagentUiState) -> Status {
@@ -304,42 +315,4 @@ fn first_line(text: &str) -> String {
     let line = start.lines().find(|line| !line.trim().is_empty());
     let clean = clean_search_snippet_markdown(line.unwrap_or_default());
     clip_utf8(&clean, MAX_LINE_BYTES).to_owned()
-}
-
-fn request_title(request: &OpenRequest) -> String {
-    let ItemContent::PermissionRequest {
-        label,
-        summary,
-        user_input,
-        is_plan_approval,
-        ..
-    } = &request.item.content
-    else {
-        return String::new();
-    };
-    let label = label.as_str().trim();
-    let asked = user_input.as_ref().filter(|input| !input.is_confirmation());
-    if let Some(input) = asked {
-        return match input.questions.as_slice() {
-            [only] => question_title(only),
-            _ if label.is_empty() => "Question from agent".to_owned(),
-            _ => label.to_owned(),
-        };
-    }
-    if is_plan_approval_card(*is_plan_approval, summary.as_str()) {
-        "Review plan".to_owned()
-    } else if label.is_empty() {
-        "Allow this action?".to_owned()
-    } else {
-        label.to_owned()
-    }
-}
-
-pub(super) fn question_title(question: &UserInputQuestion) -> String {
-    [question.question.as_str(), question.header.as_str()]
-        .into_iter()
-        .map(str::trim)
-        .find(|text| !text.is_empty())
-        .unwrap_or("Question from agent")
-        .to_owned()
 }
