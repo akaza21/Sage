@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
+use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus, SubagentUiState};
 
 use crate::theme::SagePalette;
 
@@ -30,6 +30,21 @@ impl Status {
             Some(RailSessionStatus::Failed) => Self::Failed,
             Some(RailSessionStatus::Interrupted) => Self::Interrupted,
             Some(RailSessionStatus::Idle | RailSessionStatus::Complete) | None => Self::Review,
+        }
+    }
+
+    pub const fn of_subagent(state: SubagentUiState) -> Self {
+        match state {
+            SubagentUiState::WaitingApproval
+            | SubagentUiState::WaitingInput
+            | SubagentUiState::WaitingSpawnApproval => Self::NeedsInput,
+            SubagentUiState::Starting | SubagentUiState::Running => Self::Running,
+            SubagentUiState::Queued => Self::Waiting,
+            SubagentUiState::Completed => Self::Done,
+            SubagentUiState::Failed | SubagentUiState::TimedOut | SubagentUiState::Orphaned => {
+                Self::Failed
+            }
+            SubagentUiState::Cancelled | SubagentUiState::Unknown => Self::Interrupted,
         }
     }
 

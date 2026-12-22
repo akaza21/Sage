@@ -4,6 +4,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{PermissionTarget, WorkbenchState, open_request_attention};
 use sage_gpui::ui::Status;
@@ -291,6 +292,20 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
         assert!(!s.chat_pages.contains_key(&fork));
     });
     assert_eq!(result(cx).as_deref(), Some("Second"));
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Surface;
+        s.ensure_thread_list(cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        let rows = s.thread_list().rows();
+        let row = rows.iter().find(|row| row.thread.thread_id == root);
+        let row = row.expect("listed");
+        assert_eq!(s.listed_thread_status(row), s.thread_status(&root));
+        assert_eq!(row.chat_ids, s.thread_summary(&root).unwrap().chat_ids);
+        assert!(rows.iter().any(|row| row.thread.thread_id == unrelated));
+        assert!(!rows.iter().any(|row| row.thread.thread_id == fork));
+    });
 
     seed_item(&rt, &fork, &fork_ids, "completed", &text("Third"), 50);
     state.update(cx, |s, cx| {

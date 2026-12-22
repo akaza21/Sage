@@ -85,7 +85,7 @@ pub use pending_send::{
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
-pub use threads::{ThreadResult, ThreadSummary};
+pub use threads::{ThreadList, ThreadResult, ThreadRow, ThreadSummary};
 pub use types::*;
 pub use voice_ops::{
     AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
