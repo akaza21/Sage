@@ -2,8 +2,7 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -16,7 +15,7 @@ use crate::theme::SagePalette;
 use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
-use crate::ui::ghost_icon_button;
+use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
 
 pub(super) fn render_other_projects_popover(
     dock: &TerminalDock,
@@ -157,7 +156,7 @@ pub(super) fn render_context_menu(
     let placed = clamp_popover_rect(PopoverPlacement {
         anchor: PopoverAnchor::Cursor(f32::from(pos.x), f32::from(pos.y)),
         width: 204.0,
-        height: 136.0,
+        height: 117.0,
         viewport_w: f32::from(geom.size.width),
         viewport_h: f32::from(geom.size.height),
         container_origin: (0.0, 0.0),
@@ -168,106 +167,58 @@ pub(super) fn render_context_menu(
         gap_below: 0.0,
     });
     let (left, top) = (placed.left, placed.top);
-    let hover = palette.row_hover;
+    let item = |id: &'static str, label: &'static str, icon: Option<IconName>| {
+        let row = MenuRow::new(id, label).disabled(!has_tab);
+        match icon {
+            Some(icon) => row.icon(icon),
+            None => row,
+        }
+    };
 
-    let item =
-        |id: &'static str, label: &'static str, shortcut: &'static str, icon: Option<IconName>| {
-            h_flex()
-                .id(id)
-                .h(px(26.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_between()
-                .cursor_pointer()
-                .text_size(px(12.0))
-                .text_color(if has_tab {
-                    palette.text_primary
-                } else {
-                    palette.text_dim
-                })
-                .when(has_tab, |el| el.hover(move |s| s.bg(hover)))
-                .child(
-                    h_flex()
-                        .gap(px(7.0))
-                        .items_center()
-                        .child(if let Some(icon) = icon {
-                            Icon::new(icon)
-                                .size(px(12.5))
-                                .text_color(palette.text_muted)
-                                .into_any_element()
-                        } else {
-                            div().w(px(12.5)).into_any_element()
-                        })
-                        .child(label),
-                )
-                .when(!shortcut.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(palette.text_dim)
-                            .child(shortcut),
-                    )
-                })
-        };
-
-    let card = popover_surface(&palette)
+    let card = context_menu_surface(&palette)
         .w(px(204.0))
-        .p(px(4.0))
-        .gap(px(1.0))
         .child(
-            item(
-                "term-ctx-copy",
-                "Copy",
-                crate::platform::label("Cmd+C", "Ctrl+Shift+C"),
-                Some(IconName::Copy),
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.context_menu_pos = None;
-                this.copy_selection(cx);
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            })),
+            item("term-ctx-copy", "Copy", Some(IconName::Copy))
+                .shortcut(crate::platform::label("Cmd+C", "Ctrl+Shift+C"))
+                .build_compact(&palette)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.copy_selection(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                })),
         )
         .child(
-            item(
-                "term-ctx-paste",
-                "Paste",
-                crate::platform::label("Cmd+V", "Ctrl+V"),
-                Some(IconName::FileText),
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.context_menu_pos = None;
-                this.paste_clipboard(cx);
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            })),
+            item("term-ctx-paste", "Paste", Some(IconName::FileText))
+                .shortcut(crate::platform::label("Cmd+V", "Ctrl+V"))
+                .build_compact(&palette)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.paste_clipboard(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                })),
         )
         .child(
-            item("term-ctx-select-all", "Select all", "", None).on_click(cx.listener(
-                |this, _, window, cx| {
+            item("term-ctx-select-all", "Select all", None)
+                .build_compact(&palette)
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.context_menu_pos = None;
                     this.select_all_active(cx);
                     window.focus(&this.focus_handle, cx);
                     cx.notify();
-                },
-            )),
+                })),
         )
-        .child(div().my(px(3.0)).h(px(1.0)).w_full().bg(palette.hairline))
+        .child(context_menu_separator(&palette))
         .child(
-            item(
-                "term-ctx-clear",
-                "Clear scrollback",
-                "",
-                Some(IconName::Delete),
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.context_menu_pos = None;
-                this.clear_active(cx);
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            })),
+            item("term-ctx-clear", "Clear scrollback", Some(IconName::Delete))
+                .build_compact(&palette)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.clear_active(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                })),
         )
         .into_any_element();
     let dismiss_ent = cx.entity();

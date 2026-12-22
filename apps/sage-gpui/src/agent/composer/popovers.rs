@@ -162,13 +162,7 @@ pub(super) fn render_plus_popover(
                 });
             }),
         )
-        .child(
-            div()
-                .h(px(1.0))
-                .mx(px(8.0))
-                .my(px(4.0))
-                .bg(palette.hairline),
-        )
+        .child(crate::ui::menu_separator(palette))
         .child(
             h_flex()
                 .h(px(26.0))
@@ -262,13 +256,7 @@ pub(super) fn render_access_popover(
         let comp = composer.clone();
         let ckey = chat_key.to_owned();
         if is_full && idx > 0 {
-            pop = pop.child(
-                div()
-                    .h(px(1.0))
-                    .mx(px(8.0))
-                    .my(px(4.0))
-                    .bg(palette.hairline),
-            );
+            pop = pop.child(crate::ui::menu_separator(palette));
         }
         pop = pop.child(
             h_flex()

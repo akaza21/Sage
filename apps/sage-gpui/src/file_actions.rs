@@ -5,16 +5,17 @@ use std::path::{Component, Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    Point, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Point, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::IconName;
 use sage_domain::resource::ResourceRef;
 
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, PopoverPlacement, clamp_popover_rect,
-    popover_menu_row, popover_surface, render_anchored_popover,
+    render_anchored_popover,
 };
 use crate::state::WorkbenchState;
+use crate::ui::{MenuRow, context_menu_surface};
 
 /// Small DENY-by-default allow-list of non-executable document and media types safe to open via
 /// the OS default handler (`R2`/`U7`). Excludes all scripts, interpreters, code, macros, and
@@ -133,8 +134,8 @@ pub fn render_file_context_menu(
     let container_origin = host_bounds.get().map_or((0.0, 0.0), |b| {
         (f32::from(b.origin.x), f32::from(b.origin.y))
     });
-    let menu_w = 196.0;
-    let menu_h = if target.is_dir { 44.0 } else { 78.0 };
+    let menu_w = 200.0;
+    let menu_h = if target.is_dir { 34.0 } else { 58.0 };
     let pos = clamp_popover_rect(PopoverPlacement {
         anchor: PopoverAnchor::Cursor(f32::from(target.position.x), f32::from(target.position.y)),
         width: menu_w,
@@ -149,34 +150,30 @@ pub fn render_file_context_menu(
         gap_below: 2.0,
     });
 
-    let mut card = popover_surface(palette).w(px(menu_w)).gap(px(2.0));
+    let mut card = context_menu_surface(palette).w(px(menu_w));
     if !target.is_dir {
         let st = state.clone();
         let pid = target.project_id.clone();
         let res = target.resource.clone();
         let close = on_close.clone();
         card = card.child(
-            popover_menu_row(
-                SharedString::from(format!("{menu_id}-open-external")),
-                Some(IconName::ExternalLink),
-                "Open externally",
-                false,
-                palette,
-            )
-            .debug_selector(|| "file-ctx-open-external".to_owned())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                PopoverDismissRegistry::unregister(menu_id, cx);
-                close(cx);
-                st.update(cx, |s, cx| {
-                    let result = resolve_via_runtime(s, &pid, &res, false)
-                        .and_then(|p| open_path_externally(&p));
-                    if let Err(err) = result {
-                        s.push_toast(err, true);
-                        cx.notify();
-                    }
-                });
-            }),
+            MenuRow::new(format!("{menu_id}-open-external"), "Open externally")
+                .icon(IconName::ExternalLink)
+                .build_compact(palette)
+                .debug_selector(|| "file-ctx-open-external".to_owned())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    PopoverDismissRegistry::unregister(menu_id, cx);
+                    close(cx);
+                    st.update(cx, |s, cx| {
+                        let result = resolve_via_runtime(s, &pid, &res, false)
+                            .and_then(|p| open_path_externally(&p));
+                        if let Err(err) = result {
+                            s.push_toast(err, true);
+                            cx.notify();
+                        }
+                    });
+                }),
         );
     }
 
@@ -185,27 +182,23 @@ pub fn render_file_context_menu(
     let res_rev = target.resource;
     let close_rev = on_close.clone();
     card = card.child(
-        popover_menu_row(
-            SharedString::from(format!("{menu_id}-reveal-folder")),
-            Some(IconName::FolderOpen),
-            "Reveal in folder",
-            false,
-            palette,
-        )
-        .debug_selector(|| "file-ctx-reveal-folder".to_owned())
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            PopoverDismissRegistry::unregister(menu_id, cx);
-            close_rev(cx);
-            st_rev.update(cx, |s, cx| {
-                let result = resolve_via_runtime(s, &pid_rev, &res_rev, true)
-                    .and_then(|p| reveal_path_in_folder(&p));
-                if let Err(err) = result {
-                    s.push_toast(err, true);
-                    cx.notify();
-                }
-            });
-        }),
+        MenuRow::new(format!("{menu_id}-reveal-folder"), "Reveal in folder")
+            .icon(IconName::FolderOpen)
+            .build_compact(palette)
+            .debug_selector(|| "file-ctx-reveal-folder".to_owned())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                PopoverDismissRegistry::unregister(menu_id, cx);
+                close_rev(cx);
+                st_rev.update(cx, |s, cx| {
+                    let result = resolve_via_runtime(s, &pid_rev, &res_rev, true)
+                        .and_then(|p| reveal_path_in_folder(&p));
+                    if let Err(err) = result {
+                        s.push_toast(err, true);
+                        cx.notify();
+                    }
+                });
+            }),
     );
 
     render_anchored_popover(

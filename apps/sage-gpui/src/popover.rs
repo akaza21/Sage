@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Global, InteractiveElement as _, IntoElement as _,
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString,
-    Stateful, Styled as _, Window, deferred, div, prelude::FluentBuilder as _, px,
+    Stateful, Styled as _, Window, deferred, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 pub use crate::chips::filter_chip;
@@ -363,41 +363,6 @@ pub fn popover_menu_row_shell(id: impl Into<ElementId>, palette: &SagePalette) -
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(move |h| h.bg(hover))
-}
-
-/// Shared popover menu action row with optional leading icon, body label, and optional checkmark.
-pub fn popover_menu_row(
-    id: impl Into<ElementId>,
-    icon: Option<IconName>,
-    label: impl Into<SharedString>,
-    checked: bool,
-    palette: &SagePalette,
-) -> Stateful<Div> {
-    let label = label.into();
-    popover_menu_row_shell(id, palette)
-        .when_some(icon, |d, ic| {
-            d.child(
-                Icon::new(ic)
-                    .size(px(13.0))
-                    .text_color(palette.text_secondary),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(palette.text_body)
-                .child(label),
-        )
-        .when(checked, |d| {
-            d.child(
-                Icon::new(IconName::Check)
-                    .size(px(13.0))
-                    .text_color(palette.accent),
-            )
-        })
 }
 
 /// Renders an anchored, deferred floating popover with unified outside-click (any mouse button),

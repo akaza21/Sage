@@ -2,11 +2,11 @@
 //! and `Sidebar enrichment >` submenus on desktop (stacking back cleanly on narrow viewports).
 
 use gpui::{
-    Div, Entity, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Div, Entity, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_workbench_store::SidebarEnrichment;
 
 use crate::popover::popover_surface;
@@ -14,8 +14,9 @@ use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::menus::{ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, menu_row, run_chat_op};
-use super::project_menu::{sep, switch_row};
+use super::menus::{ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, run_chat_op};
+use super::project_menu::switch_row;
+use crate::ui::{MenuRow, menu_caption, menu_separator};
 
 pub(super) struct ChatMenuCtx<'a> {
     pub(super) target: &'a ChatActionTarget,
@@ -48,15 +49,10 @@ pub(super) fn render_chat_menu(
         return sub;
     }
 
-    let mut box_el = popover_surface(&palette).w(px(224.0)).gap(px(2.0)).child(
-        div()
-            .px(px(8.0))
-            .py(px(3.0))
-            .truncate()
-            .text_size(px(11.0))
-            .text_color(palette.text_muted)
-            .child(target.title.clone()),
-    );
+    let mut box_el = popover_surface(&palette)
+        .w(px(224.0))
+        .gap(px(2.0))
+        .child(menu_caption(target.title.clone(), &palette));
 
     let (pin_icon, pin_label) = if target.pinned {
         (IconName::StarFill, "Unpin chat")
@@ -71,24 +67,21 @@ pub(super) fn render_chat_menu(
 
     if let Some((side_label, side_op)) = menu.side_action {
         let (st, sb, t) = (state.clone(), sidebar.clone(), target.clone());
-        box_el = box_el.child(menu_row(
-            "ca-side",
-            IconName::PanelRightOpen,
-            side_label,
-            "",
-            palette.text_body,
-            palette,
-            move |_, win, cx| run_chat_op(side_op, &t, anchor, &st, &sb, win, cx),
-        ));
+        box_el = box_el.child(
+            MenuRow::new("ca-side", side_label)
+                .icon(IconName::PanelRightOpen)
+                .build(&palette)
+                .on_click(move |_, win, cx| run_chat_op(side_op, &t, anchor, &st, &sb, win, cx)),
+        );
     }
 
     let rows = [
-        ("ca-pin", pin_icon, pin_label, "", ChatOp::Pin, false),
+        ("ca-pin", pin_icon, pin_label, false, ChatOp::Pin, false),
         (
             "ca-done",
             IconName::CircleCheck,
             done_label,
-            "",
+            false,
             ChatOp::Done,
             false,
         ),
@@ -96,7 +89,7 @@ pub(super) fn render_chat_menu(
             "ca-move",
             IconName::Folder,
             "Move to project",
-            "›",
+            true,
             ChatOp::Move,
             false,
         ),
@@ -104,7 +97,7 @@ pub(super) fn render_chat_menu(
             "ca-ren",
             IconName::FileText,
             "Rename chat",
-            "",
+            false,
             ChatOp::Rename,
             false,
         ),
@@ -112,7 +105,7 @@ pub(super) fn render_chat_menu(
             "ca-copy",
             IconName::Copy,
             "Copy title",
-            "",
+            false,
             ChatOp::CopyTitle,
             false,
         ),
@@ -120,7 +113,7 @@ pub(super) fn render_chat_menu(
             "ca-unr",
             IconName::Bell,
             "Mark unread",
-            "",
+            false,
             ChatOp::Unread,
             false,
         ),
@@ -128,7 +121,7 @@ pub(super) fn render_chat_menu(
             "ca-enr",
             IconName::Settings,
             "Sidebar enrichment",
-            "›",
+            true,
             ChatOp::Enrichment,
             true,
         ),
@@ -136,26 +129,24 @@ pub(super) fn render_chat_menu(
             "ca-arc",
             IconName::Inbox,
             "Archive chat",
-            "",
+            false,
             ChatOp::Archive,
             true,
         ),
     ];
 
-    for (id, icon, label, tail, op, has_sep) in rows {
+    for (id, icon, label, opens_submenu, op, has_sep) in rows {
         if has_sep {
-            box_el = box_el.child(sep(palette));
+            box_el = box_el.child(menu_separator(&palette));
         }
         let (st, sb, t) = (state.clone(), sidebar.clone(), target.clone());
-        box_el = box_el.child(menu_row(
-            id,
-            icon,
-            label,
-            tail,
-            palette.text_body,
-            palette,
-            move |_, win, cx| run_chat_op(op, &t, anchor, &st, &sb, win, cx),
-        ));
+        box_el = box_el.child(
+            MenuRow::new(id, label)
+                .icon(icon)
+                .submenu(opens_submenu)
+                .build(&palette)
+                .on_click(move |_, win, cx| run_chat_op(op, &t, anchor, &st, &sb, win, cx)),
+        );
     }
 
     if let Some(sub) = sub_card {
@@ -187,36 +178,27 @@ fn submenu_card(
         let back_sb = sidebar.clone();
         let back_target = menu.target.clone();
         let anchor = menu.anchor;
-        box_el = box_el.child(menu_row(
-            back_id,
-            IconName::ChevronLeft,
-            "Back",
-            "",
-            palette.text_secondary,
-            palette,
-            move |_, window, cx| {
-                back_sb.update(cx, |this, cx| {
-                    this.set_popover(
-                        Some(SidebarPopover::ChatActions {
-                            target: back_target.clone(),
-                            submenu: ChatSubmenu::None,
-                            anchor,
-                        }),
-                        window,
-                        cx,
-                    );
-                });
-            },
-        ));
+        box_el = box_el.child(
+            MenuRow::new(back_id, "Back")
+                .icon(IconName::ChevronLeft)
+                .color(palette.text_secondary)
+                .build(&palette)
+                .on_click(move |_, window, cx| {
+                    back_sb.update(cx, |this, cx| {
+                        this.set_popover(
+                            Some(SidebarPopover::ChatActions {
+                                target: back_target.clone(),
+                                submenu: ChatSubmenu::None,
+                                anchor,
+                            }),
+                            window,
+                            cx,
+                        );
+                    });
+                }),
+        );
     }
-    box_el.child(
-        div()
-            .px(px(8.0))
-            .py(px(3.0))
-            .text_size(px(11.0))
-            .text_color(palette.text_muted)
-            .child(title),
-    )
+    box_el.child(menu_caption(title, &palette))
 }
 
 fn render_enrichment_submenu(
@@ -285,20 +267,18 @@ fn render_enrichment_submenu(
 
     let settings_st = state.clone();
     let settings_sb = sidebar.clone();
-    box_el.child(sep(palette)).child(menu_row(
-        "ce-rename-dev",
-        IconName::Settings,
-        "Rename this device…",
-        "",
-        palette.text_secondary,
-        palette,
-        move |_, _, cx| {
-            settings_sb.update(cx, |this, cx| this.close_popover(cx));
-            settings_st.update(cx, |s, cx| {
-                s.open_settings_section(SettingsSection::Appearance, cx);
-            });
-        },
-    ))
+    box_el.child(menu_separator(&palette)).child(
+        MenuRow::new("ce-rename-dev", "Rename this device…")
+            .icon(IconName::Settings)
+            .color(palette.text_secondary)
+            .build(&palette)
+            .on_click(move |_, _, cx| {
+                settings_sb.update(cx, |this, cx| this.close_popover(cx));
+                settings_st.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Appearance, cx);
+                });
+            }),
+    )
 }
 
 fn render_move_submenu(
@@ -327,20 +307,17 @@ fn render_move_submenu(
                     .text_color(palette.text_muted)
                     .child("No projects configured yet."),
             )
-            .child(menu_row(
-                "mv-open-folder",
-                IconName::FolderOpen,
-                "Open project folder…",
-                "",
-                palette.text_body,
-                palette,
-                move |_, _, cx| {
-                    open_sb.update(cx, |this, cx| {
-                        this.close_popover(cx);
-                        this.open_project_folder(cx);
-                    });
-                },
-            ));
+            .child(
+                MenuRow::new("mv-open-folder", "Open project folder…")
+                    .icon(IconName::FolderOpen)
+                    .build(&palette)
+                    .on_click(move |_, _, cx| {
+                        open_sb.update(cx, |this, cx| {
+                            this.close_popover(cx);
+                            this.open_project_folder(cx);
+                        });
+                    }),
+            );
     }
 
     for (dst_id, dst_name) in projects.iter().take(64) {
@@ -352,55 +329,32 @@ fn render_move_submenu(
         let cid = target.chat_id.clone();
         let name = dst_name.clone();
         scroll = scroll.child(
-            h_flex()
-                .id(SharedString::from(format!("mv-{dst_id}")))
-                .h(px(29.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .rounded(px(6.0))
-                .items_center()
+            MenuRow::new(format!("mv-{dst_id}"), dst_name.clone())
+                .icon(IconName::Folder)
+                .disabled(is_cur)
+                .build(&palette)
                 .when(!is_cur, |d| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(palette.row_hover))
-                        .on_click(move |_, _, cx| {
-                            st.update(cx, |s, cx| {
-                                let was_active = s.active_chat_id.as_deref() == Some(cid.as_str());
-                                match s.runtime.move_chat(&src, &dst, &cid) {
-                                    Ok(()) => {
-                                        s.clear_project_split_if_contains(&src, &cid);
-                                        s.reload_bootstrap();
-                                        if was_active {
-                                            s.select_chat_in_project(&dst, cid.clone(), cx);
-                                        }
-                                        s.push_toast(format!("Moved chat to {name}"), false);
+                    d.on_click(move |_, _, cx| {
+                        st.update(cx, |s, cx| {
+                            let was_active = s.active_chat_id.as_deref() == Some(cid.as_str());
+                            match s.runtime.move_chat(&src, &dst, &cid) {
+                                Ok(()) => {
+                                    s.clear_project_split_if_contains(&src, &cid);
+                                    s.reload_bootstrap();
+                                    if was_active {
+                                        s.select_chat_in_project(&dst, cid.clone(), cx);
                                     }
-                                    Err(err) => {
-                                        s.push_toast(err.public_message(), true);
-                                    }
+                                    s.push_toast(format!("Moved chat to {name}"), false);
                                 }
-                                cx.notify();
-                            });
-                            sb.update(cx, |this, cx| this.close_popover(cx));
-                        })
+                                Err(err) => {
+                                    s.push_toast(err.public_message(), true);
+                                }
+                            }
+                            cx.notify();
+                        });
+                        sb.update(cx, |this, cx| this.close_popover(cx));
+                    })
                 })
-                .child(
-                    Icon::new(IconName::Folder)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(if is_cur {
-                            palette.text_muted
-                        } else {
-                            palette.text_body
-                        })
-                        .child(dst_name.clone()),
-                )
                 .when(is_cur, |d| {
                     d.child(
                         div()
