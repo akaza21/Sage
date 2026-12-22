@@ -1,0 +1,212 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+};
+use gpui_component::scroll::Scrollbar;
+use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
+
+use super::super::rail::rail_width;
+use super::ThreadsPage;
+use super::layout::Layout;
+use super::table::THREAD_ROW_PX;
+use crate::loading::{render_delayed_loading_box, render_load_error_box};
+use crate::popover::bounds_tracker;
+use crate::state::ActiveOverlay;
+use crate::theme::SagePalette;
+use crate::ui::action_button;
+
+impl ThreadsPage {
+    pub(super) fn scroll_page(&mut self, direction: f32, cx: &mut Context<Self>) {
+        let step = f32::from(self.scroll.bounds().size.height) - THREAD_ROW_PX;
+        let last = f32::from(self.scroll.max_offset().y);
+        let top = (-f32::from(self.scroll.offset().y) + direction * step).clamp(0.0, last);
+        self.scroll.set_offset(point(px(0.0), px(-top)));
+        cx.notify();
+    }
+
+    fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.focus_list) {
+            return;
+        }
+        cx.defer_in(window, |this, window, cx| {
+            let overlay: Option<ActiveOverlay> = this.state.read(cx).overlay;
+            if overlay.is_none() && !this.search_focused(window, cx) {
+                window.focus(&this.list_focus, cx);
+            }
+        });
+    }
+
+    fn render_table(
+        &self,
+        layout: Layout,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        v_flex()
+            .mt(px(13.0))
+            .flex_1()
+            .min_h_0()
+            .child(render_column_names(layout, palette))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .debug_selector(|| "threads-list".to_owned())
+                    .track_focus(&self.list_focus)
+                    .tab_index(0)
+                    .child(
+                        v_virtual_list(
+                            cx.entity(),
+                            "threads-list",
+                            self.table.sizes.clone(),
+                            move |this, range, window, cx| {
+                                let rows = range
+                                    .clone()
+                                    .map(|index| this.render_row(index, layout, window, cx))
+                                    .collect();
+                                this.set_visible(range, cx);
+                                rows
+                            },
+                        )
+                        .track_scroll(&self.scroll),
+                    )
+                    .child(Scrollbar::vertical(&self.scroll)),
+            )
+    }
+
+    fn render_nothing(&self, palette: SagePalette, cx: &Context<Self>) -> AnyElement {
+        let list = self.state.read(cx).thread_list();
+        let empty = v_flex().mt(px(40.0)).flex_1().items_start().gap(px(12.0));
+        if let Some(error) = list.error() {
+            let state = self.state.clone();
+            let retry = move |cx: &mut App| {
+                state.update(cx, |state, cx| state.ensure_thread_list(cx));
+            };
+            let message = format!("Couldn't load your threads: {error}");
+            return empty
+                .child(render_load_error_box(
+                    "threads-error",
+                    message,
+                    palette,
+                    Some(Box::new(retry)),
+                ))
+                .into_any_element();
+        }
+        if !list.loaded() {
+            return empty
+                .child(render_delayed_loading_box(
+                    "threads-loading",
+                    8,
+                    self.loading.phase(),
+                    palette,
+                    None,
+                ))
+                .into_any_element();
+        }
+        let line = |text: &'static str| {
+            div()
+                .text_size(px(13.0))
+                .text_color(palette.text_secondary)
+                .child(text)
+        };
+        if list.rows().is_empty() {
+            let state = self.state.clone();
+            return empty
+                .debug_selector(|| "threads-none".to_owned())
+                .child(line("No threads yet. Start a chat and it shows up here."))
+                .child(action_button(
+                    "threads-new-chat",
+                    "New chat",
+                    IconName::Plus,
+                    false,
+                    palette,
+                    move |_, _, cx| {
+                        state.update(cx, |state, cx| state.create_projectless_new_chat(cx));
+                    },
+                ))
+                .into_any_element();
+        }
+        let page = cx.weak_entity();
+        empty
+            .debug_selector(|| "threads-no-match".to_owned())
+            .child(line("No threads match."))
+            .child(action_button(
+                "threads-show-all",
+                "Show all threads",
+                IconName::Undo2,
+                false,
+                palette,
+                move |_, window, cx| {
+                    let _ = page.update(cx, |page, cx| page.clear_filters(window, cx));
+                },
+            ))
+            .into_any_element()
+    }
+}
+
+impl Render for ThreadsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_focus(window, cx);
+        let state = self.state.read(cx);
+        let palette = state.palette();
+        let width = f32::from(window.viewport_size().width) - rail_width(state.surface_rail_open);
+        let layout = Layout::of_width(width);
+        let bounds = Rc::clone(&self.bounds);
+        v_flex()
+            .debug_selector(|| "surface-page-threads".to_owned())
+            .relative()
+            .size_full()
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(bounds_tracker(bounds))
+            .child(
+                v_flex()
+                    .size_full()
+                    .pt(px(37.0))
+                    .px(px(layout.inset()))
+                    .child(self.render_header(layout, palette, cx))
+                    .child(self.render_filters(layout, palette, cx))
+                    .map(|page| {
+                        if self.table.items.is_empty() {
+                            page.child(self.render_nothing(palette, cx))
+                        } else {
+                            page.child(self.render_table(layout, palette, cx))
+                                .child(self.render_footer(palette, cx))
+                        }
+                    }),
+            )
+            .children(self.render_menu(&palette, window, cx))
+    }
+}
+
+fn render_column_names(layout: Layout, palette: SagePalette) -> impl IntoElement {
+    let columns = layout.columns();
+    let name = |width: f32, label: &'static str| {
+        div().w(px(width)).flex_shrink_0().truncate().child(label)
+    };
+    h_flex()
+        .h(px(38.0))
+        .flex_shrink_0()
+        .px(px(8.0))
+        .gap(px(columns.gap))
+        .items_center()
+        .border_b_1()
+        .border_color(palette.hairline)
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(palette.text_muted)
+        .child(div().flex_1().min_w_0().child("Thread"))
+        .children(columns.subagents.map(|width| name(width, "Subagents")))
+        .children(columns.update.map(|width| {
+            div()
+                .w(px(width))
+                .min_w_0()
+                .truncate()
+                .child("Latest update")
+        }))
+        .child(name(columns.status, "Status"))
+        .child(name(columns.updated, "Updated").text_right())
+        .child(div().w(px(columns.actions)).flex_shrink_0())
+}

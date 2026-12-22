@@ -13,7 +13,7 @@ pub(super) fn render_empty_page(
     page: SurfacePage,
     state: &Entity<WorkbenchState>,
     palette: SagePalette,
-) -> impl IntoElement {
+) -> Option<impl IntoElement> {
     let (name, title, line, action) = match page {
         SurfacePage::Now => (
             "now",
@@ -21,12 +21,7 @@ pub(super) fn render_empty_page(
             "Nothing here yet. Your inbox is in Agent.",
             "Open inbox",
         ),
-        SurfacePage::Threads => (
-            "threads",
-            "Threads",
-            "Nothing here yet. Your chats are in Agent.",
-            "Open chats",
-        ),
+        SurfacePage::Threads => return None,
         SurfacePage::Projects => (
             "projects",
             "Projects",
@@ -47,7 +42,7 @@ pub(super) fn render_empty_page(
         ),
     };
     let state = state.clone();
-    div()
+    let page = div()
         .debug_selector(move || format!("surface-page-{name}"))
         .size_full()
         .px(px(24.0))
@@ -101,5 +96,6 @@ pub(super) fn render_empty_page(
                             },
                         )),
                 ),
-        )
+        );
+    Some(page)
 }

@@ -63,7 +63,8 @@ pub use self::sidebar::{
     is_chat_unread, is_empty_unsent_draft,
 };
 pub(crate) use self::sidebar::{
-    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
+    QUOTA_RING_BRANDS, archive_chat_with_undo, binding_brand, format_relative_age,
+    mark_chat_unread_action, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
     render_quota_ring,
 };
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};

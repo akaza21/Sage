@@ -47,6 +47,44 @@ impl Bench<'_> {
         self.settle();
     }
 
+    fn click_on_thread(&mut self, chat_id: &str, action: &str) {
+        let row: &'static str = format!("thread-row-{chat_id}").leak();
+        let at = self.vcx.debug_bounds(row).expect(row).center();
+        self.vcx.simulate_mouse_move(at, None, Modifiers::default());
+        self.settle();
+        self.click(format!("thread-{action}-{chat_id}").leak());
+    }
+
+    fn row_top(&mut self, chat_id: &str) -> Option<f32> {
+        let selector: &'static str = format!("thread-row-{chat_id}").leak();
+        let bounds = self.vcx.debug_bounds(selector)?;
+        Some(f32::from(bounds.origin.y))
+    }
+
+    fn seed_chats(&mut self, project_id: &str, prefix: &str, count: i64) {
+        let conn = self.rt.database().write_connection().unwrap();
+        for sql in [
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?3)
+             INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at)
+             SELECT ?2||'-'||i,?1,
+               i+(SELECT COALESCE(MAX(ordinal),0) FROM chats WHERE project_id=?1),?2||' '||i,i,i FROM n",
+            "INSERT INTO workbench_tabs(id,project_id,kind,title,position,created_at,updated_at)
+             SELECT id,project_id,'chat',title,ordinal,created_at,updated_at FROM chats
+             WHERE project_id=?1 AND id LIKE ?2||'-%' AND ?3>0",
+            "INSERT INTO chat_tabs(project_id,chat_id,tab_id,attached_at)
+             SELECT project_id,id,id,1 FROM chats
+             WHERE project_id=?1 AND id LIKE ?2||'-%' AND ?3>0",
+        ] {
+            conn.execute(sql, (project_id, prefix, count)).unwrap();
+        }
+    }
+
+    fn open_threads(&mut self) {
+        self.press(label("cmd-1", "ctrl-1"));
+        self.click("surface-rail-threads");
+        self.settle();
+    }
+
     fn read<T>(&mut self, read: impl FnOnce(&WorkbenchState) -> T) -> T {
         self.state.read_with(self.vcx, |s, _| read(s))
     }
@@ -254,4 +292,115 @@ fn returning_to_agent_marks_the_chat_it_shows_read(cx: &mut TestAppContext) {
     let read_before = bench.read_through();
     bench.press(label("cmd-2", "ctrl-2"));
     assert!(bench.read_through() > read_before);
+}
+
+#[gpui::test]
+fn threads_lists_every_chat_and_keeps_its_place_after_agent(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let other_repo = bench.base.join("other");
+    std::fs::create_dir_all(&other_repo).unwrap();
+    let other = bench
+        .rt
+        .create_project(&other_repo)
+        .unwrap()
+        .project
+        .unwrap();
+    let project_id = bench.project_id.clone();
+    bench.rt.switch_project(&project_id).unwrap();
+    bench.seed_chats(&project_id, "here", 60);
+    bench.seed_chats(&other.id, "there", 60);
+    bench.open_threads();
+    let listed = bench.read(|s| s.thread_list().rows().len());
+    assert_eq!(listed, 122);
+    assert_eq!(bench.row_top("there-1"), None);
+
+    bench.press("/");
+    bench.vcx.simulate_input("there");
+    bench.settle();
+    assert_eq!(bench.row_top("here-60"), None);
+    bench.press("enter");
+    bench.press("end");
+    let last = bench
+        .row_top("there-1")
+        .expect("the oldest match is reachable");
+    bench.press("enter");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let active = bench.read(|s| s.active_chat_id.clone());
+    assert_eq!(active.as_deref(), Some("there-1"));
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    let active = bench.read(|s| s.active_chat_id.clone());
+    assert_eq!(active.as_deref(), Some("there-1"));
+
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(
+        bench.place(),
+        (WorkbenchWindowMode::Surface, SurfacePage::Threads)
+    );
+    assert_eq!(bench.row_top("there-1"), Some(last));
+    bench.press("home");
+    assert_eq!(bench.row_top("there-1"), None);
+    assert!(bench.row_top("there-60").is_some());
+    bench.press("/");
+    bench.press("escape");
+    assert!(bench.row_top("here-60").is_some());
+}
+
+#[gpui::test]
+fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    let [gone, below, parent, agent] = [(); 4].map(|()| bench.rt.create_chat(&project_id).unwrap());
+    {
+        let conn = bench.rt.database().write_connection().unwrap();
+        for (at, chat) in [(1, &gone), (2, &below), (3, &parent)] {
+            conn.execute("UPDATE chats SET updated_at=?1 WHERE id=?2", (at, chat))
+                .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,
+               root_chat_id,depth,lifecycle,created_at,updated_at)
+             VALUES(?1,?2,?3,?3,1,'completed',1,1)",
+            [&agent, &project_id, &parent],
+        )
+        .unwrap();
+    }
+    bench.open_threads();
+    assert_eq!(bench.row_top(&agent), None);
+    let folded = bench.row_top(&below).unwrap();
+    bench.click_on_thread(&parent, "expand");
+    assert!(bench.row_top(&agent).is_some());
+    assert_eq!(bench.row_top(&below), Some(folded + 45.0));
+
+    bench.click_on_thread(&below, "done");
+    assert_eq!(bench.row_top(&below), None);
+    assert!(bench.read(|s| s.done_chat_ids.contains(&below)));
+    bench.click("threads-filter-done");
+    assert!(bench.row_top(&below).is_some());
+    assert_eq!(bench.row_top(&parent), None);
+    bench.click_on_thread(&below, "more");
+    bench.click("threads-menu-reopen");
+    assert_eq!(bench.row_top(&below), None);
+    bench.click("threads-filter-all");
+    assert!(bench.row_top(&below).is_some());
+    assert!(bench.row_top(&agent).is_some());
+
+    let menu: &'static str = format!("threads-pop-{gone}").leak();
+    bench.click_on_thread(&gone, "more");
+    assert!(bench.vcx.debug_bounds(menu).is_some());
+    bench.press("escape");
+    assert!(bench.vcx.debug_bounds(menu).is_none());
+    bench.click_on_thread(&gone, "more");
+    bench.click("threads-menu-archive");
+    bench
+        .vcx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    bench.settle();
+    assert_eq!(bench.row_top(&gone), None);
+
+    bench.click(format!("thread-row-{agent}").leak());
+    let place = bench.place().0;
+    assert_eq!(place, WorkbenchWindowMode::Agent);
+    let active = bench.read(|s| s.active_chat_id.clone());
+    assert_eq!(active.as_deref(), Some(&*parent));
 }
