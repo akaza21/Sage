@@ -1,10 +1,3 @@
-//! App contract suites that share one test program, so the app is linked once for all of them
-//! instead of once per file.
-//!
-//! Tests in here run side by side in one process. Add a suite only if it can: one that sets
-//! environment variables, checks the browser, diagram or appearance state shared by the whole
-//! process, or depends on real-time delays stays a program of its own in `tests/`.
-
 mod annotation_voice_contracts;
 mod artifact_inline_card_contracts;
 mod chat_overview_lifecycle_contracts;

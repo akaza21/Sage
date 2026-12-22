@@ -35,6 +35,10 @@ The Cargo target directory is your choice and is never tracked: set
 - Keep production modules focused and ordinarily below 400 non-comment lines.
 - Keep tests lean and contract-focused (black-box public API, SQLite invariants,
   wire translation, security/bounds regressions — never mocks).
+- Put a new app test suite in `apps/sage-gpui/tests/app/`, which links the app once
+  for all of them. Suites there run side by side in one process, so one that sets
+  environment variables, checks browser, diagram or appearance state shared by the
+  process, or depends on real delays stays a file of its own in `apps/sage-gpui/tests/`.
 - Do not skip, delete, or loosen a test to make a gate pass.
 - Do not add a dependency without stating its size and runtime impact.
 - Pull requests run the pure-Rust CI workflow (`.github/workflows/ci.yml`).
