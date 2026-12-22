@@ -196,17 +196,19 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) {
-        self.update_drag_for_stage(x, y, content_w, content_h, viewport_w, viewport_h, false);
+        self.update_drag_for_stage(
+            (x, y),
+            (content_w, content_h),
+            (viewport_w, viewport_h),
+            false,
+        );
     }
 
     pub(super) fn update_drag_for_stage(
         &mut self,
-        x: f32,
-        y: f32,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
+        (x, y): (f32, f32),
+        (content_w, content_h): (f32, f32),
+        (viewport_w, viewport_h): (f32, f32),
         growing_stage: bool,
     ) {
         if !self.dragging || !x.is_finite() || !y.is_finite() {
@@ -242,17 +244,19 @@ impl ZoomPanState {
         viewport_w: f32,
         viewport_h: f32,
     ) -> bool {
-        self.pan_by_for_stage(dx, dy, content_w, content_h, viewport_w, viewport_h, false)
+        self.pan_by_for_stage(
+            (dx, dy),
+            (content_w, content_h),
+            (viewport_w, viewport_h),
+            false,
+        )
     }
 
     pub(super) fn pan_by_for_stage(
         &mut self,
-        dx: f32,
-        dy: f32,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
+        (dx, dy): (f32, f32),
+        (content_w, content_h): (f32, f32),
+        (viewport_w, viewport_h): (f32, f32),
         growing_stage: bool,
     ) -> bool {
         if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 0.01 && dy.abs() < 0.01) {

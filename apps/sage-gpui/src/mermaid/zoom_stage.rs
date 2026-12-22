@@ -247,9 +247,9 @@ pub fn render_zoom_stage(
                 } else {
                     (raw_dx, raw_dy)
                 };
-                let moved = s
-                    .viewport
-                    .pan_by_for_stage(dx, dy, base_w, base_h, vw, vh, growing);
+                let moved =
+                    s.viewport
+                        .pan_by_for_stage((dx, dy), (base_w, base_h), (vw, vh), growing);
                 if moved {
                     cx.notify();
                 }
@@ -281,8 +281,12 @@ pub fn render_zoom_stage(
                 s_move.update(cx, |s, cx| {
                     if s.viewport.dragging {
                         let (px, py) = (f32::from(ev.position.x), f32::from(ev.position.y));
-                        s.viewport
-                            .update_drag_for_stage(px, py, base_w, base_h, vw, vh, growing);
+                        s.viewport.update_drag_for_stage(
+                            (px, py),
+                            (base_w, base_h),
+                            (vw, vh),
+                            growing,
+                        );
                         cx.notify();
                     }
                 });
