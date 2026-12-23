@@ -430,8 +430,8 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
-    state.update(cx, |s, _| {
-        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    state.update(cx, |s, cx| {
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx)
     });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
