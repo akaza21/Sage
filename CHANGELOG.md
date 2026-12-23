@@ -50,6 +50,16 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An open subagent no longer shows a working time of millions of minutes.
 - A thread that finishes while it is open is no longer marked unread, and the notice about a changed access mode closes when the agent changes again.
 - A chat started without a chosen model shows the model its agent runs after the first message, not only after a restart.
+- Git status keeps working when a folder in the project was replaced by a link to another place.
+- "This turn" in Changes also lists files the agent deleted.
+- Retry sends a message that is only a picture with its picture, and a queued message that could not be sent comes back with its pictures.
+- Going elsewhere while a new chat is being created no longer brings you back to it, and stopping it shows one notice.
+- After "Continue in Surface", the project chosen before is back for the next new thread.
+- `New side thread` opens the empty side thread again instead of making another one.
+- The question before quitting follows the agents and says when they have finished.
+- Stopping a turn no longer adds a notice that the agent sent something unreadable.
+- "Reference in chat" is no longer offered for a picture, sound, or video, where it put encoded data in the message.
+- A thread name that is too long is shortened instead of refused.
 
 ## [0.1.0] - Initial Architecture Milestone
 

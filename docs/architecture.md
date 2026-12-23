@@ -1,6 +1,6 @@
 # Sage Architecture
 
-Sage is a desktop workbench built on **Rust**, **SQLite (WAL)**, **Tauri 2**, **React 19**, **Zustand**, and **CodeMirror 6**. Durable state, filesystem/Git work, and agent process supervision live in the native Rust host; the WebView renders bounded projections and holds only disposable UI state.
+Sage is a desktop workbench built on **Rust**, **GPUI**, and **SQLite (WAL)**. It is one native process: `apps/sage-gpui` draws the window and holds only disposable UI state, and the crates below it own durable state, filesystem and Git work, and agent processes.
 
 ## 1. Three-Level Workbench Model
 
@@ -29,14 +29,18 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 ## 2. Repository & Crate Layout
 
 ```text
-src/                      React 19 + Zustand + CodeMirror 6 frontend (disposable UI state)
-src-tauri/                `sage` thin Tauri 2 app shell: IPC commands, AppState, windows, wiring
+apps/
+  sage-gpui/              The app: window, Surface, Agent, Editor, Settings, and the runtime that calls the crates
 crates/
   sage-core/              Shared foundation types, errors, limits, path/time helpers
   sage-process/           Out-of-process containment (Windows Job Objects / Unix process groups)
   sage-domain/            Domain models (projects, resources, harnesses, workbench state)
   sage-db/                SQLite (WAL) connection, migrations, and durable store helpers
   sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
+  sage-editor/            Documents, filesystem saves, and workspace replacement
+  sage-terminal/          PTY lifecycle, ConPTY/Unix backends, and bounded output
+  sage-ui-model/          Pure-Rust view models built from stored chats
+  sage-harness-catalog/   The agents Sage knows and how they are found
   sage-git/               System Git CLI execution boundary and bounded repository queries
   sage-images/            Bounded prompt/artifact image normalization and admission
   sage-project/           Project registry roots, root authority, and path identity keys
@@ -44,7 +48,6 @@ crates/
   sage-workspace-notify/  Native project file watcher (workspace-notify-v2)
   sage-voice/             Out-of-process offline voice dictation worker
   sage-resource-monitor/  On-demand process-tree CPU, memory and I/O telemetry (sysinfo, no threads)
-  sage-dev-bridge/        Feature-gated dev browser bridge auth, transport, run records
   sage-acp-core/          ACP adapter contract, transport, host intents, harness discovery
   sage-acp-store/         ACP SQLite stores, projections, migrations, session config
   sage-workbench-store/   Workbench SQLite stores (projects, layout, chats, settings, recovery, browser history/credentials/pinned apps, image artifacts)
@@ -62,12 +65,11 @@ scripts/                  Local validation gates, policy checks, bundle/performa
 docs/                     Architecture notes, render contracts, engineering specs, budgets
 ```
 
-## 3. Native Host vs. WebView Boundary
+## 3. Durable and Disposable State
 
 - **Durable Truth in Rust & SQLite:** Projects, multi-root resource identities, sessions, turns, transcripts, file snapshots, dirty-buffer recovery, settings, and provider usage ledgers persist in SQLite (WAL) owned by Rust.
 - **Unsent Work:** Unsent text, attachments, context chips and queued messages of each chat are saved in `settings.db` (`unsent_work`, one row for each) about one second after a change, in the background and on a connection of its own, and once more when Sage quits. They return to their chats at the next start, a queued message with the access mode it was written with, and text on Now with the project and agent chosen for it. When that project or agent is gone, the composer says so and sends nothing until another one is chosen. Rows of chats that are no longer in `sage.db` are dropped. A mark written in the background just before a prompt goes out, compared with the chat's turns at the next start, keeps text the agent already has from coming back. Rows over `1 MiB` are kept only while the table stays under `64 MiB`. What is not kept is told once in a notice and saved later when there is room.
-- **Disposable WebView:** The WebView reads bounded projections over typed Tauri IPC commands and listens to normalized projection events (`acp-projection-changed-v1`). Heavy inactive views unmount or sleep automatically.
-- **No Generic Shell/FS IPC:** Every IPC command is narrowly typed, registered in `src-tauri/capabilities/main.json` for the `main` WebView only, and validates canonical path containment.
+- **Disposable UI:** Views read bounded projections through `BackendRuntime` and reload them on `BackendEvent`. Work that can take time runs in the background, and nothing a view holds has to survive it.
 
 ## 4. ACP-First Agent Harness Runtime
 
@@ -95,19 +97,18 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
-  - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
+  - Lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
   - Worktrees are optional and never replace the project model.
-  - Queues, IPC frames, terminal buffers, transcripts, and config options are all statically bounded.
+  - Queues, protocol frames, terminal buffers, transcripts, and config options are all statically bounded.
 
 ## 6. Security & Performance Guardrails
 
-- **Strict Tauri CSP:** Production builds enforce `script-src 'self'`, exact loopback/Tauri `connect-src`, and `'none'` for `object-src`, `base-uri`, and `form-action`.
-- **Policy Enforcement (`scripts/check-policy.mjs`):** CI and local gates statically enforce module size (`<= 400` non-comment lines), area line-count ratchets, reviewed process-spawn modules, forbidden dependencies/primitives (`git2`, `electron`, `monaco-editor`, `mpsc::unbounded_channel`, `dangerouslySetInnerHTML`, `eval`), CSP parity, and transport contract parity.
-- **Bundle & Runtime Budgets (`docs/performance/budgets.json`):** Verified on every build via `npm run test:web-bundle` and `npm run test:budgets` so startup chunks remain small and heavy features stay lazy-loaded.
+- **Policy Enforcement (`scripts/check-policy.mjs`):** CI and local gates statically enforce module size (`<= 400` non-comment lines), area line-count ratchets, reviewed process-spawn modules, and forbidden dependencies and primitives such as `git2` and unbounded channels.
+- **Runtime Budgets (`docs/performance/budgets.json`):** Tests read their time limits from this file.
 
 ## 7. Target Crate Layers & Dependency Direction
 
-Sage's Rust workspace is a one-way layered graph of 25 library crates under `crates/` plus the thin `sage` app shell (26 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
+Sage's Rust workspace is a one-way layered graph of the library crates under `crates/` with the app `sage-gpui` on top, so edits rebuild and re-test only what they touch. The app imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
 
 ```text
 Layer 0 (Foundations):      sage-core, sage-process
@@ -122,134 +123,56 @@ Layer 3 (Store & Bindings): sage-acp-store, sage-workbench-store,
                             sage-binding-claude, sage-binding-pi,
                             sage-binding-acp, sage-binding-codex
 Layer 4 (Session Runtime & UI Model): sage-acp-runtime (pumps, journal, process driver, runtime host),
-                            sage-ui-model (pure-Rust UI view models; grows slice-by-slice as TS reducers are deleted)
+                            sage-ui-model (pure-Rust UI view models)
                             sage-repo-state (shared Git + pull-request state; the only gh launcher)
-Layer 5 (Service & Domain): sage-acp-service, sage-browser, sage-harness-catalog, sage-dev-bridge (feature-gated)
-Layer 6 (Tauri Shell):      sage (src-tauri: Tauri commands, AppState, windows, wiring)
+Layer 5 (Service & Domain): sage-acp-service, sage-browser, sage-harness-catalog
+Layer 6 (App):              sage-gpui
 Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional test-support),
                             sage-test-fixtures ([dev-dependencies] / optional fixture feature)
 ```
 
 ### Rust Layering Invariants
 
-1. **Only the shell imports Tauri, `wry`, or `tao`:** `deny.toml` `[bans]` restricts `tauri`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-runtime`, `tauri-runtime-wry`, `wry`, and `tao` to the app shell (`sage`) and Tauri's own internal wrappers, and `scripts/cargo-layering-policy.mjs` rejects any direct or transitive normal dependency on `tauri*`, `wry`, or `tao` from any workspace member other than `sage`. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
-2. **One-way crate graph, binding isolation, and no new module cycles:** `scripts/cargo-layering-policy.mjs` encodes the layer table above (`CRATE_LAYERS`) and rejects every normal dependency from a lower layer to a higher one, plus a workspace member missing from the table, so a new crate must declare its layer. On top of the layer order it rejects these same-layer and downward edges: `sage` on any `sage-binding-*` (binding internals route through `sage-acp-service` and `sage-acp-core`), a binding on a sibling binding or on either store, either store (`sage-acp-store`, `sage-workbench-store`) on a binding, `sage-acp-store` on `sage-workbench-store`, `sage-acp-runtime` on a binding, `sage-ui-model` on any binding or `sage-acp-runtime`, and `sage-browser` on any binding, `sage-acp-runtime`, `sage-acp-store`, or `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). The dev crates sit outside the stack: `sage-test-fixtures` may reach at most Layer 2 and is only ever an optional dependency; `sage-test-support` takes no workspace crate and is an optional normal dependency only of `sage-git` and `sage-binding-codex`'s optional `test-support` features. Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`), unioned over the `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` targets so `cfg(windows)` and `cfg(unix)` modules are both covered, and must never increase.
-3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` features on `sage-git` and `sage-binding-codex`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`); `sage` enables it only behind the opt-in `acp-fixture` feature.
-4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`src-tauri/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
-5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate, not only `sage_lib`.
-6. **Private root modules behind explicit facades:** `sage-editor`, `sage-harness-catalog`, `sage-terminal`, `sage-ui-model`, `sage-acp-core`, `sage-acp-store`, `sage-workbench-store`, `sage-browser`, `sage-acp-service`, `sage-binding-codex`, and `sage-binding-acp` declare every root module private and publish their API only through explicit `pub use` items in `lib.rs`, so the workspace `unreachable_pub` and `unnameable_types` lints flag any `pub` item no caller outside the crate can reach or name. A facade re-exports only items its own crate owns: callers import types such as `sage_acp_core::Prompt`, `sage_acp_store::RepositoryPause`, `sage_core::win32_path::authority_path_key`, or `sage_core::artifacts::ArtifactRecord` from the owning crate, never through a pass-through path. `sage_acp_core::TerminalMetadata` remains publicly re-exported because `curated_terminal_metadata!` expands to `$crate::TerminalMetadata` inside downstream binding crates. `sage-acp-service` maps binding-owned values at its boundary (`CodexRunError`, `CodexDiscoveryWindow`, `CodexAuthWindow`, `CodexApiKey`, `CodexAdmissionRefusal`, `CustomExecutableRefusal`), so the shell names no `sage-binding-*` type.
+1. **No web stack:** `deny.toml` bans `tauri`, `wry`, and `tao`, and `scripts/cargo-layering-policy.mjs` rejects them in every workspace member, also as an indirect dependency. Crates below the app depend on narrow traits (event sink, settings reader, project root authority) instead of the app's state.
+2. **One-way crate graph, binding isolation, and no new module cycles:** `scripts/cargo-layering-policy.mjs` encodes the layer table above (`CRATE_LAYERS`) and rejects every normal dependency from a lower layer to a higher one, plus a workspace member missing from the table, so a new crate must declare its layer. On top of the layer order it rejects these same-layer and downward edges: `sage-gpui` or `sage-harness-catalog` on any `sage-binding-*` (binding internals route through `sage-acp-service` and `sage-acp-core`), a binding on a sibling binding or on either store, either store (`sage-acp-store`, `sage-workbench-store`) on a binding, `sage-acp-store` on `sage-workbench-store`, `sage-acp-runtime` on a binding, `sage-ui-model` on any binding or `sage-acp-runtime`, and `sage-browser` on any binding, `sage-acp-runtime`, `sage-acp-store`, or `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). The dev crates sit outside the stack: `sage-test-fixtures` may reach at most Layer 2 and is only ever an optional dependency; `sage-test-support` takes no workspace crate and is an optional normal dependency only of `sage-git` and `sage-binding-codex`'s optional `test-support` features. Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`), unioned over the `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` targets so `cfg(windows)` and `cfg(unix)` modules are both covered, and must never increase.
+3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` features on `sage-git` and `sage-binding-codex`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`).
+4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`apps/*/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
+5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate.
+6. **Private root modules behind explicit facades:** `sage-editor`, `sage-harness-catalog`, `sage-terminal`, `sage-ui-model`, `sage-acp-core`, `sage-acp-store`, `sage-workbench-store`, `sage-browser`, `sage-acp-service`, `sage-binding-codex`, and `sage-binding-acp` declare every root module private and publish their API only through explicit `pub use` items in `lib.rs`, so the workspace `unreachable_pub` and `unnameable_types` lints flag any `pub` item no caller outside the crate can reach or name. A facade re-exports only items its own crate owns: callers import types such as `sage_acp_core::Prompt`, `sage_acp_store::RepositoryPause`, `sage_core::win32_path::authority_path_key`, or `sage_core::artifacts::ArtifactRecord` from the owning crate, never through a pass-through path. `sage_acp_core::TerminalMetadata` remains publicly re-exported because `curated_terminal_metadata!` expands to `$crate::TerminalMetadata` inside downstream binding crates. `sage-acp-service` maps binding-owned values at its boundary (`CodexRunError`, `CodexDiscoveryWindow`, `CodexAuthWindow`, `CodexApiKey`, `CodexAdmissionRefusal`, `CustomExecutableRefusal`), so the app names no `sage-binding-*` type.
 
 ### Boundary Decisions
 
-- **Editor persistence (WS-5):** The Layer 2 editor library owns document projection, filesystem saves and workspace replacement. The Tauri shell supplies its persistence interface by forwarding to the existing Layer 3 workbench store, which owns SQLite transactions and recovery records.
+- **Editor persistence (WS-5):** The Layer 2 editor library owns document projection, filesystem saves and workspace replacement. The app supplies its persistence interface by forwarding to the existing Layer 3 workbench store, which owns SQLite transactions and recovery records.
 
-- **Browser boundary (S3):** `sage-acp-service` depends directly on `sage-browser` and uses its concrete attachment, permission, and request types (`BrowserAttachments`, `AttachmentLease`, `BrowserPermissionGate`, `BrowserCapabilityDispatch`, `BrowserRequest`). This Layer 5 edge is intentional: `sage-browser` owns the browser contract, attachment leases, and permission gate, and has no dependency on `sage-acp-service`, so the edge stays one-way. A `BrowserAttachmentPort` trait in `sage-acp-service` would only mirror that surface one-to-one. It would add an indirection without hiding a second implementation, so Sage does not add one. The shell implements the narrow native seams (`BrowserSessionContext`, `AttachedTabFactory`, `CdpTransport`) that the service and browser crates call back through.
-- **Shared store error (IR-8):** `sage-acp-store` returns `sage_core::error::AppError` / `AppResult` from row-level and migration helpers, the same boundary error the shell already maps to IPC failures. Transactional mutations return the crate-owned `StoreError`, whose variants (`Conflict`, `Capacity`, `CommitUnknown`, `RepositoryBusy`, and so on) carry the outcomes callers must branch on. Sage keeps `AppError` at the shared boundary rather than adding a parallel per-crate error that would map one-to-one onto it. Error types are enums with structured variants; single-field `struct *Error(pub String)` newtypes are not admitted.
-- **Remaining `dyn` ports on the hot path (IR-9 / S18):** Five trait objects stay deliberately dynamic, each paid once per batch, turn, or runtime rather than per frame: `&dyn ResourceMapper` (adapter translation maps resources once per normalized batch and keeps binding crates free of the store's generic parameters), `Arc<dyn ProjectionPublisher>` (the pump publishes once per committed batch and tests substitute recording publishers), `Arc<dyn DriverClock>` (the process driver and journal read time through one seam so deadline tests run without sleeping), `Box<dyn LaunchableRuntime>` (`sage-acp-core` erases the per-binding runtime type once per launch so the registry can hold heterogeneous harnesses), and `Arc<dyn NotificationSink>` (the notifier crosses into the shell's event emitter once per published notice). Making any of these generic would spread type parameters across the runtime host and service without removing a measurable cost.
+- **Browser boundary (S3):** `sage-acp-service` depends directly on `sage-browser` and uses its concrete attachment, permission, and request types (`BrowserAttachments`, `AttachmentLease`, `BrowserPermissionGate`, `BrowserCapabilityDispatch`, `BrowserRequest`). This Layer 5 edge is intentional: `sage-browser` owns the browser contract, attachment leases, and permission gate, and has no dependency on `sage-acp-service`, so the edge stays one-way. A `BrowserAttachmentPort` trait in `sage-acp-service` would only mirror that surface one-to-one. It would add an indirection without hiding a second implementation, so Sage does not add one. The app implements the narrow native seams (`BrowserSessionContext`, `AttachedTabFactory`, `CdpTransport`) that the service and browser crates call back through.
+- **Shared store error (IR-8):** `sage-acp-store` returns `sage_core::error::AppError` / `AppResult` from row-level and migration helpers, the same boundary error the app already shows as a message. Transactional mutations return the crate-owned `StoreError`, whose variants (`Conflict`, `Capacity`, `CommitUnknown`, `RepositoryBusy`, and so on) carry the outcomes callers must branch on. Sage keeps `AppError` at the shared boundary rather than adding a parallel per-crate error that would map one-to-one onto it. Error types are enums with structured variants; single-field `struct *Error(pub String)` newtypes are not admitted.
+- **Remaining `dyn` ports on the hot path (IR-9 / S18):** Five trait objects stay deliberately dynamic, each paid once per batch, turn, or runtime rather than per frame: `&dyn ResourceMapper` (adapter translation maps resources once per normalized batch and keeps binding crates free of the store's generic parameters), `Arc<dyn ProjectionPublisher>` (the pump publishes once per committed batch and tests substitute recording publishers), `Arc<dyn DriverClock>` (the process driver and journal read time through one seam so deadline tests run without sleeping), `Box<dyn LaunchableRuntime>` (`sage-acp-core` erases the per-binding runtime type once per launch so the registry can hold heterogeneous harnesses), and `Arc<dyn NotificationSink>` (the notifier crosses into the app's event sink once per published notice). Making any of these generic would spread type parameters across the runtime host and service without removing a measurable cost.
 - **White-box test suites retained in `src/` (RS-16):** Three test suites stay inside `src/` rather than moving to external `tests/` integration targets because they directly exercise private modules and crate-internal invariants that should not be widened into public crate APIs:
   - `crates/sage-acp-service/src/tests/` accesses private service submodules (`crate::ipc`, `crate::bindings`, `crate::service`, and `pub(crate)` test helpers) to verify IPC contract decoding, wire replay, command markers, and render parity against internal seams.
   - `crates/sage-acp-runtime/src/process_driver/first_turn_tests.rs` uses `super::*` and `super::test_support` to drive private process-driver state transitions, cancellation races, and activation journal invariants without exposing driver internals as `pub`.
   - `crates/sage-binding-codex/src/runtime/tests/` (and `runtime/tests.rs`) uses `super::*` and `crate::test_identity` to verify private Codex runtime frame handling, fork/thread-resume state machines, and batch-launch invariants without leaking private runtime structs through `sage-binding-codex`'s facade.
 
-## 8. Frontend Layering Rules
-
-Frontend modules follow a strict downward dependency flow enforced by `dependency-cruiser` (`npm run check:boundaries`, zero known violations in `.dependency-cruiser-known-violations.json`) and the store/IPC ratchet (`npm run check:fe-store-api`, zero violations across `src/features/`, `src/shell/`, and `src/app/`):
-
-```text
-src/app/         Bootstrap (App.tsx, mountApp.tsx), root store composition
-                 (store.ts, storeTypes.ts), shared named selectors/dispatchers
-                 (workbenchReads.ts), and lazy perf diagnostics overlay
-   ↓             (features may import from src/app/ ONLY store.ts, storeTypes.ts,
-                  and workbenchReads.ts; src/app/ outside App/store/storeTypes
-                  never imports features)
-src/shell/       Shell frame, layout, slot/surface registration, shell named
-                 selectors (state/*selectors*.ts), and grouped chrome
-                 (agent/, artifacts/, chrome/, navigation/, sourceControl/, tabs/, terminal/)
-   ↓             (all static and dynamic feature imports go exclusively through each
-                  feature's public index.ts barrel)
-src/features/*   Feature slices, state coordinators, and surfaces (public index.ts
-                 barrel; no deep cross-feature imports; no direct useWorkbenchStore
-                 outside state/*selectors*.ts and state/*Slice.ts; no invokeNative
-                 outside api/; chat/ grouped into acp/{activity,controls,projection,
-                 state,turns}, api/, commands/, composer/, conversation/,
-                 harness-controls/, home/, lazy/, state/, transcript/, voice/;
-                 files/ grouped into api/, editor/, explorer/, gitGutter/, markdown/,
-                 state/)
-   ↓
-src/shared/      Typed cross-layer seams (featureAdapters.ts: 12 typed lazy adapter keys;
-                 workbenchSlots.tsx; disposable shared UI state and leaf stores)
-   ↓
-src/ui/, src/ports/, src/services/, src/styles/
-                 Lower layers — never import upward into features, app, or shell
-                 (and src/ui/ never imports upward into src/shared/)
-   ↓
-src/domain/      Pure dependency leaf (imports only src/domain/, including src/domain/acp/)
-```
-
-### Enforced `.dependency-cruiser.cjs` Rules
-
-All thirteen `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero baselined violations:
-
-| Rule                            | From                                                                 | Forbidden Target                                                                            | Rationale                                                                                                                    |
-| ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `domain-is-leaf`                | `src/domain/**`                                                      | `src/**` outside `src/domain/**`                                                            | `src/domain/` is a pure dependency leaf (types, decoders, invariants).                                                       |
-| `lower-layers-not-up`           | `src/(ui\|ports\|services\|styles)/**`                               | `src/(features\|app\|shell)/**`                                                             | Lower infrastructure and UI primitive layers never depend upward on features, app, or shell.                                 |
-| `ui-not-to-shared`              | `src/ui/**`                                                          | `src/shared/**`                                                                             | `src/ui/` sits below `src/shared/`; shared seams inject loaders/callbacks into UI primitives rather than `ui` importing `shared`. |
-| `shared-not-to-features`        | `src/shared/**`                                                      | `src/features/**`                                                                           | Features register lazy adapters into typed shared seams (`src/shared/state/featureAdapters.ts`, 12 keys) instead.            |
-| `shared-not-to-app`             | `src/shared/**`                                                      | `src/app/**`                                                                                | App stores bind narrow reads into shared seams (`agentPaneStores`, `featureAdapters`) instead of `shared` importing `app`.   |
-| `shared-not-to-shell`           | `src/shared/**`                                                      | `src/shell/**`                                                                              | Shell registers slots into `src/shared/state/workbenchSlots.tsx` instead of `shared` importing `shell`.                      |
-| `no-features-to-shell`          | `src/features/**`                                                    | `src/shell/**`                                                                              | Features must not import upward into `src/shell/`. Shared state and UI slots pass via `src/domain/`, `src/shared/`, or props.|
-| `features-to-app-store-only`    | `src/features/**`                                                    | `src/app/**` except `store.ts`, `storeTypes.ts`, `workbenchReads.ts`                        | Features may import only root store composition and shared named reads from `src/app/`; feature coordinators live in `src/features/*/` or `src/shared/state/`. |
-| `no-cross-feature-deep`         | `src/features/<A>/**`                                                | `src/features/<B>/**` except `index.ts(x)`                                                  | Cross-feature imports go through the target feature's public `index.ts` barrel, never deep internal modules.                 |
-| `no-shell-app-feature-deep`     | `src/(shell\|app)/**` (excl. `store.ts`, `storeTypes.ts`)            | `src/features/<F>/**` except `index.ts(x)` (both static and dynamic `import()`)             | All shell and app imports into features go exclusively through each feature's public `index.ts` barrel (including lazy loader functions). |
-| `app-store-feature-slices-only` | `src/app/(store\|storeTypes).ts`                                     | `src/features/<F>/**` except `index.ts(x)`, `state/*Slice.ts`, `state/types.ts`, `browser/state/tabClosing.ts`, `files/explorer/workspaceNotifyCompose.ts` | Root store composition imports only declared slice factories, slice types, and narrow bootstrap adapters. |
-| `app-not-to-features`           | `src/app/**` (excl. `App.tsx`, `mountApp.tsx`, `store.ts`, `storeTypes.ts`) | `src/features/**`                                                                    | `src/app/` stays feature-agnostic outside root bootstrap and store composition.                                              |
-| `no-circular`                   | `src/**`                                                             | Any circular import chain in `src/**`                                                       | Cuts cycles with leaf modules or owner-registered typed seams.                                                               |
-
-**Typed seam & store notes:**
-
-- **`src/shared/state/featureAdapters.ts`:** Declares the 12-key `FeatureAdapters` contract (`notify`, `diff`, `chatEdit`, `admission`, `chatRuntime`, `history`, `transcript`, `codeMirror`, `textReplace`, `signIn`, `mermaid`, `fieldMic`), compile-time exhaustiveness-checked via `FEATURE_ADAPTER_KEYS` and verified at startup by `assertFeatureAdaptersRegistered()`.
-- **Named selectors & typed IPC (`scripts/fe-store-api-ratchet.mjs`):** Production modules across `src/features/`, `src/shell/`, and `src/app/` read and mutate the workbench store exclusively through named hooks/readers/dispatchers in `src/app/workbenchReads.ts` or their layer's `state/*selectors*.ts` (never generic store aliases like `use*Workbench`, `*TransitionStore`, `use*Slice`, or `get*Slice`). Direct `invokeNative` calls are permitted only in `src/features/<feature>/api/` (plus `src/ports/` and `src/services/`).
-
-
-## 9. Policy Ratchets & Tooling
+## 8. Policy Ratchets & Tooling
 
 ### Bidirectional ratchets
 
-Every debt baseline is a ratchet in both directions: new debt fails, and so does a baseline entry the code no longer produces, because a stale entry would let the same debt return unnoticed. Tighten a stale baseline by rerunning its script with `--update` (then `npx prettier --write` on the JSON); never hand-edit one.
+Every debt baseline is a ratchet in both directions: new debt fails, and so does a baseline entry the code no longer produces, because a stale entry would let the same debt return unnoticed. Tighten a stale baseline by rerunning its script with `--update`; never hand-edit one.
 
 | Ratchet                    | Script                                                 | Baseline                                                                      |
 | -------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | Production lines per area  | `scripts/line-count-ratchet.mjs` (via `check-policy`)  | `scripts/line-count-baseline.json`                                            |
-| Frontend boundaries/cycles | `scripts/depcruise-ratchet.mjs` (`check:boundaries`)   | `.dependency-cruiser-known-violations.json`                                   |
-| Dead code, full and prod   | `scripts/knip-ratchet.mjs` (`check:knip`)              | `scripts/knip-baseline.json` (`knip.json`), `scripts/knip-prod-baseline.json` |
 | Rust module two-way cycles | `scripts/rust-module-cycles.mjs` (`check:rust-cycles`) | `scripts/rust-module-cycles-baseline.json`                                    |
-| Small TS production files  | `scripts/small-ts-files-ratchet.mjs` (via `check-policy`) | `scripts/small-ts-files-baseline.json`                                     |
-| ESLint disable comments    | `scripts/eslint-disable-ratchet.mjs` (via `check-policy`) | `scripts/eslint-disable-baseline.json`                                     |
-| Feature store & IPC seam   | `scripts/fe-store-api-ratchet.mjs` (`check:fe-store-api`) | Zero baseline (`0` direct `useWorkbenchStore`/alias/`invokeNative` across features, shell, app) |
 
 - **Line counts:** production lines may grow by at most 200 per area and in total; `SAGE_ALLOW_LOC_INCREASE=1` (the `loc-increase` pull request label) admits more. Files headed `// @generated` are not counted. Rust modules that compile only for tests count as test lines: test paths, the `fixture/`, `test_support/`, `wire_replay`, `wire_contract`, and `store_fixtures` trees, the `sage-test-support` and `sage-test-fixtures` crates, modules declared behind a test-only `cfg` (and everything below them), and files with no production items left once test-only items are removed. Individually gated items count as test lines too. A `cfg` is test-only when it cannot hold with `test` and the `test-support`, `fixture`, and `acp-fixture` features all off (for example `cfg(any(test, feature = "test-support"))` or `cfg(all(windows, feature = "fixture"))`, but not `cfg(any(test, debug_assertions))`); release builds never enable those features.
-- **Knip:** the full pass (`knip.json`) treats tests as entries; the production pass (`knip.prod.json`) starts only from `src/main.tsx` and leaves tests and test fixtures out of the project, so exports kept alive only by tests are reported there.
-- **Pull request base comparison:** `scripts/baseline-diff-check.mjs --base <sha>` runs on every pull request (`ci.yml`, Frontend and policy) and fails when any baselined count is higher than at the pull request base, so regenerating a baseline upward is never how a change admits debt. Line counts opt in with `loc-increase`; the knip, dependency-cruiser, and module-cycle baselines opt in with `baseline-increase` (`SAGE_ALLOW_BASELINE_INCREASE=1`).
 
 ### Source rules in `scripts/check-policy.mjs`
 
-- **400-line cap exemption for pure data tables:** a `.ts` module whose top level holds only imports, re-exports, type aliases, interfaces, and `const` data, with no function, arrow function, method, accessor, class, or JSX anywhere (checked on the TypeScript AST), is exempt from the production line cap; its length is data, not logic.
 - **Unbounded std channels:** `mpsc::channel()`, `mpsc::channel::<T>()`, and a bare `channel()` / `channel::<T>()` imported from `std::sync::mpsc` (grouped or aliased) fail outside test-only code; use `mpsc::sync_channel`.
 - **Single-String error newtypes:** `struct *Error(String)` / `pub struct *Error(pub String)` in `crates/*/src` production code fails; give the error typed variants (`scripts/rust-source-policy.mjs`).
 - **SQLite stays in the store crates:** production Rust outside `crates/sage-db`, `crates/sage-acp-store`, and `crates/sage-workbench-store` may not name `rusqlite`, `sage_db::rusqlite`, or `sage_db::Connection`. Sites another change is still removing live in a pending list in `scripts/rust-source-policy.mjs` that may only shrink: an entry that no longer hits fails as stale.
 - **No test doubles in production Rust:** `struct Fake*`, `Mock*`, or `Stub*` outside `cfg(test)` items, test files, `cfg(test)`-declared modules, and the fixture and test-support trees fails the policy.
 
-### CSS policy scripts
-
-The five `scripts/css-*-policy.mjs` checks share comment/string masking, line lookup, and file reading through `scripts/lib/css-source.mjs`. The generic rules (comment-safe declaration scans, type scale, breakpoints, custom-property definitions) stay hand-written beside the custom cross-file rules (token authority, selector and z-index inventories, focus-ring parity, inline-control geometry) on purpose: the cross-file rules need the whole stylesheet inventory at once, which a per-file linter rule set cannot express, and splitting the generic half into Stylelint would add a dependency tree and a second configuration for a few dozen lines of shared, already-tested scanning code.
-
-### Development-only tooling dependencies
-
-`@eslint-community/eslint-plugin-eslint-comments`, `dependency-cruiser`, and `knip` are `devDependencies` used only by lint and policy gates. They add **96** packages to `package-lock.json` that nothing else reaches (55 through `knip`, 39 through `dependency-cruiser`, 2 through the ESLint plugin; 39 of the 96 are platform-specific optional binaries that install only on their own OS), about 13.6 MB installed on Windows. None of them is imported by `src/`, so the shipped web bundle and the desktop app carry **zero** bytes of them and no runtime cost; they only lengthen `npm ci` and the policy gates.
-
 ### Static-audit blind spots and lint baseline
 
 - **Target-table dependency check (`CS-15`):** `scripts/cargo-target-deps-policy.mjs` (run by `check-policy`) reads `cargo metadata` and requires every `[target.'cfg(..)'.dependencies]` / `dev-dependencies` entry of a workspace member to be named by its library crate name (so `gdkwayland-sys` resolves to `gdk_wayland_sys`) in one of that member's Rust targets (`src/`, `build.rs`, `tests/`, `benches/`, `examples/`). The reviewed `TARGET_DEPENDENCY_ALLOWLIST` holds only `sage-workspace`'s `windows-core`, reached through `#[windows::core::implement]` expansion; a stale entry fails.
 - **`cargo-machete@0.9.1` target-dependency blind spot (`CS-15`):** CI runs `cargo machete` without `--with-metadata` (`.github/workflows/rust.yml`), and `cargo-machete@0.9.1` inspects only top-level dependency tables, not `[target.'cfg(...)'.dependencies]`. Audits of all 25 workspace manifests confirmed three target-table cases that `cargo machete` does not inspect: (1) `crates/sage-workspace/Cargo.toml` `[target.'cfg(windows)'.dependencies] windows-core` has zero literal `windows_core` tokens in `crates/sage-workspace/src/` because it is referenced solely through proc-macro expansion of `#[windows::core::implement(IFileOperationProgressSink)]` in `resource_trash/platform/windows/progress_sink.rs` (must be kept and would require a crate-level `[package.metadata.cargo-machete]` ignore if target-table scanning is added); (2) `src-tauri/Cargo.toml` `[target.'cfg(target_os = "linux")'.dependencies] gdkwayland-sys` is imported under its lib crate name `gdk_wayland_sys` (`notifications/platform/xdg.rs`), which requires `--with-metadata` to resolve; and (3) `crates/sage-acp-service/Cargo.toml` had unused `[target.'cfg(unix)'.dependencies] libc` (and top-level `regex`) with zero references in `crates/sage-acp-service` after the `sage-acp-runtime` extraction, both of which have been removed.
-- **Floating-promise ESLint proof (`CS-6`):** `eslint.config.js` enables `@typescript-eslint/no-floating-promises: "error"` with `projectService: true` across all production `src/**/*.{ts,tsx}` modules, with zero disable comments in `src/` and `0` errors reported by `npm run lint`.
