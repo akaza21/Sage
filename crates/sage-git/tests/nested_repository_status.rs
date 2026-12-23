@@ -136,7 +136,7 @@ fn a_folder_link_to_another_place_leaves_the_other_changes_listed() {
         ))
     };
     assert_eq!(stage(&all).expect("stage the rest"), 1);
-    assert_eq!(changes(&root)[2], ("new.txt".into(), "unmodified".into()));
+    assert_eq!(changes(&root)[2], ("new.txt".into(), "unchanged".into()));
     let refused = stage(&all[..1]).expect_err("only files behind the link");
     assert!(refused.to_string().contains("behind a link"));
 }
