@@ -21,11 +21,11 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ANSWER_HOLD, ActiveOverlay, CitationSource, ComposerAttachment, ComposerCitationMeta,
-    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SettingsSection, SurfacePage,
-    UnsentPrompt, WorkbenchState, open_request_attention,
+    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SettingsSection,
+    SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::RailAttention;
+use sage_ui_model::{RailAttention, SubagentUiState};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
@@ -1168,9 +1168,24 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     assert!(offers_review_after_change(&mut now, side_thread));
 
     let own_subagent = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
-    seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    let item_id = seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    now.state.update(now.cx, |s, cx| {
+        let reader = SubagentTranscriptRequest {
+            parent_chat_id: chat.clone(),
+            item_id,
+            child_thread_id: "reader".into(),
+            role_label: "Reader".into(),
+            identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+            ui_state: SubagentUiState::Running,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent(reader, cx);
+    });
     let is_offered = offers_review_after_change(&mut now, chat.clone());
     assert!(is_offered, "nothing runs it any more");
+    let shown = (now.state).read_with(now.cx, |s, _| s.right_pane_subagents.tabs[0].1.ui_state);
+    assert_eq!(shown.label(), "Interrupted", "its own tab says so too");
     for (state, is_offered) in [("running", false), ("completed", true)] {
         change_turns(&now.state, &chat, now.cx, |turns| {
             for item in turns[0].items.as_mut_slice() {

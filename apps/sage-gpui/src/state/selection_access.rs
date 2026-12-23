@@ -5,8 +5,13 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::{ChatSession, StoreError};
 use sage_domain::harness::HarnessDefinition;
 
-use super::composer::{resolve_harness_access_mode};
-use super::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState, is_unsent_key};
+use super::composer::{
+    resolve_harness_access_mode, resolve_harness_switch_access_mode,
+};
+use super::{
+    ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
+    is_unsent_key,
+};
 
 fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
     let binding = sage_acp_service::canonical_access_binding_key(binding);
@@ -18,6 +23,12 @@ fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccess
         .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
         .map(|m| m.label.clone())
         .unwrap_or_else(|| mode.label().to_owned())
+}
+
+pub(super) struct AccessStepDown {
+    chosen: SessionAccessMode,
+    used: SessionAccessMode,
+    notice: String,
 }
 
 impl WorkbenchState {
@@ -93,6 +104,42 @@ impl WorkbenchState {
             label.push_str(" · Plan");
         }
         label
+    }
+
+    pub(super) fn access_for_next_agent(
+        &mut self,
+        chat_key: &str,
+        current: &ChatComposerSelection,
+        agent: &str,
+    ) -> (SessionAccessMode, Option<String>) {
+        let chosen = self
+            .access_step_downs
+            .remove(chat_key)
+            .filter(|step| current.access_mode == Some(step.used))
+            .map_or_else(
+                || self.effective_access_mode_for(chat_key, false),
+                |step| step.chosen,
+            );
+        let agent = self.harnesses.iter().find(|listed| listed.id == agent);
+        let next = resolve_harness_switch_access_mode(chosen, agent);
+        if let Some(notice) = next.notice.clone() {
+            let kept = &self.chat_selections;
+            self.access_step_downs
+                .retain(|key, _| kept.contains_key(key));
+            let step = AccessStepDown {
+                chosen,
+                used: next.resolved_mode,
+                notice,
+            };
+            self.access_step_downs.insert(chat_key.to_owned(), step);
+        }
+        (next.resolved_mode, next.notice)
+    }
+
+    pub(crate) fn is_access_stepped_down(&self, chat_key: &str, notice: &str) -> bool {
+        self.access_step_downs
+            .get(chat_key)
+            .is_some_and(|step| step.notice == notice)
     }
 
     pub(super) fn persisted_access_mode_for(
@@ -178,6 +225,7 @@ impl WorkbenchState {
         mode: Option<SessionAccessMode>,
         cx: &mut Context<Self>,
     ) {
+        self.access_step_downs.remove(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         let harness_id = sel.harness_id.clone();
         sel.access_mode = mode;

@@ -233,6 +233,7 @@ pub struct WorkbenchState {
     pub(super) next_queue_id: u64,
     next_toast_id: u64,
     access_notice: Option<u64>,
+    access_step_downs: HashMap<String, selection_access::AccessStepDown>,
 }
 
 impl WorkbenchState {
@@ -396,6 +397,7 @@ impl WorkbenchState {
             next_queue_id: 1,
             next_toast_id: 1,
             access_notice: None,
+            access_step_downs: HashMap::new(),
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();

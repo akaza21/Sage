@@ -115,12 +115,12 @@ fn subagent_identity_and_state_resolution_contracts() {
     assert_eq!(m1.mark, m2.mark);
     assert!(matches!(m1.mark, HarnessMark::Monogram { letter: 'M', .. }));
 
-    // 5. Unknown native states render "Unknown", never "Completed"; all 9 Sage-run states map cleanly.
+    // 5. Unknown native states render "Interrupted", never "Completed"; all 9 Sage-run states map cleanly.
     assert_eq!(
         SubagentUiState::from_native(Some("mystery_state"), None, None),
         SubagentUiState::Unknown
     );
-    assert_eq!(SubagentUiState::Unknown.label(), "Unknown");
+    assert_eq!(SubagentUiState::Unknown.label(), "Interrupted");
     for (state, wait, want) in [
         ("queued", None, SubagentUiState::Queued),
         (

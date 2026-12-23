@@ -13,7 +13,7 @@ use crate::sdk::tools_result::result_text;
 pub(super) struct Subagent {
     task_id: Option<String>,
     background: bool,
-    has_text: bool,
+    last_text: Option<String>,
     handed_back: bool,
     handback_report: Option<String>,
     handback_tools: HashSet<String>,
@@ -97,7 +97,7 @@ impl SdkBridge {
                             if !text.trim().is_empty()
                                 && let Some(sub) = self.subagents.get_mut(key)
                             {
-                                sub.has_text = true;
+                                sub.last_text = Some(text.trim().to_owned());
                             }
                             inbound.children.push(BridgeChildEvent::Text {
                                 key: key.to_owned(),
@@ -232,13 +232,15 @@ impl SdkBridge {
                 text: None,
             });
         }
-        if let Some(report) = subagent.handback_report.filter(|t| !t.trim().is_empty()) {
-            inbound.children.push(BridgeChildEvent::Text {
-                key: key.to_owned(),
-                item_id: format!("{key}:handback"),
-                text: report,
-            });
-        } else if !subagent.has_text
+        if let Some(report) = subagent.handback_report {
+            if subagent.last_text.as_ref() != Some(&report) {
+                inbound.children.push(BridgeChildEvent::Text {
+                    key: key.to_owned(),
+                    item_id: format!("{key}:handback"),
+                    text: report,
+                });
+            }
+        } else if subagent.last_text.is_none()
             && outcome == ChildOutcome::Completed
             && let Some(text) = final_text.filter(|t| !t.trim().is_empty())
         {

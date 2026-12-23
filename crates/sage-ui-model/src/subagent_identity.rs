@@ -164,7 +164,7 @@ impl SubagentUiState {
             Self::Cancelled => "Cancelled",
             Self::TimedOut => "Timed out",
             Self::Orphaned => "Orphaned",
-            Self::Unknown => "Unknown",
+            Self::Unknown => "Interrupted",
         }
     }
 
