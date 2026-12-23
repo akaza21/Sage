@@ -6,10 +6,8 @@ use std::sync::MutexGuard;
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
-use sage_core::error::AppResult;
-use sage_domain::chat::{
-    ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest,
-};
+use sage_core::error::{AppError, AppResult};
+use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
@@ -178,6 +176,15 @@ impl BackendRuntime {
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
         let _saving = self.lock_layout();
+        let thread = self.inner.database.open_thread(project_id, chat_id)?;
+        if thread
+            .iter()
+            .any(|chat| self.is_send_in_flight(&chat.chat_id))
+        {
+            return Err(AppError::InvalidRequest(
+                "Wait until the message in this thread is sent before archiving it".into(),
+            ));
+        }
         let layout = self.inner.database.project_layout(project_id)?;
         let chats = self.inner.database.archive_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
@@ -270,33 +277,19 @@ impl BackendRuntime {
         Ok(())
     }
 
-    pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        for chat in self.archived_thread(project_id, chat_id)? {
-            self.delete_one_archived_chat(project_id, &chat.chat_id)?;
+    pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
+        let thread = self.archived_thread(project_id, chat_id)?;
+        let chats: Vec<_> = thread.iter().map(|chat| chat.chat_id.as_str()).collect();
+        let database = &self.inner.database;
+        database.admit_archived_delete(project_id, &chats)?;
+        let delegation = self.inner.acp.delegation();
+        for chat in &chats {
+            let ready = delegation.prepare_parent_chat_purge(project_id.into(), (*chat).into());
+            let _ = self.inner.tokio.block_on(ready);
         }
+        database.delete_archived_chats(project_id, &chats)?;
         let _ = self.inner.settings.forget_archived_thread(chat_id);
-        Ok(())
-    }
-
-    fn delete_one_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let _ = self.inner.tokio.block_on(
-            self.inner
-                .acp
-                .delegation()
-                .prepare_parent_chat_purge(project_id.to_owned(), chat_id.to_owned()),
-        );
-        self.inner
-            .database
-            .delete_archived_chat(&ChatDeleteRequest {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            })?;
-        let _ = self
-            .inner
-            .database
-            .chat_search_index()
-            .delete_chat(project_id, chat_id);
-        Ok(())
+        Ok(thread.into_iter().map(|chat| chat.chat_id).collect())
     }
 
     pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {

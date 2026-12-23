@@ -56,14 +56,23 @@ pub(crate) trait ChatPurgeStore {
         project: &str,
         chat: &str,
         admit: impl Fn(&Connection) -> AppResult<()>,
+    ) -> AppResult<()> {
+        self.purge_chats(project, &[chat], admit)
+    }
+
+    fn purge_chats(
+        &self,
+        project: &str,
+        chats: &[&str],
+        admit: impl Fn(&Connection) -> AppResult<()>,
     ) -> AppResult<()>;
 }
 
 impl ChatPurgeStore for Database {
-    fn purge_chat(
+    fn purge_chats(
         &self,
         project: &str,
-        chat: &str,
+        chats: &[&str],
         admit: impl Fn(&Connection) -> AppResult<()>,
     ) -> AppResult<()> {
         admit(&self.connection())?;
@@ -81,37 +90,40 @@ impl ChatPurgeStore for Database {
                     .execute_batch(&format!("DROP TRIGGER \"{name}\""))
                     .db()?;
             }
-            let descendants = delegated_descendants(&transaction, project, chat)?;
-            ensure_no_active_descendants(&transaction, project, chat)?;
-            let mut images = Vec::new();
-            for child in &descendants {
-                transaction
-                    .execute(
-                        "UPDATE delegated_subthreads
-                         SET lifecycle='orphaned', state_reason='parentDeleted', wait_reason=NULL,
-                             offered_wake_id=NULL, initial_prompt=NULL
-                         WHERE project_id=?1 AND child_chat_id=?2",
-                        params![project, child],
-                    )
-                    .db()?;
-                images.extend(take_chat_images(&transaction, project, child, IMAGE_BATCH)?);
-                delete_chat_rows(&transaction, project, child)?;
+            let (mut images, mut deleted_chats) = (Vec::new(), Vec::new());
+            for chat in chats {
+                let descendants = delegated_descendants(&transaction, project, chat)?;
+                ensure_no_active_descendants(&transaction, project, chat)?;
+                for child in &descendants {
+                    transaction
+                        .execute(
+                            "UPDATE delegated_subthreads
+                             SET lifecycle='orphaned', state_reason='parentDeleted',
+                                 wait_reason=NULL, offered_wake_id=NULL, initial_prompt=NULL
+                             WHERE project_id=?1 AND child_chat_id=?2",
+                            params![project, child],
+                        )
+                        .db()?;
+                }
+                deleted_chats.extend(descendants);
+                deleted_chats.push((*chat).to_owned());
             }
-            images.extend(take_chat_images(&transaction, project, chat, IMAGE_BATCH)?);
-            delete_chat_rows(&transaction, project, chat)?;
+            for chat in &deleted_chats {
+                images.extend(take_chat_images(&transaction, project, chat, IMAGE_BATCH)?);
+                delete_chat_rows(&transaction, project, chat)?;
+            }
             for (_, sql) in guards {
                 transaction.execute_batch(&sql).db()?;
             }
 
             transaction.commit().db()?;
-            (images, descendants)
+            (images, deleted_chats)
         };
 
         remove_image_files(self, &images);
-        for child in &deleted_chats {
-            let _ = self.chat_search_index().delete_chat(project, child);
+        for chat in &deleted_chats {
+            let _ = self.chat_search_index().delete_chat(project, chat);
         }
-        let _ = self.chat_search_index().delete_chat(project, chat);
         crate::private_chat::cleanup_empty(self);
         Ok(())
     }

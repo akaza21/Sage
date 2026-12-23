@@ -1983,6 +1983,24 @@ fn image_of(state: &mut WorkbenchState, megabytes: usize) -> ComposerAttachment 
 }
 
 #[gpui::test]
+fn a_thread_with_a_message_on_its_way_is_not_archived(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let side_thread = bench.rt.create_side_thread(&bench.project, &bench.chats[1]);
+    bench.chats[0] = side_thread.unwrap();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.type_in(0, "ship it");
+    let (outside, dir) =
+        change_settings_file(&bench, "BEGIN; UPDATE kept.unsent_work SET body=body;");
+    bench.send(0, "ship it");
+    let refused = bench.rt.archive_chat(&bench.project, &bench.chats[1]);
+    assert!(refused.is_err(), "a side thread is still sending");
+    let connection = outside.database().write_connection().unwrap();
+    connection.execute_batch("ROLLBACK").unwrap();
+    drop(connection);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
 fn work_that_was_not_kept_is_told_once_and_kept_when_it_can_be(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Threads);
     let [chat, other, _] = bench.chats.clone();

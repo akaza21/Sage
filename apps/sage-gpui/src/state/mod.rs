@@ -11,6 +11,7 @@ mod citation_format;
 pub mod clipboard;
 pub mod composer;
 mod composer_chips;
+mod deleted_chats;
 mod dispatch;
 mod draft_ops;
 mod editor_resource_ops;

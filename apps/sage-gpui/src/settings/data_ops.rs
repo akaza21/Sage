@@ -5,13 +5,14 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use sage_core::error::AppResult;
 
 use super::SettingsView;
 use super::ui::{
     SegmentSize, action_button, card_row, divider, linear_card, segment_pill, status_badge,
     subsection_header_with_right,
 };
-use crate::agent::archived_place;
+use crate::agent::{archived_place, confirm_delete_label, deleted_message};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -279,7 +280,7 @@ fn render_archived_row(
                 .when(confirming, |r| {
                     r.child(action_button(
                         format!("arch-del-ok-{page}-{idx}"),
-                        "Confirm delete",
+                        confirm_delete_label(row.other_chats),
                         IconName::Delete,
                         busy,
                         palette,
@@ -315,12 +316,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.run_archived_op(
-            None,
-            move |rt| {
-                rt.restore_chat(&project_id, &chat_id)
-                    .map_err(|e| e.to_string())
-            },
-            "Chat unarchived.",
+            move |rt| rt.restore_chat(&project_id, &chat_id).map(|()| Vec::new()),
+            |_| "Chat unarchived.".to_owned(),
             "Unarchive failed",
             cx,
         );
@@ -333,12 +330,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.run_archived_op(
-            Some(chat_id.clone()),
-            move |rt| {
-                rt.delete_archived_chat(&project_id, &chat_id)
-                    .map_err(|e| e.to_string())
-            },
-            "Archived chat deleted permanently.",
+            move |rt| rt.delete_archived_chat(&project_id, &chat_id),
+            deleted_message,
             "Delete failed",
             cx,
         );
@@ -346,9 +339,8 @@ impl SettingsView {
 
     fn run_archived_op(
         &mut self,
-        deleted_chat_id: Option<String>,
-        work: impl FnOnce(crate::runtime::BackendRuntime) -> Result<(), String> + Send + 'static,
-        ok_msg: &'static str,
+        work: impl FnOnce(crate::runtime::BackendRuntime) -> AppResult<Vec<String>> + Send + 'static,
+        done_message: fn(usize) -> String,
         err_prefix: &'static str,
         cx: &mut Context<Self>,
     ) {
@@ -367,17 +359,11 @@ impl SettingsView {
             let _ = this.update(cx, |this, cx| {
                 this.archived_busy = false;
                 this.archived_task = None;
-                match res {
-                    Ok(()) => {
-                        this.state.update(cx, |s, cx| {
-                            if let Some(chat_id) = &deleted_chat_id {
-                                s.purge_chat_ephemeral_state(chat_id, cx);
-                            }
-                            s.reload_bootstrap();
-                            cx.notify();
-                        });
-                        toast(&this.state, ok_msg, false, cx);
-                    }
+                let deleted = res.as_deref().unwrap_or_default();
+                this.state
+                    .update(cx, |s, cx| s.forget_deleted_chats(deleted, cx));
+                match &res {
+                    Ok(deleted) => toast(&this.state, done_message(deleted.len()), false, cx),
                     Err(err) => toast(&this.state, format!("{err_prefix}: {err}"), true, cx),
                 }
                 cx.notify();
