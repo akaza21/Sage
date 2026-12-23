@@ -1,19 +1,19 @@
+use std::{path::Path, sync::Arc, time::Duration};
 #[cfg(feature = "fixture")]
-use std::sync::mpsc;
 use std::{
-    path::Path,
     sync::{
-        Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
+use sage_acp_core::IntentSnapshot;
 #[cfg(feature = "fixture")]
 use sage_acp_core::{
-    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, TreeExit,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, EgressTransport,
+    FrameWriteOutcome, OutboundFrame, TreeExit,
 };
-use sage_acp_core::{EgressTransport, FrameWriteOutcome, IntentSnapshot, OutboundFrame};
 #[cfg(feature = "fixture")]
 use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_protocol::{
@@ -22,8 +22,6 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::{RuntimeOwner, Scheduler},
 };
-#[cfg(test)]
-use sage_acp_store::SessionMutation;
 use sage_acp_store::{
     AcpStore, ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand,
     StartSessionCommand, load_chat_page,
@@ -32,9 +30,8 @@ use sage_db::{database::Database, error::SqliteResultExt};
 #[cfg(feature = "fixture")]
 use sage_process::error::LaunchError;
 
-use super::super::super::{DriverClock, StdinTransport};
 #[cfg(feature = "fixture")]
-use super::super::super::{DriverMailbox, ProcessTreeControl};
+use super::super::super::{DriverClock, DriverMailbox, ProcessTreeControl, StdinTransport};
 use crate::{
     ActivationJournal, BoundedThread, CoordinatorActivationJournal, JournalHandle,
     ProjectIntentAuthority, ProjectionMailbox, SessionCoordinator,
@@ -80,10 +77,12 @@ pub(super) fn cancel_adapter(
 #[cfg(feature = "fixture")]
 pub(crate) use sage_acp_core::NoResources as Mapper;
 
+#[cfg(feature = "fixture")]
 pub(crate) struct CancelTransport {
     pub(crate) writes: Arc<AtomicUsize>,
 }
 
+#[cfg(feature = "fixture")]
 impl EgressTransport for CancelTransport {
     fn write(&mut self, _: &OutboundFrame) -> FrameWriteOutcome {
         self.writes.fetch_add(1, Ordering::SeqCst);
@@ -91,6 +90,7 @@ impl EgressTransport for CancelTransport {
     }
 }
 
+#[cfg(feature = "fixture")]
 impl StdinTransport for CancelTransport {
     fn close(&mut self) {}
 }
@@ -135,26 +135,6 @@ impl JournalCleanup {
         if let Some(mut thread) = self.thread.take() {
             thread.wait(wait_limit).unwrap();
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn finish_before(mut self, deadline: Instant) {
-        self.journal.close_when_drained();
-        let wait_limit =
-            Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.wal_convergence);
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .expect("recovery test exceeded its whole-test deadline")
-            .min(wait_limit);
-        let result = self
-            .thread
-            .as_mut()
-            .expect("journal thread retained")
-            .wait_and_join(remaining);
-        if result.is_ok() {
-            self.thread.take();
-        }
-        result.unwrap();
     }
 }
 
@@ -258,6 +238,7 @@ pub(super) fn wait_for_queued_control(mailbox: &DriverMailbox) {
     }
 }
 
+#[cfg(feature = "fixture")]
 pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> i64 {
     clock
         .now_millis()
@@ -266,10 +247,6 @@ pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> 
 
 pub(crate) struct SeededActivatedSession {
     pub(crate) database: Database,
-    #[cfg(test)]
-    pub(crate) project_id: SageProjectId,
-    #[cfg(test)]
-    pub(crate) chat_id: SageChatId,
     pub(crate) now_millis: i64,
     pub(crate) publisher: Arc<ProjectionMailbox>,
     pub(crate) journal: JournalHandle,
@@ -277,10 +254,6 @@ pub(crate) struct SeededActivatedSession {
     pub(crate) scheduler: Scheduler,
     #[cfg(test)]
     pub(crate) sessions: SessionCoordinator,
-    #[cfg(test)]
-    pub(crate) started: SessionMutation,
-    #[cfg(test)]
-    pub(crate) epoch: RuntimeEpoch,
     pub(crate) activation_journal: CoordinatorActivationJournal,
     pub(crate) capabilities: CapabilitySnapshotV1,
     pub(crate) external_session: ExternalId,
@@ -386,10 +359,6 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
     };
     SeededActivatedSession {
         database,
-        #[cfg(test)]
-        project_id,
-        #[cfg(test)]
-        chat_id,
         now_millis,
         publisher,
         journal,
@@ -397,10 +366,6 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
         scheduler,
         #[cfg(test)]
         sessions,
-        #[cfg(test)]
-        started,
-        #[cfg(test)]
-        epoch,
         activation_journal,
         capabilities,
         external_session,

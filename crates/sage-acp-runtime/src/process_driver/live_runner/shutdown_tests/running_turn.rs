@@ -166,5 +166,6 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
         .unwrap();
     assert_eq!(reason, "appClosed");
     drop(context);
+    drop(seeded.scheduler);
     seeded.journal_task.finish();
 }
