@@ -5,12 +5,12 @@
 //! and merge/rebase/cherry-pick/revert sequence Continue/Abort.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
-use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
+use gpui::{Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
 
 use crate::state::WorkbenchState;
@@ -19,10 +19,9 @@ use crate::ui::toast;
 use super::git_rules::{Transport, current_local_branch, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_questions::Question;
+use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
 use crate::popover::BoundsCell;
-
-const SECOND_CLICK: Duration = Duration::from_secs(1);
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -40,6 +39,11 @@ pub(super) struct GitRailState {
     pub(super) commit_boxes: HashMap<String, CommitBox>,
     pub(super) repositories_open: bool,
     pub(super) changes_open: bool,
+    pub(super) open_parts: HashSet<(String, RepositoryPart)>,
+    pub(super) stash_lists: HashMap<String, StashList>,
+    pub(super) stash_read: Option<Task<()>>,
+    pub(super) stash_message: Entity<InputState>,
+    _stash_enter: Subscription,
     pub(super) filter_open: bool,
     pub(super) filter_input: Entity<InputState>,
     _filter_sub: Subscription,
@@ -57,7 +61,9 @@ pub(super) struct GitRailState {
     pub(super) question: Option<(String, Question)>,
     pub(super) busy: bool,
     pub(super) committing: bool,
-    pub(super) just_committed: Option<Task<()>>,
+    pub(super) question_opens: bool,
+    pub(super) question_focus: FocusHandle,
+    pub(super) focus_before_question: Option<FocusHandle>,
     refill_messages: Vec<String>,
     pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
@@ -73,10 +79,24 @@ impl GitRailState {
         });
         let branch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter or create branch…"));
+        let stash_message = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Message for the stash (optional)"));
+        let _stash_enter = cx.subscribe(&stash_message, |rail, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && let Some((root_id, Question::Stash)) = rail.git.question.clone()
+            {
+                rail.git.save_stash(&rail.state, root_id, cx);
+            }
+        });
         Self {
             commit_boxes: HashMap::new(),
             repositories_open: true,
             changes_open: true,
+            open_parts: HashSet::new(),
+            stash_lists: HashMap::new(),
+            stash_read: None,
+            stash_message,
+            _stash_enter,
             filter_open: false,
             filter_input,
             _filter_sub,
@@ -94,7 +114,9 @@ impl GitRailState {
             question: None,
             busy: false,
             committing: false,
-            just_committed: None,
+            question_opens: false,
+            question_focus: cx.focus_handle(),
+            focus_before_question: None,
             refill_messages: Vec::new(),
             clear_branch_input_pending: false,
             git_task: None,
@@ -111,6 +133,8 @@ impl GitRailState {
         self.more_menu_root = None;
         self.commit_menu_root = None;
         self.recent_commits_root = None;
+        self.stash_lists.clear();
+        self.stash_read = None;
     }
 
     pub(super) fn sync_inputs_and_clears(
@@ -167,6 +191,7 @@ impl GitRailState {
         }
         self.commit_boxes
             .retain(|id, _| roots.iter().any(|(root_id, _)| root_id == id));
+        self.focus_new_question(window, cx);
         for root_id in self.refill_messages.drain(..) {
             if let Some(commit_box) = self.commit_boxes.get(&root_id) {
                 let text = state.read(cx).commit_message(&root_id);
@@ -293,8 +318,7 @@ impl GitRailState {
         };
         if !has_staged && !merge_active && !stage_all_first {
             if !stageable_resources.is_empty() {
-                self.question = Some((root_id, Question::StageAll(then)));
-                cx.notify();
+                self.ask(root_id, Question::StageAll(then), cx);
             }
             return;
         }
@@ -309,6 +333,7 @@ impl GitRailState {
             success_toast: Some("Committed staged changes".into()),
             err_prefix: "Commit failed",
         };
+        let committed_message = message.clone();
         self.spawn_git_work_then(
             meta,
             move || {
@@ -328,15 +353,10 @@ impl GitRailState {
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
             move |rail, (), cx| {
-                rail.set_commit_message(&done_root, String::new(), cx);
+                if rail.git.message(&done_root, cx) == committed_message {
+                    rail.set_commit_message(&done_root, String::new(), cx);
+                }
                 let git = &mut rail.git;
-                git.just_committed = Some(cx.spawn(async move |rail, cx| {
-                    cx.background_executor().timer(SECOND_CLICK).await;
-                    let _ = rail.update(cx, |rail, cx| {
-                        rail.git.just_committed = None;
-                        cx.notify();
-                    });
-                }));
                 if let Some((transport, remote)) = next {
                     git.remote_transport(&rail.state, done_root, remote, transport, cx);
                 }

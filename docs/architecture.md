@@ -101,6 +101,8 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Sage's Git ignores global, system and included config. Only the credential helpers for remotes, `core.autocrlf`, `core.eol`, and the name and email of the person are read from there and passed on. Sage never writes or logs them.
   - When Sage stops its own Git, that Git's lock files go with it: on macOS and Linux Git gets a moment to remove them itself, and on Windows Sage removes `index.lock` once its Git has ended, if it saw that Git holding exactly that file. Any other lock stays, and except for fetch, pull and push the message names the file.
   - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
+- **Stashes:** A stash is named by its commit. A pop checks the index and every file before it writes, and drops the stash only after everything in it came back.
+- **Commit Graph:** The graph is read in pages that keep the first page's branch tips.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).

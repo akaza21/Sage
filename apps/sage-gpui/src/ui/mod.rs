@@ -16,9 +16,9 @@ mod toast;
 
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
-    SegmentSize, action_button, confirm_buttons, divider, inline_pill, outlined_button,
-    section_header, segment_pill, segmented_bar, status_badge, switch_control, switch_track,
-    text_button,
+    SegmentSize, action_button, confirm_buttons, divider, first_click, inline_pill,
+    outlined_button, section_header, segment_pill, segmented_bar, status_badge, switch_control,
+    switch_track, text_button,
 };
 pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
 pub use icon_button::{Labeled, ghost_icon_button, icon_button, quiet_button};

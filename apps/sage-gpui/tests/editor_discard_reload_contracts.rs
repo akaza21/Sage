@@ -232,6 +232,25 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     settle(vcx);
 }
 
+fn second_click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let position = vcx.debug_bounds(selector).expect(selector).center();
+    let (modifiers, button) = (Modifiers::default(), gpui::MouseButton::Left);
+    vcx.simulate_event(gpui::MouseDownEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 2,
+        first_mouse: false,
+    });
+    vcx.simulate_event(gpui::MouseUpEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 2,
+    });
+    settle(vcx);
+}
+
 fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
     let [row, disc, ok] =
         ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:{path}{part}").leak());
@@ -872,7 +891,7 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
 
-    click(&mut vcx, "scm-commit");
+    second_click(&mut vcx, "scm-commit");
     let pushed = || remote.join("refs/heads/main").exists();
     assert!(!pushed());
 
@@ -897,6 +916,62 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     wait_until(&mut vcx, "its message was back and it is pushed", |vcx| {
         last_is(vcx, "Reworded") && pushed()
     });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppContext) {
+    let files = [("app.txt", "one\n")];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "stash", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    fs::write(repo.join("app.txt"), "two\n").unwrap();
+    fs::write(repo.join("new.txt"), "new\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let app = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "app.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(app, cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("home x");
+    settle(&mut vcx);
+    let stash = |vcx: &mut VisualTestContext| {
+        click(vcx, "scm-stash");
+        vcx.simulate_input("Half done");
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    stash(&mut vcx);
+    assert!(repo.join("new.txt").exists());
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("backspace");
+    settle(&mut vcx);
+    assert!(!tab_is_dirty(&state, &mut vcx, "app.txt"));
+    stash(&mut vcx);
+    let app_is = |text: &str| fs::read_to_string(repo.join("app.txt")).unwrap() == text;
+    wait_until(&mut vcx, "the folder is clean", |_| {
+        app_is("one\n") && !repo.join("new.txt").exists()
+    });
+    click(&mut vcx, "scm-part-Stashes");
+    wait_until(&mut vcx, "the stash is listed", |vcx| {
+        vcx.debug_bounds("scm-stash-row").is_some()
+    });
+    click(&mut vcx, "scm-stash-apply");
+    wait_until(&mut vcx, "both files are back", |_| {
+        app_is("two\n") && repo.join("new.txt").exists()
+    });
+    click(&mut vcx, "scm-stash-drop");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
+    click(&mut vcx, "scm-stash-drop");
+    assert!(vcx.debug_bounds("scm-stash-row").is_some());
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the stash is gone", |vcx| {
+        vcx.debug_bounds("scm-stash-row").is_none()
+    });
+    assert!(app_is("two\n"));
     let _ = fs::remove_dir_all(&base);
 }
 

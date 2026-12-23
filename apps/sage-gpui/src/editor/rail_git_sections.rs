@@ -9,7 +9,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
-use crate::ui::ghost_icon_button;
+use crate::ui::{first_click, ghost_icon_button};
 
 use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
@@ -122,8 +122,7 @@ fn group_actions(
                 .disabled(rows.git.busy)
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     cx.stop_propagation();
-                    rail.git.question = Some((root_id.clone(), Question::DiscardAll));
-                    cx.notify();
+                    rail.git.ask(root_id.clone(), Question::DiscardAll, cx);
                 })),
         );
     }
@@ -137,12 +136,12 @@ fn group_actions(
         ghost_icon_button(id(label), icon, label)
             .debug_selector(move || name.clone())
             .disabled(rows.git.busy)
-            .on_click(cx.listener(move |rail, _, _, cx| {
+            .on_click(first_click(cx.listener(move |rail, _, _, cx| {
                 cx.stop_propagation();
                 let (root_id, resources) = (root_id.clone(), resources.clone());
                 rail.git
                     .change_files(&rail.state, root_id, resources, action, cx);
-            })),
+            }))),
     );
     buttons
 }

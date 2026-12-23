@@ -12,6 +12,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
+use sage_git::stash::{self, StashApplied, StashList};
 use sage_workspace::Workspace;
 
 use super::BackendRuntime;
@@ -237,6 +238,50 @@ impl BackendRuntime {
             .tokio
             .block_on(sage_git::list_local_branches(&workspace))
             .inspect_err(log_interrupted)
+    }
+
+    pub fn git_stashes(&self, project_id: &str, root_id: &str) -> AppResult<StashList> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner
+            .tokio
+            .block_on(stash::list_stashes(&workspace))
+            .inspect_err(log_interrupted)
+    }
+
+    pub fn git_save_stash(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        message: Option<&str>,
+    ) -> AppResult<()> {
+        let message = message.map(str::to_owned);
+        self.git_mutation(project_id, root_id, |ws| async move {
+            stash::save_stash(&ws, message.as_deref(), true).await
+        })
+    }
+
+    pub fn git_restore_stash(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        oid: &str,
+        keep: bool,
+    ) -> AppResult<StashApplied> {
+        let oid = oid.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            if keep {
+                stash::apply_stash(&ws, &oid).await
+            } else {
+                stash::pop_stash(&ws, &oid).await
+            }
+        })
+    }
+
+    pub fn git_drop_stash(&self, project_id: &str, root_id: &str, oid: &str) -> AppResult<()> {
+        let oid = oid.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            stash::drop_stash(&ws, &oid).await
+        })
     }
 
     pub fn git_checkout_branch(

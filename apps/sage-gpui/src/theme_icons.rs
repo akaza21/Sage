@@ -17,6 +17,7 @@ gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
         Archive,
+        ArchiveRestore,
         ArrowLeftRight,
         ArrowUpRight,
         Bell,

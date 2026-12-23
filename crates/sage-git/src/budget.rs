@@ -8,6 +8,8 @@ const REAP_SECS: u64 = 5;
 
 pub const READ: Duration = deadline(READ_SECS);
 pub(crate) const MUTATION: Duration = deadline(MUTATION_SECS);
+/// Commands that may rewrite every file, such as a stash in a large repository.
+pub(crate) const WHOLE_WORKTREE: Duration = REMOTE;
 pub(crate) const REMOTE: Duration = deadline(REMOTE_SECS);
 pub(crate) const ADMISSION: Duration = deadline(ADMISSION_SECS);
 pub const REAP: Duration = deadline(REAP_SECS);
