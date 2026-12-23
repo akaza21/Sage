@@ -173,12 +173,10 @@ impl Render for QuickOpen {
             .pb(px(7.0))
             .gap(px(6.0))
             .child(field)
-            .child(
-                div()
-                    .relative()
-                    .child(list)
-                    .child(div().absolute().inset_0().child(scrollbar)),
-            )
+            .when(!self.entries.is_empty(), |panel| {
+                let scrollbar = div().absolute().inset_0().child(scrollbar);
+                panel.child(div().relative().child(list).child(scrollbar))
+            })
             .children(self.render_note(&palette))
     }
 }
