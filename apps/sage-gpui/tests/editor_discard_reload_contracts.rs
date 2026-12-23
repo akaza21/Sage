@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px,
+};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -808,6 +810,11 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
         vcx.simulate_input(typed);
         vcx.simulate_keystrokes("enter");
         settle(vcx);
+        vcx.simulate_keystrokes("enter enter");
+        vcx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").expect("a key"),
+        });
+        settle(vcx);
     };
     let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
     run(&mut vcx, "file: save");
@@ -827,6 +834,18 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
     wait_until(&mut vcx, "the file is saved", |_| {
         fs::read_to_string(repo.join("notes.txt")).is_ok_and(|text| text == "two")
     });
+
+    vcx.simulate_keystrokes(REPLACE);
+    settle(&mut vcx);
+    vcx.simulate_input("find me");
+    run(&mut vcx, "select all");
+    run(&mut vcx, "cut");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("find me"));
+    assert_eq!(read_active_editor_text(&mut vcx), "two");
+    vcx.simulate_keystrokes("escape enter");
+    settle(&mut vcx);
+    assert_eq!(read_active_editor_text(&mut vcx), "\n");
 
     let sidebar = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.sidebar_collapsed);
     let before = sidebar(&mut vcx);

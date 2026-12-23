@@ -1,4 +1,6 @@
-use gpui::{Action, App, Context, FocusHandle, Keystroke, Window};
+use std::any::Any;
+
+use gpui::{Action, App, Context, FocusHandle, KeyBinding, Keystroke, Window};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_component::kbd::Kbd;
 use sage_domain::chat::WorkbenchWindowMode::{self, Agent, Editor, Surface};
@@ -11,8 +13,9 @@ use crate::browser::keys::{
 };
 use crate::editor::{
     FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
-    SaveFile,
+    RunSideCommand, SaveFile,
 };
+use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
 const EVERYWHERE: &[WorkbenchWindowMode] = &[Surface, Agent, Editor];
 
@@ -33,6 +36,8 @@ const fn command(
         levels,
     }
 }
+
+const TEXT_ACTIONS: [&(dyn Action + Sync); 6] = [&Copy, &Cut, &Paste, &Redo, &SelectAll, &Undo];
 
 const COMMANDS: &[Command] = &[
     command("Browser: Close Tab", &BrowserCloseTab, EVERYWHERE),
@@ -110,41 +115,107 @@ const COMMANDS: &[Command] = &[
     ),
     command("View: Toggle Right Pane", &ToggleRightPane, &[Agent]),
     command("View: Toggle Terminal", &ToggleTerminal, EVERYWHERE),
+    command(
+        "Split Editor",
+        &RunSideCommand(SideCommand::SplitRight),
+        &[Editor],
+    ),
+    command(
+        "Go to the Other Side",
+        &RunSideCommand(SideCommand::FocusOther),
+        &[Editor],
+    ),
+    command(
+        "Move Tab to the Right Side",
+        &RunSideCommand(SideCommand::MoveTabRight),
+        &[Editor],
+    ),
+    command(
+        "Move Tab to the Left Side",
+        &RunSideCommand(SideCommand::MoveTabLeft),
+        &[Editor],
+    ),
+    command(
+        "Move Tab Forward",
+        &RunSideCommand(SideCommand::MoveTabForward),
+        &[Editor],
+    ),
+    command(
+        "Move Tab Back",
+        &RunSideCommand(SideCommand::MoveTabBack),
+        &[Editor],
+    ),
+    command(
+        "Make Both Sides Equally Wide",
+        &RunSideCommand(SideCommand::EvenWidths),
+        &[Editor],
+    ),
+    command(
+        "Join Both Sides",
+        &RunSideCommand(SideCommand::Join),
+        &[Editor],
+    ),
 ];
 
-pub(super) fn commands_for(
-    level: WorkbenchWindowMode,
-    target: &FocusHandle,
-    window: &Window,
-) -> impl Iterator<Item = &'static Command> {
-    COMMANDS.iter().filter(move |command| {
-        command.levels.contains(&level) && window.is_action_available_in(command.action, target)
+pub(super) struct CommandPlaces {
+    pub(super) field_in_use: Option<FocusHandle>,
+    pub(super) open_file: Option<FocusHandle>,
+    pub(super) window: FocusHandle,
+}
+
+impl CommandPlaces {
+    pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
+        let is_text_action = TEXT_ACTIONS.iter().any(|text| text.partial_eq(action));
+        let others = self.open_file.iter().chain([&self.window]);
+        let others = others.take(if is_text_action { 0 } else { 2 });
+        let mut places = self.field_in_use.iter().chain(others);
+        places.find(|place| window.is_action_available_in(action, place))
+    }
+
+    pub(super) fn shortcut_of(&self, action: &dyn Action, window: &Window) -> String {
+        self.place_of(action, window)
+            .and_then(|place| window.highest_precedence_binding_for_action_in(action, place))
+            .map_or_else(String::new, |binding| keys_text(&binding))
+    }
+}
+
+pub(super) fn commands_for(state: &WorkbenchState) -> impl Iterator<Item = &'static Command> {
+    COMMANDS.iter().filter(|command| {
+        command.levels.contains(&state.window_mode)
+            && side_of(command).is_none_or(|side| state.can_run_side_command(side))
     })
 }
 
-pub(super) fn shortcut(
-    action: &dyn Action,
-    target: &FocusHandle,
-    window: &Window,
-    cx: &App,
-) -> String {
-    if !window.is_action_available_in(action, target) {
-        return String::new();
-    }
+fn side_of(command: &Command) -> Option<SideCommand> {
+    let action: &dyn Any = command.action;
+    Some(action.downcast_ref::<RunSideCommand>()?.0)
+}
+
+pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str)> {
+    COMMANDS
+        .iter()
+        .filter_map(|command| Some((side_of(command)?, command.label)))
+}
+
+pub(crate) fn side_command_keys(side: SideCommand, cx: &App) -> String {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
-    window
-        .highest_precedence_binding_for_action_in(action, target)
-        .or_else(|| keymap.bindings_for_action(action).last().cloned())
-        .and_then(|binding| {
-            let key = binding.keystrokes().first()?;
-            Some(Kbd::format(&Keystroke {
+    let command = RunSideCommand(side);
+    let binding = keymap.bindings_for_action(&command).last();
+    binding.map_or_else(String::new, keys_text)
+}
+
+fn keys_text(binding: &KeyBinding) -> String {
+    binding
+        .keystrokes()
+        .first()
+        .map_or_else(String::new, |key| {
+            Kbd::format(&Keystroke {
                 modifiers: *key.modifiers(),
                 key: key.key().into(),
                 key_char: None,
-            }))
+            })
         })
-        .unwrap_or_default()
 }
 
 impl WorkbenchView {
@@ -157,5 +228,32 @@ impl WorkbenchView {
         self.state.update(cx, |state, cx| {
             state.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
         });
+    }
+
+    pub(super) fn on_open_project_folder(
+        &mut self,
+        _: &OpenProjectFolder,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        prompt_open_project_folder(self.state.clone(), cx);
+    }
+
+    pub(super) fn on_search_all_text(
+        &mut self,
+        _: &SearchAllText,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(ActiveOverlay::QuickSearch, cx);
+    }
+
+    pub(super) fn on_show_quick_access(
+        &mut self,
+        _: &ShowQuickAccess,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(ActiveOverlay::QuickAccess, cx);
     }
 }

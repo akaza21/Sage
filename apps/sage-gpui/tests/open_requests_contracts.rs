@@ -1780,6 +1780,7 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
     bench.ask(0, PERMISSION);
     for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
         bench.state.update(bench.vcx, |s, cx| {
+            s.confirm_quit_active_turns = 1;
             s.overlay = Some(overlay);
             cx.notify();
         });

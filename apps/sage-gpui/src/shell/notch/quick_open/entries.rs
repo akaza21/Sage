@@ -1,9 +1,8 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use gpui::{Action, App, FocusHandle, SharedString, Window};
+use gpui::{Action, SharedString, Window};
 use gpui_component::RopeExt as _;
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::HarnessMark;
 use sage_workspace::path_index::query::Ranked;
@@ -13,7 +12,7 @@ use crate::editor::symbols::DocumentSymbol;
 use crate::editor::{ActiveCode, GoToLine, GoToSymbol};
 use crate::runtime::SearchHit;
 use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
-use crate::shell::commands::{Command, commands_for, shortcut};
+use crate::shell::commands::{Command, CommandPlaces, commands_for};
 use crate::shell::notch::search::Row;
 use crate::shell::{OpenCommandPalette, OpenQuickOpen, SearchAllText};
 use crate::state::WorkbenchState;
@@ -101,16 +100,16 @@ impl Entry {
     pub(super) fn commands(
         query: &str,
         recent: &VecDeque<&'static str>,
-        level: WorkbenchWindowMode,
-        target: &FocusHandle,
+        places: &CommandPlaces,
+        state: &WorkbenchState,
         window: &Window,
-        cx: &App,
     ) -> Vec<Self> {
         let words = query.to_lowercase();
         let place = |label| recent.iter().position(|it| *it == label);
-        let mut found: Vec<_> = commands_for(level, target, window)
+        let mut found: Vec<_> = commands_for(state)
             .filter_map(|command| {
-                let keys = shortcut(command.action, target, window, cx);
+                places.place_of(command.action, window)?;
+                let keys = places.shortcut_of(command.action, window);
                 let label = command.label.to_lowercase();
                 let joined = label.replace(' ', "");
                 let fits = |word| label.contains(word) || joined.contains(word);
@@ -226,7 +225,7 @@ impl Entry {
         entries
     }
 
-    pub(super) fn help(target: &FocusHandle, window: &Window, cx: &App) -> Vec<Self> {
+    pub(super) fn help(places: &CommandPlaces, window: &Window) -> Vec<Self> {
         let rows: [(_, _, _, &dyn Action); 5] = [
             ("…", "Go to file", "", &OpenQuickOpen),
             (">", "Show and run commands", ">", &OpenCommandPalette),
@@ -237,7 +236,7 @@ impl Entry {
         rows.map(|(typed, detail, prefix, action)| Self {
             label: typed.to_owned(),
             detail: detail.to_owned(),
-            shortcut: shortcut(action, target, window, cx),
+            shortcut: places.shortcut_of(action, window),
             run: Some(Run::Type(prefix)),
             ..Default::default()
         })

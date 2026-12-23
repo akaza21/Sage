@@ -45,7 +45,9 @@ actions!(
     ]
 );
 
+use crate::editor::RunSideCommand;
 use crate::platform::{TargetPlatform, choose};
+use crate::state::SideCommand;
 
 /// Picks the macOS (`cmd-`) or Windows/Linux (`ctrl-`) static keystroke literal
 /// (`gpui::KeyBinding::new` parses without an OS argument, so `"secondary-"` is rejected).
@@ -113,6 +115,30 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         ),
         KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
     ];
+    let side_keys = [
+        (c("cmd-\\", "ctrl-\\"), SideCommand::SplitRight),
+        (
+            c("cmd-alt-right", "ctrl-alt-right"),
+            SideCommand::MoveTabRight,
+        ),
+        (c("cmd-alt-left", "ctrl-alt-left"), SideCommand::MoveTabLeft),
+        (
+            c("cmd-shift-pagedown", "ctrl-shift-pagedown"),
+            SideCommand::MoveTabForward,
+        ),
+        (
+            c("cmd-shift-pageup", "ctrl-shift-pageup"),
+            SideCommand::MoveTabBack,
+        ),
+        ("f6", SideCommand::FocusOther),
+    ];
+    bindings.extend(side_keys.map(|(keys, command)| {
+        KeyBinding::new(
+            keys,
+            RunSideCommand(command),
+            Some(WORKBENCH_NON_TERMINAL_CONTEXT),
+        )
+    }));
     if platform.is_macos() {
         // Override gpui-base's macOS `Input` bindings (Outdent/Indent/Search) at `Input` depth
         // so Cmd+[/] navigate from focused non-editor inputs and Cmd+F opens Find in Chat from
@@ -123,6 +149,11 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         bindings.push(KeyBinding::new("cmd-]", NavigateForward, nav_in_input));
         bindings.push(KeyBinding::new("cmd-f", FindInChat, find_in_input));
     } else {
+        bindings.push(KeyBinding::new(
+            "ctrl-f4",
+            CloseEditorTab,
+            Some(WORKBENCH_NON_TERMINAL_CONTEXT),
+        ));
         bindings.push(KeyBinding::new("ctrl-f4", BrowserCloseTab, br));
         bindings.push(KeyBinding::new("alt-d", BrowserFocusAddressBar, br));
     }

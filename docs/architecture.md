@@ -18,8 +18,11 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
 - **Editor Mode**
   - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
-  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
+  - Center: one side, or two side by side, each with its own File / Diff / Settings tab strip. Only the user splits; Sage never does. Tabs are reordered, moved or copied between sides by dragging or by shortcut (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
+  - The same file on both sides is one document: one text, one unsaved state, and undo follows the side that was edited last. In a narrow window only the active side shows, with a button to the other. Tabs move and change order by keyboard, menu, and Command Palette.
+  - A path bar above each file opens the folders along its path.
   - Bottom dock: integrated PTY terminal.
+  - Every project keeps its own open tabs, their order, the active tab, and each file's cursor and scroll place, also after a restart. Unsaved text stays in memory when another project is shown. The tab strip then names the project that holds it, quitting asks first, and removing that project is refused.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**
   - Files, per-file diffs, and previews opened from Agent mode are the exact same workbench resources used in Editor mode.
@@ -86,6 +89,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
+  - One changed block can be staged, unstaged or undone. Each action names the version of the file it was shown at and is refused once the file, the index, or HEAD differs. Undo keeps the line endings the file has on disk.
   - Sage's Git ignores global, system and included config. Only the credential helpers for remotes, `core.autocrlf`, `core.eol`, and the name and email of the person are read from there and passed on. Sage never writes or logs them.
   - When Sage stops its own Git, that Git's lock files go with it: on macOS and Linux Git gets a moment to remove them itself, and on Windows Sage removes `index.lock` once its Git has ended, if it saw that Git holding exactly that file. Any other lock stays, and except for fetch, pull and push the message names the file.
   - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.

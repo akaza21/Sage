@@ -44,7 +44,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
 use crate::editor::EditorView;
-use crate::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
+use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
@@ -53,6 +53,7 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
+pub(crate) use self::commands::{side_command_keys, side_commands};
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
@@ -71,6 +72,7 @@ pub use self::titlebar_parts::display_chat_title;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
+use crate::editor::RunSideCommand;
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
@@ -244,6 +246,7 @@ impl WorkbenchView {
             this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
+                s.flush_editor_tabs();
             });
             async {}
         });
@@ -335,6 +338,7 @@ impl Render for WorkbenchView {
                     s.set_window_mode(WorkbenchWindowMode::Editor, cx)
                 });
             }))
+            .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
@@ -346,15 +350,9 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
                 this.open_overlay(ActiveOverlay::ChatSearch, cx)
             }))
-            .on_action(cx.listener(|this, _: &SearchAllText, _, cx| {
-                this.open_overlay(ActiveOverlay::QuickSearch, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ShowQuickAccess, _, cx| {
-                this.open_overlay(ActiveOverlay::QuickAccess, cx)
-            }))
-            .on_action(cx.listener(|this, _: &OpenProjectFolder, _, cx| {
-                prompt_open_project_folder(this.state.clone(), cx)
-            }))
+            .on_action(cx.listener(Self::on_search_all_text))
+            .on_action(cx.listener(Self::on_show_quick_access))
+            .on_action(cx.listener(Self::on_open_project_folder))
             .on_action(cx.listener(Self::on_rediscover_harnesses))
             .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
                 this.notch
@@ -380,6 +378,9 @@ impl Render for WorkbenchView {
                 if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
                     this.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
                 }
+            }))
+            .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
+                this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)

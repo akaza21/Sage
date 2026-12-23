@@ -74,17 +74,6 @@ pub(super) fn render_diff_toolbar(
                 .flex_1()
                 .min_w_0()
                 .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .truncate()
-                        .child(
-                            view.state
-                                .read(cx)
-                                .disambiguated_resource_path(&view.resource),
-                        ),
-                )
                 .child(stat_pill(
                     format!("+{adds}"),
                     palette.diff_add_bg,

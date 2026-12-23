@@ -7,6 +7,7 @@ use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, EditorReviewOrigin,
     EditorReviewScope, EnterEditorReviewPayload, reduce_editor_review,
 };
+use sage_workbench_store::EditorPlace;
 
 use super::editor_resource_ops::editor_tab_id;
 use super::{
@@ -15,25 +16,32 @@ use super::{
 };
 
 impl WorkbenchState {
-    /// Evicts the oldest clean, non-Settings tab if at capacity; refuses if all tabs are dirty.
-    fn ensure_editor_tab_slot(&mut self) -> bool {
-        if self.editor_tabs.len() < MAX_EDITOR_TABS {
+    /// Closes the oldest clean, non-Settings tab. Unsaved tabs always stay.
+    pub(super) fn evict_editor_tab(&mut self, keep_active: bool) -> bool {
+        let active = self.active_editor_tab_id.as_deref().filter(|_| keep_active);
+        let oldest = self.editor_tabs.iter().position(|tab| {
+            Some(tab.id.as_str()) != active
+                && match &tab.kind {
+                    EditorTabKind::File { dirty, .. } => !dirty,
+                    EditorTabKind::Diff { .. } => true,
+                    EditorTabKind::Settings => false,
+                }
+        });
+        oldest.map(|index| self.editor_tabs.remove(index)).is_some()
+    }
+
+    pub(super) fn ensure_editor_tab_slot(&mut self) -> bool {
+        if self.editor_tabs.len() < MAX_EDITOR_TABS
+            || self.evict_editor_tab(true)
+            || self.evict_editor_tab(false)
+        {
             return true;
         }
-        if let Some(idx) = self.editor_tabs.iter().position(|tab| match &tab.kind {
-            EditorTabKind::File { dirty, .. } => !dirty,
-            EditorTabKind::Diff { .. } => true,
-            EditorTabKind::Settings => false,
-        }) {
-            self.editor_tabs.remove(idx);
-            true
-        } else {
-            self.push_toast(
-                "All open tabs have unsaved edits. Save or close a tab first.",
-                true,
-            );
-            false
-        }
+        self.push_toast(
+            "All open tabs have unsaved edits. Save or close a tab first.",
+            true,
+        );
+        false
     }
 
     pub fn open_file_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -51,6 +59,9 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
         let (id, _) = editor_tab_id("file", &project_id, &resource);
         let title = self.disambiguated_tab_title(&resource, false);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
@@ -58,14 +69,16 @@ impl WorkbenchState {
                 cx.notify();
                 return false;
             }
+            let dirty = self.has_dirty_editor_tab(&project_id, &resource);
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
                 title,
                 kind: EditorTabKind::File {
                     project_id,
                     resource,
-                    dirty: false,
+                    dirty,
                 },
+                place: EditorPlace::default(),
             });
         }
         self.activate_resource_tab(id, cx);
@@ -74,6 +87,7 @@ impl WorkbenchState {
 
     fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
+        self.save_editor_tabs_soon(cx);
         if self.window_mode == WorkbenchWindowMode::Editor {
             self.ensure_nav_history_seeded();
             self.record_current_nav_entry();
@@ -98,6 +112,9 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
         let (id, _) = editor_tab_id("diff", &project_id, &resource);
         let title = self.disambiguated_tab_title(&resource, true);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
@@ -112,6 +129,7 @@ impl WorkbenchState {
                     project_id,
                     resource,
                 },
+                place: EditorPlace::default(),
             });
         }
         self.activate_resource_tab(id, cx);
@@ -138,33 +156,17 @@ impl WorkbenchState {
 
     pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
         let id = "settings".to_owned();
+        self.use_side_of_tab(&id);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
                 return;
             }
-            self.editor_tabs.push(EditorTab {
-                id: id.clone(),
-                title: "Settings".into(),
-                kind: EditorTabKind::Settings,
-            });
+            self.editor_tabs.push(EditorTab::settings());
         }
         self.active_editor_tab_id = Some(id);
+        self.save_editor_tabs_soon(cx);
         cx.notify();
-    }
-
-    pub fn close_editor_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if let Some(pos) = self.editor_tabs.iter().position(|t| t.id == tab_id) {
-            self.editor_tabs.remove(pos);
-            if self.active_editor_tab_id.as_deref() == Some(tab_id) {
-                self.active_editor_tab_id = self
-                    .editor_tabs
-                    .get(pos.saturating_sub(1))
-                    .or_else(|| self.editor_tabs.first())
-                    .map(|t| t.id.clone());
-            }
-            cx.notify();
-        }
     }
 
     /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.
@@ -333,18 +335,7 @@ impl WorkbenchState {
     }
 
     pub fn prune_project_editor_state(&mut self, project_id: &str) {
-        self.editor_tabs.retain(|tab| {
-            tab.kind
-                .project_resource()
-                .is_none_or(|(p, _)| p != project_id)
-        });
-        if self
-            .active_editor_tab_id
-            .as_deref()
-            .is_some_and(|aid| !self.editor_tabs.iter().any(|t| t.id == aid))
-        {
-            self.active_editor_tab_id = self.editor_tabs.first().map(|t| t.id.clone());
-        }
+        self.forget_folder_tabs(project_id);
         if self
             .editor_origin
             .as_ref()

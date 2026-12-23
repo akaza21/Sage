@@ -19,6 +19,7 @@ use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
+use crate::shell::commands::CommandPlaces;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 const MAX_RECENT_COMMANDS: usize = 6;
@@ -163,27 +164,18 @@ impl QuickOpen {
         let rest = text.get(1..).unwrap_or_default();
         match overlay {
             ActiveOverlay::CommandPalette => {
-                let level = self.state.read(cx).window_mode;
-                self.entries = self
-                    .command_target(window, cx)
-                    .map_or_else(Vec::new, |target| {
-                        Entry::commands(
-                            rest.trim(),
-                            &self.recent_commands,
-                            level,
-                            &target,
-                            window,
-                            cx,
-                        )
-                    });
+                self.entries = self.places(window, cx).map_or_else(Vec::new, |places| {
+                    let state = self.state.read(cx);
+                    Entry::commands(rest.trim(), &self.recent_commands, &places, state, window)
+                });
             }
             ActiveOverlay::GoToLine => {
                 self.entries = vec![Entry::line(rest.trim(), self.active_code(cx))]
             }
             ActiveOverlay::QuickAccess => {
                 self.entries = self
-                    .command_target(window, cx)
-                    .map_or_else(Vec::new, |target| Entry::help(&target, window, cx));
+                    .places(window, cx)
+                    .map_or_else(Vec::new, |places| Entry::help(&places, window));
             }
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
@@ -192,13 +184,14 @@ impl QuickOpen {
         self.pick(0, cx);
     }
 
-    fn command_target(&self, window: &Window, cx: &Context<Self>) -> Option<FocusHandle> {
+    fn places(&self, window: &Window, cx: &Context<Self>) -> Option<CommandPlaces> {
         let root = self.state.read(cx).root_focus_handle.clone()?;
-        let code = self.active_code(cx).map(|code| code.focus);
-        let mut places = code.into_iter().chain(self.return_focus.clone());
-        places
-            .find(|place| root.contains(place, window))
-            .or(Some(root))
+        let shown = |place: &FocusHandle| root.contains(place, window);
+        Some(CommandPlaces {
+            field_in_use: self.return_focus.clone().filter(shown),
+            open_file: self.active_code(cx).map(|code| code.focus).filter(shown),
+            window: root,
+        })
     }
 
     fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
@@ -329,9 +322,11 @@ impl QuickOpen {
                 self.recent_commands.retain(|it| *it != command.label);
                 self.recent_commands.push_front(command.label);
                 self.recent_commands.truncate(MAX_RECENT_COMMANDS);
-                if let Some(target) = self.command_target(window, cx) {
+                if let Some(places) = self.places(window, cx)
+                    && let Some(place) = places.place_of(command.action, window).cloned()
+                {
                     window.defer(cx, move |window, cx| {
-                        target.dispatch_action(command.action, window, cx);
+                        place.dispatch_action(command.action, window, cx);
                     });
                 }
             }

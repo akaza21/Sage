@@ -309,6 +309,7 @@ impl WorkbenchState {
                                 state.insert_chat_selection(chat_id.clone(), sel);
                             }
                             state.active_project = snap.project;
+                            state.show_active_folder_tabs();
                             state.active_chat_id = Some(chat_id.clone());
                         } else {
                             state.insert_chat_selection(chat_id.clone(), req.selection.clone());

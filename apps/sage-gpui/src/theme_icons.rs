@@ -78,6 +78,7 @@ gpui_kit_assets::icon_assets!(
         Slash,
         Sparkles,
         SquarePen,
+        SquareSplitHorizontal,
         Terminal,
         WholeWord,
         Wrench,

@@ -12,11 +12,11 @@ pub(crate) struct ActiveCode {
 
 impl EditorView {
     pub(crate) fn active_code(&self, cx: &App) -> Option<ActiveCode> {
-        let tab = self.state.read(cx).active_editor_tab_id.as_ref()?;
-        let code = self.code_tabs.get(tab)?.0.read(cx);
+        let view = self.active_code_view(cx)?;
+        let code = view.read(cx);
         Some(ActiveCode {
             text: code.editor.read(cx).text().clone(),
-            path: code.resource.relative_path.clone(),
+            path: code.document.read(cx).resource.relative_path.clone(),
             cursor: code.cursor_line_col(),
             focus: code.editor.focus_handle(cx),
         })
