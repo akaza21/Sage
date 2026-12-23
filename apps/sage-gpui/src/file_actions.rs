@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use gpui::{Entity, Pixels, Point};
 use sage_domain::resource::ResourceRef;
 
-use crate::state::WorkbenchState;
+use crate::state::{EditorSideAt, WorkbenchState};
 use crate::ui::{ContextMenuItem, toast};
 
 /// Small DENY-by-default allow-list of non-executable document and media types safe to open via
@@ -139,4 +139,16 @@ pub fn system_file_rows(
         reveal_path_in_folder,
     );
     open.into_iter().chain([reveal]).collect()
+}
+
+#[derive(Clone)]
+pub(crate) enum MenuTarget {
+    TreeEntry { resource: ResourceRef, is_dir: bool },
+    Tab { at: EditorSideAt, tab_id: String },
+}
+
+#[derive(Clone)]
+pub(crate) struct FileMenu {
+    pub target: MenuTarget,
+    pub position: Point<Pixels>,
 }

@@ -13,12 +13,15 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::file_menu::{FileMenu, MenuTarget};
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 use super::rail_explorer::{
     CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile, RenameFile,
 };
+<<<<<<< HEAD
 use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
+=======
+use crate::file_actions::{FileMenu, MenuTarget};
+>>>>>>> claude/batch-5-file-actions
 use crate::ui::ghost_icon_button;
 
 pub(super) struct TreeSection {

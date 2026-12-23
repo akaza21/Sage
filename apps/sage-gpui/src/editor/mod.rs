@@ -85,7 +85,6 @@ pub(crate) use self::code_tab::{
 pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
-use self::file_menu::FileMenu;
 use self::frame::PANEL_DEFAULT_HEIGHT_PX;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
@@ -95,6 +94,7 @@ use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_views_of_moved_tabs};
 pub use self::status_bar::welcome_modified_files;
+use crate::file_actions::FileMenu;
 
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,

@@ -5,14 +5,9 @@ use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_explorer::ExplorerState;
+use super::rail_explorer::{ExplorerState, FolderLanding};
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::tab_drag::EditorDrag;
-
-pub(super) struct FolderLanding {
-    folder: ResourceRef,
-    moves: bool,
-}
 
 pub(super) fn folder_of(file: &ResourceRef) -> ResourceRef {
     let path = &file.relative_path;

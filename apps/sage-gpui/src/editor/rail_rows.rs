@@ -12,11 +12,11 @@ use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::file_menu::{FileMenu, MenuTarget};
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_explorer::ExplorerState;
 use super::rail_explorer_move::folder_of;
 use super::tab_drag::{DraggedTitle, EditorDrag};
+use crate::file_actions::{FileMenu, MenuTarget};
 use crate::ui::ghost_icon_button;
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {

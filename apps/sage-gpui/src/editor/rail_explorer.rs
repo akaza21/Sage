@@ -8,7 +8,6 @@ use crate::state::WorkbenchState;
 
 use super::dir_tree::{DirTreeCache, RootErrorPolicy};
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_explorer_move::FolderLanding;
 
 actions!(
     sage_editor,
@@ -20,6 +19,11 @@ pub(super) enum ExplorerCrudMode {
     NewFile(ResourceRef),
     NewFolder(ResourceRef),
     Rename(ResourceRef),
+}
+
+pub(super) struct FolderLanding {
+    pub(super) folder: ResourceRef,
+    pub(super) moves: bool,
 }
 
 pub(super) struct ExplorerState {

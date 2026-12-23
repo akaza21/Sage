@@ -10,13 +10,13 @@ use sage_git::diff::GitDiffScope;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
-use super::file_menu::FileMenu;
 use super::rail_activity::{ACTIVITY_BAR_WIDTH_PX, render_activity_bar};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
 use super::rail_outline::OutlineState;
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
+use crate::file_actions::FileMenu;
 
 pub(super) enum EditorRailEvent {
     OpenFileMenu(FileMenu),
