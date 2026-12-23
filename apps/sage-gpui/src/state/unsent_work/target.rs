@@ -5,11 +5,9 @@ use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn new_thread_target(&self) -> String {
-        let chosen = self.new_thread.chosen_project.clone();
-        let shown = || self.active_project.as_ref().map(|p| Some(p.id.clone()));
         let agent = self.chat_selections.get(NEW_THREAD_KEY);
         json!({
-            "project": chosen.or_else(shown).map(|id| json!({ "id": id })),
+            "project": self.new_thread_choice().map(|id| json!({ "id": id })),
             "agent": agent.map(|chosen| json!({
                 "harness": chosen.harness_id,
                 "model": chosen.model_id,
@@ -18,6 +16,21 @@ impl WorkbenchState {
             })),
         })
         .to_string()
+    }
+
+    fn new_thread_choice(&self) -> Option<Option<String>> {
+        let shown = || self.new_thread_project().map(|project| project.id.clone());
+        let chosen = self.new_thread.chosen_project.clone();
+        chosen.or_else(|| self.active_project.is_some().then(shown))
+    }
+
+    pub(in crate::state) fn keep_new_thread_project(&mut self) {
+        if !self.typed_text(NEW_THREAD_KEY).trim().is_empty()
+            || !self.attachments_for(NEW_THREAD_KEY).is_empty()
+            || !self.context_chips_for(NEW_THREAD_KEY).is_empty()
+        {
+            self.new_thread.chosen_project = self.new_thread_choice();
+        }
     }
 
     pub(super) fn restore_new_thread_target(&mut self, body: &str) {

@@ -88,7 +88,7 @@ enum Step {
 enum Command {
     Run(fn(&Entity<WorkbenchState>, &ListedThread, &mut App)),
     Rename,
-    Move,
+    Move { allowed: bool },
 }
 
 #[derive(IntoElement)]
@@ -146,6 +146,12 @@ impl ThreadMenu {
         } else {
             ("done", AssetIcon::CircleCheck, "Mark as done")
         };
+        let allowed = thread.binding_id.is_none() || thread.project_name.is_none();
+        let move_label = if allowed {
+            "Move to project"
+        } else {
+            "Can’t move once it has run"
+        };
         let run = Command::Run;
         let mut commands = vec![
             (
@@ -181,8 +187,8 @@ impl ThreadMenu {
             (
                 "move",
                 AssetIcon::FolderInput,
-                "Move to project",
-                Command::Move,
+                move_label,
+                Command::Move { allowed },
             ),
             ("copy", AssetIcon::Copy, "Copy title", run(copy_title)),
             ("archive", AssetIcon::Archive, "Archive", run(archive)),
@@ -197,7 +203,10 @@ impl ThreadMenu {
         let rows = rows.map(|(order, (name, icon, label, command))| {
             let row = MenuRow::new(format!("threads-menu-{name}"), label)
                 .icon(icon)
-                .submenu(matches!(command, Command::Move));
+                .submenu(matches!(command, Command::Move { allowed: true }));
+            if matches!(command, Command::Move { allowed: false }) {
+                return row.disabled(true).build(&palette);
+            }
             let (state, thread) = (self.state.clone(), self.thread.clone());
             let (step, focus, close) = (step.clone(), self.focus.clone(), self.close.clone());
             row.build_focusable(order, &palette)
@@ -210,7 +219,7 @@ impl ThreadMenu {
                         let rename = rename_step(&state, &thread, &close, window, cx);
                         set_step(&step, rename, cx);
                     }
-                    Command::Move => {
+                    Command::Move { .. } => {
                         window.focus(&focus, cx);
                         set_step(&step, Step::Move, cx);
                     }

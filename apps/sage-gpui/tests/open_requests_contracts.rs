@@ -1271,6 +1271,15 @@ impl NotchBench<'_> {
             .simulate_click(bounds.center(), Modifiers::default());
     }
 
+    fn open_menu_of(&mut self, chat: &str) {
+        let row: &'static str = format!("thread-row-{chat}").leak();
+        let at = self.vcx.debug_bounds(row).expect(row).center();
+        self.vcx.simulate_mouse_move(at, None, Modifiers::default());
+        self.play(SETTLED);
+        self.click(format!("thread-more-{chat}").leak());
+        self.play(SETTLED);
+    }
+
     fn press(&mut self, chord: &str) {
         self.vcx.simulate_keystrokes(chord);
     }
@@ -2278,6 +2287,61 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     });
     bench.play(SETTLED);
     assert!(bench.shows("surface-page-recents") && bench.shows(dot));
+}
+
+#[gpui::test]
+fn moving_a_thread_reads_nothing_and_keeps_the_project_of_now(cx: &mut TestAppContext) {
+    let (mut chat, mut home) = (String::new(), String::new());
+    let mut bench = open_seeded(cx, SurfacePage::Threads, |rt, project, chats| {
+        seed_turn(rt, project, &chats[0], "completed", 9);
+        chat = rt.create_private_chat().unwrap();
+        home = rt.bootstrap().unwrap().project.unwrap().id;
+    });
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&home, chat.clone(), cx));
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    bench.play(Duration::from_secs(1));
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert_eq!(reopened.composer_drafts[NEW_THREAD_KEY], "an idea");
+    assert_eq!(reopened.new_thread_target_gone(), None);
+    assert!(reopened.new_thread_project().is_none());
+
+    let later = now_millis() + 1;
+    let ids = seed_turn(&bench.rt, &home, &chat, "completed", later);
+    seed_item(&bench.rt, &chat, &ids, "completed", RESULT, later);
+    bench.state.update(bench.vcx, |s, cx| {
+        let changed = BackendEvent::ProjectionChanged {
+            project_id: home.clone(),
+            chat_id: chat.clone(),
+        };
+        s.handle_backend_event(changed, cx);
+    });
+    bench.play(SETTLED);
+
+    let ran_in_project = bench.chats[0].clone();
+    bench.open_menu_of(&ran_in_project);
+    bench.click("threads-menu-move");
+    bench.play(SETTLED);
+    assert!(bench.shows("threads-menu-rename"), "it has to stay");
+    bench.press("escape");
+    bench.play(SETTLED);
+
+    let dot = format!("thread-unread-{chat}").leak();
+    assert!(bench.shows(dot));
+    bench.open_menu_of(&chat);
+    bench.click("threads-menu-move");
+    bench.play(SETTLED);
+    bench.click(format!("threads-move-{}", bench.project).leak());
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        let mut rows = s.thread_list().rows().iter();
+        let row = rows.find(|row| row.thread.thread_id == chat).unwrap();
+        assert_eq!(row.thread.project_id, bench.project);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+        assert!(s.new_thread_project().is_none());
+    });
+    assert!(bench.shows(dot), "nobody opened it");
 }
 
 #[gpui::test]

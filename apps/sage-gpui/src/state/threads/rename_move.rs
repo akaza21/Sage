@@ -1,5 +1,6 @@
 use gpui::{AppContext as _, Context};
 use sage_core::error::AppResult;
+use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -47,9 +48,14 @@ impl WorkbenchState {
                 Ok(()) => {
                     let was_active = state.active_chat_id.as_ref() == Some(&thread_id);
                     state.clear_project_split_if_contains(&from, &thread_id);
-                    state.reload_bootstrap();
-                    if was_active {
-                        state.select_chat_in_project(&to, thread_id, cx);
+                    state.keep_new_thread_project();
+                    if was_active && state.window_mode != WorkbenchWindowMode::Agent {
+                        state.reload_bootstrap_selecting(Some(thread_id));
+                    } else {
+                        state.reload_bootstrap();
+                        if was_active {
+                            state.select_chat_in_project(&to, thread_id, cx);
+                        }
                     }
                     state.push_toast(format!("Moved to {name}"), false);
                 }
