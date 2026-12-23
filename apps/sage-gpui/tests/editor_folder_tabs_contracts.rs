@@ -533,6 +533,20 @@ fn tabs_move_between_sides_by_keyboard_and_come_back(cx: &mut TestAppContext) {
         side(&["long.txt"], false),
     ];
     assert_eq!(sides(&state, &vcx), reordered);
+    for (tab, name) in [
+        ("editor-tab-left-1", "one.txt"),
+        ("editor-tab-right-0", "long.txt"),
+        ("editor-tab-left-0", "two.txt"),
+    ] {
+        click(tab, &mut vcx);
+        vcx.simulate_keystrokes("q");
+        press("s", &mut vcx);
+        wait_until(&mut vcx, "the letter in the clicked file", |_| {
+            fs::read_to_string(api.path.join(name))
+                .unwrap()
+                .contains('q')
+        });
+    }
 
     switch(&state, &web, &mut vcx);
     assert_eq!(sides(&state, &vcx), [side(&[], true)]);
