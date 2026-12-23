@@ -996,6 +996,7 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
             settle(vcx);
         }
     };
+    wait_until(&mut vcx, "Git has answered", |vcx| branch_is(vcx, "main"));
     pick(&mut vcx, &["from", "main", "bad name"]);
     assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
     vcx.simulate_keystrokes("escape");
