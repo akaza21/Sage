@@ -193,6 +193,7 @@ pub(super) struct RuntimeInner {
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
     saves_and_moves: Mutex<()>,
+    is_quitting: std::sync::atomic::AtomicBool,
     chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
@@ -303,6 +304,7 @@ impl BackendRuntime {
             last_acp_project_id,
             layout_lock: Mutex::default(),
             saves_and_moves: Mutex::default(),
+            is_quitting: false.into(),
             chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),
@@ -333,6 +335,7 @@ impl BackendRuntime {
         turn_access::install_harness_turn_access(&inner);
         delegation::wire_agents_mcp(&inner, reconcile_ready_tx);
         let runtime = Self { inner };
+        runtime.forget_old_unsaved_text();
         runtime.sync_active_project_to_acp();
         Ok(runtime)
     }
