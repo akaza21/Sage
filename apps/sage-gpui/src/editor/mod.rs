@@ -49,14 +49,22 @@ mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;
 mod rail_git_discard;
+mod rail_git_graph;
+mod rail_git_graph_lanes;
+mod rail_git_graph_rows;
+mod rail_git_graph_view;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
 mod rail_git_questions;
+mod rail_git_repositories;
 mod rail_git_row_actions;
 mod rail_git_rows;
 mod rail_git_sections;
+mod rail_git_stashes;
 pub mod rail_git_tree;
+mod rail_git_worktree_rows;
+mod rail_git_worktrees;
 mod rail_outline;
 mod rail_rows;
 mod rail_search;
@@ -162,7 +170,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let rail = cx.new(|cx| EditorRail::new(state.clone(), window, cx));
+        let rail = cx.new(|cx| EditorRail::new(state.clone(), terminal_dock.clone(), window, cx));
         let review_popover = cx.new(|cx| ReviewPopover::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.prune_closed_tabs(cx);
@@ -179,7 +187,7 @@ impl EditorView {
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
                 let res = resource.clone();
-                let sc = *scope;
+                let sc = scope.clone();
                 let state = this.state.read(cx);
                 let at = state.active_editor_side();
                 let pid = state.active_project.as_ref().map(|p| p.id.clone());

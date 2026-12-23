@@ -22,7 +22,9 @@ pub(super) fn relative_numbers(editor: &Entity<EditorState>, folding: bool) -> i
         let shown = editor.read(cx);
         let cursor_line = shown.cursor_position().line as usize;
         let edge = shown.scroll_offset().x + before_text;
-        let line_starts = shown.visible_row_range().unwrap_or_default().map(|line| {
+        let rows = shown.visible_row_range().unwrap_or_default();
+        let rows = rows.filter(|line| !shown.display_map().is_buffer_line_hidden(*line));
+        let line_starts = rows.map(|line| {
             let start = shown.text().line_start_offset(line);
             Some((line, shown.range_to_bounds(&(start..start))?.origin))
         });

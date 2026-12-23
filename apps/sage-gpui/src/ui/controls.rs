@@ -254,6 +254,19 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
         )
 }
 
+/// Leaves out the second click of a double click, which may land on a button that moved there.
+pub fn first_click(
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        if event.click_count() <= 1 {
+            on_click(event, window, cx);
+        } else {
+            cx.stop_propagation();
+        }
+    }
+}
+
 pub fn confirm_buttons(
     id: &str,
     label: impl Into<SharedString>,
@@ -274,12 +287,10 @@ pub fn confirm_buttons(
                 .xsmall()
                 .bg(palette.fill_soft)
                 .label("Cancel")
-                .on_click(move |event, window, cx| {
+                .on_click(first_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    if event.click_count() <= 1 {
-                        on_cancel(window, cx);
-                    }
-                }),
+                    on_cancel(window, cx);
+                })),
         )
         .child(
             Button::new(SharedString::from(ok))
@@ -291,12 +302,10 @@ pub fn confirm_buttons(
                 .border_color(palette.danger)
                 .text_color(palette.text_primary)
                 .label(label.into())
-                .on_click(move |event, window, cx| {
+                .on_click(first_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    if event.click_count() <= 1 {
-                        on_confirm(window, cx);
-                    }
-                }),
+                    on_confirm(window, cx);
+                })),
         )
 }
 

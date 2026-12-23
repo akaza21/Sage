@@ -1,8 +1,11 @@
 //! Terminal tab operations: selection, close, reaping, clear, scroll, and command dispatch.
 
+use std::path::Path;
+
 use alacritty_terminal::grid::Scroll;
 use gpui::{Action, ClickEvent, Context, Window};
 use sage_acp_protocol::contract::SageProjectId;
+use sage_core::win32_path::simplified;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::runtime::BackendRuntime;
@@ -216,6 +219,18 @@ impl TerminalDock {
         if let Ok(pid) = SageProjectId::parse(project_id.to_owned()) {
             let _ = runtime.terminals().close_project(&pid);
         }
+    }
+
+    pub(crate) fn is_in_folder(&self, folder: &Path, project_ids: &[String]) -> bool {
+        let folder = simplified(folder);
+        let mut tabs = self.sessions.values();
+        project_ids
+            .iter()
+            .any(|id| self.registry.project_count(id) > 0)
+            || tabs.any(|tab| {
+                let shell_folder = tab.cwd.as_deref().filter(|_| !tab.ended);
+                shell_folder.is_some_and(|shell| simplified(shell).starts_with(&folder))
+            })
     }
 
     pub(crate) fn active_tab_id(&self) -> Option<usize> {

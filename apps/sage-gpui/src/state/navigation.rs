@@ -1,6 +1,8 @@
 //! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
 //! and Done/Undo archive transitions.
 
+use std::path::Path;
+
 use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
@@ -24,39 +26,7 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                 if let Some(folder) = paths.into_iter().next() {
                     cx.update(|cx| {
                         state.update(cx, |s, cx| {
-                            let from_surface = s.window_mode == WorkbenchWindowMode::Surface;
-                            let attach_private = (!from_surface && s.is_active_project_private())
-                                .then(|| s.active_chat_id.clone())
-                                .flatten()
-                                .filter(|cid| {
-                                    s.chat_pages
-                                        .get(cid)
-                                        .is_none_or(|l| l.page.sessions.as_slice().is_empty())
-                                });
-                            match s.runtime.create_project(&folder) {
-                                Ok(snap) => {
-                                    let new_pid = snap.project.as_ref().map(|p| p.id.clone());
-                                    if let (Some(cid), Some(pid)) =
-                                        (attach_private, new_pid.as_deref())
-                                    {
-                                        let _ = s.runtime.set_private_chat_project(&cid, Some(pid));
-                                        s.reload_bootstrap_selecting(Some(cid));
-                                    } else {
-                                        s.active_chat_id = None;
-                                        s.reload_bootstrap();
-                                    }
-                                    if from_surface {
-                                        s.choose_new_thread_project(new_pid.as_deref(), cx);
-                                    } else if let Some(pid) = new_pid {
-                                        s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
-                                    }
-                                    s.push_toast(format!("Opened {}", folder.display()), false);
-                                }
-                                Err(err) => {
-                                    s.push_toast(format!("Open folder failed: {err}"), true);
-                                }
-                            }
-                            cx.notify();
+                            s.open_new_folder(&folder, cx);
                         });
                     });
                 }
@@ -179,6 +149,45 @@ impl WorkbenchState {
             self.mark_chat_read(&pid, &chat_id);
         }
         cx.notify();
+    }
+
+    pub(crate) fn open_new_folder(
+        &mut self,
+        folder: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
+        let attach_private = (!from_surface && self.is_active_project_private())
+            .then(|| self.active_chat_id.clone())
+            .flatten()
+            .filter(|cid| {
+                self.chat_pages
+                    .get(cid)
+                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
+            });
+        cx.notify();
+        let snap = match self.runtime.create_project(folder) {
+            Ok(snap) => snap,
+            Err(err) => {
+                self.push_toast(format!("Open folder failed: {err}"), true);
+                return None;
+            }
+        };
+        let new_pid = snap.project.map(|p| p.id);
+        if let (Some(cid), Some(pid)) = (attach_private, new_pid.as_deref()) {
+            let _ = self.runtime.set_private_chat_project(&cid, Some(pid));
+            self.reload_bootstrap_selecting(Some(cid));
+        } else {
+            self.active_chat_id = None;
+            self.reload_bootstrap();
+        }
+        if from_surface {
+            self.choose_new_thread_project(new_pid.as_deref(), cx);
+        } else if let Some(pid) = &new_pid {
+            self.refresh_repo_state(pid, RefreshReason::ProjectActivated);
+        }
+        self.push_toast(format!("Opened {}", folder.display()), false);
+        new_pid
     }
 
     pub fn open_project_folder(&mut self, project_id: &str, cx: &mut Context<Self>) {

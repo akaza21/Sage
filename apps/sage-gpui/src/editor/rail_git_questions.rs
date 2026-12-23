@@ -1,11 +1,18 @@
-//! Questions about a repository, asked under its Commit button.
+//! Questions about a repository, asked under its Commit button or its row.
 
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
 
+use sage_git::stash::Stash;
+
+use crate::runtime::ProjectWorktree;
+use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
+
+use crate::ui::first_click;
 
 use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
 use super::rail::EditorRail;
@@ -17,10 +24,26 @@ pub(super) enum Question {
     DiscardAll,
     Amend(GitRecentCommit),
     Abort(ExclusiveSequence),
+    Switch(String),
+    Stash,
+    DropStash(Stash),
+    CreateWorktree,
+    DeleteWorktree(ProjectWorktree),
     Sync { remote: String },
 }
 
 impl Question {
+    pub(super) const fn is_about_repository(&self) -> bool {
+        matches!(
+            self,
+            Self::Switch(_)
+                | Self::Stash
+                | Self::DropStash(_)
+                | Self::CreateWorktree
+                | Self::DeleteWorktree(_)
+        )
+    }
+
     fn text(&self, root: &RootRepositoryStatus, new_message: bool) -> String {
         match self {
             Self::StageAll(_) => "No staged changes. Stage all and commit?".into(),
@@ -42,6 +65,27 @@ impl Question {
             Self::Abort(sequence) => format!(
                 "Abort the {}? Conflicts you resolved in it are lost.",
                 sequence.label()
+            ),
+            Self::Switch(branch) => format!(
+                "Switch to “{branch}”? Your changes go along. Git refuses when they don't fit."
+            ),
+            Self::Stash => {
+                "Stash all changes? Staged and new files too. The folder is clean afterwards."
+                    .into()
+            }
+            Self::DropStash(stash) => {
+                format!("Drop “{}”? The changes in it are lost.", stash.message)
+            }
+            Self::CreateWorktree => {
+                "Create a worktree: a second folder with its own branch.".into()
+            }
+            Self::DeleteWorktree(shown) if shown.worktree.missing => format!(
+                "The folder of “{}” is gone. Remove it from the list? If it is on a drive that is not connected, connect the drive first.",
+                shown.name()
+            ),
+            Self::DeleteWorktree(shown) => format!(
+                "Delete the folder of “{}”? Files that Git ignores in it, such as builds or .env, are deleted too. The branch stays.",
+                shown.name()
             ),
             Self::Sync { remote } => {
                 let branch = root.branch.as_deref().unwrap_or_default();
@@ -65,6 +109,11 @@ impl Question {
             Self::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
             Self::Amend(last) => git.amend(state, root_id, last.sha, cx),
             Self::Abort(sequence) => git.abort_sequence(state, root_id, sequence, cx),
+            Self::Switch(branch) => git.checkout_branch(state, root_id, branch, cx),
+            Self::Stash => git.save_stash(state, root_id, cx),
+            Self::DropStash(stash) => git.drop_stash(state, root_id, stash.oid, cx),
+            Self::CreateWorktree => git.create_worktree(state, root_id, cx),
+            Self::DeleteWorktree(shown) => rail.delete_worktree(root_id, shown, true, cx),
             Self::Sync { remote } => {
                 git.run_transport(state, root_id, remote, Transport::Sync, cx);
             }
@@ -77,8 +126,51 @@ impl Question {
             Self::DiscardAll => "Discard All".into(),
             Self::Amend(_) => "Amend".into(),
             Self::Abort(sequence) => format!("Abort {}", sequence.label()).into(),
+            Self::Switch(_) => "Switch".into(),
+            Self::Stash => "Stash".into(),
+            Self::DropStash(_) => "Drop".into(),
+            Self::CreateWorktree => "Create Worktree".into(),
+            Self::DeleteWorktree(_) => "Delete Worktree".into(),
             Self::Sync { .. } => "Sync".into(),
         }
+    }
+}
+
+impl GitRailState {
+    pub(super) fn ask(
+        &mut self,
+        root_id: String,
+        question: Question,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.question = Some((root_id, question));
+        self.question_opens = true;
+        cx.notify();
+    }
+
+    pub(super) fn focus_new_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        if !std::mem::take(&mut self.question_opens) {
+            return;
+        }
+        self.focus_before_question = window.focused(cx);
+        let field = match self.question {
+            Some((_, Question::Stash)) => &self.stash_message,
+            Some((_, Question::CreateWorktree)) => &self.worktrees.branch,
+            _ => return window.focus(&self.question_focus, cx),
+        };
+        field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    fn return_focus(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        if let Some(focus) = self.focus_before_question.take() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        self.question = None;
+        self.return_focus(window, cx);
+        cx.notify();
     }
 }
 
@@ -92,7 +184,22 @@ pub(super) fn render_question(
     if root_id != root.root_id {
         return None;
     }
-    let loses_work = !matches!(question, Question::StageAll(_) | Question::Sync { .. });
+    let loses_work = !matches!(
+        question,
+        Question::StageAll(_)
+            | Question::Switch(_)
+            | Question::Stash
+            | Question::CreateWorktree
+            | Question::Sync { .. }
+    );
+    let inputs = match question {
+        Question::Stash => vec![&git.stash_message],
+        Question::CreateWorktree => vec![&git.worktrees.branch, &git.worktrees.folder],
+        _ => Vec::new(),
+    };
+    let inputs = inputs
+        .into_iter()
+        .map(|input| Input::new(input).small().text_size(px(13.0)));
     let (background, border) = if loses_work {
         (p.danger_surface, p.danger)
     } else {
@@ -103,18 +210,19 @@ pub(super) fn render_question(
     let always = question.lasting_answer().map(|(label, key, value)| {
         let (question, root_id) = (question.clone(), root_id.clone());
         Button::new("scm-question-always")
-            .debug_selector(|| "scm-question-always".to_owned())
             .xsmall()
             .ghost()
             .disabled(git.busy)
             .label(label)
-            .on_click(cx.listener(move |rail, _, _, cx| {
+            .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+                rail.git.return_focus(window, cx);
                 rail.state.update(cx, |state, cx| {
                     state.save_editor_setting(key, value.into(), cx);
                 });
                 question.clone().answer(rail, root_id.clone(), cx);
-            }))
+            })))
     });
+    let safe_button = |button: Button| button.track_focus(&git.question_focus);
     let ok = Button::new("scm-question-ok")
         .debug_selector(|| "scm-question-ok".to_owned())
         .xsmall()
@@ -122,24 +230,28 @@ pub(super) fn render_question(
             if loses_work {
                 ok.danger()
             } else {
-                ok.primary()
+                safe_button(ok.primary())
             }
         })
         .disabled(git.busy)
         .label(label)
-        .on_click(cx.listener(move |rail, _, _, cx| {
+        .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+            rail.git.return_focus(window, cx);
             question.clone().answer(rail, root_id.clone(), cx);
-        }));
+        })));
     let cancel = Button::new("scm-question-cancel")
         .xsmall()
         .ghost()
+        .when(loses_work, safe_button)
         .label("Cancel")
-        .on_click(cx.listener(|rail, _, _, cx| {
-            rail.git.question = None;
-            cx.notify();
-        }));
+        .on_click(first_click(cx.listener(|rail, _, window, cx| {
+            rail.git.cancel_question(window, cx)
+        })));
     Some(
         v_flex()
+            .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
+                rail.git.cancel_question(window, cx);
+            }))
             .p_1p5()
             .gap_1()
             .rounded(px(6.0))
@@ -147,6 +259,7 @@ pub(super) fn render_question(
             .border_1()
             .border_color(border)
             .child(div().text_xs().text_color(p.text_primary).child(text))
+            .children(inputs)
             .child(
                 h_flex()
                     .flex_wrap()

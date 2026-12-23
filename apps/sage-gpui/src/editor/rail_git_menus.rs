@@ -17,7 +17,7 @@ use super::git_rules::{
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::Question;
-use crate::ui::copy_and_toast;
+use crate::ui::{copy_and_toast, first_click};
 
 pub(super) fn render_more_drawer(
     git: &GitRailState,
@@ -108,9 +108,9 @@ pub(super) fn render_more_drawer(
                 .w_full()
                 .disabled(!can_remote || root.upstream.is_none())
                 .label("Pull (Fast-Forward)")
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(first_click(cx.listener(move |this, _, _, cx| {
                     this.git.pull_root(&this.state, rid_pull.clone(), cx);
-                })),
+                }))),
         );
         for (r_idx, remote) in remotes.into_iter().enumerate() {
             let (r_f, rem_f) = (rid.clone(), remote.clone());
@@ -125,7 +125,7 @@ pub(super) fn render_more_drawer(
                             .flex_1()
                             .disabled(!can_remote)
                             .label(format!("Fetch {remote}"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(first_click(cx.listener(move |this, _, _, cx| {
                                 this.git.remote_transport(
                                     &this.state,
                                     r_f.clone(),
@@ -133,7 +133,7 @@ pub(super) fn render_more_drawer(
                                     Transport::Fetch,
                                     cx,
                                 );
-                            })),
+                            }))),
                     )
                     .child(
                         Button::new(SharedString::from(format!("scm-push-{r_idx}")))
@@ -142,7 +142,7 @@ pub(super) fn render_more_drawer(
                             .flex_1()
                             .disabled(!can_remote || !has_branch)
                             .label(format!("Push {remote}"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(first_click(cx.listener(move |this, _, _, cx| {
                                 this.git.remote_transport(
                                     &this.state,
                                     r_p.clone(),
@@ -150,7 +150,7 @@ pub(super) fn render_more_drawer(
                                     Transport::Push,
                                     cx,
                                 );
-                            })),
+                            }))),
                     ),
             );
         }
@@ -177,12 +177,12 @@ pub(super) fn render_more_drawer(
                     .w_full()
                     .disabled(git.busy || resources.is_empty())
                     .label(label)
-                    .on_click(cx.listener(move |rail, _, _, cx| {
+                    .on_click(first_click(cx.listener(move |rail, _, _, cx| {
                         rail.git.more_menu_root = None;
                         let (root_id, resources) = (root_id.clone(), resources.clone());
                         rail.git
                             .change_files(&rail.state, root_id, resources, action, cx);
-                    })),
+                    }))),
             );
         }
         if has_safe_discard {
@@ -196,11 +196,43 @@ pub(super) fn render_more_drawer(
                     .label("Discard All Changes…")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.more_menu_root = None;
-                        this.git.question = Some((rid_da.clone(), Question::DiscardAll));
-                        cx.notify();
+                        this.git.ask(rid_da.clone(), Question::DiscardAll, cx);
                     })),
             );
         }
+        let can_stash = !git.busy && !root.changes.is_empty() && !has_conflicts(root);
+        let stash_root = rid.clone();
+        let latest = git.stashes(&rid).first().map(|stash| stash.oid.clone());
+        let pop_root = rid.clone();
+        panel = panel
+            .child(
+                Button::new("scm-m-stash")
+                    .debug_selector(|| "scm-menu-stash".to_owned())
+                    .xsmall()
+                    .ghost()
+                    .w_full()
+                    .disabled(!can_stash)
+                    .label("Stash Changes…")
+                    .on_click(cx.listener(move |rail, _, window, cx| {
+                        rail.git.more_menu_root = None;
+                        rail.git.ask_to_stash(stash_root.clone(), window, cx);
+                    })),
+            )
+            .child(
+                Button::new("scm-m-pop")
+                    .xsmall()
+                    .ghost()
+                    .w_full()
+                    .disabled(git.busy || latest.is_none())
+                    .label("Pop Latest Stash")
+                    .on_click(first_click(cx.listener(move |rail, _, _, cx| {
+                        rail.git.more_menu_root = None;
+                        if let Some(oid) = latest.clone() {
+                            let root_id = pop_root.clone();
+                            rail.git.restore_stash(&rail.state, root_id, oid, false, cx);
+                        }
+                    }))),
+            );
         let sync = push_remote(root).filter(|_| can_remote);
         let sync_root = rid.clone();
         panel = panel.child(
@@ -210,7 +242,7 @@ pub(super) fn render_more_drawer(
                 .w_full()
                 .disabled(sync.is_none())
                 .label("Sync")
-                .on_click(cx.listener(move |rail, _, _, cx| {
+                .on_click(first_click(cx.listener(move |rail, _, _, cx| {
                     if let Some(remote) = sync.clone() {
                         let root_id = sync_root.clone();
                         rail.git.remote_transport(
@@ -221,7 +253,7 @@ pub(super) fn render_more_drawer(
                             cx,
                         );
                     }
-                })),
+                }))),
         );
         if let Some(last) = root.recent_commits.first() {
             let (root_id, sha) = (rid.clone(), last.sha.clone());
@@ -233,10 +265,10 @@ pub(super) fn render_more_drawer(
                     .w_full()
                     .disabled(git.busy || !can_change_last_commit(root))
                     .label("Undo Last Commit")
-                    .on_click(cx.listener(move |rail, _, _, cx| {
+                    .on_click(first_click(cx.listener(move |rail, _, _, cx| {
                         let (root_id, sha) = (root_id.clone(), sha.clone());
                         rail.git.undo_last_commit(&rail.state, root_id, sha, cx);
-                    })),
+                    }))),
             );
         }
         let rid_rc = rid.clone();

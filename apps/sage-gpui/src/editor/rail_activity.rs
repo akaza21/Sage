@@ -1,18 +1,19 @@
 //! The narrow bar of the Editor: one button per side bar view, Settings at the bottom.
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
+    div, prelude::*, px,
 };
 use gpui_component::{Icon, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::file_actions::{FileMenu, MenuTarget};
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenu, ContextMenuItem, icon_button};
+use crate::ui::{ContextMenuItem, icon_button};
 
-use super::rail::EditorRail;
+use super::rail::{EditorRail, EditorRailEvent};
 
 const WIDTH_PX: f32 = 44.0;
 const COMPACT_WIDTH_PX: f32 = 36.0;
@@ -73,9 +74,11 @@ pub(super) fn render_activity_bar(
         .py(px(if is_compact { 3.0 } else { 5.0 }))
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.bar_menu = Some(event.position);
-                cx.notify();
+            cx.listener(|_, event: &MouseDownEvent, _, cx| {
+                cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+                    target: MenuTarget::ActivityBar,
+                    position: event.position,
+                }));
             }),
         )
         .children(VIEWS.map(|(view, id, icon, label)| {
@@ -145,60 +148,31 @@ fn change_badge(count: usize, palette: SagePalette) -> Div {
         .child(label)
 }
 
-impl EditorRail {
-    pub(super) fn render_bar_menu(
-        &self,
-        palette: SagePalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let at = self.bar_menu?;
-        let state = self.state.read(cx);
-        let is_compact = state.is_editor_option_on("workbench.activityBar.compact");
-        let item = |id, label, change: fn(&mut WorkbenchState, &mut Context<WorkbenchState>)| {
-            let state = self.state.clone();
-            ContextMenuItem::new(id, label, move |_, cx| state.update(cx, change))
-        };
-        let groups = vec![
-            vec![
-                item("bar-compact", "Compact Size", |state, cx| {
-                    state.toggle_editor_option("workbench.activityBar.compact", cx);
-                })
-                .keys(if is_compact { "✓" } else { "" }),
-            ],
-            vec![
-                item("bar-move", move_side_bar_label(state), |state, cx| {
-                    state.move_editor_side_bar(cx);
-                }),
-                item(
-                    "bar-side",
-                    if state.sidebar_collapsed {
-                        "Show Primary Side Bar"
-                    } else {
-                        "Hide Primary Side Bar"
-                    },
-                    |state, cx| state.toggle_sidebar(cx),
-                ),
-            ],
-        ];
-        let rail = cx.weak_entity();
-        let menu = ContextMenu {
-            id: "editor-activity-bar-menu",
-            width: 220.0,
-            groups,
-            at,
-            host_bounds: &self.bounds,
-        };
-        Some(menu.render(
-            palette,
-            window,
-            move |cx| {
-                let _ = rail.update(cx, |rail, cx| {
-                    rail.bar_menu = None;
-                    cx.notify();
-                });
-            },
-            cx,
-        ))
-    }
+pub(super) fn activity_bar_menu(
+    state: &Entity<WorkbenchState>,
+    cx: &App,
+) -> Vec<Vec<ContextMenuItem>> {
+    let shown = state.read(cx);
+    let is_compact = shown.is_editor_option_on("workbench.activityBar.compact");
+    let item = |id, label, change: fn(&mut WorkbenchState, &mut Context<WorkbenchState>)| {
+        let state = state.clone();
+        ContextMenuItem::new(id, label, move |_, cx| state.update(cx, change))
+    };
+    let compact = item("bar-compact", "Compact Size", |state, cx| {
+        state.toggle_editor_option("workbench.activityBar.compact", cx);
+    });
+    let side = if shown.sidebar_collapsed {
+        "Show Primary Side Bar"
+    } else {
+        "Hide Primary Side Bar"
+    };
+    vec![
+        vec![compact.keys(if is_compact { "✓" } else { "" })],
+        vec![
+            item("bar-move", move_side_bar_label(shown), |state, cx| {
+                state.move_editor_side_bar(cx);
+            }),
+            item("bar-side", side, |state, cx| state.toggle_sidebar(cx)),
+        ],
+    ]
 }

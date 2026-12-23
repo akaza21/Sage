@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
@@ -229,6 +229,25 @@ fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
 fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     let target = vcx.debug_bounds(selector).expect(selector);
     vcx.simulate_click(target.center(), Modifiers::default());
+    settle(vcx);
+}
+
+fn second_click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let position = vcx.debug_bounds(selector).expect(selector).center();
+    let (modifiers, button) = (Modifiers::default(), gpui::MouseButton::Left);
+    vcx.simulate_event(gpui::MouseDownEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 2,
+        first_mouse: false,
+    });
+    vcx.simulate_event(gpui::MouseUpEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 2,
+    });
     settle(vcx);
 }
 
@@ -872,7 +891,7 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
 
-    click(&mut vcx, "scm-commit");
+    second_click(&mut vcx, "scm-commit");
     let pushed = || remote.join("refs/heads/main").exists();
     assert!(!pushed());
 
@@ -917,6 +936,62 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     assert!(is_ahead(&mut vcx));
     click(&mut vcx, "scm-question-ok");
     wait_until(&mut vcx, "the commit is pushed", |vcx| !is_ahead(vcx));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppContext) {
+    let files = [("app.txt", "one\n")];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "stash", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    fs::write(repo.join("app.txt"), "two\n").unwrap();
+    fs::write(repo.join("new.txt"), "new\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let app = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "app.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(app, cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("home x");
+    settle(&mut vcx);
+    let stash = |vcx: &mut VisualTestContext| {
+        click(vcx, "scm-stash");
+        vcx.simulate_input("Half done");
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    stash(&mut vcx);
+    assert!(repo.join("new.txt").exists());
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("backspace");
+    settle(&mut vcx);
+    assert!(!tab_is_dirty(&state, &mut vcx, "app.txt"));
+    stash(&mut vcx);
+    let app_is = |text: &str| fs::read_to_string(repo.join("app.txt")).unwrap() == text;
+    wait_until(&mut vcx, "the folder is clean", |_| {
+        app_is("one\n") && !repo.join("new.txt").exists()
+    });
+    click(&mut vcx, "scm-part-Stashes");
+    wait_until(&mut vcx, "the stash is listed", |vcx| {
+        vcx.debug_bounds("scm-stash-row").is_some()
+    });
+    click(&mut vcx, "scm-stash-apply");
+    wait_until(&mut vcx, "both files are back", |_| {
+        app_is("two\n") && repo.join("new.txt").exists()
+    });
+    click(&mut vcx, "scm-stash-drop");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
+    click(&mut vcx, "scm-stash-drop");
+    assert!(vcx.debug_bounds("scm-stash-row").is_some());
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the stash is gone", |vcx| {
+        vcx.debug_bounds("scm-stash-row").is_none()
+    });
+    assert!(app_is("two\n"));
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1790,5 +1865,222 @@ fn files_left_out_by_the_settings_leave_the_explorer_and_the_search(cx: &mut Tes
     assert_eq!(found(), ["keep.txt", "run.log"]);
     let listed = rt.list_directory(&pid, &root_id, "").unwrap().entries;
     assert!(listed.iter().any(|entry| entry.name == "keep.txt"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+fn right_click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let target = vcx.debug_bounds(selector).expect(selector).center();
+    vcx.simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+    settle(vcx);
+}
+
+#[gpui::test]
+fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestAppContext) {
+    const ROW: &str = "scm-worktree-work";
+    let files = [("a.txt", "one\n")];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "wt", &files);
+    let vcx = &mut vcx;
+    refresh_git_state(&rt, &pid, &state, vcx);
+    click(vcx, "scm-part-Worktrees");
+    wait_until(vcx, "the main folder", |vcx| {
+        vcx.debug_bounds("scm-worktree-Main folder").is_some()
+    });
+    click(vcx, "scm-worktree-create");
+    vcx.simulate_input("agent/work");
+    vcx.update(|window, cx| window.focus_next(cx));
+    vcx.simulate_keystrokes(CHORDS.0);
+    let folder = repo.join("trees").join("work");
+    vcx.simulate_input(folder.to_str().unwrap());
+    vcx.simulate_keystrokes("enter");
+    wait_until(vcx, "the new worktree", |vcx| {
+        vcx.debug_bounds(ROW).is_some()
+    });
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
+
+    click(vcx, ROW);
+    let opened = state.read_with(vcx, |s, _| s.active_project.clone().unwrap());
+    assert_ne!(opened.id, pid);
+    refresh_git_state(&rt, &opened.id, &state, vcx);
+    wait_until(vcx, "the way back", |vcx| {
+        vcx.debug_bounds("scm-worktree-Main folder").is_some()
+    });
+    click(vcx, "scm-worktree-Main folder");
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.active_project.as_ref().unwrap().id, pid);
+    });
+    refresh_git_state(&rt, &pid, &state, vcx);
+
+    let ask = |vcx: &mut VisualTestContext| {
+        wait_until(vcx, "the worktree row", |vcx| {
+            vcx.debug_bounds(ROW).is_some()
+        });
+        right_click(vcx, ROW);
+        click(vcx, "worktree-ctx-delete");
+    };
+    let refused = |vcx: &mut VisualTestContext, why: &str| {
+        wait_until(vcx, why, |vcx| {
+            state.read_with(vcx, |s, _| {
+                s.toasts
+                    .last()
+                    .is_some_and(|toast| toast.message.contains(why))
+            })
+        });
+        assert!(folder.exists());
+    };
+    let chat = rt.create_chat(&opened.id).unwrap();
+    let session =
+        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+        capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at,
+        terminal_at) VALUES('s',?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,2000,2000)";
+    let digest = "0".repeat(64);
+    let connection = rt.database().write_connection().unwrap();
+    connection
+        .execute(session, [&opened.id, &chat, &digest])
+        .unwrap();
+    drop(connection);
+    ask(vcx);
+    refused(vcx, "Mark it as done");
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
+    state.update(vcx, |s, cx| s.set_done(&chat, true, cx));
+
+    let nested = ResourceRef {
+        root_id,
+        relative_path: "trees/work/a.txt".into(),
+    };
+    state.update(vcx, |s, cx| s.open_file_tab(nested, cx));
+    ask(vcx);
+    refused(vcx, "a.txt” is open");
+    state.update(vcx, |s, cx| {
+        let tab = s.active_editor_tab_id.clone().unwrap();
+        s.close_editor_tab(&tab, cx);
+    });
+
+    fs::write(folder.join("new.txt"), "mine\n").unwrap();
+    ask(vcx);
+    wait_until(vcx, "the question", |vcx| {
+        vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    click(vcx, "scm-question-ok");
+    refused(vcx, "not committed");
+    fs::remove_file(folder.join("new.txt")).unwrap();
+    click(vcx, "scm-question-ok");
+    wait_until(vcx, "the worktree is gone", |vcx| {
+        vcx.debug_bounds(ROW).is_none() && !folder.exists()
+    });
+    git(&repo, &["rev-parse", "--verify", "agent/work"]);
+    drop(rt);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_commit_of_the_graph_shows_its_changes_and_stays_open_when_a_new_one_arrives(
+    cx: &mut TestAppContext,
+) {
+    let files = [("keep.txt", "one\n")];
+    let (base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "graph", &files);
+    let row = |repo: &Path| -> &'static str {
+        let out = Command::new("git")
+            .current_dir(repo)
+            .args(["rev-parse", "HEAD"])
+            .output();
+        let oid = String::from_utf8(out.unwrap().stdout).unwrap();
+        format!("graph-commit-{}", oid.trim()).leak()
+    };
+    fs::write(repo.join("keep.txt"), "two\n").unwrap();
+    git(&repo, &["commit", "-am", "second"]);
+    let second = row(&repo);
+    fs::write(repo.join("keep.txt"), "unsaved work\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the commit is listed", |vcx| {
+        vcx.debug_bounds(second).is_some()
+    });
+    click(&mut vcx, second);
+    let file = "graph-file-keep.txt";
+    wait_until(&mut vcx, "its file is listed", |vcx| {
+        vcx.debug_bounds(file).is_some()
+    });
+    click(&mut vcx, file);
+    let title = format!("keep.txt ({})", &second["graph-commit-".len()..][..7]);
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.editor_tabs[0].title.clone()),
+        title
+    );
+    assert!(vcx.debug_bounds("diff-next-change").is_some());
+    assert!(vcx.debug_bounds("diff-stage").is_none());
+    assert!(vcx.debug_bounds("diff-discard").is_none());
+
+    git(&repo, &["commit", "-am", "third"]);
+    let third = row(&repo);
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the new commit is listed", |vcx| {
+        vcx.debug_bounds(third).is_some()
+    });
+    let [third, second, file] = [third, second, file].map(|it| vcx.debug_bounds(it).unwrap().top());
+    assert!(third < second && second < file);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_graph_keeps_a_clicked_commit_in_place_and_shows_a_branch_far_down(cx: &mut TestAppContext) {
+    let names: Vec<_> = (0..40).map(|index| format!("{index}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "one\n")).collect();
+    let (base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "graph-far", &files);
+    let run = |args: &[&str], input: &str| -> String {
+        let input_file = base.join("input");
+        fs::write(&input_file, input).unwrap();
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .stdin(fs::File::open(input_file).unwrap())
+            .output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    let commit = |branch: &str, day: usize| {
+        format!(
+            "commit refs/heads/{branch}\ncommitter A <a@example.com> {day}00000 +0000\ndata 0\n"
+        )
+    };
+    let row = |name: &str| -> &'static str {
+        format!("graph-commit-{}", run(&["rev-parse", name], "").trim()).leak()
+    };
+    let old: String = (1..=230).map(|day| commit("old", day)).collect();
+    run(&["fast-import", "--quiet"], &old);
+    let (top, next, last) = (row("main"), row("old"), row("old~229"));
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the commits are listed", |vcx| {
+        vcx.debug_bounds(next).is_some()
+    });
+    click(&mut vcx, top);
+    wait_until(&mut vcx, "the files are listed", |vcx| {
+        vcx.debug_bounds("graph-file-0.txt").is_some()
+    });
+    let at = vcx.debug_bounds(top).unwrap().center();
+    let scroll = |vcx: &mut VisualTestContext, rows: f32| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-22.0 * rows))),
+            ..Default::default()
+        });
+        settle(vcx);
+    };
+    scroll(&mut vcx, 40.0);
+    let clicked = vcx.debug_bounds(next).unwrap();
+    click(&mut vcx, next);
+    assert_eq!(vcx.debug_bounds(next).unwrap(), clicked);
+
+    wait_until(&mut vcx, "the last commit is listed", |vcx| {
+        scroll(vcx, 400.0);
+        vcx.debug_bounds(last).is_some()
+    });
+    let late = commit("late", 2) + "from refs/heads/old~229\n";
+    run(&["fast-import", "--quiet"], &late);
+    let late = row("late");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(
+        &mut vcx,
+        "a branch among the last commits is listed",
+        |vcx| vcx.debug_bounds(late).is_some(),
+    );
     let _ = fs::remove_dir_all(&base);
 }

@@ -12,6 +12,7 @@ pub mod checkout;
 mod cli;
 pub mod command_log;
 pub mod commit;
+pub mod commit_graph;
 #[cfg(test)]
 mod config_refusal_tests;
 pub mod conflict;
@@ -38,12 +39,14 @@ mod remotes;
 pub mod revert;
 pub mod sequence_abort;
 mod sequence_continue;
+pub mod stash;
 mod status;
 mod status_cache;
 pub mod summary;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixture;
 mod workspace;
+pub mod worktrees;
 
 pub use crate::branch_diff::{
     BranchDiffGap, BranchDiffResolution, BranchDiffTarget, MAX_BRANCH_DIFF_FILES_PER_ROOT,

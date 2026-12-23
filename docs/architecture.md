@@ -17,7 +17,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
   - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
-  - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace (results as a list or a folder tree), and Source Control. A click on the open view hides the side bar. A right-click on the left bar makes it compact or moves both to the right; the same is in View > Appearance and in the settings.
+  - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace (results as a list or a folder tree), and Source Control (repositories with branches, stashes and worktrees, changes, and the Graph of all commits). A click on the open view hides the side bar. A right-click on the left bar makes it compact or moves both to the right; the same is in View > Appearance and in the settings.
   - Center: one side, or two side by side, each with its own File / Diff / Settings tab strip. Only the user splits; Sage never does. Tabs are reordered, moved or copied between sides by dragging or by shortcut (`Settings` is the only non-resource tab admitted; it holds the editing options with search, a filter for changed ones and a reset, and links to the full Settings page).
   - The same file on both sides is one document: one text, one unsaved state, and undo follows the side that was edited last. In a narrow window only the active side shows, with a button to the other. Tabs move and change order by keyboard, menu, and Command Palette.
   - A path bar above each file opens the folders along its path.
@@ -47,7 +47,7 @@ crates/
   sage-images/            Bounded prompt/artifact image normalization and admission
   sage-project/           Project registry roots, root authority, and path identity keys
   sage-workspace/         Bounded workspace walks and search helper
-  sage-workspace-notify/  Native project file watcher (workspace-notify-v2)
+  sage-workspace-notify/  Native watcher of project files and their Git folders (workspace-notify-v2)
   sage-voice/             Out-of-process offline voice dictation worker
   sage-resource-monitor/  On-demand process-tree CPU, memory and I/O telemetry (sysinfo, no threads)
   sage-dev-bridge/        Feature-gated dev browser bridge auth, transport, run records
@@ -101,6 +101,8 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Sage's Git ignores global, system and included config. Only the credential helpers for remotes, `core.autocrlf`, `core.eol`, and the name and email of the person are read from there and passed on. Sage never writes or logs them.
   - When Sage stops its own Git, that Git's lock files go with it: on macOS and Linux Git gets a moment to remove them itself, and on Windows Sage removes `index.lock` once its Git has ended, if it saw that Git holding exactly that file. Any other lock stays, and except for fetch, pull and push the message names the file.
   - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
+- **Stashes:** A stash is named by its commit. A pop checks the index and every file before it writes, and drops the stash only after everything in it came back.
+- **Commit Graph:** The graph is read in pages that keep the first page's branch tips.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
