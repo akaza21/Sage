@@ -57,5 +57,15 @@ pub async fn switch_to_new_branch(
         }
         args.push(from);
     }
-    switch(workspace, &args, from.unwrap_or(requested)).await
+    let switched = switch(workspace, &args, from.unwrap_or(requested)).await;
+    if matches!(
+        switched,
+        Err(AppError::Git(_) | AppError::InvalidRequest(_))
+    ) && has_local_branch(workspace, requested).await?
+    {
+        return Err(AppError::InvalidRequest(format!(
+            "The branch “{requested}” is there, but Git could not open it. Switch to it from the list"
+        )));
+    }
+    switched
 }

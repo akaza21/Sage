@@ -220,7 +220,7 @@ fn local_branch_list_create_and_checkout_contract() {
     fs::write(root.join(".git/HEAD.lock"), "").unwrap();
     let locked = create("locked", None);
     assert!(
-        !locked.contains("don't fit") && locked.contains("HEAD"),
+        locked.contains("is there, but Git could not open it"),
         "{locked}"
     );
     fs::remove_file(root.join(".git/HEAD.lock")).unwrap();
