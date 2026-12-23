@@ -310,7 +310,12 @@ impl Peek {
     }
 
     fn load_branch(&mut self, project_id: &str, cx: &Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
+        let state = self.state.read(cx);
+        if !state.sidebar_show_branches {
+            self.branch_task = None;
+            return;
+        }
+        let runtime = state.runtime.clone();
         let project_id = project_id.to_owned();
         let branch = cx.background_spawn(async move {
             let hint = runtime.repo_state().project_branch_hint(&project_id)?;
@@ -347,13 +352,17 @@ impl Peek {
             return;
         };
         self.load(cx);
-        let Some(mut shown) = Shown::new(self.state.read(cx), &thread.thread_id) else {
+        let state = self.state.read(cx);
+        let show_branch = state.sidebar_show_branches;
+        let Some(mut shown) = Shown::new(state, &thread.thread_id) else {
             cx.emit(PeekEvent::Close);
             return;
         };
         self.show_draft(window, cx);
         let before = self.shown.as_ref();
-        shown.branch = before.and_then(|before| before.branch.clone());
+        shown.branch = before
+            .filter(|_| show_branch)
+            .and_then(|before| before.branch.clone());
         if before == Some(&shown) {
             return;
         }

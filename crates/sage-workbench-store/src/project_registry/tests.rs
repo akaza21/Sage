@@ -380,7 +380,7 @@ fn project_list_includes_bounded_chats_for_every_project() {
             rusqlite::params![sage.id, latest, sage_core::time::now_millis() + 10_000],
         )
         .unwrap();
-    let projects = database.project_list(&Default::default()).unwrap();
+    let projects = database.project_list().unwrap();
     let cross_item = projects.iter().find(|item| item.id == cross.id).unwrap();
     let sage_item = projects.iter().find(|item| item.id == sage.id).unwrap();
     assert!(
@@ -389,10 +389,8 @@ fn project_list_includes_bounded_chats_for_every_project() {
             .iter()
             .any(|chat| chat.id == cross_chat)
     );
-    assert!(!cross_item.rail_chats_truncated);
     assert_eq!(sage_item.rail_chats.len(), 9);
     assert_eq!(sage_item.rail_chats[0].id, latest);
-    assert!(!sage_item.rail_chats_truncated);
     fs::remove_dir_all(base).unwrap();
 }
 
@@ -423,7 +421,7 @@ fn inactive_project_lists_its_first_chats_by_update_and_by_manual_order() {
     database
         .create_project_with_chat(&folders.root("active"))
         .unwrap();
-    let projects = database.project_list(&Default::default()).unwrap();
+    let projects = database.project_list().unwrap();
     let item = projects.iter().find(|item| item.id == project.id).unwrap();
     assert!(item.rail_chats.len() <= 16);
     assert!(item.rail_chats.iter().any(|chat| chat.id == first));
@@ -439,7 +437,6 @@ fn inactive_project_lists_its_first_chats_by_update_and_by_manual_order() {
         .unwrap();
     all.sort_unstable();
     assert_eq!(&positions[..8], &all[..]);
-    assert!(item.rail_chats_truncated);
 }
 
 #[test]
@@ -470,12 +467,11 @@ fn inactive_project_keeps_an_older_pin_ahead_of_eight_newer_chats() {
     database
         .create_project_with_chat(&folders.root("active"))
         .unwrap();
-    let projects = database.project_list(&Default::default()).unwrap();
+    let projects = database.project_list().unwrap();
     let item = projects.iter().find(|item| item.id == project.id).unwrap();
     assert_eq!(item.rail_chats.len(), 9);
     assert_eq!(item.rail_chats[0].id, pinned);
     assert!(item.rail_chats[0].pinned);
-    assert!(!item.rail_chats_truncated);
 }
 
 #[test]
@@ -595,7 +591,7 @@ fn rail_chat_finish_time_ignores_runtime_bookkeeping() {
     database
         .create_project_with_chat(&folders.root("other"))
         .unwrap();
-    let projects = database.project_list(&Default::default()).unwrap();
+    let projects = database.project_list().unwrap();
     let rail = projects.iter().find(|item| item.id == project.id).unwrap();
     let rail_chat = rail.rail_chats.iter().find(|row| row.id == chat).unwrap();
     assert_eq!(
@@ -623,7 +619,7 @@ fn project_list_keeps_its_order_when_another_project_opens() {
     }
     let listed_names = |database: &Database| -> Vec<String> {
         database
-            .project_list(&Default::default())
+            .project_list()
             .unwrap()
             .into_iter()
             .map(|item| item.name)
@@ -632,7 +628,7 @@ fn project_list_keeps_its_order_when_another_project_opens() {
     assert_eq!(listed_names(&database), ["third", "second", "first"]);
 
     let first = database
-        .project_list(&Default::default())
+        .project_list()
         .unwrap()
         .into_iter()
         .find(|item| item.name == "first")

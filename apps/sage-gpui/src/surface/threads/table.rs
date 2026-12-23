@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
 
+use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, open_question};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::order::ThreadOrder;
@@ -81,7 +82,11 @@ impl TableThread {
     }
 }
 
-pub(in crate::surface) fn thread_title(thread: &TableThread, palette: &SagePalette) -> Div {
+pub(in crate::surface) fn thread_title(
+    thread: &TableThread,
+    details: RowDetails,
+    palette: &SagePalette,
+) -> Div {
     let (weight, color) = if thread.row.unread {
         (FontWeight::MEDIUM, palette.text_primary)
     } else {
@@ -95,7 +100,7 @@ pub(in crate::surface) fn thread_title(thread: &TableThread, palette: &SagePalet
         .child(div().min_w_0().truncate().child(thread.title.clone()))
         .children(unread_dot(
             &thread.row.thread.thread_id,
-            thread.row.unread,
+            thread.row.unread && details.status,
             palette,
         ))
 }

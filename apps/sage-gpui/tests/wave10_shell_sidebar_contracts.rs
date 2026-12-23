@@ -3,16 +3,13 @@
 //! Contracts locked in:
 //! 1. S-65: `BackendEvent::ProjectionChanged` for a running turn with Plan updates never
 //!    auto-opens Overview; Overview only opens on explicit user action.
-//! 2. S-68: User-cancelled turns (`TurnState::Cancelled` / `RailSessionStatus::Idle`) are never
-//!    unread or `NeedsAttention`, and `InboxBucketStabilizer` pins row buckets while hovered
-//!    and regroups cleanly on hover exit.
+//! 2. S-68: User-cancelled turns (`TurnState::Cancelled`) project to `RailSessionStatus::Idle`.
 //! 3. S-69: `decide_launch_window_action` never leaves a fresh launch minimized or hidden while
 //!    preserving visible normal/maximized windows.
 //! 4. S-52: Restored untouched empty `"New chat"` drafts adopt configured `NewChatDefaults`
 //!    (`resolve_default_agent_harness`) on cold start and after `HarnessesUpdated`, without
 //!    overwriting manual user picks or existing session chats.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -28,16 +25,10 @@ use sage_acp_store::{
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
-use sage_domain::project::AgentRailChat;
-use sage_gpui::agent::{
-    InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
-};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::close_guard::{LaunchWindowAction, decide_launch_window_action};
 use sage_gpui::state::WorkbenchState;
-use sage_ui_model::{
-    ChatRailStatusViewModel, RailAttention, RailSessionStatus, project_chat_rail_status,
-};
+use sage_ui_model::{RailAttention, RailSessionStatus, project_chat_rail_status};
 use sage_workbench_store::NewChatDefaults;
 use uuid::Uuid;
 
@@ -148,93 +139,6 @@ fn s68_cancelled_turns_not_attention_and_hover_stable_inbox_buckets() {
         }));
         assert_eq!((vm.status, vm.attention), (want_status, want_attn));
     }
-
-    let chat = AgentRailChat {
-        id: "chat-1".into(),
-        title: "Stopped thread".into(),
-        pinned: false,
-        position: 0,
-        status: None,
-        updated_at: Some(5_000),
-        finished_at: Some(5_000),
-        last_binding_id: Some("antigravity-acp".into()),
-        active_subagent_count: 0,
-    };
-    let idle_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Idle,
-        attention: None,
-        label: "",
-        live: false,
-    };
-    let complete_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Complete,
-        attention: None,
-        label: "Done",
-        live: false,
-    };
-    let failed_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Failed,
-        attention: None,
-        label: "Failed",
-        live: false,
-    };
-
-    // Cancelled turn with bumped finished_at > read_through is neither unread nor NeedsAttention.
-    assert!(!is_chat_unread(&chat, Some(idle_vm), None, 1_000));
-    assert_eq!(
-        classify_chat_bucket(Some(idle_vm), true),
-        InboxStatusBucket::ReadyToReview
-    );
-    // Unread completed turn IS unread and lands in NeedsAttention until opened/read.
-    assert!(is_chat_unread(&chat, Some(complete_vm), None, 1_000));
-    assert!(!is_chat_unread(
-        &chat,
-        Some(complete_vm),
-        Some("chat-1"),
-        1_000
-    ));
-    assert_eq!(
-        classify_chat_bucket(Some(complete_vm), true),
-        InboxStatusBucket::NeedsAttention
-    );
-    assert_eq!(
-        classify_chat_bucket(Some(complete_vm), false),
-        InboxStatusBucket::ReadyToReview
-    );
-    assert_eq!(
-        classify_chat_bucket(Some(failed_vm), false),
-        InboxStatusBucket::NeedsAttention
-    );
-
-    // Part B: Hovering the Inbox list pins buckets across click/read transitions until hover exit.
-    let mut stab = InboxBucketStabilizer::default();
-    assert_eq!(
-        stab.resolve("chat-a", InboxStatusBucket::NeedsAttention),
-        InboxStatusBucket::NeedsAttention
-    );
-    assert_eq!(
-        stab.resolve("chat-b", InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::ReadyToReview
-    );
-    assert!(!stab.set_hovered(true));
-    assert!(stab.is_hovered());
-    // User clicks chat-a: live bucket drops to ReadyToReview, but row stays pinned while hovered.
-    assert_eq!(
-        stab.resolve("chat-a", InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::NeedsAttention
-    );
-    stab.retain_visible(&HashSet::from(["chat-a".into(), "chat-b".into()]));
-    assert_eq!(
-        stab.resolve("chat-a", InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::NeedsAttention
-    );
-    // Pointer leaves Inbox list: pinned snapshot clears and signals regroup redraw.
-    assert!(stab.set_hovered(false));
-    assert!(!stab.is_hovered());
-    assert_eq!(
-        stab.resolve("chat-a", InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::ReadyToReview
-    );
 }
 
 #[test]

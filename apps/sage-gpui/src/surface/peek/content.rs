@@ -173,17 +173,22 @@ pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
         .gap(px(6.0))
         .text_size(px(12.0))
         .text_color(palette.text_muted)
-        .map(|row| match shown.status {
+        .when(shown.details.status, |row| match shown.status {
             Some(status) => row.child(status_label("peek-status", status, palette)),
             None => row.child("Not started"),
         })
-        .child(div().min_w_0().truncate().child(shown.place.clone()))
+        .when(!shown.place.is_empty(), |row| {
+            row.when(shown.details.status, |row| row.child("·"))
+                .child(div().min_w_0().truncate().child(shown.place.clone()))
+        })
         .children(shown.branch.clone().map(|branch| {
             h_flex()
                 .debug_selector(|| "peek-branch".to_owned())
                 .min_w_0()
                 .gap(px(4.0))
-                .child("·")
+                .when(shown.details.status || !shown.place.is_empty(), |row| {
+                    row.child("·")
+                })
                 .child(
                     Icon::new(AssetIcon::GitBranch)
                         .size(px(12.0))
@@ -330,7 +335,7 @@ pub(super) fn render_files(
                 .mt(px(7.0))
                 .border_t_1()
                 .border_color(palette.hairline)
-                .children(files.map(|file| render_file(file, palette, cx)))
+                .children(files.map(|file| render_file(file, shown.line_counts, palette, cx)))
                 .when(more > 0, |list| {
                     list.child(
                         div()
@@ -344,6 +349,7 @@ pub(super) fn render_files(
 
 fn render_file(
     file: &FileChange,
+    line_counts: bool,
     palette: &SagePalette,
     cx: &Context<Peek>,
 ) -> impl IntoElement + use<> {
@@ -352,7 +358,7 @@ fn render_file(
     let resource = file.resource.clone();
     let selector = format!("peek-file-{path}");
     let count = |sign: char, lines: Option<u64>, color| {
-        lines.map(|lines| {
+        lines.filter(|_| line_counts).map(|lines| {
             div()
                 .flex_shrink_0()
                 .text_color(color)

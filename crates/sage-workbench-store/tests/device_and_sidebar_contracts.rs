@@ -138,14 +138,6 @@ fn device_name_sanitization_and_store_persistence_contract() {
             false,
         )
     );
-    assert!(SidebarEnrichment::is_non_default_inbox_view(
-        updated_prefs.0,
-        updated_prefs.1,
-        updated_prefs.2,
-    ));
-    store
-        .set_done_tray_height(212.0)
-        .expect("persist done tray height");
     store
         .set_chat_done("chat-done-1", true)
         .expect("persist done chat");
@@ -158,7 +150,6 @@ fn device_name_sanitization_and_store_persistence_contract() {
         reopened.sidebar_inbox_prefs().expect("reload inbox prefs"),
         updated_prefs
     );
-    assert!((reopened.done_tray_height().expect("reload tray height") - 212.0).abs() < 0.5);
     assert!(
         reopened
             .done_chat_ids()

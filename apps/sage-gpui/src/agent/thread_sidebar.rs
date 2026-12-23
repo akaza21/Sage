@@ -1,11 +1,12 @@
 //! The open thread's place in Agent: its heading, its main chat, and its side threads.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ListedThread;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -14,14 +15,22 @@ use sage_workbench_store::UiTheme;
 
 use super::binding_brand;
 use crate::loading::render_load_error_box;
+use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
 use crate::state::WorkbenchState;
-use crate::theme::{DarkThemePreset, SagePalette, harness_mark};
-use crate::ui::{Labeled as _, Status, quiet_button, status_label, unread_dot};
+use crate::theme::{DarkThemePreset, SagePalette};
+use crate::ui::{Labeled as _, Status, quiet_button, unread_dot};
+
+mod heading;
 
 pub(super) struct ThreadSidebar {
     state: Entity<WorkbenchState>,
     shown: Shown,
     side_threads_folded: bool,
+    menu: Option<PopoverAnchor>,
+    menu_focus: FocusHandle,
+    more_focus: FocusHandle,
+    refocus: bool,
+    bounds: BoundsCell,
     _subscription: Subscription,
 }
 
@@ -33,9 +42,10 @@ struct Shown {
     computer: SharedString,
     mark: Option<HarnessMark>,
     main_chat: ChatRow,
-    listed: bool,
+    thread: Option<ListedThread>,
     side_chats: Vec<ChatRow>,
     active_chat_id: Option<String>,
+    workspace_error: Option<String>,
     error: Option<String>,
 }
 
@@ -78,7 +88,7 @@ impl Shown {
                 "Main chat".into(),
                 row.is_some_and(|row| row.main_chat.unread),
             ),
-            listed: row.is_some(),
+            thread: row.map(|row| row.thread.clone()),
             side_chats: row
                 .iter()
                 .flat_map(|row| &row.side_chats)
@@ -88,6 +98,7 @@ impl Shown {
                 })
                 .collect(),
             active_chat_id: state.active_chat_id.clone(),
+            workspace_error: state.bootstrap_error.clone(),
             error: state.thread_list().error().map(str::to_owned),
         }
     }
@@ -98,6 +109,11 @@ impl ThreadSidebar {
         Self {
             shown: Shown::new(state.read(cx)),
             side_threads_folded: false,
+            menu: None,
+            menu_focus: cx.focus_handle(),
+            more_focus: cx.focus_handle().tab_stop(true),
+            refocus: false,
+            bounds: BoundsCell::default(),
             _subscription: cx.observe(&state, |this, state, cx| {
                 if state.read(cx).window_mode != WorkbenchWindowMode::Agent {
                     return;
@@ -111,56 +127,6 @@ impl ThreadSidebar {
             }),
             state,
         }
-    }
-
-    fn render_heading(&self, palette: &SagePalette) -> impl IntoElement + use<> {
-        let title = self.shown.title.clone();
-        v_flex()
-            .mx(px(13.0))
-            .pt(px(17.0))
-            .pb(px(16.0))
-            .gap(px(4.0))
-            .border_b_1()
-            .border_color(palette.hairline)
-            .child(
-                div()
-                    .id("thread-heading")
-                    .debug_selector(|| "thread-heading".to_owned())
-                    .truncate()
-                    .text_size(px(14.0))
-                    .line_height(px(21.0))
-                    .font_semibold()
-                    .text_color(palette.text_primary)
-                    .labeled(title.clone())
-                    .child(title),
-            )
-            .child(
-                h_flex()
-                    .gap(px(7.0))
-                    .items_center()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .map(|row| match self.shown.status {
-                        Some(status) => {
-                            row.child(status_label("open-thread-status", status, palette))
-                        }
-                        None => row.child("Not started"),
-                    })
-                    .child("·")
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.shown.computer.clone()),
-                    )
-                    .children(
-                        self.shown
-                            .mark
-                            .as_ref()
-                            .map(|mark| harness_mark(mark, 14.0, palette)),
-                    ),
-            )
     }
 
     fn render_chat(
@@ -235,7 +201,8 @@ impl ThreadSidebar {
                 .child("New side thread");
             return self
                 .shown
-                .listed
+                .thread
+                .is_some()
                 .then(|| row.into_any_element())
                 .into_iter()
                 .collect();
@@ -303,33 +270,75 @@ fn focusable_row(id: impl Into<SharedString>, palette: &SagePalette) -> Stateful
         .focus_visible(move |row| row.border_color(focus))
 }
 
+fn error_box(
+    id: &'static str,
+    message: String,
+    state: &Entity<WorkbenchState>,
+    retry: fn(&mut WorkbenchState, &mut Context<WorkbenchState>),
+    palette: SagePalette,
+) -> impl IntoElement + use<> {
+    let state = state.clone();
+    let retry = move |cx: &mut App| {
+        state.update(cx, |state, cx| {
+            retry(state, cx);
+            cx.notify();
+        });
+    };
+    let error = render_load_error_box(id, message, palette, Some(Box::new(retry)));
+    div().mt(px(14.0)).px(px(13.0)).child(error)
+}
+
 impl Render for ThreadSidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
-        v_flex()
+        if std::mem::take(&mut self.refocus) {
+            cx.defer_in(window, |this, window, cx| {
+                if this.menu.is_none() && this.menu_focus.contains_focused(window, cx) {
+                    window.focus(&this.more_focus, cx);
+                }
+            });
+        }
+        let workspace_error = self.shown.workspace_error.as_ref().map(|error| {
+            error_box(
+                "workspace-error",
+                format!("Couldn't load workspace: {error}"),
+                &self.state,
+                |state, _| state.reload_bootstrap(),
+                palette,
+            )
+        });
+        let thread_error = self.shown.error.as_ref().map(|error| {
+            error_box(
+                "thread-sidebar-error",
+                format!("Couldn't load this thread's chats: {error}"),
+                &self.state,
+                WorkbenchState::ensure_thread_list,
+                palette,
+            )
+        });
+        let menu = self.render_menu(&palette, window, cx);
+        let chat = self.render_chat(
+            &self.shown.main_chat,
+            AssetIcon::MessageSquare,
+            &palette,
+            cx,
+        );
+        let content = v_flex()
             .id("thread-sidebar")
             .size_full()
+            .pl(px(8.0))
             .overflow_y_scroll()
-            .child(self.render_heading(&palette).into_any_element())
+            .child(self.render_heading(&palette, cx))
             .child(div().h(px(12.0)).flex_shrink_0())
-            .child(self.render_chat(
-                &self.shown.main_chat,
-                AssetIcon::MessageSquare,
-                &palette,
-                cx,
-            ))
+            .child(chat)
             .children(self.render_side_threads(&palette, cx))
-            .children(self.shown.error.as_ref().map(|error| {
-                let state = self.state.clone();
-                let retry = move |cx: &mut App| {
-                    state.update(cx, |state, cx| state.ensure_thread_list(cx));
-                };
-                div().mt(px(14.0)).px(px(13.0)).child(render_load_error_box(
-                    "thread-sidebar-error",
-                    format!("Couldn't load this thread's chats: {error}"),
-                    palette,
-                    Some(Box::new(retry)),
-                ))
-            }))
+            .children(workspace_error)
+            .children(thread_error);
+        div()
+            .relative()
+            .size_full()
+            .child(bounds_tracker(self.bounds.clone()))
+            .child(content)
+            .children(menu)
     }
 }

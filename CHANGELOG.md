@@ -30,9 +30,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Settings is a page in Surface instead of a pop-up, with a new Surface page for the sidebar, what Now shows, where a new thread opens, and request notices. In Editor, `Ctrl/Cmd+,` opens a tab with the editing options and a link to all settings.
-- The Agent sidebar starts with the open thread: its name, status, computer, main chat, and side threads. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
+- The Agent sidebar starts with the open thread: its name, status, computer, main chat, side threads, and menu. The old list with its icon rail is gone: every thread is in Threads, Recents, and Projects in Surface. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
 - Reconciled Windows bundle configuration (`src-tauri/tauri.windows.conf.json`) to target NSIS with SHA-256 package checksums.
+
+- The switches for project, device, agent, pull request, diff stats, timestamps, and status badges now change Threads, Recents, and Peek. There is a new one for the branch.
 
 ### Fixed
 

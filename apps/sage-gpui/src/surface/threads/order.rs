@@ -71,7 +71,7 @@ impl ThreadsPage {
         self.order = order;
         self.show_from_top(cx);
         self.state.update(cx, |state, cx| {
-            state.set_inbox_display_option(None, Some(order.key()), None, None, cx);
+            state.save_thread_order(order.key(), cx);
         });
     }
 }

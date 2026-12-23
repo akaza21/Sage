@@ -369,7 +369,6 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                 } else {
                     vec![]
                 },
-                rail_chats_truncated: false,
                 rail_archived: if attached {
                     vec![]
                 } else {

@@ -11,12 +11,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::harness::HarnessBrand;
 
-use super::apps::{app_name, open_app_in_agent};
-use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView};
-use crate::agent::{
-    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
-    render_quota_ring,
+use super::apps::{app_name, load_app_early, open_app_in_agent};
+use super::quota_ring::{
+    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
 };
+use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView};
 use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
@@ -80,7 +79,14 @@ fn rail_item(
     } else {
         (palette.text_muted, palette.text_secondary)
     };
-    let button = rail_button_shell(id, icon.size(px(16.0)), icon_color, active, palette)
+    let button = Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
+        .size(px(32.0))
+        .rounded(px(8.0))
+        .when(active, |button| button.bg(palette.row_selected))
+        .child(icon.size(px(16.0)).text_color(icon_color))
         .debug_selector(move || id.to_owned());
     if !open {
         return button.labeled(tip);
@@ -257,6 +263,7 @@ impl SurfaceView {
                         state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
                     });
                 }))
+                .into_any_element()
             })
             .collect();
         let apps = self.apps.read(cx).apps.iter().take(MAX_RAIL_PINS);
@@ -264,13 +271,15 @@ impl SurfaceView {
             .map(|app| {
                 let (state, app) = (self.state.clone(), app.clone());
                 let icon = Icon::new(AssetIcon::Globe).text_color(palette.text_muted);
-                pin_row(
-                    format!("surface-rail-pin-{}", app.id),
-                    icon,
-                    &app_name(&app),
-                    palette,
-                )
-                .on_click(move |_, _, cx| open_app_in_agent(&state, &app, cx))
+                let id = format!("surface-rail-pin-{}", app.id);
+                div()
+                    .id(SharedString::from(format!("{id}-hover")))
+                    .on_hover(load_app_early(&self.state, &app))
+                    .child(
+                        pin_row(id, icon, &app_name(&app), palette)
+                            .on_click(move |_, _, cx| open_app_in_agent(&state, &app, cx)),
+                    )
+                    .into_any_element()
             })
             .collect();
         v_flex()

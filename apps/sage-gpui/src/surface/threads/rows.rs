@@ -7,6 +7,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
+use super::super::row_details::RowDetails;
 use super::super::row_list::{row_action, selectable_row};
 use super::ThreadsPage;
 use super::graph::subagent_graph;
@@ -14,7 +15,6 @@ use super::layout::Layout;
 use super::menus::OpenMenu;
 use super::subagent_row::render_subagent;
 use super::table::{Item, THREAD_ROW_PX, TableThread, thread_title};
-use crate::agent::format_relative_age;
 use crate::popover::PopoverAnchor;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{icon_button, status_label};
@@ -22,6 +22,7 @@ use crate::ui::{icon_button, status_label};
 pub(super) struct RowLook {
     pub(super) layout: Layout,
     pub(super) palette: SagePalette,
+    pub(super) details: RowDetails,
     pub(super) host: SharedString,
     pub(super) now_ms: i64,
     pub(super) selected: bool,
@@ -58,6 +59,7 @@ impl ThreadsPage {
         RowLook {
             layout,
             palette: state.palette(),
+            details: RowDetails::new(state),
             host: state.local_device_name().to_owned().into(),
             now_ms: now_millis(),
             selected,
@@ -77,8 +79,9 @@ impl ThreadsPage {
         let id = &thread.row.thread.thread_id;
         let details = self.details.get(id);
         let subagents = details.map_or(&[][..], |details| &details.subagents);
-        let place = format!("{} · {}", thread.project, look.host);
-        let age = format_relative_age(Some(thread.row.thread.updated_at), look.now_ms);
+        let place = look.details.place(&thread.project, &look.host);
+        let age = look.details.age(thread.row.thread.updated_at, look.now_ms);
+        let mark = look.details.mark(thread.mark);
         row_shell(id, THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
@@ -95,7 +98,7 @@ impl ThreadsPage {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                thread_title(thread, &palette)
+                                thread_title(thread, look.details, &palette)
                                     .text_size(px(14.0))
                                     .line_height(px(21.0)),
                             )
@@ -107,12 +110,7 @@ impl ThreadsPage {
                                     .line_height(px(18.0))
                                     .text_color(palette.text_muted)
                                     .child(div().min_w_0().truncate().child(place))
-                                    .children(
-                                        thread
-                                            .mark
-                                            .as_ref()
-                                            .map(|mark| harness_mark(mark, 12.0, &palette)),
-                                    ),
+                                    .children(mark.map(|mark| harness_mark(&mark, 12.0, &palette))),
                             ),
                     ),
             )
@@ -137,7 +135,7 @@ impl ThreadsPage {
                 .text_size(px(13.0))
                 .text_color(palette.text_secondary)
             }))
-            .child(
+            .children(look.details.status.then(|| {
                 div()
                     .w(px(columns.status))
                     .flex_shrink_0()
@@ -150,9 +148,9 @@ impl ThreadsPage {
                         }
                         None if thread.row.loaded => cell.child("Not started"),
                         None => cell,
-                    }),
-            )
-            .child(age_cell(columns.updated, age, palette))
+                    })
+            }))
+            .children(age.map(|age| age_cell(columns.updated, age, palette)))
             .child(self.render_actions(thread, look, cx).w(px(columns.actions)))
             .into_any_element()
     }

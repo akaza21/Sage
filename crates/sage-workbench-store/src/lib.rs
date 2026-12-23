@@ -127,10 +127,7 @@ pub use private_chat::{
     require_user_target as require_user_move_target, set_project as set_private_chat_project,
 };
 pub use project_registry::create::{ProjectCreateStore, project_name};
-pub use project_registry::{
-    MAX_EXPANDED_RAIL_CHATS, ProjectRegistryStore, RailChatLimits, active_project_id, folder_name,
-    root_records,
-};
+pub use project_registry::{ProjectRegistryStore, active_project_id, folder_name, root_records};
 pub use sage_images::encode_bgra_snapshot_jpeg;
 pub use session_events::SessionEventStore;
 #[cfg(any(test, feature = "test-support"))]

@@ -10,6 +10,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ListedThread;
+use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::{
     archive_chat_with_undo, mark_chat_unread_action, open_chat_to_side_in_project, toggle_pin_chat,
@@ -26,22 +27,22 @@ use crate::ui::{MenuRow, copy_and_toast, menu_caption, menu_separator};
 pub(super) const MENU_W: f32 = 212.0;
 pub(super) const MENU_ROW_H: f32 = 30.0;
 pub(super) const MENU_EDGE: f32 = 12.0;
-pub(super) const THREAD_MENU_SIZE: (f32, f32) = (MENU_W, 9.0 * MENU_ROW_H + MENU_EDGE);
+pub(crate) const THREAD_MENU_SIZE: (f32, f32) = (MENU_W, 9.0 * MENU_ROW_H + MENU_EDGE);
 const PROJECTS_H: f32 = 7.0 * MENU_ROW_H;
 const MAX_PROJECTS: usize = 64;
 
-pub(super) struct PageMenu<'a, V> {
-    pub(super) id: String,
-    pub(super) anchor: PopoverAnchor,
-    pub(super) width: f32,
-    pub(super) height: f32,
-    pub(super) page: &'a BoundsCell,
-    pub(super) focus: &'a FocusHandle,
-    pub(super) close: fn(&mut V, &mut Context<V>) -> bool,
+pub(crate) struct PageMenu<'a, V> {
+    pub(crate) id: String,
+    pub(crate) anchor: PopoverAnchor,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) page: &'a BoundsCell,
+    pub(crate) focus: &'a FocusHandle,
+    pub(crate) close: fn(&mut V, &mut Context<V>) -> bool,
 }
 
 impl<V: 'static> PageMenu<'_, V> {
-    pub(super) fn render(
+    pub(crate) fn render(
         self,
         content: Div,
         window: &Window,
@@ -99,7 +100,7 @@ struct ThreadMenu {
     close: Rc<dyn Fn(&mut App)>,
 }
 
-pub(super) fn thread_menu<V: 'static>(
+pub(crate) fn thread_menu<V: 'static>(
     thread: &ListedThread,
     state: &Entity<WorkbenchState>,
     focus: &FocusHandle,
@@ -133,9 +134,18 @@ impl RenderOnce for ThreadMenu {
 impl ThreadMenu {
     fn commands(&self, cx: &App) -> Vec<(&'static str, AssetIcon, &'static str, Command)> {
         let (snap, thread) = (self.state.read(cx), &self.thread);
-        let has_sibling = snap
-            .all_chat_containers()
-            .any(|project| project.id == thread.project_id && project.rail_chats.len() > 1);
+        let in_agent = snap.window_mode == WorkbenchWindowMode::Agent;
+        let on_screen = in_agent
+            && match &snap.split_chats {
+                Some(split) => {
+                    [&split.primary_chat_id, &split.secondary_chat_id].contains(&&thread.thread_id)
+                }
+                None => snap.active_chat_id.as_ref() == Some(&thread.thread_id),
+            };
+        let can_open_beside = !on_screen
+            && snap
+                .all_chat_containers()
+                .any(|project| project.id == thread.project_id && project.rail_chats.len() > 1);
         let (pin_icon, pin) = if thread.pinned {
             (AssetIcon::PinOff, "Unpin")
         } else {
@@ -154,12 +164,25 @@ impl ThreadMenu {
         };
         let run = Command::Run;
         let mut commands = vec![
-            (
-                "open",
-                AssetIcon::ArrowUpRight,
-                "Open in Agent",
-                run(open_in_agent),
-            ),
+            if in_agent {
+                (
+                    "continue",
+                    AssetIcon::ArrowUpRight,
+                    "Continue in Surface",
+                    run(|state, thread, cx| {
+                        state.update(cx, |state, cx| {
+                            state.continue_in_surface(&thread.thread_id, cx);
+                        });
+                    }),
+                )
+            } else {
+                (
+                    "open",
+                    AssetIcon::ArrowUpRight,
+                    "Open in Agent",
+                    run(open_in_agent),
+                )
+            },
             (
                 "side",
                 AssetIcon::PanelRightOpen,
@@ -193,7 +216,7 @@ impl ThreadMenu {
             ("copy", AssetIcon::Copy, "Copy title", run(copy_title)),
             ("archive", AssetIcon::Archive, "Archive", run(archive)),
         ];
-        commands.retain(|(name, ..)| has_sibling || *name != "side");
+        commands.retain(|(name, ..)| can_open_beside || *name != "side");
         commands
     }
 

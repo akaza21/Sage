@@ -69,28 +69,6 @@ impl BackendRuntime {
         self.inner.acp.set_shown_chats(parsed);
     }
 
-    pub(super) fn rail_limits(&self) -> sage_workbench_store::RailChatLimits {
-        self.inner
-            .rail_limits
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// "Show more": grows one project's rail window for every later `bootstrap`,
-    /// which serves expanded rails through the store's single rail query path.
-    pub fn expand_project_rail(&self, project_id: &str, limit: usize) {
-        const MAX_EXPANDED_PROJECTS: usize = 256;
-        let mut limits = self
-            .inner
-            .rail_limits
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if limits.len() < MAX_EXPANDED_PROJECTS || limits.contains_key(project_id) {
-            limits.insert(project_id.to_owned(), limit);
-        }
-    }
-
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         let _summary = self.inner.database.create_project_from_root(folder)?;
         self.sync_active_project_to_acp();

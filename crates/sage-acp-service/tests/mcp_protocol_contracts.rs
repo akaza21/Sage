@@ -2411,9 +2411,7 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
 
     // F8: prepare_parent_chat_purge cancels live descendants via runner so archive+delete succeeds.
     use sage_workbench_store::ChatCreateStore;
-    let snap = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     let layout = ProjectLayoutRequest {
         project_id: project.clone(),
         tabs: snap.tabs,
@@ -2422,9 +2420,7 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
         selected_root_id: snap.selected_root_id,
     };
     let _keep = db.create_chat_with_parent(&project, &layout, None).unwrap();
-    let snap2 = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap2 = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     db.archive_chat(&ChatLifecycleRequest {
         project_id: project.clone(),
         chat_id: parent.clone(),
@@ -2878,9 +2874,7 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
             )
             .unwrap();
         assert_eq!(rows, 0);
-        let snap = db
-            .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-            .unwrap();
+        let snap = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
         let arch = db.archive_chat(&ChatLifecycleRequest {
             project_id: project.clone(),
             chat_id: cid.to_owned(),

@@ -83,16 +83,6 @@ pub struct PendingTerminalCommand {
     pub hint: String,
 }
 
-/// Left 48px icon rail active destination (`Sidebar.dc.html`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidebarRailTab {
-    #[default]
-    Home,
-    Recent,
-    Projects,
-    Archived,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SurfacePage {
     #[default]
@@ -103,43 +93,6 @@ pub enum SurfacePage {
     Archive,
     Apps,
     Settings,
-}
-
-/// Sidebar chat grouping mode (`S09`, `S11`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidebarGroupBy {
-    #[default]
-    Project,
-    Status,
-    None,
-}
-
-/// Sidebar chat ordering mode (`S09`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidebarSortBy {
-    #[default]
-    LastUpdated,
-    Manual,
-}
-
-/// Orders sidebar chats according to `sort_by` (`LastUpdated`: newest first;
-/// `Manual`: persisted `position` ascending with recency tie-breaker).
-pub fn sort_rail_chats<T>(
-    items: &mut [T],
-    sort_by: SidebarSortBy,
-    chat_of: impl Fn(&T) -> &sage_domain::project::AgentRailChat,
-) {
-    match sort_by {
-        SidebarSortBy::LastUpdated => {
-            items.sort_by_key(|item| std::cmp::Reverse(chat_of(item).updated_at));
-        }
-        SidebarSortBy::Manual => {
-            items.sort_by_key(|item| {
-                let chat = chat_of(item);
-                (chat.position, std::cmp::Reverse(chat.updated_at))
-            });
-        }
-    }
 }
 
 /// Target artifact to focus when opening the Right Pane Artifacts lens from an inline card or event.
@@ -176,7 +129,7 @@ pub struct BrowserTabMetaPatch {
     pub lifecycle_state: Option<crate::browser::BrowserTabState>,
 }
 
-/// Active hovered pinned-app icon in the left icon rail (`T1.5` cycle-free hover signal).
+/// Pinned app under the pointer in Surface (`T1.5` cycle-free hover signal).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoveredRailPinnedApp {
     pub app_id: String,
@@ -403,7 +356,7 @@ pub struct ImageLightboxState {
 }
 
 /// Single workbench navigation history entry supporting cross-project chats,
-/// Agent sidebar rail views, Surface pages, and level switches.
+/// Surface pages, and level switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavHistoryEntry {
     Surface {
@@ -412,11 +365,8 @@ pub enum NavHistoryEntry {
     AgentChat {
         project_id: String,
         chat_id: String,
-        rail_tab: SidebarRailTab,
     },
-    AgentRailView {
-        rail_tab: SidebarRailTab,
-    },
+    Agent,
     Editor {
         project_id: Option<String>,
         tab_id: Option<String>,

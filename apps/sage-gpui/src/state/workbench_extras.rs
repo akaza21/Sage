@@ -8,10 +8,6 @@ use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
 use super::{ActiveOverlay, PendingTerminalCommand, SettingsSection, WorkbenchState};
 
-pub const DONE_TRAY_MIN_HEIGHT: f32 = 96.0;
-pub const DONE_TRAY_DEFAULT_HEIGHT: f32 = 148.0;
-pub const DONE_TRAY_MAX_HEIGHT: f32 = 340.0;
-
 impl WorkbenchState {
     pub(crate) fn request_composer_focus(&mut self) {
         self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
@@ -81,67 +77,26 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn sidebar_inbox_prefs(&self) -> (&'static str, &'static str, &'static str, bool) {
-        let d = SidebarEnrichment::DEFAULT_INBOX_PREFS;
-        self.runtime.settings().sidebar_inbox_prefs().unwrap_or(d)
+    pub fn set_show_branches(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.sidebar_show_branches = show;
+        self.save_inbox_prefs(None, Some(show), cx);
     }
 
-    pub fn set_sidebar_row_flags(
+    pub(crate) fn save_thread_order(&mut self, order: &str, cx: &mut Context<Self>) {
+        self.save_inbox_prefs(Some(order), None, cx);
+    }
+
+    fn save_inbox_prefs(
         &mut self,
-        ts: Option<bool>,
-        badges: Option<bool>,
+        order: Option<&str>,
+        branches: Option<bool>,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_show_timestamps = ts.unwrap_or(self.sidebar_show_timestamps);
-        self.sidebar_show_badges = badges.unwrap_or(self.sidebar_show_badges);
-        self.persist_agent_rail_view();
-        cx.notify();
-    }
-
-    pub fn set_inbox_display_option(
-        &mut self,
-        g: Option<&str>,
-        s: Option<&str>,
-        f: Option<&str>,
-        b: Option<bool>,
-        cx: &mut Context<Self>,
-    ) {
-        let res = self
-            .runtime
-            .settings()
-            .update_sidebar_inbox_prefs(g, s, f, b);
-        if let Err(e) = res {
-            self.push_toast(format!("Save inbox options failed: {e}"), true);
+        let settings = self.runtime.settings();
+        if let Err(error) = settings.update_sidebar_inbox_prefs(None, order, None, branches) {
+            self.push_toast(format!("Couldn't save this setting: {error}"), true);
         }
         cx.notify();
-    }
-
-    pub fn reset_inbox_display_defaults(&mut self, cx: &mut Context<Self>) {
-        let (g, s, f, _) = SidebarEnrichment::DEFAULT_INBOX_PREFS;
-        self.set_inbox_display_option(Some(g), Some(s), Some(f), None, cx);
-    }
-
-    pub fn set_done_tray_height_live(&mut self, height: f32, cx: &mut Context<Self>) {
-        let clamped = if height.is_finite() {
-            height
-                .round()
-                .clamp(DONE_TRAY_MIN_HEIGHT, DONE_TRAY_MAX_HEIGHT)
-        } else {
-            DONE_TRAY_DEFAULT_HEIGHT
-        };
-        if (self.done_tray_height - clamped).abs() >= 0.5 {
-            self.done_tray_height = clamped;
-            cx.notify();
-        }
-    }
-
-    pub fn persist_done_tray_height(&self) {
-        let _ = self.runtime.set_done_tray_height(self.done_tray_height);
-    }
-
-    pub fn set_done_tray_height(&mut self, height: f32, cx: &mut Context<Self>) {
-        self.set_done_tray_height_live(height, cx);
-        self.persist_done_tray_height();
     }
 
     /// Opens Settings directly on `section` (e.g. `Harnesses`, `Voice`, `Appearance`).
@@ -304,26 +259,15 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    /// Persists sidebar grouping, sorting, and display toggles (`Settings -> Chats`) to `settings.db`.
     pub fn persist_agent_rail_view(&self) {
+        let settings = self.runtime.settings();
         let view = sage_workbench_store::AgentRailView {
-            organize: match self.sidebar_group_by {
-                super::SidebarGroupBy::Project => sage_workbench_store::AgentRailOrganize::Project,
-                super::SidebarGroupBy::Status => sage_workbench_store::AgentRailOrganize::Status,
-                super::SidebarGroupBy::None => sage_workbench_store::AgentRailOrganize::List,
-            },
-            ordering: match self.sidebar_sort_by {
-                super::SidebarSortBy::LastUpdated => {
-                    sage_workbench_store::AgentRailOrdering::Recency
-                }
-                super::SidebarSortBy::Manual => sage_workbench_store::AgentRailOrdering::Manual,
-            },
-            show_subtitle: self.sidebar_show_subtitle,
             show_timestamps: self.sidebar_show_timestamps,
             show_status_badges: self.sidebar_show_badges,
             auto_pin: self.sidebar_auto_pin,
+            ..settings.agent_rail_view().unwrap_or_default()
         };
-        let _ = self.runtime.settings().set_agent_rail_view(view);
+        let _ = settings.set_agent_rail_view(view);
     }
 
     pub fn set_surface_prefs(&mut self, prefs: SurfacePreferences, cx: &mut Context<Self>) {

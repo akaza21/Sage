@@ -3,44 +3,28 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    App, Div, Entity, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px,
 };
-use gpui_component::{IconName, h_flex};
+use gpui_component::IconName;
 
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::agent::{create_chat_in_project, remove_project_with_cleanup};
 use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::actions::{create_chat_in_project, remove_project_with_cleanup};
-use crate::ui::{MenuRow, confirm_buttons, menu_caption, menu_separator, switch_control};
-
-pub(super) fn switch_row(
-    id: &'static str,
-    label: &'static str,
-    on: bool,
-    palette: SagePalette,
-    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .h(px(28.0))
-        .px(px(8.0))
-        .justify_between()
-        .items_center()
-        .child(div().text_xs().text_color(palette.text_body).child(label))
-        .child(switch_control(id, on, palette, click))
-}
+use crate::ui::{MenuRow, confirm_buttons, menu_caption, menu_separator};
 
 type ConfirmCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-pub(crate) struct ProjectMenuHost {
-    pub(crate) close: Rc<dyn Fn(&mut App)>,
-    pub(crate) confirm_remove: ConfirmCallback,
+pub(super) struct ProjectMenuHost {
+    pub(super) close: Rc<dyn Fn(&mut App)>,
+    pub(super) confirm_remove: ConfirmCallback,
 }
 
-pub(crate) fn render_project_menu(
+pub(super) fn render_project_menu(
     pid: &str,
     name: &str,
     confirm: bool,

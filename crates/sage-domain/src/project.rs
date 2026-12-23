@@ -47,8 +47,6 @@ pub struct ProjectListItem {
     #[serde(default)]
     pub rail_chats: Vec<AgentRailChat>,
     #[serde(default)]
-    pub rail_chats_truncated: bool,
-    #[serde(default)]
     pub rail_archived: Vec<ArchivedChatSummary>,
 }
 

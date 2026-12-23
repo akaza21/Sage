@@ -11,12 +11,12 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::row_details::RowDetails;
 use super::row_list::{ListPage, RowList, selectable_row};
 use super::thread_menu::{THREAD_MENU_SIZE, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::ThreadDetails;
 use super::threads::table::{TableThread, thread_title};
-use crate::agent::format_relative_age;
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
@@ -217,23 +217,27 @@ impl RecentsPage {
         let listed = &thread.row.thread;
         let id = &listed.thread_id;
         let update = thread.latest_update(state, self.details.get(id));
-        let place = format!("{} · {}", thread.project, state.local_device_name());
-        let mark = thread.mark.as_ref();
+        let details = RowDetails::new(state);
+        let place = details.place(&thread.project, state.local_device_name());
+        let mark = details.mark(thread.mark);
+        let age = details.age(listed.updated_at, now_millis());
         let detail = h_flex()
             .min_w_0()
             .gap(px(6.0))
-            .child(div().min_w_0().truncate().child(place))
-            .children(mark.map(|mark| harness_mark(mark, 12.0, &palette)))
+            .child(div().min_w_0().truncate().child(place.clone()))
+            .children(mark.map(|mark| harness_mark(&mark, 12.0, &palette)))
             .when(!update.is_empty(), |line| {
+                let alone = place.is_empty() && mark.is_none();
+                let dot = if alone { "" } else { "· " };
                 line.child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(format!("· {update}")),
+                        .child(format!("{dot}{update}")),
                 )
             });
-        let status = thread.status.map(|status| {
+        let status = thread.status.filter(|_| details.status).map(|status| {
             let id = SharedString::from(format!("recent-status-{id}"));
             status_mark(id, status, &palette)
         });
@@ -246,14 +250,18 @@ impl RecentsPage {
         div().child(
             self.row_with_menu(id, ROW_PX, window, cx)
                 .child(div().size(px(14.0)).flex_shrink_0().children(status))
-                .child(row_text(thread_title(thread, &palette), detail, &palette))
-                .child(
+                .child(row_text(
+                    thread_title(thread, details, &palette),
+                    detail,
+                    &palette,
+                ))
+                .children(age.map(|age| {
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.0))
                         .text_color(palette.text_muted)
-                        .child(format_relative_age(Some(listed.updated_at), now_millis())),
-                )
+                        .child(age)
+                }))
                 .child(
                     self.row_button(id, "pin", AssetIcon::Pin, pin_label, cx, move |this, cx| {
                         toggle_pin(&this.state, &pin, cx);

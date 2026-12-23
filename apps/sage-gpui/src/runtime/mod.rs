@@ -186,7 +186,6 @@ pub(super) struct RuntimeInner {
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
-    pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
@@ -286,7 +285,6 @@ impl BackendRuntime {
             last_acp_project_id,
             layout_lock: Mutex::default(),
             open_request_watch,
-            rail_limits: Mutex::default(),
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
@@ -381,7 +379,7 @@ impl BackendRuntime {
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
         self.inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses, &self.rail_limits())
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

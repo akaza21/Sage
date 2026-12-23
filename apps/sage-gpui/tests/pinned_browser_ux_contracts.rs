@@ -1,5 +1,5 @@
 //! Black-box contracts for `PINNED-BROWSER-UX-2` (`A1`–`A3`, `T1.1`, `T1.2`, `T1.5`, R2 `F1`–`F8`):
-//! 1. Rendered `AgentView`: no `hdr-new-chat`, rail `X` unpin click isolation, SSO cross-origin
+//! 1. Rendered `AgentView`: no `hdr-new-chat`, SSO cross-origin
 //!    recovery (`F8`), `pinned_app_id` SQLite restart persistence (`F2`), Global reuse, unloaded Pin click.
 //! 2. `BrowserSnapshotCache` bounds, HiDPI BGRA->JPEG re-encode (`F1`), cold-session origin scrub
 //!    and clear-generation write guard (`F5`).
@@ -13,6 +13,7 @@ use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
 use sage_gpui::browser::lifecycle::KeepAliveRule;
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::{agent::AgentView, browser::*, runtime::BackendRuntime, state::*, terminal::*};
 use sage_workbench_store::{
     PINNED_APPS_FILE_NAME, PinnedAppScope, PinnedAppStore, UiTheme, encode_bgra_snapshot_jpeg,
@@ -101,14 +102,9 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
         cx.notify();
     });
     pump(&mut vcx);
-    // A1 + A2: no hdr-new-chat; rail X unpins exact row without opening a tab.
+    // A1: no hdr-new-chat.
     assert!(vcx.debug_bounds("hdr-new-chat").is_none());
-    assert!(bounds_of(&mut vcx, format!("rail-app-wrap-{}", app.id)).is_some());
-    let unpin = bounds_of(&mut vcx, format!("rail-app-unpin-{}", app.id)).unwrap();
-    vcx.simulate_click(unpin.center(), Modifiers::none());
-    pump(&mut vcx);
-    assert!(st.read_with(&vcx, |s, _| s.browser_tabs.is_empty()));
-    assert!(rt.pinned_apps(None).unwrap().1.is_empty());
+    rt.delete_pinned_app(&app.id, None).unwrap();
 
     // A3 + T1.1 + F8 (SSO recovery) + F2 (restart persistence):
     let apps2 = rt
@@ -400,18 +396,17 @@ fn f1_f3_f4_f6_t15_live_eviction_hover_prewarm_and_retry_contracts(cx: &mut Test
     vcx.update(|w, _| w.remove_window());
     vcx.run_until_parked();
 
-    // T1.5 + F6: real rendered rail hover pre-warm path never wakes Unloaded & cleans up on Editor switch.
-    let win2 = cx.add_window(|w, cx| {
-        let t = cx.new(|cx| TerminalDock::new(st.clone(), w, cx));
-        Root::new(cx.new(|cx| AgentView::new(st.clone(), t, w, cx)), w, cx)
-    });
+    // T1.5 + F6: hovering a pinned app in Surface never wakes Unloaded & cleans up on Editor switch.
+    let win2 = cx.add_window(|w, cx| WorkbenchView::new(st.clone(), w, cx));
     let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
     st.update(&mut vcx2, |s, cx| {
+        s.surface_prefs.show_labels = true;
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
         s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
         cx.notify();
     });
     pump(&mut vcx2);
-    let tile = bounds_of(&mut vcx2, format!("rail-app-wrap-{}", app.id)).unwrap();
+    let tile = bounds_of(&mut vcx2, format!("surface-rail-pin-{}", app.id)).unwrap();
     vcx2.simulate_mouse_move(tile.center(), None, Modifiers::none());
     vcx2.executor().advance_clock(Duration::from_millis(600));
     pump(&mut vcx2);
