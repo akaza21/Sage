@@ -2,9 +2,8 @@ use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Task, Weak
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
-use super::auto_save::{SaveReason, auto_save_rules};
 use super::code_tab::CodeTabView;
 
 pub(super) enum DocumentEvent {
@@ -30,6 +29,7 @@ pub(super) struct CodeDocument {
     pub(super) confirm_revert: bool,
     pub(super) dirty: bool,
     pub(super) saving: bool,
+    pub(super) next_save: Option<SaveReason>,
     pub(super) loading: bool,
     pub(super) load_error: Option<String>,
     pub(super) last_diff: Option<FileDiff>,
@@ -46,6 +46,18 @@ pub(super) struct CodeDocument {
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
     _state_sub: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SaveReason {
+    Auto,
+    Asked,
+    Closing,
+}
+
+fn auto_save_rules(state: &WorkbenchState) -> (u64, bool) {
+    let asks_to_quit = state.overlay == Some(ActiveOverlay::ConfirmQuit);
+    (state.editor_settings_revision, asks_to_quit)
 }
 
 impl EventEmitter<DocumentEvent> for CodeDocument {}
@@ -90,6 +102,7 @@ impl CodeDocument {
             confirm_revert: false,
             dirty: false,
             saving: false,
+            next_save: None,
             loading: true,
             load_error: None,
             last_diff: None,

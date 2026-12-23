@@ -4,22 +4,10 @@ use gpui::Context;
 use sage_editor::ABSENT_FINGERPRINT;
 use sage_workbench_store::EditorValue;
 
-use super::code_document::CodeDocument;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use super::code_document::{CodeDocument, SaveReason};
+use crate::state::ActiveOverlay;
 
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SaveReason {
-    Asked,
-    Closing,
-    Auto,
-}
-
-pub(super) fn auto_save_rules(state: &WorkbenchState) -> (u64, bool) {
-    let asks_to_quit = state.overlay == Some(ActiveOverlay::ConfirmQuit);
-    (state.editor_settings_revision, asks_to_quit)
-}
 
 impl CodeDocument {
     pub(super) fn auto_save_soon(&mut self, cx: &mut Context<Self>) {

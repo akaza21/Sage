@@ -1,127 +1,110 @@
-//! Source Control top chrome: header with Tree/Flat toggle, pinned filter input, and cap banner.
+//! Heading of the Changes section with its buttons, the notice about cut lists, and Discard All.
 
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{
+    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::repository::RootRepositoryStatus;
 
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::theme::SagePalette;
 
+use super::git_rules::can_start_commit;
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
+use super::rail_git_menus::render_more_drawer;
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
-use super::rail_rows::side_bar_title;
-use crate::ui::Labeled as _;
+use super::rail_rows::pane_header;
+use crate::ui::ghost_icon_button;
 
-pub(super) fn render_scm_header(
-    header_title: String,
+pub(super) fn render_changes_header(
+    git: &GitRailState,
+    roots: &[RootRepositoryStatus],
     view_mode: ScmViewMode,
     palette: SagePalette,
     cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    let mode_tip = if view_mode == ScmViewMode::Tree {
-        "Switch to Flat List"
+) -> Div {
+    let (view_icon, view_label) = if view_mode == ScmViewMode::Tree {
+        (AssetIcon::List, "View as List")
     } else {
-        "Switch to Folder Tree"
+        (AssetIcon::ListTree, "View as Tree")
     };
-
-    side_bar_title(header_title)
+    let open = git.changes_open;
+    let button = |id: &'static str, icon: AssetIcon, label| {
+        ghost_icon_button(id, icon, label).debug_selector(move || id.to_owned())
+    };
+    let only_root = match roots {
+        [root] if root.state == "repository" => Some(root),
+        _ => None,
+    };
+    let actions = h_flex()
+        .gap_0p5()
         .child(
-            h_flex()
-                .gap(px(2.0))
-                .flex_shrink_0()
-                .child(
-                    h_flex()
-                        .id("rail-git-view-mode")
-                        .size(px(26.0))
-                        .rounded(px(6.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .when(view_mode == ScmViewMode::Tree, |d| {
-                            d.bg(palette.row_selected)
-                        })
-                        .hover(move |s| s.bg(palette.row_hover))
-                        .labeled(mode_tip)
-                        .child(
-                            Icon::new(if view_mode == ScmViewMode::Tree {
-                                AssetIcon::ListTree
-                            } else {
-                                AssetIcon::Layers
-                            })
-                            .size(px(14.0))
-                            .text_color(
-                                if view_mode == ScmViewMode::Tree {
-                                    palette.text_primary
-                                } else {
-                                    palette.text_muted
-                                },
-                            ),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.toggle_view_mode(view_mode, cx);
-                        })),
-                )
-                .child(
-                    h_flex()
-                        .id("rail-git-refresh")
-                        .size(px(26.0))
-                        .rounded(px(6.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(palette.row_hover))
-                        .labeled("Refresh Git status")
-                        .child(
-                            Icon::new(AssetIcon::RefreshCw)
-                                .size(px(14.0))
-                                .text_color(palette.text_muted),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.git.refresh_status(&this.state, cx)),
-                        ),
-                ),
+            button("scm-filter", AssetIcon::ListFilter, "Filter Changes")
+                .selected(git.filter_open)
+                .on_click(cx.listener(|rail, _, window, cx| {
+                    rail.git.toggle_filter(window, cx);
+                })),
         )
-        .into_any_element()
+        .child(
+            button("scm-view", view_icon, view_label).on_click(cx.listener(
+                move |rail, _, _, cx| {
+                    rail.git.toggle_view_mode(view_mode, cx);
+                },
+            )),
+        )
+        .children(only_root.map(|root| {
+            let root_id = root.root_id.clone();
+            ghost_icon_button("scm-commit-header", IconName::Check, "Commit")
+                .disabled(git.busy || !can_start_commit(root))
+                .on_click(cx.listener(move |rail, _, window, cx| {
+                    rail.git.start_commit(&rail.state, &root_id, window, cx);
+                }))
+        }))
+        .child(
+            button("scm-refresh", AssetIcon::RefreshCw, "Refresh")
+                .on_click(cx.listener(|rail, _, _, cx| rail.git.refresh_status(&rail.state, cx))),
+        )
+        .children(only_root.map(|root| render_more_button(git, root, palette, cx)));
+    h_flex()
+        .pr_1()
+        .flex_shrink_0()
+        .child(
+            pane_header("rail-pane-changes", "Changes", open, palette)
+                .flex_1()
+                .min_w_0()
+                .on_click(cx.listener(|rail, _, _, cx| {
+                    rail.git.changes_open = !rail.git.changes_open;
+                    cx.notify();
+                })),
+        )
+        .when(open && !roots.is_empty(), |header| header.child(actions))
 }
 
-pub(super) fn render_scm_filter_bar(git: &GitRailState, palette: SagePalette) -> AnyElement {
+pub(super) fn render_more_button(
+    git: &GitRailState,
+    root: &RootRepositoryStatus,
+    palette: SagePalette,
+    cx: &mut Context<EditorRail>,
+) -> Div {
+    let root_id = root.root_id.clone();
+    let open = git.more_menu_root.as_ref() == Some(&root_id);
+    let id = SharedString::from(format!("scm-more-{root_id}"));
     div()
-        .px_2()
-        .py_1p5()
-        .border_b_1()
-        .border_color(palette.hairline)
+        .relative()
         .child(
-            h_flex()
-                .h(px(34.0))
-                .px(px(10.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&git.filter_input)
-                            .small()
-                            .appearance(false)
-                            .bordered(false)
-                            .cleanable(true)
-                            .text_size(px(13.0))
-                            .p_0(),
-                    ),
-                ),
+            ghost_icon_button(id, IconName::Ellipsis, "More Actions…").on_click(cx.listener(
+                move |rail, _, window, cx| {
+                    cx.stop_propagation();
+                    rail.git.toggle_more_menu(root_id.clone(), window, cx);
+                },
+            )),
         )
-        .into_any_element()
+        .when(open, |button| {
+            button.child(render_more_drawer(git, root, palette, cx))
+        })
 }
 
 pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
@@ -170,10 +153,9 @@ pub(super) fn render_discard_all_confirm(
         .border_1()
         .border_color(p.danger)
         .child(
-            div()
-                .text_xs()
-                .text_color(p.text_primary)
-                .child("Discard all tracked unstaged changes? Staged & untracked files stay."),
+            div().text_xs().text_color(p.text_primary).child(
+                "Discard the changes in all tracked files? Staged changes and new files stay.",
+            ),
         )
         .child(
             h_flex()

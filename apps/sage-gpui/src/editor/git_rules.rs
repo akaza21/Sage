@@ -49,8 +49,7 @@ pub enum PrimaryTransport {
 pub struct PartitionedChanges<'a> {
     pub conflicts: Vec<&'a FileChange>,
     pub staged: Vec<&'a FileChange>,
-    pub unstaged_tracked: Vec<&'a FileChange>,
-    pub untracked: Vec<&'a FileChange>,
+    pub unstaged: Vec<&'a FileChange>,
 }
 
 pub fn is_conflicted(c: &FileChange) -> bool {
@@ -68,8 +67,8 @@ pub fn is_untracked(c: &FileChange) -> bool {
             || matches!(c.worktree_status.trim(), "?" | "??"))
 }
 
-pub fn is_unstaged_tracked(c: &FileChange) -> bool {
-    !is_conflicted(c) && git_status_is_unstaged(&c.worktree_status) && !is_untracked(c)
+pub fn is_unstaged(c: &FileChange) -> bool {
+    !is_conflicted(c) && git_status_is_unstaged(&c.worktree_status)
 }
 
 pub fn is_safe_discard(c: &FileChange) -> bool {
@@ -85,8 +84,7 @@ pub fn is_safe_discard(c: &FileChange) -> bool {
 pub fn partition_root_changes(changes: &[FileChange]) -> PartitionedChanges<'_> {
     let mut conflicts = Vec::new();
     let mut staged = Vec::new();
-    let mut unstaged_tracked = Vec::new();
-    let mut untracked = Vec::new();
+    let mut unstaged = Vec::new();
     for ch in changes {
         if is_conflicted(ch) {
             conflicts.push(ch);
@@ -95,17 +93,14 @@ pub fn partition_root_changes(changes: &[FileChange]) -> PartitionedChanges<'_> 
         if is_staged(ch) {
             staged.push(ch);
         }
-        if is_untracked(ch) {
-            untracked.push(ch);
-        } else if is_unstaged_tracked(ch) {
-            unstaged_tracked.push(ch);
+        if is_unstaged(ch) {
+            unstaged.push(ch);
         }
     }
     PartitionedChanges {
         conflicts,
         staged,
-        unstaged_tracked,
-        untracked,
+        unstaged,
     }
 }
 
@@ -151,6 +146,13 @@ pub fn can_commit_root(root: &RootRepositoryStatus) -> bool {
         && !root.cherry_pick_in_progress
         && !root.revert_in_progress
         && (has_staged_changes(root) || can_complete_merge(root))
+}
+
+pub fn can_start_commit(root: &RootRepositoryStatus) -> bool {
+    can_commit_root(root)
+        || (exclusive_sequence(root).is_none()
+            && !has_conflicts(root)
+            && root.changes.iter().any(is_unstaged))
 }
 
 pub fn current_local_branch(branch: Option<&str>) -> Option<&str> {

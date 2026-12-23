@@ -18,7 +18,7 @@ use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
     EditorPersistence, SaveFormatOptions, discard_document, open_document, rebase_buffer,
-    save_document, snapshot_buffer,
+    revert_document, save_document, snapshot_buffer,
 };
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
@@ -328,15 +328,13 @@ impl BackendRuntime {
     ) -> AppResult<EditorDocument> {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
-        discard_document(&store, &workspace, resource)
+        revert_document(&store, &workspace, resource)
     }
 
     pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        if self
-            .workspace_for_root(project_id, &resource.root_id)
-            .is_ok()
-        {
-            self.discard_editor_document(project_id, resource).map(drop)
+        if let Ok(workspace) = self.workspace_for_root(project_id, &resource.root_id) {
+            let store = DbEditorStore(&self.inner.database);
+            discard_document(&store, &workspace, resource).map(drop)
         } else {
             self.inner
                 .database

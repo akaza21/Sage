@@ -1,12 +1,10 @@
 //! Async branch, remote transport, sequence, and batch-discard operations for `GitRailState`.
 
-use gpui::{Context, Entity};
-use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::resource::ResourceRef;
+use gpui::{Context, Entity, Window};
 
 use crate::state::WorkbenchState;
 
-use super::git_rules::{ExclusiveSequence, admit_local_branch_name, is_safe_discard};
+use super::git_rules::{ExclusiveSequence, admit_local_branch_name};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_tree::ScmViewMode;
@@ -34,6 +32,18 @@ impl GitRailState {
         cx.notify();
     }
 
+    pub(super) fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        self.filter_open = !self.filter_open;
+        self.filter_input.update(cx, |input, cx| {
+            if self.filter_open {
+                input.focus(window, cx);
+            } else {
+                input.set_value("", window, cx);
+            }
+        });
+        cx.notify();
+    }
+
     pub(super) fn toggle_folder(
         &mut self,
         root_id: String,
@@ -50,7 +60,7 @@ impl GitRailState {
     pub(super) fn toggle_branch_picker(
         &mut self,
         root_id: String,
-        window: &gpui::Window,
+        window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
         let open = self.branch_picker_root.as_deref() == Some(root_id.as_str());
@@ -72,7 +82,7 @@ impl GitRailState {
     pub(super) fn toggle_more_menu(
         &mut self,
         root_id: String,
-        window: &gpui::Window,
+        window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
         let open = self.more_menu_root.as_deref() == Some(root_id.as_str());
@@ -86,68 +96,6 @@ impl GitRailState {
             self.branch_picker_root = None;
         }
         cx.notify();
-    }
-
-    pub(super) fn trash_untracked_files(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        resources: Vec<ResourceRef>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy || resources.is_empty() {
-            return;
-        }
-        self.confirm_discard = None;
-        self.confirm_discard_folder = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let count = resources.len();
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Moved {count} files to Trash")),
-            err_prefix: "Trash folder failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                for resource in &resources {
-                    if let Err(err) = runtime.trash_workspace_resource(&pid, resource, false) {
-                        return Err(err.to_string());
-                    }
-                }
-                Ok(())
-            },
-            cx,
-        );
-    }
-    pub(super) fn trash_untracked_file(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        resource: ResourceRef,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy {
-            return;
-        }
-        self.confirm_discard = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Moved {} to Trash", resource.relative_path)),
-            err_prefix: "Trash failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .trash_workspace_resource(&pid, &resource, false)
-                    .map_err(|err| err.to_string())
-            },
-            cx,
-        );
     }
 
     pub(super) fn checkout_branch(
@@ -169,6 +117,7 @@ impl GitRailState {
             success_toast: Some(format!("Switched to branch {branch}")),
             err_prefix: "Checkout failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -204,6 +153,7 @@ impl GitRailState {
             success_toast: Some(format!("Created & switched to {name}")),
             err_prefix: "Create branch failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -233,6 +183,7 @@ impl GitRailState {
             success_toast: Some("Pulled latest changes".into()),
             err_prefix: "Pull failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -265,6 +216,7 @@ impl GitRailState {
             success_toast: Some(format!("{verb} {remote}")),
             err_prefix: if push { "Push failed" } else { "Fetch failed" },
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -297,6 +249,7 @@ impl GitRailState {
             success_toast: Some(format!("Continued {}", seq.label())),
             err_prefix: "Sequence continue failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -333,6 +286,7 @@ impl GitRailState {
             success_toast: Some(format!("Aborted {}", seq.label())),
             err_prefix: "Abort failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -343,28 +297,5 @@ impl GitRailState {
             },
             cx,
         );
-    }
-
-    pub(super) fn discard_all_safe_in_root(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let safe: Vec<ResourceRef> = state
-            .read(cx)
-            .repositories
-            .roots
-            .iter()
-            .find(|r| r.root_id == root_id)
-            .map(|r| {
-                r.changes
-                    .iter()
-                    .filter(|c| is_safe_discard(c))
-                    .map(|c| c.resource.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.git_batch_mutate(state, root_id, safe, GitFileMutationAction::Discard, cx);
     }
 }
