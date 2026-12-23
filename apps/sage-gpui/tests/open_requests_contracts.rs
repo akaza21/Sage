@@ -15,6 +15,7 @@ use sage_acp_protocol::{
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::harness::ModelOption;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -1042,11 +1043,30 @@ fn another_default_agent_counts_for_new_chats_only(cx: &mut TestAppContext) {
     choose(&mut now, "default-harness-claude-code");
     let claude = Some("claude-code".to_owned());
     assert_eq!(agent(&mut now, &empty), claude, "nobody has touched it");
+    choose(&mut now, "default-harness-antigravity");
+    now.state.update(now.cx, |s, _| {
+        let gemini = ModelOption {
+            id: "gemini".into(),
+            name: "Gemini".into(),
+            description: None,
+            is_default: Some(true),
+            context_window: None,
+            effort_levels: None,
+        };
+        s.cache_harness_models("antigravity".to_owned(), vec![gemini]);
+    });
+    choose(&mut now, "default-harness-claude-code");
+    assert_eq!(agent(&mut now, &empty), claude, "its models arrived later");
     now.state.update(now.cx, |s, cx| {
         s.set_composer_draft(&empty, "Fix the login".to_owned(), cx);
+        s.chat_selections.remove(&empty);
     });
     choose(&mut now, "default-harness-codex");
+    now.state.update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::HarnessesUpdated, cx);
+    });
     assert_eq!(agent(&mut now, &empty), claude, "it holds text");
+    install_every_agent(&mut now);
     now.state.update(now.cx, |s, cx| {
         s.set_composer_draft(&empty, String::new(), cx);
         s.select_access_mode_for_chat(&empty, Some(SessionAccessMode::Plan), cx);
