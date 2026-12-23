@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, MouseDownEvent, Pixels, SharedString, Window, div, prelude::*,
-    px, uniform_list,
+    AnyElement, Context, MouseDownEvent, Pixels, SharedString, Window, div, prelude::*, px,
+    uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex};
@@ -14,7 +14,7 @@ use sage_git::blocks::BlockAction;
 use crate::mermaid::highlight::{HScrollHeight, axis_locked_hscroll_box};
 use crate::popover::PopoverDismissRegistry;
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{first_click, ghost_icon_button};
 
 use super::change_peek::{ChangePeek, peek_id};
 use super::code_tab::CodeTabView;
@@ -186,11 +186,9 @@ impl CodeTabView {
                         .danger()
                         .label("Revert")
                         .disabled(busy)
-                        .on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
-                            if click.click_count() == 1 {
-                                this.use_change(BlockAction::Undo, window, cx);
-                            }
-                        })),
+                        .on_click(first_click(cx.listener(|this, _, window, cx| {
+                            this.use_change(BlockAction::Undo, window, cx);
+                        }))),
                 )
                 .into_any_element();
         }
@@ -203,7 +201,9 @@ impl CodeTabView {
                 .debug_selector(move || label.into())
                 .size(px(22.0))
                 .disabled(disabled)
-                .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+                .on_click(first_click(
+                    cx.listener(move |this, _, window, cx| run(this, window, cx)),
+                ))
         };
         let staged = busy || peek.unstaged.is_none();
         let alone = busy || count < 2;
