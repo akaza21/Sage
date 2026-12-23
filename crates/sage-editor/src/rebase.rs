@@ -11,7 +11,7 @@ use crate::{
         ABSENT_FINGERPRINT, buffered_document, clean_document, deleted_conflict, deleted_document,
         disk_version, external_change_conflict,
     },
-    resource::{normalized_resource, opened_at},
+    resource::{normalized_resource, opened_at, opened_document},
 };
 
 pub fn rebase_buffer(
@@ -34,7 +34,7 @@ pub fn rebase_buffer(
             }
             return Ok(EditorSaveResult {
                 outcome: "matched".into(),
-                document: clean_document(resource, disk),
+                document: opened_document(workspace, resource, disk),
             });
         }
         let mut document = match (disk, durable_buffer) {
@@ -72,7 +72,7 @@ pub fn rebase_buffer(
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
         return Ok(EditorSaveResult {
             outcome: "rebased".into(),
-            document: clean_document(resource, disk),
+            document: opened_document(workspace, resource, disk),
         });
     }
     let snapshot = BufferSnapshotRequest {

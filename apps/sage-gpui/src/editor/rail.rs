@@ -232,15 +232,16 @@ impl EditorRail {
 
 impl Render for EditorRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root_ids: Vec<String> = self
+        let roots: Vec<(String, Option<String>)> = self
             .state
             .read(cx)
             .repositories
             .roots
             .iter()
-            .map(|r| r.root_id.clone())
+            .map(|root| (root.root_id.clone(), root.branch.clone()))
             .collect();
-        self.git.sync_inputs_and_clears(&root_ids, window, cx);
+        self.git
+            .sync_inputs_and_clears(&self.state, &roots, window, cx);
         self.explorer.sync_crud_input(window, cx);
         let project_id = self.explorer.tree.project_id().map(str::to_owned);
         let (palette, active_tab, collapsed, dirty_count) = {
@@ -271,7 +272,7 @@ impl Render for EditorRail {
                 let width = self.view_width(window, cx);
                 self.search.render(width, project, palette, window, cx)
             }
-            EditorRailTab::Git => self.git.render(self, palette, cx),
+            EditorRailTab::Git => self.git.render(self, palette, window, cx),
         });
         let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()

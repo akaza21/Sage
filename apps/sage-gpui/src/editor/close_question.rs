@@ -1,7 +1,7 @@
-use gpui::{AnyElement, Context, Styled as _, Window};
+use gpui::{AnyElement, App, Context, Styled as _, Window};
 use gpui_component::{Icon, IconName};
 
-use crate::state::EditorSideAt;
+use crate::state::{EditorSideAt, EditorTab};
 use crate::theme::SagePalette;
 use crate::ui::{ButtonTone, Dialog, dialog_over_window};
 
@@ -9,6 +9,7 @@ use super::EditorView;
 
 pub(super) struct ClosingTabs {
     pub asked: String,
+    loses_comment: bool,
     at: EditorSideAt,
     rest: Vec<String>,
 }
@@ -29,14 +30,17 @@ impl EditorView {
             !state.is_open_on_both_sides(tab_id)
                 && tabs.any(|tab| tab.id == *tab_id && tab.is_unsaved())
         };
-        if let Some(index) = tab_ids.iter().position(loses_text) {
+        let loses = |tab_id: &String| loses_text(tab_id) || self.loses_comment(at, tab_id, cx);
+        if let Some(index) = tab_ids.iter().position(loses) {
             let asked = tab_ids.remove(index);
+            let loses_comment = self.loses_comment(at, &asked, cx);
             self.select_tab(at, asked.clone(), cx);
             if let Some(document) = self.document_of(&asked, cx) {
                 document.update(cx, |document, _| document.asked_to_close = true);
             }
             self.closing_tabs = Some(ClosingTabs {
                 asked,
+                loses_comment,
                 at,
                 rest: tab_ids,
             });
@@ -61,11 +65,27 @@ impl EditorView {
         Some(closing)
     }
 
+    fn loses_comment(&self, at: EditorSideAt, tab_id: &str, cx: &App) -> bool {
+        let shown = self.diff_tabs.get(&(at, tab_id.to_owned()));
+        let of_review = self.unfinished_reviews.iter().filter(|(chat, _)| {
+            tab_id == EditorTab::REVIEW_ID && self.review_chat.as_ref() == Some(chat)
+        });
+        shown
+            .into_iter()
+            .chain(of_review.map(|(_, view)| view))
+            .any(|view| view.read(cx).has_unsent_comment(cx))
+    }
+
     fn answer_close_question(&mut self, saves: bool, cx: &mut Context<Self>) {
         let Some(closing) = self.end_close_question(cx) else {
             return;
         };
-        if let Some(document) = self.document_of(&closing.asked, cx) {
+        if closing.loses_comment {
+            self.use_side(closing.at, cx);
+            self.state.update(cx, |state, cx| {
+                state.close_tab_on_active_side(&closing.asked, cx);
+            });
+        } else if let Some(document) = self.document_of(&closing.asked, cx) {
             document.update(cx, |document, cx| match saves {
                 true => document.save_and_close(cx),
                 false => document.discard_and_close(cx),
@@ -104,33 +124,49 @@ impl EditorView {
                 });
             }
         };
-        let dialog = Dialog {
+        let (question, detail, discard) = if closing.loses_comment {
+            (
+                format!("Do you want to discard your comment in {title}?"),
+                "You started a comment and did not send it.",
+                "Discard",
+            )
+        } else {
+            (
+                format!("Do you want to save the changes you made to {title}?"),
+                "Your changes will be lost if you don't save them.",
+                "Don't Save",
+            )
+        };
+        let mut dialog = Dialog {
             id: "editor-close-question",
             icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
-            title: format!("Do you want to save the changes you made to {title}?").into(),
-            detail: "Your changes will be lost if you don't save them.".into(),
+            title: question.into(),
+            detail: detail.into(),
             buttons: Vec::new(),
             focus: self.question_focus.clone(),
             palette,
+        };
+        if !closing.loses_comment {
+            dialog = dialog.button(
+                "editor-close-save",
+                "Save",
+                ButtonTone::Primary,
+                answer(true),
+            );
         }
-        .button(
-            "editor-close-save",
-            "Save",
-            ButtonTone::Primary,
-            answer(true),
-        )
-        .button(
-            "editor-close-discard",
-            "Don't Save",
-            ButtonTone::Plain,
-            answer(false),
-        )
-        .button(
-            "editor-close-cancel",
-            "Cancel",
-            ButtonTone::Plain,
-            cancel.clone(),
-        );
+        let dialog = dialog
+            .button(
+                "editor-close-discard",
+                discard,
+                ButtonTone::Plain,
+                answer(false),
+            )
+            .button(
+                "editor-close-cancel",
+                "Cancel",
+                ButtonTone::Plain,
+                cancel.clone(),
+            );
         Some(dialog_over_window(dialog, cancel, window, cx))
     }
 }

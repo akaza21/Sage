@@ -70,10 +70,9 @@ impl WorkbenchState {
     }
 
     pub(crate) fn watch_repo_changes(&self) {
-        let project = self
-            .active_repo_project()
-            .filter(|_| self.refreshes_git_itself());
-        self.runtime.repo_state().watch_project(project.as_deref());
+        let repo_state = self.runtime.repo_state();
+        repo_state.refresh_git_on_file_changes(self.refreshes_git_itself());
+        repo_state.watch_project(self.active_repo_project().as_deref());
     }
 
     /// The active project changed: adopt its cached snapshot (or none), ask for
@@ -112,7 +111,9 @@ impl WorkbenchState {
             return false;
         };
         if snapshot.generation <= self.async_refresh.repo_generation {
-            return false;
+            let files_changed = !self.refreshes_git_itself();
+            self.git_revision += u64::from(files_changed);
+            return files_changed;
         }
         self.async_refresh.repo_generation = snapshot.generation;
         self.repositories = snapshot.status.clone();
