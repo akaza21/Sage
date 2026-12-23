@@ -461,7 +461,14 @@ fn archiving_a_chat_whose_harness_is_answering_a_control_says_so() {
     assert!(control.join().unwrap().is_ok());
 }
 
-fn send_on_a_failing_session(read_fails: bool) -> CodexSessionError {
+enum SessionFailure {
+    ReadBeforeSend,
+    LostWhileSending,
+    ProcessGoneBeforeWrite,
+    AlreadyFailed,
+}
+
+fn send_on_a_failing_session(failure: SessionFailure) -> CodexSessionError {
     let service = AcpService::new_with_registry_publisher_for_test(
         crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap(),
         Arc::new(crate::service::registry::BindingRegistry::default()),
@@ -474,14 +481,20 @@ fn send_on_a_failing_session(read_fails: bool) -> CodexSessionError {
     let engine = engine::IdleEngine {
         answering: Some(Arc::clone(&pending)),
         prepares: Some(turn.clone()),
+        process_gone: matches!(failure, SessionFailure::ProcessGoneBeforeWrite),
     };
     let lease = occupied_lane_with(&service, 0, true, false, engine);
     service.database.connection().execute("INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at) VALUES(?1,'project-lanes',?2,?3,1,0,'unsent','queued','notWritten',1,1)", rusqlite::params![turn.as_str(),owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
     service.database.connection().execute("INSERT INTO acp_project_usage(project_id,chat_count,session_count,turn_count,item_count,fact_count,payload_bytes,revision) VALUES('project-lanes',1,1,1,0,0,0,0)", []).unwrap();
     service.database.connection().execute("INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision) VALUES('project-lanes',?1,?2,1,0,0,0,0,0,0)", [owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
-    let read = read_fails.then(|| answering_control(&service, 0, &pending));
+    let read = matches!(failure, SessionFailure::ReadBeforeSend)
+        .then(|| answering_control(&service, 0, &pending));
+    if matches!(failure, SessionFailure::AlreadyFailed) {
+        let host = service.lanes[0].runtime.for_owner(&owner).unwrap();
+        service.retain_config_effect_recovery(owner.clone(), host);
+    }
 
-    let failure = service
+    let refused = service
         .send_session_turn(sage_acp_runtime::HostPromptIntent {
             command: sage_acp_store::PrepareTurnCommand {
                 project_id: owner.project_id.clone(),
@@ -508,13 +521,29 @@ fn send_on_a_failing_session(read_fails: bool) -> CodexSessionError {
         "the next send starts fresh"
     );
     drop(lease);
-    failure.error
+    refused.error
 }
 
 #[test]
 fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sent_again() {
     assert!(matches!(
-        send_on_a_failing_session(true),
+        send_on_a_failing_session(SessionFailure::ReadBeforeSend),
+        CodexSessionError::Recovery
+    ));
+}
+
+#[test]
+fn a_message_whose_process_ended_before_the_write_can_be_sent_again() {
+    assert!(matches!(
+        send_on_a_failing_session(SessionFailure::ProcessGoneBeforeWrite),
+        CodexSessionError::Recovery
+    ));
+}
+
+#[test]
+fn a_message_on_a_session_that_already_failed_can_be_sent_again() {
+    assert!(matches!(
+        send_on_a_failing_session(SessionFailure::AlreadyFailed),
         CodexSessionError::Recovery
     ));
 }
@@ -522,7 +551,7 @@ fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sen
 #[test]
 fn a_message_lost_while_sending_stops_running_and_may_have_been_delivered() {
     assert!(matches!(
-        send_on_a_failing_session(false),
+        send_on_a_failing_session(SessionFailure::LostWhileSending),
         CodexSessionError::DeliveryUnknown
     ));
 }

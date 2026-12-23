@@ -20,10 +20,13 @@ impl Lane<'_> {
             "The prompt was not confirmed; settling the turn and releasing the runtime"
         );
         self.retain_live_failure_recovery(owner, host, LiveHostRecoveryPhase::SendEffect);
-        let recover = || {
+        self.recover_failed_runtime();
+    }
+
+    pub(super) fn recover_failed_runtime(&self) {
+        sage_core::blocking::in_place(|| {
             let _ = self.shutdown_codex_recovery(close_deadline());
-        };
-        sage_core::blocking::in_place(recover);
+        });
     }
 
     pub(super) fn host_failed_closed(&self, host: &Arc<RuntimeHost>) -> bool {
