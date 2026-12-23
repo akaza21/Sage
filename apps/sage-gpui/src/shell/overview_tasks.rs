@@ -2,7 +2,7 @@
 //! `Proceed` action (plans never render above the composer), and the quick surfaces block.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
@@ -10,6 +10,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::{PlanEntry, PlanEntryState};
 
+use crate::shell::{ToggleTerminal, keys_of};
 use crate::ui::Labeled as _;
 
 use super::overview_model::PlanProceed;
@@ -261,6 +262,7 @@ pub(super) fn render_surfaces(
     total_add: u64,
     total_del: u64,
     palette: SagePalette,
+    cx: &App,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
     let (chg_st, files_st, term_st) = (state.clone(), state.clone(), state.clone());
@@ -396,7 +398,7 @@ pub(super) fn render_surfaces(
                     div()
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
-                        .child(crate::platform::label("Cmd+J", "Ctrl+J")),
+                        .child(keys_of(&ToggleTerminal, cx)),
                 ),
         )
 }

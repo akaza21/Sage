@@ -42,6 +42,7 @@ pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::events::{TerminalEventListener, TerminalUiEvent};
 use self::find::TerminalFindMatch;
 use self::header_menu::HeaderMenu;
+use self::keys_input::runs_panel_command;
 pub use self::output::OutputCommand;
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
@@ -159,6 +160,7 @@ impl TerminalDock {
         let interceptor_focus = focus_handle.clone();
         let key_sub = cx.intercept_keystrokes(move |event, window, cx| {
             if !interceptor_focus.is_focused(window)
+                || runs_panel_command(&event.keystroke, cx)
                 || !should_intercept_before_workbench(&event.keystroke)
             {
                 return;

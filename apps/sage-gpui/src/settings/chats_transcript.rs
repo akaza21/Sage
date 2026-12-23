@@ -145,10 +145,7 @@ pub(super) fn render_threads_card(
     let card = linear_card(palette)
         .child(setting_row(
             "Keep Overview Open on Launch",
-            crate::platform::label(
-                "Show the Overview panel beside the chat when Sage starts. Close it with its X, the titlebar toggle, or Cmd+Alt+O.",
-                "Show the Overview panel beside the chat when Sage starts. Close it with its X, the titlebar toggle, or Ctrl+Alt+O.",
-            ),
+            "Show the Overview panel beside the chat when Sage starts. Close it with its X or the titlebar toggle.",
             palette,
             switch_control(
                 "threads-overview-default-open",

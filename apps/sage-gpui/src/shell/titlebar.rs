@@ -9,8 +9,9 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::platform::{TargetPlatform, label, titlebar_chrome};
+use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
+use crate::shell::{NewChat, OpenChatSearch, ToggleOverview, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use crate::ui::Labeled as _;
@@ -32,6 +33,7 @@ fn render_left(
     menus: &Entity<EditorMenus>,
     room: NotchRoom,
     max_width: f32,
+    cx: &App,
 ) -> impl IntoElement {
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
@@ -72,8 +74,8 @@ fn render_left(
                         )
                         .child(menus.clone())
                     } else {
-                        row.child(sidebar_button(state, snap, palette))
-                            .children(history_buttons(state, snap, true, palette))
+                        row.child(sidebar_button(state, snap, palette, cx))
+                            .children(history_buttons(state, snap, true, palette, cx))
                     }
                 })
                 .when(is_agent && collapsed, |row| {
@@ -84,7 +86,7 @@ fn render_left(
                             palette.text_secondary,
                             false,
                             false,
-                            label("Search chats (Cmd+K)", "Search chats (Ctrl+K)"),
+                            with_keys("Search chats", &OpenChatSearch, cx),
                             palette,
                         )
                         .on_click(move |_, _, cx| {
@@ -101,7 +103,7 @@ fn render_left(
                             palette.text_secondary,
                             false,
                             false,
-                            label("New chat (Cmd+N)", "New chat (Ctrl+N)"),
+                            with_keys("New chat", &NewChat, cx),
                             palette,
                         )
                         .on_click(move |_, _, cx| {
@@ -127,6 +129,7 @@ fn render_left(
                         snap,
                         room.viewport >= LAYOUT_BUTTONS_VIEWPORT,
                         palette,
+                        cx,
                     )),
             )
         })
@@ -171,6 +174,7 @@ fn render_right(
     notch: &Entity<Notch>,
     buttons: &BoundsCell,
     viewport: f32,
+    cx: &App,
 ) -> impl IntoElement {
     let mode = snap.window_mode;
     let shows_layout_buttons =
@@ -206,7 +210,7 @@ fn render_right(
                         "chrome/chat-resources.svg",
                         16.0,
                         ov_open,
-                        label("Overview (Cmd+Alt+O)", "Overview (Ctrl+Alt+O)"),
+                        with_keys("Overview", &ToggleOverview, cx),
                         palette,
                     )
                     .on_click(move |_, window, cx| {
@@ -259,17 +263,14 @@ fn render_right(
             )
         })
         .when(shows_layout_buttons, |this| {
-            this.child(sidebar_button(state, snap, palette))
+            this.child(sidebar_button(state, snap, palette, cx))
                 .child(
                     svg_chrome_btn(
                         "titlebar-toggle-bottom-panel",
                         "chrome/panel-bottom.svg",
                         16.0,
                         terminal_open,
-                        label(
-                            "Toggle Bottom Panel (Cmd+J)",
-                            "Toggle Bottom Panel (Ctrl+J)",
-                        ),
+                        with_keys("Toggle Bottom Panel", &ToggleTerminal, cx),
                         palette,
                     )
                     .on_click(move |_, _, cx| {
@@ -279,7 +280,7 @@ fn render_right(
                         });
                     }),
                 )
-                .children(chat_button(state, snap, palette))
+                .children(chat_button(state, snap, palette, cx))
         })
         .when(shows_new_thread, |this| {
             this.child(
@@ -292,7 +293,7 @@ fn render_right(
                     .rounded(px(7.0))
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .labeled(label("New thread (Cmd+N)", "New thread (Ctrl+N)"))
+                    .labeled(with_keys("New thread", &NewChat, cx))
                     .child(
                         Icon::new(AssetIcon::SquarePen)
                             .size(px(15.0))
@@ -304,7 +305,7 @@ fn render_right(
                     }),
             )
         })
-        .child(render_mode_toggle(state, mode, has_threads, palette))
+        .child(render_mode_toggle(state, mode, has_threads, palette, cx))
         .child(track_buttons(notch, buttons));
 
     // Keep the outer spacer non-occluding so the empty right half of the
@@ -382,6 +383,7 @@ pub(crate) fn render_titlebar(
                     menus,
                     room,
                     title_right - chrome.left_inset_px,
+                    cx,
                 ))
                 .child(render_right(
                     state,
@@ -390,6 +392,7 @@ pub(crate) fn render_titlebar(
                     notch,
                     buttons,
                     room.viewport,
+                    cx,
                 )),
         )
         .when(chrome.show_custom_window_controls, |bar| {

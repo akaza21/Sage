@@ -27,6 +27,7 @@ pub(crate) mod editor_settings;
 mod harness_model_listings;
 pub(crate) mod harness_overrides;
 mod harness_update_check;
+mod keyboard_shortcuts;
 mod last_seen;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
@@ -135,6 +136,7 @@ impl SettingsStore {
             sidebar_enrichment::migrate(&migration)?;
             surface_preferences::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
+            keyboard_shortcuts::migrate(&migration)?;
             last_seen::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the

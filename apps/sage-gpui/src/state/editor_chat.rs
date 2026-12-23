@@ -2,7 +2,7 @@ use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 
-use super::WorkbenchState;
+use super::{SurfacePage, WorkbenchState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorPart {
@@ -58,6 +58,14 @@ impl WorkbenchState {
     pub(crate) fn editor_chat_mode(&self) -> EditorChatPopoverMode {
         self.editor_chat()
             .map_or(EditorChatPopoverMode::Closed, |(_, mode)| mode)
+    }
+
+    pub(crate) fn shows_composer(&self) -> bool {
+        match self.window_mode {
+            WorkbenchWindowMode::Surface => self.surface_page == SurfacePage::Now,
+            WorkbenchWindowMode::Agent => true,
+            WorkbenchWindowMode::Editor => self.shows_editor_chat(),
+        }
     }
 
     pub(crate) fn shows_editor_chat(&self) -> bool {

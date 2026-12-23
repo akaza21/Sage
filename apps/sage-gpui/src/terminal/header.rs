@@ -89,6 +89,8 @@ impl TerminalDock {
 }
 
 use crate::popover::bounds_tracker;
+use crate::shell::{ToggleTerminal, with_keys};
+use crate::terminal::TerminalCommand;
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
@@ -150,7 +152,7 @@ pub(super) fn render_header(
             ghost_icon_button(
                 "term-close-dock",
                 IconName::Close,
-                crate::platform::label("Hide Panel (Cmd+J)", "Hide Panel (Ctrl+J)"),
+                with_keys("Hide Panel", &ToggleTerminal, cx),
             )
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {
@@ -171,10 +173,8 @@ fn render_terminal_actions(
     let other_count = dock.registry.other_project_tabs(&active_project).len();
     let global_full = matches!(capacity, Err(TerminalCapacityError::GlobalLimit));
     let new_label = match capacity {
-        Ok(()) => {
-            crate::platform::label("New Terminal (Cmd+Shift+`)", "New Terminal (Ctrl+Shift+`)")
-        }
-        Err(cap) => cap.message(),
+        Ok(()) => with_keys("New Terminal", &TerminalCommand::New, cx),
+        Err(cap) => cap.message().into(),
     };
     let others_open = dock.header_menu == Some(HeaderMenu::OtherProjects);
 
