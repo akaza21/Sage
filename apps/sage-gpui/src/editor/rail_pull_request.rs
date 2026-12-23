@@ -30,12 +30,17 @@ pub(super) fn render_pull_request_view(
         .and_then(|id| service.branch_forge(id))
         .and_then(|(_, forge)| forge_hint(&forge, now_millis()));
     let is_finding = project.is_some_and(|id| service.is_finding_branch_pull_requests(id));
+    let error = project.and_then(|id| service.branch_pull_requests_error(id));
+    let error = error.map(|error| {
+        let reason = error.trim_end_matches('.');
+        format!("Could not ask for the pull request: {reason}. Refresh to try again.")
+    });
     let notice = match (project, shown) {
         (None, _) => Some("Open a folder to see its pull request.".to_owned()),
-        (_, Some(record)) => hint.or_else(|| record.last_error.clone()),
+        (_, Some(record)) => hint.or(error).or_else(|| record.last_error.clone()),
         (_, None) if hint.is_some() => hint,
         (_, None) if is_finding => Some("Looking for the pull request…".to_owned()),
-        (_, None) => Some(no_pull_request(state)),
+        (_, None) => error.or_else(|| Some(no_pull_request(state))),
     };
     let button = |id: &'static str, icon, label| {
         ghost_icon_button(id, icon, label).debug_selector(move || id.to_owned())

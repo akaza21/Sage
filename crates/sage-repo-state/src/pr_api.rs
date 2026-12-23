@@ -224,6 +224,14 @@ impl RepoStateService {
         target.is_some_and(|target| target.project_id == project_id) && state.branch_due.is_none()
     }
 
+    /// Why the last question for the branch's pull requests got no answer.
+    pub fn branch_pull_requests_error(&self, project_id: &str) -> Option<String> {
+        let state = self.inner().prs.lock();
+        let target = state.branch.as_ref()?;
+        let error = state.branch_error.clone();
+        error.filter(|_| target.project_id == project_id)
+    }
+
     /// The forge host behind `project_id`'s current branch and what Sage knows of it.
     pub fn branch_forge(&self, project_id: &str) -> Option<(String, ForgeStatus)> {
         let host = {
@@ -251,6 +259,7 @@ impl RepoStateService {
                 state.branch = None;
                 state.branch_keys.clear();
                 state.branch_due = None;
+                state.branch_error = None;
             }
             (state.branch_sub_gen, was_subscribed)
         };
@@ -273,6 +282,7 @@ impl RepoStateService {
                     state.branch = target;
                     state.branch_keys.clear();
                     state.branch_due = None;
+                    state.branch_error = None;
                 }
                 changed
             };

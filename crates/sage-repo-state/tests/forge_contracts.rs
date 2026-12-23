@@ -568,6 +568,24 @@ fn branch_switch_mid_flight_never_leaks_stale_prs() {
     assert_eq!([checks.passed, checks.failed, checks.running], [16, 2, 3]);
     assert_eq!(found.review, Some(PullRequestReview::ChangesRequested));
     assert!(numbers("p1").is_empty());
+
+    for failure in ["leak", "branch_partial"] {
+        let answer = json!({ "auth": "ok", "graphql": failure });
+        h.script(answer);
+        h.service.refresh_branch_pull_requests();
+        let failed = || h.service.branch_pull_requests_error("p2").is_some();
+        wait_until(failure, failed);
+        assert_eq!(numbers("p2"), [22]);
+        h.script(json!({ "auth": "ok" }));
+        h.service.refresh_branch_pull_requests();
+        wait_until("an answer without a pull request", || {
+            numbers("p2").is_empty()
+        });
+        assert_eq!(h.service.branch_pull_requests_error("p2"), None);
+        h.script(json!({ "auth": "ok", "branch": { "octo/two": 22 } }));
+        h.service.refresh_branch_pull_requests();
+        wait_until("the pull request again", || numbers("p2") == [22]);
+    }
     h.service.subscribe_branch_pull_requests(None);
     assert!(numbers("p2").is_empty() && h.service.branch_forge("p2").is_none());
 }
