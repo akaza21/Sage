@@ -137,14 +137,9 @@ impl CodexAdapter {
     }
 
     pub(crate) fn abandon_native_read(&mut self) {
-        let Some(id) = self
-            .read_scope()
-            .filter(|(_, read)| read.abandons_at_deadline())
-            .map(|(id, _)| id)
-        else {
+        let Some((id, _)) = self.pending_read.take() else {
             return;
         };
-        self.pending_read = None;
         let removed = self.take_pending(id);
         debug_assert!(removed.is_some_and(|kind| kind.is_native_read()));
         self.abandoned_reads.push(id);

@@ -735,6 +735,17 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         *s = WorkbenchState::new(rt.clone());
         cx.notify();
     });
+    let is_checking = || {
+        let agents = rt.harness_definitions();
+        let mut agents = agents.iter();
+        agents.any(|agent| agent.install_state == "detecting" || agent.version_checking)
+    };
+    let started = std::time::Instant::now();
+    while is_checking() {
+        assert!(started.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    now.settle(0);
     install_every_agent(&mut now);
     now.settle(0);
     assert_eq!(own(&mut now).0, "antigravity");
@@ -2773,6 +2784,29 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     });
     bench.play(SETTLED);
     assert!(!bench.shows(dot));
+
+    let open_side = bench.rt.create_side_thread(&bench.project, &chat).unwrap();
+    let chat_id = open_side.clone();
+    let project_id = bench.project.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&project_id, open_side.clone(), cx));
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    bench.play(SETTLED);
+    let ended_at = sage_core::time::now_millis() + 1;
+    seed_turn(&bench.rt, &project_id, &open_side, "completed", ended_at);
+    std::thread::sleep(Duration::from_millis(5));
+    let changed = BackendEvent::ProjectionChanged {
+        project_id,
+        chat_id,
+    };
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.handle_backend_event(changed, cx));
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.play(SETTLED);
+    assert!(!bench.shows(dot), "it finished while it was open");
 
     bench.click(format!("thread-more-{chat}").leak());
     bench.play(SETTLED);

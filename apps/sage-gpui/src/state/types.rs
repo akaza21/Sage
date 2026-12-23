@@ -411,7 +411,6 @@ impl OverviewArtifactsState {
     }
 }
 
-/// Coalesced background refresh tasks for sidebar snapshots, git status, and streaming pages.
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferencedThreadReturn {

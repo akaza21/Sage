@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use gpui::{Context, Task};
 use sage_acp_core::redact_prose_hiding_paths;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::{load_first_and_latest_prompts, load_thread};
+use sage_acp_store::load_first_and_latest_prompts;
 use sage_core::text::clip_utf8;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
@@ -240,7 +240,10 @@ fn write_summary(
     let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
     let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
     let database = runtime.database();
-    let chats = load_thread(database, &project, &chat).map_err(|error| error.to_string())?;
+    let chats = runtime
+        .acp()
+        .load_thread(&project, &chat)
+        .map_err(|error| error.to_string())?;
     let (first, mut latest) =
         load_first_and_latest_prompts(database, &project, &chat).map_err(|e| e.to_string())?;
     let main = &chats[..chats.len().min(1)];

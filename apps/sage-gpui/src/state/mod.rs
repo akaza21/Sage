@@ -232,6 +232,7 @@ pub struct WorkbenchState {
     pub(super) next_attach_id: u64,
     pub(super) next_queue_id: u64,
     next_toast_id: u64,
+    access_notice: Option<u64>,
 }
 
 impl WorkbenchState {
@@ -393,6 +394,7 @@ impl WorkbenchState {
             next_attach_id: 1,
             next_queue_id: 1,
             next_toast_id: 1,
+            access_notice: None,
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();

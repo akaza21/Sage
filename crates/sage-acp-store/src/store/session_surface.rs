@@ -274,9 +274,11 @@ pub fn chat_view(
     Ok(base)
 }
 
+const SILENT_CHILD_MILLIS: i64 = 60 * 60 * 1_000;
+
 /// Whether the session's live runtime still runs background work: a
-/// background task, or a running subagent that can still be stopped, as
-/// Resources lists them. The rail status and the idle sweep both ask this.
+/// background task, a running subagent that can still be stopped, as
+/// Resources lists them, or a child still in a turn and heard from lately. The rail status and the idle sweep both ask this.
 pub fn runs_background_work(
     database: &Database,
     project: &str,
@@ -301,6 +303,27 @@ pub(super) fn runs_background_work_in(
     let Some(epoch) = epoch.and_then(|epoch| u64::try_from(epoch).ok()) else {
         return Ok(false);
     };
+    let runs_child: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM acp_child_thread_states s
+               JOIN acp_child_thread_owners o USING(native_child_thread_id)
+               LEFT JOIN acp_child_thread_transcripts t USING(native_child_thread_id)
+               WHERE s.project_id=?1 AND s.chat_id=?2 AND s.session_id=?3 AND s.runtime_epoch=?4
+                 AND s.state='running' AND COALESCE(t.updated_at,o.created_at)>?5)",
+        )?
+        .query_row(
+            params![
+                project,
+                chat,
+                session,
+                epoch as i64,
+                sage_core::time::now_millis() - SILENT_CHILD_MILLIS
+            ],
+            |row| row.get(0),
+        )?;
+    if runs_child {
+        return Ok(true);
+    }
     Ok(read(connection, project, chat, session)?
         .map(|(surface, _)| surface.view(Some(epoch)))
         .is_some_and(|view| {
