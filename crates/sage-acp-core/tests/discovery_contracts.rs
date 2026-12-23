@@ -178,6 +178,7 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     // SAFETY: integration test binary runs this single PATH-mutating test; restored before return.
     unsafe { std::env::set_var("PATH", &joined_path) };
 
+    sage_acp_core::look_for_installed_harnesses();
     let present = discover_installed_harness_presence_with_overrides(&HashMap::new());
     let pi_present: Vec<(InstalledHarness, DiscoverySource)> =
         present.into_iter().filter(|(h, _)| h.id == "pi").collect();

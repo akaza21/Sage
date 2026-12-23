@@ -263,7 +263,7 @@ pub fn hex_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
+pub(super) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
     if changed == 1 {
         Ok(())
     } else {

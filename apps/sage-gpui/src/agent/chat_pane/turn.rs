@@ -30,6 +30,7 @@ use super::images_strip::{
 };
 use super::items::AssistantMdProps;
 use super::plan_card::{is_persistent_plan_card_item, render_plan_user_feedback_note};
+use super::proposed_plan::render_proposed_plan;
 use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
@@ -170,10 +171,15 @@ pub(super) fn render_turn(
     // Z5: while the plan approval card is open (`Asked`), avoid duplicating the full plan above it;
     // once decided, keep the persistent Markdown plan card visible (with any Z6 user feedback note).
     if !has_pending_plan_approval {
-        for wid in &vm.working_item_ids {
-            if let Some(&(idx, item)) = by_id.get(wid.as_str())
-                && is_persistent_plan_card_item(item)
+        for wid in vm.working_item_ids.iter().chain(&vm.plan_item_id) {
+            let Some(&(idx, item)) = by_id.get(wid.as_str()) else {
+                continue;
+            };
+            if let Some(plan) =
+                render_proposed_plan(slot_tag, turn, item, ctx, &pane_ref.state, palette)
             {
+                col = col.child(plan);
+            } else if is_persistent_plan_card_item(item) {
                 let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
                 col = col.child(render_working_item(
                     pane_ref, item, false, ctx, hl, palette, pane,

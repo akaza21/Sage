@@ -28,27 +28,46 @@ fn hot_epoch(
         .and_then(|s| s.runtime_epoch)
 }
 
-struct ForkingChat<'a>(&'a BackendRuntime, &'a str);
+pub(super) struct HeldSends {
+    runtime: BackendRuntime,
+    chat_id: String,
+}
 
-impl Drop for ForkingChat<'_> {
+impl Drop for HeldSends {
     fn drop(&mut self) {
-        self.0.inner.forking_chats.send_modify(|chats| {
-            chats.remove(self.1);
+        self.runtime.inner.chats_holding_sends.send_modify(|held| {
+            if let Some(index) = held.iter().position(|chat_id| *chat_id == self.chat_id) {
+                held.swap_remove(index);
+            }
         });
     }
 }
 
 impl BackendRuntime {
-    fn hold_sends_while_forking<'a>(&'a self, chat_id: &'a str) -> ForkingChat<'a> {
-        self.inner.forking_chats.send_modify(|chats| {
-            chats.insert(chat_id.to_owned());
-        });
-        ForkingChat(self, chat_id)
+    pub(super) fn hold_sends(&self, chat_id: &str) -> HeldSends {
+        let chat_id = chat_id.to_owned();
+        self.inner
+            .chats_holding_sends
+            .send_modify(|held| held.push(chat_id.clone()));
+        HeldSends {
+            runtime: self.clone(),
+            chat_id,
+        }
     }
 
-    pub(super) async fn wait_until_forked(&self, chat_id: &str) {
-        let mut forking = self.inner.forking_chats.subscribe();
-        let _ = forking.wait_for(|chats| !chats.contains(chat_id)).await;
+    pub(super) async fn wait_until_sendable(
+        &self,
+        project_id: &SageProjectId,
+        chat_id: &SageChatId,
+    ) {
+        let mut held = self.inner.chats_holding_sends.subscribe();
+        let _ = held
+            .wait_for(|held| !held.iter().any(|held| held == chat_id.as_str()))
+            .await;
+        self.inner
+            .acp
+            .wait_until_turn_settled(project_id, chat_id)
+            .await;
     }
 
     /// Wakes a cold chat head session via the single shared `activate_cold_session` path (`P2-1`, `P2-3`, `P3-2`).
@@ -231,7 +250,7 @@ impl BackendRuntime {
                 .ok_or_else(|| {
                     bad_req("This turn cannot be forked right now; start or finish the chat first.")
                 })?;
-        let _forking = self.hold_sends_while_forking(target_cid.as_str());
+        let _forking = self.hold_sends(target_cid.as_str());
         let source = match sage_acp_store::fork_source(
             &self.inner.database,
             &pid,

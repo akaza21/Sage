@@ -150,10 +150,12 @@ where
     }
 
     pub(crate) async fn stop_unfinished_turn(&mut self) {
-        if self.cancel_wire == CancelWireState::NotAttempted
+        let mut untold = self.cancel_wire == CancelWireState::NotAttempted;
+        while (untold || self.turn.driver.cancel_unfinished())
             && let Some(cancel) = self.wire_cancel()
+            && self.turn.driver.dispatch_cancel(cancel).await.is_ok()
         {
-            let _ = self.turn.driver.dispatch_cancel(cancel).await;
+            untold = false;
         }
     }
 

@@ -56,7 +56,10 @@ impl ThreadsPage {
             "up" | "down" if open => self.step_peek(key == "down", window, cx),
             _ => match key.parse::<usize>() {
                 Ok(number @ 1..=9) if open && !event.is_held => {
-                    self.peek.update(cx, |peek, cx| peek.choose(number - 1, cx));
+                    if self.state.read(cx).open_requests.numbers.counts() {
+                        self.peek
+                            .update(cx, |peek, cx| peek.choose(number - 1, true, cx));
+                    }
                 }
                 _ => return false,
             },

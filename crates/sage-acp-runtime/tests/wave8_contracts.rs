@@ -10,14 +10,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sage_acp_core::{
-    ActiveTurnIntent, HarnessTurnAccessRegistry, HarnessTurnAuthority, IntentSnapshot,
-    ProjectionChangedV1, PumpIntent,
+    ActiveTurnIntent, AdapterCommand, ConfiguredResourceRoot, EgressResolution, HarnessAdapter,
+    HarnessTurnAccessRegistry, HarnessTurnAuthority, IntentSnapshot, ProjectionChangedV1,
+    PumpIntent, test_support::json_frame,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{
-        BoundedVec, ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SafeText,
-        SageChatId, SageProjectId,
+        BoundedVec, ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText,
+        RuntimeEpoch, SafeText, SageChatId, SageProjectId, SageRootId,
     },
     intent::{
         BindingId, CapabilitySnapshotV1, ExternalId, NormalizedPayload, NormalizedPlanEntry,
@@ -36,11 +37,12 @@ use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, ItemContent,
     PENDING_CAPABILITIES_JSON, PrepareTurnCommand, RequestStateCommand, SendObservation,
     StartSessionCommand, StoreMutation, TurnMutationCommand, activate_session, begin_send,
-    complete_activation, hex_digest, insert_chat_records, insert_project_row, load_chat_page,
-    open_migrated_database, prepare_turn, record_send_observation, recover_after_restart,
-    seed_empty_project, start_session,
+    complete_activation, hex_digest, insert_chat_records, insert_project_row, insert_root,
+    load_chat_page, load_cut_off_turn_texts, open_migrated_database, prepare_turn,
+    record_send_observation, recover_after_restart, seed_empty_project, start_session,
 };
 use sage_binding_claude::sdk::test_support::ready_for;
+use sage_binding_codex::{CodexRuntime, Platform, test_identity::MANAGED_CODEX_HOME};
 use serde_json::{Value, json};
 
 struct NoopPublisher;
@@ -79,6 +81,14 @@ impl ProjectIntentAuthority for RegistryAuthority {
                 owner.chat_id.as_str(),
             )?
             .1
+    }
+
+    fn access_chosen_since_message(&self, owner: &RuntimeOwner) -> bool {
+        self.registry.chosen_since_message(
+            self.runtime_key,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        )
     }
 
     fn harness_turn_access(&self, owner: &RuntimeOwner) -> Option<SessionAccessMode> {
@@ -435,13 +445,26 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
         Err(ref failure) if matches!(failure.error, CoordinatorError::Intent)
     ));
 
-    registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Auto);
+    let approved = Some(HarnessTurnAuthority::ApprovedChangeFrom("plan"));
+    registry.update_mode(
+        42,
+        "p1",
+        "c1",
+        Some("claude-code-sdk"),
+        SessionAccessMode::Plan,
+    );
+    for _ in ["chosen", "chosen, and the next message is on its way"] {
+        let chose_plan_again = coordinator.open_harness_turn(&tree, approved, now).await;
+        assert!(matches!(
+            chose_plan_again,
+            Err(ref failure) if matches!(failure.error, CoordinatorError::Intent)
+        ));
+        registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Plan);
+    }
+
+    registry.message_delivered(42, "p1", "c1");
     let opened = coordinator
-        .open_harness_turn(
-            &tree,
-            Some(HarnessTurnAuthority::SessionMode("auto")),
-            now + 1,
-        )
+        .open_harness_turn(&tree, approved, now + 1)
         .await
         .expect("harness-started follow-up turn must open");
     assert_ne!(opened.turn_id(), &intent.active_turn.turn_id);
@@ -454,12 +477,43 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
     let _ = runner_task.await;
 }
 
-struct Written;
+#[derive(Default)]
+struct Written(Value);
 
 impl sage_acp_core::EgressTransport for Written {
-    fn write(&mut self, _: &sage_acp_core::OutboundFrame) -> sage_acp_core::FrameWriteOutcome {
+    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> sage_acp_core::FrameWriteOutcome {
+        self.0 = serde_json::from_slice(frame.payload()).unwrap();
         sage_acp_core::FrameWriteOutcome::Complete
     }
+}
+
+async fn prompted_claude(
+    handle: &JournalHandle,
+    intent: &PumpIntent,
+    owner: &RuntimeOwner,
+) -> AdapterPump<
+    impl sage_acp_core::LaunchableRuntime + use<>,
+    SqliteAdapterBatchJournal,
+    sage_acp_core::NoResources,
+> {
+    let session_id = owner.session_id.clone();
+    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
+    let mut pump = AdapterPump::new(
+        claude.await.unwrap(),
+        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
+        sage_acp_core::NoResources,
+        Arc::new(NoopPublisher),
+        intent.clone(),
+    )
+    .unwrap();
+    pump.queue_prompt(
+        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
+        &intent.active_turn.client_message_id,
+        SessionAccessMode::Ask,
+    )
+    .unwrap();
+    pump.flush_one(&mut Written::default()).unwrap();
+    pump
 }
 
 fn subagent_asks(name: &str, tool: &str, input: Value) -> [Value; 3] {
@@ -490,24 +544,8 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         handle.clone(),
         Arc::new(NoopPublisher),
     );
-    let session_id = owner.session_id.clone();
-    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
     let now = sage_core::time::now_millis();
-    let mut pump = AdapterPump::new(
-        claude.await.unwrap(),
-        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
-        sage_acp_core::NoResources,
-        Arc::new(NoopPublisher),
-        intent.clone(),
-    )
-    .unwrap();
-    pump.queue_prompt(
-        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
-        &intent.active_turn.client_message_id,
-        SessionAccessMode::Ask,
-    )
-    .unwrap();
-    pump.flush_one(&mut Written).unwrap();
+    let mut pump = prompted_claude(&handle, &intent, &owner).await;
     let edit = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
     let mut frames = subagent_asks("one", "Bash", json!({"command":"ls"})).to_vec();
     frames.extend(subagent_asks("two", "Edit", edit));
@@ -572,7 +610,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
     pump.resolve_permission(&first, PermissionDecision::AllowOnce, now)
         .await
         .unwrap();
-    pump.flush_one(&mut Written).unwrap();
+    pump.flush_one(&mut Written::default()).unwrap();
     pump.settle_written_permission(now).await.unwrap();
     let stopped = json!({"type":"system","subtype":"task_notification","task_id":"agent-two",
         "tool_use_id":"two","status":"stopped","summary":"Stopped"});
@@ -594,4 +632,243 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         ServerRequestState::Cancelled,
         ServerRequestState::ResolvedDeclined,
     ]);
+}
+
+#[tokio::test]
+async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
+    let (db, intent, owner, _) = setup_running_turn();
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let now = sage_core::time::now_millis();
+    let mut pump = prompted_claude(&handle, &intent, &owner).await;
+    let prompt = |text| sage_acp_core::Prompt::new("prompt", text).unwrap();
+    for (text, last_state) in [("was read", "started"), ("was not read", "queued")] {
+        let id = RequiredText::new("clientMessageId", text).unwrap();
+        let (_, request) = pump.queue_steer(prompt(text), id).unwrap();
+        let mut sent = Written::default();
+        pump.flush_one(&mut sent).unwrap();
+        for state in ["queued", last_state] {
+            let frame = json!({"type":"command_lifecycle","command_uuid":sent.0["uuid"],
+                "state":state,"uuid":format!("{text}-{state}")});
+            pump.push_stdout_chunk(format!("{frame}\n").as_bytes(), now)
+                .await
+                .unwrap();
+        }
+        assert_eq!(pump.take_steer_response(request), Some(true));
+    }
+    drop(pump);
+    handle.shutdown();
+    let _ = runner_task.await;
+    recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
+
+    let next = RuntimeEpoch::new(owner.runtime_epoch.get() + 1).unwrap();
+    let carried = load_cut_off_turn_texts(&db, &owner.session_id, next).unwrap();
+    let user_messages: Vec<_> = carried
+        .iter()
+        .filter(|(_, payload)| payload.contains("userPrompt"))
+        .collect();
+    assert!(
+        matches!(user_messages[..], [(false, payload)] if payload.contains("was not read")),
+        "{carried:?}"
+    );
+}
+
+async fn prompted_codex(
+    handle: &JournalHandle,
+    intent: &PumpIntent,
+    root_id: &str,
+    root: &Path,
+) -> AdapterPump<
+    impl sage_acp_core::LaunchableRuntime + use<>,
+    SqliteAdapterBatchJournal,
+    sage_acp_core::NativeResourceMapper,
+> {
+    let mut codex = CodexRuntime::fixture_with_identity(
+        Platform::WindowsX86_64,
+        intent.binding_digest,
+        intent.session_id.clone(),
+    );
+    let user_agent = sage_binding_codex::test_identity::user_agent("sage", "unknown");
+    let session = AdapterCommand::NewSession {
+        native_root: r"C:\repo".into(),
+        model: None,
+    };
+    for (command, result) in [
+        (
+            AdapterCommand::Initialize,
+            json!({"userAgent":user_agent,"codexHome":MANAGED_CODEX_HOME,
+                "platformFamily":"windows","platformOs":"windows"}),
+        ),
+        (session, json!({"thread":{"id":"parent-session-1"}})),
+    ] {
+        let sent = codex.command(command).unwrap();
+        let id = serde_json::from_slice::<Value>(sent.frame().payload()).unwrap()["id"].clone();
+        codex
+            .resolve_egress(sent.into_token(), EgressResolution::Queued)
+            .unwrap();
+        let reply = json_frame(&json!({"id":id,"result":result}));
+        let batch = codex.ingest(&reply, &sage_acp_core::NoResources).unwrap();
+        for notice in batch.egress() {
+            codex
+                .resolve_egress(notice.token().clone(), EgressResolution::Queued)
+                .unwrap();
+        }
+    }
+    let mapper = sage_acp_core::NativeResourceMapper::new([ConfiguredResourceRoot {
+        root_id: SageRootId::parse(root_id).unwrap(),
+        canonical_native_root: root.to_owned(),
+    }]);
+    let mut pump = AdapterPump::new(
+        codex,
+        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
+        mapper.unwrap(),
+        Arc::new(NoopPublisher),
+        intent.clone(),
+    )
+    .unwrap();
+    pump.queue_prompt(
+        sage_acp_core::Prompt::new("prompt", "Tidy up").unwrap(),
+        &intent.active_turn.client_message_id,
+        SessionAccessMode::Ask,
+    )
+    .unwrap();
+    pump.flush_one(&mut Written::default()).unwrap();
+    pump
+}
+
+#[tokio::test]
+async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-codex-patches");
+    let root = temp.path().canonicalize().unwrap();
+    let (db, intent, owner, _) = setup_running_turn();
+    {
+        let mut connection = db.write_connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+        insert_root(&transaction, "p1", "root-1", &root, 0).unwrap();
+        transaction.commit().unwrap();
+    }
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let now = sage_core::time::now_millis();
+    let mut pump = prompted_codex(&handle, &intent, "root-1", &root).await;
+    let native = |name: &str| {
+        let path = root.join(name).to_str().unwrap().to_owned();
+        path.trim_start_matches(r"\\?\").to_owned()
+    };
+    let elsewhere = sage_test_support::temp_dir::TestTempDir::new("sage-codex-elsewhere");
+    let outside = elsewhere.path().canonicalize().unwrap().join("outside.txt");
+    let outside = outside.to_str().unwrap().to_owned();
+    let long = format!("{0}/{0}/{0}/long.txt", "d".repeat(200));
+    std::fs::create_dir_all(root.join(&long).parent().unwrap()).unwrap();
+    for name in [
+        &long,
+        &outside,
+        "old.txt",
+        "first.txt",
+        "second.txt",
+        "vanishing.txt",
+    ] {
+        std::fs::write(root.join(name), "text\n").unwrap();
+    }
+    let change = |kind: Value, name: &str| json!({"path":native(name),"kind":kind,"diff":"text\n"});
+    let add = |name| change(json!({"type":"add"}), name);
+    let delete = |name| change(json!({"type":"delete"}), name);
+    let rename = |from, to| change(json!({"type":"update","move_path":native(to)}), from);
+    let edit = |name| change(json!({"type":"update","move_path":null}), name);
+    let remove = |name: &str| std::fs::remove_file(root.join(name)).unwrap();
+    let write = |name: &str| std::fs::write(root.join(name), "text\n").unwrap();
+    type Patch<'a> = (Vec<Value>, Box<dyn Fn() + 'a>);
+    let patches: Vec<Patch> = vec![
+        (vec![delete(&long)], Box::new(|| remove(&long))),
+        (vec![delete(&outside)], Box::new(|| remove(&outside))),
+        (vec![delete("old.txt")], Box::new(|| remove("old.txt"))),
+        (vec![add("old.txt")], Box::new(|| write("old.txt"))),
+        (
+            vec![rename("old.txt", "new.txt")],
+            Box::new(|| std::fs::rename(root.join("old.txt"), root.join("new.txt")).unwrap()),
+        ),
+        (
+            vec![add("added.txt"), delete("first.txt"), delete("second.txt")],
+            Box::new(|| {
+                write("added.txt");
+                remove("first.txt");
+                remove("second.txt");
+            }),
+        ),
+        (
+            vec![edit("vanishing.txt")],
+            Box::new(|| remove("vanishing.txt")),
+        ),
+    ];
+    let started = json!({"method":"turn/started","params":{"threadId":"parent-session-1",
+        "turn":{"id":"turn-1","status":"inProgress"}}});
+    type Step<'a> = (Value, Option<&'a dyn Fn()>);
+    let item = |id: &str, (method, status): (&str, &str), changes: &[Value]| {
+        json!({"method":method,"params":{"threadId":"parent-session-1","turnId":"turn-1","item":{
+            "type":"fileChange","id":id,"status":status,"changes":changes}}})
+    };
+    let begun = ("item/started", "inProgress");
+    let done = ("item/completed", "completed");
+    let mut frames: Vec<Step> = vec![
+        (started, None),
+        (item("mixed-up", begun, &[edit("first.txt")]), None),
+        (item("mixed-up", done, &[edit("second.txt")]), None),
+    ];
+    for (index, (changes, apply)) in patches.iter().enumerate() {
+        let id = format!("patch-{index}");
+        frames.push((item(&id, begun, changes), None));
+        frames.push((item(&id, done, changes), Some(apply)));
+    }
+    let mut refused = None;
+    for (frame, before) in frames {
+        if let Some(apply) = before {
+            apply();
+        }
+        let line = format!("{frame}\n");
+        if let Err(error) = pump.push_stdout_chunk(line.as_bytes(), now).await {
+            refused = Some(format!("{error:?} on {frame}"));
+            break;
+        }
+    }
+    drop(pump);
+    handle.shutdown();
+    let _ = runner_task.await;
+    assert_eq!(refused, None);
+    let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
+    let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
+    let files: Vec<_> = page
+        .turns
+        .as_slice()
+        .iter()
+        .flat_map(|turn| turn.items.as_slice())
+        .filter_map(|item| match &item.content {
+            ItemContent::FileChangeDiff { changes, .. } => {
+                let summary = changes.as_slice()[0].summary.as_str();
+                Some((summary.to_owned(), item.lifecycle))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        files[0],
+        ("Edited first.txt".into(), ItemLifecycle::Started)
+    );
+    let finished = files[1..].iter().map(|(summary, lifecycle)| {
+        assert_eq!(*lifecycle, ItemLifecycle::Completed);
+        summary.as_str()
+    });
+    assert_eq!(
+        finished.collect::<Vec<_>>(),
+        [
+            "Deleted file",
+            "Deleted file",
+            "Deleted old.txt",
+            "Created old.txt",
+            "Edited new.txt",
+            "Created added.txt",
+            "Deleted first.txt",
+            "Deleted second.txt",
+            "Edited vanishing.txt",
+        ]
+    );
 }

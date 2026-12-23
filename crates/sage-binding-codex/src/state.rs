@@ -21,7 +21,7 @@ mod permission_resolution;
 mod permissions;
 use permissions::PermissionRequestEntry;
 pub(crate) use permissions::PermissionRequestParams;
-pub(crate) use permissions::USER_INPUT_METHOD;
+pub(crate) use permissions::{ELICITATION_METHOD, USER_INPUT_METHOD};
 mod provisional;
 mod rate_limits;
 mod revert;
@@ -152,6 +152,9 @@ pub struct CodexAdapter {
     browser_mcp_failure_reported: bool,
     pending_browser_mcp_failure_threads: Vec<String>,
     pending_session_notices: Vec<SessionScopedEvent>,
+    refuses_edits: bool,
+    said_edits_are_refused: bool,
+    files_awaiting_approval: Option<(String, String)>,
     recent_warnings: Vec<(WarningKind, String)>,
     turn_start_correlations: TurnStartCorrelations,
     active_turn_id: Option<ExternalId>,
@@ -167,6 +170,7 @@ pub struct CodexAdapter {
     active_turn_user_stop: bool,
     active_turn_plan: Option<turn_end::PlanEntries>,
     previous_turn: Option<TurnTombstone>,
+    older_turns: std::collections::VecDeque<ExternalId>,
     command_item_snapshots: CommandItemSnapshots,
     running_mcp_tools: mcp_tools::RunningMcpTools,
     running_hooks: hook_runs::RunningHooks,

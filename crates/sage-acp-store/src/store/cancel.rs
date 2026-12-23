@@ -79,7 +79,7 @@ pub(super) fn begin_cancel_in(
     if state == TurnState::Cancelling {
         let (original_revision, resulting_revision) =
             cancel_intent_revisions(transaction, &command)?;
-        if resulting_revision != revision {
+        if resulting_revision > revision {
             return Err(StoreError::Corrupt("turn cancel intent outcome"));
         }
         if turn.expected_revision != revision && turn.expected_revision != original_revision {

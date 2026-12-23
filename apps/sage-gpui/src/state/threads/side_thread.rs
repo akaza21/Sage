@@ -24,11 +24,17 @@ impl WorkbenchState {
             opened_from == main_chat_id || self.chat_selections.contains_key(&main_chat_id);
         let shown_access = is_shown.then(|| self.effective_access_mode_for(&main_chat_id, false));
         let chosen_access = selection.access_mode.and(shown_access);
+        let harness = selection.harness_id.as_ref();
+        let harness = self.harnesses.iter().find(|h| Some(&h.id) == harness);
+        let binding = harness.and_then(|h| h.binding_id.clone());
         let runtime = self.runtime.clone();
         let parent_id = main_chat_id.clone();
         let created = cx.background_spawn(async move {
             let access = chosen_access
-                .or_else(|| runtime.saved_access_mode(&project_id, &parent_id))
+                .or_else(|| {
+                    let binding = binding.unwrap_or_default();
+                    runtime.saved_access_mode(&project_id, &parent_id, &binding)
+                })
                 .or(shown_access);
             let chat_id = runtime.create_side_thread(&project_id, &parent_id)?;
             AppResult::Ok((chat_id, access))

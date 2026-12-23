@@ -120,10 +120,7 @@ impl WorkbenchState {
         };
         let withdrawn: Vec<_> = self.open_requests.held.extract_if(.., is_gone).collect();
         for held in withdrawn {
-            self.push_toast(
-                "The agent no longer needs that answer, so it was not sent.",
-                false,
-            );
+            self.push_toast("That request closed before your answer was sent.", false);
             if let Some(text) = held.typed_text() {
                 self.keep_unsent_text(
                     held.request.item.chat_id.as_str().to_owned(),

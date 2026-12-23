@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use sage_acp_core::{LaunchSpec, PlatformSupervisor, TreeCapacityPool, TreeExit};
+use sage_acp_core::{LaunchSpec, PlatformSupervisor, TreeExit};
 use sage_acp_runtime::{RunnerControl, RunnerProcessControl, SessionTreeLease};
 use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
 
@@ -47,7 +47,7 @@ impl Lane<'_> {
                 .try_acquire_existing(&abort.binding_digest, spec, lease_epoch);
         let process_lease = if existing.is_none() {
             Some(
-                TreeCapacityPool::global()
+                self.live_trees
                     .try_acquire(spec.limits.descendants)
                     .map_err(|_| {
                         let _ = self.runtime.abandon_start(&abort.owner);

@@ -15,6 +15,7 @@ use sage_ui_model::RailAttention;
 
 pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
 use super::WorkbenchState;
+use crate::requests::NumberKeys;
 
 #[derive(Default)]
 pub struct OpenRequests {
@@ -23,6 +24,7 @@ pub struct OpenRequests {
     pub(super) held: Vec<HeldAnswer>,
     peeked_chats: Vec<String>,
     refresh_gen: u64,
+    pub(crate) numbers: NumberKeys,
 }
 
 impl OpenRequests {

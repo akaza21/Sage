@@ -11,7 +11,8 @@ use sage_process::{error::LaunchError, process_group::ProcessGroup};
 
 use super::{
     super::{
-        graceful_exit::{EXIT_POLL, ExitingProcess, settle_output_before},
+        graceful_exit::{EXIT_POLL, ExitingProcess},
+        output_settle::settle_output_before,
         platform::LaunchFailure,
         supervisor::{LaunchFailureTracker, TreeExit, ZeroProcessToken},
     },

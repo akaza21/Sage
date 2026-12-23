@@ -15,10 +15,6 @@ use sage_acp_core::{
 };
 use sage_acp_core::{neutralized, redact_reply};
 
-const COMMAND_TOO_LONG: &str = "command too long to display";
-const COMMAND_UNDISPLAYABLE: &str = "command cannot be displayed safely";
-const COMMAND_HIDDEN: &str =
-    "command hidden: contains content Sage will not display; review before approving";
 const SWITCH_TEXT_CHARS: usize = 16_384;
 const PERMISSION_PAYLOAD_BYTES: usize = 65_536;
 
@@ -30,11 +26,10 @@ pub(super) fn displayable_command(
     let roots = resources.lexical_roots();
     let text = match sanitize_permission_command_with_cwd(command, cwd, &roots) {
         Ok(shown) if shown.as_str().len() <= PERMISSION_PAYLOAD_BYTES => return shown,
-        Ok(_) | Err(CommandSummaryError::TooLong) => COMMAND_TOO_LONG,
-        Err(CommandSummaryError::Undisplayable) => COMMAND_UNDISPLAYABLE,
-        Err(CommandSummaryError::Hidden) => COMMAND_HIDDEN,
+        Ok(_) => CommandSummaryError::TooLong,
+        Err(error) => error,
     };
-    SafeText::new("permissionCommand", text).expect("static command placeholder")
+    SafeText::new("permissionCommand", text.placeholder()).expect("static command placeholder")
 }
 
 pub(super) fn build_summary(

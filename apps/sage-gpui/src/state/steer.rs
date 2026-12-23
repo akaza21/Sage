@@ -3,6 +3,7 @@
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent};
+use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
@@ -361,7 +362,13 @@ impl WorkbenchState {
         {
             self.last_send_errors.remove(&evict);
         }
-        self.last_send_errors.insert(chat_id, error.clone());
-        self.push_toast(error, true);
+        let elsewhere = self.window_mode == WorkbenchWindowMode::Surface
+            || !self.visible_chat_ids().contains(&chat_id);
+        let message = match self.chat_title(&chat_id).filter(|_| elsewhere) {
+            Some(title) => format!("{}: {error}", crate::shell::display_chat_title(title)),
+            None => error.clone(),
+        };
+        self.last_send_errors.insert(chat_id, error);
+        self.push_toast(message, true);
     }
 }

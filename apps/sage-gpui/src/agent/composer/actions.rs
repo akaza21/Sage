@@ -22,13 +22,14 @@ impl ComposerView {
         self.plan_mode = !self.plan_mode;
         let on = self.plan_mode;
         let slot = self.slot;
-        self.state.update(cx, |s, _| {
+        self.state.update(cx, |s, cx| {
             let key = slot_chat_key(s, slot);
             if on {
                 s.composer_plan_modes.insert(key, true);
             } else {
                 s.composer_plan_modes.remove(&key);
             }
+            cx.notify();
         });
         self.close_popover(window, cx);
     }
@@ -140,11 +141,14 @@ impl ComposerView {
             let key = slot_chat_key(s, self.slot);
             (key, s.next_attachment_id())
         });
+        let runtime = self.state.read(cx).runtime.clone();
         let st = self.state.clone();
         cx.spawn(async move |_, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { attachment_from_clipboard_image(attach_id, &clip_img) })
+                .spawn(
+                    async move { attachment_from_clipboard_image(attach_id, &clip_img, &runtime) },
+                )
                 .await;
             cx.update(|cx| {
                 st.update(cx, |s, cx| match res {
@@ -179,13 +183,14 @@ impl ComposerView {
                 .map(|path| (key.clone(), s.next_attachment_id(), path))
                 .collect()
         });
+        let runtime = self.state.read(cx).runtime.clone();
         let st = self.state.clone();
         cx.spawn(async move |_, cx| {
             let loaded = cx
                 .background_executor()
                 .spawn(async move {
                     jobs.into_iter()
-                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path)))
+                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path, &runtime)))
                         .collect::<Vec<_>>()
                 })
                 .await;

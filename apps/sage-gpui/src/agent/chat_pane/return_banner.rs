@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
@@ -181,11 +182,9 @@ pub(super) fn render_loaded_chat_body(
     let chat_running =
         pending_send.is_some() || chat.is_some_and(|c| c.view.cancellable_turn_id.is_some());
     let pending_approval = chat.and_then(latest_pending_permission_item);
-    let pending_count = if pending_approval.is_some() {
-        chat.map_or(0, pending_permission_count)
-    } else {
-        0
-    };
+    let pending_count = chat
+        .filter(|_| pending_approval.is_some())
+        .map_or(0, pending_permission_count);
     let mut scroll = v_flex()
         .id(SharedString::from(format!("chat-scroll-{slot_tag}")))
         .size_full()
@@ -314,9 +313,9 @@ pub(super) fn render_loaded_chat_body(
                 .iter()
                 .filter(|n| {
                     !n.diagnostic
-                        && !(n.level
-                            == sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info
-                            && n.usage_limit.is_some())
+                        && !(n.level == SessionNoticeLevel::Info && n.usage_limit.is_some())
+                        && (n.text.as_str() != sage_acp_core::CODEX_REFUSES_EDITS
+                            || state_snap.codex_refuses_edits_in(chat_key))
                 })
                 .collect()
         })

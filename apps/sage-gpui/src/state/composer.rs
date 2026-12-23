@@ -47,13 +47,6 @@ pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
     }
 }
 
-fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccessMode) -> String {
-    harness
-        .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
-        .map(|m| m.label.clone())
-        .unwrap_or_else(|| access_mode_label(mode).to_owned())
-}
-
 /// Resolves the effective ACP access mode against a harness's admitted modes.
 pub fn resolve_harness_access_mode(
     admitted: &[AccessModeCapability],
@@ -106,28 +99,36 @@ pub struct HarnessAccessSwitchOutcome {
     pub notice: Option<String>,
 }
 
-/// Preserves `prev_mode` whenever `target_admitted` supports it (or has not reported modes yet).
+/// Preserves `prev_mode` whenever `target` supports it (or has not reported modes yet), except
+/// that Codex reviews its own actions in Auto, so that mode is only ever chosen for Codex itself.
 /// When the target harness does not support `prev_mode`, resolves the cleanest supported fallback
 /// and returns a calm notice explaining the change.
 pub fn resolve_harness_switch_access_mode(
     prev_mode: SessionAccessMode,
-    target_admitted: &[AccessModeCapability],
-    target_harness_name: &str,
+    target: Option<&HarnessDefinition>,
 ) -> HarnessAccessSwitchOutcome {
-    let resolved_mode =
-        if target_admitted.is_empty() || target_admitted.iter().any(|m| m.id == prev_mode) {
-            prev_mode
-        } else {
-            resolve_harness_access_mode(target_admitted, Some(prev_mode), false)
-        };
+    let admitted = target.map_or(&[][..], |harness| &harness.access_modes);
+    let chosen_per_harness = prev_mode == SessionAccessMode::Auto
+        && target.is_some_and(|harness| harness.binding_id.as_deref() == Some("codex-app-server"));
+    let wanted = if chosen_per_harness {
+        SessionAccessMode::WorkspaceWrite
+    } else {
+        prev_mode
+    };
+    let resolved_mode = resolve_harness_access_mode(admitted, Some(wanted), false);
     let changed = resolved_mode != prev_mode;
     let notice = changed.then(|| {
-        let next_label = target_admitted
+        let next_label = admitted
             .iter()
             .find(|m| m.id == resolved_mode)
             .map_or_else(|| access_mode_label(resolved_mode), |m| m.label.as_str());
         let prev_label = access_mode_label(prev_mode);
-        let harness = target_harness_name.trim();
+        let harness = target.map_or("", |harness| harness.name.trim());
+        if admitted.iter().any(|mode| mode.id == prev_mode) {
+            return format!(
+                "Switched access to {next_label} (choose {prev_label} again for {harness})"
+            );
+        }
         let by = if harness.is_empty() { "" } else { " by " };
         format!("Switched access to {next_label} ({prev_label} not supported{by}{harness})")
     });
@@ -196,8 +197,7 @@ impl WorkbenchState {
                     .ok()
                     .flatten()
             });
-        let (model_id, effort) = self.model_and_effort(
-            Some(&hid),
+        let (model_id, effort) = super::selection::model_and_effort(
             config.as_ref(),
             session.and_then(|session| session.model_id),
         );
@@ -213,37 +213,6 @@ impl WorkbenchState {
         let id = self.next_attach_id;
         self.next_attach_id += 1;
         format!("att-{id}")
-    }
-
-    pub fn effective_access_mode(&self, plan_mode: bool) -> SessionAccessMode {
-        let key = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
-        self.effective_access_mode_for(key, plan_mode)
-    }
-
-    pub fn effective_access_mode_for(&self, chat_key: &str, plan_mode: bool) -> SessionAccessMode {
-        let sel = self.selection_for_chat(chat_key);
-        let admitted = self
-            .harness_for_chat(chat_key)
-            .map(|h| h.access_modes.as_slice())
-            .unwrap_or(&[]);
-        resolve_harness_access_mode(admitted, sel.access_mode, plan_mode)
-    }
-
-    pub fn effective_access_label_for(&self, chat_key: &str, plan_mode: bool) -> String {
-        let mode = self.effective_access_mode_for(chat_key, plan_mode);
-        harness_access_label(self.harness_for_chat(chat_key), mode)
-    }
-
-    pub fn queued_access_label(&self, chat_id: &str, queued: &QueuedPrompt) -> String {
-        let chosen = queued.harness_id.as_deref();
-        let harness = chosen
-            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-            .or_else(|| self.harness_for_chat(chat_id));
-        let mut label = harness_access_label(harness, queued.access_mode);
-        if queued.plan_mode && queued.access_mode != SessionAccessMode::Plan {
-            label.push_str(" · Plan");
-        }
-        label
     }
 
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
@@ -394,7 +363,7 @@ impl WorkbenchState {
             id,
             text,
             plan_mode,
-            access_mode: self.effective_access_mode_for(chat_id, plan_mode),
+            access_mode: self.turn_access_mode_for(chat_id, plan_mode),
             harness_id: sel.harness_id,
             model_id: sel.model_id,
             effort: sel.effort,

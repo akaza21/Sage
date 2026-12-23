@@ -26,7 +26,7 @@ pub(super) fn render_ask_harness_pill(
     let commenting = pane.comment_mode;
     let ask_label = pane.ask_harness_label(cx);
     let ask_tip: SharedString = ask_label.clone().into();
-    let compact = pane.measured_container_px().is_some_and(|(w, _)| w < 520.0);
+    let compact = pane.measured_container_px().is_some_and(|(w, _)| w < 440.0);
     let blue: gpui::Hsla = rgb(OUTLINE_BLUE).into();
     h_flex()
         .id("browser-comment-toggle")
