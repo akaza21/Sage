@@ -176,6 +176,14 @@ fn focus_code_editor(vcx: &mut VisualTestContext) {
 const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
 #[cfg(not(target_os = "macos"))]
 const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
+#[cfg(target_os = "macos")]
+const FIND: &str = "cmd-f";
+#[cfg(target_os = "macos")]
+const UNDO: &str = "cmd-z";
+#[cfg(not(target_os = "macos"))]
+const FIND: &str = "ctrl-f";
+#[cfg(not(target_os = "macos"))]
+const UNDO: &str = "ctrl-z";
 
 fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
     focus_code_editor(vcx);
@@ -185,6 +193,12 @@ fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
     vcx.read_from_clipboard()
         .and_then(|item| item.text())
         .unwrap_or_default()
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let target = vcx.debug_bounds(selector).expect(selector);
+    vcx.simulate_click(target.center(), Modifiers::default());
+    settle(vcx);
 }
 
 fn click_discard_row(vcx: &mut VisualTestContext, disc_id: &'static str, ok_id: &'static str) {
@@ -548,6 +562,47 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
         !state.read_with(&vcx, |s, _| s.toasts.iter().any(|t| t.is_error)),
         "follow-up Save after sync-vs-save race must succeed without false conflict"
     );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn replace_never_uses_matches_of_older_text(cx: &mut TestAppContext) {
+    let (base, repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "replace", &[("pets.txt", "cat dog cat\n")]);
+    let pets = ResourceRef {
+        root_id,
+        relative_path: "pets.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(pets, cx));
+    wait_until(&mut vcx, "pets loaded", |vcx| {
+        read_active_editor_text(vcx) == "cat dog cat\n"
+    });
+    vcx.simulate_keystrokes(FIND);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("c a t");
+    settle(&mut vcx);
+
+    fs::write(repo.join("pets.txt"), "a cat, a cat\n").unwrap();
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    wait_until(&mut vcx, "pets reloaded", |vcx| {
+        read_active_editor_text(vcx) == "a cat, a cat\n"
+    });
+    click(&mut vcx, "code-replace-all");
+    assert_eq!(read_active_editor_text(&mut vcx), "a , a \n");
+    vcx.simulate_keystrokes(UNDO);
+    assert_eq!(read_active_editor_text(&mut vcx), "a cat, a cat\n");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    settle(&mut vcx);
+
+    vcx.simulate_keystrokes("up home z");
+    click(&mut vcx, "code-replace-one");
+    assert_eq!(read_active_editor_text(&mut vcx), "za cat, a cat\n");
+    click(&mut vcx, "code-replace-one");
+    assert_eq!(read_active_editor_text(&mut vcx), "za , a cat\n");
 
     let _ = fs::remove_dir_all(&base);
 }
