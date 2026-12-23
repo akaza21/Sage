@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
 const MAX_BYTES = 262144;
-const APPROVAL_TIMEOUT_MS = 60000;
+const REPLY_TIMEOUT_MS = 60000;
 function bridgeDigest(source) {
   const file = openSync(source, "r");
   try {
@@ -47,30 +47,23 @@ function freezeInput(value) {
   for (const child of Object.values(value)) freezeInput(child);
 }
 // Hold only the approval transaction, never the tool execution. At most eight
-// callers wait; cancellation or the approval timeout removes their entries and
-// listeners. Pi 1.5 does not expose a nested call's signal to tool_call hooks.
+// callers wait, as long as the user takes; cancellation removes their entries
+// and listeners.
 function approvalQueue() {
   let active = false;
   const waiting = [];
   return async (signal, operation) => {
     if (signal?.aborted) throw new Error("Cancelled");
     await new Promise((resolve, reject) => {
-      let timeout;
-      const cleanup = () => {
-        clearTimeout(timeout);
-        signal?.removeEventListener("abort", cancel);
-      };
       const start = () => {
-        cleanup();
+        signal?.removeEventListener("abort", cancel);
         resolve();
       };
-      const remove = (reason) => {
+      const cancel = () => {
         const index = waiting.indexOf(start);
         if (index >= 0) waiting.splice(index, 1);
-        cleanup();
-        reject(new Error(reason));
+        reject(new Error("Cancelled"));
       };
-      const cancel = () => remove("Cancelled");
       if (!active) {
         active = true;
         start();
@@ -79,10 +72,6 @@ function approvalQueue() {
       } else {
         waiting.push(start);
         signal?.addEventListener("abort", cancel, { once: true });
-        timeout = setTimeout(
-          () => remove("Sage approval wait timed out"),
-          APPROVAL_TIMEOUT_MS,
-        );
       }
     });
     try {
@@ -109,12 +98,9 @@ async function approve(toolCallId, tool, args, signal, ctx, metadata = {}) {
   if (Buffer.byteLength(request) > MAX_BYTES)
     throw new Error("Sage operation exceeds the byte limit");
   freezeInput(args);
-  let approved = await ctx.ui.input("sage.pi.prepare.v1", request, {
-    signal,
-    timeout: APPROVAL_TIMEOUT_MS,
-  });
-  // Pi expires or aborts a dialog without telling Sage, so Sage settles
-  // it: an undecided request is withdrawn, a recorded approval stands.
+  let approved = await ctx.ui.input("sage.pi.prepare.v1", request, { signal });
+  // Pi aborts a dialog without telling Sage, so Sage settles it: an undecided
+  // request is withdrawn, a recorded approval stands.
   if (approved === undefined)
     approved = await ctx.ui.input("sage.pi.withdraw.v1", toolCallId, {
       timeout: 10000,
@@ -160,6 +146,21 @@ export default function sageBridge(pi) {
     "sage_wait_subthread",
     "sage_cancel_subthread",
   ];
+  // Pi 1.5 does not expose a nested call's signal to tool_call hooks, so the
+  // end of the tool that made the call, or of the agent run, gives it up.
+  const parents = new Map();
+  const giveUp = (id) => {
+    parents.get(id)?.abort();
+    parents.delete(id);
+  };
+  const nestedSignal = (id, signal) => {
+    if (!id) return signal;
+    if (!parents.has(id)) parents.set(id, new AbortController());
+    const parent = parents.get(id).signal;
+    return signal ? AbortSignal.any([signal, parent]) : parent;
+  };
+  pi.on("tool_execution_end", (event) => giveUp(event.toolCallId));
+  pi.on("agent_end", () => [...parents.keys()].forEach(giveUp));
   pi.on("tool_call", async (event, ctx) => {
     const tool = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (
@@ -177,19 +178,13 @@ export default function sageBridge(pi) {
         tool?.sourceInfo?.path === `builtin:${event.toolName}`)
     )
       return;
+    const signal = nestedSignal(event.parentToolCallId, ctx.signal);
     try {
-      await queued(ctx.signal, () =>
-        approve(
-          event.toolCallId,
-          event.toolName,
-          event.input,
-          ctx.signal,
-          ctx,
-          {
-            kind: "extension",
-            label: tool?.label,
-          },
-        ),
+      await queued(signal, () =>
+        approve(event.toolCallId, event.toolName, event.input, signal, ctx, {
+          kind: "extension",
+          label: tool?.label,
+        }),
       );
     } catch (error) {
       return { block: true, reason: refusal(error.message).message };
@@ -233,7 +228,7 @@ export default function sageBridge(pi) {
             await approve(toolCallId, name, args, signal, ctx);
             const result = await ctx.ui.input("sage.pi.commit.v1", toolCallId, {
               signal,
-              timeout: APPROVAL_TIMEOUT_MS,
+              timeout: REPLY_TIMEOUT_MS,
             });
             if (result !== "written") throw refusal(result);
           });
@@ -372,7 +367,7 @@ export default function sageBridge(pi) {
           throw new Error("Sage artifact request exceeds the byte limit");
         const raw = await ctx.ui.input("sage.pi.artifact.v1", request, {
           signal,
-          timeout: APPROVAL_TIMEOUT_MS,
+          timeout: REPLY_TIMEOUT_MS,
         });
         if (!raw) throw new Error("Sage did not answer the artifact request");
         const parsed = JSON.parse(raw);
@@ -501,7 +496,7 @@ export default function sageBridge(pi) {
           throw new Error("Sage sub-agent request exceeds the byte limit");
         const raw = await ctx.ui.input("sage.pi.agents.v1", request, {
           signal,
-          timeout: APPROVAL_TIMEOUT_MS,
+          timeout: REPLY_TIMEOUT_MS,
         });
         if (!raw) throw new Error("Sage did not answer the sub-agent request");
         const parsed = JSON.parse(raw);
