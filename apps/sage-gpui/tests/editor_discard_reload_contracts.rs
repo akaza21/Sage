@@ -1001,8 +1001,10 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
     let (base, repo, _rt, _, _, state, mut vcx) = setup_repo_workbench(cx, "branch", &files);
     vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let branch_is = |vcx: &mut VisualTestContext, name: &str| {
-        let shown = state.read_with(vcx, |s, _| s.repositories.roots[0].branch.clone());
-        shown.as_deref() == Some(name)
+        state.read_with(vcx, |s, _| {
+            let root = s.repositories.roots.first();
+            root.and_then(|root| root.branch.as_deref()) == Some(name)
+        })
     };
     let pick = |vcx: &mut VisualTestContext, typed: &[&str]| {
         click(vcx, "editor-status-branch");
