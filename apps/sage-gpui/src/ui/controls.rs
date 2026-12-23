@@ -235,7 +235,7 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
 
 pub fn confirm_buttons(
     id: &str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     palette: SagePalette,
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
@@ -269,7 +269,7 @@ pub fn confirm_buttons(
                 .border_1()
                 .border_color(palette.danger)
                 .text_color(palette.text_primary)
-                .label(label)
+                .label(label.into())
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     if event.click_count() <= 1 {

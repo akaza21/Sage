@@ -565,9 +565,9 @@ fn a_queued_message_waits_after_an_uncertain_delivery(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn archiving_a_chat_stops_its_starting_message(cx: &mut TestAppContext) {
-    let profile = temp_dir("archived-send-profile");
-    let repo = temp_dir("archived-send-repo");
+fn deleting_a_chat_stops_its_starting_message(cx: &mut TestAppContext) {
+    let profile = temp_dir("deleted-send-profile");
+    let repo = temp_dir("deleted-send-repo");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let snap = runtime.create_project(&repo).expect("create project");
     let pid = snap.project.expect("project").id;
@@ -577,7 +577,7 @@ fn archiving_a_chat_stops_its_starting_message(cx: &mut TestAppContext) {
     state.update(cx, |s, cx| {
         s.harnesses = vec![stub_available_harness()];
         s.selected_harness_id = Some("test-harness".into());
-        s.dispatch_prompt_to_chat(Some(chat.clone()), "Archived".into(), false, cx)
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Deleted".into(), false, cx)
             .expect("dispatch");
 
         s.purge_chat_ephemeral_state(&chat, cx);

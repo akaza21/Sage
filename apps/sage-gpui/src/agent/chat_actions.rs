@@ -81,7 +81,7 @@ pub(crate) fn archive_chat_with_undo(
                     s.clear_project_split_if_contains(pid, chat_id);
                     s.prune_chat_from_history(chat_id);
                     s.clear_review_if_chat(chat_id);
-                    s.purge_chat_ephemeral_state(chat_id, cx);
+                    s.cancel_dictation_for_chat(chat_id, cx);
                 }
                 s.undo_archive = Some(ArchivedUndo {
                     project_id: pid.to_owned(),
@@ -99,6 +99,20 @@ pub(crate) fn archived_place(project: &str, other_chats: usize) -> String {
     match other_chats {
         0 => project.to_owned(),
         others => format!("{project} · {} chats", others + 1),
+    }
+}
+
+pub(crate) fn confirm_delete_label(other_chats: usize) -> String {
+    match other_chats {
+        0 => "Confirm delete".to_owned(),
+        others => format!("Delete {} chats", others + 1),
+    }
+}
+
+pub(crate) fn deleted_message(chats: usize) -> String {
+    match chats {
+        1 => "Chat deleted permanently".to_owned(),
+        chats => format!("{chats} chats deleted permanently"),
     }
 }
 
@@ -130,33 +144,24 @@ pub(crate) fn delete_archived_chat_confirmed(
     cx: &mut App,
 ) {
     let runtime = state.read(cx).runtime.clone();
-    let project_id = pid.to_owned();
-    let chat_id = cid.to_owned();
+    let (project_id, chat_id) = (pid.to_owned(), cid.to_owned());
     let st = state.clone();
     cx.spawn(async move |cx| {
-        let del_pid = project_id.clone();
-        let del_cid = chat_id.clone();
         let result = cx
             .background_executor()
-            .spawn(async move { runtime.delete_archived_chat(&del_pid, &del_cid) })
+            .spawn(async move { runtime.delete_archived_chat(&project_id, &chat_id) })
             .await;
         cx.update(|cx| {
             st.update(cx, |s, cx| {
                 match result {
-                    Ok(()) => {
-                        s.purge_chat_ephemeral_state(&chat_id, cx);
-                        s.prune_chat_from_history(&chat_id);
-                        s.clear_review_if_chat(&chat_id);
-                        if s.undo_archive
-                            .as_ref()
-                            .is_some_and(|u| u.chat_id == chat_id)
-                        {
-                            s.undo_archive = None;
-                        }
-                        s.reload_bootstrap();
-                        s.push_toast("Chat deleted permanently", false);
+                    Ok(deleted) => {
+                        s.forget_deleted_chats(&deleted, cx);
+                        s.push_toast(deleted_message(deleted.len()), false);
                     }
-                    Err(err) => s.push_toast(format!("Delete failed: {err}"), true),
+                    Err(err) => {
+                        s.reload_bootstrap();
+                        s.push_toast(format!("Delete failed: {err}"), true);
+                    }
                 }
                 cx.notify();
             });
@@ -172,28 +177,12 @@ pub(crate) fn remove_project_with_cleanup(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
-        let chat_ids: Vec<String> = s
-            .projects
-            .iter()
-            .find(|p| p.id == pid)
-            .map(|p| {
-                p.rail_chats
-                    .iter()
-                    .map(|c| c.id.clone())
-                    .chain(p.rail_archived.iter().map(|c| c.id.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
         match s.runtime.database().clean_up(pid, CleanupScope::Project) {
             Ok(out) => {
+                s.forget_deleted_chats(&out.deleted, cx);
                 if let Some(reason) = out.refusal {
                     s.push_toast(format!("Remove incomplete: {reason}"), true);
                 } else {
-                    for cid in &chat_ids {
-                        s.purge_chat_ephemeral_state(cid, cx);
-                        s.prune_chat_from_history(cid);
-                        s.clear_review_if_chat(cid);
-                    }
                     s.prune_project_editor_state(pid);
                     let _ = s.runtime.settings().clear_agent_chat_split(pid);
                     if s.undo_archive.as_ref().is_some_and(|u| u.project_id == pid) {

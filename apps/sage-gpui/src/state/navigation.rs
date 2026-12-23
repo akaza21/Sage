@@ -258,31 +258,6 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        self.cancel_dictation_for_chat(chat_id, cx);
-        self.discard_pending_send(chat_id);
-        self.queued_prompts.remove(chat_id);
-        self.chat_selections.remove(chat_id);
-        self.composer_attachments.remove(chat_id);
-        for mut chip in self
-            .composer_context_chips
-            .remove(chat_id)
-            .into_iter()
-            .flatten()
-        {
-            super::composer_chips::drop_chip_thumbnails(&mut chip, cx);
-        }
-        self.restored_drafts.remove(chat_id);
-        self.composer_drafts.remove(chat_id);
-        self.composer_plan_modes.remove(chat_id);
-        self.pinned_requests.remove(chat_id);
-        self.html_thumb_cache.purge_chat(chat_id, cx);
-        self.prune_chat_from_history(chat_id);
-        if self.done_chat_ids.remove(chat_id) {
-            let _ = self.runtime.set_chat_done(chat_id, false);
-        }
-    }
-
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {
         if let Some(undo) = self.undo_archive.take() {
             match self.runtime.restore_chat(&undo.project_id, &undo.chat_id) {

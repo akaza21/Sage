@@ -23,6 +23,8 @@ pub struct ArchivedThreadChat {
 }
 
 pub trait ChatArchiveStore {
+    fn open_thread(&self, project: &str, chat: &str) -> AppResult<Vec<ArchivedThreadChat>>;
+
     fn archive_chat(&self, request: &ChatLifecycleRequest) -> AppResult<Vec<ArchivedThreadChat>>;
 
     fn restore_chat(&self, request: &ChatLifecycleRequest) -> AppResult<()> {
@@ -42,6 +44,10 @@ pub trait ChatArchiveStore {
 }
 
 impl ChatArchiveStore for Database {
+    fn open_thread(&self, project: &str, chat: &str) -> AppResult<Vec<ArchivedThreadChat>> {
+        open_thread_chats(&self.connection(), project, chat)
+    }
+
     fn archive_chat(&self, request: &ChatLifecycleRequest) -> AppResult<Vec<ArchivedThreadChat>> {
         crate::side_chat_storage::refuse_persistence(&self.connection(), &request.chat_id)?;
         validate_chat_identifier("Project ID", &request.project_id)?;
@@ -124,11 +130,11 @@ impl ChatArchiveStore for Database {
 }
 
 fn open_thread_chats(
-    transaction: &rusqlite::Transaction<'_>,
+    connection: &rusqlite::Connection,
     project: &str,
     chat: &str,
 ) -> AppResult<Vec<ArchivedThreadChat>> {
-    transaction
+    connection
         .prepare(
             "WITH RECURSIVE side_threads(chat_id,main_chat_id) AS MATERIALIZED (
                SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs

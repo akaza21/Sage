@@ -156,7 +156,7 @@ impl WorkbenchState {
         self.active_voice_target().is_some() && !self.voice_state.stopping
     }
 
-    pub(super) fn cancel_dictation_for_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_dictation_for_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         match self.active_voice_target() {
             Some(VoiceTarget::Composer { chat_key }) if chat_key == chat_id => {
                 self.stop_voice_dictation_with_mode(false, cx);

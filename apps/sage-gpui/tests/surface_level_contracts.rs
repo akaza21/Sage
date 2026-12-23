@@ -1861,11 +1861,31 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
     bench.open_threads();
     assert_eq!(in_thread(&mut bench), Some(3));
 
+    bench.rt.archive_chat(&project_id, "t-2").unwrap();
     bench.rt.archive_chat(&project_id, "t-1").unwrap();
-    bench.rt.delete_archived_chat(&project_id, "t-1").unwrap();
-    let is_left = |id: &str| sage_acp_store::chat_exists(bench.rt.database(), id).unwrap();
-    assert_eq!(["t-1", "t-2", &kept].map(is_left), [false; 3]);
-    assert!(is_left(&archived_before) && is_left("t-3"));
+    let left = |bench: &Bench<'_>| {
+        ["t-1", "t-2", &kept, &archived_before, "t-3"]
+            .map(|id| sage_acp_store::chat_exists(bench.rt.database(), id).unwrap())
+    };
+    let refused = bench.rt.delete_archived_chat(&project_id, "t-1");
+    assert!(refused.is_err(), "its fork was archived by itself");
+    assert_eq!(left(&bench), [true; 5]);
+
+    bench.rt.restore_chat(&project_id, "t-1").unwrap();
+    bench.rt.restore_chat(&project_id, "t-2").unwrap();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_composer_draft(&kept, "not sent yet".into(), cx);
+    });
+    archive_thread(&mut bench);
+    let draft = |s: &WorkbenchState| s.composer_drafts.get(&kept).cloned();
+    assert_eq!(bench.read(draft).as_deref(), Some("not sent yet"));
+    bench.click("surface-rail-recents");
+    bench.press("end");
+    bench.press("enter");
+    bench.click("surface-delete-t-1");
+    bench.click("archive-delete-t-1-ok");
+    assert_eq!(left(&bench), [false, false, false, true, true]);
+    assert_eq!(bench.read(draft), None);
 }
 
 #[gpui::test]

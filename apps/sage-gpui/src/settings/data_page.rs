@@ -282,11 +282,7 @@ impl SettingsView {
                 match res {
                     Ok(deleted) => {
                         this.state.update(cx, |s, cx| {
-                            for chat_id in &deleted {
-                                s.purge_chat_ephemeral_state(chat_id, cx);
-                            }
-                            s.reload_bootstrap();
-                            cx.notify();
+                            s.forget_deleted_chats(&deleted, cx);
                         });
                         let deleted = deleted.len();
                         let msg = format!(

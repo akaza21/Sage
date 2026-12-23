@@ -2067,12 +2067,17 @@ fn image_of(state: &mut WorkbenchState, megabytes: usize) -> ComposerAttachment 
 #[gpui::test]
 fn sending_does_not_wait_for_a_busy_settings_file(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Threads);
+    let side_thread = bench.rt.create_side_thread(&bench.project, &bench.chats[1]);
+    bench.chats[0] = side_thread.unwrap();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     bench.type_in(0, "ship it");
     let (outside, dir) =
         change_settings_file(&bench, "BEGIN; UPDATE kept.unsent_work SET body=body;");
     let start = std::time::Instant::now();
     bench.send(0, "ship it");
     assert!(start.elapsed() < Duration::from_secs(1), "the window waits");
+    let refused = bench.rt.archive_chat(&bench.project, &bench.chats[1]);
+    assert!(refused.is_err(), "a side thread is still sending");
     let connection = outside.database().write_connection().unwrap();
     connection.execute_batch("ROLLBACK").unwrap();
     drop(connection);
