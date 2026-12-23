@@ -3100,9 +3100,9 @@ const rl = readline.createInterface({{ input: process.stdin, crlfDelay: Infinity
 rl.on('line', (line) => {{
   if (!line.trim()) return;
   const msg = JSON.parse(line);
+  const mode = fs.readFileSync(modePath, 'utf8').trim();
   fs.appendFileSync(logPath, JSON.stringify({{ method: msg.method, params: msg.params }}) + '\n');
   if (msg.id === undefined) return;
-  const mode = fs.readFileSync(modePath, 'utf8').trim();
   if (mode === 'silent') {{
     spawn(process.execPath, ['-e', 'setTimeout(() => {{}}, 20000)'], {{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }}).unref();
     return;
@@ -3161,7 +3161,7 @@ rl.on('line', (line) => {{
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
   }} else if (msg.method === 'turn/interrupt' && mode !== 'ignores_stop') {{
     send({{ id: msg.id, result: {{}} }});
-    send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: 'interrupted' }} }} }});
+    send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: mode === 'finishes' ? 'completed' : 'interrupted' }} }} }});
   }} else if (msg.method === 'turn/steer') {{
     send({{ id: msg.id, result: {{ turnId: msg.params.expectedTurnId }} }});
   }} else {{
@@ -3758,6 +3758,36 @@ fn stopping_while_the_models_are_read_does_not_hold_up_the_next_message() {
     rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
     codex.wait_turn_complete(&rt, &project, &chat, 1);
     let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn a_stop_as_the_answer_starts_or_ends_shows_as_stopped_and_loses_nothing() {
+    for (mode, next) in [("finishes", "next"), ("ignores_stop", "half an")] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        codex.start_unfinished_turn(&rt, &project, &chat);
+        let turn = rt.load_chat_page(&project, &chat).unwrap().turns.as_slice()[0].clone();
+        std::fs::write(codex.mode_file(), mode).unwrap();
+        rt.cancel_turn_async(
+            project.clone(),
+            chat.clone(),
+            turn.session_id.as_str().into(),
+            turn.id.as_str().into(),
+            "codex-app-server".into(),
+        );
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "next"));
+        let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+        let stopped = &page.turns.as_slice()[1];
+        assert_eq!(
+            stopped.terminal_reason.as_ref().map(|reason| reason.kind),
+            Some(sage_acp_protocol::lifecycle::TurnTerminalReason::CancelledByUser)
+        );
+        let sent = codex.sent_turns()[2]["input"][0]["text"].to_string();
+        assert!(sent.contains(next), "{mode}: {sent}");
+        let _ = std::fs::remove_dir_all(&codex.base);
+    }
 }
 
 #[test]
