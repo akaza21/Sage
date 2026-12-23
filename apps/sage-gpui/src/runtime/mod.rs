@@ -397,14 +397,6 @@ impl BackendRuntime {
         self.inner.tokio.clone()
     }
 
-    pub fn synced_acp_project_id(&self) -> Option<String> {
-        self.inner
-            .last_acp_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
         let harnesses = &self.inner.harnesses;
         let mut snapshot = self

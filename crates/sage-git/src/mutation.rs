@@ -16,7 +16,7 @@ pub async fn mutate_file(
     resource: &ResourceRef,
     action: GitFileMutationAction,
 ) -> AppResult<()> {
-    mutate_file_with_timeout(workspace, resource, action, budget::MUTATION).await
+    mutate_file_with_timeout(workspace, resource, action, budget::mutation(action)).await
 }
 
 pub(crate) async fn mutate_file_with_timeout(

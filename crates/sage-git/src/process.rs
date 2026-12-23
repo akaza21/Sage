@@ -196,6 +196,9 @@ fn configured_command(
     for s in BASE_CFG.split(' ').chain(submodule_isolation::CONFIG) {
         command.args(["-c", s]);
     }
+    if cfg!(windows) {
+        command.args(["-c", "core.fscache=true"]);
+    }
     for s in repository
         .into_iter()
         .flat_map(repository_config::AdmittedRepository::config_overrides)
