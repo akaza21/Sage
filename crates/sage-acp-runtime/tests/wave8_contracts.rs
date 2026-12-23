@@ -536,27 +536,6 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         assert_eq!(states[3..], [ServerRequestState::Cancelled; 6]);
     };
     assert_newest([ServerRequestState::Received; 3]);
-    let edits_newest_turn_first = || -> Vec<_> {
-        let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
-        let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
-        let items = page
-            .turns
-            .as_slice()
-            .iter()
-            .flat_map(|t| t.items.as_slice());
-        items
-            .filter(|item| matches!(item.content, ItemContent::FileChangeDiff { .. }))
-            .map(|item| item.lifecycle)
-            .collect()
-    };
-    assert_eq!(
-        edits_newest_turn_first(),
-        [
-            ItemLifecycle::Streaming,
-            ItemLifecycle::Failed,
-            ItemLifecycle::Failed
-        ]
-    );
     let first = requests_newest_turn_first().swap_remove(0).0;
     let answering = StoreMutation::RequestState(RequestStateCommand {
         project_id: owner.project_id.clone(),

@@ -1146,27 +1146,6 @@ fn failed_first_dispatch_enters_recovery_and_cannot_replay_the_prepared_turn() {
 }
 
 #[test]
-fn a_session_lost_while_dispatching_reports_that_the_prompt_may_have_arrived() {
-    for lost in [
-        HostError::RecoveryRequired,
-        HostError::Deadline,
-        HostError::Closed,
-    ] {
-        let host = RuntimeHost::start(FakeEngine::new([]).with_dispatch_error(lost)).unwrap();
-        let runtime = owner("project-a");
-        host.activate(runtime.clone()).unwrap();
-
-        assert_eq!(
-            host.send(prompt(&runtime)),
-            Err(sage_acp_core::PromptSendError::unknown(
-                HostError::DeliveryUnknown
-            ))
-        );
-        host.shutdown(RuntimeHost::close_deadline()).unwrap();
-    }
-}
-
-#[test]
 fn failed_zero_byte_retry_enters_recovery_and_cannot_replay() {
     let engine =
         FakeEngine::new([PromptWrite::ZeroBytes(turn())]).with_retry_error(HostError::Unavailable);

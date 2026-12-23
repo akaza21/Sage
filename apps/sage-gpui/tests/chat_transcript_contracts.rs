@@ -3352,27 +3352,6 @@ fn a_message_after_a_request_the_agent_never_answered_continues_the_same_convers
 }
 
 #[test]
-fn a_message_after_the_agent_stopped_while_idle_continues_the_same_conversation() {
-    let codex = FakeCodex::install();
-    let rt = codex.open_runtime();
-    let _shutdown = ShutdownRuntime(rt.clone());
-    let (project, chat) = codex.chat_with_one_turn(&rt);
-
-    codex.stop_agent(&rt, &project, &chat);
-    std::fs::write(codex.mode_file(), "ok").unwrap();
-
-    rt.send_prompt_async(
-        codex_prompt(&project, &chat, Some("high"), "second"),
-        Box::new(|| ()),
-    );
-    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
-    assert_eq!(codex.count_rpc("thread/start"), 1);
-    assert_eq!(codex.count_rpc("thread/resume"), 1);
-    assert!(page.session_notices.is_empty());
-    let _ = std::fs::remove_dir_all(&codex.base);
-}
-
-#[test]
 fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_conversation() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();

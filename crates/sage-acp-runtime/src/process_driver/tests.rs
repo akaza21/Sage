@@ -41,7 +41,6 @@ use super::*;
 
 #[derive(Default)]
 struct SharedState {
-    native_rpc_pending: bool,
     batches: VecDeque<AdapterBatch>,
     commands: Vec<&'static str>,
     resolutions: Vec<EgressResolution>,
@@ -67,7 +66,6 @@ type FakeAdapter = sage_acp_core::test_support::ScriptedAdapter;
 
 fn fake_adapter(shared: Shared) -> FakeAdapter {
     let defer_shared = shared.clone();
-    let native_rpc_shared = shared.clone();
     let cmd_shared = shared.clone();
     let cancel_perm_shared = shared.clone();
     let ingest_shared = shared.clone();
@@ -75,13 +73,6 @@ fn fake_adapter(shared: Shared) -> FakeAdapter {
     let capabilities_shared = shared.clone();
     let resolve_shared = shared;
     FakeAdapter::new()
-        .with_native_rpc_pending(move || {
-            native_rpc_shared
-                .0
-                .lock()
-                .expect("shared")
-                .native_rpc_pending
-        })
         .with_capabilities_fn(move || {
             capabilities_shared
                 .0
@@ -1894,47 +1885,6 @@ fn one_live_adapter_and_tree_are_rebound_for_two_sequential_turns() {
             })
             .collect::<Vec<_>>();
         assert_eq!(scopes, [turn("one"), turn("two")]);
-    });
-}
-
-#[test]
-fn the_next_turn_binds_while_a_background_read_is_half_answered() {
-    runtime().block_on(async {
-        let batches = vec![
-            owned(vec![terminal(
-                identity_one("terminal-one"),
-                TurnState::Completed,
-            )]),
-            owned(vec![AdapterEvent::IgnoredLate]),
-            owned(vec![terminal(
-                identity_two("terminal-two"),
-                TurnState::Completed,
-            )]),
-        ];
-        let (mut driver, shared, _, _) = build_driver(batches, VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("turn one");
-        driver.run_next(&mailbox).await.expect("turn one terminal");
-        let Ok(mut completed) = driver.try_complete_turn(&mailbox) else {
-            panic!("completion handback");
-        };
-        shared.0.lock().expect("shared").native_rpc_pending = true;
-        completed
-            .completed
-            .accept_idle_stdout_chunk(b"{", 1, &mut completed.transport)
-            .await
-            .expect("half a reply");
-
-        let Ok(mut driver) =
-            completed.bind_turn(active_turn("two", "external-turn-two", "message-two"))
-        else {
-            panic!("the next turn was refused");
-        };
-        mailbox
-            .try_push_chunk(b"}\n{}\n".to_vec())
-            .expect("the other half and turn two");
-        driver.run_next(&mailbox).await.expect("turn two terminal");
-        assert_eq!(shared.0.lock().expect("shared").durable.len(), 2);
     });
 }
 

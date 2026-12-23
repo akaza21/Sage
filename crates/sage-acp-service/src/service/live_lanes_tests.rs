@@ -525,31 +525,17 @@ fn send_on_a_failing_session(failure: SessionFailure) -> CodexSessionError {
 }
 
 #[test]
-fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sent_again() {
-    assert!(matches!(
-        send_on_a_failing_session(SessionFailure::ReadBeforeSend),
-        CodexSessionError::Recovery
-    ));
-}
-
-#[test]
-fn a_message_whose_process_ended_before_the_write_can_be_sent_again() {
-    assert!(matches!(
-        send_on_a_failing_session(SessionFailure::ProcessGoneBeforeWrite),
-        CodexSessionError::Recovery
-    ));
-}
-
-#[test]
-fn a_message_on_a_session_that_already_failed_can_be_sent_again() {
-    assert!(matches!(
-        send_on_a_failing_session(SessionFailure::AlreadyFailed),
-        CodexSessionError::Recovery
-    ));
-}
-
-#[test]
-fn a_message_lost_while_sending_stops_running_and_may_have_been_delivered() {
+fn a_message_on_a_failing_session_stops_running_and_says_if_it_may_have_arrived() {
+    for failure in [
+        SessionFailure::ReadBeforeSend,
+        SessionFailure::ProcessGoneBeforeWrite,
+        SessionFailure::AlreadyFailed,
+    ] {
+        assert!(matches!(
+            send_on_a_failing_session(failure),
+            CodexSessionError::Recovery
+        ));
+    }
     assert!(matches!(
         send_on_a_failing_session(SessionFailure::LostWhileSending),
         CodexSessionError::DeliveryUnknown

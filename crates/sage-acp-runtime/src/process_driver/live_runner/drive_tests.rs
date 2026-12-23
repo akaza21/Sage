@@ -48,14 +48,6 @@ fn request() -> AdapterEgress {
     )
 }
 
-fn first_message_survives_a_read(
-    before_prepare: &[u8],
-    before_dispatch: &[u8],
-    after_dispatch: &[u8],
-) {
-    first_message_survives(false, [before_prepare, before_dispatch, after_dispatch]);
-}
-
 fn first_message_survives(
     settings_rejected: bool,
     [before_prepare, before_dispatch, after_dispatch]: [&[u8]; 3],
@@ -254,26 +246,14 @@ fn first_message_survives(
 }
 
 #[test]
-fn a_first_message_is_sent_while_a_background_read_is_unanswered() {
-    first_message_survives_a_read(b"", b"", b"{\"id\":1}\n");
-}
-
-#[test]
-fn a_first_message_is_sent_after_a_background_read_answers_between_prepare_and_dispatch() {
-    first_message_survives_a_read(b"", b"{\"id\":1}\n", b"");
-}
-
-#[test]
-fn a_first_message_is_sent_while_a_background_read_is_half_answered() {
-    first_message_survives_a_read(b"", b"{\"id\"", b":1}\n");
-}
-
-#[test]
-fn a_first_message_is_sent_when_a_background_read_was_half_answered_before_preparing() {
-    first_message_survives_a_read(b"{\"id\"", b"", b":1}\n");
-}
-
-#[test]
-fn a_first_message_is_sent_after_a_settings_change_is_rejected_between_prepare_and_dispatch() {
-    first_message_survives(true, [b"", b"{\"id\":1}\n", b""]);
+fn a_first_message_is_sent_while_a_read_or_a_settings_change_is_under_way() {
+    for (settings_rejected, reply) in [
+        (false, [&b""[..], b"", b"{\"id\":1}\n"]),
+        (false, [b"", b"{\"id\":1}\n", b""]),
+        (false, [b"", b"{\"id\"", b":1}\n"]),
+        (false, [b"{\"id\"", b"", b":1}\n"]),
+        (true, [b"", b"{\"id\":1}\n", b""]),
+    ] {
+        first_message_survives(settings_rejected, reply);
+    }
 }

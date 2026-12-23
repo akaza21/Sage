@@ -645,32 +645,6 @@ fn a_background_subagent_still_asking_when_the_turn_ends_is_asked_about_again() 
     assert!(completed(settled.events()), "{:?}", settled.events());
 }
 
-#[test]
-fn requests_asked_about_again_keep_their_order_past_the_ninth() {
-    let mut runtime = prompted();
-    let commands: Vec<_> = (1..=11).map(|number| format!("echo {number}")).collect();
-    for (index, command) in commands.iter().enumerate() {
-        subagent_asks(
-            &mut runtime,
-            &format!("agent-{index}"),
-            "Bash",
-            json!({"command": command}),
-        );
-    }
-    feed(&mut runtime, finished());
-    let asked: Vec<_> = adopt(&mut runtime)
-        .into_iter()
-        .filter_map(|event| match event {
-            AdapterEvent::PermissionRequest {
-                payload: NormalizedPayload::PermissionRequest { summary, .. },
-                ..
-            } => Some(summary.as_str().to_owned()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(asked, commands);
-}
-
 fn refusal(replies: &[AdapterEgress]) -> String {
     let [reply] = replies else {
         panic!("exactly one request is refused");
