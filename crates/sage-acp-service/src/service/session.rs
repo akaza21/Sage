@@ -374,6 +374,7 @@ fn validate_session_identity(
 }
 
 mod access_recycle;
+pub(in crate::service) use access_recycle::run_async_in_place;
 mod head_continuation;
 mod switch;
 pub(super) use head_continuation::{next_runtime_epoch, store_error};

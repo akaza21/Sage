@@ -168,8 +168,9 @@ impl ChildRunner for GpuiChildRunner {
 
     fn cancel(&self, owner: ChildOwnerRef) -> Result<(), RunnerError> {
         let rt = self.upgrade()?;
-        let _ = rt.cancel_pending_send(&owner.chat_id);
-        if let Some((session_id, turn_id, binding_id)) =
+        if rt.is_send_in_flight(&owner.chat_id) {
+            rt.cancel_pending_send(&owner.chat_id);
+        } else if let Some((session_id, turn_id, binding_id)) =
             rt.open_turn(&owner.project_id, &owner.chat_id)
         {
             let _ = rt.cancel_turn(

@@ -320,7 +320,7 @@ fn fresh_projection_revision(
         .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Intent))
 }
 
-fn run_async_in_place<F>(future: F) -> F::Output
+pub(in crate::service) fn run_async_in_place<F>(future: F) -> F::Output
 where
     F: std::future::Future + Send,
     F::Output: Send,

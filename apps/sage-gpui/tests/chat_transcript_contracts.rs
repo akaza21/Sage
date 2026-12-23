@@ -3816,6 +3816,7 @@ fn stopping_while_the_models_are_read_does_not_hold_up_the_next_message() {
 #[test]
 fn a_stop_while_the_agent_starts_again_leaves_nothing_running() {
     for (mode, reached) in [
+        ("ok", ""),
         ("slow_resume", "thread/resume"),
         ("slow_start", "turn/start"),
         ("busy", "turn/start"),
@@ -3829,7 +3830,10 @@ fn a_stop_while_the_agent_starts_again_leaves_nothing_running() {
         std::fs::write(codex.mode_file(), mode).unwrap();
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "stopped"));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while codex.count_rpc(reached) == before || mode == "busy" && rt.is_send_in_flight(&chat) {
+        std::thread::sleep(Duration::from_millis(1));
+        while mode != "ok" && codex.count_rpc(reached) == before
+            || mode == "busy" && rt.is_send_in_flight(&chat)
+        {
             assert!(Instant::now() < deadline, "{mode}: the agent starts again");
             std::thread::sleep(Duration::from_millis(5));
         }
