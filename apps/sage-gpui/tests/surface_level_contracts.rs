@@ -899,6 +899,19 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
         Some(("t-2".into(), other.clone()))
     );
 
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.open_chat_in_agent(&other, "t-2".into(), cx));
+        s.move_thread(&other, &project_id, "repo", &side_thread, cx);
+    });
+    bench.settle();
+    let active_project = |s: &WorkbenchState| s.active_project.as_ref().map(|p| p.id.clone());
+    assert_eq!(bench.read(active_project), Some(other.clone()));
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()).as_deref(),
+        Some("t-2")
+    );
+    bench.press(label("cmd-1", "ctrl-1"));
+
     bench.click("surface-rail-recents");
     bench.click("surface-more-t-2");
     bench.click("threads-menu-rename");

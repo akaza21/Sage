@@ -46,23 +46,26 @@ impl WorkbenchState {
             move |runtime| runtime.move_chat(&source, &target, &moved_id),
             move |state, moved, cx| match moved {
                 Ok(()) => {
-                    let mut moved = vec![thread_id];
-                    if let Some(row) = state.thread_of_chat(&moved[0]) {
-                        moved.clone_from(&row.chat_ids);
-                    }
+                    let row = state.thread_of_chat(&thread_id);
+                    let row = row.filter(|row| row.thread.thread_id == thread_id);
+                    let moved = row.map_or_else(|| vec![thread_id], |row| row.chat_ids.clone());
                     for chat_id in &moved {
                         state.clear_project_split_if_contains(&from, chat_id);
                     }
                     let active = state.active_chat_id.clone();
                     let active = active.filter(|chat_id| moved.contains(chat_id));
                     state.keep_new_thread_project();
-                    if active.is_some() && state.window_mode != WorkbenchWindowMode::Agent {
-                        state.reload_bootstrap_selecting(active);
-                    } else {
-                        state.reload_bootstrap();
-                        if let Some(chat_id) = active {
+                    let project = state.active_project.as_ref().map(|open| open.id.clone());
+                    match (active, project) {
+                        (Some(chat_id), _) if state.window_mode == WorkbenchWindowMode::Agent => {
+                            state.reload_bootstrap();
                             state.select_chat_in_project(&to, chat_id, cx);
                         }
+                        (None, Some(project)) => match state.runtime.switch_project(&project) {
+                            Ok(unmoved) => state.apply_bootstrap_snapshot(unmoved, None),
+                            Err(_) => state.reload_bootstrap(),
+                        },
+                        (active, _) => state.reload_bootstrap_selecting(active),
                     }
                     state.push_toast(format!("Moved to {name}"), false);
                 }
