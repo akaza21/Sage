@@ -21,6 +21,11 @@ const CHANGE_BUTTONS_RIGHT_PX: f32 = 10.0;
 pub(super) const CHANGE_BUTTONS_SPACE_PX: f32 = 64.0;
 pub(super) const CHANGE_BUTTONS_GROUP: &str = "diff-change-buttons";
 
+pub(super) enum Undo {
+    Change(Vec<DiffLine>),
+    File,
+}
+
 fn action_label(action: BlockAction) -> &'static str {
     match action {
         BlockAction::Stage => "Stage Block",
@@ -182,6 +187,10 @@ impl DiffTabView {
             self.use_change(lines, action, cx);
             return;
         }
+        self.ask_to_undo(Undo::Change(lines), window, cx);
+    }
+
+    pub(super) fn ask_to_undo(&mut self, undo: Undo, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
             .read(cx)
@@ -195,7 +204,7 @@ impl DiffTabView {
             );
             return;
         }
-        self.confirm_undo = Some(lines);
+        self.confirm_undo = Some(undo);
         self.question_focus.focus(window, cx);
         cx.notify();
     }
@@ -218,13 +227,36 @@ impl DiffTabView {
         });
     }
 
+    fn discard_file(&mut self, cx: &mut Context<Self>) {
+        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
+        self.run_git("Discarded changes in", cx, move |runtime| {
+            runtime.git_discard_paths(
+                &project_id,
+                &resource.root_id,
+                std::slice::from_ref(&resource),
+            )
+        });
+    }
+
     pub(super) fn render_undo_question(
         &self,
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let first = self.confirm_undo.as_ref()?.first()?;
-        let line = first.new_line.or(first.old_line).unwrap_or(1);
+        let (question, answer) = match self.confirm_undo.as_ref()? {
+            Undo::Change(lines) => {
+                let first = lines.first()?;
+                let line = first.new_line.or(first.old_line).unwrap_or(1);
+                (
+                    format!("Undo the change at line {line}? This cannot be taken back."),
+                    "Revert Block",
+                )
+            }
+            Undo::File => (
+                "Discard all unstaged changes in this file? This cannot be taken back.".to_owned(),
+                "Discard Changes",
+            ),
+        };
         let eid = cx.entity_id();
         let buttons = h_flex()
             .gap_1()
@@ -234,11 +266,15 @@ impl DiffTabView {
                     .debug_selector(|| "diff-undo-confirm".into())
                     .xsmall()
                     .danger()
-                    .label("Revert Block")
+                    .label(answer)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(lines) = this.confirm_undo.take() {
-                            this.focus.focus(window, cx);
-                            this.use_change(lines, BlockAction::Undo, cx);
+                        this.focus.focus(window, cx);
+                        match this.confirm_undo.take() {
+                            Some(Undo::Change(lines)) => {
+                                this.use_change(lines, BlockAction::Undo, cx);
+                            }
+                            Some(Undo::File) => this.discard_file(cx),
+                            None => {}
                         }
                     })),
             )
@@ -251,7 +287,7 @@ impl DiffTabView {
             )
             .into_any_element();
         let question = render_calm_banner_strip(
-            format!("Undo the change at line {line}? This cannot be taken back."),
+            question,
             palette.danger.opacity(0.28),
             palette.danger.opacity(0.85),
             buttons,

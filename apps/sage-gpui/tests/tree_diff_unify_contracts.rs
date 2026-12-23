@@ -536,5 +536,18 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
     click(vcx, "diff-undo-confirm");
     assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20, 40]));
     assert_eq!(staged(), text(&[20]));
+
+    refresh_repo(&fx, vcx);
+    click(vcx, "diff-side-by-side");
+    click(vcx, "diff-next-change");
+    vcx.simulate_keystrokes("alt-f5");
+    click(vcx, "diff-discard");
+    vcx.simulate_keystrokes("escape");
+    draw_settle(vcx);
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20, 40]));
+    click(vcx, "diff-discard");
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20]));
+    assert_eq!(staged(), text(&[20]));
     let _ = fs::remove_dir_all(&fx.base);
 }

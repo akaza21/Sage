@@ -15,6 +15,7 @@ pub mod diff_model;
 pub(crate) mod diff_render;
 mod diff_runs;
 pub mod diff_surface;
+pub(crate) mod diff_syntax;
 pub(crate) mod diff_tab;
 pub mod dir_tree;
 pub mod git_rules;
@@ -66,6 +67,7 @@ use crate::terminal::TerminalDock;
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
 pub use self::code_tab_io::resolve_post_save_dirty;
+use self::diff_inline::render_diff_buttons;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::image_tab::ImageTabView;
@@ -281,13 +283,18 @@ impl Render for EditorView {
             .as_deref()
             .and_then(|id| tabs.iter().find(|t| t.id == id).cloned());
         let review_bar = render_review_bar(&self.state, palette, cx);
+        let (body, mut active_meta) = self.active_tab_element(active_tab, palette, window, cx);
+        let diff_buttons = active_id
+            .as_ref()
+            .and_then(|id| self.diff_tabs.get(id).cloned())
+            .map(|view| view.update(cx, |view, cx| render_diff_buttons(view, cx)));
         let tab_strip = render_tab_strip(
             &tabs,
             active_id.as_deref(),
             self.hovered_tab.as_deref(),
             editor_origin.as_ref(),
             &self.state,
-            palette,
+            diff_buttons,
             cx,
         );
         let confirm_banner = self.confirm_close_tab.clone().and_then(|pending_id| {
@@ -295,7 +302,6 @@ impl Render for EditorView {
                 .find(|t| t.id == pending_id)
                 .map(|t| render_close_confirm_banner(pending_id, t.title.clone(), palette, cx))
         });
-        let (body, mut active_meta) = self.active_tab_element(active_tab, palette, window, cx);
         if active_meta.line_col.is_none() {
             active_meta.line_col = Some(self.active_line_col);
         }

@@ -17,6 +17,7 @@ use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
+use super::diff_syntax::DiffSyntax;
 
 const ROWS_ABOVE_CHANGE: usize = 5;
 
@@ -108,6 +109,7 @@ pub(crate) struct DiffSurface {
     /// Right edge of the visible part, measured from the left edge of the scrolled rows.
     pub(crate) visible_right: Rc<Cell<f32>>,
     pub(crate) prepared: Option<PreparedDiff>,
+    pub(crate) syntax: DiffSyntax,
     pub(crate) open_folds: BTreeSet<u32>,
     pub(crate) current_change: Option<usize>,
     pub(crate) list_state: ListState,
@@ -127,6 +129,7 @@ impl DiffSurface {
             viewport_w: Rc::default(),
             visible_right: Rc::default(),
             prepared: None,
+            syntax: DiffSyntax::default(),
             open_folds: BTreeSet::new(),
             current_change: None,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),

@@ -3,24 +3,29 @@
 //! horizontal scroll, line copy/selection, contextual Git actions, and inline comments.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window,
     actions, prelude::*,
 };
-use gpui_component::{ActiveTheme as _, v_flex};
+use gpui_component::highlighter::HighlightTheme;
+use gpui_component::{ActiveTheme as _, Theme, v_flex};
 use sage_core::error::AppResult;
-use sage_domain::editor::{DiffLine, FileDiff};
+use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
-use super::diff_inline::render_diff_toolbar;
+use super::diff_blocks::Undo;
+use super::diff_inline::render_diff_path_line;
 use super::diff_model::PreparedDiff;
 use super::diff_render::{DiffListChrome, render_diff_body};
 use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
+use super::diff_syntax::DiffSyntax;
+use super::git_rules::is_safe_discard;
 use super::tab_strip::open_tab_for_project;
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
@@ -42,13 +47,15 @@ pub(super) struct DiffTabView {
     pub(super) focus: FocusHandle,
     pub(super) question_focus: FocusHandle,
     pub(super) changes_can_be_used_alone: bool,
-    pub(super) confirm_undo: Option<Vec<DiffLine>>,
+    pub(super) file_can_be_discarded: bool,
+    pub(super) confirm_undo: Option<Undo>,
     pub(super) surface: DiffSurface,
     pub(super) busy: bool,
     pub(super) split_mode: bool,
     last_git_rev: u64,
     last_save_rev: u64,
     last_theme_sig: (u8, u8),
+    code_theme: Arc<HighlightTheme>,
     diff_task: Option<Task<()>>,
     git_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -58,6 +65,25 @@ pub(super) struct DiffTabView {
 fn revisions(st: &WorkbenchState) -> (u64, u64, (u8, u8)) {
     let theme = (st.theme as u8, st.dark_preset as u8);
     (st.git_revision, st.editor_save_revision, theme)
+}
+
+type LoadedDiff = (Result<FileDiff, String>, DiffSyntax);
+
+fn load_diff(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+    theme: &HighlightTheme,
+) -> LoadedDiff {
+    let diff = runtime
+        .git_whole_file_diff(project_id, resource, scope)
+        .map_err(|err| err.to_string());
+    let syntax = diff.as_ref().map_or_else(
+        |_| DiffSyntax::default(),
+        |diff| DiffSyntax::of(diff, &resource.relative_path, theme),
+    );
+    (diff, syntax)
 }
 
 impl DiffTabView {
@@ -84,6 +110,11 @@ impl DiffTabView {
                 cx.notify();
             }
         });
+        let code_theme_sub = cx.observe_global::<Theme>(|this, cx| {
+            if this.code_theme != cx.theme().highlight_theme {
+                this.reload(cx);
+            }
+        });
         let mut this = Self {
             state,
             tab_id,
@@ -94,6 +125,7 @@ impl DiffTabView {
             focus: cx.focus_handle(),
             question_focus: cx.focus_handle(),
             changes_can_be_used_alone: false,
+            file_can_be_discarded: false,
             confirm_undo: None,
             surface,
             busy: false,
@@ -101,9 +133,10 @@ impl DiffTabView {
             last_git_rev: git_rev,
             last_save_rev: save_rev,
             last_theme_sig: theme_sig,
+            code_theme: cx.theme().highlight_theme.clone(),
             diff_task: None,
             git_task: None,
-            _subs: vec![comment_sub, state_sub],
+            _subs: vec![comment_sub, state_sub, code_theme_sub],
         };
         this.reload(cx);
         this
@@ -119,13 +152,11 @@ impl DiffTabView {
         }
     }
 
-    pub(super) fn set_split_mode(&mut self, split: bool, cx: &mut Context<Self>) {
-        if self.split_mode != split {
-            self.split_mode = split;
-            self.surface.reset_interaction();
-            self.rebuild_prepared();
-            cx.notify();
-        }
+    pub(super) fn toggle_side_by_side(&mut self, cx: &mut Context<Self>) {
+        self.split_mode = !self.split_mode;
+        self.surface.reset_interaction();
+        self.rebuild_prepared();
+        cx.notify();
     }
 
     pub(super) fn rebuild_prepared(&mut self) {
@@ -162,14 +193,12 @@ impl DiffTabView {
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
         let scope = self.scope;
+        self.code_theme = cx.theme().highlight_theme.clone();
+        let theme = self.code_theme.clone();
         self.diff_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    runtime
-                        .git_whole_file_diff(&pid, &resource, scope)
-                        .map_err(|err| err.to_string())
-                })
+                .spawn(async move { load_diff(&runtime, &pid, &resource, scope, &theme) })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.show_diff(result, cx);
@@ -179,21 +208,23 @@ impl DiffTabView {
         cx.notify();
     }
 
-    fn show_diff(&mut self, diff: Result<FileDiff, String>, cx: &App) {
+    fn show_diff(&mut self, (diff, syntax): LoadedDiff, cx: &App) {
         self.diff_task = None;
         self.diff = Some(diff);
-        self.changes_can_be_used_alone = self
+        self.surface.syntax = syntax;
+        let change = self
             .state
             .read(cx)
             .repositories
             .roots
             .iter()
             .flat_map(|root| &root.changes)
-            .find(|change| change.resource == self.resource)
-            .is_some_and(|change| match self.scope {
-                Some(GitDiffScope::Staged) => change.index_status == "modified",
-                Some(GitDiffScope::Unstaged) | None => change.worktree_status == "modified",
-            });
+            .find(|change| change.resource == self.resource);
+        self.file_can_be_discarded = change.is_some_and(is_safe_discard);
+        self.changes_can_be_used_alone = change.is_some_and(|change| match self.scope {
+            Some(GitDiffScope::Staged) => change.index_status == "modified",
+            Some(GitDiffScope::Unstaged) | None => change.worktree_status == "modified",
+        });
         self.rebuild_prepared();
     }
 
@@ -222,17 +253,14 @@ impl DiffTabView {
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
         let scope = self.scope;
+        let theme = self.code_theme.clone();
         self.busy = true;
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
                     operation(&runtime).map_err(|e| e.to_string())?;
-                    Ok::<_, String>(
-                        runtime
-                            .git_whole_file_diff(&pid, &resource, scope)
-                            .map_err(|e| e.to_string()),
-                    )
+                    Ok::<_, String>(load_diff(&runtime, &pid, &resource, scope, &theme))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -327,6 +355,7 @@ impl Render for DiffTabView {
         let chrome = DiffListChrome {
             hscroll_id: format!("diff-hscroll-{}", self.tab_id).into(),
             bg: Some(palette.card),
+            code_px: 13.0,
             bottom_pad: 0.0,
         };
         let content = render_diff_body(
@@ -355,7 +384,7 @@ impl Render for DiffTabView {
                     this.copy_selected_row(cx);
                 }
             }))
-            .child(render_diff_toolbar(self, palette, cx))
+            .child(render_diff_path_line(self, palette, cx))
             .children(self.render_undo_question(palette, cx))
             .child(content)
     }

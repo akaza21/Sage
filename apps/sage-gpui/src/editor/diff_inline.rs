@@ -1,116 +1,178 @@
-//! Diff toolbar (with `All | Staged | Unstaged` scope toggle), precomputed span renderer, and
-//! notices for `DiffTabView`.
+//! Buttons and path line of a Diff tab, and the code line renderer shared by all diffs.
 
-use gpui::{Action, AnyElement, Context, Entity, Hsla, SharedString, div, prelude::*, px};
+use std::ops::Range;
+
+use gpui::{
+    Action, AnyElement, Context, Entity, HighlightStyle, Hsla, SharedString, StyledText, Window,
+    combine_highlights, div, prelude::*, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::diff::GitDiffScope;
 
+use crate::file_icons::render_file_icon;
 use crate::theme::SagePalette;
+use crate::ui::{copy_and_toast, ghost_icon_button};
 
+use super::diff_blocks::Undo;
+use super::diff_model::DiffLineKind;
 use super::diff_surface::DiffHost;
 use super::diff_tab::{DIFF_EDITOR_KEY_CONTEXT, DiffTabView, NextChange, PreviousChange};
-use crate::ui::{Labeled as _, copy_and_toast, ghost_icon_button};
 
-pub(super) fn render_diff_toolbar(
+fn change_totals(view: &DiffTabView) -> (usize, usize, usize) {
+    view.surface
+        .prepared
+        .as_ref()
+        .map_or((0, 0, 0), |p| (p.additions, p.deletions, p.changes.len()))
+}
+
+/// The buttons of an open Diff tab, shown at the right end of the tab strip.
+pub(super) fn render_diff_buttons(view: &DiffTabView, cx: &mut Context<DiffTabView>) -> AnyElement {
+    let (.., change_count) = change_totals(view);
+    let eid = cx.entity_id();
+    let button =
+        |tag: &'static str,
+         icon: Icon,
+         label: &'static str,
+         run: fn(&mut DiffTabView, &mut Window, &mut Context<DiffTabView>)| {
+            ghost_icon_button((tag, eid), icon, label)
+                .small()
+                .debug_selector(move || tag.into())
+                .size(px(22.0))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    run(this, window, cx);
+                }))
+        };
+    let step = |button: Button, label: &'static str, action: &dyn Action| {
+        button
+            .tooltip_with_action(label, action, Some(DIFF_EDITOR_KEY_CONTEXT))
+            .disabled(change_count == 0)
+    };
+    let previous = button(
+        "diff-previous-change",
+        Icon::new(IconName::ArrowUp),
+        "Previous Change",
+        |this, _, cx| this.step_change(false, cx),
+    );
+    let next = button(
+        "diff-next-change",
+        Icon::new(IconName::ArrowDown),
+        "Next Change",
+        |this, _, cx| this.step_change(true, cx),
+    );
+    let stage = button(
+        "diff-stage",
+        Icon::new(IconName::Plus),
+        "Stage Changes",
+        |this, _, cx| this.mutate_git(true, cx),
+    );
+    let unstage = button(
+        "diff-unstage",
+        Icon::new(IconName::Minus),
+        "Unstage Changes",
+        |this, _, cx| this.mutate_git(false, cx),
+    );
+    let discard = button(
+        "diff-discard",
+        Icon::new(AssetIcon::Undo2),
+        "Discard Changes",
+        |this, window, cx| this.ask_to_undo(Undo::File, window, cx),
+    );
+    let side_by_side = button(
+        "diff-side-by-side",
+        Icon::new(AssetIcon::Columns2),
+        if view.split_mode {
+            "Show Changes Inline"
+        } else {
+            "Show Changes Side by Side"
+        },
+        |this, _, cx| this.toggle_side_by_side(cx),
+    );
+    let open_file = button(
+        "diff-open-file",
+        Icon::new(IconName::FileText),
+        "Open File",
+        |this, _, cx| this.open_file(cx),
+    );
+
+    h_flex()
+        .flex_shrink_0()
+        .px(px(8.0))
+        .gap(px(2.0))
+        .child(step(previous, "Previous Change", &PreviousChange))
+        .child(step(next, "Next Change", &NextChange))
+        .when(view.scope != Some(GitDiffScope::Staged), |row| {
+            row.child(stage.disabled(view.busy))
+        })
+        .when(view.scope != Some(GitDiffScope::Unstaged), |row| {
+            row.child(unstage.disabled(view.busy))
+        })
+        .when(view.scope != Some(GitDiffScope::Staged), |row| {
+            row.child(discard.disabled(view.busy || !view.file_can_be_discarded))
+        })
+        .child(side_by_side.selected(view.split_mode))
+        .child(open_file)
+        .into_any_element()
+}
+
+/// The line under the tab strip: the file's path, its counts, and which changes are shown.
+pub(super) fn render_diff_path_line(
     view: &DiffTabView,
     palette: SagePalette,
     cx: &mut Context<DiffTabView>,
 ) -> AnyElement {
-    let (adds, dels) = view
-        .surface
-        .prepared
-        .as_ref()
-        .map_or((0, 0), |p| (p.additions, p.deletions));
-    let change_count = view
-        .surface
-        .prepared
-        .as_ref()
-        .map_or(0, |p| p.changes.len());
+    let (additions, deletions, _) = change_totals(view);
     let eid = cx.entity_id();
-    let scope_btn = |tag: &'static str, lbl: &'static str, target: Option<GitDiffScope>| {
-        let active = view.scope == target;
-        let btn = Button::new((tag, eid))
-            .xsmall()
-            .label(lbl)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(target, cx)));
-        if active { btn.secondary() } else { btn.ghost() }
-    };
-    let mode_btn = |tag: &'static str, lbl: &'static str, split: bool| {
-        let btn = Button::new((tag, eid))
-            .xsmall()
-            .label(lbl)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_split_mode(split, cx)));
-        if view.split_mode == split {
-            btn.secondary()
-        } else {
-            btn.ghost()
-        }
-    };
-    let step_btn = |tag: &'static str, icon: IconName, label: &'static str, forward: bool| {
-        let action: Box<dyn Action> = if forward {
-            Box::new(NextChange)
-        } else {
-            Box::new(PreviousChange)
-        };
-        ghost_icon_button((tag, eid), icon, label)
-            .tooltip_with_action(label, action.as_ref(), Some(DIFF_EDITOR_KEY_CONTEXT))
-            .debug_selector(move || tag.into())
-            .disabled(change_count == 0)
-            .on_click(cx.listener(move |this, _, _, cx| this.step_change(forward, cx)))
-    };
-    let git_btn = |tag: &'static str, lbl: &'static str, tip: &'static str, stage: bool| {
+    let scope_button = |tag: &'static str, label: &'static str, scope: Option<GitDiffScope>| {
         Button::new((tag, eid))
+            .debug_selector(move || tag.into())
             .xsmall()
             .ghost()
-            .disabled(view.busy)
-            .tooltip(if view.busy {
-                "Updating git status…"
-            } else {
-                tip
-            })
-            .icon(if stage {
-                IconName::Plus
-            } else {
-                IconName::Minus
-            })
-            .label(lbl)
-            .on_click(cx.listener(move |this, _, _, cx| this.mutate_git(stage, cx)))
+            .selected(view.scope == scope)
+            .label(label)
+            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope, cx)))
     };
+    let path = view
+        .state
+        .read(cx)
+        .disambiguated_resource_path(&view.resource);
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let folders = folders.split('/').filter(|folder| !folder.is_empty());
 
     h_flex()
-        .h(px(36.0))
+        .h(px(24.0))
         .w_full()
-        .px_3()
+        .flex_shrink_0()
+        .px(px(12.0))
         .justify_between()
         .gap_2()
         .bg(palette.card)
-        .border_b_1()
-        .border_color(palette.hairline)
+        .text_xs()
+        .text_color(palette.text_muted)
         .child(
             h_flex()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .truncate()
-                        .child(
-                            view.state
-                                .read(cx)
-                                .disambiguated_resource_path(&view.resource),
-                        ),
-                )
+                .gap_1()
+                .children(folders.map(|folder| {
+                    h_flex()
+                        .gap_1()
+                        .min_w_0()
+                        .child(div().truncate().child(folder.to_owned()))
+                        .child(Icon::new(IconName::ChevronRight).size(px(12.0)))
+                }))
+                .child(render_file_icon(name, 13.0, &palette))
+                .child(div().truncate().child(name.to_owned()))
                 .child(stat_pill(
-                    format!("+{adds}"),
+                    format!("+{additions}"),
                     palette.diff_add_bg,
                     palette.success,
                 ))
                 .child(stat_pill(
-                    format!("-{dels}"),
+                    format!("-{deletions}"),
                     palette.diff_del_bg,
                     palette.danger,
                 )),
@@ -119,48 +181,19 @@ pub(super) fn render_diff_toolbar(
             h_flex()
                 .gap_1()
                 .flex_shrink_0()
-                .child(step_btn(
-                    "diff-previous-change",
-                    IconName::ArrowUp,
-                    "Previous Change",
-                    false,
-                ))
-                .child(step_btn(
-                    "diff-next-change",
-                    IconName::ArrowDown,
-                    "Next Change",
-                    true,
-                ))
-                .child(scope_btn("diff-sc-all", "All", None))
-                .child(scope_btn(
+                .child(scope_button("diff-sc-all", "All", None))
+                .child(scope_button(
                     "diff-sc-stg",
                     "Staged",
                     Some(GitDiffScope::Staged),
                 ))
-                .child(scope_btn(
+                .child(scope_button(
                     "diff-sc-uns",
                     "Unstaged",
                     Some(GitDiffScope::Unstaged),
                 ))
-                .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline))
-                .child(mode_btn("diff-unified", "Unified", false))
-                .child(mode_btn("diff-split", "Split", true))
-                .child(git_btn("diff-stage", "Stage", "Stage file", true))
-                .child(git_btn("diff-unstage", "Unstage", "Unstage file", false))
                 .child(
-                    Button::new(("diff-open-file", eid))
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::FileText)
-                        .label("Open File")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
-                )
-                .child(
-                    Button::new(("diff-refresh", eid))
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::RefreshCw)
-                        .labeled("Refresh diff")
+                    ghost_icon_button(("diff-refresh", eid), IconName::RefreshCw, "Refresh diff")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 ),
         )
@@ -180,33 +213,39 @@ pub(super) fn stat_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// Renders precomputed word-diff spans without `.truncate()`, allowing full horizontal scroll.
+/// Renders one line of code with its word emphasis and colors, without `.truncate()`, allowing
+/// full horizontal scroll.
 pub(crate) fn render_prepared_spans(
+    text: &SharedString,
     spans: &[(bool, SharedString)],
+    colors: &[(Range<usize>, HighlightStyle)],
     is_add: Option<bool>,
     palette: SagePalette,
 ) -> AnyElement {
-    let emph_bg = match is_add {
-        Some(true) => emphasis_bg(palette.success),
-        Some(false) => emphasis_bg(palette.danger),
-        None => palette.fill_soft,
+    let emphasis = HighlightStyle {
+        background_color: Some(match is_add {
+            Some(true) => emphasis_bg(palette.success),
+            Some(false) => emphasis_bg(palette.danger),
+            None => palette.fill_soft,
+        }),
+        ..Default::default()
     };
-    h_flex()
+    let mut end = 0;
+    let emphasized = spans.iter().filter_map(|(emphasized, part)| {
+        let start = end;
+        end += part.len();
+        emphasized.then_some((start..end, emphasis))
+    });
+    div()
         .flex_1()
         .min_w_0()
         .px_2()
-        .children(spans.iter().map(|(emph, seg)| {
-            div()
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .text_color(if *emph {
-                    palette.text_primary
-                } else {
-                    palette.text_body
-                })
-                .when(*emph, |d| d.rounded(px(3.0)).bg(emph_bg))
-                .child(seg.clone())
-        }))
+        .whitespace_nowrap()
+        .text_color(palette.text_body)
+        .child(
+            StyledText::new(text.clone())
+                .with_highlights(combine_highlights(emphasized, colors.iter().cloned())),
+        )
         .into_any_element()
 }
 
@@ -240,5 +279,20 @@ pub(super) fn copy_line_chip<V: DiffHost>(
             copy_and_toast(&state, text.clone(), "Copied diff line.", cx);
         })
         .child("Copy")
+        .into_any_element()
+}
+
+pub(super) fn change_sign(kind: DiffLineKind, palette: SagePalette) -> AnyElement {
+    let (sign, color) = match kind {
+        DiffLineKind::Added => ("+", palette.success),
+        DiffLineKind::Removed => ("-", palette.danger),
+        DiffLineKind::Context => ("", palette.text_muted),
+    };
+    div()
+        .w(px(24.0))
+        .text_center()
+        .text_color(color)
+        .flex_shrink_0()
+        .child(sign)
         .into_any_element()
 }

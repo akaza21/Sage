@@ -42,9 +42,10 @@ pub(super) fn render_tab_strip(
     hovered_id: Option<&str>,
     origin: Option<&EditorOriginChat>,
     state: &Entity<WorkbenchState>,
-    palette: SagePalette,
+    buttons: Option<AnyElement>,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
+    let palette = state.read(cx).palette();
     let tab_items = tabs.iter().enumerate().map(|(idx, tab)| {
         let is_active = active_id == Some(tab.id.as_str());
         let is_hovered = hovered_id == Some(tab.id.as_str());
@@ -55,15 +56,8 @@ pub(super) fn render_tab_strip(
                 render_file_icon(&resource.relative_path, 13.0, &palette),
                 *dirty,
             ),
-            EditorTabKind::Diff { .. } => (
-                Icon::new(IconName::Replace)
-                    .size(px(13.0))
-                    .text_color(if is_active {
-                        palette.text_primary
-                    } else {
-                        palette.text_muted
-                    })
-                    .into_any_element(),
+            EditorTabKind::Diff { resource, .. } => (
+                render_file_icon(&resource.relative_path, 13.0, &palette),
                 false,
             ),
             EditorTabKind::Settings => (
@@ -245,6 +239,7 @@ pub(super) fn render_tab_strip(
                 .children(tab_items)
                 .overflow_x_scrollbar(),
         )
+        .children(buttons)
         .into_any_element()
 }
 
