@@ -8,7 +8,6 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
-use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{PullRequestRecord, PullRequestState};
 
 use super::AgentSidebar;
@@ -343,19 +342,7 @@ impl AgentSidebar {
             .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
             .find(|(_, c)| c.id == hid)?;
         let vm = self.rail_statuses.get(&chat.id).copied();
-        let status = if snap.done_ids.contains(&chat.id) {
-            Status::Done
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Failed) {
-            Status::Failed
-        } else if vm.and_then(|v| v.attention).is_some() {
-            Status::NeedsInput
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Interrupted) {
-            Status::Interrupted
-        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
-            Status::Running
-        } else {
-            Status::Review
-        };
+        let status = Status::of_chat(vm, snap.done_ids.contains(&chat.id));
         let h_brand = resolve_chat_brand(chat, &snap.chat_brands, &snap.harnesses);
         let h_name = h_brand
             .and_then(|b| snap.harnesses.iter().find(|h| h.brand == Some(b)))
