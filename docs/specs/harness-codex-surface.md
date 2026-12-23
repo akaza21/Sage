@@ -91,6 +91,7 @@ Verified against `codex app-server generate-json-schema` for `0.177.3` and `crat
 - **Live Models (`0.177.3` `model/list`):** `gpt-6.3-astra` (default, efforts `low`..`persistent`), `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`.
 - **Effort Levels:** Projected directly from each model's `supportedReasoningEfforts` via `sage_binding_codex::launch_effort_option` and `SessionConfig` into composer's cascading `Effort >` submenu.
 - **Access Modes:** Maps `SessionAccessMode` to Codex `approvalPolicy` + `sandboxPolicy` (`read-only`, `workspace-write`, `danger-full-access`) through `sage-acp-service::service::registry::access`.
+- **Windows without a Codex sandbox:** Codex refuses every edit in `workspace-write` with approval `never` when neither `[windows] sandbox` nor a sandbox feature is set in its `config.toml`. Sage then says so in the access menu and once in the chat, and changes no Codex setting. The sentence in the chat shows only while the chat is in that mode and Codex still refuses.
 
 ---
 

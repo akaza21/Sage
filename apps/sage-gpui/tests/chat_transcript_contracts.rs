@@ -3171,6 +3171,11 @@ rl.on('line', (line) => {{
 
         let codex_home = base.join("codex-home");
         std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::write(
+            codex_home.join("config.toml"),
+            "[windows]\nsandbox = \"unelevated\"\n",
+        )
+        .unwrap();
         Self { base, codex_bin }
     }
 
@@ -3864,6 +3869,19 @@ fn show_one_turn(
     contents: Vec<ItemContent>,
     collapse: bool,
 ) -> (std::path::PathBuf, &mut gpui::VisualTestContext) {
+    let (base, rt, page) = one_turn_page(state, contents);
+    let (_, vcx) = show_chat(cx, rt, page, collapse);
+    (base, vcx)
+}
+
+fn one_turn_page(
+    state: TurnState,
+    contents: Vec<ItemContent>,
+) -> (
+    std::path::PathBuf,
+    BackendRuntime,
+    sage_acp_store::AcpChatPage,
+) {
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
     let base = std::env::temp_dir().join(format!("sage-one-turn-{}", Uuid::new_v4()));
@@ -3924,6 +3942,19 @@ fn show_one_turn(
         }],
     )
     .unwrap();
+    (base, rt, page)
+}
+
+fn show_chat(
+    cx: &mut TestAppContext,
+    rt: BackendRuntime,
+    page: sage_acp_store::AcpChatPage,
+    collapse: bool,
+) -> (
+    gpui::Entity<sage_gpui::state::WorkbenchState>,
+    &mut gpui::VisualTestContext,
+) {
+    let cid = page.chat_id.as_str().to_owned();
     let mut cache = ChatViewModelCache::new();
     let view = cache.apply_page(&page).clone();
 
@@ -3944,7 +3975,7 @@ fn show_one_turn(
     let (_host, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
     settle(vcx);
-    (base, vcx)
+    (state, vcx)
 }
 
 fn settle(vcx: &mut gpui::VisualTestContext) {
@@ -4056,4 +4087,65 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
         }
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+#[gpui::test]
+fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAppContext) {
+    use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
+
+    let said = ItemContent::UserPrompt {
+        text: SafeText::new("text", "add a file").unwrap(),
+    };
+    let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![said]);
+    let chat = page.chat_id.as_str().to_owned();
+    page.session_notices = vec![SessionNotice {
+        identity: None,
+        level: SessionNoticeLevel::Warning,
+        diagnostic: false,
+        text: sage_acp_protocol::contract::RequiredText::new(
+            "notice",
+            sage_acp_core::CODEX_REFUSES_EDITS,
+        )
+        .unwrap(),
+        source: None,
+        usage_limit: None,
+    }];
+    let (state, vcx) = show_chat(cx, rt, page, false);
+    let mut show = |mode, edits: &str, plan| {
+        let modes = [
+            (M::ReadOnly, ""),
+            (M::WorkspaceWrite, edits),
+            (M::FullAccess, ""),
+        ];
+        let modes = modes.map(|(id, description)| AccessModeCapability {
+            id,
+            label: String::new(),
+            description: description.into(),
+            session_mode_id: None,
+            fallback: false,
+        });
+        let codex = serde_json::json!({
+            "id":"codex","name":"Codex","description":"","installState":"available",
+            "source":"curated","transport":"acp","bindingId":"codex-app-server",
+            "accountModelDiscovery":false,"accessModes":modes,"versionChecking":false
+        });
+        state.update(vcx, |s, cx| {
+            s.harnesses = vec![serde_json::from_value(codex).unwrap()];
+            s.composer_plan_modes.insert(chat.clone(), plan);
+            s.select_access_mode_for_chat(&chat, Some(mode), cx);
+        });
+        settle(vcx);
+        vcx.debug_bounds("session-notices-strip").is_some()
+    };
+    let refuses = sage_acp_core::CODEX_REFUSES_EDITS;
+    assert!(show(M::WorkspaceWrite, refuses, false));
+    assert!(!show(M::FullAccess, refuses, false));
+    assert!(!show(M::ReadOnly, refuses, false));
+    assert!(
+        !show(M::WorkspaceWrite, refuses, true),
+        "planning edits nothing"
+    );
+    assert!(!show(M::WorkspaceWrite, "", false), "a sandbox was set up");
+    assert!(show(M::WorkspaceWrite, refuses, false));
+    let _ = std::fs::remove_dir_all(&base);
 }

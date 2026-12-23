@@ -1,6 +1,8 @@
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 pub const CODEX_ASK_NATIVE_APPROVAL_PROVEN: bool = false;
+pub const CODEX_REFUSES_EDITS: &str =
+    "Codex can't edit files here in this mode, because its own Windows sandbox is off.";
 pub const BRIDGE_PI_VERSION: &str = "1.5.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

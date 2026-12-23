@@ -292,6 +292,8 @@ pub(super) fn render_loaded_chat_body(
                         && !(n.level
                             == sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info
                             && n.usage_limit.is_some())
+                        && (n.text.as_str() != sage_acp_core::CODEX_REFUSES_EDITS
+                            || state_snap.codex_refuses_edits_in(chat_key))
                 })
                 .collect()
         })

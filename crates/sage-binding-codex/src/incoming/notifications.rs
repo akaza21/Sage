@@ -1,5 +1,6 @@
 use serde_json::{Map, Value};
 
+use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TurnState};
 
 use super::super::state::{AdapterError, TurnStartFailure, TurnStartedRejection};
@@ -204,6 +205,16 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             }];
             if adapter.take_browser_mcp_failure_for_thread(thread) {
                 events.push(super::browser_mcp_unavailable()?);
+            }
+            if adapter.take_refused_edits() {
+                events.push(IncomingEvent::Session {
+                    id: adapter.thread_session_id(thread).map_err(identity)?,
+                    event: notices::notice(
+                        SessionNoticeLevel::Warning,
+                        "codex sandbox",
+                        sage_acp_core::CODEX_REFUSES_EDITS.into(),
+                    )?,
+                });
             }
             Ok(IngressDisposition::Events(events))
         }

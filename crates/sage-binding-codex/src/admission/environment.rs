@@ -9,7 +9,6 @@ use super::CodexAdmissionUnavailable;
 
 pub(crate) trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
     fn variable(&self, key: &str) -> Option<String>;
-    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows + tests"))]
     fn config(&self) -> Result<Option<Vec<u8>>, CodexAdmissionUnavailable>;
     #[cfg_attr(not(windows), expect(dead_code, reason = "Windows build only"))]
     fn node_directory(&self, entrypoint: &Path) -> Option<PathBuf>;
@@ -165,6 +164,22 @@ fn configured_provider_environment_keys(
     provider_environment_keys(
         std::str::from_utf8(&bytes).map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?,
     )
+}
+
+pub(super) fn leaves_windows_sandbox_off(config: &str) -> bool {
+    const SANDBOX_FEATURES: [&str; 4] = [
+        "elevated_windows_sandbox",
+        "enable_experimental_windows_sandbox",
+        "experimental_windows_sandbox",
+        "prefer_mxc",
+    ];
+    config.parse::<toml::Value>().is_ok_and(|config| {
+        let set = |table: &str, key: &str| config.get(table).and_then(|table| table.get(key));
+        set("windows", "sandbox").is_none()
+            && !SANDBOX_FEATURES
+                .iter()
+                .any(|key| set("features", key).and_then(toml::Value::as_bool) == Some(true))
+    })
 }
 
 #[cfg(any(windows, test))]
