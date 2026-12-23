@@ -1,16 +1,17 @@
-//! The Repositories section: each repository with its branches and stashes.
+//! The Repositories section: each repository with its branches, stashes and worktrees.
 
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
-    transparent_black, uniform_list,
+    AnyElement, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, div, prelude::*,
+    px, transparent_black, uniform_list,
 };
 use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 use sage_git::stash::Stash;
 
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, first_click, ghost_icon_button};
 
@@ -29,6 +30,7 @@ type Cx<'a> = Context<'a, EditorRail>;
 pub(super) enum RepositoryPart {
     Branches,
     Stashes,
+    Worktrees,
 }
 
 #[derive(Clone, Copy)]
@@ -37,6 +39,9 @@ enum PartRow {
     Branch(usize),
     Stash(usize),
     NoStashes,
+    Worktree(usize),
+    WorktreesUnread,
+    CreateWorktree,
 }
 
 impl GitRailState {
@@ -58,19 +63,29 @@ impl GitRailState {
             rows.extend((0..stashes).map(PartRow::Stash));
             rows.extend((stashes == 0).then_some(PartRow::NoStashes));
         }
+        rows.push(PartRow::Heading(RepositoryPart::Worktrees));
+        if self.is_part_open(root_id, RepositoryPart::Worktrees) {
+            rows.extend((0..self.worktrees(root_id).len()).map(PartRow::Worktree));
+            rows.push(if self.worktrees_error(root_id).is_some() {
+                PartRow::WorktreesUnread
+            } else {
+                PartRow::CreateWorktree
+            });
+        }
         let height = rows.len().min(MAX_ROWS_IN_VIEW) as f32 * ROW_HEIGHT;
         let shown_root = root_id.clone();
         let list = uniform_list(
             SharedString::from(format!("scm-repository-{root_id}")),
             rows.len(),
             cx.processor(move |rail, range: Range<usize>, _, cx| {
-                let roots = &rail.state.read(cx).repositories.roots;
+                let state = rail.state.clone();
+                let roots = &state.read(cx).repositories.roots;
                 let Some(root) = roots.iter().find(|root| root.root_id == shown_root) else {
                     return Vec::new();
                 };
                 let root = root.clone();
                 let rows = rows.get(range).unwrap_or_default().iter();
-                rows.map(|row| rail.git.render_part_row(*row, &root, p, cx))
+                rows.map(|row| rail.git.render_part_row(*row, &root, &state, p, cx))
                     .collect()
             }),
         );
@@ -92,6 +107,7 @@ impl GitRailState {
         &self,
         row: PartRow,
         root: &RootRepositoryStatus,
+        state: &Entity<WorkbenchState>,
         p: SagePalette,
         cx: &mut Cx,
     ) -> AnyElement {
@@ -113,6 +129,12 @@ impl GitRailState {
                     .child("No stashes")
                     .into_any_element(),
             ),
+            PartRow::Worktree(index) => self
+                .worktrees(&root.root_id)
+                .get(index)
+                .map(|shown| self.worktree_row(shown, root, state, p, cx)),
+            PartRow::WorktreesUnread => Some(self.unread_worktrees_row(root, p, cx)),
+            PartRow::CreateWorktree => Some(self.create_worktree_row(root, p, cx)),
         }
         .unwrap_or_else(|| div().into_any_element())
     }
@@ -138,6 +160,12 @@ impl GitRailState {
                 AssetIcon::Archive,
                 self.stashes(&root_id).len(),
                 self.stashes_are_cut(&root_id),
+            ),
+            RepositoryPart::Worktrees => (
+                "Worktrees",
+                AssetIcon::FolderGit2,
+                self.worktrees(&root_id).len(),
+                false,
             ),
         };
         let group = SharedString::from(format!("scm-part-{title}-{root_id}"));
@@ -166,6 +194,9 @@ impl GitRailState {
                 let key = (root_id.clone(), part);
                 if !rail.git.open_parts.remove(&key) {
                     rail.git.open_parts.insert(key);
+                    if part == RepositoryPart::Worktrees {
+                        rail.git.load_worktrees(&rail.state, cx);
+                    }
                 }
                 cx.notify();
             }))
@@ -323,13 +354,13 @@ impl GitRailState {
     }
 }
 
-fn row_icon(icon: Icon, p: SagePalette) -> Icon {
+pub(super) fn row_icon(icon: Icon, p: SagePalette) -> Icon {
     icon.size(px(14.0))
         .flex_shrink_0()
         .text_color(p.text_secondary)
 }
 
-fn row_shell(id: SharedString, indent: f32, p: SagePalette) -> Stateful<Div> {
+pub(super) fn row_shell(id: SharedString, indent: f32, p: SagePalette) -> Stateful<Div> {
     h_flex()
         .id(id.clone())
         .group(id)

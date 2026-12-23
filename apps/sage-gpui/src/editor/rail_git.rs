@@ -21,6 +21,7 @@ use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
+use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
 
 pub(super) struct CommitBox {
@@ -42,6 +43,7 @@ pub(super) struct GitRailState {
     pub(super) open_parts: HashSet<(String, RepositoryPart)>,
     pub(super) stash_lists: HashMap<String, StashList>,
     pub(super) stash_read: Option<Task<()>>,
+    pub(super) worktrees: WorktreesState,
     pub(super) stash_message: Entity<InputState>,
     _stash_enter: Subscription,
     pub(super) filter_open: bool,
@@ -88,6 +90,7 @@ impl GitRailState {
             open_parts: HashSet::new(),
             stash_lists: HashMap::new(),
             stash_read: None,
+            worktrees: WorktreesState::new(window, cx),
             stash_message,
             _stash_enter,
             filter_open: false,
