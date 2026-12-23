@@ -10,6 +10,7 @@ use sage_acp_protocol::{
 };
 
 use rusqlite::{OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 use super::{StoreError, session_surface};
 
@@ -49,6 +50,18 @@ pub fn record_session_notice(
         .commit()
         .map_err(|_| StoreError::CommitUnknown)?;
     Ok(published.unwrap_or(ProjectionRevision::ZERO))
+}
+
+pub fn store_session_notice(
+    database: &Database,
+    command: &SessionNoticeCommand,
+) -> Result<ProjectionRevision, StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Conflict {
+            resource: "sessionNotice",
+        })?;
+    record_session_notice(&mut connection, command)
 }
 
 /// `runtime_epoch` is the running epoch of this chat's session.

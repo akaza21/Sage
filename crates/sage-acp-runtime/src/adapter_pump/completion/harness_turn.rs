@@ -69,7 +69,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.read_idle_frames(frame, 0, now_millis, transport).await
     }
 
-    pub(crate) fn bind_harness_turn(
+    pub fn bind_harness_turn(
         self,
         active_turn: ActiveTurnIntent,
     ) -> PumpHandoff<AdapterPump<A, J, R>, Self> {

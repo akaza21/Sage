@@ -72,11 +72,14 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Unix (macOS / Linux): Process groups with bounded graceful-shutdown and reap deadlines.
 - **Open Requests:** `load_open_requests` in `sage-acp-store` is the one bounded list of unanswered permission requests and questions across all projects. `sage-gpui` reloads it on `BackendEvent::OpenRequestsChanged`; every surface reads `WorkbenchState::open_requests` and answers through `answer_request`, whether or not the chat is loaded. A restart ends open requests with their turn.
 - **Thread Summaries:** A thread is a chat with no parent together with its subagents, side chats, and forks. `load_thread` in `sage-acp-store` reads one without loading its pages. A surface calls `WorkbenchState::ensure_threads` for the rows it shows, again after each change, then reads `thread_status` and `thread_summary`. Changes only mark a summary stale, so threads nobody shows cost nothing; at most 128 are kept and each reloads at most once a second.
+- **Agent Conversation Resume:** When an agent process fails or stops, `recover_after_restart` and runtime recovery in `sage-acp-store` keep a resumable session as the chat's head, so the next message resumes the same native conversation. A new session after a failed one links to its conversation through `resumes_session_id`. If the harness no longer has it (`SessionNotFound`), `continue_in_new_session` in `sage-gpui` starts a new one and records a session notice in the chat.
 - **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
 
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
+  - Sage's Git ignores global, system and included config. Only the credential helpers for remotes, `core.autocrlf`, `core.eol`, and the name and email of the person are read from there and passed on. Sage never writes or logs them.
+  - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
 - **Stashes:** A stash is named by its commit. A pop checks the index and every file before it writes, and drops the stash only after everything in it came back.
 - **Commit Graph:** The graph is read in pages that keep the first page's branch tips.
 - **Hard Resource Caps:**

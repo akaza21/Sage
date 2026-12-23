@@ -83,6 +83,7 @@ impl TerminalFactory for ConPtyFactory {
         startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
         startup.lpAttributeList = attributes.pointer;
         let mut created = PROCESS_INFORMATION::default();
+        let launch = sage_process::spawn::Launch::begin();
         // SAFETY: every pointer targets a live NUL-terminated buffer or struct here.
         let launched = unsafe {
             CreateProcessW(
@@ -101,6 +102,9 @@ impl TerminalFactory for ConPtyFactory {
         if launched == 0 {
             return Err(TerminalError::Backend.into());
         }
+        // SAFETY: CreateProcessW returned this live process handle.
+        unsafe { launch.end_with_sage(created.hProcess) };
+        drop(launch);
         let process = Arc::new(Handle(created.hProcess));
         let thread = Handle(created.hThread);
         let pseudo = Arc::new(Mutex::new(Some(pseudo)));

@@ -378,6 +378,8 @@ pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> 
     (
         in_agent && loaded.is_some_and(chat_has_live_work),
         in_agent && pending,
-        loaded.is_some_and(|l| !l.view.turns.is_empty()),
+        loaded.is_some_and(|l| {
+            !l.view.turns.is_empty() || !s.queued_prompts_for(chat_key).is_empty()
+        }),
     )
 }

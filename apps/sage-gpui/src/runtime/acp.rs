@@ -6,15 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sage_acp_core::{CommandMark, CommandSource, Prompt};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId};
-use sage_acp_protocol::intent::{BindingId, ModelId};
+use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostPromptIntent;
-use sage_acp_store::{AcpChatPage, PrepareTurnCommand, StartSessionCommand};
+use sage_acp_store::{AcpChatPage, PrepareTurnCommand};
 use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::{
     DirectProjectRoots, SendPromptRequest, apply_session_access_mode, apply_session_effort,
-    format_activation_error, resolve_launch_effort_choice, resolve_launch_model_for_session,
+    format_activation_error,
 };
 use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
@@ -129,11 +129,7 @@ impl BackendRuntime {
             })?;
         let mut admitted = Some(admitted);
 
-        let mut page = self
-            .inner
-            .acp
-            .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
-            .map_err(invalid)?;
+        let mut page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
 
         let current_session = page
             .current_session_id
@@ -141,7 +137,7 @@ impl BackendRuntime {
             .and_then(|sid| page.sessions.as_slice().iter().find(|s| &s.id == sid));
         let plan = plan_session_reuse(current_session, req.binding_id.as_str());
 
-        let (session_id, runtime_epoch, already_hot, existing_model_id) = match plan {
+        let (session_id, runtime_epoch, already_hot, mut existing_model_id) = match plan {
             SessionReusePlan::Busy => {
                 return Err(AppError::InvalidRequest(
                     "Session is currently transitioning; try again in a moment.".into(),
@@ -164,101 +160,11 @@ impl BackendRuntime {
                     ));
                 };
                 let replace_head = matches!(plan, SessionReusePlan::SwitchHead);
-                let requested_model = req
-                    .model_id
-                    .as_deref()
-                    .filter(|m| !m.trim().is_empty())
-                    .and_then(|m| ModelId::new("modelId", m).ok());
-                let effort_requested = req.effort.as_deref().is_some_and(|e| !e.trim().is_empty());
-                let (parsed_model, discovered) = resolve_launch_model_for_session(
-                    &self.inner,
-                    &roots,
-                    &admitted,
-                    &binding,
-                    &project_root,
-                    requested_model,
-                    effort_requested,
-                )
-                .await?;
-                if discovered
-                    && let Some(models) = admitted.launch_models(false)
-                    && let Some(hid) = self
-                        .harness_definitions()
-                        .into_iter()
-                        .find(|h| h.binding_id.as_deref() == Some(admitted.binding_id()))
-                        .map(|h| h.id)
-                {
-                    let _ = self.inner.settings.remember_harness_models(
-                        &hid,
-                        &models,
-                        sage_core::time::now_millis(),
-                    );
-                    self.emit(BackendEvent::HarnessModelsReady {
-                        harness_id: hid,
-                        models,
-                    });
-                }
-                let effort_choice = resolve_launch_effort_choice(
-                    &self.inner,
-                    &admitted,
-                    &project_root,
-                    parsed_model.as_ref(),
-                    req.effort.as_deref(),
-                )?;
-                let canonical_binding =
-                    BindingId::new("bindingId", admitted.binding_id()).map_err(invalid)?;
-                let start = StartSessionCommand {
-                    project_id: proj_id.clone(),
-                    chat_id: chat_typed.clone(),
-                    expected_projection_revision: page.projection_revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: canonical_binding,
-                    binding_digest: String::new(),
-                    harness_version: None,
-                    model_id: parsed_model,
-                    now_millis: sage_core::time::now_millis(),
-                };
-                let started_res = if replace_head {
-                    self.inner
-                        .acp
-                        .switch_session(admitted, &project_root, start, true)
-                        .await
-                } else {
-                    self.inner
-                        .acp
-                        .start_session(admitted, &project_root, start)
-                        .await
-                };
-                let started = started_res.map_err(|e| {
-                    tracing::warn!(replace_head, raw_error = ?e, "session start/switch failed");
-                    AppError::InvalidRequest(e.user_message())
-                })?;
-                if let Some(choice) = effort_choice
-                    && !self.inner.acp.remember_start_choice(
-                        &started.session_id,
-                        &choice.choice,
-                        &choice.offered,
-                    )
-                {
-                    return Err(AppError::InvalidRequest(
-                        "The chosen thinking level could not be kept. Send again.".into(),
-                    ));
-                }
-                page = self
-                    .inner
-                    .acp
-                    .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
-                    .map_err(invalid)?;
-                let epoch = page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|s| s.id == started.session_id)
-                    .and_then(|s| s.runtime_epoch.or(s.next_runtime_epoch))
-                    .ok_or_else(|| {
-                        AppError::InvalidRequest("New session has no activatable epoch.".into())
-                    })?;
-                (started.session_id, epoch, false, None)
+                let (session_id, epoch);
+                (page, session_id, epoch) = self
+                    .start_new_session(req, admitted, &roots, &project_root, page, replace_head)
+                    .await?;
+                (session_id, epoch, false, None)
             }
         };
 
@@ -321,6 +227,12 @@ impl BackendRuntime {
                     )
                     .await?
                 }
+                Err(ColdActivateError::Session(e)) if e.is_session_resume_failure() => {
+                    tracing::info!(chat_id = %req.chat_id, ?e, "saved conversation is gone");
+                    existing_model_id = None;
+                    self.continue_in_new_session(req, &binding, &roots, &project_root, page)
+                        .await?
+                }
                 Err(ColdActivateError::Session(e)) => {
                     return Err(format_activation_error(self, &req.binding_id, e));
                 }
@@ -329,6 +241,7 @@ impl BackendRuntime {
             (activated, true)
         };
         if record_commands {
+            self.warn_if_messages_forgotten(req, &owner);
             self.spawn_record_live_commands(
                 owner.clone(),
                 req.binding_id.clone(),

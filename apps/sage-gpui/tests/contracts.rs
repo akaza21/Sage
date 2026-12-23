@@ -1862,6 +1862,11 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
             },
         }
     };
+    let not_made = [ItemLifecycle::Failed, ItemLifecycle::Streaming].map(|lifecycle| {
+        let edit = mk_diff_item("d-not-made", "src/a.rs", FileOperation::Updated, 1, 1);
+        ItemProjection { lifecycle, ..edit }
+    });
+    assert_eq!(collect_turn_file_changes(&not_made), (Vec::new(), false));
     let mut diff_items = vec![
         mk_diff_item("d-dup-1", "src/a.rs", FileOperation::Created, 10, 0),
         mk_diff_item("d-dup-2", "src/a.rs", FileOperation::Updated, 5, 2),

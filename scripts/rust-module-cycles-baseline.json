@@ -45,7 +45,7 @@
       ]
     },
     "sage-acp-service": {
-      "count": 52,
+      "count": 51,
       "pairs": [
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_artifact",
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_render",

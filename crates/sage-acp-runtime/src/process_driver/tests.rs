@@ -22,9 +22,12 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId,
-        SageProjectId, SageServerRequestId, SageTurnId,
+        SageProjectId, SageRootId, SageServerRequestId, SageTurnId,
     },
-    intent::{ExternalId, NormalizedPayload},
+    intent::{
+        CapabilitySnapshotV1, ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload,
+        SafeResourceLocation, SafeResourceRef,
+    },
     lifecycle::{DeliveryState, ItemLifecycle, ServerRequestState, TurnState},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
@@ -38,6 +41,7 @@ use super::*;
 
 #[derive(Default)]
 struct SharedState {
+    native_rpc_pending: bool,
     batches: VecDeque<AdapterBatch>,
     commands: Vec<&'static str>,
     resolutions: Vec<EgressResolution>,
@@ -51,6 +55,7 @@ struct SharedState {
     rejected_ingests: usize,
     ingest_outcomes: VecDeque<Result<(), AdapterRuntimeError>>,
     delivered: Option<AdapterBatch>,
+    capabilities: Option<CapabilitySnapshotV1>,
     worker_observation: Option<Arc<DriverMailbox>>,
     worker_response: Option<mpsc::Receiver<Result<WorkerReply, crate::HostError>>>,
 }
@@ -62,12 +67,29 @@ type FakeAdapter = sage_acp_core::test_support::ScriptedAdapter;
 
 fn fake_adapter(shared: Shared) -> FakeAdapter {
     let defer_shared = shared.clone();
+    let native_rpc_shared = shared.clone();
     let cmd_shared = shared.clone();
     let cancel_perm_shared = shared.clone();
     let ingest_shared = shared.clone();
     let delivered_shared = shared.clone();
+    let capabilities_shared = shared.clone();
     let resolve_shared = shared;
     FakeAdapter::new()
+        .with_native_rpc_pending(move || {
+            native_rpc_shared
+                .0
+                .lock()
+                .expect("shared")
+                .native_rpc_pending
+        })
+        .with_capabilities_fn(move || {
+            capabilities_shared
+                .0
+                .lock()
+                .expect("shared")
+                .capabilities
+                .clone()
+        })
         .with_defer_cancel(move || defer_shared.0.lock().expect("shared").turn_unnamed)
         .on_command(move |next_request, command| {
             if let Some(error) = cmd_shared.0.lock().expect("shared").command_error.take() {
@@ -463,6 +485,60 @@ fn fragmented_multi_frame_chunks_coalesce_and_flush_on_the_single_deadline_wake(
         let progress = driver.run_next(&mailbox).await.expect("deadline flush");
         assert_eq!(progress.deferred_flushes, 1);
         assert_eq!(shared.0.lock().expect("shared").durable.len(), 1);
+    });
+}
+
+fn finished_edit(name: &str, wrote: bool) -> AdapterEvent {
+    let resource = SafeResourceRef::new(SageRootId::parse("root").expect("root"), name);
+    AdapterEvent::Item {
+        id: identity_one(name),
+        lifecycle: ItemLifecycle::Completed,
+        tool_state: None,
+        payload: NormalizedPayload::file_summary_only(
+            FileChangeFacts {
+                resource: SafeResourceLocation::Resource {
+                    resource: resource.expect("resource"),
+                },
+                summary: SafeText::new("summary", name).expect("summary"),
+                additions: None,
+                deletions: None,
+                operation: FileChangeOperation::Updated,
+            },
+            wrote,
+        ),
+    }
+}
+
+#[test]
+fn an_edit_that_failed_is_not_recorded_as_the_agents_write() {
+    runtime().block_on(async {
+        let batch = owned(vec![
+            finished_edit("failed.rs", false),
+            finished_edit("written.rs", true),
+        ]);
+        let (mut driver, shared, clock, _) = build_driver(vec![batch], VecDeque::new());
+        let mut capabilities = sage_acp_core::test_support::default_capabilities();
+        capabilities.rewind.effects.file_preview = true;
+        shared.0.lock().expect("shared").capabilities = Some(capabilities);
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("frame");
+        driver.run_next(&mailbox).await.expect("edits");
+        clock.set(150);
+        driver.run_next(&mailbox).await.expect("deadline flush");
+
+        let shared = shared.0.lock().expect("shared");
+        let written: Vec<_> = shared
+            .durable
+            .iter()
+            .flatten()
+            .filter_map(|event| match event {
+                DurableAdapterEvent::AgentWrite { resource, .. } => {
+                    Some(resource.relative_path.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(written, ["written.rs"]);
     });
 }
 
@@ -1071,6 +1147,44 @@ fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
             event,
             DurableAdapterEvent::Turn { state, .. } if state.is_terminal()
         )));
+    });
+}
+
+#[test]
+fn an_answer_to_a_request_the_agent_already_closed_is_reported_as_not_sent() {
+    runtime().block_on(async {
+        let closed = AdapterEvent::PermissionResolved {
+            turn_id: identity_one("turn-envelope"),
+            external_request_id: ExternalId::new("permissionRequest", "request-allow")
+                .expect("request"),
+            state: ServerRequestState::Cancelled,
+        };
+        let (mut driver, shared, _, _) = build_driver(
+            vec![owned(vec![permission_request_event()]), owned(vec![closed])],
+            VecDeque::new(),
+        );
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox
+            .try_push_chunk(b"{}\n{}\n".to_vec())
+            .expect("permission ingress");
+        driver.run_next(&mailbox).await.expect("ingress journaled");
+
+        let request_id = first_permission_request_id(&shared);
+        assert_eq!(
+            driver
+                .resolve_permission(&request_id, PermissionDecision::AllowOnce)
+                .await,
+            Err(DriverError::PermissionWithdrawn)
+        );
+        assert_eq!(driver.teardown_cause(), None, "the session goes on");
+        assert!(
+            !shared
+                .0
+                .lock()
+                .expect("shared")
+                .commands
+                .contains(&"permission")
+        );
     });
 }
 
@@ -1780,6 +1894,47 @@ fn one_live_adapter_and_tree_are_rebound_for_two_sequential_turns() {
             })
             .collect::<Vec<_>>();
         assert_eq!(scopes, [turn("one"), turn("two")]);
+    });
+}
+
+#[test]
+fn the_next_turn_binds_while_a_background_read_is_half_answered() {
+    runtime().block_on(async {
+        let batches = vec![
+            owned(vec![terminal(
+                identity_one("terminal-one"),
+                TurnState::Completed,
+            )]),
+            owned(vec![AdapterEvent::IgnoredLate]),
+            owned(vec![terminal(
+                identity_two("terminal-two"),
+                TurnState::Completed,
+            )]),
+        ];
+        let (mut driver, shared, _, _) = build_driver(batches, VecDeque::new());
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("turn one");
+        driver.run_next(&mailbox).await.expect("turn one terminal");
+        let Ok(mut completed) = driver.try_complete_turn(&mailbox) else {
+            panic!("completion handback");
+        };
+        shared.0.lock().expect("shared").native_rpc_pending = true;
+        completed
+            .completed
+            .accept_idle_stdout_chunk(b"{", 1, &mut completed.transport)
+            .await
+            .expect("half a reply");
+
+        let Ok(mut driver) =
+            completed.bind_turn(active_turn("two", "external-turn-two", "message-two"))
+        else {
+            panic!("the next turn was refused");
+        };
+        mailbox
+            .try_push_chunk(b"}\n{}\n".to_vec())
+            .expect("the other half and turn two");
+        driver.run_next(&mailbox).await.expect("turn two terminal");
+        assert_eq!(shared.0.lock().expect("shared").durable.len(), 2);
     });
 }
 

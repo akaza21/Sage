@@ -13,6 +13,6 @@ mod shared;
 mod steer;
 mod types;
 
-pub(super) use helpers::deadlines;
+pub(super) use helpers::{deadlines, recovery_required};
 pub(in crate::service) use shared::CodexSharedHostPool;
 pub(super) use types::PendingCodexRecovery;

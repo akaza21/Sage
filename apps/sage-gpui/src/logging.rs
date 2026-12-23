@@ -217,10 +217,13 @@ pub fn report_startup_failure(logs_dir: &Path, detail: &str) {
             sage_core::time::now_millis()
         ),
     );
-    let msg = format!(
+    show_startup_error(&format!(
         "Sage could not open its backend profile.\n\n{detail}\n\nDetails were logged to:\n{}",
         path.display()
-    );
+    ));
+}
+
+pub fn show_startup_error(msg: &str) {
     let _ = io::stderr().write_all(msg.as_bytes());
     #[cfg(windows)]
     {

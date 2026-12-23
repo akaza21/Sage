@@ -57,6 +57,7 @@ use self::types::OverviewArtifactsState;
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
+pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
@@ -216,7 +217,6 @@ pub struct WorkbenchState {
     pub voice_dictation_insert: Option<(String, String)>,
     pub voice_started_at: Option<Instant>,
     pub(super) voice_last_partial: Option<(String, String)>,
-    pub(super) voice_flush_on_stop: bool,
     pub(super) voice_pending_stop: Option<PendingVoiceStop>,
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
     pub annotation_voice: AnnotationVoiceState,
@@ -387,7 +387,6 @@ impl WorkbenchState {
             voice_dictation_insert: None,
             voice_started_at: None,
             voice_last_partial: None,
-            voice_flush_on_stop: true,
             voice_pending_stop: None,
             voice_stop_timeout_task: None,
             annotation_voice: AnnotationVoiceState::default(),

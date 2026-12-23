@@ -4,7 +4,7 @@ use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::{
-    helpers::map_slot_error,
+    helpers::{map_slot_error, recovery_required},
     types::{LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery},
 };
 
@@ -112,7 +112,7 @@ impl Lane<'_> {
             host,
             phase: LiveHostRecoveryPhase::ReplacementPark,
         }));
-        Err(CodexSessionError::Recovery)
+        Err(recovery_required("an idle runtime could not be parked"))
     }
 
     pub(crate) fn can_park_idle_runtime(&self) -> bool {

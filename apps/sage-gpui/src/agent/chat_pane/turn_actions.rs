@@ -104,7 +104,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         } else if !input.turn_in_current_session {
             (
                 false,
-                Some("Rewind is only available for messages sent in this forked chat."),
+                Some("Rewind is only available for messages in the agent's current session."),
             )
         } else if input.session_is_hot
             || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn)
@@ -178,7 +178,7 @@ pub(super) fn retry_turn_button(
             if use_rewind {
                 s.rewind_chat_to_turn(cid, sid, tid, false, Some(text), cx);
             } else {
-                let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
+                s.retry_sent_prompt(cid, text, cx);
             }
         });
     })
