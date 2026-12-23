@@ -3155,10 +3155,14 @@ rl.on('line', (line) => {{
     }
 
     fn open_runtime(&self) -> BackendRuntime {
+        self.open_runtime_in("profile")
+    }
+
+    fn open_runtime_in(&self, profile: &str) -> BackendRuntime {
         let mut last_err = None;
         let mut opened = None;
         for _ in 0..20 {
-            match BackendRuntime::open_in(self.base.join("profile")) {
+            match BackendRuntime::open_in(self.base.join(profile)) {
                 Ok(rt) => {
                     opened = Some(rt);
                     break;
@@ -3439,8 +3443,8 @@ fn a_chat_the_agent_no_longer_has_continues_in_a_new_conversation_and_says_so() 
 fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_conversation() {
     for crashed in [false, true] {
         let codex = FakeCodex::install();
-        let profile = codex.base.join("profile");
         let left_by_a_crash = codex.base.join("crashed");
+        std::fs::create_dir(&left_by_a_crash).unwrap();
         let (project, chat) = {
             let rt = codex.open_runtime();
             let _shutdown = ShutdownRuntime(rt.clone());
@@ -3451,20 +3455,14 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
                     .connection()
                     .execute(
                         "VACUUM INTO ?1",
-                        [left_by_a_crash.to_string_lossy().as_ref()],
+                        [left_by_a_crash.join("sage.db").to_string_lossy().as_ref()],
                     )
                     .unwrap();
             }
             (project, chat)
         };
-        if crashed {
-            for journal in ["sage.db-wal", "sage.db-shm"] {
-                let _ = std::fs::remove_file(profile.join(journal));
-            }
-            std::fs::rename(&left_by_a_crash, profile.join("sage.db")).unwrap();
-        }
         std::fs::write(codex.mode_file(), "ok").unwrap();
-        let rt = codex.open_runtime();
+        let rt = codex.open_runtime_in(if crashed { "crashed" } else { "profile" });
         let _shutdown = ShutdownRuntime(rt.clone());
 
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));

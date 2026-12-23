@@ -1,7 +1,8 @@
+use rusqlite::OptionalExtension as _;
 use sage_acp_core::Prompt;
 use sage_acp_protocol::contract::{
     ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RequiredText,
-    RuntimeEpoch, SageChatId, SageProjectId, SageServerRequestId,
+    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
 };
 use sage_acp_protocol::intent::{BindingId, CapabilitySnapshotV1, ExternalId, NormalizedPayload};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
@@ -39,28 +40,34 @@ impl LiveTurn {
         let mut store = DatabaseAcpStore::new(database.clone());
         let project_id = SageProjectId::parse(project)?;
         let chat_id = SageChatId::parse(chat)?;
-        let runtime_epoch = RuntimeEpoch::new(1)?;
         let binding_digest = hex_digest(b"sample binding");
         let artifact_digest = hex_digest(b"sample artifact");
 
-        let (seen, started) = commit(
-            &mut store,
-            StoreMutation::StartSession(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: ProjectionRevision::new(u64::try_from(revision)?)?,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("bindingId", "codex-app-server")?,
-                binding_digest: binding_digest.clone(),
-                harness_version: None,
-                model_id: None,
-                now_millis,
-            }),
-        )?;
-        let StoreMutationResult::Session(session) = started else {
-            return Err("the store did not start a session".into());
-        };
-        let session_id = session.session_id;
+        let seen = ProjectionRevision::new(u64::try_from(revision)?)?;
+
+        let (seen, session_id, runtime_epoch) =
+            if let Some((session_id, epoch)) = session_to_continue(database, project, chat)? {
+                (seen, session_id, epoch)
+            } else {
+                let (seen, started) = commit(
+                    &mut store,
+                    StoreMutation::StartSession(StartSessionCommand {
+                        project_id: project_id.clone(),
+                        chat_id: chat_id.clone(),
+                        expected_projection_revision: seen,
+                        client_intent_id: ClientIntentId::new(),
+                        binding_id: BindingId::new("bindingId", "codex-app-server")?,
+                        binding_digest: binding_digest.clone(),
+                        harness_version: None,
+                        model_id: None,
+                        now_millis,
+                    }),
+                )?;
+                let StoreMutationResult::Session(session) = started else {
+                    return Err("the store did not start a session".into());
+                };
+                (seen, session.session_id, RuntimeEpoch::new(1)?)
+            };
         commit(
             &mut store,
             StoreMutation::ActivateSession(ActivateSessionCommand {
@@ -229,6 +236,31 @@ impl LiveTurn {
         (self.seen, _) = commit(&mut self.store, StoreMutation::AdapterInboundBatch(batch))?;
         Ok(())
     }
+}
+
+fn session_to_continue(
+    database: &Database,
+    project: &str,
+    chat: &str,
+) -> Outcome<Option<(SageAgentSessionId, RuntimeEpoch)>> {
+    let found: Option<(String, i64)> = database
+        .connection()
+        .query_row(
+            "SELECT h.session_id,COALESCE(MAX(e.runtime_epoch),0)+1 FROM chat_session_heads h
+             LEFT JOIN session_runtime_epochs e ON e.session_id=h.session_id
+             WHERE h.project_id=?1 AND h.chat_id=?2 GROUP BY h.session_id",
+            [project, chat],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    found
+        .map(|(id, epoch)| {
+            Ok((
+                SageAgentSessionId::parse(id)?,
+                RuntimeEpoch::new(u64::try_from(epoch)?)?,
+            ))
+        })
+        .transpose()
 }
 
 fn commit(
