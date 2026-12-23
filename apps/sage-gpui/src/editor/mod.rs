@@ -125,7 +125,7 @@ pub struct EditorView {
     is_side_width_dragged: bool,
     tab_landing: Option<TabLanding>,
     tab_scroll: [ScrollHandle; 2],
-    tab_in_view: [(Option<String>, bool, Pixels); 2],
+    tab_in_view: [(Option<String>, Option<usize>, bool, Pixels); 2],
     focus_requests: u64,
     pub(super) file_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
