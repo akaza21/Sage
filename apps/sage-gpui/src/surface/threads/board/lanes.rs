@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, DragMoveEvent, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, list, point, prelude::FluentBuilder as _, px, size,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, list, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, h_virtual_list, v_flex};
@@ -109,7 +109,7 @@ impl ThreadsPage {
                         let lanes = lanes
                             .map(|index| this.render_lane(index, lane, layout, cx))
                             .collect();
-                        this.set_visible_lanes(range, cx);
+                        this.follow_drawn_lanes(range, px(lane), cx);
                         lanes
                     },
                 )
@@ -119,16 +119,34 @@ impl ThreadsPage {
             .child(Scrollbar::horizontal(&self.board.scroll))
     }
 
-    fn set_visible_lanes(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        let measuring = range == (0..1) && self.board.lanes.len() > 1;
-        if measuring || self.board.visible == range {
+    fn follow_drawn_lanes(&self, range: Range<usize>, width: Pixels, cx: &mut Context<Self>) {
+        if range == (0..1) && self.board.lanes.len() > 1 {
             return;
         }
-        self.board.visible = range;
         let page = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = page.update(cx, Self::sync);
+            let _ = page.update(cx, |page, cx| page.lanes_drawn(range, width, cx));
         });
+    }
+
+    fn lanes_drawn(&mut self, range: Range<usize>, width: Pixels, cx: &mut Context<Self>) {
+        let lanes = self.board.lanes.iter_mut().enumerate();
+        let mut resized = false;
+        let top_cards = lanes
+            .take(range.end)
+            .skip(range.start)
+            .map(|(index, lane)| {
+                resized |= lane.fit_scrollbar_to_width(width);
+                (index, lane.cards.logical_scroll_top().item_ix)
+            })
+            .collect();
+        if resized {
+            cx.notify();
+        }
+        if self.board.top_cards != top_cards {
+            self.board.top_cards = top_cards;
+            self.sync(cx);
+        }
     }
 
     fn scroll_board_at_edge(

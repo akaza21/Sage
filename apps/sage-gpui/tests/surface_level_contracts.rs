@@ -82,6 +82,19 @@ impl Bench<'_> {
         lane.contains(&card.center())
     }
 
+    fn shown_cards(&mut self, prefix: &str, count: usize) -> Vec<usize> {
+        let mut shown = Vec::new();
+        for card in 1..=count {
+            let id = format!("{prefix}-{card}");
+            let selector: &'static str = format!("thread-card-{id}").leak();
+            if self.vcx.debug_bounds(selector).is_some() {
+                assert!(self.read(|s| s.thread_summary(&id).is_some()), "{id}");
+                shown.push(card);
+            }
+        }
+        shown
+    }
+
     fn seed_chats(&mut self, project_id: &str, prefix: &str, count: i64) {
         let conn = self.rt.database().write_connection().unwrap();
         for sql in [
@@ -623,6 +636,69 @@ fn end_shows_the_whole_last_card(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn dragging_a_long_columns_scrollbar_reaches_every_card(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 90);
+    bench.open_threads();
+    bench.click("threads-as-board");
+    for width in [1440.0, 1700.0] {
+        bench.vcx.simulate_resize(size(px(width), px(900.0)));
+        bench.settle();
+        let lane = bench.vcx.debug_bounds("lane-Not started").unwrap();
+        let bar = |y| point(lane.right() - px(5.0), y);
+        let (start, middle) = (bar(lane.top() + px(60.0)), bar(lane.center().y));
+        let none = Modifiers::default();
+        bench.vcx.simulate_mouse_move(start, None, none);
+        bench
+            .vcx
+            .simulate_mouse_down(start, MouseButton::Left, none);
+        for (at, cards) in [
+            (middle, 30..60),
+            (bar(lane.bottom()), 1..4),
+            (start, 87..91),
+        ] {
+            bench
+                .vcx
+                .simulate_mouse_move(at, Some(MouseButton::Left), none);
+            bench.settle();
+            let shown = bench.shown_cards("t", 90);
+            assert!(
+                shown.iter().any(|card| cards.contains(card)),
+                "{width}: {shown:?}"
+            );
+        }
+        bench.vcx.simulate_mouse_up(start, MouseButton::Left, none);
+        bench.settle();
+    }
+}
+
+#[gpui::test]
+fn every_column_of_a_very_wide_board_loads_its_cards(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let projects: Vec<_> = (0..10)
+        .map(|index| {
+            let repo = bench.base.join(format!("repo-{index}"));
+            std::fs::create_dir_all(&repo).unwrap();
+            bench.rt.create_project(&repo).unwrap().project.unwrap().id
+        })
+        .collect();
+    for (index, project_id) in projects.iter().enumerate() {
+        bench.seed_chats(project_id, &format!("p{index}"), 25);
+    }
+    bench.open_threads();
+    bench.click("threads-as-board");
+    bench.click("threads-grouping");
+    bench.click("threads-grouping-By project");
+    bench.vcx.simulate_resize(size(px(3440.0), px(1000.0)));
+    bench.settle();
+    for index in 0..10 {
+        let shown = bench.shown_cards(&format!("p{index}"), 25);
+        assert!(shown.len() > 5, "p{index}: {shown:?}");
+    }
+}
+
+#[gpui::test]
 fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
@@ -661,6 +737,19 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.click("threads-saved-views");
     bench.click("saved-view-delete-p/[1 s");
     assert!(bench.rt.settings().saved_thread_views().unwrap().is_empty());
+
+    bench.press("escape");
+    let without_threads = SavedThreadView {
+        name: "quiet".into(),
+        status: "Open".into(),
+        project: Some("quiet".into()),
+        query: String::new(),
+    };
+    let settings = bench.rt.settings();
+    settings.save_thread_view(&without_threads).unwrap();
+    bench.click("threads-saved-views");
+    bench.click("saved-view-quiet");
+    assert!(bench.vcx.debug_bounds("threads-no-match").is_some());
 }
 
 #[gpui::test]

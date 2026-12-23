@@ -158,7 +158,10 @@ impl ThreadTable {
             return "All projects".into();
         }
         let named = self.projects.iter().find(|(each, _)| each == project);
-        named.map_or_else(|| "Project not found".into(), |(_, name)| name.clone())
+        named.map_or_else(
+            || "Project without threads".into(),
+            |(_, name)| name.clone(),
+        )
     }
 
     pub(super) fn key(&self, index: usize) -> &str {

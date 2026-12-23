@@ -190,9 +190,6 @@ impl ThreadsPage {
         let state = self.state.read(cx);
         self.drawn_from = Some(Inputs::capture(state));
         let rows = state.thread_list().rows();
-        if state.thread_list().loaded() && !rows.iter().any(|row| self.project.shows(&row.thread)) {
-            self.project = ProjectFilter::All;
-        }
         self.expanded
             .retain(|id| rows.iter().any(|row| row.thread.thread_id == *id));
 

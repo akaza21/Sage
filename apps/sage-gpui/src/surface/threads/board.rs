@@ -2,21 +2,20 @@ mod card;
 mod keys;
 mod lanes;
 
-use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{Context, ListAlignment, ListOffset, ListState, SharedString, point, px};
+use gpui::{Context, ListAlignment, ListOffset, ListState, Pixels, SharedString, point, px};
 use gpui_component::VirtualListScrollHandle;
 
 use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::table::{TableThread, ThreadTable};
-use crate::state::ThreadRow;
+use crate::state::{MAX_THREADS_PER_CALL, ThreadRow};
 use crate::ui::Status;
 
-const CARDS_LOADED_AHEAD: usize = 4;
-const CARDS_LOADED: usize = 20;
-const USUAL_CARD_PX: f32 = 148.0;
+const CARDS_LOADED_ABOVE: isize = 4;
+const CARDS_LOADED_BELOW: isize = 16;
+const USUAL_CARD_PX: f32 = 169.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Grouping {
@@ -66,6 +65,7 @@ struct Lane {
     threads: Vec<usize>,
     ids: Vec<String>,
     cards: ListState,
+    width: Pixels,
 }
 
 impl Lane {
@@ -77,6 +77,18 @@ impl Lane {
                 .cards
                 .bounds_for_item(last)
                 .is_some_and(|card| card.bottom() <= bottom)
+    }
+
+    fn fit_scrollbar_to_width(&mut self, width: Pixels) -> bool {
+        let changed = self.width != width;
+        if changed {
+            self.width = width;
+            let _ = self
+                .cards
+                .clone()
+                .with_uniform_item_height(px(USUAL_CARD_PX));
+        }
+        changed
     }
 
     fn show(&self, ids: &[String], selected: Option<&String>) {
@@ -107,7 +119,7 @@ pub(super) struct Board {
     pub(super) grouping: Grouping,
     lanes: Vec<Lane>,
     scroll: VirtualListScrollHandle,
-    visible: Range<usize>,
+    top_cards: Vec<(usize, usize)>,
     follow_selected: bool,
 }
 
@@ -118,21 +130,21 @@ impl Board {
             grouping: Grouping::default(),
             lanes: Vec::new(),
             scroll: VirtualListScrollHandle::new(),
-            visible: 0..0,
+            top_cards: Vec::new(),
             follow_selected: false,
         }
     }
 
     pub(super) fn threads_near(&self, table: &ThreadTable) -> Vec<Arc<ThreadRow>> {
-        self.lanes
-            .iter()
-            .take(self.visible.end)
-            .skip(self.visible.start)
-            .flat_map(|lane| {
-                let top = lane.cards.logical_scroll_top().item_ix;
-                let first = top.saturating_sub(CARDS_LOADED_AHEAD);
-                lane.threads.iter().skip(first).take(CARDS_LOADED)
+        (0..CARDS_LOADED_BELOW)
+            .chain(-CARDS_LOADED_ABOVE..0)
+            .flat_map(|offset| {
+                self.top_cards.iter().filter_map(move |(lane, top)| {
+                    let card = top.checked_add_signed(offset)?;
+                    self.lanes.get(*lane)?.threads.get(card)
+                })
             })
+            .take(MAX_THREADS_PER_CALL)
             .map(|thread| table.threads[*thread].row.clone())
             .collect()
     }
@@ -202,12 +214,13 @@ impl ThreadsPage {
                 continue;
             }
             let known = before.iter().position(|lane| lane.key == key);
-            let cards = if let Some(known) = known {
+            let (cards, width) = if let Some(known) = known {
                 let lane = before.swap_remove(known);
                 lane.show(&ids, self.selected.as_ref());
-                lane.cards
+                (lane.cards, lane.width)
             } else {
-                self.new_cards(ids.len(), cx)
+                let cards = ListState::new(ids.len(), ListAlignment::Top, px(USUAL_CARD_PX));
+                (cards, px(0.0))
             };
             let title = match &key {
                 LaneKey::Status(filter) => filter.label().into(),
@@ -220,24 +233,12 @@ impl ThreadsPage {
                 threads,
                 ids,
                 cards,
+                width,
             });
         }
         if std::mem::take(&mut self.board.follow_selected) {
             self.reveal_selected_card(cx);
         }
-    }
-
-    fn new_cards(&self, count: usize, cx: &Context<Self>) -> ListState {
-        let cards = ListState::new(count, ListAlignment::Top, px(USUAL_CARD_PX))
-            .with_uniform_item_height(px(USUAL_CARD_PX));
-        let page = cx.weak_entity();
-        cards.set_scroll_handler(move |_, _, cx| {
-            let page = page.clone();
-            cx.defer(move |cx| {
-                let _ = page.update(cx, Self::sync);
-            });
-        });
-        cards
     }
 
     pub(super) fn board_move_hint(&self) -> Option<String> {

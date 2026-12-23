@@ -89,10 +89,6 @@ impl ThreadsPage {
         self.board
             .scroll
             .scroll_to_item(lane, ScrollStrategy::Nearest);
-        let page = cx.weak_entity();
-        cx.defer(move |cx| {
-            let _ = page.update(cx, Self::sync);
-        });
         cx.notify();
     }
 }
