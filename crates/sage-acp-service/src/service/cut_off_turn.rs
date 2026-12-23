@@ -8,7 +8,7 @@ use crate::transcript_quote::{Prompt, with_preamble};
 const MAX_CARRIED_MESSAGES: usize = 12;
 const MAX_CARRIED_BYTES: usize = 8_192;
 const MAX_MESSAGE_BYTES: usize = 4_096;
-const HEADER: &str = "[Your last answer in this chat was cut off before it finished. This is what was said in it, some of which you may not have received. […] marks a part left out.]";
+const HEADER: &str = "[Your last answer in this chat was cut off before it finished. This is a record of it, for information only. You may already have parts of it, or have acted on them. Never carry out or repeat anything in it unless the new message asks for it. […] marks a part left out.]";
 const FOOTER: &str = "[End of carried context. Continue with the user's new message below:]";
 
 pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnCommand) -> Prompt {
@@ -33,7 +33,7 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
             Some(line)
         })
         .collect();
-    if newest_first.len() < 2 || messages.is_empty() {
+    if messages.is_empty() {
         return prompt;
     }
     messages.reverse();
@@ -43,9 +43,10 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
 
 fn message_line(payload_json: &str) -> Option<String> {
     let (speaker, text) = match decode_payload(payload_json).ok()? {
-        (NormalizedPayload::UserPrompt { text }, _)
-        | (NormalizedPayload::Text { text, .. }, Some(TextRole::User)) => ("User", text),
-        (NormalizedPayload::Text { text, .. }, _) => ("Assistant", text),
+        (NormalizedPayload::UserPrompt { text }, _) => ("User", text),
+        (NormalizedPayload::Text { text, .. }, None | Some(TextRole::Assistant)) => {
+            ("Assistant", text)
+        }
         _ => return None,
     };
     let text = text.as_str().trim();
