@@ -141,6 +141,7 @@ pub(super) fn render_user_bubble(
         .collect();
 
     let bubble = v_flex()
+        .debug_selector(move || format!("user-prompt-{body_id}"))
         .min_w_0()
         .max_w(relative(0.80))
         .px(px(16.0))

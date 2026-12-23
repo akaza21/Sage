@@ -170,7 +170,7 @@ pub use store::service_queries::session::{
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
-    load_handoff_text_items, probe_child_transcript, read_file_snapshot, server_request_kind,
+    load_cut_off_turn_texts, probe_child_transcript, read_file_snapshot, server_request_kind,
     visible_text_item_payload,
 };
 pub use store::session_close::{

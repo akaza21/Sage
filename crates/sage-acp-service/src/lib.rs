@@ -93,7 +93,6 @@ pub use service::browser_permission::{
     is_browser_request_kind,
 };
 pub use service::file_rewind::FileRewindPreview;
-pub use service::handoff_context::attach_harness_switch_context;
 pub use service::project_roots::ProjectRoots;
 pub use service::prompt_files::draft::DraftOwner;
 pub use service::prompt_files::limits::{DISPATCH_OVER, IMAGE_OVER_COUNT};

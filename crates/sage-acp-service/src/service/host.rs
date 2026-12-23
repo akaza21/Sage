@@ -236,6 +236,8 @@ impl AcpService {
         mut intent: sage_acp_runtime::HostPromptIntent,
         send: impl FnOnce(sage_acp_runtime::HostPromptIntent) -> Result<T, E>,
     ) -> Result<T, E> {
+        intent.command.prompt =
+            super::cut_off_turn::attach_cut_off_turn(&self.database, &intent.command);
         let pending = self.prepare_user_turn_subagent_updates(&mut intent);
         let outcome = send(intent)?;
         self.commit_user_turn_subagent_updates(pending);

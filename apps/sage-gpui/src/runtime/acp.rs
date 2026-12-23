@@ -9,6 +9,7 @@ use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, SageChatId,
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostPromptIntent;
+use sage_acp_service::CodexSessionError;
 use sage_acp_store::{AcpChatPage, PrepareTurnCommand};
 use sage_core::error::{AppError, AppResult};
 
@@ -109,6 +110,7 @@ impl BackendRuntime {
         explicit_intent_id: Option<ClientIntentId>,
         cancelled: &AtomicBool,
     ) -> AppResult<()> {
+        self.wait_until_forked(&req.chat_id).await;
         self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id).map_err(invalid)?;
         let chat_typed = SageChatId::parse(&req.chat_id).map_err(invalid)?;
@@ -195,12 +197,7 @@ impl BackendRuntime {
             (live, changed)
         } else {
             let want_full_access = req.access_mode == SessionAccessMode::FullAccess;
-            let unstarted_fork = page.forked_from.is_some()
-                && page
-                    .turns
-                    .as_slice()
-                    .iter()
-                    .all(|t| t.session_id != session_id);
+            let unstarted_fork = page.forked_from.is_some() && page.turns.as_slice().is_empty();
             let activated = match self
                 .activate_cold_session(ColdActivateRequest {
                     binding: &binding,
@@ -216,17 +213,25 @@ impl BackendRuntime {
             {
                 Ok(owner) => owner,
                 Err(ColdActivateError::Session(first_err))
-                    if unstarted_fork && first_err.is_session_resume_failure() =>
+                    if unstarted_fork
+                        && !matches!(first_err, CodexSessionError::SignInRequired) =>
                 {
                     tracing::info!(chat_id = %req.chat_id, ?first_err, "lazy re-fork from lineage");
-                    self.retry_unstarted_fork_activation(
-                        &binding,
-                        &proj_id,
-                        &chat_typed,
-                        &session_id,
-                        want_full_access,
-                    )
-                    .await?
+                    let retried = self
+                        .retry_unstarted_fork_activation(
+                            &binding,
+                            &proj_id,
+                            &chat_typed,
+                            &session_id,
+                            want_full_access,
+                        )
+                        .await;
+                    match retried {
+                        Err(_) if !first_err.is_session_resume_failure() => {
+                            return Err(format_activation_error(self, &req.binding_id, first_err));
+                        }
+                        retried => retried?,
+                    }
                 }
                 Err(ColdActivateError::Session(e)) if e.is_session_resume_failure() => {
                     tracing::info!(chat_id = %req.chat_id, ?e, "saved conversation is gone");
