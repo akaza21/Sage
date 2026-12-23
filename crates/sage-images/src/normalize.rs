@@ -42,12 +42,14 @@ pub const PROMPT: Bounds = Bounds {
     upright: true,
 };
 /// The transcript copy of a sent image too large to keep whole.
-pub const PREVIEW: Bounds = Bounds {
+const PREVIEW: Bounds = Bounds {
     edge: IMAGE_PREVIEW_EDGE_PX,
     bytes: IMAGE_PREVIEW_BYTES,
     png_bytes: IMAGE_PREVIEW_BYTES,
     upright: true,
 };
+
+const PREVIEW_EDGES: [u32; 2] = [IMAGE_PREVIEW_EDGE_PX, IMAGE_PREVIEW_EDGE_PX / 2];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Normalized {
@@ -139,6 +141,17 @@ fn admit_dimensions(width: u32, height: u32) -> AppResult<()> {
         )));
     }
     Ok(())
+}
+
+pub fn may_be_reduced(media_type: ImageMediaType, bytes: &[u8]) -> bool {
+    dimensions(media_type, bytes).map_or(true, |(width, height)| {
+        PREVIEW_EDGES.contains(&width.max(height))
+    })
+}
+
+pub fn transcript_copy(media_type: ImageMediaType, bytes: &[u8]) -> AppResult<Normalized> {
+    let [large, small] = PREVIEW_EDGES.map(|edge| Bounds { edge, ..PREVIEW });
+    normalize(media_type, bytes, large).or_else(|_| normalize(media_type, bytes, small))
 }
 
 /// The header's dimensions, checked against the upload bounds, without

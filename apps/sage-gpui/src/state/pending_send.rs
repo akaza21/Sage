@@ -13,6 +13,7 @@ use super::{
     ChatComposerSelection, ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot,
     WorkbenchState,
 };
+use crate::runtime::Picture;
 
 pub const MAX_PENDING_SENDS: usize = 16;
 
@@ -132,6 +133,19 @@ impl WorkbenchState {
                 let _ = rt.ensure_chat_pinned(&pid, &cid);
             })
             .detach();
+    }
+
+    pub(super) fn as_attachments(&self, pictures: &[Picture]) -> Vec<ComposerAttachment> {
+        let attachments = pictures.iter().map(|(media_type, bytes)| {
+            let name = self.runtime.attached_image_name(bytes);
+            ComposerAttachment::image(
+                uuid::Uuid::new_v4().to_string(),
+                name.unwrap_or_else(|| "image".to_owned()),
+                *media_type,
+                bytes.clone(),
+            )
+        });
+        attachments.collect()
     }
 
     pub(super) fn build_pending_send_turn(

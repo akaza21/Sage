@@ -107,11 +107,11 @@ pub(super) fn adapter_fact(event: sage_acp_core::AdapterEvent) -> Option<Fact> {
 }
 
 pub(super) fn steered_message() -> Fact {
-    let (id, payload) = sage_acp_runtime::steered_prompt_item(
+    let items = sage_acp_runtime::steered_prompt_items(
         &crate::transcript_quote::Prompt::new("prompt", STEER).unwrap(),
         &sage_acp_protocol::contract::RequiredText::new("client", STEER_CLIENT_ID).unwrap(),
-    )
-    .unwrap();
+    );
+    let (id, payload) = items.unwrap().swap_remove(0);
     Fact::Item {
         key: id.as_str().to_owned(),
         lifecycle: ItemLifecycle::Completed,

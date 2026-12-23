@@ -21,6 +21,7 @@ mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;
+pub use fork_rewind::SentPrompt;
 mod layout;
 mod marked_done;
 mod messages;

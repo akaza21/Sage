@@ -1,7 +1,7 @@
 use sage_acp_core::{AdapterEvent, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload},
-    lifecycle::{ItemLifecycle, TurnState},
+    lifecycle::TurnState,
 };
 use sage_core::limits::LIMITS;
 
@@ -69,13 +69,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     resets_at_ms,
                     now_millis,
                 )))
-            }
-            AdapterEvent::SteerResponse {
-                request_id,
-                accepted: true,
-            } => self.steered_item(request_id, ItemLifecycle::Completed, now_millis, terminal),
-            AdapterEvent::SteerWaiting { request_id } => {
-                self.steered_item(request_id, ItemLifecycle::Started, now_millis, terminal)
             }
             AdapterEvent::Turn { id, state } if self.exact_turn(&id) => {
                 if terminal.is_some() {
@@ -360,6 +353,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             | AdapterEvent::Models { .. }
             | AdapterEvent::Acknowledged
             | AdapterEvent::TurnStarted { .. }
+            | AdapterEvent::SteerWaiting { .. }
             | AdapterEvent::SteerResponse { .. } => Ok(None),
         }
     }

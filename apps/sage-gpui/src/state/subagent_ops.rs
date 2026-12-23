@@ -320,15 +320,11 @@ impl WorkbenchState {
                                 view.error = None;
                             }
                             Ok(ChildTranscriptRead::TooLarge) => {
-                                view.error = Some(
-                                    "Subagent transcript exceeded Sage's bounded retention cap."
-                                        .into(),
-                                );
-                            }
-                            Err(err) => {
                                 view.error =
-                                    Some(format!("Subagent transcript unavailable: {err}"));
+                                    Some("This subagent wrote more than Sage can show.".into());
                             }
+                            Err(_) if view.snapshot.is_some() => view.error = None,
+                            Err(err) => view.error = Some(err.to_string()),
                         }
                         let dirty = std::mem::take(&mut view.load_dirty);
                         dirty.then(|| {
