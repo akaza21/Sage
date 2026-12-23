@@ -1,7 +1,9 @@
 //! Native chat fork and conversation/file rewind runtime bridge (`H1`, `O4`).
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId, SageTurnId};
+use sage_acp_protocol::contract::{
+    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+};
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -15,14 +17,25 @@ use super::session_lifecycle::{
 };
 use super::{BackendEvent, BackendRuntime};
 
+fn hot_epoch(
+    page: &sage_acp_store::AcpChatPage,
+    session_id: &SageAgentSessionId,
+) -> Option<RuntimeEpoch> {
+    page.sessions
+        .as_slice()
+        .iter()
+        .find(|s| &s.id == session_id && s.residency == Residency::Hot)
+        .and_then(|s| s.runtime_epoch)
+}
+
 impl BackendRuntime {
     /// Wakes a cold chat head session via the single shared `activate_cold_session` path (`P2-1`, `P2-3`, `P3-2`).
-    pub(super) async fn wake_cold_session_for_fork(
+    pub(super) async fn wake_session(
         &self,
         project_id: &SageProjectId,
         chat_id: &SageChatId,
         session_id: &SageAgentSessionId,
-    ) -> AppResult<()> {
+    ) -> AppResult<RuntimeOwner> {
         self.sync_active_project_to_acp();
         let page = self
             .inner
@@ -34,14 +47,19 @@ impl BackendRuntime {
             .as_slice()
             .iter()
             .find(|s| &s.id == session_id)
-            .ok_or_else(|| bad_req("Parent session not found."))?;
-        if sess.residency == Residency::Hot {
-            return Ok(());
+            .ok_or_else(|| bad_req("Session not found."))?;
+        if let Some(runtime_epoch) = hot_epoch(&page, session_id) {
+            return Ok(RuntimeOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                runtime_epoch,
+            });
         }
         let runtime_epoch = sess
             .next_runtime_epoch
             .or(sess.runtime_epoch)
-            .ok_or_else(|| bad_req("Parent session cannot be resumed right now."))?;
+            .ok_or_else(|| bad_req("This session cannot be resumed right now."))?;
         let binding = BindingId::new("bindingId", sess.binding_id.as_str()).map_err(bad_req)?;
         let access_mode = self
             .inner
@@ -61,7 +79,6 @@ impl BackendRuntime {
             want_full_access: access_mode == SessionAccessMode::FullAccess,
         })
         .await
-        .map(|_| ())
         .map_err(|e| match e {
             ColdActivateError::Setup(err) => err,
             ColdActivateError::Session(err) => format_activation_error(self, binding.as_str(), err),
@@ -82,7 +99,7 @@ impl BackendRuntime {
                 .ok_or_else(|| {
                     bad_req("The forked conversation could not be reopened after restart.")
                 })?;
-        self.wake_cold_session_for_fork(
+        self.wake_session(
             project_id,
             &lineage.parent_chat_id,
             &lineage.source_session_id,
@@ -200,11 +217,9 @@ impl BackendRuntime {
         ) {
             Ok(found) => found,
             Err(_) => {
-                self.inner.tokio.block_on(self.wake_cold_session_for_fork(
-                    &pid,
-                    &target_cid,
-                    &target_sid,
-                ))?;
+                self.inner
+                    .tokio
+                    .block_on(self.wake_session(&pid, &target_cid, &target_sid))?;
                 sage_acp_store::fork_source(&self.inner.database, &pid, &target_cid, &tid).map_err(
                     |_| {
                         bad_req(
@@ -272,19 +287,11 @@ impl BackendRuntime {
             .acp
             .load_chat_page(pid.clone(), cid.clone(), None)
             .map_err(bad_req)?;
-        let hot_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == sid && s.residency == Residency::Hot)
-            .and_then(|s| s.runtime_epoch);
-        let summary = if let Some(runtime_epoch) = hot_epoch {
-            let owner = RuntimeOwner {
-                project_id: pid,
-                chat_id: cid,
-                session_id: sid,
-                runtime_epoch,
-            };
+        let summary = if restore_files || hot_epoch(&page, &sid).is_some() {
+            let owner = self
+                .inner
+                .tokio
+                .block_on(self.wake_session(&pid, &cid, &sid))?;
             self.inner
                 .tokio
                 .block_on(
@@ -293,15 +300,11 @@ impl BackendRuntime {
                         .rewind_conversation(&owner, tid, restore_files),
                 )
                 .map_err(control_err)?
-        } else if !restore_files {
+        } else {
             self.inner
                 .acp
                 .rewind_conversation_cold(&pid, &cid, &sid, tid)
                 .map_err(control_err)?
-        } else {
-            return Err(bad_req(
-                "Resume this chat before rewinding with file restore.",
-            ));
         };
         self.emit(BackendEvent::ProjectionChanged {
             project_id: project_id.to_owned(),
