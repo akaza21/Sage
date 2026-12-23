@@ -1,16 +1,18 @@
 use gpui::{AnyElement, App, Div, Entity, MouseButton, Stateful, div, prelude::*, px, relative};
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::popover::{popover_surface, render_anchored_popover};
-use crate::state::{ToastMessage, WorkbenchState};
+use crate::state::{MessageAction, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
 pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
 
+const LISTED: &str = "message";
 const EDITOR_WIDTH: f32 = 450.0;
 const EDITOR_BOTTOM: f32 = 36.0;
 const LIST_MAX_HEIGHT: f32 = 400.0;
@@ -53,6 +55,37 @@ pub(super) fn message_card(
     } else {
         (IconName::Info, palette.accent)
     };
+    let buttons = message.action.map(|action| {
+        let (run, close): (_, Option<_>) = match action {
+            MessageAction::Cancel(_) => ("Cancel", None),
+            MessageAction::OpenFolder(_) => ("Open", Some("Not Now")),
+        };
+        let (running, closing) = (state.clone(), state.clone());
+        h_flex()
+            .justify_end()
+            .mt(px(6.0))
+            .gap(px(6.0))
+            .children(close.map(|label| {
+                Button::new((part, id * 2))
+                    .debug_selector(move || format!("{part}-not-now-{id}"))
+                    .small()
+                    .label(label)
+                    .on_click(move |_, _, cx| {
+                        closing.update(cx, |state, cx| state.forget_message(id, cx));
+                    })
+            }))
+            .child(
+                Button::new((part, id * 2 + 1))
+                    .debug_selector(move || format!("{part}-action-{id}"))
+                    .small()
+                    .when(close.is_some(), Button::primary)
+                    .label(run)
+                    .on_click(move |_, _, cx| {
+                        running.update(cx, |state, cx| state.run_message_action(id, &action, cx));
+                    }),
+            )
+    });
+    let is_listed_progress = message.in_progress && part == LISTED;
     let state = state.clone();
     h_flex()
         .id((part, id))
@@ -77,23 +110,26 @@ pub(super) fn message_card(
                 .text_size(px(13.0))
                 .line_height(px(22.0))
                 .text_color(palette.text_primary)
-                .child(message.message),
+                .child(message.message)
+                .children(buttons),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .debug_selector(move || format!("{part}-dismiss-{id}"))
-                .child(
-                    ghost_icon_button(
-                        format!("{part}-dismiss-{id}"),
-                        IconName::Close,
-                        "Clear message",
-                    )
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.forget_message(id, cx));
-                    }),
-                ),
-        )
+        .when(!is_listed_progress, |card| {
+            card.child(
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("{part}-dismiss-{id}"))
+                    .child(
+                        ghost_icon_button(
+                            format!("{part}-dismiss-{id}"),
+                            IconName::Close,
+                            "Clear message",
+                        )
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |state, cx| state.forget_message(id, cx));
+                        }),
+                    ),
+            )
+        })
 }
 
 pub(super) fn render_message_list(
@@ -112,7 +148,7 @@ pub(super) fn render_message_list(
         .iter()
         .rev()
         .map(|message| {
-            message_card("message", message.clone(), state, palette)
+            message_card(LISTED, message.clone(), state, palette)
                 .border_t_1()
                 .border_color(palette.hairline)
         })

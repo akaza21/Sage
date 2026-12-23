@@ -12,9 +12,9 @@ use crate::editor::{
 };
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
-    CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane, ToggleSidebar,
-    ToggleTerminal, ToggleTheme, keys_of,
+    CloneRepository, CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette,
+    OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, keys_of,
 };
 use crate::state::{EditorRailTab, SettingsSection, WorkbenchState};
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
@@ -176,6 +176,7 @@ impl Contents<'_> {
             .only_if(open_id.is_some()),
             MenuItem::Separator,
             self.action("Open Folder…", OpenProjectFolder),
+            self.action("Clone Repository…", CloneRepository),
             MenuItem::submenu("Open Recent", recent),
             MenuItem::Separator,
             self.action("Save", SaveFile).only_if(unsaved),

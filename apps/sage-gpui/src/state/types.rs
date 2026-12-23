@@ -302,23 +302,23 @@ pub enum ActiveOverlay {
     QuickAccess,
     Branches,
     FileOption(FileOption),
+    CloneRepository,
     ChatSearch,
     Onboarding,
     ConfirmQuit,
 }
 
 impl ActiveOverlay {
+    pub fn keeps_its_list(self) -> bool {
+        matches!(
+            self,
+            Self::Branches | Self::FileOption(_) | Self::CloneRepository
+        )
+    }
+
     pub fn is_in_notch(self) -> bool {
         !matches!(self, Self::Onboarding | Self::ConfirmQuit)
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct ToastMessage {
-    pub id: u64,
-    pub message: String,
-    pub is_error: bool,
-    pub in_progress: bool,
 }
 
 /// Cached ACP projection + `sage-ui-model` view-model for a visible chat (bounded to visible panes).
