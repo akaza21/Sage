@@ -12,6 +12,7 @@ mod editor_menus;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
+mod mode_actions;
 mod notch;
 mod onboarding;
 mod onboarding_cards;
@@ -330,19 +331,13 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_toggle_right_pane))
             .on_action(cx.listener(Self::on_toggle_mode))
             .on_action(cx.listener(|this, _: &SwitchToSurface, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.set_window_mode(WorkbenchWindowMode::Surface, cx)
-                });
+                this.switch_mode(WorkbenchWindowMode::Surface, cx)
             }))
             .on_action(cx.listener(|this, _: &SwitchToAgentMode, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.set_window_mode(WorkbenchWindowMode::Agent, cx)
-                });
+                this.switch_mode(WorkbenchWindowMode::Agent, cx)
             }))
             .on_action(cx.listener(|this, _: &SwitchToEditorMode, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.set_window_mode(WorkbenchWindowMode::Editor, cx)
-                });
+                this.switch_mode(WorkbenchWindowMode::Editor, cx)
             }))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
@@ -359,12 +354,7 @@ impl Render for WorkbenchView {
                 this.notch
                     .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenMenuBar, window, cx| {
-                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
-                    this.editor_menus
-                        .update(cx, |menus, cx| menus.toggle(window, cx));
-                }
-            }))
+            .on_action(cx.listener(Self::on_open_menu_bar))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
@@ -381,11 +371,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
-            .on_action(cx.listener(|this, _: &CloseEditorTab, _, cx| {
-                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
-                    this.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
-                }
-            }))
+            .on_action(cx.listener(Self::on_close_editor_tab))
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)
             }))

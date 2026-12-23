@@ -1,6 +1,5 @@
 mod items;
-
-use std::rc::Rc;
+mod level;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -11,6 +10,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use self::items::{Contents, MenuItem, Run, TITLES};
+use self::level::{Level, ROW_HEIGHT};
 use crate::editor::EditorView;
 use crate::popover::{
     BoundsCell, PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds,
@@ -22,57 +22,9 @@ use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, MenuRow, context_menu_separator, context_menu_surface};
 
 const POPOVER: &str = "editor-menu";
-const MENU_WIDTH: f32 = 260.0;
+const MENU_WIDTH: f32 = 272.0;
 const TITLES_WIDTH: f32 = 160.0;
-const ROW_HEIGHT: f32 = 24.0;
-const SEPARATOR_HEIGHT: f32 = 11.0;
 pub(super) const ALL_TITLES_VIEWPORT: f32 = 1240.0;
-
-struct Level {
-    items: Rc<[MenuItem]>,
-    at: Option<usize>,
-    top: f32,
-}
-
-impl Level {
-    fn new(items: Rc<[MenuItem]>, top: f32, picks_first: bool) -> Self {
-        let at = picks_first
-            .then(|| items.iter().position(MenuItem::is_enabled))
-            .flatten();
-        Self { items, at, top }
-    }
-
-    fn height_above(&self, index: usize) -> f32 {
-        let height = |item: &MenuItem| match item {
-            MenuItem::Separator => SEPARATOR_HEIGHT,
-            MenuItem::Row { .. } => ROW_HEIGHT,
-        };
-        self.items.iter().take(index).map(height).sum()
-    }
-
-    fn step(&mut self, down: bool) {
-        let count = self.items.len();
-        let start = self.at.unwrap_or(if down { count - 1 } else { 0 });
-        self.at = (1..=count)
-            .map(|step| (start + if down { step } else { count - step }) % count)
-            .find(|index| self.items[*index].is_enabled());
-    }
-
-    fn submenu(&self, index: usize, picks_first: bool) -> Option<Self> {
-        match self.items.get(index)? {
-            MenuItem::Row {
-                enabled: true,
-                run: Run::Submenu(items),
-                ..
-            } => Some(Self::new(
-                items.clone(),
-                self.top + self.height_above(index),
-                picks_first,
-            )),
-            _ => None,
-        }
-    }
-}
 
 struct OpenMenu {
     title: Option<usize>,
