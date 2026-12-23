@@ -74,6 +74,7 @@ fn main() {
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
 
+    sage_acp_core::look_for_installed_harnesses();
     let runtime = match BackendRuntime::open_in(profile_dir) {
         Ok(runtime) => runtime,
         Err(err) => {

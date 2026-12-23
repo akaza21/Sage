@@ -164,9 +164,10 @@ pub use harness_discovery::{
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
     harness_update_command, is_local_probe_root, known_harness_id_for_binding, known_harness_spec,
-    minimum_harness_version, now_epoch_ms, path_candidates_for_basename, read_binary_identity,
-    revalidate_harness_version, unix_known_install_roots, unix_node_candidate_roots,
-    unix_npm_global_roots, validate_override_file, write_json_atomic,
+    look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
+    path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
+    unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
+    validate_override_file, write_json_atomic,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};

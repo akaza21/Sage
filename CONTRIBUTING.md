@@ -72,6 +72,8 @@ The Cargo target directory is your choice and is never tracked: set
 - Keep production modules focused and ordinarily below 400 non-comment lines.
 - Keep tests lean and contract-focused (black-box public API, SQLite invariants,
   wire translation, security/bounds regressions — never mocks).
+- A test never starts an agent that is installed on the machine. Sage finds none in
+  a test, so name a stand-in with `set_harness_override`.
 - Do not skip, delete, or loosen a test to make a gate pass.
 - Do not add a dependency without stating its size and runtime impact.
 - Pull requests run the pure-Rust CI workflow (`.github/workflows/ci.yml`).
