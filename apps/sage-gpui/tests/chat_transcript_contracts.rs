@@ -3087,6 +3087,7 @@ const heldElsewhere = (thread) => {{
   if (writer === 'archived') return true;
   try {{ return Number(writer) !== process.pid && process.kill(Number(writer), 0); }} catch {{ return false; }}
 }};
+const runs = () => fs.readFileSync(modePath, 'utf8').trim() === 'own_model' ? 'gpt-own' : 'gpt-5.4';
 const nextSeq = () => {{
   const n = Number(fs.readFileSync(seqPath, 'utf8').trim() || '0') + 1;
   fs.writeFileSync(seqPath, String(n));
@@ -3112,11 +3113,11 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'account/read') {{
     send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
   }} else if (msg.method === 'model/list') {{
-    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, supportedReasoningEfforts: [{{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }});
+    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, supportedReasoningEfforts: [{{ reasoningEffort: 'high', description: 'High' }}] }}, ...(mode === 'own_model' ? [{{ id: 'gpt-own', model: 'gpt-own', displayName: 'Own', supportedReasoningEfforts: [] }}] : [])], nextCursor: null }} }});
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
   }} else if (msg.method === 'thread/start') {{
-    send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: 'gpt-5.4' }} }});
+    send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
     const n = nextSeq();
     fs.writeFileSync(writerPath(`thr-fork-${{n}}`), String(process.pid));
@@ -3143,7 +3144,7 @@ rl.on('line', (line) => {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
       const reasoningEffort = fs.existsSync(effortPath) ? fs.readFileSync(effortPath, 'utf8') : null;
-      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }};
+      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: runs(), reasoningEffort }} }};
       setTimeout(() => send(reply), mode === 'slow_resume' ? 700 : 0);
     }}
   }} else if (msg.method === 'turn/start') {{
@@ -3417,6 +3418,59 @@ fn codex_prompt(
         prompt_text: text.into(),
         images: Vec::new(),
     }
+}
+
+#[gpui::test]
+fn a_chat_started_without_a_model_shows_and_keeps_the_one_the_agent_runs(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    std::fs::write(codex.mode_file(), "own_model").unwrap();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let repo = rt.create_project(&codex.base.join("repo")).unwrap();
+        let project = repo.project.unwrap().id;
+        let chat = rt.create_chat(&project).unwrap();
+        (project, chat)
+    };
+    let mut shown = Vec::new();
+    for turns in 1..=2 {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        rt.switch_project(&project).unwrap();
+        let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt.clone()));
+        let mut show = |cx: &mut TestAppContext| {
+            state.update(cx, |s, cx| {
+                s.select_chat(chat.clone(), cx);
+                s.reload_chat_page(&project, &chat, cx);
+            });
+            cx.run_until_parked();
+            let sel = state.read_with(cx, |s, _| s.selection_for_chat(&chat));
+            shown.push(sel.model_id.clone());
+            sel
+        };
+        if turns == 1 {
+            state.update(cx, |s, _| {
+                s.chat_selections.insert(
+                    chat.clone(),
+                    sage_gpui::state::ChatComposerSelection {
+                        harness_id: Some("codex".into()),
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        let before = show(cx);
+        let request = SendPromptRequest {
+            model_id: before.model_id,
+            ..codex_prompt(&project, &chat, None, "hello")
+        };
+        rt.send_prompt_async(request, Box::new(|| ()));
+        codex.wait_turn_complete(&rt, &project, &chat, turns);
+        show(cx);
+    }
+    let own = Some("gpt-own".to_owned());
+    assert_eq!(shown, [None, own.clone(), own.clone(), own]);
+    let _ = std::fs::remove_dir_all(&codex.base);
 }
 
 #[test]

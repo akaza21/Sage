@@ -41,6 +41,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
+- A chat started without a chosen model shows the model its agent runs after the first message, not only after a restart.
 
 ## [0.1.0] - Initial Architecture Milestone
 

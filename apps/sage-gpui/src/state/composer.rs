@@ -196,8 +196,7 @@ impl WorkbenchState {
                     .ok()
                     .flatten()
             });
-        let (model_id, effort) = self.model_and_effort(
-            Some(&hid),
+        let (model_id, effort) = super::selection::model_and_effort(
             config.as_ref(),
             session.and_then(|session| session.model_id),
         );
