@@ -500,6 +500,7 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
             })
         },
     );
+    assert!(vcx.debug_bounds("code-overwrite-disk").is_some());
     assert_eq!(
         fs::read_to_string(repo.join("notes.txt")).unwrap(),
         "committed line\n"
@@ -942,6 +943,15 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     let other_side = vcx.read_from_clipboard().and_then(|item| item.text());
     assert!(other_side.is_some_and(|text| text.contains("bar two")));
 
+    focus_code_editor(&mut vcx);
+    vcx.simulate_input("x");
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "the unsaved file is left out", |vcx| {
+        vcx.debug_bounds("search-skipped-a.txt").is_some()
+    });
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(UNDO);
+    settle(&mut vcx);
     click(&mut vcx, "search-undo-replace");
     wait_until(&mut vcx, "Undo puts the file back", |_| {
         on_disk("a.txt") == files[0].1
@@ -1365,6 +1375,50 @@ fn a_review_keeps_unsent_comments_and_ends_when_nothing_of_it_is_shown(cx: &mut 
     assert!(is_reviewing(&vcx), "its tab is still open");
     state.update(&mut vcx, |s, cx| s.close_editor_tab("review", cx));
     assert!(!is_reviewing(&vcx));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn an_unsent_comment_outlasts_other_projects_and_its_tab_asks_first(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "comment", &[("a.txt", "one\n")]);
+    fs::write(repo.join("a.txt"), "two\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let is_shown = |vcx: &mut VisualTestContext, part: &'static str| {
+        wait_until(vcx, part, |vcx| vcx.debug_bounds(part).is_some());
+    };
+    let show_file = |project: &str, root_id: &str, vcx: &mut VisualTestContext| {
+        let file = ResourceRef {
+            root_id: root_id.to_owned(),
+            relative_path: "a.txt".into(),
+        };
+        state.update(vcx, |s, cx| {
+            s.create_chat_in_project(project, cx);
+            s.window_mode = Editor;
+            s.open_diff_tab(file, cx);
+        });
+        settle(vcx);
+    };
+    show_file(&pid, &root_id, &mut vcx);
+    is_shown(&mut vcx, "diff-cmt-0");
+    click(&mut vcx, "diff-cmt-0");
+    is_shown(&mut vcx, "diff-comment-submit");
+    vcx.simulate_input("half a thought");
+    for name in ["b", "c", "d", "e", "f"] {
+        fs::create_dir_all(base.join(name)).unwrap();
+        let other = rt.create_project(&base.join(name)).unwrap().project;
+        let other = other.unwrap();
+        show_file(&other.id, &other.roots[0].id, &mut vcx);
+    }
+    show_file(&pid, &root_id, &mut vcx);
+    is_shown(&mut vcx, "diff-comment-submit");
+
+    vcx.dispatch_action(sage_gpui::shell::CloseEditorTab);
+    is_shown(&mut vcx, "editor-close-discard");
+    click(&mut vcx, "editor-close-discard");
+    wait_until(&mut vcx, "the tab to close", |vcx| {
+        state.read_with(vcx, |s, _| s.editor_tabs.is_empty())
+    });
     let _ = fs::remove_dir_all(&base);
 }
 

@@ -17,7 +17,7 @@ use crate::theme::SagePalette;
 
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::status_bar::render_status_bar;
-use super::{EditorView, FindInFile};
+use super::{EditorView, FindInFile, SaveFile};
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -268,6 +268,12 @@ impl Render for EditorView {
                 if let Some(code) = this.active_code_view(cx) {
                     this.show_center(cx);
                     code.update(cx, |code, cx| code.on_find_in_file(find, window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveFile, _, cx| {
+                if let Some(code) = this.active_code_view(cx) {
+                    let document = code.read(cx).document.clone();
+                    document.update(cx, |document, cx| document.save_now(cx));
                 }
             }))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
