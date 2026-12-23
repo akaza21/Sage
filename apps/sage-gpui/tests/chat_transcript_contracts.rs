@@ -3404,6 +3404,14 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
         panic!("one notice");
     };
     assert!(notice.text.as_str().contains("reported no thinking levels"));
+
+    let follow_up = || rt.resolve_delegated_access_mode(&project, &chat, "codex-app-server", None);
+    rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::FullAccess)
+        .unwrap();
+    assert_eq!(follow_up(), M::FullAccess);
+    send(M::ReadOnly, None);
+    codex.wait_turn_complete(&rt, &project, &chat, 3);
+    assert_eq!(follow_up(), M::ReadOnly);
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

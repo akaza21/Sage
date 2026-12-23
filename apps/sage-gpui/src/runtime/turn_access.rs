@@ -111,13 +111,13 @@ fn live_access(
         .lookup(key, project_id, chat_id)
         .map(|(mode, _)| mode);
     let saved = saved_access(inner, project_id, chat_id).ok().flatten();
-    if granted == Some(SessionAccessMode::Plan)
-        || has_pending_access_write(key, project_id, chat_id)
-    {
-        granted.or(saved)
-    } else {
-        saved.or(granted)
+    if has_pending_access_write(key, project_id, chat_id) {
+        return granted.or(saved);
     }
+    granted
+        .into_iter()
+        .chain(saved)
+        .min_by_key(|mode| sage_acp_service::access_rank(*mode))
 }
 
 pub(super) fn resolve_live_harness_turn_access(
