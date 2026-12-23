@@ -1,13 +1,13 @@
-#[cfg(feature = "fixture")]
-use std::sync::mpsc;
 use std::{
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(feature = "fixture")]
+use std::{sync::mpsc, time::Instant};
 
 #[cfg(feature = "fixture")]
 use sage_acp_core::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken};
@@ -28,8 +28,8 @@ use sage_db::{database::Database, error::SqliteResultExt};
 use sage_process::error::LaunchError;
 
 #[cfg(feature = "fixture")]
-use super::super::super::DriverMailbox;
-use super::super::super::{DriverClock, ProcessTreeControl, StdinTransport};
+use super::super::super::{DriverClock, DriverMailbox};
+use super::super::super::{ProcessTreeControl, StdinTransport};
 use crate::{
     ActivationJournal, BoundedThread, CoordinatorActivationJournal, JournalHandle,
     ProjectIntentAuthority, ProjectionMailbox, SessionCoordinator,
