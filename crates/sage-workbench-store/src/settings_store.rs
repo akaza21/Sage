@@ -38,6 +38,7 @@ mod theme_colors;
 mod title_preferences;
 pub(crate) mod transcript_display;
 mod tray_preferences;
+mod turn_access;
 pub(crate) mod ui_appearance;
 pub(crate) mod voice_preferences;
 pub(crate) mod window_placement;
@@ -90,6 +91,7 @@ impl SettingsStore {
                 .db()?;
             access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
+            turn_access::migrate(&migration)?;
             if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
                 migration
                     .execute_batch(

@@ -274,7 +274,11 @@ impl BackendRuntime {
             .acp
             .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
             .map_err(invalid)?;
+        let client_intent_id = explicit_intent_id.unwrap_or_default();
         let send = |prompt, stage: &'static str| -> AppResult<()> {
+            self.inner
+                .settings
+                .record_turn_access(client_intent_id.as_str(), req.access_mode)?;
             let intent = HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id: owner.project_id.clone(),
@@ -283,7 +287,7 @@ impl BackendRuntime {
                     session_id: owner.session_id.clone(),
                     runtime_epoch: owner.runtime_epoch,
                     expected_projection_revision: fresh.projection_revision,
-                    client_intent_id: explicit_intent_id.clone().unwrap_or_default(),
+                    client_intent_id: client_intent_id.clone(),
                     prompt,
                     now_millis: sage_core::time::now_millis(),
                 },

@@ -112,20 +112,25 @@ impl WorkbenchState {
             let res = cx
                 .background_executor()
                 .spawn(async move {
+                    let ran_as = rt.turn_access(&session_id, &turn_id)?;
                     rt.rewind_chat_to_turn(&pid_bg, &cid_bg, &session_id, &turn_id, restore_files)
+                        .map(|(summary, page)| (summary, page, ran_as))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.fork_rewind_in_flight.remove(&chat_id);
                 match res {
-                    Ok((summary, refreshed_page)) => {
+                    Ok((summary, refreshed_page, ran_as)) => {
                         if let Some(page) = refreshed_page {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
                         if let Some(prompt) = resend_prompt {
-                            if !s.resend_from_box(&chat_id, &prompt, cx) {
-                                let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
-                            }
+                            s.repeat_with_access_of(&chat_id, ran_as, |s| {
+                                if !s.resend_from_box(&chat_id, &prompt, cx) {
+                                    let chat = Some(chat_id.clone());
+                                    let _ = s.dispatch_prompt_to_chat(chat, prompt, false, cx);
+                                }
+                            });
                         } else {
                             if let Some(prompt) = rewound_prompt {
                                 s.merge_restored_draft(chat_id.clone(), prompt);
@@ -193,6 +198,37 @@ impl WorkbenchState {
         if self.send_again(chat_id.clone(), prompt, false, cx) {
             self.set_plan_mode(&chat_id, false);
         }
+    }
+
+    pub fn retry_turn(
+        &mut self,
+        chat_id: String,
+        session_id: String,
+        turn_id: String,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.just_ended(&chat_id) || !self.fork_rewind_in_flight.insert(chat_id.clone()) {
+            return;
+        }
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let ran_as = cx
+                .background_executor()
+                .spawn(async move { rt.turn_access(&session_id, &turn_id) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.fork_rewind_in_flight.remove(&chat_id);
+                match ran_as {
+                    Ok(ran_as) => s.repeat_with_access_of(&chat_id, ran_as, |s| {
+                        s.retry_sent_prompt(chat_id.clone(), prompt, cx);
+                    }),
+                    Err(err) => s.push_toast(err.public_message().to_owned(), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {

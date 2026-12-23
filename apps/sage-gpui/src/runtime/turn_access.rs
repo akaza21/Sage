@@ -208,6 +208,17 @@ pub(super) fn resolve_delegated_turn_access_mode(
 }
 
 impl BackendRuntime {
+    pub fn turn_access(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> AppResult<Option<SessionAccessMode>> {
+        let intent =
+            sage_acp_store::turn_client_intent_id(&self.inner.database, session_id, turn_id)
+                .map_err(super::session_lifecycle::invalid_request)?;
+        intent.map_or(Ok(None), |intent| self.inner.settings.turn_access(&intent))
+    }
+
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
     pub fn resolve_delegated_access_mode(
         &self,

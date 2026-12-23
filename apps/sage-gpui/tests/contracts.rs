@@ -1403,6 +1403,26 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
         );
     }
 
+    for (binding, ran_as, current, repeated) in [
+        ("codex-app-server", M::Plan, M::WorkspaceWrite, M::Plan),
+        ("codex-app-server", M::Ask, M::FullAccess, M::Ask),
+        ("codex-app-server", M::FullAccess, M::ReadOnly, M::ReadOnly),
+        ("claude-code-sdk", M::ReadOnly, M::Auto, M::Plan),
+        ("claude-code-sdk", M::Auto, M::Auto, M::Auto),
+        ("antigravity-acp", M::Plan, M::Auto, M::Plan),
+        ("pi-rpc", M::Plan, M::FullAccess, M::ReadOnly),
+        ("pi-rpc", M::WorkspaceWrite, M::AcceptEdits, M::Ask),
+    ] {
+        let admitted = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            sage_gpui::state::selection_access::repeated_access_mode(
+                binding, &admitted, ran_as, current
+            ),
+            repeated,
+            "a retry of {ran_as:?} in {current:?} for {binding}"
+        );
+    }
+
     let _ = fs::remove_dir_all(&profile);
 }
 

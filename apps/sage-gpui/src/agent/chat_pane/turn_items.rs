@@ -184,6 +184,7 @@ pub(super) fn render_working_item(
                 &TurnErrorBannerProps {
                     slot_tag,
                     turn_id: item.id.as_str(),
+                    session_id: "",
                     formatted: &formatted,
                     details_expanded,
                     retry_prompt: None,

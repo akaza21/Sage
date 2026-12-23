@@ -155,7 +155,8 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> String {
         if from_draft {
-            if self.composer_plan_modes.remove(DRAFT_CHAT_KEY) == Some(true) {
+            if self.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+                self.set_plan_mode(DRAFT_CHAT_KEY, false);
                 self.set_plan_mode(&chat_id, true);
             }
             if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
@@ -291,6 +292,8 @@ impl WorkbenchState {
         plan_mode: bool,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
+        let key = target_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        let plan_mode = plan_mode || self.composer_plan_modes.get(key) == Some(&true);
         self.dispatch_prompt_with_snapshot(
             target_chat_id,
             prompt.clone(),

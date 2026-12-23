@@ -281,7 +281,8 @@ impl WorkbenchState {
                     Ok((project_id, chat_id, snap, page)) => {
                         let pending_turn = state.pending_send_turns.remove(DRAFT_CHAT_KEY);
                         let pending_snap = state.pending_sends.remove(DRAFT_CHAT_KEY);
-                        if state.composer_plan_modes.remove(DRAFT_CHAT_KEY) == Some(true) {
+                        if state.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+                            state.set_plan_mode(DRAFT_CHAT_KEY, false);
                             state.set_plan_mode(&chat_id, true);
                         }
                         if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {

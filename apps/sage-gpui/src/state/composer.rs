@@ -221,11 +221,12 @@ impl WorkbenchState {
                 .harness_for_chat(chat_key)
                 .and_then(|h| h.binding_id.as_deref())
                 .is_some_and(sage_acp_core::plans_in_read_only);
-        if plans {
+        let current = if plans {
             SessionAccessMode::Plan
         } else {
             self.effective_access_mode_for(chat_key, plan_mode)
-        }
+        };
+        self.no_wider_than_repeated_turn(chat_key, current)
     }
 
     pub fn set_plan_mode(&mut self, chat_key: &str, on: bool) {
@@ -234,8 +235,7 @@ impl WorkbenchState {
         } else {
             self.composer_plan_modes.remove(chat_key)
         };
-        if chat_key != DRAFT_CHAT_KEY
-            && was_on.unwrap_or(false) != on
+        if was_on.unwrap_or(false) != on
             && let Err(err) = self.runtime.settings().set_chat_planning(chat_key, on)
         {
             self.push_toast(

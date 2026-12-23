@@ -270,6 +270,7 @@ pub(super) fn render_turn(
             &TurnErrorBannerProps {
                 slot_tag,
                 turn_id: turn.id.as_str(),
+                session_id: turn.session_id.as_str(),
                 formatted: &formatted,
                 details_expanded: pane_ref.expanded_turns.contains(&err_key),
                 retry_prompt: first_prompt_text,
