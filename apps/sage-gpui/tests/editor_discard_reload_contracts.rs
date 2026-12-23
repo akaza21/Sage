@@ -626,6 +626,43 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (base, _repo, rt, pid, _root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "recent", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    let folders = (0..12).map(|n| {
+        let folder = base.join(format!("folder-{n}"));
+        fs::create_dir_all(&folder).unwrap();
+        rt.create_project(&folder).unwrap().project.unwrap().id
+    });
+    let folders: Vec<_> = folders.collect();
+    for project in [&folders[0], &pid] {
+        std::thread::sleep(Duration::from_millis(2));
+        state.update(vcx, |s, cx| s.open_project_folder(project, cx));
+    }
+    settle(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Open Recent");
+    let mut top = |name| vcx.debug_bounds(name).map(|row| row.top());
+    let first = top("editor-menu-folder-0").unwrap();
+    assert!(first < top("editor-menu-folder-11").unwrap());
+    assert!(top("editor-menu-folder-3").is_some());
+    assert!(top("editor-menu-folder-2").is_none(), "the oldest two");
+
+    vcx.simulate_keystrokes("escape");
+    state.update(vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::CommandPalette);
+        cx.notify();
+    });
+    settle(vcx);
+    vcx.simulate_keystrokes("f10");
+    settle(vcx);
+    assert!(vcx.debug_bounds("editor-menu-New File…").is_none());
+    let _ = fs::remove_dir_all(base);
+}
+
+#[gpui::test]
 fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
