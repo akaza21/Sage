@@ -369,37 +369,99 @@ fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
     assert_eq!(reply, "Run only the parser tests");
 }
 
+fn edits_of(events: &[AdapterEvent]) -> Vec<ItemLifecycle> {
+    let edits = events.iter().filter_map(|event| match event {
+        AdapterEvent::Item {
+            lifecycle,
+            payload: NormalizedPayload::FileChangeDiff { .. },
+            ..
+        } => Some(*lifecycle),
+        _ => None,
+    });
+    edits.collect()
+}
+
+fn edit_asked(runtime: &mut ClaudeSdkRuntime) -> Vec<AdapterEvent> {
+    send(runtime, ask("Edit it"));
+    let input = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
+    let mut events = feed(runtime, tool_use("m", "t1", "Edit", input.clone()));
+    events.extend(feed(runtime, can_use_tool("cli-1", "Edit", "t1", input)));
+    events
+}
+
+fn tool_result(id: &str, failed: bool) -> Value {
+    json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+        {"type":"tool_result","tool_use_id":id,"is_error":failed,"content":"done"}]}})
+}
+
+fn withdrawal(request_id: &str) -> Value {
+    json!({"type":"control_cancel_request","request_id":request_id})
+}
+
 #[test]
 fn a_refused_edit_is_not_stored_as_a_finished_change() {
     let mut runtime = ready();
-    send(&mut runtime, ask("Edit it"));
-    let input = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
-    let edit = tool_use("m", "t1", "Edit", input.clone());
-    let mut events = feed(&mut runtime, edit);
-    events.extend(feed(
-        &mut runtime,
-        can_use_tool("cli-1", "Edit", "t1", input),
-    ));
+    let mut events = edit_asked(&mut runtime);
     let request_id = card(&events, "edit card");
     let refusal = resolve(&mut runtime, &request_id, PermissionDecision::DENY);
     answered(&mut runtime, refusal);
-    let declined = json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
-        {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"declined"}]}});
-    for frame in [declined, ended_bare()] {
+    for frame in [tool_result("t1", true), ended_bare()] {
         events.extend(feed(&mut runtime, frame));
     }
-    let edits: Vec<_> = events
-        .iter()
-        .filter_map(|event| match event {
-            AdapterEvent::Item {
-                lifecycle,
-                payload: NormalizedPayload::FileChangeDiff { .. },
+    assert_eq!(
+        edits_of(&events),
+        [ItemLifecycle::Streaming, ItemLifecycle::Failed]
+    );
+}
+
+#[test]
+fn an_edit_a_hook_answers_for_the_user_is_settled_by_its_result() {
+    let turns = [
+        (Some(false), ItemLifecycle::Completed),
+        (Some(true), ItemLifecycle::Failed),
+        (None, ItemLifecycle::Failed),
+    ];
+    for (result, settled) in turns {
+        let mut runtime = ready();
+        edit_asked(&mut runtime);
+        let withdrawn = feed(&mut runtime, withdrawal("cli-1"));
+        assert!(withdrawn.iter().any(|event| matches!(
+            event,
+            AdapterEvent::PermissionResolved {
+                state: ServerRequestState::Cancelled,
                 ..
-            } => Some(*lifecycle),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(edits, [ItemLifecycle::Streaming, ItemLifecycle::Failed]);
+            }
+        )));
+        assert_eq!(edits_of(&withdrawn), []);
+        let mut events = Vec::new();
+        if let Some(failed) = result {
+            events.extend(feed(&mut runtime, tool_result("t1", failed)));
+        }
+        events.extend(feed(&mut runtime, ended_bare()));
+        assert_eq!(edits_of(&events), [settled], "result: {result:?}");
+        assert!(completed(&events));
+    }
+}
+
+#[test]
+fn a_subagents_edit_a_hook_answers_after_the_turn_waits_for_its_result() {
+    for (failed, settled) in [
+        (false, ItemLifecycle::Completed),
+        (true, ItemLifecycle::Failed),
+    ] {
+        let mut runtime = prompted();
+        let input = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
+        subagent_asks(&mut runtime, "one", "Edit", input);
+        feed(&mut runtime, finished());
+        adopt(&mut runtime);
+        let withdrawn = feed(&mut runtime, withdrawal("ask-one"));
+        assert!(!completed(&withdrawn), "{withdrawn:?}");
+        let mut result = tool_result("tool-one", failed);
+        result["parent_tool_use_id"] = json!("one");
+        let events = feed(&mut runtime, result);
+        assert_eq!(edits_of(&events), [settled]);
+        assert!(completed(&events), "{events:?}");
+    }
 }
 
 #[test]

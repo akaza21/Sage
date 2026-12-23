@@ -373,9 +373,9 @@ impl ClaudeSdkRuntime {
                             &mut out,
                         )?;
                     }
-                    BridgeEvent::PermissionWithdrawn(wire_id) => {
+                    BridgeEvent::PermissionWithdrawn(withdrawal) => {
                         self.translator.resolve_withdrawn(
-                            &wire_id,
+                            &withdrawal,
                             &ids,
                             &mut self.denials,
                             resources,
