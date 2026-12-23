@@ -114,6 +114,7 @@ fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
     let root = repo("branch-diff-commands");
     git(&root, &["checkout", "-q", "-b", "feature"]);
     let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
+    runtime.block_on(sage_git::root_branch_diff(&workspace, Some("main")));
     let commands_for = |files: usize| {
         for file in 0..files {
             std::fs::write(root.join(format!("{file}.rs")), "pub fn new() {}\n").unwrap();
