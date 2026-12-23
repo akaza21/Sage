@@ -174,6 +174,26 @@ pub(super) fn infer_language(relative_path: &str) -> &'static str {
     }
 }
 
+pub(super) fn language_name(language: &str) -> &'static str {
+    match language {
+        "rust" => "Rust",
+        "typescript" => "TypeScript",
+        "tsx" => "TypeScript JSX",
+        "javascript" => "JavaScript",
+        "json" => "JSON",
+        "toml" => "TOML",
+        "markdown" => "Markdown",
+        "css" => "CSS",
+        "html" => "HTML",
+        "python" => "Python",
+        "bash" => "Shell Script",
+        "yaml" => "YAML",
+        "go" => "Go",
+        "sql" => "SQL",
+        _ => "Plain Text",
+    }
+}
+
 pub(super) fn file_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }

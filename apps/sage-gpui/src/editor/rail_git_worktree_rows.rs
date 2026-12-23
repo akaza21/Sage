@@ -17,7 +17,7 @@ use crate::file_actions::{FileMenu, MenuTarget};
 use crate::runtime::ProjectWorktree;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, ghost_icon_button};
+use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, panel_icon_button};
 
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::GitRailState;
@@ -79,7 +79,7 @@ impl GitRailState {
             }
         };
         let (from_button, from_row) = (menu(&root.root_id), menu(&root.root_id));
-        let more = ghost_icon_button(format!("{id}-more"), IconName::Ellipsis, "Worktree Actions")
+        let more = panel_icon_button(format!("{id}-more"), IconName::Ellipsis, "Worktree Actions")
             .debug_selector(|| "scm-worktree-more".to_owned())
             .disabled(self.busy)
             .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {

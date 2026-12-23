@@ -13,7 +13,7 @@ use sage_git::stash::Stash;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, first_click, ghost_icon_button};
+use crate::ui::{Labeled as _, first_click, panel_icon_button};
 
 use super::git_rules::{current_local_branch, has_conflicts};
 use super::rail::EditorRail;
@@ -177,7 +177,7 @@ impl GitRailState {
         };
         let stash = (part == RepositoryPart::Stashes).then(|| {
             let (root_id, id) = (root_id.clone(), format!("scm-stash-{root_id}"));
-            let button = ghost_icon_button(id, IconName::Plus, "Stash Changes…")
+            let button = panel_icon_button(id, IconName::Plus, "Stash Changes…")
                 .debug_selector(|| "scm-stash".to_owned())
                 .disabled(self.busy || root.changes.is_empty() || has_conflicts(root))
                 .on_click(cx.listener(move |rail, _, window, cx| {
@@ -269,7 +269,7 @@ impl GitRailState {
             }))
         };
         let button = |name: &'static str, icon: Icon, label| {
-            let button = ghost_icon_button(format!("{id}-{name}"), icon, label)
+            let button = panel_icon_button(format!("{id}-{name}"), icon, label)
                 .debug_selector(move || format!("scm-stash-{name}"))
                 .disabled(self.busy);
             reveal(button, &id, p)

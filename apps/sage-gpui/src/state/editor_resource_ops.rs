@@ -110,7 +110,7 @@ impl WorkbenchState {
             name.to_owned()
         };
         if is_diff {
-            format!("{base} (Diff)")
+            format!("{base} (Working Tree)")
         } else {
             base
         }

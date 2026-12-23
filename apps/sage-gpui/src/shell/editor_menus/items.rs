@@ -16,8 +16,8 @@ use crate::shell::keybindings::{
     OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
     ToggleTheme, keys_of,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
-use crate::terminal::{TerminalCommand, TerminalDock};
+use crate::state::{ActiveOverlay, EditorRailTab, SettingsSection, WorkbenchState};
+use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
     "File",
@@ -191,6 +191,9 @@ impl Contents<'_> {
             self.action("Save", SaveFile).only_if(unsaved),
             MenuItem::Separator,
             self.action("Settings", OpenSettings),
+            self.change_state("Keyboard Shortcuts", |state, cx| {
+                state.open_settings_section(SettingsSection::Shortcuts, cx);
+            }),
             MenuItem::Separator,
             MenuItem::command("Revert File", move |_, cx| {
                 revert.update(cx, |editor, cx| editor.revert_active_file(cx));
@@ -260,6 +263,7 @@ impl Contents<'_> {
             self.show_side_bar("Explorer", EditorRailTab::Explorer),
             self.show_side_bar("Search", EditorRailTab::Search),
             self.show_side_bar("Source Control", EditorRailTab::Git),
+            self.action("Output", OutputCommand::Toggle),
             MenuItem::Separator,
             self.setting("Word Wrap", "editor.wordWrap"),
             self.setting("Line Numbers", "editor.lineNumbers"),

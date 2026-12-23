@@ -1,17 +1,21 @@
 //! `24px` Editor status bar under the cards, and unboxed centered Editor welcome screen.
 
-use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px, svg};
+use gpui::{
+    Action, AnyElement, App, Context, Entity, Role, SharedString, div, prelude::*, px, svg,
+};
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 
 use crate::popover::PopoverDismissRegistry;
 use crate::shell::messages::MESSAGE_LIST_ID;
-use crate::shell::{OpenCommandPalette, OpenQuickOpen, OpenSettings, ToggleWindowMode, keys_of};
-use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
+use crate::shell::{
+    OpenCommandPalette, OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles,
+    SwitchToAgentMode, ToggleTerminal, keys_of,
+};
+use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, key_caps};
 
 use super::EditorView;
 use super::code_options::CodeOptions;
@@ -28,9 +32,9 @@ pub fn welcome_modified_files(roots: &[RootRepositoryStatus], limit: usize) -> V
         .collect()
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default)]
 pub(super) struct ActiveTabMeta {
-    pub(super) language: Option<&'static str>,
+    pub(super) language: Option<SharedString>,
     pub(super) line_ending: Option<&'static str>,
     pub(super) line_col: Option<(usize, usize)>,
 }
@@ -41,7 +45,7 @@ pub(super) fn render_status_bar(
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
-    let (branch, dirty_count, overflowed, fallback_line_col, indent_label) = {
+    let (has_folder, branch, dirty_count, overflowed, fallback_line_col, indent_label) = {
         let st = state.read(cx);
         let branch = st
             .repositories
@@ -66,7 +70,14 @@ pub(super) fn render_status_bar(
         } else {
             format!("Tab Size: {tab_size}")
         };
-        (branch, dirty, overflowed, st.active_file_line_col, indent)
+        (
+            !st.repositories.roots.is_empty(),
+            branch,
+            dirty,
+            overflowed,
+            st.active_file_line_col,
+            indent,
+        )
     };
     let bell = if state.read(cx).message_list.has_unread() {
         AssetIcon::BellDot
@@ -112,38 +123,51 @@ pub(super) fn render_status_bar(
         .gap_3()
         .text_size(px(12.0))
         .text_color(palette.text_secondary)
-        .child(
-            item("editor-status-branch")
-                .labeled(branch_tip)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.state
-                        .update(cx, |st, cx| st.show_editor_side_bar(EditorRailTab::Git, cx));
-                }))
-                .child(
-                    Icon::new(AssetIcon::GitBranch)
-                        .size(px(13.0))
-                        .flex_shrink_0(),
-                )
-                .child(div().min_w_0().truncate().child(branch_label)),
-        )
+        .child(div().min_w_0().when(has_folder, |place| {
+            place.child(
+                item("editor-status-branch")
+                    .labeled(branch_tip)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state
+                            .update(cx, |st, cx| st.show_editor_side_bar(EditorRailTab::Git, cx));
+                    }))
+                    .child(
+                        Icon::new(AssetIcon::GitBranch)
+                            .size(px(13.0))
+                            .flex_shrink_0(),
+                    )
+                    .child(div().min_w_0().truncate().child(branch_label)),
+            )
+        }))
         .child(
             h_flex()
                 .flex_shrink_0()
                 .gap(px(14.0))
                 .pr(px(6.0))
                 .when_some(meta.line_ending, |row, eol| {
-                    row.child(format!("Ln {}, Col {}", line_col.0, line_col.1))
-                        .child(
-                            item("editor-status-indent")
-                                .mx(px(-6.0))
-                                .labeled("Change indentation in Settings")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |st, cx| st.open_settings(cx));
-                                }))
-                                .child(indent_label),
-                        )
-                        .child("UTF-8")
-                        .child(eol)
+                    row.child(
+                        item("editor-status-line")
+                            .mx(px(-6.0))
+                            .labeled("Go to Line")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.update(cx, |st, cx| {
+                                    st.overlay = Some(ActiveOverlay::GoToLine);
+                                    cx.notify();
+                                });
+                            }))
+                            .child(format!("Ln {}, Col {}", line_col.0, line_col.1)),
+                    )
+                    .child(
+                        item("editor-status-indent")
+                            .mx(px(-6.0))
+                            .labeled("Change indentation in Settings")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.update(cx, |st, cx| st.open_settings(cx));
+                            }))
+                            .child(indent_label),
+                    )
+                    .child("UTF-8")
+                    .child(eol)
                 })
                 .children(meta.language)
                 .child(
@@ -170,92 +194,45 @@ pub(super) fn render_empty_state(
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
-    let (has_proj, changed_files) = {
-        let st = state.read(cx);
-        let has_proj = st.active_project.is_some() && !st.is_active_project_private();
-        let files: Vec<_> = if has_proj {
-            welcome_modified_files(&st.repositories.roots, 5)
-                .into_iter()
-                .map(|c| (c.resource.clone(), c.resource.relative_path.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        (has_proj, files)
+    let st = state.read(cx);
+    let has_folder = st.active_project.is_some() && !st.is_active_project_private();
+    let changed_files: Vec<_> = if has_folder {
+        welcome_modified_files(&st.repositories.roots, 5)
+            .into_iter()
+            .map(|c| (c.resource.clone(), c.resource.relative_path.clone()))
+            .collect()
+    } else {
+        Vec::new()
     };
-    let open_st = state.clone();
-    let open_quick_st = state.clone();
     let hover = palette.row_hover;
+    let commands: [(&str, &dyn Action, bool); 7] = [
+        ("Show All Commands", &OpenCommandPalette, true),
+        ("Go to File", &OpenQuickOpen, has_folder),
+        ("Find in Files", &SearchInFiles, has_folder),
+        ("Toggle Terminal", &ToggleTerminal, true),
+        ("Show Settings", &OpenSettings, true),
+        ("Open Folder", &OpenProjectFolder, true),
+        ("Switch to Agent", &SwitchToAgentMode, true),
+    ];
 
     let mut content = v_flex()
         .items_center()
-        .gap_5()
-        .w(px(340.0))
+        .gap(px(30.0))
+        .w_full()
+        .max_w(px(306.0))
         .child(
             svg()
                 .path("harnesses/sage-mark.svg")
-                .size(px(38.0))
-                .text_color(palette.text_dim),
+                .size(px(110.0))
+                .text_color(palette.row_selected),
         )
         .child(
-            v_flex()
-                .w_full()
-                .gap_1()
-                .child(shortcut_row(
-                    "editor-welcome-quick-open",
-                    "Quick Open",
-                    keys_of(&OpenQuickOpen, cx),
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        if has_proj {
-                            this.state.update(cx, |st, cx| {
-                                st.overlay = Some(ActiveOverlay::QuickOpen);
-                                cx.notify();
-                            });
-                        } else {
-                            prompt_open_project_folder(open_quick_st.clone(), cx);
-                        }
-                    }),
-                ))
-                .child(shortcut_row(
-                    "editor-welcome-palette",
-                    "Command Palette",
-                    keys_of(&OpenCommandPalette, cx),
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |st, cx| {
-                            st.overlay = Some(ActiveOverlay::CommandPalette);
-                            cx.notify();
-                        });
-                    }),
-                ))
-                .child(shortcut_row(
-                    "editor-welcome-open-folder",
-                    "Open Folder",
-                    "Browse…",
-                    palette,
-                    move |_, _, cx| prompt_open_project_folder(open_st.clone(), cx),
-                ))
-                .child(shortcut_row(
-                    "editor-welcome-switch-agent",
-                    "Switch to Agent",
-                    keys_of(&ToggleWindowMode, cx),
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |st, cx| {
-                            st.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                        });
-                    }),
-                ))
-                .child(shortcut_row(
-                    "editor-welcome-settings",
-                    "Open Settings",
-                    keys_of(&OpenSettings, cx),
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |st, cx| st.open_settings(cx));
-                    }),
-                )),
+            v_flex().w_full().children(
+                commands
+                    .into_iter()
+                    .filter(|(_, _, possible)| *possible)
+                    .map(|(label, action, _)| command_row(label, action, palette, cx)),
+            ),
         );
 
     if !changed_files.is_empty() {
@@ -282,13 +259,13 @@ pub(super) fn render_empty_state(
                         let r = res.clone();
                         st.update(cx, |s, cx| s.open_file_tab(r, cx));
                     })
-                    .child(crate::file_icons::render_file_icon(&path, 12.0, &palette))
+                    .child(crate::file_icons::render_file_icon(&path, 14.0, &palette))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_xs()
+                            .text_size(px(13.0))
                             .text_color(palette.text_secondary)
                             .child(path),
                     ),
@@ -298,50 +275,39 @@ pub(super) fn render_empty_state(
     }
 
     div()
-        .flex_1()
+        .id("editor-empty")
         .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
+        .overflow_y_scroll()
         .bg(palette.card)
-        .child(content)
+        .child(h_flex().min_h_full().justify_center().py_4().child(content))
         .into_any_element()
 }
 
-fn shortcut_row(
-    id: &'static str,
+fn command_row(
     label: &'static str,
-    chord: impl IntoElement,
+    action: &dyn Action,
     palette: SagePalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    cx: &App,
 ) -> impl IntoElement {
-    let hover = palette.row_hover;
+    let run = action.boxed_clone();
     h_flex()
-        .id(id)
-        .h(px(28.0))
+        .id(label)
+        .debug_selector(move || format!("editor-start-{label}"))
+        .role(Role::Button)
+        .aria_label(label)
+        .h(px(30.0))
         .px_2()
-        .items_center()
         .justify_between()
         .rounded(px(6.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus_visible(move |row| row.border_color(palette.accent))
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(on_click)
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette.text_secondary)
-                .child(label),
-        )
-        .child(
-            div()
-                .px_1p5()
-                .py(px(1.0))
-                .rounded(px(4.0))
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline)
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child(chord),
-        )
+        .hover(move |row| row.bg(palette.row_hover))
+        .on_click(move |_, window, cx| window.dispatch_action(run.boxed_clone(), cx))
+        .text_size(px(13.0))
+        .text_color(palette.text_secondary)
+        .child(label)
+        .child(key_caps(&keys_of(action, cx), palette))
 }

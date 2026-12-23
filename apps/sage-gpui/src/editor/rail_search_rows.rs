@@ -5,7 +5,7 @@ use gpui::{
     Stateful, StrikethroughStyle, StyledText, div, prelude::*, px, transparent_black,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable as _, Icon, IconName, h_flex};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
@@ -13,13 +13,13 @@ use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, ghost_icon_button};
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
+use super::rail_git_rows::INDENT_PER_FOLDER;
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_search_results::{FoundMatch, ResultScope, SearchFileGroup, SearchRow, position};
 
 const MIN_TEXT_BEFORE_MATCH: usize = 8;
 const MAX_TEXT_BEFORE_MATCH: usize = 26;
-const INDENT_PER_FOLDER: f32 = 8.0;
 
 type Cx<'a> = Context<'a, EditorRail>;
 
@@ -290,13 +290,9 @@ impl EditorRail {
 
 fn row_button(action: &str, row: &str, icon: AssetIcon, label: &'static str) -> Button {
     let id = format!("{action}-{row}");
-    ghost_icon_button(
-        SharedString::from(id.clone()),
-        Icon::new(icon).size(px(13.0)),
-        label,
-    )
-    .debug_selector(move || id)
-    .size(px(18.0))
+    ghost_icon_button(SharedString::from(id.clone()), icon, label)
+        .debug_selector(move || id)
+        .with_size(px(18.0))
 }
 
 fn match_text(found: &FoundMatch, before_match: usize, palette: SagePalette) -> StyledText {

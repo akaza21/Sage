@@ -3,7 +3,7 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use crate::editor::ReplaceAllInFile;
@@ -63,8 +63,9 @@ pub(super) fn find_button(
     icon: IconName,
     label: impl Into<SharedString>,
 ) -> Button {
-    ghost_icon_button((name, id), Icon::new(icon).size(px(14.0)), label)
+    ghost_icon_button((name, id), icon, label)
         .debug_selector(move || name.into())
+        .with_size(px(20.0))
         .size(px(22.0))
         .tab_index(1)
 }
