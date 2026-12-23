@@ -115,6 +115,15 @@ impl BackendRuntime {
         Ok(worktrees)
     }
 
+    pub(super) fn git_writer(&self) -> Arc<()> {
+        self.inner.git_writers.clone()
+    }
+
+    /// Git actions that write files at this moment, which quitting would stop half way.
+    pub fn running_git_writers(&self) -> usize {
+        Arc::strong_count(&self.inner.git_writers) - 1
+    }
+
     pub fn git_add_worktree(
         &self,
         project_id: &str,
@@ -123,6 +132,7 @@ impl BackendRuntime {
         folder: &str,
     ) -> AppResult<()> {
         let (branch, folder) = (branch.to_owned(), folder.to_owned());
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, |workspace| async move {
             add_worktree(&workspace, &branch, &folder).await
         })
@@ -140,6 +150,7 @@ impl BackendRuntime {
             self.end_idle_agents(project_id)?;
         }
         let path = shown.worktree.path.clone();
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
         })
@@ -237,7 +248,7 @@ fn refuse<T>(why: String) -> AppResult<T> {
     Err(AppError::InvalidRequest(why))
 }
 
-fn folder_key(folder: &Path) -> PathBuf {
+pub(super) fn folder_key(folder: &Path) -> PathBuf {
     let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
     conservative_overlap_key(&folder).into()
 }

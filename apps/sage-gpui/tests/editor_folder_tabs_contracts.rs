@@ -357,7 +357,7 @@ fn quitting_asks_about_unsaved_files_of_another_folder(cx: &mut TestAppContext) 
     settle(&mut vcx);
     state.read_with(&vcx, |s, _| {
         assert_eq!(s.overlay, Some(ActiveOverlay::ConfirmQuit));
-        let (title, detail) = confirm_quit_text(0, &s.unsaved_files(), false);
+        let (title, detail) = confirm_quit_text(0, false, &s.unsaved_files(), false);
         assert_eq!(title, "1 file is not saved");
         assert!(detail.contains("in api"), "{detail}");
     });

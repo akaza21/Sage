@@ -7,6 +7,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::editor_choices::GROUPS;
 use super::editor_options::{EditorOptions, Layer, OpenMenu, TabParts, option_box};
+use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, text_button};
@@ -19,6 +20,7 @@ impl EditorOptions {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let filter = BoundsCell::default();
         let is_searching = !tab.search.read(cx).value().is_empty();
         let state = self.state.clone();
         let shown = self.layer(cx);
@@ -101,16 +103,22 @@ impl EditorOptions {
                         })),
                     )
                     .child(
-                        ghost_icon_button(
-                            "editor-options-filter-button",
-                            AssetIcon::ListFilter,
-                            "Filter Settings",
-                        )
-                        .on_click(cx.listener(
-                            |this, event: &ClickEvent, _, cx| {
-                                this.open_menu(OpenMenu::Filter, event.position(), cx);
-                            },
-                        )),
+                        div().child(bounds_tracker(filter.clone())).child(
+                            ghost_icon_button(
+                                "editor-options-filter-button",
+                                AssetIcon::ListFilter,
+                                "Filter Settings",
+                            )
+                            .on_click(cx.listener(
+                                move |this, event: &ClickEvent, _, cx| {
+                                    this.open_menu(
+                                        OpenMenu::Filter,
+                                        anchor_from_button_bounds(&filter, event.position()),
+                                        cx,
+                                    );
+                                },
+                            )),
+                        ),
                     ),
             )
             .child(

@@ -79,12 +79,15 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - In the Editor, the keyboard stays in the file tree after a rename, and goes to the open file when a panel that filled the window closes. `Escape` answers the question before a discard with Cancel, and the `Up` and `Down` keys bring a cursor that was scrolled away back into view.
 - Open Recent lists a folder once, tells folders with the same name apart, and says when a folder is gone. A file that could not be opened is read again once it changes or is opened again.
+- Open Folder on a folder that is already a project opens that project with its tabs, and no longer adds a second one.
+- A choice in the Editor's Settings opens its list under the field, also with a click at its edge.
+- Killing a terminal while you edit its name gives the keyboard to the next terminal, and a terminal command brings the Terminal tab forward when Output is shown.
 - Fetch, pull, push and clone work when the GitHub command line tool (`gh auth setup-git`) signs Git in, and a helper for one host no longer turns off the others.
 - Text you typed in the Editor and did not save is still there when Sage crashes or is stopped from outside. The file opens with it, marked as not saved.
 - The cursor stays in the open file when you come back to Editor from Surface or Agent, and `Ctrl/Cmd+S` saves the open file from anywhere in Editor.
 - Removing a project works right after an agent answered in it. Before, Sage asked to try again until the agent's program had ended.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
-- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says that Git is still working.
+- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says that Git is still working, and Sage asks before it quits meanwhile.
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.

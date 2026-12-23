@@ -15,7 +15,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, PendingTerminalCommand, RightPaneLens, WorkbenchState};
-use sage_gpui::terminal::{TerminalCommand, TerminalDock};
+use sage_gpui::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -314,7 +314,12 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     let (base, rt) = runtime(cx, "terminals");
     cx.update(sage_gpui::shell::register_keybindings);
     fs::create_dir_all(base.join("repo")).unwrap();
+    fs::write(base.join("repo/notes.txt"), "one\n").unwrap();
     let project = rt.create_project(&base.join("repo")).unwrap().project;
+    let file = ResourceRef {
+        root_id: project.as_ref().unwrap().roots[0].id.clone(),
+        relative_path: "notes.txt".into(),
+    };
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
         (s.active_project, s.window_mode, s.terminal_open) = (project, Editor, true);
@@ -391,8 +396,19 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     }
     wait_for(vcx, 2, "term-tab-close-1");
     assert!(vcx.debug_bounds("term-row-2").is_none());
-    click(vcx, "term-tab-close-1");
+    vcx.update(|window, _| window.activate_window());
+    state.update(vcx, |s, cx| s.open_file_tab(file, cx));
+    settle(vcx);
+    vcx.dispatch_action(OutputCommand::Show);
+    vcx.dispatch_action(TerminalCommand::Rename);
+    settle(vcx);
+    vcx.simulate_keystrokes("f1");
+    settle(vcx);
+    vcx.simulate_input("kill the active");
+    settle(vcx);
+    vcx.simulate_keystrokes("enter");
     wait_for(vcx, 1, "term-tab-close-3");
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
     click(vcx, "term-tab-close-3");
     assert!(!state.read_with(vcx, |s, _| s.terminal_open));
 

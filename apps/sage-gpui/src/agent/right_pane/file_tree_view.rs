@@ -41,7 +41,7 @@ pub(super) fn render_files_tree_context_menu(
             &target.resource,
             target.is_dir,
         )],
-        at: target.position,
+        at: target.position.into(),
         host_bounds: &pane.root_bounds,
     };
     let close = move |cx: &mut App| {

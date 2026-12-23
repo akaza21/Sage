@@ -10,6 +10,7 @@ use sage_workbench_store::EditorValue;
 
 use super::editor_choices::{EditorOption, OptionControl};
 use super::editor_options::{EditorOptions, Layer, OpenMenu, option_box};
+use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenuItem, check_mark, copy_and_toast, ghost_icon_button};
 
@@ -138,19 +139,31 @@ impl EditorOptions {
                 )
             })
             .child(title);
-        let more = div().absolute().right(px(8.0)).top(px(8.0)).child(
-            ghost_icon_button(
-                SharedString::from(format!("{key}-more")),
-                IconName::Settings,
-                "More Actions",
-            )
-            .opacity(0.0)
-            .group_hover(hover_group, |more| more.opacity(1.0))
-            .focus_visible(|more| more.opacity(1.0))
-            .on_click(cx.listener(move |options, event: &ClickEvent, _, cx| {
-                options.open_menu(OpenMenu::More(option), event.position(), cx);
-            })),
-        );
+        let gear = BoundsCell::default();
+        let more = div()
+            .absolute()
+            .right(px(8.0))
+            .top(px(8.0))
+            .child(bounds_tracker(gear.clone()))
+            .child(
+                ghost_icon_button(
+                    SharedString::from(format!("{key}-more")),
+                    IconName::Settings,
+                    "More Actions",
+                )
+                .opacity(0.0)
+                .group_hover(hover_group, |more| more.opacity(1.0))
+                .focus_visible(|more| more.opacity(1.0))
+                .on_click(cx.listener(
+                    move |options, event: &ClickEvent, _, cx| {
+                        options.open_menu(
+                            OpenMenu::More(option),
+                            anchor_from_button_bounds(&gear, event.position()),
+                            cx,
+                        );
+                    },
+                )),
+            );
         match &option.control {
             OptionControl::Toggle => {
                 let on = *value == EditorValue::Bool(true);
@@ -190,6 +203,7 @@ impl EditorOptions {
             OptionControl::Number(_) | OptionControl::Choice(_) => {
                 let chosen = serde_json::to_value(value).unwrap_or_default();
                 let choices = option.choices().into_iter();
+                let field = BoundsCell::default();
                 let label = choices
                     .filter(|(choice, _)| *choice == chosen)
                     .map(|(_, label)| label)
@@ -206,8 +220,13 @@ impl EditorOptions {
                         .justify_between()
                         .cursor_pointer()
                         .focus_visible(move |select| select.border_color(palette.accent))
+                        .child(bounds_tracker(field.clone()))
                         .on_click(cx.listener(move |options, event: &ClickEvent, _, cx| {
-                            options.open_menu(OpenMenu::Choices(option), event.position(), cx);
+                            options.open_menu(
+                                OpenMenu::Choices(option),
+                                anchor_from_button_bounds(&field, event.position()),
+                                cx,
+                            );
                         }))
                         .child(label)
                         .child(

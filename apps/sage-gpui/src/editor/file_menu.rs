@@ -71,7 +71,7 @@ impl EditorView {
             id: MENU_ID,
             width: MENU_WIDTH,
             groups,
-            at: menu.position,
+            at: menu.position.into(),
             host_bounds: &self.root_bounds,
         };
         let close = move |cx: &mut App| {
