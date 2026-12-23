@@ -316,7 +316,7 @@ impl WorkbenchState {
             editor_review: EditorReviewState::default(),
             sidebar_collapsed: false,
             agent_sidebar_width: layout.agent_sidebar_width,
-            agent_right_pane_width: None,
+            agent_right_pane_width: layout.agent_right_pane_width,
             editor_tool_rail_width: layout.editor_tool_rail_width,
             surface_page: SurfacePage::Now,
             sidebar_show_branches,

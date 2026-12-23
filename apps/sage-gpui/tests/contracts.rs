@@ -1458,6 +1458,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
     reopened.read_with(cx, |s, _| {
         assert_eq!(s.agent_sidebar_width, 340.0);
         assert_eq!(s.editor_tool_rail_width, 310.0);
+        assert_eq!(s.agent_right_pane_width, Some(1200.0));
         assert!(s.right_pane_open);
         assert!(s.right_pane_expanded);
     });

@@ -7,7 +7,7 @@ use gpui::{AnyElement, Entity, Image, IntoElement, ParentElement, Styled, div, p
 use gpui_component::v_flex;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
-use sage_domain::harness::HarnessBrand;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_ui_model::SubagentUiState;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
@@ -42,6 +42,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_display_name: Option<&'a str>,
+    pub author: Option<&'a HarnessDefinition>,
     pub chat_running: bool,
     pub is_latest_turn: bool,
     pub read_only: bool,

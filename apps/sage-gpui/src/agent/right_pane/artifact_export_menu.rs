@@ -92,6 +92,14 @@ pub(super) fn render_export_menu(
             )
             .on_click(cx.listener(|t, _, win, cx| t.export_artifact_file(win, cx))),
         )
+        .child(
+            row(
+                "rp-art-export-reference",
+                Icon::new(IconName::Plus),
+                "Reference in chat".into(),
+            )
+            .on_click(cx.listener(|t, _, _, cx| t.reference_artifact_in_chat(cx))),
+        )
         .when_some(jump, |d, jump| d.child(jump))
         .when_some(version_row, |d, row| d.child(row))
         .when(ctx.show_toc, |d| {

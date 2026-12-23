@@ -4,14 +4,14 @@ mod persist;
 
 use gpui::Context;
 use sage_domain::chat::{
-    AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
-    WorkbenchLayout, WorkbenchWindowMode,
+    AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT,
+    MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
 };
 
 use super::WorkbenchState;
 
-pub const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
-const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
+pub const AGENT_RIGHT_PANE_MIN_PX: f32 = AGENT_PANE_BOUNDS.0 as f32;
+const AGENT_RIGHT_PANE_MAX_PX: f32 = AGENT_PANE_BOUNDS.2 as f32;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
@@ -140,6 +140,7 @@ pub(super) struct InitialLayout {
     pub editor_tool_rail_width: f32,
     pub right_pane_open: bool,
     pub right_pane_expanded: bool,
+    pub agent_right_pane_width: Option<f32>,
 }
 
 impl Drop for WorkbenchState {
@@ -152,13 +153,14 @@ impl WorkbenchState {
     pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
         persist::flush_for(&runtime.browser_profile_dir());
         if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
-            let (rail, sidebar, maximized) = layout.normalized_widths();
+            let (rail, sidebar, pane, maximized) = layout.normalized_widths();
             InitialLayout {
                 window_mode: layout.window_mode,
                 agent_sidebar_width: f32::from(sidebar.unwrap_or(AGENT_SIDEBAR_BOUNDS.1)),
                 editor_tool_rail_width: f32::from(rail),
                 right_pane_open: layout.agent_pane_open,
                 right_pane_expanded: maximized,
+                agent_right_pane_width: pane.map(f32::from),
             }
         } else {
             InitialLayout {
@@ -167,6 +169,7 @@ impl WorkbenchState {
                 editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
                 right_pane_open: false,
                 right_pane_expanded: false,
+                agent_right_pane_width: None,
             }
         }
     }
@@ -217,13 +220,7 @@ impl WorkbenchState {
     }
 
     pub fn set_agent_right_pane_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let clamped = if width.is_finite() {
-            width
-                .round()
-                .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_MAX_PX)
-        } else {
-            AGENT_RIGHT_PANE_MIN_PX
-        };
+        let clamped = clamp_bounds(width, AGENT_PANE_BOUNDS);
         if self
             .agent_right_pane_width
             .is_none_or(|prev| (prev - clamped).abs() >= 0.5)
@@ -235,7 +232,7 @@ impl WorkbenchState {
 
     pub fn resolved_agent_right_pane_width(&self, viewport_w: f32) -> f32 {
         let base = self.agent_right_pane_width.unwrap_or_else(|| {
-            (viewport_w * 0.45)
+            (viewport_w * 0.32)
                 .round()
                 .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_DEFAULT_CAP_PX)
         });
@@ -401,6 +398,7 @@ impl WorkbenchState {
             ))),
             agent_pane_open: self.right_pane_open,
             agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
+            agent_pane_width: self.agent_right_pane_width.map(f64::from),
         };
         persist::enqueue_layout(self.runtime.clone(), layout);
     }

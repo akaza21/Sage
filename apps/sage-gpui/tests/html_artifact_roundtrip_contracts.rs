@@ -238,6 +238,7 @@ fn open_dash<'a>(
         s.active_chat_id = Some(chat_id.to_owned());
         s.sidebar_collapsed = true;
         s.right_pane_open = true;
+        s.agent_right_pane_width = Some(576.0);
         s.right_pane_lens = RightPaneLens::Artifacts;
         s.right_pane_tabs = vec![RightPaneLens::Artifacts, RightPaneLens::Files];
         s

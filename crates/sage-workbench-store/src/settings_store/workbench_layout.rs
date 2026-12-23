@@ -5,8 +5,8 @@ use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use sage_domain::chat::{WorkbenchLayout, WorkbenchWindowMode};
 
-use super::SettingsStore;
 use super::backup::{backup_once, table_sql};
+use super::{SettingsStore, table_has_column};
 
 fn mode_as_str(mode: WorkbenchWindowMode) -> &'static str {
     match mode {
@@ -45,9 +45,23 @@ pub(super) fn backup_before_migrate(connection: &Connection, path: &Path) -> App
 }
 
 pub(super) fn migrate(connection: &Connection, two_level_backed_up: bool) -> AppResult<()> {
-    if !two_level_backed_up {
-        return connection.execute_batch(CREATE_TABLE).db();
+    if two_level_backed_up {
+        replace_two_level_table(connection)?;
+    } else {
+        connection.execute_batch(CREATE_TABLE).db()?;
     }
+    if !table_has_column(connection, "workbench_layout", "agent_pane_width")? {
+        connection
+            .execute_batch(
+                "ALTER TABLE workbench_layout ADD COLUMN agent_pane_width INTEGER
+                   CHECK (agent_pane_width IS NULL OR agent_pane_width BETWEEN 280 AND 1200);",
+            )
+            .db()?;
+    }
+    Ok(())
+}
+
+fn replace_two_level_table(connection: &Connection) -> AppResult<()> {
     connection
         .execute_batch(&format!(
             "ALTER TABLE workbench_layout RENAME TO workbench_layout_two_levels;
@@ -72,7 +86,7 @@ impl SettingsStore {
         let stored = connection
             .query_row(
                 "SELECT editor_tool_rail_width, window_mode, agent_sidebar_width,
-                        agent_pane_open, agent_pane_maximized
+                        agent_pane_open, agent_pane_maximized, agent_pane_width
                  FROM workbench_layout WHERE singleton = 1",
                 [],
                 |row| {
@@ -82,24 +96,26 @@ impl SettingsStore {
                         row.get::<_, Option<u16>>(2)?,
                         row.get::<_, bool>(3)?,
                         row.get::<_, bool>(4)?,
+                        row.get::<_, Option<u16>>(5)?,
                     ))
                 },
             )
             .optional()
             .db()?;
-        Ok(
-            stored.map(|(rail, mode, sidebar, open, maximized)| WorkbenchLayout {
+        Ok(stored.map(
+            |(rail, mode, sidebar, open, maximized, pane)| WorkbenchLayout {
                 editor_tool_rail_width: f64::from(rail),
                 window_mode: mode_from_str(&mode),
                 agent_sidebar_width: sidebar.map(f64::from),
                 agent_pane_open: open,
                 agent_pane_maximized: open && maximized,
-            }),
-        )
+                agent_pane_width: pane.map(f64::from),
+            },
+        ))
     }
 
     pub fn set_workbench_layout(&self, layout: WorkbenchLayout) -> AppResult<WorkbenchLayout> {
-        let (rail, sidebar, maximized) = layout.normalized_widths();
+        let (rail, sidebar, pane, maximized) = layout.normalized_widths();
         let connection = self
             .0
             .lock()
@@ -108,20 +124,22 @@ impl SettingsStore {
             .execute(
                 "INSERT INTO workbench_layout
                    (singleton, editor_tool_rail_width, window_mode, agent_sidebar_width,
-                    agent_pane_open, agent_pane_maximized)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5)
+                    agent_pane_open, agent_pane_maximized, agent_pane_width)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(singleton) DO UPDATE SET
                    editor_tool_rail_width=excluded.editor_tool_rail_width,
                    window_mode=excluded.window_mode,
                    agent_sidebar_width=excluded.agent_sidebar_width,
                    agent_pane_open=excluded.agent_pane_open,
-                   agent_pane_maximized=excluded.agent_pane_maximized",
+                   agent_pane_maximized=excluded.agent_pane_maximized,
+                   agent_pane_width=excluded.agent_pane_width",
                 params![
                     rail,
                     mode_as_str(layout.window_mode),
                     sidebar,
                     layout.agent_pane_open,
-                    maximized
+                    maximized,
+                    pane
                 ],
             )
             .db()?;
@@ -131,6 +149,7 @@ impl SettingsStore {
             agent_sidebar_width: sidebar.map(f64::from),
             agent_pane_open: layout.agent_pane_open,
             agent_pane_maximized: maximized,
+            agent_pane_width: pane.map(f64::from),
         })
     }
 }
