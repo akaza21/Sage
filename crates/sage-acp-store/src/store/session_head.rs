@@ -254,6 +254,7 @@ pub struct ChatHeadSession {
     pub session_id: String,
     pub binding_id: String,
     pub model_id: Option<String>,
+    pub has_turns: bool,
 }
 
 pub fn chat_head_session(
@@ -264,7 +265,8 @@ pub fn chat_head_session(
     Ok(database
         .connection()
         .query_row(
-            "SELECT h.session_id, s.binding_id, s.model_id
+            "SELECT h.session_id, s.binding_id, s.model_id,
+                    EXISTS(SELECT 1 FROM turns t WHERE t.session_id = h.session_id)
              FROM chat_session_heads h
              JOIN agent_sessions s
                ON s.id = h.session_id AND s.project_id = h.project_id AND s.chat_id = h.chat_id
@@ -275,6 +277,7 @@ pub fn chat_head_session(
                     session_id: row.get(0)?,
                     binding_id: row.get(1)?,
                     model_id: row.get(2)?,
+                    has_turns: row.get(3)?,
                 })
             },
         )

@@ -98,7 +98,12 @@ impl WorkbenchState {
             .then(|| {
                 self.persisted_access_mode_for(
                     Some(session.id.as_str()),
-                    loaded.page.chat_id.as_str(),
+                    page.turns
+                        .as_slice()
+                        .iter()
+                        .any(|turn| turn.session_id == session.id)
+                        .then_some(session.binding_id.as_str()),
+                    page.chat_id.as_str(),
                 )
             })
             .flatten();

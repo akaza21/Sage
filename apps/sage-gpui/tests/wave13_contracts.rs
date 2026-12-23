@@ -594,6 +594,111 @@ fn s104_s105_newer_page_error_and_exited_background_terminals_kept_until_cap() {
 }
 
 #[gpui::test]
+fn a_used_chat_past_the_remembered_limit_asks_and_shows_it(cx: &mut TestAppContext) {
+    let guard = TempDirGuard::new("access-forgotten");
+    let rt = guard.open_runtime();
+    let repo = guard.0.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let mut claude = rt
+        .harness_definitions()
+        .into_iter()
+        .find(|h| h.binding_id.as_deref() == Some("claude-code-sdk"))
+        .unwrap();
+    claude.install_state = "unavailable".into();
+    claude.access_modes = sage_acp_core::admitted_modes("claude-code-sdk", true, Ok(()));
+    let [used, unused] = [true, false].map(|used| {
+        let chat = rt.create_chat(&pid).unwrap();
+        let revision = rt.load_chat_page(&pid, &chat).unwrap().projection_revision;
+        let mut connection = rt.database().write_connection().unwrap();
+        let session_id = start_session(
+            &mut connection,
+            StartSessionCommand {
+                project_id: SageProjectId::parse(&pid).unwrap(),
+                chat_id: SageChatId::parse(&chat).unwrap(),
+                expected_projection_revision: revision,
+                client_intent_id: ClientIntentId::new(),
+                binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
+                binding_digest: "a".repeat(64),
+                harness_version: None,
+                model_id: None,
+                now_millis: 100,
+            },
+        )
+        .unwrap()
+        .session_id;
+        if used {
+            connection.execute(
+                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
+                 VALUES(?1,?2,?3,1,'exited',?4,100,100,'expected')",
+                [pid.as_str(), chat.as_str(), session_id.as_str(), "a".repeat(64).as_str()],
+            )
+            .unwrap();
+            connection.execute(
+                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+                 VALUES('turn-used',?1,?2,?3,1,0,'intent-used','completed','correlated',1,100,100,100)",
+                [pid.as_str(), chat.as_str(), session_id.as_str()],
+            )
+            .unwrap();
+            drop(connection);
+            rt.settings()
+                .set_chat_access(session_id.as_str(), SessionAccessMode::Plan, 100)
+                .unwrap();
+        }
+        chat
+    });
+    let shown_and_sent = |chat: &String, page_loaded: bool, cx: &mut TestAppContext| {
+        let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+        state.update(cx, |s, cx| {
+            s.harnesses = vec![claude.clone()];
+            s.active_chat_id = None;
+            s.chat_selections.clear();
+            s.select_chat(chat.clone(), cx);
+            s.flush_pending_chat_loads(cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |s, cx| {
+            if page_loaded {
+                assert!(s.chat_pages.contains_key(chat));
+            } else {
+                s.chat_pages.clear();
+            }
+            s.chat_selections.clear();
+            s.active_chat_id = None;
+            s.select_chat(chat.clone(), cx);
+            assert!(s.queue_prompt(chat, "next".into(), cx));
+            (
+                s.effective_access_mode_for(chat, false),
+                s.queued_prompts_for(chat).last().unwrap().access_mode,
+            )
+        })
+    };
+    for page_loaded in [false, true] {
+        assert_eq!(
+            shown_and_sent(&used, page_loaded, cx),
+            (SessionAccessMode::Plan, SessionAccessMode::Plan)
+        );
+    }
+    for other in 0..256 {
+        rt.settings()
+            .set_chat_access(&format!("other-{other}"), SessionAccessMode::Auto, 200)
+            .unwrap();
+    }
+    for page_loaded in [false, true] {
+        assert_eq!(
+            shown_and_sent(&used, page_loaded, cx),
+            (SessionAccessMode::Ask, SessionAccessMode::Ask),
+            "page loaded {page_loaded}"
+        );
+        assert_eq!(
+            shown_and_sent(&unused, page_loaded, cx),
+            (SessionAccessMode::Auto, SessionAccessMode::Auto),
+            "page loaded {page_loaded}"
+        );
+    }
+}
+
+#[gpui::test]
 fn the_chats_model_and_effort_are_shown_and_sent_after_a_restart(cx: &mut TestAppContext) {
     let guard = TempDirGuard::new("model-restart");
     let (pid, chats) = {

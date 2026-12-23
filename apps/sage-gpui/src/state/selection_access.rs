@@ -5,10 +5,16 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 
 use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
+fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
+    let binding = sage_acp_service::canonical_access_binding_key(binding);
+    sage_acp_core::session_mode(binding, SessionAccessMode::Ask).map(|_| SessionAccessMode::Ask)
+}
+
 impl WorkbenchState {
     pub(super) fn persisted_access_mode_for(
         &self,
         session_id: Option<&str>,
+        used_binding: Option<&str>,
         chat_id: &str,
     ) -> Option<SessionAccessMode> {
         session_id
@@ -21,6 +27,7 @@ impl WorkbenchState {
                     .flatten()
                     .map(|c| c.mode)
             })
+            .or_else(|| asks_when_forgotten(used_binding?))
     }
 
     pub(super) fn push_live_chat_access_mode(

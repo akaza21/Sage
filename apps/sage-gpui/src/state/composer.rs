@@ -174,6 +174,9 @@ impl WorkbenchState {
             .then(|| {
                 self.persisted_access_mode_for(
                     head.as_ref().map(|head| head.session_id.as_str()),
+                    head.as_ref()
+                        .filter(|head| head.has_turns)
+                        .map(|head| head.binding_id.as_str()),
                     chat_id,
                 )
             })
