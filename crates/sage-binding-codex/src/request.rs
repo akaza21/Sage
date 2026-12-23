@@ -315,7 +315,7 @@ impl OutgoingRequest {
             "threadId": thread_id.as_str(),
             "clientUserMessageId": client_message_id.as_str(),
             "input": prompt_input(prompt)?,
-            "approvalPolicy": policy.approval,
+            "approvalPolicy": policy.approval.wire(),
             "approvalsReviewer": policy.reviewer,
             "sandboxPolicy": Value::Object(sandbox_policy)
         });

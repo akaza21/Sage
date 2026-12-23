@@ -4,7 +4,7 @@ use sage_acp_protocol::intent::ExternalId;
 use sage_acp_protocol::lifecycle::ItemLifecycle;
 use sage_acp_protocol::lifecycle::TurnState;
 
-use super::super::support::text;
+use super::super::{files_to_approve, support::text};
 use super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
     record_unprojected,
@@ -32,6 +32,23 @@ pub(super) fn native_id(
     Ok(Some(
         ExternalId::new("childThreadId", child.to_owned()).map_err(|_| IngressError::Identity)?,
     ))
+}
+
+pub(in crate::incoming) fn note_files_to_approve<M: ResourceMapper + ?Sized>(
+    adapter: &mut CodexAdapter,
+    params: &Map<String, Value>,
+    method: &str,
+    mapper: &M,
+) {
+    if let Some(item) = params.get("item").and_then(Value::as_object)
+        && item.get("type").and_then(Value::as_str) == Some("fileChange")
+        && let (Ok(thread), Ok(id)) = (text(params, "threadId", 512), text(item, "id", 512))
+    {
+        let files = (method == "item/started")
+            .then(|| files_to_approve(item, &mapper.lexical_roots()))
+            .flatten();
+        adapter.note_files_awaiting_approval(thread, id, files);
+    }
 }
 
 pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(

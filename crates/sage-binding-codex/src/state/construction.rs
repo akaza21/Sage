@@ -78,7 +78,7 @@ impl CodexAdapter {
             pending_session_notices: Vec::new(),
             refuses_edits: false,
             said_edits_are_refused: false,
-            files_awaiting_approval: None,
+            files_awaiting_approval: Vec::new(),
             recent_warnings: Vec::new(),
             turn_start_correlations: TurnStartCorrelations::new(),
             active_turn_id: None,

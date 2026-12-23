@@ -86,8 +86,9 @@ fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
             "a command",
         ),
         Some("applyPatch") => (
-            target
-                .and_then(|item| adapter.files_awaiting_approval(item))
+            (params.get("threadId").and_then(Value::as_str))
+                .zip(target)
+                .and_then(|(thread, item)| adapter.files_awaiting_approval(thread, item))
                 .map(str::to_owned),
             "a file change",
         ),
