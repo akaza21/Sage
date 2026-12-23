@@ -8,7 +8,7 @@ use sage_test_support::{
 use sage_workspace::Workspace;
 
 use crate::{
-    diff::file_diff, mutation::mutate_file, process::credential_helpers::HOST_CONFIG_OVERRIDE,
+    diff::file_diff, mutation::mutate_file, process::credential_helpers::HOST_CONFIG_FILES,
     workspace::run_git,
 };
 
@@ -35,8 +35,15 @@ fn edit_windows_file(
         root_id: "root".into(),
         relative_path: "a.txt".into(),
     };
-    let host = (system.as_bytes().to_vec(), global.as_bytes().to_vec());
-    let run = HOST_CONFIG_OVERRIDE.scope(host, async {
+    let settings = TestTempDir::new("sage-git-persons-settings");
+    let host =
+        [("GIT_CONFIG_SYSTEM", system), ("GIT_CONFIG_GLOBAL", global)].map(|(name, text)| {
+            let file = settings.path().join(name);
+            fs::write(&file, text).unwrap();
+            (name, file)
+        });
+    fs::write(settings.path().join("included"), "[core]\nautocrlf = true").unwrap();
+    let run = HOST_CONFIG_FILES.scope(host, async {
         let diff = file_diff(&workspace, &resource).await.unwrap();
         let changed = diff
             .hunks
@@ -59,12 +66,13 @@ fn edit_windows_file(
 fn the_persons_own_line_ending_setting_is_used() {
     let converted = (2, "one\nTWO\nthree\n".to_owned());
     let as_on_disk = (6, "one\r\nTWO\r\nthree\r\n".to_owned());
-    let on = "core.autocrlf\ntrue\0";
-    let off = "core.autocrlf\nfalse\0";
+    let on = "[core]\nautocrlf = true";
+    let off = "[core]\nautocrlf = false";
     for (repository, system, global, expected) in [
         (None, on, "", &converted),
-        (None, "core.autocrlf\0", "", &converted),
+        (None, "[core]\nautocrlf", "", &converted),
         (None, off, on, &converted),
+        (None, off, "[include]\npath = included", &converted),
         (None, on, off, &as_on_disk),
         (None, "", "", &as_on_disk),
         (Some("false"), on, on, &as_on_disk),

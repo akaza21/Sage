@@ -310,19 +310,32 @@ fn text_git_converts_in_another_way_is_never_guessed() {
     ]);
     let crlf = EDITED.replace('\n', "\r\n");
     let mostly_crlf = crlf.replacen("\r\n", "\n", 1);
-    for (name, edited, staged) in [
-        ("data.csv", "a;b\n1;2\n", pointer),
-        ("lines.txt", crlf.as_str(), SEED),
-        ("lines.txt", mostly_crlf.as_str(), SEED),
+    for (name, edited, staged, reason) in [
+        ("data.csv", "a;b\n1;2\n", pointer, "Git filter “lfs”"),
+        ("lines.txt", crlf.as_str(), SEED, "another form"),
+        ("lines.txt", mostly_crlf.as_str(), SEED, "another form"),
     ] {
         repository.write(name, edited);
         for action in [BlockAction::Undo, BlockAction::Stage] {
             let message = refusal(repository.change_now(name, 0, action));
-            assert!(message.contains("another form"), "{message}");
+            assert!(message.contains(reason), "{message}");
         }
         assert_eq!(repository.on_disk(name), edited.as_bytes());
         assert_eq!(repository.staged(name), staged);
     }
+}
+
+#[test]
+fn a_filter_nobody_set_up_does_not_stop_a_block() {
+    let repository = Repository::with(&[
+        (".gitattributes", b"*.txt filter=sage-test-undefined\n"),
+        ("a.txt", b"one\ntwo\n"),
+    ]);
+    repository.write("a.txt", "ONE\ntwo\n");
+    repository
+        .change_now("a.txt", 0, BlockAction::Stage)
+        .unwrap();
+    assert_eq!(repository.staged("a.txt"), "ONE\ntwo\n");
 }
 
 #[test]

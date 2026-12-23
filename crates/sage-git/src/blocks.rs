@@ -15,13 +15,13 @@ use crate::{
     diff::{GitDiffScope, MAX_DIFF_BYTES},
     diff_parse::parse_unified_diff,
     ensure_success,
+    filters::refuse_filtered_files,
     mutation::validate_resource_identity,
     oid::{MAX_GIT_OID_BYTES, bounded_oid},
     workspace::{repository_boundary, run_git, run_git_with_policy},
 };
 
 pub(crate) const MAX_BLOB_BYTES: usize = MAX_EDITABLE_BYTES as usize;
-const MAX_ATTRIBUTE_BYTES: usize = 64 * 1024;
 const MAX_RENAME_LIST_BYTES: usize = 4 * 1024 * 1024;
 
 /// Each hunk of `diff` is one block, in the order `change_block` counts them.
@@ -92,9 +92,7 @@ pub async fn change_block(
         ));
     }
     let selected = patch.blocks.get(block).ok_or_else(changed)?;
-    if has_filter(workspace, resource).await? {
-        return Err(converted());
-    }
+    refuse_filtered_files(workspace, [&resource.relative_path]).await?;
     if action == BlockAction::Unstage {
         let staged = read_blob(workspace, &patch.new_oid).await?;
         let next = selected.new.replaced(&staged, &selected.old.text);
@@ -114,9 +112,6 @@ pub async fn change_block(
     write_index(workspace, resource, entry, next).await
 }
 
-/// Sage's Git does not load the person's own config, where Git LFS and line
-/// ending conversion are usually set up. What it reads from disk can then
-/// differ from what the person's Git would store.
 fn converted() -> AppError {
     AppError::InvalidRequest(
         "Git stores this file in another form than on disk, so one block of it cannot be used"
@@ -126,14 +121,6 @@ fn converted() -> AppError {
 
 fn has_crlf(content: &[u8]) -> bool {
     content.windows(2).any(|pair| pair == b"\r\n")
-}
-
-async fn has_filter(workspace: &Workspace, resource: &ResourceRef) -> AppResult<bool> {
-    let args = ["check-attr", "-z", "filter", "--", &resource.relative_path];
-    let output = run_git(workspace, &args, MAX_ATTRIBUTE_BYTES).await?;
-    ensure_success(&output)?;
-    let value = output.stdout.split(|byte| *byte == 0).nth(2);
-    Ok(!matches!(value, Some(b"unspecified" | b"unset")))
 }
 
 pub(crate) fn changed() -> AppError {

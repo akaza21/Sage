@@ -205,18 +205,20 @@ pub(crate) async fn continue_sequence(
     precheck_sequence_continue(workspace, sequence).await?;
     let editor = format!("core.editor={NOOP_GIT_EDITOR}");
     let sequence_editor = format!("sequence.editor={NOOP_GIT_EDITOR}");
+    let identity = crate::identity::overrides(workspace.root()).await?;
+    let arguments = [
+        editor.as_str(),
+        sequence_editor.as_str(),
+        "commit.gpgSign=false",
+    ]
+    .into_iter()
+    .chain(identity.iter().map(String::as_str))
+    .flat_map(|setting| ["-c", setting])
+    .chain([sequence.command(), "--continue"])
+    .collect::<Vec<_>>();
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
-        &[
-            "-c",
-            editor.as_str(),
-            "-c",
-            sequence_editor.as_str(),
-            "-c",
-            "commit.gpgSign=false",
-            sequence.command(),
-            "--continue",
-        ],
+        &arguments,
         MAX_GIT_MUTATION_OUTPUT_BYTES,
         process_policy,
     )

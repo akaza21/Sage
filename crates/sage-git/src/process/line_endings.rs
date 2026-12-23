@@ -5,12 +5,18 @@
 //! `-c`, unless the repository sets them itself. They are read again when the
 //! repository's own config changes.
 
-use super::credential_helpers::host_config;
+use std::path::Path;
+
+use super::{persons_config::PersonsConfig, repository_config::AdmittedRepository};
 
 const KEYS: [&str; 2] = ["core.autocrlf", "core.eol"];
 
 /// `repository_keys` holds the NUL-separated names the repository sets.
-pub(super) async fn overrides(repository_keys: &[u8]) -> Vec<String> {
+pub(super) async fn overrides(
+    root: &Path,
+    repository: &AdmittedRepository,
+    repository_keys: &[u8],
+) -> Vec<String> {
     let missing = KEYS.into_iter().filter(|key| {
         !repository_keys
             .split(|byte| *byte == 0)
@@ -20,27 +26,16 @@ pub(super) async fn overrides(repository_keys: &[u8]) -> Vec<String> {
     if missing.is_empty() {
         return Vec::new();
     }
-    let Ok((system, global)) = host_config().await else {
+    let Some(config) = PersonsConfig::read_admitted(root, repository).await else {
         return Vec::new();
     };
     missing
         .into_iter()
         .filter_map(|key| {
-            let value = [&global, &system]
-                .into_iter()
-                .find_map(|listing| last_value(listing, key))?;
-            Some(format!("{key}={}", accepted(key, &value)?))
+            let value = accepted(key, &config.value(key)?.to_ascii_lowercase())?;
+            Some(format!("{key}={value}"))
         })
         .collect()
-}
-
-/// A key listed without a value means `true`.
-fn last_value(listing: &[u8], key: &str) -> Option<String> {
-    let text = String::from_utf8_lossy(listing);
-    text.rsplit('\0')
-        .map(|record| record.split_once('\n').unwrap_or((record, "true")))
-        .find(|(listed, _)| listed.eq_ignore_ascii_case(key))
-        .map(|(_, value)| value.to_ascii_lowercase())
 }
 
 fn accepted(key: &str, value: &str) -> Option<&'static str> {
