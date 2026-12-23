@@ -38,6 +38,7 @@ gpui_kit_assets::icon_assets!(
         FileText,
         Files,
         Folder,
+        FolderInput,
         FolderOpen,
         FolderPlus,
         GitBranch,
@@ -54,6 +55,7 @@ gpui_kit_assets::icon_assets!(
         LayoutGrid,
         Lightbulb,
         ListChecks,
+        ListFilter,
         ListTree,
         Lock,
         MessageSquare,
@@ -74,6 +76,7 @@ gpui_kit_assets::icon_assets!(
         Slash,
         Sparkles,
         SquarePen,
+        SquareSplitHorizontal,
         Terminal,
         Wrench
     ]

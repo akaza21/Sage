@@ -3,18 +3,18 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use super::super::page::search_field;
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
-use super::menus::OpenMenu;
+use super::menus::{MARK_ALL_DONE, OpenMenu};
 use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
-use crate::ui::{icon_button, segmented_bar};
+use crate::ui::{Labeled as _, action_button, icon_button, segmented_bar};
 
 impl ThreadsPage {
     pub(super) fn render_header(
@@ -50,33 +50,8 @@ impl ThreadsPage {
             )
             .child(div().flex_1())
             .child(
-                h_flex()
+                search_field(&self.search, palette)
                     .debug_selector(|| "threads-search".to_owned())
-                    .w(px(360.0))
-                    .min_w_0()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .gap(px(6.0))
-                    .items_center()
-                    .rounded(px(9.0))
-                    .bg(palette.input_bg)
-                    .border_1()
-                    .border_color(palette.hairline_strong)
-                    .child(
-                        Icon::new(IconName::Search)
-                            .size(px(14.0))
-                            .flex_shrink_0()
-                            .text_color(palette.text_muted),
-                    )
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.search)
-                                .small()
-                                .appearance(false)
-                                .bordered(false)
-                                .cleanable(true),
-                        ),
-                    )
                     .when(empty && layout != Layout::Narrow, |field| {
                         field.child(
                             div()
@@ -197,6 +172,19 @@ impl ThreadsPage {
                     .overflow_x_scroll()
                     .children(tabs),
             )
+            .children(self.finished_threads(self.state.read(cx)).next().map(|_| {
+                let keys = crate::platform::label("⇧⌘D", "Ctrl+Shift+D");
+                action_button(
+                    "threads-mark-all-done",
+                    MARK_ALL_DONE,
+                    IconName::Check,
+                    false,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.mark_all_done(cx)),
+                )
+                .tab_index(0)
+                .labeled(format!("{MARK_ALL_DONE} ({keys})"))
+            }))
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.label();
                 let icon = AssetIcon::Columns2;
@@ -208,6 +196,25 @@ impl ThreadsPage {
                         }))
                         .child(bounds_tracker(self.grouping_button.clone())),
                 )
+            })
+            .child({
+                let order = self.order.label();
+                let (name, label) = if self.has_pull_request {
+                    let label = format!("Has pull request, sorted by {}", order.to_lowercase());
+                    ("Has pull request", label)
+                } else {
+                    (order, format!("Sorted by {}", order.to_lowercase()))
+                };
+                let icon = AssetIcon::ListFilter;
+                render_menu_button("threads-order", icon, name.into(), layout, palette)
+                    .when(self.has_pull_request, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_menu(OpenMenu::Order, window, cx);
+                    }))
+                    .child(bounds_tracker(self.order_button.clone()))
             })
             .child({
                 let name = self.table.project_name(&self.project);
@@ -307,7 +314,7 @@ impl ThreadsPage {
             Grouping::Project => "Grouped by project",
         };
         let keys = self.board_move_hint().unwrap_or_default();
-        format!("{grouped} · Enter to open{keys}")
+        format!("{grouped} · Space to peek · Enter to open{keys}")
     }
 
     fn render_page_button(

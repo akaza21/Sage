@@ -23,7 +23,7 @@ pub const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
 pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
 pub(crate) const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
 
-fn access_rank(mode: SessionAccessMode) -> u8 {
+pub fn access_rank(mode: SessionAccessMode) -> u8 {
     match mode {
         SessionAccessMode::ReadOnly => 0,
         SessionAccessMode::Plan => 1,

@@ -9,6 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 
 use super::answers::Reading;
 use super::content::{render_files, render_open_button, render_place};
+use super::pull_requests::render_pull_requests;
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
 use crate::theme::SagePalette;
@@ -66,6 +67,7 @@ impl Peek {
                                 cx,
                             ))
                             .children(self.render_result(shown, palette, cx))
+                            .children(render_pull_requests(shown, palette, cx))
                             .children(render_files(shown, palette, cx))
                             .child(render_open_button(palette, cx)),
                     )
@@ -74,7 +76,7 @@ impl Peek {
     }
 
     fn render_header_buttons(&self, palette: &SagePalette, cx: &Context<Self>) -> Div {
-        let step = |id, icon, label, forward: bool| {
+        let step = |id: &'static str, icon, label, forward: bool| {
             let enabled = self.can_step[usize::from(forward)];
             quiet_button(id, icon, label, palette)
                 .debug_selector(move || id.to_owned())

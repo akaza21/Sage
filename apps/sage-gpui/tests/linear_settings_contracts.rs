@@ -3,7 +3,7 @@
 //! Contracts locked in:
 //! 1. Resources live auto-polling (`RESOURCES_AUTO_POLL_INTERVAL_SECS == 3`) starts ONLY while
 //!    Settings is visible AND `SettingsSection::Resources` is active, and stops immediately when
-//!    switching away to another section or closing Settings (both Agent modal and Editor tab).
+//!    switching away to another section or leaving Settings.
 //! 2. Curated Linear Themes (`CURATED_THEMES`) map deterministically from persisted appearance
 //!    without disconnected accent swatches, and `default_selector_harnesses` +
 //!    `visible_harnesses_grouped` exclude uninstalled and generic-robot observation-only entries.
@@ -26,11 +26,11 @@ use sage_gpui::settings::{
     CURATED_THEMES, HarnessAuthDisplay, HarnessSummaryCounts, ModelMenuEmptyState,
     RESOURCES_AUTO_POLL_INTERVAL_SECS, SettingsView, active_curated_theme_id,
     classify_harness_auth, classify_harness_readiness, curated_theme_by_id,
-    default_selector_harnesses, format_cpu_percent, format_process_count, is_settings_visible,
-    resolve_displayed_default_harness_id, settings_modal_dimensions, should_poll_resources,
-    summarize_harnesses, visible_harnesses_grouped,
+    default_selector_harnesses, format_cpu_percent, format_process_count,
+    resolve_displayed_default_harness_id, should_poll_resources, summarize_harnesses,
+    visible_harnesses_grouped,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTab, SettingsSection, WorkbenchState};
+use sage_gpui::state::{SettingsSection, WorkbenchState};
 use sage_gpui::theme::{DarkThemePreset, parse_hex_rgb};
 use sage_workbench_store::{
     ArtifactPreferences, BrowserPreferences, ConversationWidth, EditorValue,
@@ -94,7 +94,7 @@ fn resources_live_auto_poll_lifecycle_contract(cx: &mut TestAppContext) {
 
     // Hidden in Agent mode -> polling must NOT start even if section is switched to Resources.
     vcx.read(|cx| {
-        assert!(!is_settings_visible(state.read(cx)));
+        assert!(!state.read(cx).settings_page_open());
         assert!(!should_poll_resources(
             state.read(cx),
             SettingsSection::Resources
@@ -113,17 +113,14 @@ fn resources_live_auto_poll_lifecycle_contract(cx: &mut TestAppContext) {
         );
     });
 
-    // Open Settings modal on Appearance -> still must NOT poll Resources.
+    // Open Settings on Appearance -> still must NOT poll Resources.
     view.update(vcx, |v, cx| {
         v.select_section_for_test(SettingsSection::Appearance, cx);
     });
-    state.update(vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     vcx.read(|cx| {
-        assert!(is_settings_visible(state.read(cx)));
+        assert!(state.read(cx).settings_page_open());
         assert!(!view.read(cx).is_resources_auto_poll_active());
     });
 
@@ -155,38 +152,26 @@ fn resources_live_auto_poll_lifecycle_contract(cx: &mut TestAppContext) {
         );
     });
 
-    // Return to Resources, then close Settings modal -> auto-poll MUST stop immediately.
+    // Return to Resources, then leave Settings -> auto-poll MUST stop immediately.
     view.update(vcx, |v, cx| {
         v.select_section_for_test(SettingsSection::Resources, cx);
     });
     vcx.run_until_parked();
     vcx.read(|cx| assert!(view.read(cx).is_resources_auto_poll_active()));
 
-    state.update(vcx, |s, cx| {
-        s.overlay = None;
-        cx.notify();
-    });
+    state.update(vcx, |s, cx| s.navigate_back(cx));
     vcx.run_until_parked();
     vcx.read(|cx| {
         assert!(
             !view.read(cx).is_resources_auto_poll_active(),
-            "closing Settings modal must cancel Resources auto-poll for 0% idle CPU"
+            "leaving Settings must cancel Resources auto-poll for 0% idle CPU"
         );
     });
 
-    // Editor Settings tab visibility also gates the same lifecycle cleanly.
+    // Editor's own Settings tab holds only editing options, so it never polls.
     state.update(vcx, |s, cx| {
-        s.window_mode = WorkbenchWindowMode::Editor;
-        s.editor_tabs = vec![EditorTab::settings()];
-        s.active_editor_tab_id = Some("settings".into());
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    vcx.read(|cx| assert!(view.read(cx).is_resources_auto_poll_active()));
-
-    state.update(vcx, |s, cx| {
-        s.active_editor_tab_id = None;
-        cx.notify();
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.open_settings(cx);
     });
     vcx.run_until_parked();
     vcx.read(|cx| assert!(!view.read(cx).is_resources_auto_poll_active()));
@@ -551,9 +536,4 @@ fn harness_readiness_default_consistency_resources_and_modal_dimensions_contract
     assert_eq!(format_process_count(0), "0 procs");
     assert_eq!(format_process_count(1), "1 proc");
     assert_eq!(format_process_count(4), "4 procs");
-
-    // S-32 / N7: canonical settings_modal_dimensions bounds.
-    assert_eq!(settings_modal_dimensions(1920.0, 1080.0), (1120.0, 907.0));
-    assert_eq!(settings_modal_dimensions(800.0, 600.0), (760.0, 560.0));
-    assert_eq!(settings_modal_dimensions(2560.0, 1440.0), (1120.0, 920.0));
 }

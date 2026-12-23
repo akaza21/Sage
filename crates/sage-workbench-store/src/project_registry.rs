@@ -1,7 +1,6 @@
 pub(crate) mod create;
 mod local;
 mod rail;
-pub use rail::{MAX_EXPANDED_RAIL_CHATS, RailChatLimits};
 pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::error::SqliteResultExt;
 pub(crate) mod seed;
@@ -82,7 +81,7 @@ pub trait ProjectRegistryStore {
 
     fn project_count(&self) -> AppResult<i64>;
 
-    fn project_list(&self, rail_limits: &RailChatLimits) -> AppResult<Vec<ProjectListItem>>;
+    fn project_list(&self) -> AppResult<Vec<ProjectListItem>>;
 
     fn active_project_id(&self) -> AppResult<Option<String>>;
 
@@ -146,8 +145,8 @@ impl ProjectRegistryStore for Database {
             .db()
     }
 
-    fn project_list(&self, rail_limits: &RailChatLimits) -> AppResult<Vec<ProjectListItem>> {
-        load_project_list(&self.read_connection(), rail_limits)
+    fn project_list(&self) -> AppResult<Vec<ProjectListItem>> {
+        load_project_list(&self.read_connection())
     }
 
     fn active_project_id(&self) -> AppResult<Option<String>> {

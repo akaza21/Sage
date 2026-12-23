@@ -1,5 +1,3 @@
-//! The Editor files each project had open, by side, so they come back after a restart.
-
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
@@ -26,7 +24,6 @@ pub enum SavedEditorTab {
     Diff {
         resource: ResourceRef,
     },
-    Settings,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

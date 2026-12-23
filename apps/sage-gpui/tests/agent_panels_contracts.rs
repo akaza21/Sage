@@ -124,6 +124,21 @@ fn overview_is_persistent_non_modal_and_default_round_trips(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn overview_gives_its_space_to_the_right_pane(cx: &mut TestAppContext) {
+    let (_rt, state, _chat, vcx) = open_workbench(cx);
+    let shown = |vcx: &mut VisualTestContext| vcx.debug_bounds("overview-panel").is_some();
+    assert!(shown(vcx));
+    state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Changes, cx)
+    });
+    settle(vcx);
+    assert!(!shown(vcx));
+    state.update(vcx, |s, cx| s.set_right_pane(false, false, cx));
+    settle(vcx);
+    assert!(shown(vcx));
+}
+
+#[gpui::test]
 fn subagent_target_routes_right_pane_tab_or_center_stack(cx: &mut TestAppContext) {
     let (_rt, state, chat, vcx) = open_workbench(cx);
     let req = |child: &str| SubagentTranscriptRequest {
@@ -193,6 +208,8 @@ fn subagent_target_routes_right_pane_tab_or_center_stack(cx: &mut TestAppContext
         let mut prefs = s.agent_panel_prefs;
         prefs.subagent_open_target = SubagentOpenTarget::Center;
         s.set_agent_panel_prefs(prefs, cx);
+        s.overview_open = false;
+        s.right_pane_open = false;
         s.open_subagent(req("center"), cx);
         assert_eq!(s.subagent_stack.len(), 1);
         assert!(
@@ -202,4 +219,9 @@ fn subagent_target_routes_right_pane_tab_or_center_stack(cx: &mut TestAppContext
                 .all(|(_, v)| v.child_thread_id != "center")
         );
     });
+    settle(vcx);
+    assert!(vcx.debug_bounds("subagent-heading").is_some());
+    click(vcx, "subagent-message-parent");
+    assert!(state.read_with(vcx, |s, _| s.subagent_stack.is_empty()));
+    assert!(vcx.debug_bounds("subagent-heading").is_none());
 }

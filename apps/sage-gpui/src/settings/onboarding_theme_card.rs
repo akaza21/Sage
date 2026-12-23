@@ -79,7 +79,7 @@ pub(crate) fn render_device_card(
                         .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child(format!(
-                            "Shown in the composer footer and sidebar rows. Auto-detected: {detected_os}."
+                            "Shown in the composer footer and thread lists. Auto-detected: {detected_os}."
                         )),
                 )
                 .child(

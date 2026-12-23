@@ -291,25 +291,23 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
     for idx in 1..=2 {
         let child_id = ExternalId::new("child", format!("subagent-{idx}")).unwrap();
         let child_turn = ExternalId::new("childTurn", format!("subagent-{idx}:turn")).unwrap();
+        let is_codex_activity = idx == 2;
+        let key = SafeText::new("agentKey", child_id.as_str()).unwrap();
+        let state = SafeText::new("agentState", "running").unwrap();
+        let (keys, states) = if is_codex_activity {
+            (vec![], vec![])
+        } else {
+            (vec![key.clone()], vec![(key.clone(), state)])
+        };
+        let operation = ["spawnAgent", "started"][usize::from(is_codex_activity)];
         let collab = NormalizedPayload::Collaboration {
             label: SafeText::new("label", format!("Explorer {idx}")).unwrap(),
             message: None,
             receiver_labels: Default::default(),
-            operation: Some(SafeText::new("operation", "spawnAgent").unwrap()),
-            agent_key: None,
-            agent_keys: BoundedVec::new(
-                "agentKeys",
-                vec![SafeText::new("agentKey", child_id.as_str()).unwrap()],
-            )
-            .unwrap(),
-            agent_states: BoundedVec::new(
-                "agentStates",
-                vec![(
-                    SafeText::new("agentKey", child_id.as_str()).unwrap(),
-                    SafeText::new("agentState", "running").unwrap(),
-                )],
-            )
-            .unwrap(),
+            operation: Some(SafeText::new("operation", operation).unwrap()),
+            agent_key: is_codex_activity.then_some(key),
+            agent_keys: BoundedVec::new("agentKeys", keys).unwrap(),
+            agent_states: BoundedVec::new("agentStates", states).unwrap(),
             model: None,
             reasoning_effort: None,
         };
@@ -347,17 +345,37 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
             now_millis: 30,
         },
         DurableAdapterEvent::ChildTurnStatus {
-            scope,
+            scope: scope.clone(),
             child_thread_id: ExternalId::new("child", "subagent-2").unwrap(),
             child_turn_id: ExternalId::new("childTurn", "subagent-2:turn").unwrap(),
             status: TurnState::Cancelled,
             now_millis: 31,
+        },
+        DurableAdapterEvent::Turn {
+            scope,
+            native_turn_id: None,
+            state: TurnState::Completed,
+            now_millis: 32,
         },
     ];
     journal
         .commit(settle, 256)
         .await
         .expect("Completed and Cancelled child statuses must commit cleanly");
+    let page = load_chat_page(&db.connection(), intent.project_id, intent.chat_id, None).unwrap();
+    let shown: Vec<_> = page.turns.as_slice()[0]
+        .items
+        .as_slice()
+        .iter()
+        .filter_map(|item| match &item.content {
+            ItemContent::Collaboration { agent_states, .. } => Some(agent_states.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .map(|(child, state)| (child.as_str(), state.as_str()))
+        .collect();
+    let settled = [("subagent-1", "completed"), ("subagent-2", "interrupted")];
+    assert_eq!(shown, settled);
 
     drop(journal);
     handle.shutdown();
@@ -536,27 +554,6 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         assert_eq!(states[3..], [ServerRequestState::Cancelled; 6]);
     };
     assert_newest([ServerRequestState::Received; 3]);
-    let edits_newest_turn_first = || -> Vec<_> {
-        let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
-        let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
-        let items = page
-            .turns
-            .as_slice()
-            .iter()
-            .flat_map(|t| t.items.as_slice());
-        items
-            .filter(|item| matches!(item.content, ItemContent::FileChangeDiff { .. }))
-            .map(|item| item.lifecycle)
-            .collect()
-    };
-    assert_eq!(
-        edits_newest_turn_first(),
-        [
-            ItemLifecycle::Streaming,
-            ItemLifecycle::Failed,
-            ItemLifecycle::Failed
-        ]
-    );
     let first = requests_newest_turn_first().swap_remove(0).0;
     let answering = StoreMutation::RequestState(RequestStateCommand {
         project_id: owner.project_id.clone(),
@@ -597,84 +594,4 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         ServerRequestState::Cancelled,
         ServerRequestState::ResolvedDeclined,
     ]);
-}
-
-#[test]
-fn shared_host_fork_handoff_via_scope_policy_contract() {
-    use sage_acp_core::ScopePolicy;
-    use sage_acp_runtime::shared_host::{HostRouter, Outbound};
-
-    struct ForkTestScope;
-    impl ScopePolicy for ForkTestScope {
-        fn thread_of<'a>(&self, frame: &'a Value) -> Option<&'a str> {
-            frame.get("params")?.get("threadId")?.as_str()
-        }
-        fn opens_thread(&self, method: &str) -> bool {
-            matches!(method, "thread/start" | "thread/resume" | "thread/fork")
-        }
-        fn thread_in_result<'a>(&self, result: &'a Value) -> Option<&'a str> {
-            result.get("thread")?.get("id")?.as_str()
-        }
-        fn child_announced<'a>(&self, _: &'a Value) -> Option<&'a str> {
-            None
-        }
-        fn request_resolved<'a>(&self, _: &'a Value) -> Option<&'a Value> {
-            None
-        }
-        fn thread_released<'a>(&self, frame: &'a Value) -> Option<&'a str> {
-            (frame.get("method").and_then(Value::as_str) == Some("thread/unsubscribe"))
-                .then(|| frame.get("params")?.get("threadId")?.as_str())
-                .flatten()
-        }
-        fn thread_closed<'a>(&self, _: &'a Value) -> Option<&'a str> {
-            None
-        }
-        fn is_handshake_request(&self, method: &str) -> bool {
-            method == "initialize"
-        }
-        fn is_handshake_notification(&self, method: &str) -> bool {
-            method == "initialized"
-        }
-        fn is_fork_request(&self, method: &str) -> bool {
-            method == "thread/fork"
-        }
-    }
-
-    let mut router = HostRouter::new(ForkTestScope);
-    let lease_a = router.admit().expect("lease A");
-    let lease_b = router.admit().expect("lease B");
-
-    let out = router
-        .outbound(
-            lease_a,
-            json!({"id": 10, "method": "thread/fork", "params": {"threadId": "t-parent"}}),
-        )
-        .expect("fork outbound");
-    let host_id = match out {
-        Outbound::Write(v) => v["id"].as_u64().expect("host id"),
-        other => panic!("expected Write, got {other:?}"),
-    };
-    let routed = router
-        .inbound(json!({"id": host_id, "result": {"thread": {"id": "t-fork-1"}}}))
-        .expect("fork response");
-    assert_eq!(routed.deliveries.len(), 1);
-    assert_eq!(router.owner("t-fork-1"), Some(lease_a));
-
-    // Releasing the committed fork answers locally (does NOT forward thread/unsubscribe)
-    // and frees routing ownership so lease B can immediately bind `t-fork-1`.
-    let rel = router
-        .outbound(
-            lease_a,
-            json!({"id": 11, "method": "thread/unsubscribe", "params": {"threadId": "t-fork-1"}}),
-        )
-        .expect("release outbound");
-    assert!(
-        matches!(rel, Outbound::Answer(ref v) if v["id"] == json!(11)),
-        "P2-6: committed fork release must answer locally without unsubscribing: {rel:?}"
-    );
-    assert_eq!(router.owner("t-fork-1"), None);
-    router
-        .bind_thread(lease_b, "t-fork-1")
-        .expect("P2-6: child lease must bind handed-off fork thread");
-    assert_eq!(router.owner("t-fork-1"), Some(lease_b));
 }

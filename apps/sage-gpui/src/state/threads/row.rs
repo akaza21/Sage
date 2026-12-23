@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use sage_acp_store::{ListedThread, ThreadMember};
 use sage_ui_model::{
     ChatRailStatusViewModel, RailAttention, RailSessionStatus, SubagentUiState,
@@ -12,7 +14,8 @@ pub struct ThreadRow {
     pub rail: Option<ChatRailStatusViewModel>,
     pub main_chat: ChatWork,
     pub loaded: bool,
-    pub(super) settled_at: i64,
+    pub unread: bool,
+    pub settled_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,10 +29,11 @@ pub struct SideChat {
 pub struct ChatWork {
     pub chat_ids: Vec<String>,
     pub rail: Option<ChatRailStatusViewModel>,
+    pub unread: bool,
 }
 
 impl ChatWork {
-    fn of(chat_id: &str, members: &[ThreadMember]) -> Self {
+    fn of(chat_id: &str, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
         let works_for_chat = |member: &&ThreadMember| {
             let mut worker = *member;
             for _ in 0..members.len() {
@@ -49,6 +53,7 @@ impl ChatWork {
         Self {
             chat_ids: working.iter().copied().map(member_chat_id).collect(),
             rail: thread_rail(working.iter().copied()),
+            unread: unread.contains(chat_id),
         }
     }
 }
@@ -58,6 +63,11 @@ fn member_chat_id(member: &ThreadMember) -> String {
 }
 
 impl ThreadRow {
+    pub(crate) fn side_chat_has_run(&self, chat_id: &str) -> bool {
+        let mut side_chats = self.side_chats.iter();
+        side_chats.any(|side| side.chat_id == chat_id && side.work.rail.is_some())
+    }
+
     pub(super) fn unloaded(thread: ListedThread) -> Self {
         Self {
             settled_at: thread.updated_at,
@@ -66,21 +76,27 @@ impl ThreadRow {
             rail: None,
             main_chat: ChatWork::default(),
             loaded: false,
+            unread: false,
             thread,
         }
     }
 
     pub(super) fn relisted(&self, listed: ListedThread) -> Self {
+        let settled_at = match self.rail {
+            Some(_) => self.settled_at,
+            None => listed.updated_at,
+        };
         Self {
             thread: ListedThread {
                 updated_at: listed.updated_at.max(self.thread.updated_at),
                 ..listed
             },
+            settled_at,
             ..self.clone()
         }
     }
 
-    pub(super) fn with_members(&self, members: &[ThreadMember]) -> Self {
+    pub(super) fn with_members(&self, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
         let turns = || {
             members
                 .iter()
@@ -106,12 +122,13 @@ impl ThreadRow {
                 .map(|member| SideChat {
                     chat_id: member_chat_id(member),
                     title: member.status.title.as_str().to_owned(),
-                    work: ChatWork::of(member.status.chat_id.as_str(), members),
+                    work: ChatWork::of(member.status.chat_id.as_str(), members, unread),
                 })
                 .collect(),
             rail: thread_rail(members.iter()),
-            main_chat: ChatWork::of(&self.thread.thread_id, members),
+            main_chat: ChatWork::of(&self.thread.thread_id, members, unread),
             loaded: true,
+            unread: (members.iter()).any(|member| unread.contains(member.status.chat_id.as_str())),
             settled_at: settled_at.unwrap_or(self.settled_at),
         }
     }

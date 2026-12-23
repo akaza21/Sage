@@ -23,6 +23,7 @@ pub const MAX_CHAT_SELECTIONS: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     Appearance,
+    Surface,
     Shortcuts,
     Resources,
     Data,
@@ -68,6 +69,7 @@ pub struct VoiceUiState {
     pub progress: Option<VoiceProgressDto>,
     pub error: Option<String>,
     pub dictating_chat_id: Option<String>,
+    pub session_id: String,
     pub partial_text: String,
     pub stable_partial_text: String,
     pub unstable_tail_text: String,
@@ -82,16 +84,6 @@ pub struct PendingTerminalCommand {
     pub hint: String,
 }
 
-/// Left 48px icon rail active destination (`Sidebar.dc.html`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidebarRailTab {
-    #[default]
-    Home,
-    Recent,
-    Projects,
-    Archived,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SurfacePage {
     #[default]
@@ -99,44 +91,9 @@ pub enum SurfacePage {
     Threads,
     Projects,
     Recents,
+    Archive,
     Apps,
-}
-
-/// Sidebar chat grouping mode (`S09`, `S11`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidebarGroupBy {
-    #[default]
-    Project,
-    Status,
-    None,
-}
-
-/// Sidebar chat ordering mode (`S09`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidebarSortBy {
-    #[default]
-    LastUpdated,
-    Manual,
-}
-
-/// Orders sidebar chats according to `sort_by` (`LastUpdated`: newest first;
-/// `Manual`: persisted `position` ascending with recency tie-breaker).
-pub fn sort_rail_chats<T>(
-    items: &mut [T],
-    sort_by: SidebarSortBy,
-    chat_of: impl Fn(&T) -> &sage_domain::project::AgentRailChat,
-) {
-    match sort_by {
-        SidebarSortBy::LastUpdated => {
-            items.sort_by_key(|item| std::cmp::Reverse(chat_of(item).updated_at));
-        }
-        SidebarSortBy::Manual => {
-            items.sort_by_key(|item| {
-                let chat = chat_of(item);
-                (chat.position, std::cmp::Reverse(chat.updated_at))
-            });
-        }
-    }
+    Settings,
 }
 
 /// Target artifact to focus when opening the Right Pane Artifacts lens from an inline card or event.
@@ -173,7 +130,7 @@ pub struct BrowserTabMetaPatch {
     pub lifecycle_state: Option<crate::browser::BrowserTabState>,
 }
 
-/// Active hovered pinned-app icon in the left icon rail (`T1.5` cycle-free hover signal).
+/// Pinned app under the pointer in Surface (`T1.5` cycle-free hover signal).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoveredRailPinnedApp {
     pub app_id: String,
@@ -261,6 +218,7 @@ pub struct QueuedPrompt {
     pub effort: Option<String>,
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub steering: bool,
+    pub held: bool,
 }
 
 /// Undo state for a recently archived chat (`S06`).
@@ -320,7 +278,6 @@ pub enum ActiveOverlay {
     QuickOpen,
     CommandPalette,
     ChatSearch,
-    SettingsModal,
     Onboarding,
     ConfirmQuit,
 }
@@ -411,7 +368,7 @@ pub struct ImageLightboxState {
 }
 
 /// Single workbench navigation history entry supporting cross-project chats,
-/// Agent sidebar rail views, Surface pages, and level switches.
+/// Surface pages, and level switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavHistoryEntry {
     Surface {
@@ -420,11 +377,8 @@ pub enum NavHistoryEntry {
     AgentChat {
         project_id: String,
         chat_id: String,
-        rail_tab: SidebarRailTab,
     },
-    AgentRailView {
-        rail_tab: SidebarRailTab,
-    },
+    Agent,
     Editor {
         project_id: Option<String>,
         tab_id: Option<String>,
@@ -467,6 +421,34 @@ impl OverviewArtifactsState {
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
+}
+
+/// Coalesced background refresh tasks for sidebar snapshots, git status, and streaming pages.
+#[derive(Default)]
+pub(super) struct AsyncRefreshState {
+    pub(super) marked_done: super::marked_done::MarkedDone,
+    pub last_rail_refresh: Option<std::time::Instant>,
+    pub rail_refresh_task: Option<gpui::Task<()>>,
+    pub rail_refresh_gen: u64,
+    pub rail_refresh_in_flight: bool,
+    /// The active project and generation of the Git snapshot held in `repositories`.
+    pub repo_project: Option<String>,
+    pub repo_generation: u64,
+    pub threads: super::threads::Threads,
+    pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub chat_page_load_gen: std::collections::HashMap<String, u64>,
+    pub pending_visible_chat_loads: Vec<(String, String)>,
+    pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
+    pub chat_page_reload_task: Option<gpui::Task<()>>,
+    pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
+    pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
+    pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
+    pub browser_tab_persist_task: Option<gpui::Task<()>>,
+    pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
+    pub pending_browser_unloads: Vec<u64>,
+    pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
+    pub pruned_removed_project_tabs: bool,
+    pub unsent: super::unsent_work::UnsentWork,
 }
 
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.

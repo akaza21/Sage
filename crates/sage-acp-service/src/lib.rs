@@ -64,7 +64,7 @@ pub use delegation::wire::{
     SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
 };
 pub use delegation::{
-    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, clamp_access_mode, parse_access_mode,
+    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
 pub use ipc::{
@@ -93,7 +93,6 @@ pub use service::browser_permission::{
     is_browser_request_kind,
 };
 pub use service::file_rewind::FileRewindPreview;
-pub use service::handoff_context::attach_harness_switch_context;
 pub use service::project_roots::ProjectRoots;
 pub use service::prompt_files::draft::DraftOwner;
 pub use service::prompt_files::limits::{DISPATCH_OVER, IMAGE_OVER_COUNT};

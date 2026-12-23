@@ -2,19 +2,20 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, transparent_black,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::harness::HarnessBrand;
 
-use super::{FRAME_PAD_PX, SurfaceView};
-use crate::agent::{
-    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
-    render_quota_ring,
+use super::apps::{app_name, load_app_early, open_app_in_agent};
+use super::quota_ring::{
+    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
 };
+use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView};
 use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
@@ -78,7 +79,14 @@ fn rail_item(
     } else {
         (palette.text_muted, palette.text_secondary)
     };
-    let button = rail_button_shell(id, icon.size(px(16.0)), icon_color, active, palette)
+    let button = Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
+        .size(px(32.0))
+        .rounded(px(8.0))
+        .when(active, |button| button.bg(palette.row_selected))
+        .child(icon.size(px(16.0)).text_color(icon_color))
         .debug_selector(move || id.to_owned());
     if !open {
         return button.labeled(tip);
@@ -101,6 +109,32 @@ fn rail_item(
         )
 }
 
+fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button {
+    let (id, title) = (SharedString::from(id), SharedString::from(title.to_owned()));
+    let selector = id.clone();
+    Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
+        .debug_selector(move || selector.to_string())
+        .w_full()
+        .h(px(28.0))
+        .px(px(8.0))
+        .rounded(px(8.0))
+        .labeled(title.clone())
+        .child(icon.size(px(14.0)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(2.0))
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(palette.text_primary)
+                .child(title),
+        )
+}
+
 fn usage_popover_id(brand: HarnessBrand) -> String {
     format!("surface-pop-usage-{brand:?}")
 }
@@ -108,10 +142,19 @@ fn usage_popover_id(brand: HarnessBrand) -> String {
 impl SurfaceView {
     pub(super) fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let snap = self.state.read(cx);
-        let (palette, open, current) = (snap.palette(), snap.surface_rail_open, snap.surface_page);
+        let (palette, open, current) = (
+            snap.palette(),
+            snap.surface_prefs.show_labels,
+            snap.surface_page,
+        );
         let device_name = snap.local_device_name().to_owned();
         let now_ms = now_millis();
-        let rings = QUOTA_RING_BRANDS.map(|brand| {
+        let shown_rings: &[HarnessBrand] = if snap.surface_prefs.usage_rings {
+            &QUOTA_RING_BRANDS
+        } else {
+            &[]
+        };
+        let rings = shown_rings.iter().copied().map(|brand| {
             render_quota_ring(
                 brand,
                 &snap.harnesses,
@@ -121,6 +164,7 @@ impl SurfaceView {
                 palette,
             )
             .ml(px(1.0))
+            .debug_selector(move || format!("surface-usage-{brand:?}"))
             .labeled(format!("{brand:?} usage"))
             .tab_index(0)
             .border_1()
@@ -139,7 +183,9 @@ impl SurfaceView {
             }))
         });
         let items = page_items().map(|(page, id, icon, label)| {
-            rail_item(id, icon, label, label, page == current, open, palette).on_click(cx.listener(
+            let active =
+                page == current || (page, current) == (SurfacePage::Recents, SurfacePage::Archive);
+            rail_item(id, icon, label, label, active, open, palette).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.state.update(cx, |s, cx| s.open_surface_page(page, cx));
                 },
@@ -156,7 +202,13 @@ impl SurfaceView {
             .pt(px(6.0))
             .pb(px(10.0))
             .children(items)
-            .child(div().flex_1())
+            .map(|rail| {
+                if open {
+                    rail.child(self.render_pins(palette, cx))
+                } else {
+                    rail.child(div().flex_1())
+                }
+            })
             .children(rings)
             .child(div().h(px(4.0)))
             .child(
@@ -181,7 +233,7 @@ impl SurfaceView {
                     Icon::new(IconName::Settings),
                     "Settings",
                     crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)"),
-                    false,
+                    current == SurfacePage::Settings,
                     open,
                     palette,
                 )
@@ -191,13 +243,78 @@ impl SurfaceView {
             )
     }
 
+    fn render_pins(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pins = self.last_sig.iter().flat_map(|sig| &sig.pins);
+        let threads: Vec<_> = pins
+            .map(|pin| {
+                let (project_id, chat_id) = (pin.project_id.clone(), pin.id.clone());
+                let icon = pin.status.map_or_else(
+                    || Icon::new(AssetIcon::MessageSquare),
+                    |status| status.icon(&palette),
+                );
+                pin_row(
+                    format!("surface-rail-pin-{chat_id}"),
+                    icon,
+                    &pin.title,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
+                    });
+                }))
+                .into_any_element()
+            })
+            .collect();
+        let apps = self.apps.read(cx).apps.iter().take(MAX_RAIL_PINS);
+        let apps: Vec<_> = apps
+            .map(|app| {
+                let (state, app) = (self.state.clone(), app.clone());
+                let icon = Icon::new(AssetIcon::Globe).text_color(palette.text_muted);
+                let id = format!("surface-rail-pin-{}", app.id);
+                div()
+                    .id(SharedString::from(format!("{id}-hover")))
+                    .on_hover(load_app_early(&self.state, &app))
+                    .child(
+                        pin_row(id, icon, &app_name(&app), palette)
+                            .on_click(move |_, _, cx| open_app_in_agent(&state, &app, cx)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        v_flex()
+            .id("surface-rail-pins")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .children(
+                [("Pinned threads", threads), ("Pinned apps", apps)]
+                    .into_iter()
+                    .filter(|(_, rows)| !rows.is_empty())
+                    .map(|(title, rows)| {
+                        v_flex()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .pt(px(20.0))
+                                    .pb(px(6.0))
+                                    .px(px(8.0))
+                                    .text_size(px(11.0))
+                                    .text_color(palette.text_muted)
+                                    .child(title),
+                            )
+                            .children(rows)
+                    }),
+            )
+    }
+
     pub(super) fn render_usage_popover(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let brand = self.open_usage?;
-        let rail_px = rail_width(self.state.read(cx).surface_rail_open);
+        let rail_px = rail_width(self.state.read(cx).surface_prefs.show_labels);
         let viewport_h = f32::from(window.viewport_size().height);
         let anchor = div()
             .absolute()

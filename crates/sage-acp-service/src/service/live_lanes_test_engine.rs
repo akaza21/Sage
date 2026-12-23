@@ -7,6 +7,8 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct IdleEngine {
     pub(super) answering: Option<Arc<Mutex<Option<NativeRpcCompletionSink>>>>,
+    pub(super) prepares: Option<SageTurnId>,
+    pub(super) process_gone: bool,
 }
 
 impl RuntimeEngine for IdleEngine {
@@ -28,17 +30,31 @@ impl RuntimeEngine for IdleEngine {
         Ok(())
     }
     fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        Err(HostError::State)
+        let turn = self.prepares.take().ok_or(HostError::State)?;
+        if let Some(read) = self
+            .answering
+            .as_ref()
+            .and_then(|pending| pending.lock().unwrap().take())
+        {
+            read.complete(Err(HostError::RecoveryRequired));
+        }
+        Ok(turn)
     }
     fn dispatch_prompt(
         &mut self,
         _: &RuntimeOwner,
-        _: &SageTurnId,
+        turn: &SageTurnId,
     ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
+        self.process_gone
+            .then(|| PromptWrite::ZeroBytes(turn.clone()))
+            .ok_or(HostError::RecoveryRequired)
     }
-    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
+    fn retry_prompt(
+        &mut self,
+        owner: &RuntimeOwner,
+        turn: &SageTurnId,
+    ) -> Result<PromptWrite, HostError> {
+        self.dispatch_prompt(owner, turn)
     }
     fn record_delivery_unknown(
         &mut self,
@@ -52,7 +68,7 @@ impl RuntimeEngine for IdleEngine {
         _: &RuntimeOwner,
         _: &SageTurnId,
     ) -> Result<(), HostError> {
-        Err(HostError::State)
+        Ok(())
     }
     fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
         Err(HostError::State)

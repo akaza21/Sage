@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, FailedPending, Inbound},
-    runtime_translate::auth_refusal_detail,
+    runtime_translate::{auth_refusal_detail, conversation_missing},
 };
 use super::{
     ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
@@ -21,6 +21,9 @@ impl ClaudeSdkRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.started.is_some() {
             return Err(AdapterRuntimeError::Operation);
+        }
+        if self.active.is_none() && conversation_missing(&sdk) {
+            return Err(AdapterRuntimeError::SessionNotFound);
         }
         self.log_init_tool_roster(&sdk);
         let inbound = self
@@ -82,7 +85,6 @@ impl ClaudeSdkRuntime {
         let external_turn_id = ExternalId::new("externalTurnId", format!("prompt-{seq}"))
             .map_err(|_| AdapterRuntimeError::Operation)?;
         let native_mode = self.selected_mode.ok_or(AdapterRuntimeError::Operation)?;
-        let prev_mode = self.selected_mode;
         self.next_turn_seq = seq;
         self.translator.begin_prompt(&client_request_id);
         self.bridge()?
@@ -97,7 +99,6 @@ impl ClaudeSdkRuntime {
             native_mode,
             sanctioned_mode: None,
         });
-        let _ = prev_mode;
         let mut batch = AdapterBatchBuilder::new();
         if !self.translate(&mut batch, inbound, resources)? {
             self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
@@ -165,8 +166,7 @@ impl ClaudeSdkRuntime {
         observed: &mut bool,
     ) -> Result<bool, AdapterRuntimeError> {
         match event {
-            BridgeEvent::Initialized { settings, commands } => {
-                let _ = (&settings, &commands);
+            BridgeEvent::Initialized { .. } => {
                 let goal = self
                     .bridge
                     .as_ref()
@@ -232,18 +232,15 @@ impl ClaudeSdkRuntime {
                     return Ok(true);
                 }
             }
-            BridgeEvent::PendingFailed { pending, message } => {
-                let _ = message;
-                match pending {
-                    FailedPending::Mode | FailedPending::Option => {
-                        self.pending_config = false;
-                        return Err(AdapterRuntimeError::ConfigMutationRejected);
-                    }
-                    FailedPending::Initialize | FailedPending::Session => {
-                        return Err(AdapterRuntimeError::Frame);
-                    }
+            BridgeEvent::PendingFailed { pending, .. } => match pending {
+                FailedPending::Mode | FailedPending::Option => {
+                    self.pending_config = false;
+                    return Err(AdapterRuntimeError::ConfigMutationRejected);
                 }
-            }
+                FailedPending::Initialize | FailedPending::Session => {
+                    return Err(AdapterRuntimeError::Frame);
+                }
+            },
             BridgeEvent::AuthRequired { detail } => {
                 self.refusal_detail = auth_refusal_detail(&detail);
                 if self.pending_session_open.take().is_some() {

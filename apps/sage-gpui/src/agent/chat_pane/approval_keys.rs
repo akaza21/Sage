@@ -46,6 +46,7 @@ impl ChatPane {
             }
             let own_field_is_empty = self.own_field_is_empty(window, cx);
             self.last_approval_request_id = pending_approval_id;
+            self.approval_focus = cx.focus_handle();
             self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
             self.approval_summary = Default::default();
             self.question_choices.clear();
@@ -54,7 +55,9 @@ impl ChatPane {
             self.sync_question_inputs(chat_id, window, cx);
             if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
                 cx.defer_in(window, move |pane, window, cx| {
-                    if own_field_is_empty || !in_a_field(window) {
+                    let writing =
+                        in_a_field(window) || pane.composer.read(cx).is_dictating_slot(cx);
+                    if own_field_is_empty || !writing {
                         window.focus(&pane.approval_focus, cx);
                     }
                 });

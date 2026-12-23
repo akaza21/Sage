@@ -10,7 +10,8 @@ use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
 use super::outdated_banner::{
-    outdated_harness_prompt_for, render_outdated_harness_banner, render_send_error_banner,
+    outdated_harness_prompt_for, render_notice, render_outdated_harness_banner,
+    render_send_error_banner,
 };
 use super::pill::{PillProps, render_composer_pill};
 use super::popover_router::{ActivePopoverCtx, render_active_popover};
@@ -68,8 +69,12 @@ impl Render for ComposerView {
                         .new_branch_input
                         .read(cx)
                         .focus_handle(cx)
-                        .is_focused(window)));
-        if hidden_filter_focused {
+                        .is_focused(window)))
+            || (self.active_popover != Some(ComposerPopover::Carried)
+                && self.is_carried_editor_focused(window, cx));
+        let is_left_without_field =
+            !dictating_now && self.active_popover.is_none() && self.focus_handle.is_focused(window);
+        if hidden_filter_focused || is_left_without_field {
             let ta = self.textarea.clone();
             window.defer(cx, move |window, cx| {
                 ta.update(cx, |inp, cx| inp.focus(window, cx));
@@ -328,9 +333,11 @@ impl Render for ComposerView {
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
         let send_error = s.last_send_errors.get(&chat_key).cloned();
         let access_notice = self.access_change_notice.clone();
+        let target_gone = s.new_thread_target_gone().filter(|_| starts_thread);
 
         v_flex()
             .track_focus(&self.focus_handle)
+            .debug_selector(move || format!("composer-{slot_tag}"))
             .relative()
             .w_full()
             .max_w(px(744.0))
@@ -366,6 +373,9 @@ impl Render for ComposerView {
                     &palette,
                 ))
             })
+            .children(target_gone.map(|message| {
+                render_notice(message, &palette).debug_selector(|| "target-gone".to_owned())
+            }))
             .when_some(access_notice, |col, msg| {
                 col.child(super::outdated_banner::render_access_notice_banner(
                     msg, slot_tag, &this_ent, &palette,

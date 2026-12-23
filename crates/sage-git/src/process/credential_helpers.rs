@@ -1,7 +1,7 @@
 use sage_core::error::GitCredentialHelperFailure as Fail;
 
 const ALLOWED: &str = "manager manager-core wincred osxkeychain libsecret gnome-keyring cache";
-pub(super) const HOST_ENV: &str = "HOME USERPROFILE HOMEDRIVE HOMEPATH XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM PATH SystemRoot";
+pub(super) const HOST_ENV: &str = "HOME USERPROFILE HOMEDRIVE HOMEPATH XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM PATH SystemRoot";
 #[cfg(windows)]
 pub(super) const REMOTE_ENV: &str =
     "LOCALAPPDATA APPDATA USERPROFILE HOMEDRIVE HOMEPATH PATH TEMP TMP";
@@ -53,6 +53,7 @@ pub(crate) fn parse_host_helpers(sys: &[u8], glob: &[u8]) -> Result<Vec<&'static
 #[cfg(test)]
 tokio::task_local! {
     pub(crate) static HOST_CONFIG_OVERRIDE: (Vec<u8>, Vec<u8>);
+    pub(crate) static HOST_CONFIG_FILES: [(&'static str, std::path::PathBuf); 2];
 }
 
 pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, Fail> {
@@ -67,9 +68,10 @@ pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, Fail> {
     let sys = if nosys {
         vec![]
     } else {
-        super::read_host_config_scope("--system").await?
+        super::read_host_config(&["--system", "--no-includes"], None).await?
     };
-    parse_host_helpers(&sys, &super::read_host_config_scope("--global").await?)
+    let glob = super::read_host_config(&["--global", "--no-includes"], None).await?;
+    parse_host_helpers(&sys, &glob)
 }
 
 pub(crate) fn is_http_url(url: &str) -> bool {

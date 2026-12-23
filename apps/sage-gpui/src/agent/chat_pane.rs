@@ -45,15 +45,19 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_center;
+mod subagent_group;
 mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod summary_box;
+mod thread_links;
 mod tool_detail;
 mod tool_extra;
 mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
+mod tool_wording;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;
@@ -62,7 +66,6 @@ mod user_bubble_body;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
@@ -150,7 +153,7 @@ pub(super) struct ChatPane {
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
     pub(super) question_input_subs: Vec<Subscription>,
     last_approval_request_id: Option<String>,
-    approval_shown_at: Instant,
+    approval_shown_at: std::time::Instant,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
     pub(super) thought_overrides: HashMap<String, bool>,
@@ -294,12 +297,11 @@ impl Render for ChatPane {
             return render_right_pane_subagent(self, &pane, window, cx);
         }
         let (slot_tag, find_query) = (self.slot.tag(), self.find_debounced_query.clone());
-        let vp = window.viewport_size();
-        let (viewport_w, viewport_h) = (f32::from(vp.width), f32::from(vp.height));
+        let vp = window.viewport_size().map(f32::from);
         let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let (split, pw) = compute_chat_pane_width(s, viewport_w);
+            let (split, pw) = compute_chat_pane_width(s, vp.width);
             let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
             let find_open = s.chat_find_open && owns;
             (cid, s.projection_revision, split, pw, find_open, owns)
@@ -321,7 +323,7 @@ impl Render for ChatPane {
         let active_find_query =
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
-        let (has_live_turn, has_pending_send, has_loaded_turns) =
+        let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
@@ -350,7 +352,7 @@ impl Render for ChatPane {
         let body: AnyElement = if let Some(sub) = snap.active_sub {
             self.chat_load_delay.reset();
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
-        } else if has_loaded_turns || has_pending_send {
+        } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),
@@ -401,7 +403,7 @@ impl Render for ChatPane {
                 self,
                 &pane,
                 body,
-                (overview, viewport_h),
+                (overview, vp.height),
                 palette,
                 cx,
             ))

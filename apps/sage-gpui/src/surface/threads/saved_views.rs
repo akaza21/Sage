@@ -77,6 +77,11 @@ impl SavedViews {
 impl ThreadsPage {
     pub(super) fn toggle_saved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(OpenMenu::SavedViews, window, cx);
+        if self.menu.is_some() {
+            self.saved_views
+                .name
+                .update(cx, |name, cx| name.focus(window, cx));
+        }
         self.load_saved_views(window, cx);
     }
 
@@ -121,18 +126,23 @@ impl ThreadsPage {
         }));
     }
 
-    fn save_current_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.saved_views.name.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        let view = SavedThreadView {
+    fn current_view(&self, name: String, cx: &Context<Self>) -> SavedThreadView {
+        SavedThreadView {
             name,
             status: self.filter.label().to_owned(),
             project: self.project.to_saved(),
             query: self.search.read(cx).value().trim().to_owned(),
-        };
-        self.change_saved_views(Change::Save(view), window, cx);
+            layout: self.board.layout().to_owned(),
+            has_pull_request: self.has_pull_request,
+        }
+    }
+
+    fn save_current_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.saved_views.name.read(cx).value().trim().to_owned();
+        if !name.is_empty() {
+            let view = self.current_view(name, cx);
+            self.change_saved_views(Change::Save(view), window, cx);
+        }
     }
 
     fn delete_saved_view(&mut self, name: String, window: &Window, cx: &mut Context<Self>) {
@@ -147,6 +157,8 @@ impl ThreadsPage {
         self.close_menu(cx);
         self.filter = ThreadFilter::from_label(&view.status).unwrap_or_default();
         self.project = ProjectFilter::from_saved(view.project.as_deref());
+        self.board.show_layout(&view.layout);
+        self.has_pull_request = view.has_pull_request;
         self.search
             .update(cx, |search, cx| search.set_value(view.query, window, cx));
         self.show_from_top(cx);

@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::NowPage;
 use super::inbox_card::InboxCard;
-use super::model::InboxItem;
+use super::model::{InboxItem, InboxOrder, NowModel};
 use crate::state::SurfacePage;
 use crate::theme::SagePalette;
 
@@ -46,36 +46,51 @@ impl NowPage {
         self.cards.get(self.order.first()?)
     }
 
-    pub(super) fn sync_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_deck(
+        &mut self,
+        before: &NowModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let front = self.front_card().cloned();
         let front_key = self.order.first().cloned();
         if !self.order_settled {
             self.order.clear();
         }
-        let inbox = &self.model.inbox;
-        self.order
-            .retain(|key| inbox.iter().any(|item| item.key() == key));
-        for item in inbox {
+        let keeps_front = front
+            .as_ref()
+            .is_some_and(|card| self.picked == front_key || card.read(cx).is_in_use(window, cx));
+        let place = |model: &NowModel, key: &str| {
+            let item = model.inbox.iter().find(|item| item.key() == key);
+            item.map(InboxItem::order)
+        };
+        self.order.retain(|key| {
+            let now = place(&self.model, key);
+            let stays = keeps_front && front_key.as_ref() == Some(key);
+            now.is_some() && (stays || now == place(before, key))
+        });
+        for item in &self.model.inbox {
             if self.order.iter().any(|key| key == item.key()) {
                 continue;
             }
-            let at = match item {
-                InboxItem::Request { .. } => {
-                    let last_request = self.order.iter().rposition(|key| {
-                        inbox.iter().any(|item| {
-                            item.key() == key && matches!(item, InboxItem::Request { .. })
-                        })
-                    });
-                    last_request.map_or(self.order.len().min(1), |at| at + 1)
-                }
-                InboxItem::Result(_) => self.order.len(),
-            };
+            let after = |key: &String| place(&self.model, key) > Some(item.order());
+            let at = self.order.iter().position(after);
+            let first = usize::from(
+                self.order_settled
+                    && self.order.first() == front_key.as_ref()
+                    && (keeps_front || item.order() != InboxOrder::Request),
+            );
+            let end = self.order.len();
+            let at = at.unwrap_or(end).max(first).min(end);
             self.order.insert(at, item.key().to_owned());
         }
+        let ended = front_key.is_some_and(|key| {
+            let moved_back = self.order_settled && self.order.first() != Some(&key);
+            moved_back || !self.order.contains(&key)
+        });
         self.order_settled |= self.model.ready;
         self.deck_backwards = false;
         self.sync_front(front.clone(), window, cx);
-        let ended = front_key.is_some_and(|key| !self.order.contains(&key));
         if let Some(front) = front.filter(|_| ended) {
             let card = front.read(cx);
             let (left_by_itself, had_focus) = (!card.is_handled(), card.has_focus(window, cx));
@@ -195,6 +210,7 @@ impl NowPage {
         let front = self.front_card().cloned();
         if let Some(at) = self.order.iter().position(|item| item == key) {
             let key = self.order.remove(at);
+            self.picked = Some(key.clone());
             self.order.insert(0, key);
             self.deck_backwards = false;
             self.sync_front(front, window, cx);
@@ -207,7 +223,7 @@ impl NowPage {
             .child(self.section_head(
                 "Inbox",
                 "now-inbox-all",
-                (count > 0).then_some(count),
+                self.model.in_inbox.filter(|count| *count > 0),
                 SurfacePage::Threads,
                 palette,
                 cx,
@@ -332,7 +348,7 @@ impl NowPage {
                     .relative()
                     .children(items.enumerate().map(|(index, item)| {
                         let key = item.key().to_owned();
-                        let headline = item.headline();
+                        let headline = item.next_line();
                         h_flex()
                             .id(SharedString::from(format!("now-next-{key}")))
                             .debug_selector(move || format!("now-next-{}", index + 1))

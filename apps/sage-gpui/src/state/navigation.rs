@@ -181,6 +181,13 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub fn open_project_folder(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        if self.ensure_project_active(project_id, cx) {
+            self.record_current_nav_entry();
+            cx.notify();
+        }
+    }
+
     pub(super) fn ensure_project_active(
         &mut self,
         project_id: &str,
@@ -247,39 +254,12 @@ impl WorkbenchState {
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
-        if done {
-            self.done_chat_ids.insert(chat_id.to_owned());
-        } else {
-            self.done_chat_ids.remove(chat_id);
-        }
+        self.show_done(chat_id, done);
+        self.changed_done_by_hand(chat_id);
         if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
             self.push_toast(format!("Persist done state failed: {err}"), true);
         }
         cx.notify();
-    }
-
-    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut gpui::App) {
-        self.discard_pending_send(chat_id);
-        self.queued_prompts.remove(chat_id);
-        self.chat_selections.remove(chat_id);
-        self.composer_attachments.remove(chat_id);
-        for mut chip in self
-            .composer_context_chips
-            .remove(chat_id)
-            .into_iter()
-            .flatten()
-        {
-            super::composer_chips::drop_chip_thumbnails(&mut chip, cx);
-        }
-        self.restored_drafts.remove(chat_id);
-        self.composer_drafts.remove(chat_id);
-        self.composer_plan_modes.remove(chat_id);
-        self.pinned_requests.remove(chat_id);
-        self.html_thumb_cache.purge_chat(chat_id, cx);
-        self.prune_chat_from_history(chat_id);
-        if self.done_chat_ids.remove(chat_id) {
-            let _ = self.runtime.set_chat_done(chat_id, false);
-        }
     }
 
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {

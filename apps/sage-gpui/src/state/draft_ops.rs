@@ -5,7 +5,7 @@ use gpui::Context;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOption};
 use sage_domain::project::AgentRailChat;
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::NewChatDefaults;
+use sage_workbench_store::{NewChatDefaults, SideChatStore as _};
 
 use super::{ChatComposerSelection, DRAFT_CHAT_KEY, WorkbenchState};
 
@@ -153,6 +153,7 @@ impl WorkbenchState {
         let Some(sel) = self.resolve_new_chat_default_selection() else {
             return;
         };
+        let _ = self.runtime.settings().clear_chat_draft_access(chat_id);
         let hid = sel.harness_id.clone();
         self.insert_chat_selection(chat_id.to_owned(), sel.clone());
         if self.active_chat_id.as_deref() == Some(chat_id) {
@@ -185,27 +186,27 @@ impl WorkbenchState {
             .is_some_and(is_reusable_empty_rail_draft)
     }
 
+    fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
+        let main_chat = self.runtime.database().main_chat_of(project_id, chat_id);
+        !matches!(main_chat, Ok(None))
+    }
+
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {
         let mut best: Option<(i64, String, String)> = None;
         for proj in &self.unscoped_chats {
             for chat in &proj.rail_chats {
-                if self.done_chat_ids.contains(&chat.id) || !is_reusable_empty_rail_draft(chat) {
-                    continue;
-                }
-                if self.pending_sends.contains_key(&chat.id)
+                if self.done_chat_ids.contains(&chat.id)
+                    || !is_reusable_empty_rail_draft(chat)
+                    || self.pending_sends.contains_key(&chat.id)
                     || self.pending_send_turns.contains_key(&chat.id)
-                {
-                    continue;
-                }
-                if self.chat_pages.get(&chat.id).is_some_and(|l| {
-                    !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
-                }) {
-                    continue;
-                }
-                if self
-                    .composer_drafts
-                    .get(&chat.id)
-                    .is_some_and(|d| !d.trim().is_empty())
+                    || self.chat_pages.get(&chat.id).is_some_and(|l| {
+                        !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
+                    })
+                    || self
+                        .composer_drafts
+                        .get(&chat.id)
+                        .is_some_and(|d| !d.trim().is_empty())
+                    || self.belongs_to_a_thread(&proj.id, &chat.id)
                 {
                     continue;
                 }
@@ -229,8 +230,13 @@ impl WorkbenchState {
 
     fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         if self.is_active_project_private()
+            && let Some(pid) = self
+                .active_project
+                .as_ref()
+                .map(|project| project.id.clone())
             && let Some(cid) = self.active_chat_id.clone()
             && self.is_unstarted_draft_chat(&cid)
+            && !self.belongs_to_a_thread(&pid, &cid)
         {
             self.subagent_stack.clear();
             self.return_thread = None;

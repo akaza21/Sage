@@ -13,7 +13,6 @@ use gpui::{
 use crate::theme::SagePalette;
 
 pub(crate) const SPLITTER_WIDTH_PX: f32 = 8.0;
-pub(crate) const HORIZONTAL_SPLITTER_HEIGHT_PX: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SplitterKind {
@@ -22,7 +21,7 @@ pub(crate) enum SplitterKind {
     AgentSplitChats,
     EditorToolRail,
     EditorPanel,
-    DoneTray,
+    EditorSides,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,64 +137,36 @@ pub(crate) fn render_vertical_splitter_with_click(
     )
 }
 
-/// Renders an `8px` horizontal Linear-style smooth-faded drag-resize seam (e.g. Inbox <-> Done tray).
 pub(crate) fn render_horizontal_splitter(
     id: &'static str,
     kind: SplitterKind,
-    active: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let (clear, peak_hover) = faded_hairline_colors(palette, false);
-    let (_, peak_active) = faded_hairline_colors(palette, true);
-    let grad_hover_l = linear_gradient(
-        90.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_hover, 1.0),
-    );
-    let grad_hover_r = linear_gradient(
-        270.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_hover, 1.0),
-    );
-    let grad_active_l = linear_gradient(
-        90.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_active, 1.0),
-    );
-    let grad_active_r = linear_gradient(
-        270.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_active, 1.0),
-    );
-
+    let (clear, peak) = faded_hairline_colors(palette, false);
+    let half = move |angle| {
+        let fade = linear_gradient(
+            angle,
+            linear_color_stop(clear, 0.0),
+            linear_color_stop(peak, 1.0),
+        );
+        div()
+            .h(px(1.5))
+            .flex_1()
+            .group_hover(id, move |line| line.bg(fade))
+    };
     div()
         .id(id)
         .group(id)
         .w_full()
-        .h(px(HORIZONTAL_SPLITTER_HEIGHT_PX))
+        .h(px(SPLITTER_WIDTH_PX))
         .flex_shrink_0()
         .flex()
-        .flex_row()
         .items_center()
         .cursor_row_resize()
-        .on_mouse_down(MouseButton::Left, |_, window, _| {
-            window.prevent_default();
-        })
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_drag(SplitterDrag { kind }, |_, _, _, cx| {
             cx.new(|_| EmptyDragGhost)
         })
-        .child(
-            div()
-                .h(px(1.5))
-                .flex_1()
-                .when(active, |b| b.bg(grad_active_l))
-                .when(!active, |b| b.group_hover(id, |h| h.bg(grad_hover_l))),
-        )
-        .child(
-            div()
-                .h(px(1.5))
-                .flex_1()
-                .when(active, |b| b.bg(grad_active_r))
-                .when(!active, |b| b.group_hover(id, |h| h.bg(grad_hover_r))),
-        )
+        .child(half(90.0))
+        .child(half(270.0))
 }

@@ -3,15 +3,22 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Pixels, SharedString, Size, px, size};
+use gpui::{
+    Div, FontWeight, ParentElement as _, Pixels, SharedString, Size, Styled as _, div, px, size,
+};
+use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
 
+use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, open_question};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
+use super::order::ThreadOrder;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
 use crate::shell::display_chat_title;
 use crate::state::ThreadRow;
+use crate::theme::SagePalette;
+use crate::ui::unread_dot;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
 pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
@@ -25,15 +32,85 @@ pub(super) struct ThreadTable {
     pub(super) projects: Vec<(ProjectFilter, SharedString)>,
 }
 
-pub(super) struct TableThread {
-    pub(super) row: Arc<ThreadRow>,
-    pub(super) title: SharedString,
-    pub(super) project: SharedString,
-    pub(super) mark: Option<HarnessMark>,
-    pub(super) status: Option<Status>,
-    pub(super) status_after_move: Option<Status>,
-    pub(super) done: bool,
-    pub(super) question: Option<SharedString>,
+pub(in crate::surface) struct TableThread {
+    pub(in crate::surface) row: Arc<ThreadRow>,
+    pub(in crate::surface) title: SharedString,
+    pub(in crate::surface) project: SharedString,
+    pub(in crate::surface) mark: Option<HarnessMark>,
+    pub(in crate::surface) status: Option<Status>,
+    pub(in crate::surface) status_after_move: Option<Status>,
+    pub(in crate::surface) done: bool,
+    pub(in crate::surface) question: Option<SharedString>,
+}
+
+impl TableThread {
+    pub(in crate::surface) fn new(state: &WorkbenchState, row: &Arc<ThreadRow>) -> Self {
+        let thread = &row.thread;
+        let status = state.listed_thread_status(row);
+        Self {
+            title: display_chat_title(&thread.title).into(),
+            project: project_label(thread).to_owned().into(),
+            mark: thread_mark(state, thread),
+            status,
+            status_after_move: state.status_after_done_toggle(row),
+            done: state.done_chat_ids.contains(&thread.thread_id),
+            question: (status == Some(Status::NeedsInput))
+                .then(|| open_question(state.open_requests.list(), &row.chat_ids))
+                .flatten(),
+            row: row.clone(),
+        }
+    }
+
+    pub(in crate::surface) fn latest_update(
+        &self,
+        state: &WorkbenchState,
+        details: Option<&ThreadDetails>,
+    ) -> SharedString {
+        let result = || details?.result.clone();
+        if let Some(question) = &self.question {
+            question.clone()
+        } else if state
+            .thread_load_error(&self.row.thread.thread_id)
+            .is_some()
+        {
+            "Couldn't load the latest update".into()
+        } else if self.status == Some(Status::Running) {
+            result().unwrap_or_else(|| "Working…".into())
+        } else {
+            result().unwrap_or_default()
+        }
+    }
+}
+
+pub(in crate::surface) fn thread_title(
+    thread: &TableThread,
+    details: RowDetails,
+    palette: &SagePalette,
+) -> Div {
+    let (weight, color) = if thread.row.unread {
+        (FontWeight::MEDIUM, palette.text_primary)
+    } else {
+        (FontWeight::NORMAL, palette.text_body)
+    };
+    h_flex()
+        .min_w_0()
+        .gap(px(7.0))
+        .font_weight(weight)
+        .text_color(color)
+        .child(div().min_w_0().truncate().child(thread.title.clone()))
+        .children(unread_dot(
+            &thread.row.thread.thread_id,
+            thread.row.unread && details.status,
+            palette,
+        ))
+}
+
+pub(super) struct Listing<'a> {
+    pub(super) filter: ThreadFilter,
+    pub(super) project: &'a ProjectFilter,
+    pub(super) has_pull_request: bool,
+    pub(super) query: &'a str,
+    pub(super) order: ThreadOrder,
 }
 
 pub(super) enum Item {
@@ -63,9 +140,7 @@ impl Item {
 impl ThreadTable {
     pub(super) fn build(
         state: &WorkbenchState,
-        filter: ThreadFilter,
-        project: &ProjectFilter,
-        query: &str,
+        listing: &Listing<'_>,
         expanded: &HashSet<String>,
         details: &HashMap<String, Rc<ThreadDetails>>,
     ) -> Self {
@@ -91,6 +166,9 @@ impl ThreadTable {
                 .collect(),
             ..Self::default()
         };
+        let query = listing.query;
+        let mut rows: Vec<_> = rows.iter().collect();
+        listing.order.arrange(&mut rows);
         for row in rows {
             let thread = &row.thread;
             let title = display_chat_title(&thread.title);
@@ -98,14 +176,16 @@ impl ThreadTable {
             let found = query.is_empty()
                 || title.to_lowercase().contains(query)
                 || name.to_lowercase().contains(query);
-            if !found || !project.shows(thread) {
+            let linked = !listing.has_pull_request
+                || state.thread_pull_requests(&row.chat_ids).next().is_some();
+            if !found || !linked || !listing.project.shows(thread) {
                 continue;
             }
             let status = state.listed_thread_status(row);
             for (count, each) in table.counts.iter_mut().zip(ThreadFilter::EACH) {
                 *count += usize::from(each.shows(status));
             }
-            if !filter.shows(status) {
+            if !listing.filter.shows(status) {
                 continue;
             }
             let index = table.threads.len();
@@ -120,18 +200,7 @@ impl ThreadTable {
                     line,
                 }));
             }
-            table.threads.push(TableThread {
-                title: title.into(),
-                project: name.to_owned().into(),
-                mark: thread_mark(state, thread),
-                status,
-                status_after_move: state.status_after_done_toggle(row),
-                done: state.done_chat_ids.contains(&thread.thread_id),
-                question: (status == Some(Status::NeedsInput))
-                    .then(|| open_question(state.open_requests.list(), &row.chat_ids))
-                    .flatten(),
-                row: row.clone(),
-            });
+            table.threads.push(TableThread::new(state, row));
         }
         table.sizes = Rc::new(
             table

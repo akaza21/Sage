@@ -16,7 +16,7 @@ use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
-use super::tab_strip::{render_close_confirm_banner, render_tab_context_menu, render_tab_strip};
+use super::tab_strip::render_tab_context_menu;
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -128,7 +128,6 @@ impl EditorView {
             .child(render_horizontal_splitter(
                 "splitter-editor-panel",
                 SplitterKind::EditorPanel,
-                false,
                 palette,
             ))
     }
@@ -141,9 +140,6 @@ impl Render for EditorView {
         }
         let st = self.state.read(cx);
         let palette = st.palette();
-        let tabs = st.editor_tabs.clone();
-        let active_id = st.active_editor_tab_id.clone();
-        let editor_origin = st.editor_origin.clone();
         let popover_mode = st
             .editor_review
             .session
@@ -154,26 +150,8 @@ impl Render for EditorView {
         let panel_fills_center =
             panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
 
-        let active_tab = active_id
-            .as_deref()
-            .and_then(|id| tabs.iter().find(|t| t.id == id).cloned());
         let review_bar = render_review_bar(&self.state, palette, cx);
-        let tab_strip = render_tab_strip(
-            &tabs,
-            active_id.as_deref(),
-            self.hovered_tab.as_deref(),
-            editor_origin.as_ref(),
-            &self.state,
-            palette,
-            cx,
-        );
-        let confirm_banner = self.confirm_close_tab.clone().and_then(|pending_id| {
-            tabs.iter()
-                .find(|t| t.id == pending_id)
-                .map(|t| render_close_confirm_banner(pending_id, t.title.clone(), palette, cx))
-        });
-        let (body, mut active_meta) = self.active_tab_element(active_tab, palette, window, cx);
-        active_meta.line_col.get_or_insert(self.active_line_col);
+        let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
         let tab_menu = render_tab_context_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
@@ -181,9 +159,7 @@ impl Render for EditorView {
         let editor_card = frame_card(palette)
             .flex_1()
             .children(review_bar)
-            .child(tab_strip)
-            .children(confirm_banner)
-            .child(div().flex_1().min_h_0().w_full().child(body));
+            .child(div().flex_1().min_h_0().w_full().child(sides));
         let panel_card = frame_card(palette)
             .debug_selector(|| "editor-panel".to_owned())
             .child(self.terminal_dock.clone());
@@ -257,5 +233,6 @@ impl Render for EditorView {
                 },
             )
             .children(tab_menu)
+            .children(self.render_side_menu(palette, window, cx))
     }
 }

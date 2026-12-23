@@ -121,7 +121,7 @@ impl SubagentUiState {
         if let Some(raw) = agent_state.map(str::trim).filter(|s| !s.is_empty()) {
             return match raw.to_ascii_lowercase().as_str() {
                 "queued" | "pending" => Self::Queued,
-                "starting" | "initializing" => Self::Starting,
+                "starting" | "initializing" | "pendinginit" => Self::Starting,
                 "running" | "in_progress" | "inprogress" | "working" | "active" => Self::Running,
                 "waiting_approval" | "waitingapproval" | "approval" => Self::WaitingApproval,
                 "waiting" | "waiting_input" | "waitinginput" | "needs_input" => Self::WaitingInput,

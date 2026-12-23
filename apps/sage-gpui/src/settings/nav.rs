@@ -1,5 +1,4 @@
-//! Black Linear-style grouped navigation rail (`General` / `Agent` / `Editor`),
-//! `< Back to app` exit control, and `Search...` filtering for `SettingsView`.
+//! Grouped Settings navigation (`General` / `Agent` / `Editor`) with a search field.
 
 use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
@@ -7,9 +6,9 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ui::search_box;
-use crate::back_button::BackButton;
 pub(super) use crate::state::SettingsSection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,8 +30,9 @@ impl SettingsGroup {
     }
 }
 
-pub(super) const ALL_SECTIONS: [SettingsSection; 10] = [
+pub(super) const ALL_SECTIONS: [SettingsSection; 11] = [
     SettingsSection::Appearance,
+    SettingsSection::Surface,
     SettingsSection::Shortcuts,
     SettingsSection::Resources,
     SettingsSection::Data,
@@ -47,6 +47,7 @@ pub(super) const ALL_SECTIONS: [SettingsSection; 10] = [
 pub(super) const fn section_group(section: SettingsSection) -> SettingsGroup {
     match section {
         SettingsSection::Appearance
+        | SettingsSection::Surface
         | SettingsSection::Shortcuts
         | SettingsSection::Resources
         | SettingsSection::Data => SettingsGroup::General,
@@ -62,6 +63,7 @@ pub(super) const fn section_group(section: SettingsSection) -> SettingsGroup {
 pub(super) const fn section_id(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => "settings-nav-appearance",
+        SettingsSection::Surface => "settings-nav-surface",
         SettingsSection::Editor => "settings-nav-editor",
         SettingsSection::Shortcuts => "settings-nav-shortcuts",
         SettingsSection::Harnesses => "settings-nav-harnesses",
@@ -77,6 +79,7 @@ pub(super) const fn section_id(section: SettingsSection) -> &'static str {
 pub(super) const fn section_label(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => "Appearance",
+        SettingsSection::Surface => "Surface",
         SettingsSection::Editor => "Editor",
         SettingsSection::Shortcuts => "Keyboard Shortcuts",
         SettingsSection::Harnesses => "Harnesses",
@@ -89,8 +92,9 @@ pub(super) const fn section_label(section: SettingsSection) -> &'static str {
     }
 }
 
-pub(super) const fn section_icon(section: SettingsSection) -> IconName {
-    match section {
+fn section_icon(section: SettingsSection) -> Icon {
+    let icon = match section {
+        SettingsSection::Surface => return Icon::new(AssetIcon::House),
         SettingsSection::Appearance => IconName::Palette,
         SettingsSection::Editor => IconName::File,
         SettingsSection::Shortcuts => IconName::SquareTerminal,
@@ -101,15 +105,19 @@ pub(super) const fn section_icon(section: SettingsSection) -> IconName {
         SettingsSection::Passwords => IconName::EyeOff,
         SettingsSection::Resources => IconName::Cpu,
         SettingsSection::Data => IconName::FolderOpen,
-    }
+    };
+    Icon::new(icon)
 }
 
 const fn section_keywords(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => {
             "appearance theme linear charcoal obsidian warm slate light system palette font size \
-             density compact comfortable surface colors device hostname laptop name sidebar \
-             enrichment hover overview motion width context tray background close quit minimize"
+             density compact comfortable surface colors device hostname laptop name thread \
+             details project branch pull request harness diff hover overview motion width context tray background close quit minimize"
+        }
+        SettingsSection::Surface => {
+            "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you"
         }
         SettingsSection::Editor => {
             "editor font size family line height tab spaces word wrap line numbers indent guides \
@@ -155,7 +163,6 @@ pub(super) fn render_settings_nav_rail(
     search_input: &gpui::Entity<gpui_component::input::InputState>,
     visible_sections: &[SettingsSection],
     display_section: Option<SettingsSection>,
-    in_modal: bool,
     palette: crate::theme::SagePalette,
     cx: &mut gpui::Context<super::SettingsView>,
 ) -> impl IntoElement {
@@ -186,11 +193,12 @@ pub(super) fn render_settings_nav_rail(
                     let selected = display_section == Some(section);
                     h_flex()
                         .id(section_id(section))
+                        .debug_selector(move || section_id(section).to_owned())
                         .h(px(28.0))
                         .px(px(8.0))
                         .gap(px(8.0))
                         .items_center()
-                        .rounded(px(6.0))
+                        .rounded(px(7.0))
                         .cursor_pointer()
                         .when(selected, |el| {
                             el.bg(palette.row_selected).text_color(palette.text_primary)
@@ -204,8 +212,8 @@ pub(super) fn render_settings_nav_rail(
                             this.select_section(section, cx);
                         }))
                         .child(
-                            Icon::new(section_icon(section))
-                                .size(px(14.0))
+                            section_icon(section)
+                                .size(px(15.0))
                                 .flex_shrink_0()
                                 .text_color(if selected {
                                     palette.text_primary
@@ -224,26 +232,22 @@ pub(super) fn render_settings_nav_rail(
         );
     }
 
-    let back_btn = BackButton::new("settings-back-to-app", "Back to app", palette)
-        .on_click(cx.listener(|this, _, _, cx| this.close_settings_view(cx)));
-
     v_flex()
         .w(px(220.0))
         .h_full()
         .flex_shrink_0()
-        .when(!in_modal, |el| el.bg(palette.window))
+        .bg(palette.window)
         .border_r_1()
         .border_color(palette.hairline)
         .px(px(12.0))
         .py(px(14.0))
         .gap(px(10.0))
-        .child(back_btn)
-        .child(search_box(search_input, palette))
+        .child(search_box(search_input, palette).debug_selector(|| "settings-search".to_owned()))
         .child(
             v_flex()
                 .flex_1()
                 .min_h_0()
-                .pt(px(4.0))
+                .pt(px(8.0))
                 .gap(px(2.0))
                 .overflow_y_scrollbar()
                 .children(group_blocks),

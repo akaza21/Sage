@@ -305,9 +305,7 @@ fn build_retry_action(
         palette,
         move |_, _, cx| {
             let (text, target) = (prompt_owned.clone(), cid_owned.clone());
-            st.update(cx, |s, cx| {
-                let _ = s.dispatch_prompt_to_chat(Some(target), text, false, cx);
-            });
+            st.update(cx, |s, cx| s.retry_sent_prompt(target, text, cx));
         },
     ))
 }

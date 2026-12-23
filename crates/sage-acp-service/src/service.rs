@@ -65,10 +65,10 @@ pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
 pub(crate) mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;
+mod cut_off_turn;
 pub(crate) mod file_rewind;
 mod file_snapshot;
 mod goal;
-pub(crate) mod handoff_context;
 mod harness_access;
 pub(crate) use harness_access::HarnessTurnAccess;
 mod native_import;
@@ -357,6 +357,7 @@ impl AcpService {
                 0,
             )?;
             self.compose_session_config(&mut page)?;
+            self.compose_lost_children(&mut page)?;
             let mut size = PageBytes::measure(&page)?;
             if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
                 page = sage_acp_store::load_chat_page_reserving(
@@ -367,12 +368,12 @@ impl AcpService {
                     reserve,
                 )?;
                 self.compose_session_config(&mut page)?;
+                self.compose_lost_children(&mut page)?;
                 size = PageBytes::measure(&page)?;
             }
             self.fit_session_config_to_page_budget(&mut page, &size)?;
             self.compose_goal(&mut page);
             self.compose_usage(&mut page);
-            self.compose_lost_children(&mut page)?;
             self.fit_goal_to_page_budget(&mut page, &size)?;
             self.compose_session_surface(&mut page)?;
             Ok(page)

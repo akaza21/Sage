@@ -9,12 +9,15 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
 use super::super::peek::width_beside_page;
+use super::super::row_details::RowDetails;
 use super::super::{FRAME_PAD_PX, rail::rail_width};
 use super::ThreadsPage;
+use super::filter::ProjectFilter;
 use super::layout::Layout;
 use super::table::THREAD_ROW_PX;
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
 use crate::popover::bounds_tracker;
+use crate::shell::MarkAllDone;
 use crate::state::ActiveOverlay;
 use crate::theme::SagePalette;
 use crate::ui::action_button;
@@ -52,7 +55,11 @@ impl ThreadsPage {
             .mt(px(13.0))
             .flex_1()
             .min_h_0()
-            .child(render_column_names(layout, palette))
+            .child(render_column_names(
+                layout,
+                RowDetails::new(self.state.read(cx)),
+                palette,
+            ))
             .child(
                 div()
                     .relative()
@@ -149,7 +156,9 @@ impl ThreadsPage {
                 false,
                 palette,
                 move |_, window, cx| {
-                    let _ = page.update(cx, |page, cx| page.clear_filters(window, cx));
+                    let _ = page.update(cx, |page, cx| {
+                        page.show_all_in(ProjectFilter::All, window, cx)
+                    });
                 },
             ))
             .into_any_element()
@@ -161,7 +170,8 @@ impl Render for ThreadsPage {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let palette = state.palette();
-        let width = f32::from(window.viewport_size().width) - rail_width(state.surface_rail_open);
+        let width =
+            f32::from(window.viewport_size().width) - rail_width(state.surface_prefs.show_labels);
         let layout = Layout::of_width(width);
         let bounds = Rc::clone(&self.bounds);
         v_flex()
@@ -170,6 +180,7 @@ impl Render for ThreadsPage {
             .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(|this, _: &MarkAllDone, _, cx| this.mark_all_done(cx)))
             .on_click(cx.listener(|this, _, window, cx| this.close_peek(window, cx)))
             .child(bounds_tracker(bounds))
             .child(
@@ -199,7 +210,11 @@ impl Render for ThreadsPage {
     }
 }
 
-fn render_column_names(layout: Layout, palette: SagePalette) -> impl IntoElement {
+fn render_column_names(
+    layout: Layout,
+    details: RowDetails,
+    palette: SagePalette,
+) -> impl IntoElement {
     let columns = layout.columns();
     let name = |width: f32, label: &'static str| {
         div().w(px(width)).flex_shrink_0().truncate().child(label)
@@ -224,7 +239,11 @@ fn render_column_names(layout: Layout, palette: SagePalette) -> impl IntoElement
                 .truncate()
                 .child("Latest update")
         }))
-        .child(name(columns.status, "Status"))
-        .child(name(columns.updated, "Updated").text_right())
+        .children(details.status.then(|| name(columns.status, "Status")))
+        .children(
+            details
+                .age
+                .then(|| name(columns.updated, "Updated").text_right()),
+        )
         .child(div().w(px(columns.actions)).flex_shrink_0())
 }

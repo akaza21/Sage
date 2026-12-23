@@ -57,7 +57,8 @@ pub(super) fn render_header(
         (is_split && !props.narrow).then(|| SharedString::from(s.local_device_name().to_owned()));
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
-    let (swap_st, close_st, find_st) = (state.clone(), state.clone(), state.clone());
+    let (swap_st, close_st) = (state.clone(), state.clone());
+    let (find_st, back_st) = (state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
     let breadcrumb = render_header_breadcrumb(
         HeaderBreadcrumbProps {
@@ -87,6 +88,19 @@ pub(super) fn render_header(
             palette.hairline
         })
         .child(match status {
+            _ if !props.subagent_stack.is_empty() => {
+                let parents = props.subagent_stack.len() - 1;
+                ghost_icon_button(
+                    format!("hdr-subagent-back-{slot_tag}"),
+                    IconName::ArrowLeft,
+                    "Back to the parent chat",
+                )
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    back_st.update(cx, |st, cx| st.truncate_subagent_stack(parents, cx));
+                })
+                .into_any_element()
+            }
             Some(status) => status_label(format!("hdr-status-{slot_tag}"), status, palette)
                 .mr(px(4.0))
                 .into_any_element(),

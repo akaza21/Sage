@@ -1,20 +1,20 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _,
-    IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
+    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
+use super::super::row_details::RowDetails;
+use super::super::row_list::{row_action, selectable_row};
+use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::menus::OpenMenu;
 use super::subagent_row::render_subagent;
-use super::table::{Item, THREAD_ROW_PX, TableThread};
-use super::{Status, ThreadsPage};
-use crate::agent::format_relative_age;
+use super::table::{Item, THREAD_ROW_PX, TableThread, thread_title};
 use crate::popover::PopoverAnchor;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{icon_button, status_label};
@@ -22,6 +22,7 @@ use crate::ui::{icon_button, status_label};
 pub(super) struct RowLook {
     pub(super) layout: Layout,
     pub(super) palette: SagePalette,
+    pub(super) details: RowDetails,
     pub(super) host: SharedString,
     pub(super) now_ms: i64,
     pub(super) selected: bool,
@@ -58,6 +59,7 @@ impl ThreadsPage {
         RowLook {
             layout,
             palette: state.palette(),
+            details: RowDetails::new(state),
             host: state.local_device_name().to_owned().into(),
             now_ms: now_millis(),
             selected,
@@ -77,8 +79,19 @@ impl ThreadsPage {
         let id = &thread.row.thread.thread_id;
         let details = self.details.get(id);
         let subagents = details.map_or(&[][..], |details| &details.subagents);
-        let place = format!("{} · {}", thread.project, look.host);
-        let age = format_relative_age(Some(thread.row.thread.updated_at), look.now_ms);
+        let place = look.details.place(&thread.project, &look.host);
+        let age = look.details.age(thread.row.thread.updated_at, look.now_ms);
+        let mark = look.details.mark(thread.mark);
+        let status = thread
+            .status
+            .filter(|status| !look.details.status && look.details.shows(*status))
+            .map(|status| {
+                let selector = format!("thread-mark-{id}");
+                div()
+                    .debug_selector(move || selector)
+                    .flex_shrink_0()
+                    .child(status.icon(&palette))
+            });
         row_shell(id, THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
@@ -95,13 +108,10 @@ impl ThreadsPage {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div()
-                                    .truncate()
+                                thread_title(thread, look.details, &palette)
+                                    .children(status)
                                     .text_size(px(14.0))
-                                    .line_height(px(21.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.text_primary)
-                                    .child(thread.title.clone()),
+                                    .line_height(px(21.0)),
                             )
                             .child(
                                 h_flex()
@@ -111,12 +121,7 @@ impl ThreadsPage {
                                     .line_height(px(18.0))
                                     .text_color(palette.text_muted)
                                     .child(div().min_w_0().truncate().child(place))
-                                    .children(
-                                        thread
-                                            .mark
-                                            .as_ref()
-                                            .map(|mark| harness_mark(mark, 12.0, &palette)),
-                                    ),
+                                    .children(mark.map(|mark| harness_mark(&mark, 12.0, &palette))),
                             ),
                     ),
             )
@@ -128,17 +133,21 @@ impl ThreadsPage {
                         cell.child(subagent_graph(subagents, &palette))
                     })
                     .when(details.is_some() && subagents.is_empty(), |cell| {
-                        cell.text_size(px(12.0))
+                        cell.debug_selector(|| format!("thread-solo-{id}"))
+                            .text_size(px(12.0))
                             .text_color(palette.text_muted)
                             .child("Solo")
                     })
             }))
             .children(columns.update.map(|width| {
-                update_cell(width, self.latest_update(thread, cx))
-                    .text_size(px(13.0))
-                    .text_color(palette.text_secondary)
+                update_cell(
+                    width,
+                    thread.latest_update(self.state.read(cx), details.map(|details| &**details)),
+                )
+                .text_size(px(13.0))
+                .text_color(palette.text_secondary)
             }))
-            .child(
+            .children(look.details.status.then(|| {
                 div()
                     .w(px(columns.status))
                     .flex_shrink_0()
@@ -151,25 +160,11 @@ impl ThreadsPage {
                         }
                         None if thread.row.loaded => cell.child("Not started"),
                         None => cell,
-                    }),
-            )
-            .child(age_cell(columns.updated, age, palette))
+                    })
+            }))
+            .children(age.map(|age| age_cell(columns.updated, age, palette)))
             .child(self.render_actions(thread, look, cx).w(px(columns.actions)))
             .into_any_element()
-    }
-
-    pub(super) fn latest_update(&self, thread: &TableThread, cx: &Context<Self>) -> SharedString {
-        let id = &thread.row.thread.thread_id;
-        let result = || self.details.get(id)?.result.clone();
-        if let Some(question) = &thread.question {
-            question.clone()
-        } else if self.state.read(cx).thread_load_error(id).is_some() {
-            "Couldn't load the latest update".into()
-        } else if thread.status == Some(Status::Running) {
-            result().unwrap_or_else(|| "Working…".into())
-        } else {
-            result().unwrap_or_default()
-        }
     }
 
     fn render_chevron(
@@ -207,7 +202,7 @@ impl ThreadsPage {
     }
 
     fn render_actions(&self, thread: &TableThread, look: &RowLook, cx: &Context<Self>) -> Div {
-        let id = &thread.row.thread.thread_id;
+        let (id, palette) = (&thread.row.thread.thread_id, look.palette);
         let menu_open = matches!(
             &self.menu,
             Some(OpenMenu::Thread { thread_id, .. }) if thread_id == id
@@ -229,14 +224,19 @@ impl ThreadsPage {
             })
             .child(render_peek_button(id, look, cx))
             .child(
-                action(format!("thread-done-{id}"), icon, label, look).on_click(cx.listener(
-                    move |this, event: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if event.click_count() <= 1 {
-                            this.toggle_done(&done_id, cx);
-                        }
-                    },
-                )),
+                row_action(
+                    format!("thread-done-{id}"),
+                    icon,
+                    label,
+                    look.selected,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() <= 1 {
+                        this.toggle_done(&done_id, cx);
+                    }
+                })),
             )
             .child(render_more_button(id, look, cx))
     }
@@ -263,11 +263,12 @@ pub(super) fn render_peek_button(
     cx: &Context<ThreadsPage>,
 ) -> Stateful<Div> {
     let id = thread_id.to_owned();
-    action(
+    row_action(
         format!("thread-peek-{thread_id}"),
         AssetIcon::Eye,
         "Peek",
-        look,
+        look.selected,
+        look.palette,
     )
     .on_click(cx.listener(move |this, _, window, cx| {
         cx.stop_propagation();
@@ -281,11 +282,12 @@ pub(super) fn render_more_button(
     cx: &Context<ThreadsPage>,
 ) -> Stateful<Div> {
     let id = thread_id.to_owned();
-    action(
+    row_action(
         format!("thread-more-{thread_id}"),
         AssetIcon::Ellipsis,
         "More",
-        look,
+        look.selected,
+        look.palette,
     )
     .on_click(cx.listener(move |this, event, window, cx| {
         cx.stop_propagation();
@@ -297,57 +299,17 @@ pub(super) fn row_group(key: &str) -> SharedString {
     format!("thread-row-{key}").into()
 }
 
-fn action(id: String, icon: AssetIcon, label: &'static str, look: &RowLook) -> Stateful<Div> {
-    let (palette, selector) = (look.palette, id.clone());
-    icon_button(
-        SharedString::from(id),
-        Icon::new(icon)
-            .size(px(15.0))
-            .text_color(palette.text_secondary),
-        label,
-    )
-    .debug_selector(move || selector.clone())
-    .border_1()
-    .border_color(transparent_black())
-    .hover(move |style| style.bg(palette.fill_soft))
-    .when(look.selected, |button| button.tab_index(0))
-    .focus_visible(move |style| style.border_color(palette.accent))
-}
-
 pub(super) fn row_shell(
     key: &str,
     height: f32,
     look: &RowLook,
     cx: &Context<ThreadsPage>,
 ) -> Stateful<Div> {
-    let palette = look.palette;
-    let (group, selector) = (row_group(key), format!("thread-row-{key}"));
+    let id = row_group(key);
     let key = key.to_owned();
-    h_flex()
-        .id(group.clone())
-        .debug_selector(move || selector.clone())
-        .group(group)
-        .relative()
-        .w_full()
-        .h(px(height))
+    selectable_row(id, height, look.selected, look.focused, look.palette)
         .px(px(8.0))
         .gap(px(look.layout.columns().gap))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
-        .when(look.selected, |row| {
-            row.bg(palette.row_selected).rounded(px(8.0))
-        })
-        .when(look.focused, |row| {
-            row.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(palette.accent),
-            )
-        })
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             this.click_item(&key, window, cx);

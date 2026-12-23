@@ -19,18 +19,15 @@ use sage_db::chat_search_index::IndexedChatItem;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
-use sage_gpui::agent::{InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{
     CommandId, clean_search_snippet_markdown, display_chat_title, filter_commands,
     find_case_insensitive_match_ranges, search_chats_full_text,
 };
 use sage_gpui::state::{
-    ActiveOverlay, AgentRightPaneMode, SidebarRailTab, WorkbenchState,
-    resolve_agent_right_pane_mode, resolve_default_agent_harness,
-    resolve_default_model_for_harness,
+    AgentRightPaneMode, WorkbenchState, resolve_agent_right_pane_mode,
+    resolve_default_agent_harness, resolve_default_model_for_harness,
 };
-use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
 use sage_workbench_store::NewChatDefaults;
 use uuid::Uuid;
 
@@ -104,39 +101,6 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
     ] {
         assert_eq!(display_chat_title(raw), expected);
     }
-
-    // S-16: only untouched placeholder drafts are excluded from Ready to review.
-    let empty_draft = rail_chat("c1", "Chat: Chat", None, None);
-    let sent_chat = rail_chat(
-        "c2",
-        "Chat: Real chat",
-        Some(2_000),
-        Some("codex-app-server"),
-    );
-    assert!(is_empty_unsent_draft(&empty_draft, None));
-    assert!(!is_empty_unsent_draft(&sent_chat, None));
-
-    // S-17: failed chats remain in NeedsAttention even when already opened (unread = false).
-    let failed_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Failed,
-        label: "Failed",
-        attention: None,
-        live: false,
-    };
-    let approval_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Waiting,
-        label: "Waiting",
-        attention: Some(RailAttention::Approval),
-        live: true,
-    };
-    assert_eq!(
-        classify_chat_bucket(Some(failed_vm), false),
-        InboxStatusBucket::NeedsAttention
-    );
-    assert_eq!(
-        classify_chat_bucket(Some(approval_vm), false),
-        InboxStatusBucket::NeedsAttention
-    );
 
     // S-09 + S-59: narrow 820px viewport uses OverlaySheet; wide desktop (single & split)
     // stays Inline; mid-desktop split stays non-modal FloatingDrawer (zero blocking scrim).
@@ -290,7 +254,6 @@ fn full_text_chat_search_finds_transcript_body_and_strips_prefix() {
             None,
         )],
         rail_archived: Vec::new(),
-        rail_chats_truncated: false,
     }];
 
     let hits = search_chats_full_text(runtime.database(), &containers, "mermaid flowchart", 20);
@@ -394,25 +357,22 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
     };
 
     state.update(cx, |s, cx| {
-        // S-56 + S-55: cross-project chat switch, rail tab click closing SettingsModal, and
+        // S-56 + S-55: cross-project chat switch, leaving Settings for Agent, and
         // Agent <-> Editor switch all record history and navigate Back/Forward cleanly.
         assert!(s.select_chat_in_project(&proj_a.id, chat_a1.clone(), cx));
         assert!(s.select_chat_in_project(&proj_b.id, chat_b1.clone(), cx));
         assert!(s.can_navigate_back());
 
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
-        assert_eq!(
-            s.overlay, None,
-            "single rail click must dismiss SettingsModal"
-        );
-        assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+        s.open_settings(cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        assert!(!s.settings_page_open());
 
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
         assert!(s.can_navigate_back());
         s.navigate_back(cx);
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
-        assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+        s.navigate_back(cx);
+        assert!(s.settings_page_open());
         s.navigate_back(cx);
         assert_eq!(s.active_chat_id.as_deref(), Some(chat_b1.as_str()));
         s.navigate_back(cx);

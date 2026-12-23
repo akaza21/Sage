@@ -1,6 +1,6 @@
 use gpui::{Context, SharedString, Task};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
-use sage_acp_store::load_first_and_latest_prompt;
+use sage_acp_store::load_first_and_latest_prompts;
 
 use super::WorkbenchState;
 use super::citation_format::sanitize_single_line_bounded;
@@ -115,7 +115,7 @@ fn first_request(
 ) -> Result<Option<String>, String> {
     let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
     let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
-    let [first, _] = load_first_and_latest_prompt(runtime.database(), &project, &chat)
+    let (first, _) = load_first_and_latest_prompts(runtime.database(), &project, &chat)
         .map_err(|error| error.to_string())?;
     Ok(first
         .map(|text| sanitize_single_line_bounded(&text, MAX_REQUEST_BYTES))

@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use super::SettingsStore;
 
 const MAX_DONE_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
-const DEFAULT_DONE_TRAY_HEIGHT: f32 = 148.0;
 
 const fn default_true() -> bool {
     true
@@ -151,12 +150,6 @@ impl SidebarEnrichment {
         Self::FILTER_ALL,
         true,
     );
-
-    pub fn is_non_default_inbox_view(group_by: &str, sort_by: &str, filter: &str) -> bool {
-        group_by != Self::GROUP_STATUS
-            || sort_by != Self::SORT_LAST_ACTIVITY
-            || filter != Self::FILTER_ALL
-    }
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -328,46 +321,6 @@ impl SettingsStore {
         Ok((next_g, next_s, next_f, next_br))
     }
 
-    pub fn done_tray_height(&self) -> AppResult<f32> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let height: Option<f64> = connection
-            .query_row(
-                "SELECT done_tray_height FROM sidebar_enrichment WHERE singleton = 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .db()?;
-        Ok(height
-            .map(|h| h as f32)
-            .filter(|h| h.is_finite() && *h >= 96.0 && *h <= 340.0)
-            .unwrap_or(DEFAULT_DONE_TRAY_HEIGHT))
-    }
-
-    pub fn set_done_tray_height(&self, height: f32) -> AppResult<()> {
-        let clamped = if height.is_finite() {
-            height.clamp(96.0, 340.0)
-        } else {
-            DEFAULT_DONE_TRAY_HEIGHT
-        };
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO sidebar_enrichment(singleton, done_tray_height)
-                 VALUES (1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET done_tray_height = excluded.done_tray_height",
-                params![f64::from(clamped)],
-            )
-            .db()?;
-        Ok(())
-    }
-
     pub fn done_chat_ids(&self) -> AppResult<HashSet<String>> {
         let connection = self
             .0
@@ -407,37 +360,46 @@ impl SettingsStore {
     }
 
     pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
-        let chat_id = chat_id.trim();
-        if chat_id.is_empty() || chat_id.len() > 256 {
-            return Ok(());
-        }
-        let connection = self
+        let done_at = done.then(sage_core::time::now_millis);
+        self.set_done_at([(chat_id, done_at)])
+    }
+
+    pub fn set_done_at<'a>(
+        &self,
+        chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
+    ) -> AppResult<()> {
+        let mut connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if done {
-            let now = sage_core::time::now_millis();
-            connection
-                .execute(
-                    "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
-                     ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms",
-                    params![chat_id, now],
-                )
-                .db()?;
-            let _ = connection.execute(
+        let transaction = connection.transaction().db()?;
+        for (chat_id, done_at) in chats {
+            let chat_id = chat_id.trim();
+            if chat_id.is_empty() || chat_id.len() > 256 {
+                continue;
+            }
+            if let Some(done_at) = done_at {
+                transaction
+                    .prepare_cached(
+                        "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
+                         ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms",
+                    )
+                    .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
+            } else {
+                transaction
+                    .prepare_cached("DELETE FROM done_chats WHERE chat_id = ?1")
+                    .and_then(|mut reopen| reopen.execute([chat_id]))
+            }
+            .db()?;
+        }
+        transaction
+            .execute(
                 "DELETE FROM done_chats WHERE chat_id NOT IN (
                    SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
                  )",
                 params![MAX_DONE_CHATS],
-            );
-        } else {
-            connection
-                .execute(
-                    "DELETE FROM done_chats WHERE chat_id = ?1",
-                    params![chat_id],
-                )
-                .db()?;
-        }
-        Ok(())
+            )
+            .db()?;
+        transaction.commit().db()
     }
 }

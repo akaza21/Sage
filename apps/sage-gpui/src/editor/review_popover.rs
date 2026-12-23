@@ -78,7 +78,7 @@ impl ReviewPopover {
                     .is_ok()
             };
             if ok {
-                st.clear_composer_extras(&chat_id, cx);
+                st.clear_context_chips(&chat_id, cx);
             }
             ok
         });

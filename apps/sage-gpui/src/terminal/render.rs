@@ -7,11 +7,13 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Copy, Paste, SelectAll};
 use gpui_component::{Icon, IconName, Sizable as _, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
 
+use crate::editor::FindInFile;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::ansi::extract_grid_snapshot;
@@ -207,6 +209,10 @@ fn render_viewport(
         .cursor_text()
         .track_focus(&dock.focus_handle)
         .key_context("Terminal")
+        .on_action(cx.listener(|dock, _: &Copy, _, cx| dock.copy_selection(cx)))
+        .on_action(cx.listener(|dock, _: &Paste, _, cx| dock.paste_clipboard(cx)))
+        .on_action(cx.listener(|dock, _: &SelectAll, _, cx| dock.select_all_active(cx)))
+        .on_action(cx.listener(|dock, _: &FindInFile, _, cx| dock.open_find(cx)))
         .on_mouse_down(MouseButton::Left, cx.listener(TerminalDock::on_mouse_down))
         .on_mouse_down(MouseButton::Right, cx.listener(TerminalDock::on_mouse_down))
         .on_mouse_down(

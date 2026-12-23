@@ -22,12 +22,11 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
 use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, SettingsSection, WorkbenchState};
-use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode, EditorReviewIntent};
-use sage_workbench_store::{PullRequestRecord, PullRequestState, UiTheme};
+use sage_ui_model::ChatViewModelCache;
+use sage_workbench_store::{PullRequestRecord, PullRequestState, SurfacePreferences, UiTheme};
 
 struct Host(gpui::Entity<WorkbenchView>);
 
@@ -134,9 +133,51 @@ fn open_bench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
 }
 
 #[gpui::test]
+fn closing_the_terminal_returns_the_focus_to_the_field_used_before(cx: &mut TestAppContext) {
+    let bench = open_bench(cx, 1280.0);
+    let in_terminal = |vcx: &mut VisualTestContext| {
+        vcx.update(|w, _| {
+            w.context_stack()
+                .iter()
+                .any(|context| context.contains("Terminal"))
+        })
+    };
+    bench.state.update(bench.vcx, |s, cx| {
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    settle(bench.vcx);
+    let open_and_close_terminal = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("ctrl-j");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !in_terminal(vcx) {
+            assert!(std::time::Instant::now() < deadline);
+            settle(vcx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        vcx.simulate_keystrokes("ctrl-j");
+        settle(vcx);
+        assert!(!in_terminal(vcx));
+    };
+    open_and_close_terminal(bench.vcx);
+    bench.vcx.simulate_input("a");
+    settle(bench.vcx);
+    let draft = bench.state.read_with(bench.vcx, |s, _| {
+        s.composer_drafts.get(&bench.chat_a).cloned()
+    });
+    assert_eq!(draft.as_deref(), Some("a"));
+    bench.vcx.simulate_keystrokes("ctrl-f");
+    settle(bench.vcx);
+    let find_field = bench.vcx.update(|w, cx| w.focused(cx));
+    open_and_close_terminal(bench.vcx);
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), find_field);
+    bench.rt.terminals().shutdown().unwrap();
+}
+
+#[gpui::test]
 fn pr05_pre_1_toast_interaction_and_dismiss_never_close_modal_overlay(cx: &mut TestAppContext) {
     let bench = open_bench(cx, 1280.0);
-    for overlay in [ActiveOverlay::SettingsModal, ActiveOverlay::CommandPalette] {
+    for overlay in [ActiveOverlay::QuickOpen, ActiveOverlay::CommandPalette] {
         let toast_id = bench.state.update(bench.vcx, |s, cx| {
             s.overlay = Some(overlay);
             s.push_toast("Saved harness settings", false);
@@ -458,8 +499,8 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     }
 
     // Directive 6 (`R10` + `R11`): Theme grid measures its actual laid-out width across both
-    // Settings modal (`1280`/`946`/`800` keep 3 + 2 equal cards >= 120 px; `640` wraps cleanly)
-    // and the Editor-mode Settings tab beside a wide tool rail and docked 340 px review drawer.
+    // the closed Surface sidebar (`1280`/`946`/`800` keep 3 + 2 equal cards >= 120 px; `640` wraps
+    // cleanly) and the open one.
     let theme_card_bounds = |vcx: &mut VisualTestContext| -> Vec<(f32, f32)> {
         [
             "appearance-theme-linear-charcoal",
@@ -486,7 +527,7 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         let w0 = cards[0].0;
         assert!(
             w0 >= 120.0 && cards.iter().all(|&(cw, _)| (cw - w0).abs() <= 1.0),
-            "modal {w}px: {cards:?}"
+            "Settings {w}px: {cards:?}"
         );
         if w >= 800.0 {
             assert!(
@@ -494,57 +535,55 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
                     && (cards[2].1 - cards[0].1).abs() <= 1.0
                     && cards[3].1 > cards[0].1 + 10.0
                     && (cards[4].1 - cards[3].1).abs() <= 1.0,
-                "modal {w}px must render 3 + 2 equal cards: {cards:?}"
+                "Settings {w}px must render 3 + 2 equal cards: {cards:?}"
             );
         }
     }
 
-    // Editor-mode Settings tab host (`R10`): real width beside tool rail + docked review drawer.
-    let editor_root_id = bench.state.read_with(bench.vcx, |s, _| {
-        s.active_project.as_ref().unwrap().roots[0].id.clone()
-    });
-    bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
     bench.state.update(bench.vcx, |s, cx| {
-        s.overlay = None;
-        s.sidebar_collapsed = false;
-        s.enter_editor_review_for_file(
-            ResourceRef {
-                root_id: editor_root_id.clone(),
-                relative_path: "src/lib.rs".into(),
-            },
-            cx,
-        );
-        s.dispatch_review_intent(
-            EditorReviewIntent::SetPopoverMode {
-                popover_mode: EditorChatPopoverMode::Docked,
-            },
-            cx,
-        );
-        s.open_settings_section(SettingsSection::Appearance, cx);
+        let prefs = SurfacePreferences {
+            show_labels: true,
+            ..s.surface_prefs
+        };
+        s.set_surface_prefs(prefs, cx);
     });
-    settle(bench.vcx);
-    let docked_cards = theme_card_bounds(bench.vcx);
-    let dw0 = docked_cards[0].0;
-    assert!(
-        dw0 >= 120.0
-            && docked_cards.iter().all(|&(cw, _)| (cw - dw0).abs() <= 1.0)
-            && (docked_cards[1].1 - docked_cards[0].1).abs() <= 1.0
-            && docked_cards[2].1 > docked_cards[0].1 + 10.0,
-        "editor Settings tab beside the side bar + 340px review drawer must wrap to 2 equal cols >= 120px: {docked_cards:?}"
-    );
+    for (w, columns) in [(900.0_f32, 2), (700.0_f32, 1)] {
+        bench.vcx.simulate_resize(size(px(w), px(760.0)));
+        settle(bench.vcx);
+        let cards = theme_card_bounds(bench.vcx);
+        let first_row = cards
+            .iter()
+            .filter(|card| (card.1 - cards[0].1).abs() <= 1.0)
+            .count();
+        assert!(
+            cards[0].0 >= 120.0 && first_row == columns,
+            "Settings beside the open sidebar at {w}px: {cards:?}"
+        );
+    }
+}
 
-    bench.state.update(bench.vcx, |s, cx| {
-        s.set_editor_tool_rail_width(420.0, cx);
-    });
-    settle(bench.vcx);
-    let wide_rail_cards = theme_card_bounds(bench.vcx);
-    let ww0 = wide_rail_cards[0].0;
-    assert!(
-        ww0 >= 120.0
-            && wide_rail_cards
+#[gpui::test]
+fn a_terminal_opened_from_the_command_palette_takes_the_focus(cx: &mut TestAppContext) {
+    let bench = open_bench(cx, 1280.0);
+    for mode in [WorkbenchWindowMode::Agent, WorkbenchWindowMode::Editor] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.set_window_mode(mode, cx);
+            s.overlay = Some(ActiveOverlay::CommandPalette);
+            cx.notify();
+        });
+        settle(bench.vcx);
+        bench.vcx.simulate_input("Toggle Terminal");
+        settle(bench.vcx);
+        bench.vcx.simulate_keystrokes("enter");
+        settle(bench.vcx);
+        assert_eq!(bench.state.read_with(bench.vcx, |s, _| s.overlay), None);
+        assert!(
+            bench.vcx.update(|w, _| w
+                .context_stack()
                 .iter()
-                .all(|&(cw, _)| (cw - ww0).abs() <= 1.0)
-            && wide_rail_cards[1].1 > wide_rail_cards[0].1 + 10.0,
-        "editor Settings tab beside 420px rail + 340px review drawer must wrap to 1 col >= 120px: {wide_rail_cards:?}"
-    );
+                .any(|context| context.contains("Terminal"))),
+            "{mode:?}"
+        );
+    }
+    bench.rt.terminals().shutdown().unwrap();
 }

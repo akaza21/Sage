@@ -1,15 +1,17 @@
-//! The open Editor tabs of each folder. The shown folder's active side lives in
-//! `WorkbenchState::editor_tabs`; everything else waits here until it is shown again.
-
 use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::{EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs};
+use sage_workbench_store::{
+    EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
+};
 
+mod sides;
 mod unsaved;
 
+use self::sides::EVEN_SHARE;
+pub use self::sides::{EditorSideAt, ShownEditorSide, SideCommand, TabLanding};
 pub use self::unsaved::UnsavedFiles;
 use self::unsaved::is_unsaved;
 use super::editor_resource_ops::editor_tab_id;
@@ -31,15 +33,32 @@ struct FolderTabs {
     right_is_active: bool,
 }
 
-#[derive(Default)]
 pub(super) struct EditorFolders {
     pub other_side: Option<EditorSide>,
     pub right_is_active: bool,
+    pub left_share: f32,
+    both_fit: bool,
+    focus_requests: u64,
     shown: Option<String>,
-    /// Folders not shown now, the least recently shown first.
     parked: Vec<(Option<String>, FolderTabs)>,
     changed: BTreeSet<String>,
     save_task: Option<Task<()>>,
+}
+
+impl Default for EditorFolders {
+    fn default() -> Self {
+        Self {
+            other_side: None,
+            right_is_active: false,
+            left_share: EVEN_SHARE,
+            both_fit: true,
+            focus_requests: 0,
+            shown: None,
+            parked: Vec::new(),
+            changed: BTreeSet::new(),
+            save_task: None,
+        }
+    }
 }
 
 pub(super) fn close_tab_in(
@@ -61,24 +80,24 @@ pub(super) fn close_tab_in(
 }
 
 fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSide {
-    SavedEditorSide {
-        tabs: tabs
-            .iter()
-            .map(|tab| match &tab.kind {
-                EditorTabKind::File { resource, .. } => SavedEditorTab::File {
-                    resource: resource.clone(),
-                    place: tab.place,
-                },
-                EditorTabKind::Diff { resource, .. } => SavedEditorTab::Diff {
-                    resource: resource.clone(),
-                },
-                EditorTabKind::Settings => SavedEditorTab::Settings,
-            })
-            .collect(),
-        active: tabs
-            .iter()
-            .position(|t| Some(t.id.as_str()) == active_tab_id),
+    let mut saved = SavedEditorSide::default();
+    for tab in tabs {
+        let saved_tab = match &tab.kind {
+            EditorTabKind::File { resource, .. } => SavedEditorTab::File {
+                resource: resource.clone(),
+                place: tab.place,
+            },
+            EditorTabKind::Diff { resource, .. } => SavedEditorTab::Diff {
+                resource: resource.clone(),
+            },
+            EditorTabKind::Settings => continue,
+        };
+        if active_tab_id == Some(tab.id.as_str()) {
+            saved.active = Some(saved.tabs.len());
+        }
+        saved.tabs.push(saved_tab);
     }
+    saved
 }
 
 impl FolderTabs {
@@ -96,7 +115,6 @@ impl FolderTabs {
 }
 
 impl WorkbenchState {
-    /// Shows the tabs of the project that is active now and keeps those of the previous one.
     pub(super) fn show_active_folder_tabs(&mut self) {
         let next = self.active_project.as_ref().map(|p| p.id.clone());
         if self.editor_folders.shown == next {
@@ -136,13 +154,16 @@ impl WorkbenchState {
             return FolderTabs::default();
         };
         match self.runtime.settings().editor_open_tabs(project_id) {
-            Ok(saved) => saved.map_or_else(FolderTabs::default, |saved| FolderTabs {
-                active_side: self.restored_side(project_id, saved.active_side),
-                other_side: saved
-                    .other_side
-                    .map(|side| self.restored_side(project_id, side))
-                    .filter(|side| !side.tabs.is_empty()),
-                right_is_active: saved.right_is_active,
+            Ok(saved) => saved.map_or_else(FolderTabs::default, |saved| {
+                let mut tabs = FolderTabs {
+                    active_side: self.restored_side(project_id, saved.active_side),
+                    other_side: saved
+                        .other_side
+                        .map(|side| self.restored_side(project_id, side)),
+                    right_is_active: saved.right_is_active,
+                };
+                tabs.drop_empty_side();
+                tabs
             }),
             Err(err) => {
                 tracing::warn!(%err, "failed to read the open editor tabs");
@@ -153,6 +174,14 @@ impl WorkbenchState {
 
     fn restored_side(&self, project_id: &str, saved: SavedEditorSide) -> EditorSide {
         let active = saved.active;
+        let unsaved = self
+            .runtime
+            .database()
+            .unsaved_editor_files(project_id)
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "failed to read the unsaved files");
+                Vec::new()
+            });
         let mut side = EditorSide::default();
         for (index, tab) in saved.tabs.into_iter().take(MAX_EDITOR_TABS).enumerate() {
             let tab = match tab {
@@ -165,8 +194,8 @@ impl WorkbenchState {
                         title: self.disambiguated_tab_title(&resource, false),
                         kind: EditorTabKind::File {
                             project_id: project_id.to_owned(),
+                            dirty: unsaved.contains(&resource),
                             resource,
-                            dirty: false,
                         },
                         place,
                     }
@@ -185,7 +214,6 @@ impl WorkbenchState {
                         place: EditorPlace::default(),
                     }
                 }
-                SavedEditorTab::Settings => EditorTab::settings(),
             };
             if active == Some(index) {
                 side.active_tab_id = Some(tab.id.clone());
@@ -204,34 +232,7 @@ impl WorkbenchState {
             .is_some_and(|p| p.roots.iter().any(|r| r.id == resource.root_id))
     }
 
-    pub(super) fn every_editor_tab(&self) -> impl Iterator<Item = &EditorTab> {
-        let folders = &self.editor_folders;
-        self.editor_tabs
-            .iter()
-            .chain(folders.other_side.iter().flat_map(|side| &side.tabs))
-            .chain(folders.parked.iter().flat_map(|(_, tabs)| tabs.tabs()))
-    }
-
-    pub(crate) fn every_editor_tab_mut(&mut self) -> impl Iterator<Item = &mut EditorTab> {
-        let folders = &mut self.editor_folders;
-        self.editor_tabs
-            .iter_mut()
-            .chain(
-                folders
-                    .other_side
-                    .iter_mut()
-                    .flat_map(|side| &mut side.tabs),
-            )
-            .chain(
-                folders
-                    .parked
-                    .iter_mut()
-                    .flat_map(|(_, tabs)| tabs.sides_mut().flat_map(|side| &mut side.tabs)),
-            )
-    }
-
-    /// Tabs whose view must stay alive: the shown folder, the last few others, and unsaved files.
-    pub(crate) fn editor_tabs_with_live_views(&self) -> HashSet<String> {
+    pub(crate) fn editor_tabs_with_live_views(&self) -> HashSet<(EditorSideAt, String)> {
         let parked = &self.editor_folders.parked;
         let first_recent = parked.len().saturating_sub(FOLDERS_WITH_LIVE_VIEWS);
         let asleep: HashSet<&str> = parked[..first_recent]
@@ -240,9 +241,9 @@ impl WorkbenchState {
             .filter(|tab| !is_unsaved(tab) && !matches!(tab.kind, EditorTabKind::Settings))
             .map(|tab| tab.id.as_str())
             .collect();
-        self.every_editor_tab()
-            .filter(|tab| !asleep.contains(tab.id.as_str()))
-            .map(|tab| tab.id.clone())
+        self.every_editor_tab_by_side()
+            .filter(|(_, tab)| !asleep.contains(tab.id.as_str()))
+            .map(|(at, tab)| (at, tab.id.clone()))
             .collect()
     }
 
@@ -263,29 +264,32 @@ impl WorkbenchState {
                     closed = true;
                 }
             }
+            tabs.drop_empty_side();
         }
         if closed {
+            self.drop_empty_editor_side();
             self.save_editor_tabs_soon(cx);
             cx.notify();
         }
     }
 
-    pub(crate) fn editor_place(&self, tab_id: &str) -> Option<EditorPlace> {
-        self.every_editor_tab()
-            .find(|tab| tab.id == tab_id)
-            .map(|tab| tab.place)
+    pub(crate) fn editor_place(&self, at: EditorSideAt, tab_id: &str) -> Option<EditorPlace> {
+        self.every_editor_tab_by_side()
+            .find(|(side, tab)| *side == at && tab.id == tab_id)
+            .map(|(_, tab)| tab.place)
     }
 
     pub(crate) fn record_editor_place(
         &mut self,
+        at: EditorSideAt,
         tab_id: &str,
         place: EditorPlace,
         cx: &mut Context<Self>,
     ) {
         let moved = self
-            .every_editor_tab_mut()
-            .find(|tab| tab.id == tab_id && tab.place != place)
-            .map(|tab| {
+            .every_editor_tab_by_side_mut()
+            .find(|(side, tab)| *side == at && tab.id == tab_id && tab.place != place)
+            .map(|(_, tab)| {
                 tab.place = place;
                 tab.kind.project_resource().map(|(id, _)| id.to_owned())
             });
@@ -324,7 +328,6 @@ impl WorkbenchState {
         }));
     }
 
-    /// Writes tab changes that still wait for their delay. Called when Sage quits.
     pub fn flush_editor_tabs(&mut self) {
         let folders = self.take_changed_editor_folders();
         write_editor_folders(&self.runtime, folders);
@@ -333,6 +336,7 @@ impl WorkbenchState {
     fn take_changed_editor_folders(&mut self) -> Vec<(String, SavedEditorTabs)> {
         std::mem::take(&mut self.editor_folders.changed)
             .into_iter()
+            .filter(|id| self.projects.iter().any(|project| project.id == *id))
             .filter_map(|id| self.saved_folder_tabs(&id).map(|tabs| (id, tabs)))
             .collect()
     }

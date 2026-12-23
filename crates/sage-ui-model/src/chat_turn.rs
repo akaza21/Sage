@@ -6,7 +6,7 @@ use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageItemId,
     SageProjectId, SageTurnId,
 };
-use sage_acp_store::{AcpChatPage, ProjectionDeltaV1};
+use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, ProjectionDeltaV1};
 use serde::Serialize;
 
 pub use self::delta::DeltaMismatch;
@@ -85,7 +85,25 @@ pub struct TurnViewModel {
     pub failure_item_id: Option<SageItemId>,
     pub live_thought_id: Option<SageItemId>,
     pub working_item_ids: Vec<SageItemId>,
+    pub always_visible_item_ids: Vec<SageItemId>,
     pub tool_rollups: Vec<ToolRollupView>,
+}
+
+pub(crate) fn mid_turn_messages_and_answers(items: &[&ItemProjection]) -> Vec<SageItemId> {
+    let (mut visible, mut answer) = (Vec::new(), None);
+    for item in items {
+        match &item.content {
+            ItemContent::Text { text, .. } if !text.as_str().trim().is_empty() => {
+                answer = Some(item.id.clone());
+            }
+            ItemContent::UserPrompt { text } if !text.as_str().trim().is_empty() => {
+                visible.extend(answer.take());
+                visible.push(item.id.clone());
+            }
+            _ => {}
+        }
+    }
+    visible
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

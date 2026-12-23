@@ -121,9 +121,9 @@ impl TerminalDock {
             self.note_editor_spawn(tab_id);
         }
         self.status = Some(TerminalStatus::Starting);
+        self.pending_focus |= focus_after;
         cx.notify();
 
-        let spawn_epoch = self.focus_epoch;
         let authority = self.project_authority.clone();
         let mut rx = spawn_pty(
             runtime.clone(),
@@ -153,13 +153,11 @@ impl TerminalDock {
                                 if project_id == this.active_project_key() {
                                     this.status = None;
                                 }
-                                let allow_focus = focus_after && this.focus_epoch == spawn_epoch;
                                 this.attach_session(
                                     tab_id,
                                     &project_id,
                                     spawned,
                                     queued_command,
-                                    allow_focus,
                                     cx,
                                 );
                             }
@@ -196,7 +194,6 @@ impl TerminalDock {
         project_id: &str,
         spawned: SpawnedSession,
         queued_command: Option<String>,
-        allow_focus: bool,
         cx: &mut Context<Self>,
     ) {
         let cols = self.viewport_cols;
@@ -334,13 +331,6 @@ impl TerminalDock {
                 _reader_task: reader_task,
             },
         );
-        if allow_focus
-            && project_id == self.active_project_key()
-            && !self.find_open
-            && self.renaming_tab.is_none()
-        {
-            self.pending_focus = true;
-        }
         if let Some(cmd) = queued_command {
             cx.spawn(async move |weak, cx| {
                 cx.background_executor()

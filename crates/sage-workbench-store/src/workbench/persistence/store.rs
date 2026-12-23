@@ -55,7 +55,6 @@ pub trait WorkbenchStore {
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
         &self,
         harnesses: &C,
-        rail_limits: &crate::RailChatLimits,
     ) -> AppResult<BootstrapSnapshot>;
 
     fn project_layout(&self, project_id: &str) -> AppResult<ProjectLayoutRequest>;
@@ -72,16 +71,15 @@ pub trait WorkbenchStore {
 impl WorkbenchStore for Database {
     #[cfg(any(test, feature = "test-support"))]
     fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot> {
-        self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog, &crate::RailChatLimits::new())
+        self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog)
     }
 
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
         &self,
         harnesses: &C,
-        rail_limits: &crate::RailChatLimits,
     ) -> AppResult<BootstrapSnapshot> {
         let active_project_id = self.repair_active_project()?;
-        let projects = self.project_list(rail_limits)?;
+        let projects = self.project_list()?;
         let unscoped_chats = crate::private_chat::list(self)?;
         if projects.len() > MAX_PROJECTS as usize {
             return Err(AppError::ResourceLimit(format!(

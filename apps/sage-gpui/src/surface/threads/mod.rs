@@ -1,16 +1,18 @@
 mod board;
-mod details;
-mod filter;
+pub(super) mod details;
+pub(super) mod filter;
 mod graph;
-mod inputs;
+pub(super) mod inputs;
 mod keys;
 mod layout;
+mod mark_all_done;
 mod menus;
+mod order;
 mod peeked;
 mod rows;
 mod saved_views;
 mod subagent_row;
-mod table;
+pub(super) mod table;
 mod toolbar;
 mod view;
 
@@ -20,7 +22,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window, point, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Task, Window,
+    point, px,
 };
 use gpui_component::VirtualListScrollHandle;
 use gpui_component::input::{InputEvent, InputState};
@@ -30,11 +33,13 @@ use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
-use self::inputs::Inputs;
+pub(super) use self::inputs::Inputs;
 use self::menus::OpenMenu;
+use self::order::ThreadOrder;
 use self::saved_views::SavedViews;
-use self::table::{Item, ThreadTable};
+use self::table::{Item, Listing, ThreadTable};
 use super::peek::Peek;
+use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
 use crate::popover::BoundsCell;
 use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
@@ -49,6 +54,9 @@ pub(super) struct ThreadsPage {
     search: Entity<InputState>,
     filter: ThreadFilter,
     project: ProjectFilter,
+    has_pull_request: bool,
+    order: ThreadOrder,
+    load_order: Option<Task<()>>,
     expanded: HashSet<String>,
     selected: Option<String>,
     last_index: usize,
@@ -62,6 +70,7 @@ pub(super) struct ThreadsPage {
     bounds: BoundsCell,
     project_button: BoundsCell,
     grouping_button: BoundsCell,
+    order_button: BoundsCell,
     board: Board,
     saved_views: SavedViews,
     loading: DelayedLoadTracker,
@@ -104,6 +113,9 @@ impl ThreadsPage {
             search,
             filter: ThreadFilter::default(),
             project: ProjectFilter::default(),
+            has_pull_request: false,
+            order: ThreadOrder::default(),
+            load_order: None,
             expanded: HashSet::new(),
             selected: None,
             last_index: 0,
@@ -117,6 +129,7 @@ impl ThreadsPage {
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
             grouping_button: BoundsCell::default(),
+            order_button: BoundsCell::default(),
             board: Board::new(),
             saved_views,
             loading: DelayedLoadTracker::default(),
@@ -135,6 +148,9 @@ impl ThreadsPage {
         let opened = !std::mem::replace(&mut self.showing, showing) && showing;
         if !showing {
             return;
+        }
+        if opened {
+            self.load_order(cx);
         }
         let near = if self.board.shown {
             self.board.threads_near(&self.table)
@@ -179,9 +195,7 @@ impl ThreadsPage {
         self.focus_list |= opened;
         if changed || !current {
             self.rebuild(cx);
-            if self.board.shown {
-                self.sync(cx);
-            }
+            self.sync(cx);
         }
     }
 
@@ -203,9 +217,13 @@ impl ThreadsPage {
         };
         self.table = ThreadTable::build(
             state,
-            self.filter,
-            &self.project,
-            &query,
+            &Listing {
+                filter: self.filter,
+                project: &self.project,
+                has_pull_request: self.has_pull_request,
+                query: &query,
+                order: self.order,
+            },
             listed_below_rows,
             &self.details,
         );
@@ -267,9 +285,15 @@ impl ThreadsPage {
         }
     }
 
-    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_all_in(
+        &mut self,
+        project: ProjectFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.filter = ThreadFilter::All;
-        self.project = ProjectFilter::All;
+        self.project = project;
+        self.has_pull_request = false;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.show_from_top(cx);
@@ -296,10 +320,7 @@ impl ThreadsPage {
     }
 
     fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            let done = state.done_chat_ids.contains(thread_id);
-            state.set_done(thread_id, !done, cx);
-        });
+        toggle_done(&self.state, thread_id, cx);
         self.focus_list = true;
         cx.notify();
     }
@@ -311,11 +332,7 @@ impl ThreadsPage {
         self.selected = Some(key.to_owned());
         match &self.table.items[index] {
             Item::Thread(thread) => {
-                let thread = &self.table.threads[*thread].row.thread;
-                let (project_id, thread_id) = (&thread.project_id, thread.thread_id.clone());
-                self.state.update(cx, |state, cx| {
-                    state.open_chat_in_agent(project_id, thread_id, cx);
-                });
+                open_in_agent(&self.state, &self.table.threads[*thread].row.thread, cx);
             }
             Item::Subagent {
                 thread,

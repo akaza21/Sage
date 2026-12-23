@@ -66,6 +66,9 @@ pub async fn mutate_file_with_process_policy(
         .await;
     }
     let paths = mutation_paths(workspace, change, action)?;
+    if action == GitFileMutationAction::Stage {
+        crate::filters::refuse_filtered_files(workspace, &paths).await?;
+    }
     let arguments = path_mutation_arguments(workspace, &paths, action).await?;
     let output = crate::cli::run_git_with_policy(
         workspace.root(),

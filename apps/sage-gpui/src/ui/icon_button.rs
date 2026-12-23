@@ -67,7 +67,7 @@ pub fn ghost_icon_button(
 }
 
 pub fn quiet_button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon: IconName,
     label: &'static str,
     palette: &SagePalette,

@@ -1,19 +1,16 @@
 //! Wave 13 black-box contract tests:
-//! 1. S-98: Cold start with persisted `chat_read_marks` classifies read finished chats into
-//!    `ReadyToReview` (never `NeedsAttention`), and `InboxBucketStabilizer::clear_pins` /
-//!    `invalidate_chat` clear stale pins on status/read-mark updates.
-//! 2. S-94: Restored `split_chats` forces `active_chat_id` into the pair on startup so the first
+//! 1. S-94: Restored `split_chats` forces `active_chat_id` into the pair on startup so the first
 //!    sidebar click replaces the focused split pane immediately.
-//! 3. S-96 + S-101: `count_loaded_turns_find_matches` counts both `ItemContent::UserPrompt` and
+//! 2. S-96 + S-101: `count_loaded_turns_find_matches` counts both `ItemContent::UserPrompt` and
 //!    `ItemContent::Text { role: User }` using the user-bubble parser (ignoring fence delimiters),
 //!    and >64 (80) unmounted Markdown items stay cached in one Find pass without FIFO thrash.
-//! 4. S-99: `resolve_agent_layout` temporarily collapses split to 1 chat + inline right pane when
+//! 3. S-99: `resolve_agent_layout` temporarily collapses split to 1 chat + inline right pane when
 //!    two 420px chats + 280px right pane don't fit, and restores split when the right pane closes.
-//! 5. S-100: Out-of-order access-mode persistence drops stale writes so final grant in memory and
+//! 4. S-100: Out-of-order access-mode persistence drops stale writes so final grant in memory and
 //!    SQLite always equals the last click.
-//! 6. S-103: Typed `'appClosed'` terminal reason maps to `RailSessionStatus::Interrupted` and calm
+//! 5. S-103: Typed `'appClosed'` terminal reason maps to `RailSessionStatus::Interrupted` and calm
 //!    `"Interrupted when Sage closed"` copy, while `'other'` and `'harnessExited'` stay `Failed`.
-//! 7. S-104 + S-105: `EarlierTurnsState` tracks newer-page error + backoff, and exited background
+//! 6. S-104 + S-105: `EarlierTurnsState` tracks newer-page error + backoff, and exited background
 //!    terminals survive project switch while global cap reaps only the oldest exited tab.
 
 use std::fs;
@@ -23,22 +20,23 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
-    SageProjectId, SageTurnId,
+    BoundedVec, ClientIntentId, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
+    SageChatId, SageItemId, SageProjectId, SageTurnId,
 };
+use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue};
 use sage_acp_store::{
-    ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection, TurnStatus,
-    TurnTerminalReasonProjection, load_chat_status,
+    ItemContent, ItemOrigin, ItemProjection, StartSessionCommand, TextRole, TurnProjection,
+    TurnTerminalReasonProjection, load_chat_status, record_session_config_choice, start_session,
 };
 use sage_domain::chat::AgentChatSplit;
-use sage_domain::project::AgentRailChat;
 use sage_gpui::agent::error_format::{TurnErrorSeverity, format_turn_error};
 use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectionScope};
 use sage_gpui::agent::{
-    EarlierTurnsState, InboxBucketStabilizer, InboxStatusBucket, LOAD_ERROR_BACKOFF_SECS,
-    UnmountedFindParseCache, classify_chat_bucket, count_loaded_turns_find_matches, is_chat_unread,
+    EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, UnmountedFindParseCache,
+    count_loaded_turns_find_matches,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{AgentRightPaneMode, WorkbenchState, resolve_agent_layout};
@@ -46,7 +44,6 @@ use sage_gpui::terminal::{
     MAX_TERMINAL_TABS, TerminalCapacityError, TerminalProjectAuthority, TerminalTabRegistry,
 };
 use sage_ui_model::{RailSessionStatus, project_chat_page, project_chat_rail_status};
-use sage_workbench_store::ChatReadMark;
 use uuid::Uuid;
 
 struct TempDirGuard(PathBuf);
@@ -69,82 +66,6 @@ impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-#[test]
-fn s98_cold_start_read_marks_place_read_finished_chats_in_ready_to_review() {
-    let guard = TempDirGuard::new("s98");
-    let rt = guard.open_runtime();
-    let repo = guard.0.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let cid = rt.create_chat(&pid).unwrap();
-    rt.settings()
-        .mark_chat_read(
-            &ChatReadMark {
-                chat_id: cid.clone(),
-                read_through: 5000,
-            },
-            &[],
-        )
-        .unwrap();
-
-    // Cold-start synchronous read-mark load from settings.db.
-    let marks = rt.settings().chat_read_marks().unwrap();
-    let read_through = marks
-        .marks
-        .iter()
-        .find(|m| m.chat_id == cid)
-        .map(|m| m.read_through)
-        .unwrap_or(0);
-    assert_eq!(read_through, 5000);
-
-    let rail_chat = AgentRailChat {
-        id: cid.clone(),
-        title: "Finished chat".into(),
-        pinned: false,
-        position: 0,
-        status: None,
-        updated_at: Some(4000),
-        finished_at: Some(4000),
-        last_binding_id: Some("claude-acp".into()),
-        active_subagent_count: 0,
-    };
-    let finished_vm = project_chat_rail_status(Some(&TurnStatus {
-        state: TurnState::Completed,
-        sign_in: false,
-        interrupted_on_close: false,
-        terminal_reason: None,
-        background: false,
-        updated_at: 4000,
-        created_at: 1000,
-        terminal_at: Some(4000),
-    }));
-    let unread = is_chat_unread(&rail_chat, Some(finished_vm), None, read_through);
-    assert!(!unread, "read finished chat must not be marked unread");
-    assert_eq!(
-        classify_chat_bucket(Some(finished_vm), unread),
-        InboxStatusBucket::ReadyToReview
-    );
-
-    // Stale hover pin from pre-load is cleared on initial load (`clear_pins`) and per-chat
-    // updates (`invalidate_chat`).
-    let mut stab = InboxBucketStabilizer::default();
-    stab.set_hovered(true);
-    assert_eq!(
-        stab.resolve(&cid, InboxStatusBucket::NeedsAttention),
-        InboxStatusBucket::NeedsAttention
-    );
-    stab.invalidate_chat(&cid);
-    assert_eq!(
-        stab.resolve(&cid, InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::ReadyToReview
-    );
-    stab.clear_pins();
-    assert_eq!(
-        stab.resolve(&cid, InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::ReadyToReview
-    );
 }
 
 #[gpui::test]
@@ -588,4 +509,93 @@ fn s104_s105_newer_page_error_and_exited_background_terminals_kept_until_cap() {
             .any(|(id, _, _, ended)| *id == 4 && *ended),
         "newer exited background tab must remain open"
     );
+}
+
+#[gpui::test]
+fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mut TestAppContext) {
+    use SessionAccessMode::{Ask, Auto, Plan};
+    let guard = TempDirGuard::new("saved-choices");
+    let rt = guard.open_runtime();
+    let repo = guard.0.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let mut claude = rt.harness_definitions();
+    claude.retain(|h| h.binding_id.as_deref() == Some("claude-code-sdk"));
+    claude[0].install_state = "unavailable".into();
+    claude[0].access_modes = sage_acp_core::admitted_modes("claude-code-sdk", true, Ok(()));
+    let [(used, session), (fork, _)] = [(); 2].map(|()| {
+        let chat = rt.create_chat(&pid).unwrap();
+        let page = rt.load_chat_page(&pid, &chat).unwrap();
+        let connection = &mut rt.database().write_connection().unwrap();
+        let command = StartSessionCommand {
+            project_id: page.project_id,
+            chat_id: page.chat_id,
+            expected_projection_revision: page.projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
+            binding_digest: "a".repeat(64),
+            harness_version: None,
+            model_id: None,
+            now_millis: 100,
+        };
+        let session = start_session(connection, command).unwrap().session_id;
+        for (id, value) in [("model", "changed"), ("effort", "high")] {
+            let choice = ConfigMutation::Option {
+                config_id: ConfigId::new("configId", id).unwrap(),
+                value: ConfigValue::Select {
+                    value: ConfigId::new("value", value).unwrap(),
+                },
+            };
+            record_session_config_choice(connection, &session, &choice, 100).unwrap();
+        }
+        (chat, session.as_str().to_owned())
+    });
+    let comes_back = |chat: &String, mode, cx: &mut TestAppContext| {
+        let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+        for page_loaded in [false, true] {
+            state.update(cx, |s, cx| {
+                s.harnesses = claude.clone();
+                s.active_chat_id = None;
+                s.chat_selections.clear();
+                s.select_chat(chat.clone(), cx);
+                assert!(s.queue_prompt(chat, "next".into(), cx));
+                let sent = s.queued_prompts_for(chat).last().unwrap();
+                assert_eq!(s.effective_access_mode_for(chat, false), sent.access_mode);
+                assert_eq!(sent.access_mode, mode, "page loaded {page_loaded}");
+                assert_eq!(sent.model_id.as_deref(), Some("changed"));
+                assert_eq!(sent.effort.as_deref(), Some("high"));
+                s.flush_pending_chat_loads(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    let write = |sql: String| {
+        let connection = rt.database().write_connection().unwrap();
+        connection.execute_batch(&sql).unwrap();
+    };
+    let digest = "a".repeat(64);
+    write(format!(
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
+           VALUES('{pid}','{used}','{session}',1,'exited','{digest}',100,100,'expected');
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+           VALUES('turn-used','{pid}','{used}','{session}',1,0,'intent-used','completed','correlated',1,100,100,100);"
+    ));
+    comes_back(&fork, Auto, cx);
+    write(format!(
+        "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+           VALUES('{pid}','{fork}','{pid}','{used}','{session}','turn-used','nativeFork',100);"
+    ));
+    comes_back(&fork, Ask, cx);
+    comes_back(&used, Ask, cx);
+    write(format!(
+        "DELETE FROM chat_session_heads WHERE session_id='{session}';
+         UPDATE agent_sessions SET state='closing' WHERE id='{session}';
+         UPDATE agent_sessions SET state='failed',terminal_at=updated_at WHERE id='{session}';"
+    ));
+    comes_back(&used, Ask, cx);
+    let settings = rt.settings();
+    settings.set_chat_access(&session, Auto, 300).unwrap();
+    comes_back(&used, Auto, cx);
+    rt.set_chat_access_mode(&pid, &used, None, Plan).unwrap();
+    comes_back(&used, Plan, cx);
 }

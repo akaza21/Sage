@@ -17,7 +17,9 @@ use crate::ui::Status;
 
 mod list;
 mod names;
+mod rename_move;
 mod row;
+mod side_thread;
 
 use list::REFRESH_INTERVAL;
 pub use list::ThreadList;

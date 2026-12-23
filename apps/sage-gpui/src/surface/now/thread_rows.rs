@@ -56,10 +56,6 @@ fn status_tile(thread: &ThreadRow, size: f32, palette: &SagePalette) -> impl Int
         Status::Interrupted => palette.text_muted,
         _ => palette.success,
     };
-    let status = match thread.status {
-        Status::Review => Status::Done,
-        status => status,
-    };
     h_flex()
         .size(px(size))
         .flex_shrink_0()
@@ -69,7 +65,7 @@ fn status_tile(thread: &ThreadRow, size: f32, palette: &SagePalette) -> impl Int
         .bg(tint.opacity(0.12))
         .child(status_mark(
             SharedString::from(format!("now-mark-{}", thread.id)),
-            status,
+            thread.status,
             palette,
         ))
 }

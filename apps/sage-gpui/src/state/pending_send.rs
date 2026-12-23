@@ -187,25 +187,18 @@ impl WorkbenchState {
         let Some(loaded) = self.chat_pages.get(chat_id) else {
             return false;
         };
+        let send_ended = !self.runtime.is_send_in_flight(chat_id);
         if let Some(pending) = self.pending_send_turns.get(chat_id) {
             if pending_turn_reconciled(pending, &loaded.page) {
                 self.pending_send_turns.remove(chat_id);
-                self.pending_sends.remove(chat_id);
+                if send_ended {
+                    self.pending_sends.remove(chat_id);
+                }
                 return true;
             }
             return false;
         }
-        let now_running = loaded.view.cancellable_turn_id.is_some();
-        let has_terminal = loaded
-            .page
-            .turns
-            .as_slice()
-            .first()
-            .is_some_and(|t| t.state.is_terminal());
-        if now_running || has_terminal {
-            return self.pending_sends.remove(chat_id).is_some();
-        }
-        false
+        send_ended && self.pending_sends.remove(chat_id).is_some()
     }
 
     pub(super) fn discard_pending_send(&mut self, chat_id: &str) {
@@ -343,24 +336,25 @@ impl WorkbenchState {
                                 .insert(chat_id.clone(), super::LoadedChat { page, cache, view });
                         }
                         state.sync_shown_chats();
+                        let chosen = state.effective_access_mode_for(&chat_id, false);
+                        state.push_live_chat_access_mode(&chat_id, None, chosen, cx);
                         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
                             state.insert_pending_send(chat_id.clone(), snap, turn);
+                            state.mark_sending(&chat_id, None);
                         }
                         if opens && !matches!(req.arrival, DraftArrival::ActiveDraft) {
                             state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
                         }
-                        state
-                            .runtime
-                            .send_prompt_async(crate::runtime::SendPromptRequest {
-                                project_id,
-                                chat_id,
-                                binding_id: req.binding_id,
-                                model_id: req.selection.model_id,
-                                effort: req.selection.effort,
-                                access_mode: req.access_mode,
-                                prompt_text: req.prompt,
-                                images: req.images,
-                            });
+                        state.send_when_marked(crate::runtime::SendPromptRequest {
+                            project_id,
+                            chat_id,
+                            binding_id: req.binding_id,
+                            model_id: req.selection.model_id,
+                            effort: req.selection.effort,
+                            access_mode: req.access_mode,
+                            prompt_text: req.prompt,
+                            images: req.images,
+                        });
                         cx.notify();
                     }
                     Err(err) => {

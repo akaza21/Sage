@@ -13,8 +13,8 @@ const MAX_THREAD_CHATS: i64 = 128;
 const MAX_CHAT_TURNS: i64 = 500;
 const MAX_CHAT_WORK_ITEMS: usize = 2_000;
 
-const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERIALIZED (
-       SELECT t.chat_id,t.project_id FROM chat_tabs t
+const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id,pinned) AS MATERIALIZED (
+       SELECT t.chat_id,t.project_id,w.pinned FROM chat_tabs t
        JOIN projects p ON p.id=t.project_id AND p.kind IN ('user','privateChat')
        JOIN workbench_tabs w ON w.id=t.tab_id
        WHERE COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0
@@ -29,14 +29,14 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERI
        SELECT f.chat_id,d.parent_chat_id FROM family f
        JOIN delegated_subthreads d ON d.child_chat_id=f.ancestor_id
      UNION
-       SELECT f.chat_id,json_extract(w.metadata_json,'$.parentChatId') FROM family f
-       JOIN workbench_tabs w ON w.id=f.ancestor_id
-         AND json_extract(w.metadata_json,'$.ephemeral')=1
+       SELECT f.chat_id,m.id FROM family f JOIN workbench_tabs w ON w.id=f.ancestor_id
+       JOIN chats m ON m.id=json_extract(w.metadata_json,'$.parentChatId')
+         AND m.project_id=w.project_id
      )
-     SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,
+     SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,o.pinned,
        (SELECT s.binding_id FROM agent_sessions s
         WHERE s.project_id=c.project_id AND s.chat_id=c.id
-        ORDER BY s.ordinal DESC,s.id DESC LIMIT 1)
+        ORDER BY s.ordinal DESC,s.id DESC LIMIT 1),c.created_at
      FROM open_chats o JOIN chats c ON c.id=o.id JOIN projects p ON p.id=c.project_id
      WHERE (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1)))
        AND c.id NOT IN (SELECT f.chat_id FROM family f JOIN open_chats a ON a.id=f.ancestor_id
@@ -45,7 +45,7 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERI
 
 const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS MATERIALIZED (
        SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
-       WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1
+       WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.parentChatId') IS NOT NULL
      ), thread(thread_id,chat_id,parent_chat_id,subagent,attached) AS (
        SELECT id,id,NULL,0,1 FROM chats
        WHERE project_id=?1 AND id IN (SELECT value FROM json_each(?2))
@@ -96,7 +96,9 @@ pub struct ListedThread {
     pub thread_id: String,
     pub title: String,
     pub updated_at: i64,
+    pub pinned: bool,
     pub binding_id: Option<String>,
+    pub created_at: i64,
 }
 
 #[derive(Debug)]
@@ -131,7 +133,9 @@ pub fn list_threads(
                 thread_id: row.get(2)?,
                 title: row.get(3)?,
                 updated_at: row.get(4)?,
-                binding_id: row.get(5)?,
+                pinned: row.get(5)?,
+                binding_id: row.get(6)?,
+                created_at: row.get(7)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -147,6 +151,19 @@ pub fn load_thread_members(
     thread_members(&connection, project_id, thread_ids)?
         .map(|member| Ok(member?.0))
         .collect()
+}
+
+pub fn turn_started_since(
+    database: &Database,
+    chat_id: &str,
+    since: i64,
+) -> Result<bool, StoreError> {
+    let started = database.read_connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE chat_id=?1 AND created_at>=?2)",
+        params![chat_id, since],
+        |row| row.get(0),
+    )?;
+    Ok(started)
 }
 
 pub fn load_thread(
@@ -246,30 +263,35 @@ type MemberRow = (
     Option<String>,
 );
 
-pub fn load_first_and_latest_prompt(
+pub fn load_first_and_latest_prompts(
     database: &Database,
     project_id: &SageProjectId,
     chat_id: &SageChatId,
-) -> Result<[Option<String>; 2], StoreError> {
+) -> Result<(Option<String>, Vec<String>), StoreError> {
     let connection = database.read_connection();
     let roots = load_project_roots(&connection, project_id)?;
-    let prompt = |direction: &str| -> Result<Option<String>, StoreError> {
+    let prompts = |turn_id: Option<&str>, direction: &str, limit: usize| {
         let sql = format!(
             "SELECT {} FROM items i JOIN turns t ON t.id=i.turn_id
              JOIN agent_sessions s ON s.id=i.session_id
              WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary'
-               AND i.kind='text'
+               AND i.kind='text' AND (?3 IS NULL OR i.turn_id=?3)
                AND (json_extract(i.payload_json,'$.kind')='userPrompt'
                  OR json_extract(i.payload_json,'$.payload.role')='user') AND {VISIBLE_ITEM}
              ORDER BY s.ordinal {direction},t.ordinal {direction},i.ordinal {direction}",
             item_rows::item_columns_sql(Some("i"))
         );
         let mut items = connection.prepare_cached(&sql)?;
-        let rows = items.query([project_id.as_str(), chat_id.as_str()])?;
-        let item = readable_items(rows, &roots, |item| prompt_text(item).is_some(), 1)?.pop();
-        Ok(item.as_ref().and_then(prompt_text).map(str::to_owned))
+        let rows = items.query(params![project_id.as_str(), chat_id.as_str(), turn_id])?;
+        readable_items(rows, &roots, |item| prompt_text(item).is_some(), limit)
     };
-    Ok([prompt("ASC")?, prompt("DESC")?])
+    let text = |item: &ItemProjection| prompt_text(item).map(str::to_owned);
+    let first = prompts(None, "ASC", 1)?.first().and_then(text);
+    let Some(newest) = prompts(None, "DESC", 1)?.pop() else {
+        return Ok((first, Vec::new()));
+    };
+    let latest = prompts(Some(newest.turn_id.as_str()), "ASC", MAX_CHAT_WORK_ITEMS)?;
+    Ok((first, latest.iter().filter_map(text).collect()))
 }
 
 type Outcome = (Option<ItemProjection>, Vec<Vec<ItemProjection>>);

@@ -15,8 +15,9 @@ pub use carried_summary::CarriedLoad;
 
 #[derive(Default)]
 pub(super) struct NewThreadDraft {
-    chosen_project: Option<Option<String>>,
+    pub(super) chosen_project: Option<Option<String>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
+    pub(super) own_selection: Option<ChatComposerSelection>,
     pub(super) carrying: Option<CarriedLoad>,
     pub(super) wants_focus: bool,
 }
@@ -54,6 +55,19 @@ impl WorkbenchState {
         self.projects.iter().find(|project| project.id == id)
     }
 
+    pub fn new_thread_target_gone(&self) -> Option<&'static str> {
+        let agent = self.chat_selections.get(NEW_THREAD_KEY);
+        let agent = agent.and_then(|chosen| chosen.harness_id.as_ref());
+        let chose_project = matches!(self.new_thread.chosen_project, Some(Some(_)));
+        if chose_project && self.bootstrap_error.is_none() && self.new_thread_project().is_none() {
+            Some("The project chosen for this thread is no longer in Sage. Choose where it goes.")
+        } else if agent.is_some_and(|id| self.harnesses.iter().all(|agent| agent.id != *id)) {
+            Some("The agent chosen for this thread is no longer in Sage. Choose another one.")
+        } else {
+            None
+        }
+    }
+
     pub fn choose_new_thread_project(&mut self, project_id: Option<&str>, cx: &mut Context<Self>) {
         if let Some(project_id) = project_id {
             self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
@@ -84,7 +98,7 @@ impl WorkbenchState {
         } else if self.carried_load().is_some_and(CarriedLoad::is_loading) {
             Some("The summary is still being put together. Send again in a moment.")
         } else {
-            None
+            self.new_thread_target_gone()
         };
         if let Some(message) = refusal {
             let message = message.to_owned();
@@ -93,7 +107,7 @@ impl WorkbenchState {
             return Err(message);
         }
         let project_id = self.new_thread_project().map(|project| project.id.clone());
-        let arrival = if open_in_agent {
+        let arrival = if open_in_agent || self.surface_prefs.open_new_threads_in_agent {
             DraftArrival::OpenInAgent {
                 from_chat: self.active_chat_id.clone(),
             }
@@ -103,9 +117,14 @@ impl WorkbenchState {
         let continues = unsent.snapshot.chips.iter().any(|chip| chip.is_carried());
         let started = self.dispatch_unsent(unsent, project_id, arrival, cx);
         if started.is_ok() {
+            self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
-            if continues {
+            let own = self.new_thread.own_selection.take();
+            if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
+                if own != self.selection_for_chat(NEW_THREAD_KEY) {
+                    self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
+                }
             }
         }
         started
@@ -134,8 +153,8 @@ impl WorkbenchState {
             DraftArrival::ActiveDraft => draft_key.to_owned(),
             _ => client_intent_id.clone(),
         };
-        self.composer_drafts.remove(draft_key);
         self.insert_pending_send(pending_key.clone(), snapshot, turn);
+        self.mark_sending(&pending_key, None);
         let auto_pin = self.sidebar_auto_pin;
         self.spawn_draft_chat_send(
             DraftSendRequest {

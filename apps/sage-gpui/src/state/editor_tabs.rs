@@ -11,30 +11,37 @@ use sage_workbench_store::EditorPlace;
 
 use super::editor_resource_ops::editor_tab_id;
 use super::{
-    ActiveOverlay, ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind,
-    MAX_EDITOR_TABS, SavedChatScroll, WorkbenchState,
+    ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind, MAX_EDITOR_TABS,
+    SavedChatScroll, SurfacePage, WorkbenchState,
 };
 
 impl WorkbenchState {
-    /// Evicts the oldest clean, non-Settings tab if at capacity; refuses if all tabs are dirty.
-    fn ensure_editor_tab_slot(&mut self) -> bool {
-        if self.editor_tabs.len() < MAX_EDITOR_TABS {
+    /// Closes the oldest clean, non-Settings tab. Unsaved tabs always stay.
+    pub(super) fn evict_editor_tab(&mut self, keep_active: bool) -> bool {
+        let active = self.active_editor_tab_id.as_deref().filter(|_| keep_active);
+        let oldest = self.editor_tabs.iter().position(|tab| {
+            Some(tab.id.as_str()) != active
+                && match &tab.kind {
+                    EditorTabKind::File { dirty, .. } => !dirty,
+                    EditorTabKind::Diff { .. } => true,
+                    EditorTabKind::Settings => false,
+                }
+        });
+        oldest.map(|index| self.editor_tabs.remove(index)).is_some()
+    }
+
+    pub(super) fn ensure_editor_tab_slot(&mut self) -> bool {
+        if self.editor_tabs.len() < MAX_EDITOR_TABS
+            || self.evict_editor_tab(true)
+            || self.evict_editor_tab(false)
+        {
             return true;
         }
-        if let Some(idx) = self.editor_tabs.iter().position(|tab| match &tab.kind {
-            EditorTabKind::File { dirty, .. } => !dirty,
-            EditorTabKind::Diff { .. } => true,
-            EditorTabKind::Settings => false,
-        }) {
-            self.editor_tabs.remove(idx);
-            true
-        } else {
-            self.push_toast(
-                "All open tabs have unsaved edits. Save or close a tab first.",
-                true,
-            );
-            false
-        }
+        self.push_toast(
+            "All open tabs have unsaved edits. Save or close a tab first.",
+            true,
+        );
+        false
     }
 
     pub fn open_file_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -62,13 +69,14 @@ impl WorkbenchState {
                 cx.notify();
                 return false;
             }
+            let dirty = self.has_dirty_editor_tab(&project_id, &resource);
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
                 title,
                 kind: EditorTabKind::File {
                     project_id,
                     resource,
-                    dirty: false,
+                    dirty,
                 },
                 place: EditorPlace::default(),
             });
@@ -79,8 +87,8 @@ impl WorkbenchState {
 
     fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
-        self.editor_panel_fills_center = false;
         self.save_editor_tabs_soon(cx);
+        self.editor_panel_fills_center = false;
         if self.window_mode == WorkbenchWindowMode::Editor {
             self.ensure_nav_history_seeded();
             self.record_current_nav_entry();
@@ -129,26 +137,37 @@ impl WorkbenchState {
         true
     }
 
-    /// Opens Settings: modal in Surface and Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        match self.window_mode {
-            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
-                self.overlay = Some(ActiveOverlay::SettingsModal);
-            }
-            WorkbenchWindowMode::Editor => {
-                let id = "settings".to_owned();
-                if !self.editor_tabs.iter().any(|t| t.id == id) {
-                    if !self.ensure_editor_tab_slot() {
-                        cx.notify();
-                        return;
-                    }
-                    self.editor_tabs.push(EditorTab::settings());
-                }
-                self.active_editor_tab_id = Some(id);
-                self.editor_panel_fills_center = false;
-                self.save_editor_tabs_soon(cx);
-            }
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.open_editor_settings_tab(cx);
+        } else {
+            self.open_settings_page(cx);
         }
+    }
+
+    pub fn settings_page_open(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Surface
+            && self.surface_page == SurfacePage::Settings
+    }
+
+    pub(super) fn open_settings_page(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        self.open_surface_page(SurfacePage::Settings, cx);
+    }
+
+    pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
+        let id = "settings".to_owned();
+        self.use_side_of_tab(&id);
+        if !self.editor_tabs.iter().any(|t| t.id == id) {
+            if !self.ensure_editor_tab_slot() {
+                cx.notify();
+                return;
+            }
+            self.editor_tabs.push(EditorTab::settings());
+        }
+        self.active_editor_tab_id = Some(id);
+        self.editor_panel_fills_center = false;
+        self.save_editor_tabs_soon(cx);
         cx.notify();
     }
 

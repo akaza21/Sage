@@ -170,17 +170,19 @@ pub use store::service_queries::session::{
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
-    load_handoff_text_items, probe_child_transcript, read_file_snapshot, server_request_kind,
+    load_cut_off_turn_texts, probe_child_transcript, read_file_snapshot, server_request_kind,
     visible_text_item_payload,
 };
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
 pub use store::session_head::{
-    EndedHead, chat_head_session_binding, ended_head, preceding_session, runs_next_send,
-    session_chat_and_binding,
+    ChatSession, EndedHead, current_or_last_session, ended_head, forgets_earlier_messages,
+    preceding_session, runs_next_send, session_chat_and_binding,
 };
-pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
+pub use store::session_notice::{
+    SessionNoticeCommand, record_session_notice, store_session_notice,
+};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{
     ResumeEarlierSessionCommand, link_resumed_session, unstarted_continuation,
@@ -201,8 +203,8 @@ pub use store::terminal::{apply_session_terminal, apply_turn_terminal};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::test_fixtures;
 pub use store::threads::{
-    ListedThread, ThreadChat, ThreadMember, list_threads, load_first_and_latest_prompt,
-    load_thread, load_thread_members,
+    ListedThread, ThreadChat, ThreadMember, list_threads, load_first_and_latest_prompts,
+    load_thread, load_thread_members, turn_started_since,
 };
 pub use store::title_attempt::{
     ClaimTiming, TitleAttempt, TitleClaim, apply as apply_title_attempt,

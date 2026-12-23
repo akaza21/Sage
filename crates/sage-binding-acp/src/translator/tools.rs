@@ -176,16 +176,7 @@ impl StandardAcpTranslator {
             }
         };
         let parsed = parse_tool_state(update.get("status"), current)?;
-        let next = if matches!(
-            current,
-            sage_acp_protocol::lifecycle::ToolState::InProgress
-                | sage_acp_protocol::lifecycle::ToolState::WaitingForApproval
-        ) && parsed == sage_acp_protocol::lifecycle::ToolState::Pending
-        {
-            sage_acp_protocol::lifecycle::ToolState::WaitingForApproval
-        } else {
-            parsed
-        };
+        let next = self.reported_state(id.as_str(), current, parsed);
         let base_category = self
             .tool_categories
             .get(id.as_str())

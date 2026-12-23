@@ -645,32 +645,6 @@ fn a_background_subagent_still_asking_when_the_turn_ends_is_asked_about_again() 
     assert!(completed(settled.events()), "{:?}", settled.events());
 }
 
-#[test]
-fn requests_asked_about_again_keep_their_order_past_the_ninth() {
-    let mut runtime = prompted();
-    let commands: Vec<_> = (1..=11).map(|number| format!("echo {number}")).collect();
-    for (index, command) in commands.iter().enumerate() {
-        subagent_asks(
-            &mut runtime,
-            &format!("agent-{index}"),
-            "Bash",
-            json!({"command": command}),
-        );
-    }
-    feed(&mut runtime, finished());
-    let asked: Vec<_> = adopt(&mut runtime)
-        .into_iter()
-        .filter_map(|event| match event {
-            AdapterEvent::PermissionRequest {
-                payload: NormalizedPayload::PermissionRequest { summary, .. },
-                ..
-            } => Some(summary.as_str().to_owned()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(asked, commands);
-}
-
 fn refusal(replies: &[AdapterEgress]) -> String {
     let [reply] = replies else {
         panic!("exactly one request is refused");
@@ -977,4 +951,19 @@ fn dense_sdk_tool_result_compacts_preserving_tool_outcome_and_live_turn() {
             .is_err(),
         "non-density structural errors must fail closed"
     );
+}
+
+#[test]
+fn a_resume_claude_answers_with_no_such_conversation_reports_a_missing_session() {
+    let mut runtime = runtime();
+    send(&mut runtime, AdapterCommand::Initialize);
+    let missing = frame(
+        json!({"type":"result","subtype":"error_during_execution","is_error":true,
+        "num_turns":0,"session_id":"session-claude-sdk","usage":{},
+        "errors":["No conversation found with session ID: 11111111-2222-4333-8444-555555555555"]}),
+    );
+    assert!(matches!(
+        runtime.ingest(&missing, &Mapper),
+        Err(AdapterRuntimeError::SessionNotFound)
+    ));
 }

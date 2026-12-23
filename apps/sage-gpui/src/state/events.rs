@@ -166,7 +166,7 @@ impl WorkbenchState {
                     }
                 }
             }
-            self.ensure_nav_history_seeded();
+            self.seed_nav_history();
         } else {
             self.active_chat_id = None;
             self.split_chats = None;
@@ -347,31 +347,17 @@ impl WorkbenchState {
                     }
                 }
             }
-            BackendEvent::VoiceDictationEvent {
-                target_chat_id,
-                text,
-                stable_text,
-                unstable_tail,
-                is_final,
-            } => {
-                self.record_voice_dictation_event(
-                    target_chat_id,
-                    text,
-                    stable_text,
-                    unstable_tail,
-                    is_final,
-                );
+            spoken @ BackendEvent::VoiceDictationEvent { .. } => {
+                self.record_voice_dictation_event(spoken);
             }
-            BackendEvent::VoiceDictationEnded { error } => {
-                self.finish_voice_dictation_session(error, cx);
+            BackendEvent::VoiceDictationEnded { session_id, error } => {
+                self.finish_voice_dictation_session(&session_id, error, cx);
             }
             BackendEvent::SteerAccepted { chat_id, queue_id } => {
                 self.remove_queued_prompt(&chat_id, queue_id, cx);
                 if let Some(next_id) = self
-                    .queued_prompts
-                    .get(&chat_id)
-                    .and_then(|list| list.first())
-                    .filter(|q| !q.steering && !q.text.trim_start().starts_with('/'))
+                    .next_queued(&chat_id)
+                    .filter(|q| !q.text.trim_start().starts_with('/'))
                     .map(|q| q.id)
                 {
                     self.try_steer_queued_entry(&chat_id, next_id);

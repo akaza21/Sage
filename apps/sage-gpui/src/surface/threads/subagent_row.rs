@@ -9,7 +9,6 @@ use super::ThreadsPage;
 use super::details::SubagentLine;
 use super::rows::{RowLook, age_cell, row_shell, update_cell};
 use super::table::SUBAGENT_ROW_PX;
-use crate::agent::format_relative_age;
 use crate::ui::status_label;
 
 pub(super) fn render_subagent(
@@ -19,7 +18,7 @@ pub(super) fn render_subagent(
     cx: &Context<ThreadsPage>,
 ) -> AnyElement {
     let (palette, columns) = (look.palette, look.layout.columns());
-    let age = format_relative_age(Some(line.updated_at), look.now_ms);
+    let age = look.details.age(line.updated_at, look.now_ms);
     let branch = palette.text_muted.opacity(0.5);
     row_shell(&line.id, SUBAGENT_ROW_PX, look, cx)
         .when(!look.selected, |row| {
@@ -68,15 +67,17 @@ pub(super) fn render_subagent(
                 .items_center()
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
-                .child(Icon::new(AssetIcon::Laptop).size(px(13.0)).flex_shrink_0())
-                .child(div().min_w_0().truncate().child(look.host.clone()))
+                .when(look.details.computer, |cell| {
+                    cell.child(Icon::new(AssetIcon::Laptop).size(px(13.0)).flex_shrink_0())
+                        .child(div().min_w_0().truncate().child(look.host.clone()))
+                })
         }))
         .children(columns.update.map(|width| {
             update_cell(width, line.update.clone())
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
         }))
-        .child(
+        .children(look.details.status.then(|| {
             div()
                 .w(px(columns.status))
                 .flex_shrink_0()
@@ -84,9 +85,9 @@ pub(super) fn render_subagent(
                     SharedString::from(format!("thread-status-{}", line.id)),
                     line.status,
                     &palette,
-                )),
-        )
-        .child(age_cell(columns.updated, age, palette))
+                ))
+        }))
+        .children(age.map(|age| age_cell(columns.updated, age, palette)))
         .child(
             h_flex()
                 .w(px(columns.actions))

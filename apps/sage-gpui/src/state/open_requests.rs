@@ -225,19 +225,9 @@ impl WorkbenchState {
             .get(chat_id)
             .map(|loaded| loaded.view.cancellable_turn_id.is_none());
         let sent = match idle {
-            Some(true) => {
-                let draft = self.composer_drafts.get(chat_id).cloned();
-                let sent = self
-                    .dispatch_prompt_to_chat(
-                        Some(chat_id.to_owned()),
-                        prompt.clone(),
-                        plan_mode,
-                        cx,
-                    )
-                    .is_ok();
-                self.set_composer_draft(chat_id, draft.unwrap_or_default());
-                sent
-            }
+            Some(true) => self
+                .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), plan_mode, cx)
+                .is_ok(),
             Some(false) => self.queue_prompt_with_plan(chat_id, prompt.clone(), plan_mode, cx),
             None => {
                 self.with_unloaded_page(
@@ -266,6 +256,20 @@ impl WorkbenchState {
         if !sent {
             self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
         }
+    }
+
+    pub(crate) fn return_typed_text(
+        &mut self,
+        chat_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "The reply you typed is waiting in the chat's text box.",
+            false,
+        );
+        cx.notify();
     }
 
     fn send_to_unloaded_chat(

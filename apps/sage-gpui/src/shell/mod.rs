@@ -8,9 +8,11 @@ pub mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;
 pub mod commands;
+mod editor_menus;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
+mod mode_actions;
 mod notch;
 mod onboarding;
 mod onboarding_cards;
@@ -57,14 +59,15 @@ pub use self::chat_search_text::{
 pub use self::commands::{
     COMMANDS, CommandId, CommandSpec, filter_commands, filter_commands_for_mode,
 };
+use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
-    CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
-    OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
-    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
-    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
-    workbench_bindings_for,
+    CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenQuickOpen,
+    OpenSettings, QuitApp, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
+    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
+    register_keybindings, workbench_bindings_for,
 };
 use self::notch::Notch;
 use self::overlays::OverlayHost;
@@ -75,6 +78,7 @@ pub use self::titlebar_parts::display_chat_title;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
+use crate::editor::RunSideCommand;
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
@@ -85,13 +89,17 @@ pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
-    surface_view: Entity<SurfaceView>,
+    pub(super) surface_view: Entity<SurfaceView>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
     pub(super) notch: Entity<Notch>,
+    editor_menus: Entity<EditorMenus>,
     titlebar_buttons: BoundsCell,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
+    pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
+    pub(super) was_settings_open: bool,
+    pub(super) focus_before_terminal: Option<FocusHandle>,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -116,6 +124,7 @@ impl WorkbenchView {
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
+        let was_settings_open = initial.settings_page_open();
         let last_composer_focus_seq = initial.composer_focus_seq;
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
@@ -150,26 +159,18 @@ impl WorkbenchView {
             }
         });
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
-            let (
-                overlay,
-                terminal_open,
-                chat_find_open,
-                lightbox_open,
-                mode,
-                overview_chat,
-                proj_rev,
-                tray_turn_sig,
-                composer_focus_seq,
-                next_shell_sig,
-                popover_sig,
-            ) = {
+            let (focus, overview_chat, proj_rev, tray_turn_sig, next_shell_sig, popover_sig) = {
                 let snap = state.read(cx);
                 (
-                    snap.overlay,
-                    focus_tracks_terminal_open(snap),
-                    snap.chat_find_open,
-                    snap.lightbox.is_some(),
-                    snap.window_mode,
+                    FocusTransition {
+                        overlay: snap.overlay,
+                        terminal_open: focus_tracks_terminal_open(snap),
+                        chat_find_open: snap.chat_find_open,
+                        lightbox_open: snap.lightbox.is_some(),
+                        mode: snap.window_mode,
+                        composer_focus_seq: snap.composer_focus_seq,
+                        settings_open: snap.settings_page_open(),
+                    },
                     (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
@@ -179,7 +180,6 @@ impl WorkbenchView {
                         snap.rail_revision,
                         snap.pending_send_turns.len(),
                     ),
-                    snap.composer_focus_seq,
                     ShellRenderSig::capture(snap),
                     crate::popover::PopoverContextSig::capture(snap),
                 )
@@ -202,24 +202,14 @@ impl WorkbenchView {
                 overview_actions::refresh_overview_terminals(&state, cx);
                 this.last_overview_proj_rev = proj_rev;
             }
-            this.sync_focus_transitions(
-                FocusTransition {
-                    overlay,
-                    terminal_open,
-                    chat_find_open,
-                    lightbox_open,
-                    mode,
-                    composer_focus_seq,
-                },
-                window,
-                cx,
-            );
+            this.sync_focus_transitions(focus, window, cx);
             this.last_overview_chat_id = overview_chat;
             if this.last_shell_sig != next_shell_sig {
                 this.last_shell_sig = next_shell_sig;
                 cx.notify();
             }
         });
+        let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
@@ -227,12 +217,23 @@ impl WorkbenchView {
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
         let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
+        let editor_menus = cx.new(|cx| {
+            EditorMenus::new(
+                state.clone(),
+                editor_view.clone(),
+                terminal_dock.clone(),
+                cx,
+            )
+        });
         let titlebar_buttons = BoundsCell::default();
         let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
-        state.update(cx, |s, _| s.root_focus_handle = Some(focus_handle.clone()));
+        state.update(cx, |s, cx| {
+            s.root_focus_handle = Some(focus_handle.clone());
+            s.keep_unsent_work(cx);
+        });
         cx.spawn(async move |this, cx| {
             let removed = cx
                 .background_executor()
@@ -242,12 +243,8 @@ impl WorkbenchView {
                 .await;
             if removed {
                 let _ = this.update(cx, |view, cx| {
-                    toast(
-                        &view.state,
-                        crate::browser::LEGACY_PROFILE_RESET_TOAST,
-                        false,
-                        cx,
-                    );
+                    let message = crate::browser::LEGACY_PROFILE_RESET_TOAST;
+                    toast(&view.state, message, false, cx);
                 });
             }
         })
@@ -269,9 +266,13 @@ impl WorkbenchView {
             terminal_dock,
             overlay_host,
             notch,
+            editor_menus,
             titlebar_buttons,
             focus_handle,
             saved_focus: None,
+            focus_before_settings: None,
+            was_settings_open,
+            focus_before_terminal: None,
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,
@@ -290,6 +291,7 @@ impl WorkbenchView {
                 activation_sub,
                 bounds_sub,
                 appearance_sub,
+                focus_sub,
                 state_sub,
                 quit_persist_sub,
             ],
@@ -306,7 +308,8 @@ impl Render for WorkbenchView {
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
-            || snap.undo_archive.is_some();
+            || snap.undo_archive.is_some()
+            || snap.marked_done_count().is_some();
 
         v_flex()
             .size_full()
@@ -318,11 +321,7 @@ impl Render for WorkbenchView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if !this.focus_handle.contains_focused(window, cx) {
-                        window.focus(&this.focus_handle, cx);
-                    }
-                }),
+                cx.listener(|this, _, window, cx| this.keep_keyboard(window, cx)),
             )
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
@@ -333,19 +332,13 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_toggle_right_pane))
             .on_action(cx.listener(Self::on_toggle_mode))
             .on_action(cx.listener(|this, _: &SwitchToSurface, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.set_window_mode(WorkbenchWindowMode::Surface, cx)
-                });
+                this.switch_mode(WorkbenchWindowMode::Surface, cx)
             }))
             .on_action(cx.listener(|this, _: &SwitchToAgentMode, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.set_window_mode(WorkbenchWindowMode::Agent, cx)
-                });
+                this.switch_mode(WorkbenchWindowMode::Agent, cx)
             }))
             .on_action(cx.listener(|this, _: &SwitchToEditorMode, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.set_window_mode(WorkbenchWindowMode::Editor, cx)
-                });
+                this.switch_mode(WorkbenchWindowMode::Editor, cx)
             }))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
@@ -362,6 +355,7 @@ impl Render for WorkbenchView {
                 this.notch
                     .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
             }))
+            .on_action(cx.listener(Self::on_open_menu_bar))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
@@ -378,10 +372,9 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
-            .on_action(cx.listener(|this, _: &CloseEditorTab, _, cx| {
-                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
-                    this.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
-                }
+            .on_action(cx.listener(Self::on_close_editor_tab))
+            .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
+                this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)
@@ -389,6 +382,7 @@ impl Render for WorkbenchView {
             .child(titlebar::render_titlebar(
                 &self.state,
                 &self.notch,
+                &self.editor_menus,
                 &self.titlebar_buttons,
                 window,
                 cx,

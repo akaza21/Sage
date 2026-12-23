@@ -772,6 +772,11 @@ fn cold_full_access_override_and_live_antigravity_transitions() {
     // 1. Human-readable dispatch errors never leak raw Rust Debug representations.
     let recovery_msg = SessionDispatchError::Operation(CodexSessionError::Recovery).user_message();
     assert!(!recovery_msg.contains("Operation(") && !recovery_msg.contains("Recovery"));
+    assert!(
+        SessionDispatchError::Operation(CodexSessionError::DeliveryUnknown)
+            .user_message()
+            .contains("may have already been delivered")
+    );
     assert_eq!(
         SessionDispatchError::Operation(CodexSessionError::PromptRefused("custom refusal"))
             .user_message(),

@@ -1,21 +1,42 @@
 //! Project and chat SQLite lifecycle operations (create, switch, pin, rename, archive, move).
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::MutexGuard;
 
-use sage_core::error::AppResult;
-use sage_domain::chat::{
-    ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest,
-};
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::load_chat_statuses;
+use sage_core::error::{AppError, AppResult};
+use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
+use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
-    ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, ChatMoveStore, ChatPinStore,
-    ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
+    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore, ChatMoveStore,
+    ChatPinStore, ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
+    is_archived_chat,
 };
 
 use super::BackendRuntime;
 
 impl BackendRuntime {
+    pub(crate) fn load_rail_statuses(
+        &self,
+        chats: impl IntoIterator<Item = (String, Vec<SageChatId>)>,
+    ) -> HashMap<String, ChatRailStatusViewModel> {
+        chats
+            .into_iter()
+            .filter_map(|(project, ids)| {
+                let project = SageProjectId::parse(&project).ok()?;
+                load_chat_statuses(self.database(), project, ids).ok()
+            })
+            .flatten()
+            .map(|status| {
+                let view = project_chat_status(status);
+                (view.status.chat_id.as_str().to_owned(), view.rail)
+            })
+            .collect()
+    }
+
     /// Synchronizes `AcpService` (including `ProjectionNotifier.active_project`) whenever the
     /// active project in SQLite changes, so live projection events are never suppressed or
     /// tripped into `TupleContention` across multi-project switches.
@@ -47,28 +68,6 @@ impl BackendRuntime {
         self.inner.acp.set_shown_chats(parsed);
     }
 
-    pub(super) fn rail_limits(&self) -> sage_workbench_store::RailChatLimits {
-        self.inner
-            .rail_limits
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// "Show more": grows one project's rail window for every later `bootstrap`,
-    /// which serves expanded rails through the store's single rail query path.
-    pub fn expand_project_rail(&self, project_id: &str, limit: usize) {
-        const MAX_EXPANDED_PROJECTS: usize = 256;
-        let mut limits = self
-            .inner
-            .rail_limits
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if limits.len() < MAX_EXPANDED_PROJECTS || limits.contains_key(project_id) {
-            limits.insert(project_id.to_owned(), limit);
-        }
-    }
-
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         let _summary = self.inner.database.create_project_from_root(folder)?;
         self.sync_active_project_to_acp();
@@ -93,6 +92,16 @@ impl BackendRuntime {
             .inner
             .database
             .create_chat_with_parent(project_id, &layout, None)?;
+        Ok(id)
+    }
+
+    pub fn create_side_thread(&self, project_id: &str, main_chat_id: &str) -> AppResult<String> {
+        let _saving = self.lock_layout();
+        let layout = self.inner.database.project_layout(project_id)?;
+        let id = self
+            .inner
+            .database
+            .create_side_thread(project_id, &layout, main_chat_id)?;
         Ok(id)
     }
 
@@ -165,25 +174,86 @@ impl BackendRuntime {
         )
     }
 
-    pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+    pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
         let _saving = self.lock_layout();
+        let thread = self.inner.database.open_thread(project_id, chat_id)?;
+        if thread
+            .iter()
+            .any(|chat| self.is_send_in_flight(&chat.chat_id))
+        {
+            return Err(AppError::InvalidRequest(
+                "Wait until the message in this thread is sent before archiving it".into(),
+            ));
+        }
         let layout = self.inner.database.project_layout(project_id)?;
-        self.inner.database.archive_chat(&ChatLifecycleRequest {
+        let chats = self.inner.database.archive_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
         })?;
-        Ok(())
+        let settings = &self.inner.settings;
+        if let Err(error) = settings.remember_archived_thread(chat_id, &chats) {
+            tracing::warn!(%error, "the chats of an archived thread are listed one by one");
+        }
+        Ok(chats.into_iter().map(|chat| chat.chat_id).collect())
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
         let layout = self.inner.database.project_layout(project_id)?;
-        self.inner.database.restore_chat(&ChatLifecycleRequest {
+        let request = ChatLifecycleRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
-        })?;
+        };
+        let chats = self.archived_thread(project_id, chat_id)?;
+        self.inner.database.restore_thread(&request, &chats)?;
+        self.inner.settings.forget_archived_thread(chat_id)
+    }
+
+    fn archived_thread(
+        &self,
+        project_id: &str,
+        thread_id: &str,
+    ) -> AppResult<Vec<ArchivedThreadChat>> {
+        let mut chats = Vec::new();
+        let mut thread = ArchivedThreadChat {
+            chat_id: thread_id.to_owned(),
+            main_chat_id: None,
+        };
+        for chat in self.inner.settings.archived_thread(thread_id)? {
+            if chat.chat_id == thread_id {
+                thread = chat;
+            } else if is_archived_chat(&self.inner.database, project_id, &chat.chat_id)? {
+                chats.push(chat);
+            }
+        }
+        chats.reverse();
+        chats.push(thread);
+        Ok(chats)
+    }
+
+    pub(super) fn list_archived_threads(&self, snapshot: &mut BootstrapSnapshot) -> AppResult<()> {
+        let threads = self.inner.settings.threads_of_archived_chats()?;
+        for project in snapshot
+            .projects
+            .iter_mut()
+            .chain(&mut snapshot.unscoped_chats)
+        {
+            let archived = &mut project.rail_archived;
+            let ids: HashSet<_> = archived.iter().map(|chat| chat.id.clone()).collect();
+            let mut other_chats = HashMap::<_, usize>::new();
+            archived.retain(|chat| {
+                let thread = threads.get(&chat.id).filter(|id| ids.contains(*id));
+                if let Some(thread) = thread {
+                    *other_chats.entry(thread).or_default() += 1;
+                }
+                thread.is_none()
+            });
+            for chat in archived {
+                chat.other_chats = other_chats.get(&chat.id).copied().unwrap_or_default();
+            }
+        }
         Ok(())
     }
 
@@ -207,25 +277,19 @@ impl BackendRuntime {
         Ok(())
     }
 
-    pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let _ = self.inner.tokio.block_on(
-            self.inner
-                .acp
-                .delegation()
-                .prepare_parent_chat_purge(project_id.to_owned(), chat_id.to_owned()),
-        );
-        self.inner
-            .database
-            .delete_archived_chat(&ChatDeleteRequest {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            })?;
-        let _ = self
-            .inner
-            .database
-            .chat_search_index()
-            .delete_chat(project_id, chat_id);
-        Ok(())
+    pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
+        let thread = self.archived_thread(project_id, chat_id)?;
+        let chats: Vec<_> = thread.iter().map(|chat| chat.chat_id.as_str()).collect();
+        let database = &self.inner.database;
+        database.admit_archived_delete(project_id, &chats)?;
+        let delegation = self.inner.acp.delegation();
+        for chat in &chats {
+            let ready = delegation.prepare_parent_chat_purge(project_id.into(), (*chat).into());
+            let _ = self.inner.tokio.block_on(ready);
+        }
+        database.delete_archived_chats(project_id, &chats)?;
+        let _ = self.inner.settings.forget_archived_thread(chat_id);
+        Ok(thread.into_iter().map(|chat| chat.chat_id).collect())
     }
 
     pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {

@@ -9,6 +9,7 @@ use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_workbench_store::SavedThreadView;
 
 use super::super::ThreadsPage;
 use super::super::filter::ProjectFilter;
@@ -22,13 +23,16 @@ const DIALOG_TOP_PX: f32 = 182.0;
 const VIEWS_PX: f32 = 310.0;
 
 impl ThreadsPage {
-    fn describe_filters(&self, status: &str, project: &ProjectFilter, query: &str) -> String {
-        let project = self.table.project_name(project);
-        if query.is_empty() {
-            format!("{status} · {project}")
-        } else {
-            format!("{status} · {project} · “{query}”")
+    fn describe_filters(&self, view: &SavedThreadView) -> String {
+        let project = ProjectFilter::from_saved(view.project.as_deref());
+        let mut filters = format!("{} · {}", view.status, self.table.project_name(&project));
+        if view.has_pull_request {
+            filters.push_str(" · Has pull request");
         }
+        if !view.query.is_empty() {
+            filters.push_str(&format!(" · “{}”", view.query));
+        }
+        filters
     }
 
     pub(in super::super) fn render_saved_views(
@@ -43,9 +47,8 @@ impl ThreadsPage {
         let width = DIALOG_PX.min(f32::from(page.width) - 32.0);
         let left = (f32::from(page.width) - width) / 2.0;
         let top = DIALOG_TOP_PX.min(f32::from(page.height) * 0.2);
-        let query = self.search.read(cx).value();
-        let current = self.describe_filters(self.filter.label(), &self.project, query.trim());
         let name = self.saved_views.name.read(cx).value();
+        let current = self.describe_filters(&self.current_view(name.to_string(), cx));
         let replaces = self.saved_views.views.iter().any(|v| v.name == name.trim());
         let (view, retry) = (cx.weak_entity(), cx.weak_entity());
         let card = popover_surface(&palette)
@@ -212,8 +215,7 @@ impl ThreadsPage {
                 .into_any_element();
         }
         let rows = saved.views.iter().map(|view| {
-            let project = ProjectFilter::from_saved(view.project.as_deref());
-            let filters = self.describe_filters(&view.status, &project, &view.query);
+            let filters = self.describe_filters(view);
             let selector = format!("saved-view-{}", view.name);
             let (show, delete) = (view.name.clone(), view.name.clone());
             h_flex()

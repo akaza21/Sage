@@ -1,22 +1,19 @@
 //! Black-box contract tests for Discovery & Settings parity in `sage-gpui`.
 //!
 //! Contracts locked in:
-//! 1. `is_settings_visible` gates `SettingsView` observer work strictly to Agent `SettingsModal`
-//!    and Editor active `Settings` tab.
-//! 2. `visible_harnesses_grouped` partitions harnesses into 4-state readiness groups (`Ready`,
+//! 1. `visible_harnesses_grouped` partitions harnesses into 4-state readiness groups (`Ready`,
 //!    `Needs sign-in or setup`, `Not installed`), hides `BindingMissing` / `development`, and
 //!    sorts alphabetically; `parse_multiline_args` preserves arguments containing spaces;
 //!    `WORKBENCH_SHORTCUTS` lists `Ctrl+J`/`Cmd+J` and `EDITOR_SHORTCUTS` lists Editor bindings.
-//! 3. Data stale-chat cleanup (`StaleChatStore` + `DataCleanupStore`), Archived chat restore/delete,
+//! 2. Data stale-chat cleanup (`StaleChatStore` + `DataCleanupStore`), Archived chat restore/delete,
 //!    Browser pinned-app scope/access editing (`PinnedAppStore::update`), and Chats per-harness
 //!    title model overrides (`TitlePreferences.model_overrides`) round-trip through real SQLite.
 
 use std::fs;
 use std::path::PathBuf;
 
-use gpui::{AppContext as _, TestAppContext};
 use sage_acp_core::TitlePreferences;
-use sage_domain::chat::WorkbenchWindowMode;
+
 use sage_domain::harness::{
     HarnessDefinition, HarnessSignIn, HarnessTransport, HarnessUnavailableReason, OfferedAuthKind,
     OfferedAuthMethod,
@@ -24,9 +21,8 @@ use sage_domain::harness::{
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{
     EDITOR_SHORTCUTS, HarnessCardState, WORKBENCH_SHORTCUTS, classify_harness_readiness,
-    is_settings_visible, join_multiline_args, parse_multiline_args, visible_harnesses_grouped,
+    join_multiline_args, parse_multiline_args, visible_harnesses_grouped,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTab, WorkbenchState};
 use sage_workbench_store::{
     DataCleanupStore, PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppScope,
     PinnedAppStore, StaleChatStore, stale_scope,
@@ -182,43 +178,6 @@ fn harnesses_four_state_grouping_multiline_args_and_shortcuts_contracts() {
     );
 }
 
-#[gpui::test]
-fn settings_visibility_gate_contract(cx: &mut TestAppContext) {
-    let profile = temp_dir("vis");
-    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
-    let state = cx.new(|_| WorkbenchState::new(runtime));
-    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
-
-    cx.read(|cx| {
-        let s = state.read(cx);
-        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
-        assert!(
-            !is_settings_visible(s),
-            "hidden in Agent mode without modal"
-        );
-    });
-
-    state.update(cx, |s, _| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-    });
-    cx.read(|cx| assert!(is_settings_visible(state.read(cx))));
-
-    state.update(cx, |s, _| {
-        s.overlay = None;
-        s.window_mode = WorkbenchWindowMode::Editor;
-        s.editor_tabs = vec![EditorTab::settings()];
-        s.active_editor_tab_id = None;
-    });
-    cx.read(|cx| assert!(!is_settings_visible(state.read(cx))));
-
-    state.update(cx, |s, _| {
-        s.active_editor_tab_id = Some("settings".into());
-    });
-    cx.read(|cx| assert!(is_settings_visible(state.read(cx))));
-
-    let _ = fs::remove_dir_all(&profile);
-}
-
 #[test]
 fn settings_data_browser_and_title_model_persistence_contracts() {
     let profile = temp_dir("persist");
@@ -296,7 +255,7 @@ fn settings_data_browser_and_title_model_persistence_contracts() {
         .database()
         .clean_up(&project.id, scope)
         .expect("clean up");
-    assert_eq!(outcome.deleted, 0);
+    assert!(outcome.deleted.is_empty());
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);

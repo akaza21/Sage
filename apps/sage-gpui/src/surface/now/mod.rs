@@ -35,6 +35,7 @@ struct NowSig {
     rail_revision: u64,
     projection_revision: u64,
     threads_revision: u64,
+    list_revision: u64,
     pending: Vec<String>,
     failed_sends: usize,
     done: usize,
@@ -54,6 +55,7 @@ impl NowSig {
             rail_revision: s.rail_revision,
             projection_revision: s.projection_revision,
             threads_revision: s.threads_revision(),
+            list_revision: s.thread_list().revision(),
             pending: s.pending_send_turns.keys().cloned().collect(),
             failed_sends: s.last_send_errors.len(),
             done: s.done_chat_ids.len(),
@@ -76,6 +78,7 @@ pub(super) struct NowPage {
     read_marks_load: Option<Task<()>>,
     order: Vec<String>,
     order_settled: bool,
+    picked: Option<String>,
     cards: HashMap<String, Entity<InboxCard>>,
     leaving: Option<(Entity<InboxCard>, Task<()>)>,
     scroll: ScrollHandle,
@@ -97,8 +100,10 @@ impl NowPage {
     ) -> Self {
         let composer =
             cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, window, cx));
-        let mut subscriptions =
-            vec![cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx))];
+        let mut subscriptions = vec![
+            cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
+            cx.on_focus_lost(window, Self::take_focus),
+        ];
         subscriptions.extend(Self::watch_absence(window, cx));
         let mut page = Self {
             away: Away::load(&state, cx),
@@ -110,6 +115,7 @@ impl NowPage {
             read_marks_load: None,
             order: Vec::new(),
             order_settled: false,
+            picked: None,
             cards: HashMap::new(),
             leaving: None,
             scroll: ScrollHandle::new(),
@@ -133,6 +139,10 @@ impl NowPage {
         }
         let before = std::mem::replace(&mut self.sig, sig);
         let Some(sig) = &self.sig else {
+            self.picked = None;
+            if let Some(card) = self.front_card().cloned() {
+                card.update(cx, |card, _| card.hovered = false);
+            }
             return;
         };
         let uncovered = before.as_ref().is_none_or(|before| before.covered) && !sig.covered;
@@ -144,9 +154,10 @@ impl NowPage {
             }
             let threads: Vec<_> = recent_threads(s)
                 .into_iter()
-                .map(|(project, chat)| (project.id.clone(), chat.id.clone()))
+                .map(|(project, chat)| (project.to_owned(), chat.id.clone()))
                 .collect();
             let threads = threads.iter();
+            s.ensure_thread_list(cx);
             s.ensure_threads(threads.map(|(p, c)| (p.as_str(), c.as_str())), cx);
         });
         if rail_changed {
@@ -198,8 +209,13 @@ impl NowPage {
             return;
         }
         let was_welcome = self.model.ready && !self.model.has_threads;
-        self.model = model;
-        self.sync_deck(window, cx);
+        let front = self.front_card();
+        let typing = front.is_some_and(|card| card.read(cx).has_focus(window, cx));
+        if model.error.is_some() && typing {
+            self.set_numbers(false, cx);
+        }
+        let before = std::mem::replace(&mut self.model, model);
+        self.sync_deck(&before, window, cx);
         if self.is_welcome() && !was_welcome && self.state.read(cx).overlay.is_none() {
             let composer = self.composer.read(cx).textarea_focus_handle(cx);
             window.focus(&composer, cx);
@@ -315,7 +331,11 @@ impl Render for NowPage {
             return page.child(self.render_welcome(&palette, cx));
         }
         let width = f32::from(window.viewport_size().width);
-        let rail = if snap.surface_rail_open { 228.0 } else { 56.0 };
+        let rail = if snap.surface_prefs.show_labels {
+            228.0
+        } else {
+            56.0
+        };
         let stacked = width - rail < STACK_BELOW_PX;
         let narrow = self.model.only_running().is_some();
         page.child(

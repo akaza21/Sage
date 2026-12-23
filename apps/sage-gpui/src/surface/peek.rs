@@ -1,6 +1,7 @@
 mod answers;
 mod content;
 mod panel;
+mod pull_requests;
 mod shown;
 
 use std::time::{Duration, Instant};
@@ -47,6 +48,7 @@ pub(super) struct Peek {
     reading: Reading,
     slides: bool,
     slide_task: Option<Task<()>>,
+    branch_task: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -100,6 +102,7 @@ impl Peek {
             reading: Reading::default(),
             slides: false,
             slide_task: None,
+            branch_task: None,
             _subscriptions: subscriptions,
         }
     }
@@ -250,8 +253,8 @@ impl Peek {
         self.reply_error = None;
         self.draft = self.reply.read(cx).value().to_string();
         if let Some(thread) = &self.thread {
-            self.state.update(cx, |state, _| {
-                state.set_composer_draft(&thread.thread_id, self.draft.clone());
+            self.state.update(cx, |state, cx| {
+                state.set_composer_draft(&thread.thread_id, self.draft.clone(), cx);
             });
         }
         cx.notify();
@@ -307,6 +310,39 @@ impl Peek {
         }
     }
 
+    fn load_branch(&mut self, project_id: &str, cx: &Context<Self>) {
+        let state = self.state.read(cx);
+        if !state.sidebar_show_branches {
+            self.branch_task = None;
+            return;
+        }
+        let runtime = state.runtime.clone();
+        let project_id = project_id.to_owned();
+        let branch = cx.background_spawn(async move {
+            let hint = runtime.repo_state().project_branch_hint(&project_id)?;
+            hint.label().map(|branch| branch.to_owned().into())
+        });
+        self.branch_task = Some(cx.spawn(async move |this, cx| {
+            let branch = branch.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(shown) = &mut this.shown
+                    && shown.branch != branch
+                {
+                    shown.branch = branch;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn open_url(&mut self, url: String, cx: &mut Context<Self>) {
+        if self.open_chat(cx) {
+            self.state.update(cx, |state, cx| {
+                state.open_or_focus_browser_url(url, cx);
+            });
+        }
+    }
+
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.read(cx).window_mode != WorkbenchWindowMode::Surface {
             return;
@@ -317,12 +353,17 @@ impl Peek {
             return;
         };
         self.load(cx);
-        let Some(shown) = Shown::new(self.state.read(cx), &thread.thread_id) else {
+        let state = self.state.read(cx);
+        let show_branch = state.sidebar_show_branches;
+        let Some(mut shown) = Shown::new(state, &thread.thread_id) else {
             cx.emit(PeekEvent::Close);
             return;
         };
         self.show_draft(window, cx);
         let before = self.shown.as_ref();
+        shown.branch = before
+            .filter(|_| show_branch)
+            .and_then(|before| before.branch.clone());
         if before == Some(&shown) {
             return;
         }
@@ -332,6 +373,10 @@ impl Peek {
             self.reading.start_question();
         }
         let chats = shown.chat_ids.clone();
+        if let Some(thread) = &mut self.thread {
+            thread.project_id.clone_from(&shown.project_id);
+        }
+        self.load_branch(&shown.project_id, cx);
         self.shown = Some(shown);
         self.state
             .update(cx, |state, cx| state.set_peeked_chats(chats, cx));

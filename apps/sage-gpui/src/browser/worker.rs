@@ -31,6 +31,12 @@ struct Slot {
     finished: bool,
 }
 
+impl Slot {
+    fn is_idle(&self) -> bool {
+        !self.shutdown && self.pending_cmds.is_empty() && !self.pending_scroll.has_motion()
+    }
+}
+
 pub(super) struct SessionWorker {
     id: u64,
     shared: Arc<(Mutex<Slot>, Condvar)>,
@@ -250,8 +256,15 @@ fn run_worker(
     }
     loop {
         let mut s = lock(&shared.0);
-        if !ctx.screencast_enabled {
-            while !s.shutdown && s.pending_cmds.is_empty() && !s.pending_scroll.has_motion() {
+        if let Some(due) = session.input_frame_due {
+            let wait = due.saturating_duration_since(Instant::now());
+            s = shared
+                .1
+                .wait_timeout_while(s, wait, |slot| slot.is_idle())
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        } else if !ctx.screencast_enabled {
+            while s.is_idle() {
                 if ctx.frozen || ctx.is_sandbox {
                     s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
                 } else {
@@ -287,6 +300,9 @@ fn run_worker(
                     ctx.err(sq, err, false)
                 }
             }
+        } else if session.input_frame_due.take().is_some() && !ctx.frozen {
+            let frame = session.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT);
+            ctx.frame(0, frame, false)
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);
             let poll_wait = clamp_title_wait(&session, Duration::from_millis(SCREENCAST_POLL_MS));
