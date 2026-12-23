@@ -74,7 +74,7 @@ fn fd34_pipe_spawn_talks_cdp_to_real_chromium_without_debug_port_file() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let out = sage_process::spawn::spawn_std(&mut netstat)
-        .expect("Y12: netstat must spawn under PIPE_SPAWN_LOCK")
+        .expect("Y12: netstat must spawn while no other launch runs")
         .wait_with_output()
         .expect("Y12: netstat must run to prove zero listening CDP ports");
     assert!(out.status.success(), "netstat exited non-zero");

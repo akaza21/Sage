@@ -4,6 +4,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
+use sage_workbench_store::EditorPlace;
 
 use crate::runtime::VoiceProgressDto;
 
@@ -304,6 +305,18 @@ pub struct EditorTab {
     pub id: String,
     pub title: String,
     pub kind: EditorTabKind,
+    pub place: EditorPlace,
+}
+
+impl EditorTab {
+    pub fn settings() -> Self {
+        Self {
+            id: "settings".into(),
+            title: "Settings".into(),
+            kind: EditorTabKind::Settings,
+            place: EditorPlace::default(),
+        }
+    }
 }
 
 /// Transient modal overlays owned by the shell.

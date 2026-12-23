@@ -226,6 +226,27 @@ pub(super) fn render_tab_strip(
             )
     });
 
+    let unsaved_elsewhere = state.read(cx).unsaved_files_in_other_folders();
+    let unsaved_control = unsaved_elsewhere.text().map(|text| {
+        let state = state.clone();
+        h_flex().flex_shrink_0().pl(px(8.0)).pr(px(8.0)).child(
+            Button::new("editor-unsaved-elsewhere")
+                .debug_selector(|| "editor-unsaved-elsewhere".into())
+                .ghost()
+                .xsmall()
+                .max_w(px(220.0))
+                .text_color(palette.warning)
+                .label(text)
+                .tooltip(format!(
+                    "Go to the unsaved files in {}",
+                    unsaved_elsewhere.folders.join(", ")
+                ))
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |s, cx| s.show_unsaved_file_in_other_folder(cx));
+                }),
+        )
+    });
+
     h_flex()
         .h(px(44.0))
         .w_full()
@@ -245,6 +266,7 @@ pub(super) fn render_tab_strip(
                 .children(tab_items)
                 .overflow_x_scrollbar(),
         )
+        .children(unsaved_control)
         .into_any_element()
 }
 

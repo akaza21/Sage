@@ -16,6 +16,7 @@ use gpui_component::input::{
 };
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::EditorPlace;
 
 use crate::state::WorkbenchState;
 
@@ -114,6 +115,8 @@ pub(super) struct CodeTabView {
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
     pub(super) pending_jump: Option<SearchJumpTarget>,
+    pub(super) pending_place: Option<EditorPlace>,
+    pub(super) place_task: Option<Task<()>>,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
     pub(super) load_task: Option<Task<()>>,
@@ -194,6 +197,7 @@ impl CodeTabView {
         });
         let cursor_sub = cx.observe(&editor, |this, editor, cx| {
             this.sync_cursor_position(&editor, cx);
+            this.record_place_soon(cx);
         });
         let find_sub =
             cx.subscribe_in(
@@ -233,6 +237,7 @@ impl CodeTabView {
             }
         });
 
+        let pending_place = state.read(cx).editor_place(&tab_id);
         let mut view = Self {
             state,
             tab_id,
@@ -271,6 +276,8 @@ impl CodeTabView {
             editor_font_size: font_size,
             pending_editor_content: None,
             pending_jump: None,
+            pending_place,
+            place_task: None,
             focus_find_pending: false,
             focus_goto_pending: false,
             load_task: None,
@@ -370,6 +377,7 @@ impl Render for CodeTabView {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));
             self.apply_gutter_decorations(cx);
+            self.restore_place(cx);
         }
         if !self.loading
             && self.load_error.is_none()

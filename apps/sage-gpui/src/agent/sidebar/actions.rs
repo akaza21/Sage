@@ -271,6 +271,14 @@ pub(super) fn remove_project_with_cleanup(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
+        if s.unsaved_files_in(pid) > 0 {
+            s.push_toast(
+                format!("{name} has unsaved files. Save or close them first."),
+                true,
+            );
+            cx.notify();
+            return;
+        }
         let chat_ids: Vec<String> = s
             .projects
             .iter()

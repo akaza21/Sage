@@ -2048,6 +2048,8 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         BrowserPane, DownloadRowState, browser_downloads_snapshot, cancel_download,
         clear_finished_downloads, discard_dangerous_download, sync_download_preferences,
     };
+    use sage_gpui::theme::DarkThemePreset;
+    use sage_workbench_store::UiTheme;
 
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
@@ -2071,9 +2073,19 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     let srv = thread::spawn(move || {
         while !stop_srv.load(Ordering::Relaxed) {
             if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut buf = [0u8; 2048];
                 let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
                 let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /no-content ") {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
                 let (ct, extra, body) = if req.starts_with("GET /dl.exe ") {
                     (
                         "application/octet-stream",
@@ -2085,6 +2097,12 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                         "text/plain",
                         "Content-Disposition: attachment; filename=\"../../evil name.txt\"\r\n",
                         "hello-world",
+                    )
+                } else if req.starts_with("GET /emptied ") {
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Emptied</title></head><body onload=\"setTimeout(()=>location='about:blank',500)\"></body></html>",
                     )
                 } else if req.starts_with("GET /prev ") {
                     (
@@ -2149,6 +2167,63 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         }
         panic!("timed out waiting for tab_title == {want:?}");
     };
+    let unanswered = format!("http://127.0.0.1:{port}/no-content");
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(unanswered.clone(), window, cx);
+    });
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+        assert_eq!(
+            bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+            Some(unanswered.clone()),
+            "the first empty page of a browser must not replace the address"
+        );
+    }
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Emptied");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while bp.read_with(&vcx, |b, _| b.tab_title()).as_deref() == Some("Emptied") {
+        assert!(Instant::now() < deadline, "the page never emptied itself");
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some("about:blank".to_owned()),
+        "a page that empties itself must not keep its old address"
+    );
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Emptied");
+    bp.update(&mut vcx, |bp, cx| {
+        bp.set_visible(false, cx);
+        bp.set_frozen(true, cx);
+    });
+    thread::sleep(Duration::from_secs(1));
+    state.update(&mut vcx, |s, cx| {
+        s.set_theme_and_preset(UiTheme::Light, DarkThemePreset::Original, None, cx);
+    });
+    vcx.run_until_parked();
+    thread::sleep(Duration::from_secs(1));
+    bp.update(&mut vcx, |bp, cx| {
+        bp.set_visible(true, cx);
+        bp.set_frozen(false, cx);
+    });
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some("about:blank".to_owned()),
+        "a page that emptied itself in the background must not keep its old address"
+    );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/prev"), window, cx);
     });

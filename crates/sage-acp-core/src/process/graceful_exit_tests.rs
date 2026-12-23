@@ -78,9 +78,8 @@ fn child(script: &str) -> Child {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::null());
+    sage_process::spawn::spawn_std(&mut command).unwrap()
 }
 
 /// A harness tree as Sage runs one, with its stdin already closed.

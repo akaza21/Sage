@@ -438,9 +438,8 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         cx.notify();
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert_eq!(
-        runtime.terminals().active_session_count().unwrap(),
-        0,
+    assert!(
+        vcx.debug_bounds("term-starting-state").is_some(),
         "V7: switch before spawn lands"
     );
     state.update(&mut vcx, |s, cx| {

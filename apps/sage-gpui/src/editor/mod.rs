@@ -8,6 +8,7 @@ mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
 mod code_tab_io;
+mod code_tab_place;
 mod code_tab_sync;
 pub(crate) mod diff_inline;
 pub mod diff_model;
@@ -203,13 +204,9 @@ impl EditorView {
     }
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
-        let open_ids: HashSet<String> = self
-            .state
-            .read(cx)
-            .editor_tabs
-            .iter()
-            .map(|t| t.id.clone())
-            .collect();
+        let state = self.state.read(cx);
+        let open_ids = state.editor_tabs_with_live_views();
+        let shown_ids: HashSet<String> = state.editor_tabs.iter().map(|t| t.id.clone()).collect();
         self.code_tabs.retain(|id, _| open_ids.contains(id));
         let closed_image_ids: Vec<String> = self
             .image_tabs
@@ -227,12 +224,12 @@ impl EditorView {
             self.settings_tab = None;
         }
         if let Some(hovered) = &self.hovered_tab
-            && !open_ids.contains(hovered)
+            && !shown_ids.contains(hovered)
         {
             self.hovered_tab = None;
         }
         if let Some(pending) = &self.confirm_close_tab
-            && !open_ids.contains(pending)
+            && !shown_ids.contains(pending)
         {
             self.confirm_close_tab = None;
         }

@@ -238,6 +238,7 @@ impl WorkbenchView {
             this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
+                s.flush_editor_tabs();
             });
             async {}
         });
