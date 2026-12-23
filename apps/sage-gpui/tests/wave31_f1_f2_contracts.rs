@@ -953,6 +953,7 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "settings/data_ops.rs",
         "shell/lightbox.rs",
         "agent/sidebar/chat_menu.rs",
+        "surface/thread_menu.rs",
         "surface/threads/toolbar.rs",
     ];
 

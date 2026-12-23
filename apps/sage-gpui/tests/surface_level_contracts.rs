@@ -906,6 +906,7 @@ fn threads_can_show_pull_requests_only_and_sort_by_date_created(cx: &mut TestApp
     let newest = "UPDATE chats SET updated_at=9 WHERE id='t-1'";
     conn.execute(newest, []).unwrap();
     drop(conn);
+    bench.chat_changed(&project_id, "t-1");
     bench.open_threads();
     assert!(bench.row_top("t-1") < bench.row_top("t-3"));
 
@@ -1107,14 +1108,13 @@ fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
 fn a_project_whose_threads_are_not_known_starts_no_chat(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 3);
-    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     let rename = |bench: &Bench, from: &str, to: &str| {
         let conn = bench.rt.database().write_connection().unwrap();
         conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
             .unwrap();
     };
     rename(&bench, "delegated_subthreads", "unreadable");
+    bench.seed_chats(&project_id, "t", 3);
     bench.press(label("cmd-1", "ctrl-1"));
     bench.click("surface-rail-projects");
     assert!(bench.shows("surface-projects-threads"));

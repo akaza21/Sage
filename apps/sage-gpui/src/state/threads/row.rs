@@ -73,11 +73,16 @@ impl ThreadRow {
     }
 
     pub(super) fn relisted(&self, listed: ListedThread) -> Self {
+        let settled_at = match self.rail {
+            Some(_) => self.settled_at,
+            None => listed.updated_at,
+        };
         Self {
             thread: ListedThread {
                 updated_at: listed.updated_at.max(self.thread.updated_at),
                 ..listed
             },
+            settled_at,
             ..self.clone()
         }
     }
