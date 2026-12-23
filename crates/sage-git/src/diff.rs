@@ -13,6 +13,7 @@ use sage_domain::{editor::FileDiff, resource::ResourceRef};
 use sage_workspace::{Workspace, open_workspace_text_file};
 
 pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
+const DEFAULT_CONTEXT_LINES: usize = 3;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -73,6 +74,7 @@ async fn load_raw_diff(
     workspace: &Workspace,
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
+    context_lines: usize,
 ) -> AppResult<RawDiff> {
     let ref_stamp = status_cache::current_ref_stamp(workspace.root());
     if !status_cache::is_cached_exact_boundary(workspace.root(), ref_stamp)
@@ -100,12 +102,13 @@ async fn load_raw_diff(
     } else {
         Some(repository_diff_base_with(workspace.root(), true).await?)
     };
+    let context = format!("--unified={context_lines}");
     let mut args = vec![
         "diff",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
-        "--unified=3",
+        &context,
     ];
     if matches!(scope, Some(GitDiffScope::Staged)) {
         args.push("--cached");
@@ -146,7 +149,29 @@ pub async fn scoped_file_diff(
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
 ) -> AppResult<FileDiff> {
-    match load_raw_diff(workspace, resource, scope).await? {
+    diff_with_context(workspace, resource, scope, DEFAULT_CONTEXT_LINES).await
+}
+
+/// One hunk with every line of the file, or the usual hunks when the file is too long for that.
+pub async fn whole_file_diff(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+) -> AppResult<FileDiff> {
+    let whole = diff_with_context(workspace, resource, scope, MAX_DIFF_LINES).await?;
+    if whole.truncated {
+        return scoped_file_diff(workspace, resource, scope).await;
+    }
+    Ok(whole)
+}
+
+async fn diff_with_context(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+    context_lines: usize,
+) -> AppResult<FileDiff> {
+    match load_raw_diff(workspace, resource, scope, context_lines).await? {
         RawDiff::Untracked {
             resource,
             content,

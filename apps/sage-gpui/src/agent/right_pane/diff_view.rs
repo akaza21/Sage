@@ -1,5 +1,5 @@
 //! Agent Mode right-pane diff panel (`R01–R04`): file header plus the shared Editor diff row
-//! renderer, so Agent and Editor diffs render identically.
+//! renderer. Code colors are shown in the Editor only.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -75,6 +75,7 @@ pub(super) fn render_diff_panel(
     let chrome = DiffListChrome {
         hscroll_id: "rp-diff-hscroll".into(),
         bg: None,
+        code_px: 12.0,
         bottom_pad: if expanded { 64.0 } else { 0.0 },
     };
     let body = render_diff_body(

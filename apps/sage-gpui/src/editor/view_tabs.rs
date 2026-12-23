@@ -28,6 +28,15 @@ impl EditorView {
         self.code_tabs.get(&key).map(|(view, _)| view.clone())
     }
 
+    pub(super) fn active_diff_view(&self, cx: &App) -> Option<Entity<DiffTabView>> {
+        let state = self.state.read(cx);
+        let key = (
+            state.active_editor_side(),
+            state.active_editor_tab_id.clone()?,
+        );
+        self.diff_tabs.get(&key).cloned()
+    }
+
     fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
         let left = self.code_tabs.get(&(EditorSideAt::Left, tab_id.to_owned()));
         let right = || {
@@ -140,6 +149,9 @@ impl EditorView {
             );
         };
         let jump = self.pending_jump.take_if(|_| side.is_active);
+        if side.is_active && !matches!(tab.kind, EditorTabKind::Diff { .. }) {
+            self.focused_diff_tab = None;
+        }
         let state = self.state.clone();
         let key: SideTab = (side.at, tab.id.clone());
         match &tab.kind {
@@ -179,13 +191,20 @@ impl EditorView {
             } => {
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = scope.and_then(|(_, scope)| scope);
-                let view = self.diff_tabs.entry(key).or_insert_with(|| {
+                let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
                     let (id, project_id) = (tab.id.clone(), project_id.clone());
                     let resource = resource.clone();
                     cx.new(|cx| {
                         DiffTabView::new(state, id, project_id, resource, scope, window, cx)
                     })
                 });
+                if side.is_active && self.focused_diff_tab.as_ref() != Some(&key) {
+                    let focus = view.read(cx).focus.clone();
+                    if !focus.contains_focused(window, cx) {
+                        focus.focus(window, cx);
+                    }
+                    self.focused_diff_tab = Some(key);
+                }
                 let meta = ActiveTabMeta {
                     language: Some("diff"),
                     ..Default::default()
