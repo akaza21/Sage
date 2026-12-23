@@ -23,6 +23,7 @@ pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
 };
 pub use self::turn_ops::build_command_prompt;
+pub use self::worktrees::ProjectWorktree;
 mod external_vault;
 mod git;
 mod model_discovery;
@@ -39,6 +40,7 @@ mod turn_ops;
 mod turn_steer;
 mod voice;
 mod workspace;
+mod worktrees;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
 pub use self::preferences::default_os_sage_profile_dir;

@@ -94,6 +94,7 @@ impl GitRailState {
                     .on_click(cx.listener(|rail, _, _, cx| {
                         rail.git.repositories_open = !rail.git.repositories_open;
                         rail.git.load_stashes(&rail.state, cx);
+                        rail.git.load_worktrees(&rail.state, cx);
                         cx.notify();
                     })),
                 )

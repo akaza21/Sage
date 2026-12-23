@@ -10,6 +10,7 @@ use sage_ui_model::EditorChatPopoverMode;
 
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
+use crate::terminal::TerminalDock;
 
 use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
@@ -41,6 +42,7 @@ pub(super) struct EditorRail {
     pub(super) explorer: ExplorerState,
     pub(super) search: SearchState,
     pub(super) git: GitRailState,
+    pub(super) terminals: Entity<TerminalDock>,
     pub(super) outline: Entity<Outline>,
     pub(super) timeline: Entity<Timeline>,
     live_width: Option<f32>,
@@ -57,6 +59,7 @@ impl EventEmitter<EditorRailEvent> for EditorRail {}
 impl EditorRail {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
+        terminals: Entity<TerminalDock>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -103,6 +106,7 @@ impl EditorRail {
             explorer,
             search,
             git,
+            terminals,
             outline,
             timeline,
             live_width: None,
@@ -214,6 +218,7 @@ impl EditorRail {
         }
         if in_editor && (entered_editor || repo_changed) {
             self.git.load_stashes(&self.state, cx);
+            self.git.load_worktrees(&self.state, cx);
         }
         if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);

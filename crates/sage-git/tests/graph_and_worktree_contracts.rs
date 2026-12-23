@@ -2,7 +2,10 @@
 
 use std::{fs, process::Command};
 
-use sage_git::{commit_graph::commit_graph, worktrees::list_worktrees};
+use sage_git::{
+    commit_graph::commit_graph,
+    worktrees::{add_worktree, list_worktrees, remove_worktree},
+};
 use sage_test_support::{
     factories::{fixture_git_stdout as git_stdout, init_fixture_git_repo, run_fixture_git as git},
     temp_dir::TestTempDir,
@@ -203,4 +206,86 @@ fn worktrees_name_their_branch_and_state() {
         let open = list.worktrees.iter().position(|w| w.is_open_here);
         assert_eq!(open, Some(open_index));
     }
+}
+
+#[test]
+fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
+    let base = TestTempDir::new("sage-git-worktree-changes");
+    let repository = committed_repository("sage-git-worktree-changes-main");
+    let root = repository.path().to_path_buf();
+    let workspace = Workspace::open("project", "root", &root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let folder = base.path().join("größe 日本").join("work");
+    let add = |branch: &str| {
+        let folder = folder.to_str().unwrap();
+        runtime.block_on(add_worktree(&workspace, branch, folder))
+    };
+    let listed = || {
+        let list = runtime.block_on(list_worktrees(&workspace)).unwrap();
+        list.worktrees
+    };
+    let remove = |index: usize| {
+        let path = &listed()[index].path;
+        let removed = runtime.block_on(remove_worktree(&workspace, path));
+        removed.map_err(|error| error.public_message())
+    };
+    let refused = |index: usize, why: &str| {
+        let message = remove(index).unwrap_err();
+        assert!(message.contains(why), "{message}");
+    };
+
+    for bad in ["main", "-f", "a..b", ""] {
+        assert!(add(bad).is_err(), "{bad}");
+    }
+    assert!(
+        runtime
+            .block_on(add_worktree(&workspace, "new", "work"))
+            .is_err()
+    );
+    add("agent/work").unwrap();
+    assert!(add("other").is_err());
+    assert_eq!(git_stdout(&root, &["branch", "--list", "other"]), "");
+    assert_eq!(listed()[1].branch.as_deref(), Some("agent/work"));
+    refused(0, "main folder");
+
+    git(&root, &["config", "status.showUntrackedFiles", "no"]);
+    fs::write(folder.join("new.txt"), "mine\n").unwrap();
+    refused(1, "not committed");
+    git(&folder, &["add", "."]);
+    git(&folder, &["switch", "-q", "--detach"]);
+    git(&folder, &["commit", "-q", "-m", "on no branch"]);
+    refused(1, "on no branch");
+    git(&folder, &["switch", "-q", "-c", "kept"]);
+    git(&root, &["worktree", "lock", folder.to_str().unwrap()]);
+    refused(1, "locked");
+    git(&root, &["worktree", "unlock", folder.to_str().unwrap()]);
+    let inner = folder.join("inner");
+    git(
+        &root,
+        &["worktree", "add", "-q", "--detach", inner.to_str().unwrap()],
+    );
+    refused(1, "inside");
+    remove(2).unwrap();
+    remove(1).unwrap();
+    assert!(!folder.exists());
+    assert!(!git_stdout(&root, &["branch", "--list", "kept"]).is_empty());
+
+    add("gone").unwrap();
+    let git_file = fs::read(folder.join(".git")).unwrap();
+    fs::remove_file(folder.join(".git")).unwrap();
+    refused(1, "repair");
+    fs::write(folder.join(".git"), git_file).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    remove(1).unwrap();
+
+    let deep = root.join("x".repeat(120)).join("y".repeat(120));
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("file.txt"), "deep\n").unwrap();
+    git(&root, &["config", "core.longpaths", "true"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "deep"]);
+    git(&root, &["config", "--unset", "core.longpaths"]);
+    add("deep").unwrap();
+    remove(1).unwrap();
+    assert_eq!(listed().len(), 1);
 }

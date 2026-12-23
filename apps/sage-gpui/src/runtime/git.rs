@@ -136,7 +136,12 @@ impl BackendRuntime {
     }
 
     /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
-    fn git_mutation<T, F, Fut>(&self, project_id: &str, root_id: &str, op: F) -> AppResult<T>
+    pub(super) fn git_mutation<T, F, Fut>(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        op: F,
+    ) -> AppResult<T>
     where
         F: FnOnce(Workspace) -> Fut,
         Fut: Future<Output = AppResult<T>>,

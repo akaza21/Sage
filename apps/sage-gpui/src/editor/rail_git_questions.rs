@@ -8,6 +8,7 @@ use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
 
 use sage_git::stash::Stash;
 
+use crate::runtime::ProjectWorktree;
 use crate::theme::SagePalette;
 
 use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
@@ -23,11 +24,20 @@ pub(super) enum Question {
     Switch(String),
     Stash,
     DropStash(Stash),
+    CreateWorktree,
+    DeleteWorktree(ProjectWorktree),
 }
 
 impl Question {
     pub(super) const fn is_about_repository(&self) -> bool {
-        matches!(self, Self::Switch(_) | Self::Stash | Self::DropStash(_))
+        matches!(
+            self,
+            Self::Switch(_)
+                | Self::Stash
+                | Self::DropStash(_)
+                | Self::CreateWorktree
+                | Self::DeleteWorktree(_)
+        )
     }
 
     fn text(&self, staged: bool, new_message: bool) -> String {
@@ -62,6 +72,17 @@ impl Question {
             Self::DropStash(stash) => {
                 format!("Drop “{}”? The changes in it are lost.", stash.message)
             }
+            Self::CreateWorktree => {
+                "Create a worktree: a second folder with its own branch.".into()
+            }
+            Self::DeleteWorktree(shown) if shown.worktree.missing => format!(
+                "The folder of “{}” is gone. Remove it from the list? If it is on a drive that is not connected, connect the drive first.",
+                shown.name()
+            ),
+            Self::DeleteWorktree(shown) => format!(
+                "Delete the folder of “{}”? Files that Git ignores in it, such as builds or .env, are deleted too. The branch stays.",
+                shown.name()
+            ),
         }
     }
 
@@ -74,6 +95,8 @@ impl Question {
             Self::Switch(_) => "Switch".into(),
             Self::Stash => "Stash".into(),
             Self::DropStash(_) => "Drop".into(),
+            Self::CreateWorktree => "Create Worktree".into(),
+            Self::DeleteWorktree(_) => "Delete Worktree".into(),
         }
     }
 }
@@ -90,10 +113,16 @@ pub(super) fn render_question(
     }
     let loses_work = !matches!(
         question,
-        Question::StageAll(_) | Question::Switch(_) | Question::Stash
+        Question::StageAll(_) | Question::Switch(_) | Question::Stash | Question::CreateWorktree
     );
-    let message = matches!(question, Question::Stash)
-        .then(|| Input::new(&git.stash_message).small().text_size(px(13.0)));
+    let inputs = match question {
+        Question::Stash => vec![&git.stash_message],
+        Question::CreateWorktree => vec![&git.worktrees.branch, &git.worktrees.folder],
+        _ => Vec::new(),
+    };
+    let inputs = inputs
+        .into_iter()
+        .map(|input| Input::new(input).small().text_size(px(13.0)));
     let (background, border) = if loses_work {
         (p.danger_surface, p.danger)
     } else {
@@ -127,6 +156,10 @@ pub(super) fn render_question(
                 }
                 Question::Stash => git.save_stash(state, root_id, cx),
                 Question::DropStash(stash) => git.drop_stash(state, root_id, stash.oid.clone(), cx),
+                Question::CreateWorktree => git.create_worktree(state, root_id, cx),
+                Question::DeleteWorktree(shown) => {
+                    rail.delete_worktree(root_id, shown.clone(), true, cx);
+                }
             }
         }));
     let cancel = Button::new("scm-question-cancel")
@@ -146,7 +179,7 @@ pub(super) fn render_question(
             .border_1()
             .border_color(border)
             .child(div().text_xs().text_color(p.text_primary).child(text))
-            .children(message)
+            .children(inputs)
             .child(h_flex().gap_1().child(ok).child(cancel))
             .into_any_element(),
     )

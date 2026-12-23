@@ -1,0 +1,134 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use sage_acp_protocol::contract::SageProjectId;
+use sage_acp_store::{list_threads, load_thread_members};
+use sage_core::error::{AppError, AppResult};
+use sage_git::worktrees::{Worktree, add_worktree, list_worktrees, remove_worktree};
+use sage_project::conservative_overlap_key;
+use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
+use sage_workbench_store::{EditorBufferStore as _, ProjectRegistryStore as _};
+
+use super::BackendRuntime;
+
+#[derive(Clone)]
+pub struct ProjectWorktree {
+    pub worktree: Worktree,
+    pub opens: Option<String>,
+    pub used_by: Vec<String>,
+}
+
+impl BackendRuntime {
+    pub fn git_worktrees(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        known_projects: &[String],
+    ) -> AppResult<Vec<ProjectWorktree>> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let listed = self
+            .inner
+            .tokio
+            .block_on(list_worktrees(&workspace))?
+            .worktrees;
+        let keys: Vec<PathBuf> = listed.iter().map(|w| folder_key(&w.path)).collect();
+        let mut worktrees: Vec<_> = listed
+            .into_iter()
+            .map(|worktree| ProjectWorktree {
+                worktree,
+                opens: None,
+                used_by: Vec::new(),
+            })
+            .collect();
+        for project_id in known_projects {
+            for root in self.database().root_records(project_id)? {
+                let root = folder_key(&root.absolute_path);
+                let holds_root = keys.iter().enumerate().filter(|(_, k)| root.starts_with(k));
+                let Some((index, key)) = holds_root.max_by_key(|(_, k)| k.as_os_str().len()) else {
+                    continue;
+                };
+                let worktree = &mut worktrees[index];
+                if root == *key {
+                    worktree.opens.get_or_insert_with(|| project_id.clone());
+                }
+                worktree.used_by.push(project_id.clone());
+            }
+        }
+        Ok(worktrees)
+    }
+
+    pub fn git_add_worktree(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        branch: &str,
+        folder: &str,
+    ) -> AppResult<()> {
+        let (branch, folder) = (branch.to_owned(), folder.to_owned());
+        self.git_mutation(project_id, root_id, |workspace| async move {
+            add_worktree(&workspace, &branch, &folder).await
+        })
+    }
+
+    pub fn git_remove_worktree(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        shown: &ProjectWorktree,
+        done_threads: &HashSet<String>,
+    ) -> AppResult<()> {
+        self.refuse_worktree_in_use(shown, done_threads)?;
+        let path = shown.worktree.path.clone();
+        self.git_mutation(project_id, root_id, |workspace| async move {
+            remove_worktree(&workspace, &path).await
+        })
+    }
+
+    pub fn refuse_worktree_in_use(
+        &self,
+        shown: &ProjectWorktree,
+        done_threads: &HashSet<String>,
+    ) -> AppResult<()> {
+        let store = |error: sage_acp_store::StoreError| AppError::InvalidRequest(error.to_string());
+        let refuse = |why: String| Err(AppError::InvalidRequest(why));
+        let threads = list_threads(self.database(), None).map_err(store)?;
+        for project_id in &shown.used_by {
+            if let Some(file) = self.database().unsaved_editor_files(project_id)?.pop() {
+                let file = file.relative_path;
+                return refuse(format!("“{file}” has text that is not saved."));
+            }
+            let started = threads
+                .iter()
+                .filter(|thread| thread.project_id == *project_id && thread.binding_id.is_some());
+            let ids: Vec<&str> = started.clone().map(|t| t.thread_id.as_str()).collect();
+            let project = SageProjectId::parse(project_id)
+                .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+            let chats = load_thread_members(self.database(), &project, &ids).map_err(store)?;
+            let is_working = chats.iter().any(|chat| {
+                let rail = project_chat_rail_status(chat.status.latest_turn.as_ref());
+                matches!(
+                    rail.status,
+                    RailSessionStatus::Working | RailSessionStatus::Waiting
+                )
+            });
+            if is_working {
+                return refuse("An agent is still working in it. Stop the chat first.".into());
+            }
+            if let Some(open) = started
+                .clone()
+                .find(|t| !done_threads.contains(&t.thread_id))
+            {
+                let title = &open.title;
+                return refuse(format!(
+                    "The chat “{title}” works in it. Mark it as done or archive it first."
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn folder_key(folder: &Path) -> PathBuf {
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
+    conservative_overlap_key(&folder).into()
+}

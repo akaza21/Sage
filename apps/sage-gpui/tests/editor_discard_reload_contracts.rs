@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
@@ -1518,5 +1518,98 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
     let searched = vcx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(searched.as_deref(), Some("zero"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+fn right_click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let target = vcx.debug_bounds(selector).expect(selector).center();
+    vcx.simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+    settle(vcx);
+}
+
+#[gpui::test]
+fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestAppContext) {
+    const ROW: &str = "scm-worktree-work";
+    let files = [("a.txt", "one\n")];
+    let (base, repo, rt, pid, _root_id, state, mut vcx) = setup_repo_workbench(cx, "wt", &files);
+    let vcx = &mut vcx;
+    refresh_git_state(&rt, &pid, &state, vcx);
+    click(vcx, "scm-part-Worktrees");
+    wait_until(vcx, "the main folder", |vcx| {
+        vcx.debug_bounds("scm-worktree-Main folder").is_some()
+    });
+    click(vcx, "scm-worktree-create");
+    vcx.simulate_input("agent/work");
+    vcx.update(|window, cx| window.focus_next(cx));
+    vcx.simulate_keystrokes(CHORDS.0);
+    let folder = base.join("trees").join("work");
+    vcx.simulate_input(folder.to_str().unwrap());
+    vcx.simulate_keystrokes("enter");
+    wait_until(vcx, "the new worktree", |vcx| {
+        vcx.debug_bounds(ROW).is_some()
+    });
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
+
+    click(vcx, ROW);
+    let opened = state.read_with(vcx, |s, _| s.active_project.clone().unwrap());
+    assert_ne!(opened.id, pid);
+    refresh_git_state(&rt, &opened.id, &state, vcx);
+    wait_until(vcx, "the way back", |vcx| {
+        vcx.debug_bounds("scm-worktree-Main folder").is_some()
+    });
+    click(vcx, "scm-worktree-Main folder");
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.active_project.as_ref().unwrap().id, pid);
+    });
+    refresh_git_state(&rt, &pid, &state, vcx);
+
+    let ask = |vcx: &mut VisualTestContext| {
+        wait_until(vcx, "the worktree row", |vcx| {
+            vcx.debug_bounds(ROW).is_some()
+        });
+        right_click(vcx, ROW);
+        click(vcx, "worktree-ctx-delete");
+    };
+    let refused = |vcx: &mut VisualTestContext, why: &str| {
+        wait_until(vcx, why, |vcx| {
+            state.read_with(vcx, |s, _| {
+                s.toasts
+                    .last()
+                    .is_some_and(|toast| toast.message.contains(why))
+            })
+        });
+        assert!(folder.exists());
+    };
+    let chat = rt.create_chat(&opened.id).unwrap();
+    let session =
+        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+        capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at,
+        terminal_at) VALUES('s',?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,2000,2000)";
+    let digest = "0".repeat(64);
+    let connection = rt.database().write_connection().unwrap();
+    connection
+        .execute(session, [&opened.id, &chat, &digest])
+        .unwrap();
+    drop(connection);
+    ask(vcx);
+    refused(vcx, "Mark it as done");
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
+    state.update(vcx, |s, cx| s.set_done(&chat, true, cx));
+
+    fs::write(folder.join("new.txt"), "mine\n").unwrap();
+    ask(vcx);
+    wait_until(vcx, "the question", |vcx| {
+        vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    click(vcx, "scm-question-ok");
+    refused(vcx, "not committed");
+    fs::remove_file(folder.join("new.txt")).unwrap();
+    click(vcx, "scm-question-ok");
+    wait_until(vcx, "the worktree is gone", |vcx| {
+        vcx.debug_bounds(ROW).is_none() && !folder.exists()
+    });
+    git(&repo, &["rev-parse", "--verify", "agent/work"]);
+    drop(rt);
     let _ = fs::remove_dir_all(&base);
 }
