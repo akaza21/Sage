@@ -109,7 +109,9 @@ impl Render for SurfaceView {
                     .border_color(palette.hairline)
                     .overflow_hidden()
                     .children(render_empty_page(page, &self.state, palette))
-                    .when(page == SurfacePage::Now, |card| card.child(self.now.clone()))
+                    .when(page == SurfacePage::Now, |card| {
+                        card.child(self.now.clone())
+                    })
                     .when(page == SurfacePage::Threads, |card| {
                         card.child(self.threads.clone())
                     }),

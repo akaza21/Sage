@@ -2,7 +2,7 @@
 
 use gpui::{
     App, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, WindowControlArea, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, h_flex};
@@ -10,23 +10,22 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::platform::{TargetPlatform, label, titlebar_chrome};
+use crate::popover::BoundsCell;
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
+use super::notch::{Notch, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    SearchPill, WINDOW_CONTROLS_PX, active_title, chrome_icon_btn, editor_command_center_label,
-    render_mode_toggle, render_search_pill, render_window_controls, svg_chrome_btn,
+    active_title, chrome_icon_btn, render_mode_toggle, render_window_controls, svg_chrome_btn,
 };
-
-const PILL_ICON_ONLY_VIEWPORT_PX: f32 = 900.0;
 
 fn render_left(
     state: &Entity<WorkbenchState>,
     snap: &WorkbenchState,
     palette: SagePalette,
-    balance_px: f32,
+    max_width: f32,
 ) -> impl IntoElement {
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let collapsed = !snap.sidebar_open();
@@ -49,8 +48,9 @@ fn render_left(
     let can_fwd = snap.can_navigate_forward();
     h_flex()
         .flex_1()
-        .flex_basis(px(balance_px))
+        .max_w(px(max_width))
         .min_w_0()
+        .overflow_hidden()
         .h_full()
         .items_center()
         .pl(px(8.0))
@@ -171,7 +171,8 @@ fn render_right(
     state: &Entity<WorkbenchState>,
     snap: &WorkbenchState,
     palette: SagePalette,
-    balance_px: f32,
+    notch: &Entity<Notch>,
+    buttons: &BoundsCell,
 ) -> impl IntoElement {
     let mode = snap.window_mode;
     let has_threads = snap.has_threads();
@@ -191,6 +192,7 @@ fn render_right(
         "chrome/panel-right-close.svg"
     };
     let controls = h_flex()
+        .relative()
         .flex_shrink_0()
         .h_full()
         .items_center()
@@ -301,51 +303,47 @@ fn render_right(
                     }),
             )
         })
-        .child(render_mode_toggle(state, mode, has_threads, palette));
+        .child(render_mode_toggle(state, mode, has_threads, palette))
+        .child(track_buttons(notch, buttons));
 
     // Keep the outer spacer non-occluding so the empty right half of the
     // TitleBar remains draggable and double-click maximizable.
     h_flex()
         .flex_1()
-        .flex_basis(px(balance_px))
         .h_full()
         .items_center()
         .justify_end()
         .child(controls)
 }
 
+fn track_buttons(notch: &Entity<Notch>, buttons: &BoundsCell) -> impl IntoElement {
+    let (notch, buttons) = (notch.clone(), buttons.clone());
+    canvas(
+        move |bounds, window, cx| {
+            if buttons.replace(Some(bounds)) != Some(bounds) {
+                window.defer(cx, move |_, cx| notch.update(cx, |_, cx| cx.notify()));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Renders the `40px` TitleBar for all three levels with first-click
 /// responsive Windows/Linux window controls even when the window starts unfocused.
 pub(crate) fn render_titlebar(
     state: &Entity<WorkbenchState>,
+    notch: &Entity<Notch>,
+    buttons: &BoundsCell,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let snap = state.read(cx);
     let palette = snap.palette();
     let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
-    let search_pill = match snap.window_mode {
-        WorkbenchWindowMode::Surface => Some(SearchPill {
-            text: "Search threads".to_owned(),
-            shortcut: label("Cmd+K", "Ctrl+K"),
-            opens: ActiveOverlay::ChatSearch,
-            icon_only: window.viewport_size().width < px(PILL_ICON_ONLY_VIEWPORT_PX),
-        }),
-        WorkbenchWindowMode::Agent => None,
-        WorkbenchWindowMode::Editor => Some(SearchPill {
-            text: editor_command_center_label(snap),
-            shortcut: label("Cmd+P", "Ctrl+P"),
-            opens: ActiveOverlay::QuickOpen,
-            icon_only: false,
-        }),
-    };
+    let title_right = notch_room(buttons, window).title_right(notch.read(cx).count());
     let chrome = titlebar_chrome(TargetPlatform::CURRENT);
-    let window_controls_px = if chrome.show_custom_window_controls {
-        WINDOW_CONTROLS_PX
-    } else {
-        0.0
-    };
-
     h_flex()
         .id("sage-title-bar")
         .flex_shrink_0()
@@ -378,11 +376,13 @@ pub(crate) fn render_titlebar(
                         }
                     }
                 })
-                .child(render_left(state, snap, palette, window_controls_px))
-                .when_some(search_pill, |bar, pill| {
-                    bar.child(render_search_pill(state, pill, window, palette))
-                })
-                .child(render_right(state, snap, palette, chrome.left_inset_px)),
+                .child(render_left(
+                    state,
+                    snap,
+                    palette,
+                    title_right - chrome.left_inset_px,
+                ))
+                .child(render_right(state, snap, palette, notch, buttons)),
         )
         .when(chrome.show_custom_window_controls, |bar| {
             bar.child(render_window_controls(state, window, palette))

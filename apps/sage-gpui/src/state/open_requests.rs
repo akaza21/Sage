@@ -163,6 +163,7 @@ impl WorkbenchState {
         if !self.open_requests.answering.insert(request_id.clone()) {
             return None;
         }
+        self.open_requests.take_held(&request_id);
         cx.notify();
         let intent = target.intent(decision);
         let runtime = self.runtime.clone();
