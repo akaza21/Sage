@@ -22,7 +22,7 @@ use crate::popover::{
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, copy_and_toast, menu_caption, menu_separator};
+use crate::ui::{MenuRow, copy_and_toast, menu_caption, menu_separator, step_menu_focus};
 
 pub(super) const MENU_W: f32 = 212.0;
 pub(super) const MENU_ROW_H: f32 = 30.0;
@@ -69,18 +69,7 @@ impl<V: 'static> PageMenu<'_, V> {
             div().absolute().left(px(placed.left)).top(px(placed.top)),
             content
                 .track_focus(self.focus)
-                .on_key_down(move |event, window, cx| {
-                    let before = window.focused(cx);
-                    match event.keystroke.key.as_str() {
-                        "down" => window.focus_next(cx),
-                        "up" => window.focus_prev(cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
-                        window.focus(&before, cx);
-                    }
-                })
+                .on_key_down(move |event, window, cx| step_menu_focus(&menu, event, window, cx))
                 .into_any_element(),
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
             cx,

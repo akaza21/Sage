@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
@@ -27,6 +27,21 @@ impl TerminalDock {
     fn shown_tab_ids(&self) -> Vec<usize> {
         let tabs = self.registry.visible_tab_ids(&self.active_project_key());
         tabs.into_iter().map(|(tab_id, _)| tab_id).collect()
+    }
+
+    pub(super) fn move_tab(&mut self, tab_id: usize, down: bool, cx: &mut Context<Self>) {
+        let tab_ids = self.shown_tab_ids();
+        let at = tab_ids.iter().position(|id| *id == tab_id);
+        let next = at.and_then(|at| {
+            if down {
+                Some(at + 1)
+            } else {
+                at.checked_sub(1)
+            }
+        });
+        if let Some(to) = next.and_then(|next| tab_ids.get(next)) {
+            self.reorder_tab_by_id(tab_id, *to, cx);
+        }
     }
 
     fn tab_name(&self, tab_id: usize) -> TabName {
@@ -60,6 +75,7 @@ impl TerminalDock {
             .border_1()
             .border_color(palette.accent)
             .bg(palette.input_bg)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|dock, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape") {
                     dock.cancel_rename_tab(window, cx);
@@ -191,6 +207,20 @@ impl TerminalDock {
             .when_some(name.tooltip, |row, tip| {
                 row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(
+                cx.listener(move |dock, event: &gpui::KeyDownEvent, window, cx| {
+                    let keys = &event.keystroke;
+                    match keys.key.as_str() {
+                        _ if dock.renaming_tab == Some(tab_id) => return,
+                        "f2" => dock.start_rename_tab(tab_id, window, cx),
+                        "up" if keys.modifiers.shift => dock.move_tab(tab_id, false, cx),
+                        "down" if keys.modifiers.shift => dock.move_tab(tab_id, true, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .on_drag(TerminalTabDrag(tab_id), |_, _, _, cx| {
                 cx.new(|_| gpui::Empty)
             })
@@ -221,10 +251,12 @@ impl TerminalDock {
                             "Kill Terminal",
                         )
                         .debug_selector(move || format!("term-row-kill-{tab_id}"))
-                        .on_click(cx.listener(move |dock, _, _, cx| {
-                            cx.stop_propagation();
-                            dock.close_tab(tab_id, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |dock, event, _, cx| {
+                                cx.stop_propagation();
+                                dock.kill_clicked_tab(tab_id, event, cx);
+                            },
+                        )),
                     ),
             )
             .into_any_element()

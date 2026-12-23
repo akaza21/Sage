@@ -1,7 +1,7 @@
 //! Terminal tab operations: selection, close, reaping, clear, scroll, and command dispatch.
 
 use alacritty_terminal::grid::Scroll;
-use gpui::{Action, Context, Window};
+use gpui::{Action, ClickEvent, Context, Window};
 use sage_acp_protocol::contract::SageProjectId;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -19,21 +19,24 @@ pub enum TerminalCommand {
     New,
     Clear,
     Kill,
+    Rename,
+    MoveUp,
+    MoveDown,
 }
 
 impl TerminalDock {
     pub(crate) fn run_terminal_command(
         &mut self,
         command: &TerminalCommand,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let state = self.state.read(cx);
         if state.window_mode != WorkbenchWindowMode::Editor {
             return;
         }
-        match command {
-            TerminalCommand::New => {
+        match (command, self.active_tab_id()) {
+            (TerminalCommand::New, _) => {
                 self.spawn_session(None, true, cx);
                 self.state.update(cx, |state, cx| {
                     state.terminal_open = true;
@@ -41,12 +44,26 @@ impl TerminalDock {
                 });
             }
             _ if !state.terminal_open => {}
-            TerminalCommand::Clear => self.clear_active(cx),
-            TerminalCommand::Kill => {
-                if let Some(tab_id) = self.active_tab_id() {
-                    self.close_tab(tab_id, cx);
-                }
+            (TerminalCommand::Clear, _) => self.clear_active(cx),
+            (TerminalCommand::Kill, Some(tab_id)) => self.close_tab(tab_id, cx),
+            (TerminalCommand::Rename, Some(tab_id)) => {
+                self.output_feed = None;
+                self.start_rename_tab(tab_id, window, cx);
             }
+            (TerminalCommand::MoveUp, Some(tab_id)) => self.move_tab(tab_id, false, cx),
+            (TerminalCommand::MoveDown, Some(tab_id)) => self.move_tab(tab_id, true, cx),
+            (_, None) => {}
+        }
+    }
+
+    pub(super) fn kill_clicked_tab(
+        &mut self,
+        tab_id: usize,
+        click: &ClickEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if click.click_count() < 2 {
+            self.close_tab(tab_id, cx);
         }
     }
 

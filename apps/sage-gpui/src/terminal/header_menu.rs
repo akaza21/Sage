@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -10,7 +10,7 @@ use crate::popover::{
 use crate::settings::TERMINAL_SHELLS;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, context_menu_separator, context_menu_surface};
+use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, step_menu_focus};
 
 use super::TerminalDock;
 
@@ -42,6 +42,9 @@ impl TerminalDock {
         let is_open = self.header_menu == Some(menu);
         let opens = PopoverDismissRegistry::should_open_on_toggle(menu.id(), is_open, window, cx);
         self.header_menu = opens.then_some(menu);
+        if opens {
+            window.focus(&self.menu_focus, cx);
+        }
         cx.notify();
     }
 
@@ -51,6 +54,32 @@ impl TerminalDock {
             cx.notify();
         }
         was_open
+    }
+
+    pub(super) fn return_focus_from_closed_menu(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.header_menu.is_none() && self.menu_focus.contains_focused(window, cx) {
+            cx.defer_in(window, |dock, window, cx| {
+                if dock.header_menu.is_none() {
+                    window.focus(&dock.focus_handle, cx);
+                }
+            });
+        }
+    }
+
+    pub(super) fn with_menu_keys(&self, card: Div) -> AnyElement {
+        let menu = self.menu_focus.clone();
+        card.track_focus(&self.menu_focus)
+            .on_key_down(move |event, window, cx| {
+                step_menu_focus(&menu, event, window, cx);
+                if event.keystroke.key != "escape" {
+                    cx.stop_propagation();
+                }
+            })
+            .into_any_element()
     }
 }
 
@@ -68,14 +97,18 @@ pub(super) fn render_shell_menu(
     } else {
         &TERMINAL_SHELLS[..1]
     };
+    let focusable = |row: MenuRow| {
+        row.build_compact(&palette)
+            .tab_index(0)
+            .focus_visible(move |row| row.bg(palette.row_pressed))
+    };
     let rows = shells.iter().map(|&(shell, label)| {
         let label = if shell == "auto" {
             "Default Shell"
         } else {
             label
         };
-        MenuRow::new(format!("term-shell-{shell}"), label)
-            .build_compact(&palette)
+        focusable(MenuRow::new(format!("term-shell-{shell}"), label))
             .debug_selector(move || format!("term-shell-{shell}"))
             .on_click(cx.listener(move |dock, _, window, cx| {
                 dock.close_header_menu(cx);
@@ -88,14 +121,14 @@ pub(super) fn render_shell_menu(
         .children(rows.collect::<Vec<_>>())
         .child(context_menu_separator(&palette))
         .child(
-            MenuRow::new("term-shell-settings", "Terminal Settings")
-                .build_compact(&palette)
-                .on_click(cx.listener(|dock, _, _, cx| {
+            focusable(MenuRow::new("term-shell-settings", "Terminal Settings")).on_click(
+                cx.listener(|dock, _, _, cx| {
                     dock.close_header_menu(cx);
                     dock.state.update(cx, |state, cx| {
                         state.open_settings_section(SettingsSection::Editor, cx);
                     });
-                })),
+                }),
+            ),
         );
     let viewport = window.viewport_size();
     let origin = dock.viewport_geom.get().origin;
@@ -120,7 +153,7 @@ pub(super) fn render_shell_menu(
     Some(render_anchored_popover(
         HeaderMenu::Shells.id(),
         anchor,
-        card.into_any_element(),
+        dock.with_menu_keys(card),
         move |cx| {
             this.update(cx, TerminalDock::close_header_menu)
                 .unwrap_or(false)

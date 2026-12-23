@@ -86,9 +86,9 @@ pub(super) fn render_other_projects_popover(
                         IconName::Close,
                         "Close background terminal",
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, event, _, cx| {
                         cx.stop_propagation();
-                        this.close_tab(tab_id, cx);
+                        this.kill_clicked_tab(tab_id, event, cx);
                     })),
                 ),
         );
@@ -121,14 +121,13 @@ pub(super) fn render_other_projects_popover(
                         })),
                 ),
         )
-        .child(list)
-        .into_any_element();
+        .child(list);
     let this = cx.weak_entity();
     let anchor = div().absolute().top(px(HEADER_HEIGHT + 2.0)).right(px(8.0));
     Some(render_anchored_popover(
         HeaderMenu::OtherProjects.id(),
         anchor,
-        card,
+        dock.with_menu_keys(card),
         move |cx| {
             this.update(cx, TerminalDock::close_header_menu)
                 .unwrap_or(false)

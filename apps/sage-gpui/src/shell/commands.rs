@@ -108,6 +108,17 @@ const COMMANDS: &[Command] = &[
         &TerminalCommand::Kill,
         &[Editor],
     ),
+    command(
+        "Terminal: Move Down in the List",
+        &TerminalCommand::MoveDown,
+        &[Editor],
+    ),
+    command(
+        "Terminal: Move Up in the List",
+        &TerminalCommand::MoveUp,
+        &[Editor],
+    ),
+    command("Terminal: Rename", &TerminalCommand::Rename, &[Editor]),
     command("Undo", &Undo, EVERYWHERE),
     command("View: Close Editor", &CloseEditorTab, &[Editor]),
     command(

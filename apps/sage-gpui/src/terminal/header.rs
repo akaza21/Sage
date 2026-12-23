@@ -234,7 +234,9 @@ fn render_terminal_actions(
             row.child(
                 ghost_icon_button("term-kill", AssetIcon::Trash, "Kill Terminal")
                     .debug_selector(move || format!("term-tab-close-{tab_id}"))
-                    .on_click(cx.listener(move |dock, _, _, cx| dock.close_tab(tab_id, cx))),
+                    .on_click(cx.listener(move |dock, event, _, cx| {
+                        dock.kill_clicked_tab(tab_id, event, cx);
+                    })),
             )
         })
 }

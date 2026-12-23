@@ -118,6 +118,7 @@ pub struct TerminalDock {
     pub(super) terminal_focused: bool,
     pub(super) last_osc52_write: Option<Instant>,
     header_menu: Option<HeaderMenu>,
+    menu_focus: FocusHandle,
     pub(super) shell_menu_button: BoundsCell,
     pub(super) auto_started_projects: HashSet<String>,
     pub(super) ime_marked_text: Option<String>,
@@ -327,6 +328,7 @@ impl TerminalDock {
             terminal_focused: false,
             last_osc52_write: None,
             header_menu: None,
+            menu_focus: cx.focus_handle(),
             shell_menu_button: BoundsCell::default(),
             auto_started_projects: HashSet::new(),
             ime_marked_text: None,
@@ -379,6 +381,7 @@ impl Render for TerminalDock {
         if self.pending_focus {
             self.output_feed = None;
         }
+        self.return_focus_from_closed_menu(window, cx);
         if self.pending_find_focus {
             self.pending_find_focus = false;
             self.pending_focus = false;

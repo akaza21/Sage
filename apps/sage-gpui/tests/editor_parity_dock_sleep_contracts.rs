@@ -6,12 +6,16 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext,
+};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, PendingTerminalCommand, RightPaneLens, WorkbenchState};
-use sage_gpui::{shell::WorkbenchView, terminal::TerminalDock};
+use sage_gpui::terminal::{TerminalCommand, TerminalDock};
 
 fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -323,15 +327,50 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     vcx.simulate_keystrokes("secondary-shift-`");
     wait_for(vcx, 2, "term-tab-close-2");
     click(vcx, "term-shells");
-    click(vcx, "term-shell-auto");
+    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
     wait_for(vcx, 3, "term-tab-close-3");
+    click(vcx, "term-shells");
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
 
     click(vcx, "term-row-1");
     wait_for(vcx, 3, "term-tab-close-1");
+    let top = |vcx: &mut VisualTestContext, row| vcx.debug_bounds(row).unwrap().top();
+    vcx.dispatch_action(TerminalCommand::MoveDown);
+    settle(vcx);
+    assert!(top(vcx, "term-row-2") < top(vcx, "term-row-1"));
+    vcx.dispatch_action(TerminalCommand::Rename);
+    settle(vcx);
+    click(vcx, "term-row-1");
+    assert!(vcx.update(|window, _| !terminal.is_focused(window)));
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
     let row = vcx.debug_bounds("term-row-2").unwrap().center();
     vcx.simulate_mouse_move(row, None, Modifiers::default());
     settle(vcx);
-    click(vcx, "term-row-kill-2");
+    let bin = vcx.debug_bounds("term-row-kill-2").unwrap().center();
+    for click_count in 1..=2 {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        vcx.simulate_event(MouseDownEvent {
+            position: bin,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position: bin,
+            modifiers,
+            button,
+            click_count,
+        });
+        settle(vcx);
+    }
     wait_for(vcx, 2, "term-tab-close-1");
     assert!(vcx.debug_bounds("term-row-2").is_none());
     click(vcx, "term-tab-close-1");
