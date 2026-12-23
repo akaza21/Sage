@@ -34,19 +34,6 @@ pub fn access_mode_to_key(mode: SessionAccessMode) -> &'static str {
     }
 }
 
-/// Fallback human-readable label for an ACP `SessionAccessMode`.
-pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
-    match mode {
-        SessionAccessMode::ReadOnly => "Read-only",
-        SessionAccessMode::Ask => "Ask each time",
-        SessionAccessMode::WorkspaceWrite => "Workspace edits",
-        SessionAccessMode::AcceptEdits => "Accept edits",
-        SessionAccessMode::Plan => "Plan",
-        SessionAccessMode::Auto => "Auto",
-        SessionAccessMode::FullAccess => "Full access",
-    }
-}
-
 /// Resolves the effective ACP access mode against a harness's admitted modes.
 pub fn resolve_harness_access_mode(
     admitted: &[AccessModeCapability],
@@ -121,8 +108,8 @@ pub fn resolve_harness_switch_access_mode(
         let next_label = admitted
             .iter()
             .find(|m| m.id == resolved_mode)
-            .map_or_else(|| access_mode_label(resolved_mode), |m| m.label.as_str());
-        let prev_label = access_mode_label(prev_mode);
+            .map_or_else(|| resolved_mode.label(), |m| m.label.as_str());
+        let prev_label = prev_mode.label();
         let harness = target.map_or("", |harness| harness.name.trim());
         if admitted.iter().any(|mode| mode.id == prev_mode) {
             return format!(
@@ -323,29 +310,44 @@ impl WorkbenchState {
         images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let follows_up = !text.trim_start().starts_with('/');
+        let Some(queue_id) = self.enqueue_prompt(chat_id, text, plan_mode, images, cx) else {
+            return false;
+        };
+        if follows_up {
+            let declined = self.decline_open_requests(chat_id, cx);
+            self.steer_when_declined(chat_id.to_owned(), queue_id, declined, cx);
+        }
+        true
+    }
+
+    pub(super) fn enqueue_prompt(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        plan_mode: bool,
+        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
         if !self.queued_prompts.contains_key(chat_id)
             && self.queued_prompts.len() >= MAX_QUEUED_CHATS
         {
-            return self.reject_draft_toast("Too many chats have queued messages.", cx);
+            self.reject_draft_toast("Too many chats have queued messages.", cx);
+            return None;
         }
         if self
             .queued_prompts
             .get(chat_id)
             .is_some_and(|e| e.len() >= MAX_QUEUED_PROMPTS)
         {
-            return self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
+            self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
+            return None;
         }
         let queued = self.queued_prompt(chat_id, text, plan_mode, images);
         let id = queued.id;
-        let steers = !queued.text.trim_start().starts_with('/');
-        let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
-        let is_first = entry.iter().all(|queued| queued.held);
-        entry.push(queued);
-        if is_first && steers {
-            self.try_steer_queued_entry(chat_id, id);
-        }
+        (self.queued_prompts.entry(chat_id.to_owned()).or_default()).push(queued);
         cx.notify();
-        true
+        Some(id)
     }
 
     pub(super) fn queued_prompt(

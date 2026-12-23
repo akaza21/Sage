@@ -26,12 +26,8 @@ pub(crate) fn annotate_binding(
             definition.bound_version = safe_display_version(&bound.reported_version);
             definition.characterisation = Some(bound.characterisation);
             definition.account_model_discovery = bound.account_model_discovery;
-            definition.access_modes = sage_acp_service::starting_access_modes(
-                record.access_policy_binding_id(),
-                &bound.reported_version,
-                bound.characterisation.runs_tested_features(),
-                bound.start_mode,
-            );
+            definition.access_modes =
+                sage_acp_service::bound_access_modes(record.access_policy_binding_id(), &bound);
             if record.refuses_edits() {
                 for mode in &mut definition.access_modes {
                     mode.description = match mode.id {

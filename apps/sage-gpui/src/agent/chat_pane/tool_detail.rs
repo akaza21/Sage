@@ -200,7 +200,7 @@ pub fn extract_file_target_hint(
             }
             SafeResourceLocation::Unavailable { label, .. } => {
                 let l = label.as_str().trim();
-                if !l.is_empty() {
+                if l.contains(['/', '\\']) {
                     return Some(concise_path_display(l));
                 }
             }
@@ -284,6 +284,7 @@ fn is_file_verb(word: &str) -> bool {
             | "view"
             | "viewed"
             | "viewing"
+            | "list"
     )
 }
 

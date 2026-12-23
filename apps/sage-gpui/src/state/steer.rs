@@ -93,6 +93,36 @@ impl WorkbenchState {
         );
     }
 
+    pub(super) fn steer_when_declined(
+        &mut self,
+        chat_id: String,
+        queue_id: u64,
+        declined: Vec<tokio::sync::oneshot::Receiver<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        let first = (self.queued_prompts.get(&chat_id))
+            .and_then(|queue| queue.iter().find(|queued| !queued.held));
+        if !first.is_some_and(|q| q.id == queue_id && !q.text.trim_start().starts_with('/')) {
+            return;
+        }
+        if declined.is_empty() {
+            self.try_steer_queued_entry(&chat_id, queue_id);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for answer in declined {
+                if answer.await != Ok(true) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |state, cx| {
+                state.try_steer_queued_entry(&chat_id, queue_id);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn dispatch_queued_entry(
         &mut self,
         project_id: Option<String>,

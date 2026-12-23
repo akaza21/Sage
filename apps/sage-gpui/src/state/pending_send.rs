@@ -308,10 +308,8 @@ impl WorkbenchState {
                             && state.active_project.as_ref().map(|project| &project.id)
                                 == left_project.as_ref();
                         if matches!(req.arrival, DraftArrival::ActiveDraft) {
-                            if let Some(plan) = state.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                                && plan
-                            {
-                                state.composer_plan_modes.insert(chat_id.clone(), true);
+                            if state.composer_plan_modes.remove(DRAFT_CHAT_KEY) == Some(true) {
+                                state.set_plan_mode(&chat_id, true);
                             }
                             if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
                                 state.insert_chat_selection(chat_id.clone(), sel);
@@ -323,7 +321,7 @@ impl WorkbenchState {
                         } else {
                             state.insert_chat_selection(chat_id.clone(), req.selection.clone());
                             if req.plan_mode {
-                                state.composer_plan_modes.insert(chat_id.clone(), true);
+                                state.set_plan_mode(&chat_id, true);
                             }
                         }
                         state.async_refresh.last_rail_refresh = Some(Instant::now());

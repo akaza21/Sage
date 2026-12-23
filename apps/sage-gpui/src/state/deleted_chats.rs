@@ -19,7 +19,7 @@ impl WorkbenchState {
         }
         self.restored_drafts.remove(chat_id);
         self.composer_drafts.remove(chat_id);
-        self.composer_plan_modes.remove(chat_id);
+        self.set_plan_mode(chat_id, false);
         self.pinned_requests.remove(chat_id);
         self.html_thumb_cache.purge_chat(chat_id, cx);
         self.prune_chat_from_history(chat_id);

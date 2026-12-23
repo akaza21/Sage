@@ -273,6 +273,7 @@ pub(super) fn render_kbd_badge(
     palette: &SagePalette,
 ) -> AnyElement {
     div()
+        .flex_shrink_0()
         .min_w(px(18.0))
         .h(px(18.0))
         .px(px(4.5))

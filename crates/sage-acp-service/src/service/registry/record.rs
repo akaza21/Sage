@@ -8,7 +8,7 @@ mod title;
 mod undo;
 
 use sage_acp_core::RuntimeFactory;
-use sage_acp_protocol::intent::CapabilitySnapshotV1;
+use sage_acp_protocol::{access_mode::SessionAccessMode, intent::CapabilitySnapshotV1};
 use sage_binding_acp::{
     AdmittedStandardAcpBinding, AntigravityBindingRegistration, CustomAcpRegistration,
     OpenCodeBindingRegistration, StandardAcpBindingSource,
@@ -63,6 +63,7 @@ pub struct BoundBuild {
     pub characterisation: HarnessCharacterisation,
     pub account_model_discovery: bool,
     pub start_mode: Option<&'static str>,
+    pub forbidden_modes: Vec<SessionAccessMode>,
 }
 
 pub(super) enum AdmittedBinding {

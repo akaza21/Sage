@@ -71,6 +71,7 @@ impl SummaryBox {
             })
             .w_full()
             .min_w_0()
+            .min_h(px(36.0))
             .when_some(height, |text_box, height| text_box.max_h(height))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -110,9 +111,11 @@ impl SummaryBox {
         v_flex()
             .w_full()
             .min_w_0()
+            .min_h(px(36.0))
             .gap(px(6.0))
             .child(
-                div()
+                v_flex()
+                    .min_h(px(36.0))
                     .relative()
                     .child(text_box)
                     .child(
@@ -139,7 +142,7 @@ impl SummaryBox {
                         .text_size(px(11.5))
                         .text_color(palette.warning)
                         .child(
-                            "Deny is selected by default because Sage could not safely display this command.",
+                            "Deny is selected by default because Sage could not safely display all of this.",
                         ),
                 )
             })

@@ -168,7 +168,7 @@ impl WorkbenchState {
     pub(super) fn move_unsent_content_to(&mut self, chat_id: &str) -> bool {
         let chat = || chat_id.to_owned();
         if let Some(true) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY) {
-            self.composer_plan_modes.insert(chat(), true);
+            self.set_plan_mode(chat_id, true);
         }
         if let Some(text) = self.composer_drafts.remove(DRAFT_CHAT_KEY) {
             self.composer_drafts.insert(chat(), text);

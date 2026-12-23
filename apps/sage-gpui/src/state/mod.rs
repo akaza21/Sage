@@ -71,7 +71,7 @@ pub use changes::{
 pub use citation_format::{compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, access_mode_label,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
     access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
@@ -245,6 +245,8 @@ impl WorkbenchState {
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
         let done_chat_ids = runtime.done_chat_ids();
+        let planning = settings.planning_chat_ids().unwrap_or_default();
+        let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
@@ -288,7 +290,7 @@ impl WorkbenchState {
             pinned_apps_rev: 0,
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
-            composer_plan_modes: HashMap::new(),
+            composer_plan_modes,
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,

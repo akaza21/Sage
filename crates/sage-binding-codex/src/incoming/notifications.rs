@@ -319,12 +319,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         "modelProvider/authRecoveryStarted" => notices::auth_recovery(adapter, params, true),
         "modelProvider/authRecoveryCompleted" => notices::auth_recovery(adapter, params, false),
         "windows/worldWritableWarning" => notices::world_writable_warning(adapter, params),
-        "item/autoApprovalReview/started" => {
-            approval_review::approval_review(adapter, params, false)
-        }
-        "item/autoApprovalReview/completed" => {
-            approval_review::approval_review(adapter, params, true)
-        }
+        "item/autoApprovalReview/completed" => approval_review::approval_review(adapter, params),
         "thread/compacted" => compaction::thread_compacted(adapter, params),
         "thread/settings/updated" => settings::thread_settings_updated(adapter, params),
         // Additive Codex 0.177+ informational streaming previews and workspace metadata; absorb without warning.
@@ -344,6 +339,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         | "mcpServer/event/stream/notification"
         | "item/commandExecution/terminalInteraction"
         | "item/fileChange/patchUpdated"
+        | "item/autoApprovalReview/started"
         | "autoApprovalReview/strictReviewRequired" => Ok(IngressDisposition::IgnoredLate),
         other => {
             record_unprojected(other);

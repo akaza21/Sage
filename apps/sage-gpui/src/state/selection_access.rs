@@ -5,7 +5,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::{ChatSession, StoreError};
 use sage_domain::harness::HarnessDefinition;
 
-use super::composer::{access_mode_label, resolve_harness_access_mode};
+use super::composer::{resolve_harness_access_mode};
 use super::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState, is_unsent_key};
 
 fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
@@ -17,7 +17,7 @@ fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccess
     harness
         .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
         .map(|m| m.label.clone())
-        .unwrap_or_else(|| access_mode_label(mode).to_owned())
+        .unwrap_or_else(|| mode.label().to_owned())
 }
 
 impl WorkbenchState {
@@ -49,6 +49,23 @@ impl WorkbenchState {
             SessionAccessMode::Plan
         } else {
             self.effective_access_mode_for(chat_key, plan_mode)
+        }
+    }
+
+    pub fn set_plan_mode(&mut self, chat_key: &str, on: bool) {
+        let was_on = if on {
+            self.composer_plan_modes.insert(chat_key.to_owned(), true)
+        } else {
+            self.composer_plan_modes.remove(chat_key)
+        };
+        if !is_unsent_key(chat_key)
+            && was_on.unwrap_or(false) != on
+            && let Err(err) = self.runtime.settings().set_chat_planning(chat_key, on)
+        {
+            self.push_toast(
+                format!("Couldn't save Plan mode for this chat: {err}"),
+                true,
+            );
         }
     }
 
