@@ -2676,8 +2676,16 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         conn.execute(
             "INSERT INTO agent_sessions (id, project_id, chat_id, ordinal, binding_id, binding_digest, \
              external_session_id, state, residency, capabilities_json, revision, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 1, 'claude-code-sdk', ?4, ?5, 'ready', 'cold', '{}', 1, ?6, ?6)",
-            (sess_id, project_id.as_str(), first_chat.as_str(), hex64, ext_id, now),
+             VALUES (?1, ?2, ?3, 1, 'codex-app-server', ?4, ?5, 'ready', 'cold', json_object('protocolVersion', ?7), 1, ?6, ?6)",
+            (
+                sess_id,
+                project_id.as_str(),
+                first_chat.as_str(),
+                hex64,
+                ext_id,
+                now,
+                sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY,
+            ),
         )
         .unwrap();
         conn.execute(
@@ -2688,7 +2696,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .unwrap();
         conn.execute(
             "INSERT INTO session_runtime_epochs (project_id, chat_id, session_id, runtime_epoch, state, started_at, terminal_at) \
-             VALUES (?1, ?2, ?3, 2, 'exited', ?4, ?4)",
+             VALUES (?1, ?2, ?3, 2, 'running', ?4, NULL)",
             (project_id.as_str(), first_chat.as_str(), sess_id, now),
         )
         .unwrap();
@@ -2748,18 +2756,31 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .unwrap();
         drop(conn);
 
-        let read = s
-            .runtime
-            .read_child_transcript(&ChildTranscriptRequest {
-                project_id: &project_id,
-                chat_id: &first_chat,
-                session_id: sess_id,
-                runtime_epoch: RuntimeEpoch::new(2).unwrap(),
-                item_id,
-                child_thread_id: child_id,
-            })
-            .expect("child transcript should resolve external parent_thread_id");
-        assert!(matches!(read, ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
+        let read = || {
+            s.runtime
+                .read_child_transcript(&ChildTranscriptRequest {
+                    project_id: &project_id,
+                    chat_id: &first_chat,
+                    session_id: sess_id,
+                    runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+                    item_id,
+                    child_thread_id: child_id,
+                })
+                .expect("child transcript should resolve external parent_thread_id")
+        };
+        assert!(
+            matches!(read(), ChildTranscriptRead::Current(snap) if snap.child_thread_id == child_id),
+            "an agent that cannot answer leaves the saved text"
+        );
+        s.runtime
+            .database()
+            .connection()
+            .execute(
+                "UPDATE session_runtime_epochs SET state='exited',terminal_at=?2 WHERE session_id=?1",
+                (sess_id, now),
+            )
+            .unwrap();
+        assert!(matches!(read(), ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
     });
 
     // 3. Referenced thread jump + return pill (clears on unrelated chat), Lightbox step/close, and lazy Browser Preview lens.

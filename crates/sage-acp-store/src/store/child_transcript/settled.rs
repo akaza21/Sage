@@ -352,34 +352,40 @@ pub fn settle_lost_children(
             continue;
         }
         for item in turn.items.as_mut_slice() {
-            let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
-                continue;
-            };
-            if !agent_states
-                .as_slice()
-                .iter()
-                .any(|(_, state)| live(state.as_str()))
-            {
-                continue;
-            }
-            let owner = RuntimeOwner {
-                project_id: item.project_id.clone(),
-                chat_id: item.chat_id.clone(),
-                session_id: item.session_id.clone(),
-                runtime_epoch: item.runtime_epoch,
-            };
-            if current.as_ref() == Some(&owner.session_id)
-                && live_epoch == Some(owner.runtime_epoch)
-                && runs(&owner)
-            {
-                continue;
-            }
-            for (_, state) in agent_states.as_mut_slice() {
-                if live(state.as_str()) {
-                    *state = SafeText::new("agentState", "unknown")
-                        .map_err(|_| StoreError::Corrupt("agent state"))?;
-                }
-            }
+            settle_lost_item(item, &|owner: &RuntimeOwner| {
+                current.as_ref() == Some(&owner.session_id)
+                    && live_epoch == Some(owner.runtime_epoch)
+                    && runs(owner)
+            })?;
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::store) fn settle_lost_item(
+    item: &mut ItemProjection,
+    runs: &impl Fn(&RuntimeOwner) -> bool,
+) -> Result<(), StoreError> {
+    let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
+        return Ok(());
+    };
+    if !agent_states
+        .as_slice()
+        .iter()
+        .any(|(_, state)| live(state.as_str()))
+        || runs(&RuntimeOwner {
+            project_id: item.project_id.clone(),
+            chat_id: item.chat_id.clone(),
+            session_id: item.session_id.clone(),
+            runtime_epoch: item.runtime_epoch,
+        })
+    {
+        return Ok(());
+    }
+    for (_, state) in agent_states.as_mut_slice() {
+        if live(state.as_str()) {
+            *state = SafeText::new("agentState", "unknown")
+                .map_err(|_| StoreError::Corrupt("agent state"))?;
         }
     }
     Ok(())

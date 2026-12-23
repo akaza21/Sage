@@ -275,8 +275,8 @@ pub fn chat_view(
 }
 
 /// Whether the session's live runtime still runs background work: a
-/// background task, or a running subagent that can still be stopped, as
-/// Resources lists them. The rail status and the idle sweep both ask this.
+/// background task, a running subagent that can still be stopped, as
+/// Resources lists them, or a child whose current turn has not ended. The rail status and the idle sweep both ask this.
 pub fn runs_background_work(
     database: &Database,
     project: &str,
@@ -301,6 +301,18 @@ pub(super) fn runs_background_work_in(
     let Some(epoch) = epoch.and_then(|epoch| u64::try_from(epoch).ok()) else {
         return Ok(false);
     };
+    let runs_child: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM acp_child_thread_states
+               WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
+                 AND state IN ('running','pendingInit'))",
+        )?
+        .query_row(params![project, chat, session, epoch as i64], |row| {
+            row.get(0)
+        })?;
+    if runs_child {
+        return Ok(true);
+    }
     Ok(read(connection, project, chat, session)?
         .map(|(surface, _)| surface.view(Some(epoch)))
         .is_some_and(|view| {

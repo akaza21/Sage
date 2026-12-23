@@ -41,6 +41,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
+- Threads shows a finished subagent as done instead of running, also after a restart.
+- A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.
+- A subagent's saved text stays readable when its agent cannot answer, and one unanswered read no longer blocks the later ones.
+- An open subagent no longer shows a working time of millions of minutes.
+- A thread that finishes while it is open is no longer marked unread, and the notice about a changed access mode closes when the agent changes again.
 
 ## [0.1.0] - Initial Architecture Milestone
 

@@ -158,10 +158,7 @@ where
         | WorkerCommand::AcceptLatestCompleted
         | WorkerCommand::ObserveSend { .. }
         | WorkerCommand::AbandonConfiguration { .. } => false,
-        WorkerCommand::NativeRpc { intent, .. } => {
-            !intent.passive()
-                && !matches!(&intent.request, sage_acp_core::NativeRpcRequest::Read(_))
-        }
+        WorkerCommand::NativeRpc { intent, .. } => !intent.passive(),
         _ => true,
     };
     if preempts_title && state.poll_idle_title(true).is_err() {

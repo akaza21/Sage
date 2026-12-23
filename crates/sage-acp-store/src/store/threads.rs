@@ -1,11 +1,18 @@
 use rusqlite::{Connection, params};
-use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageRootId};
+use sage_acp_protocol::{
+    contract::{SageChatId, SageProjectId, SageRootId},
+    scheduler::RuntimeOwner,
+};
 use sage_db::database::Database;
 use serde_json::json;
 
 use super::{
-    StoreError, history::load_project_roots, item_rows, legacy_welcome,
-    projection_decode::decode_item, queries,
+    StoreError,
+    child_transcript::{project_settled_children, settled::settle_lost_item},
+    history::load_project_roots,
+    item_rows, legacy_welcome,
+    projection_decode::decode_item,
+    queries,
 };
 use crate::projection::{ItemContent, ItemProjection, TextRole};
 
@@ -74,7 +81,7 @@ const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS
      FROM ranked WHERE place<=?3 ORDER BY thread_id,place";
 
 const NEWEST_TURNS: &str = concat!(
-    "SELECT t.session_id,t.id FROM turns t JOIN agent_sessions s ON s.id=t.session_id
+    "SELECT t.session_id,t.id,t.terminal_at IS NOT NULL FROM turns t JOIN agent_sessions s ON s.id=t.session_id
      WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id<>?3 AND ",
     super::turn_undo::visible_turn!("t.session_id", "t.id"),
     " ORDER BY s.ordinal DESC,t.ordinal DESC,t.id DESC LIMIT ?4"
@@ -170,6 +177,7 @@ pub fn load_thread(
     database: &Database,
     project_id: &SageProjectId,
     thread_chat_id: &SageChatId,
+    runs: impl Fn(&RuntimeOwner) -> bool,
 ) -> Result<Vec<ThreadChat>, StoreError> {
     let connection = database.read_connection();
     let roots = load_project_roots(&connection, project_id)?;
@@ -182,6 +190,7 @@ pub fn load_thread(
                 &member.status.chat_id,
                 welcome.as_deref().unwrap_or_default(),
                 &roots,
+                &runs,
             )?;
             Ok(ThreadChat {
                 member,
@@ -302,6 +311,7 @@ fn load_outcome(
     chat_id: &SageChatId,
     welcome_turn: &str,
     roots: &[SageRootId],
+    runs: &impl Fn(&RuntimeOwner) -> bool,
 ) -> Result<Outcome, StoreError> {
     let turns = connection
         .prepare_cached(NEWEST_TURNS)?
@@ -312,18 +322,24 @@ fn load_outcome(
                 welcome_turn,
                 MAX_CHAT_TURNS
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?
-        .collect::<Result<Vec<(String, String)>, _>>()?;
+        .collect::<Result<Vec<(String, String, bool)>, _>>()?;
     let mut results = connection.prepare_cached(&turn_items_sql(RESULT_ITEMS))?;
     let mut work_items = connection.prepare_cached(&turn_items_sql(WORK_ITEMS))?;
     let (mut result, mut work, mut remaining) = (None, Vec::new(), MAX_CHAT_WORK_ITEMS);
-    for (session_id, turn_id) in turns {
+    for (session_id, turn_id, ended) in turns {
         let scope = [project_id.as_str(), chat_id.as_str(), &session_id, &turn_id];
         if result.is_none() {
             result = readable_items(results.query(scope)?, roots, is_result, 1)?.pop();
         }
-        let items = readable_items(work_items.query(scope)?, roots, |_| true, remaining)?;
+        let mut items = readable_items(work_items.query(scope)?, roots, |_| true, remaining)?;
+        if ended {
+            for item in &mut items {
+                project_settled_children(connection, item)?;
+                settle_lost_item(item, runs)?;
+            }
+        }
         remaining -= items.len();
         if !items.is_empty() {
             work.push(items);

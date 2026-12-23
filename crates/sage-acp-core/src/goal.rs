@@ -89,17 +89,6 @@ pub enum NativeRead {
 }
 
 impl NativeRead {
-    /// Whether a read missing its deadline leaves Sage's state as it was:
-    /// the binding stops waiting and drops the late reply. An import read
-    /// only borrows the lister's runtime, and listing or reading a session
-    /// changes nothing it holds.
-    pub fn abandons_at_deadline(&self) -> bool {
-        matches!(
-            self,
-            Self::ImportableSessions { .. } | Self::ImportTurns { .. }
-        )
-    }
-
     pub fn cursor(&self) -> Option<&str> {
         match self {
             Self::ChildTurns { cursor, .. }
@@ -155,12 +144,13 @@ impl NativeRpcIntent {
     /// abandons it instead of recovering the runtime.
     pub fn passive(&self) -> bool {
         match &self.request {
-            NativeRpcRequest::UsageRead | NativeRpcRequest::RefreshCommands => true,
+            NativeRpcRequest::UsageRead
+            | NativeRpcRequest::RefreshCommands
+            | NativeRpcRequest::Read(_) => true,
             NativeRpcRequest::BackgroundTerminals(
                 crate::background_terminals::TerminalAction::List,
             ) => true,
             NativeRpcRequest::Control(control) => control.abandons_at_deadline(),
-            NativeRpcRequest::Read(read) => read.abandons_at_deadline(),
             _ => false,
         }
     }

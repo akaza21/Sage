@@ -809,7 +809,7 @@ fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
                 parent_thread_id: "parent-1".into(),
                 cursor: None,
             }),
-            HostState::Recovery,
+            HostState::Idle,
         ),
         (
             sage_acp_core::NativeRpcRequest::Goal(sage_acp_core::GoalAction::PauseExisting),

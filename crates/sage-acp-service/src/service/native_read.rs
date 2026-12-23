@@ -36,13 +36,12 @@ impl AcpService {
         host: &Arc<RuntimeHost>,
         read: NativeRead,
     ) -> Result<NativeRpcReply, NativeReadError> {
-        let abandons = read.abandons_at_deadline();
         let result = host.native_rpc(NativeRpcIntent {
             owner: owner.clone(),
             request: NativeRpcRequest::Read(read),
         });
         if let Err(error) = &result
-            && super::session_control::needs_recovery(error, abandons)
+            && super::session_control::needs_recovery(error, true)
         {
             self.retain_config_effect_recovery(owner.clone(), Arc::clone(host));
         }
