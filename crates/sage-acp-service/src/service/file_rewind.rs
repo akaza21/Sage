@@ -17,6 +17,7 @@ const NAME_BYTES: usize = 255;
 const CHECK_HASH_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const RESTORED_NOT_CUT: &str =
     "Files were restored, but the conversation was not rewound.";
+const RESTORED_UNCHECKED: &str = "Files were restored, but Sage could not check the result.";
 pub(crate) const RESTORED_RECOVERING: &str =
     "Files were restored; this chat is recovering and the rewind did not finish.";
 
@@ -139,7 +140,10 @@ pub(crate) fn restore_then_cut<S>(
         });
         match restore {
             Ok(NativeRpcReply::FileRewindPlan(files)) => restored_summary(planned, &files),
-            Ok(NativeRpcReply::Controlled(_)) => restored_summary(planned, planned),
+            Ok(NativeRpcReply::Controlled(_)) => match plan(target, control) {
+                Ok(left) => rechecked_summary(planned, &left),
+                Err(_) => SafeText::new("controlSummary", RESTORED_UNCHECKED).ok(),
+            },
             Ok(_) => {
                 return Err(FileRewindFailure::Staged {
                     staged,
@@ -171,6 +175,15 @@ pub(crate) fn restore_then_cut<S>(
             error,
         }),
     }
+}
+
+fn rechecked_summary(planned: &[PathBuf], left: &[PathBuf]) -> Option<SafeText<512>> {
+    let count = planned.iter().filter(|file| !left.contains(file)).count();
+    if count == planned.len() {
+        return restored_summary(planned, planned);
+    }
+    let text = format!("Restored {count} of {} files", planned.len());
+    SafeText::new("controlSummary", text).ok()
 }
 
 fn restored_summary(planned: &[PathBuf], restored: &[PathBuf]) -> Option<SafeText<512>> {

@@ -318,7 +318,7 @@ fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
     const MESSAGE: &str = "6f9619ff-8b86-4011-b42d-00cf4fc964ff";
     let prompt = sage_acp_core::Prompt::new("prompt", "hi").unwrap();
     let mut bridge = Bridge::prompted(&prompt, MESSAGE);
-    let restore = bridge.session_control(&SessionControl::RewindFiles {
+    let control = SessionControl::RewindFiles {
         target: ConversationTarget {
             turn_id: SageTurnId::parse(format!("turn-{MESSAGE}")).unwrap(),
             native_turn_id: None,
@@ -327,9 +327,15 @@ fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
             prompt_digest: None,
         },
         dry_run: false,
-    });
+    };
+    let restore = bridge.session_control(&control);
     assert_eq!(
         bridge.native(&success(&restore, json!({"canRewind": true}))),
         sage_acp_core::NativeRpcReply::Controlled(None)
+    );
+    let restore = bridge.session_control(&control);
+    assert_eq!(
+        bridge.native(&success(&restore, json!({}))),
+        sage_acp_core::NativeRpcReply::Rejected
     );
 }

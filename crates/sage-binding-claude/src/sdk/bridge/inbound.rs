@@ -1,3 +1,4 @@
+use sage_acp_core::NativeRpcReply;
 use serde_json::{Value, json};
 
 use super::{
@@ -143,6 +144,9 @@ impl SdkBridge {
             Pending::Withdraw(uuid) => self.withdrawn(&uuid, Some(reply), inbound),
             Pending::Control => Self::controlled(Ok(reply), inbound),
             Pending::Barrier => Self::controlled(Ok(&Value::Null), inbound),
+            Pending::Restore if reply.get("canRewind").is_none() => {
+                inbound.native = Some(NativeRpcReply::Rejected);
+            }
             Pending::Restore if reply.get("filesChanged").is_none() => {
                 Self::controlled(Ok(reply), inbound);
             }
