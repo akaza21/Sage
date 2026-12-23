@@ -85,9 +85,7 @@ pub(super) fn render_finished_work(
     if s.done_chat_ids.contains(thread_id) {
         return (thread_id == chat_id).then(|| render_done(chat_id, slot_tag, state, palette));
     }
-    if latest.state != TurnState::Completed
-        || row.and_then(|row| s.listed_thread_status(row)) != Some(Status::Review)
-    {
+    if latest.state != TurnState::Completed || s.chat_status(chat_id) != Some(Status::Review) {
         return None;
     }
     let (changes, _) = collect_turn_file_changes(latest.items.as_slice());

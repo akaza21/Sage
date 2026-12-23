@@ -920,28 +920,31 @@ fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn work_is_not_ready_for_review_while_a_subagent_runs(cx: &mut TestAppContext) {
+fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, _) = finished_chat(&mut now, "Fixed");
     assert!(now.shows("review-work-primary"));
     let (rt, project) =
         (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let mut run = |chat_id: String, at| {
+        seed_turn(&rt, &project, &chat_id, "running", at);
+        let project_id = project.clone();
+        let changed = BackendEvent::ProjectionChanged {
+            project_id,
+            chat_id,
+        };
+        now.state
+            .update(now.cx, |s, cx| s.handle_backend_event(changed, cx));
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+        now.shows("review-work-primary")
+    };
+    let side_thread = rt.create_side_thread(&project, &chat).unwrap();
+    assert!(run(side_thread, 20));
     let child = rt.create_chat(&project).unwrap();
-    seed_turn(&rt, &project, &child, "running", 20);
     seed_subagent(&rt, &project, &chat, &child);
-    now.state.update(now.cx, |s, cx| {
-        s.handle_backend_event(
-            BackendEvent::ProjectionChanged {
-                project_id: project.clone(),
-                chat_id: child,
-            },
-            cx,
-        );
-    });
-    for _ in 0..3 {
-        now.settle(1_000);
-    }
-    assert!(!now.shows("review-work-primary"));
+    assert!(!run(child, 30));
 }
 
 #[gpui::test]
