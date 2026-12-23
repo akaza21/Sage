@@ -5,12 +5,14 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::CommittedChange;
 
 use crate::back_button::BackButton;
 use crate::file_icons::render_file_icon;
 use crate::shell::{NavigateBack, with_keys};
-use crate::state::{EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState};
+use crate::state::{Comparison, EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -183,12 +185,19 @@ impl EditorView {
             EditorTabKind::File { resource, .. }
             | EditorTabKind::Diff {
                 resource,
-                scope: None,
+                compared: None,
                 ..
             } => self.rail.read(cx).change_color(resource, &palette),
             _ => None,
         };
         let icon = match &tab.kind {
+            EditorTabKind::Diff {
+                compared: Some(Comparison::Committed(CommittedChange::PullRequest { .. })),
+                ..
+            } => Icon::new(AssetIcon::GitPullRequest)
+                .size(px(13.0))
+                .text_color(color)
+                .into_any_element(),
             EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
                 render_file_icon(&resource.relative_path, 14.0, &palette)
             }

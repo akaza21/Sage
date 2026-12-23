@@ -10,11 +10,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::repository::FileChange;
 use sage_git::commit_graph::GraphCommit;
-use sage_git::diff::GitDiffScope;
+use sage_workbench_store::CommittedChange;
 
 use crate::agent::format_relative_age;
 use crate::file_icons::render_file_icon;
-use crate::state::{commit_tab_id, git_status_badge_for_field};
+use crate::state::{Comparison, committed_tab_id, git_status_badge_for_field};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -135,28 +135,23 @@ impl CommitGraph {
     fn file_row(&self, oid: &str, file: &FileChange, look: &Look, cx: &mut Cx) -> AnyElement {
         let p = look.palette;
         let path = &file.resource.relative_path;
-        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
         let (letter, tone) = git_status_badge_for_field(&file.worktree_status);
         let project_id = self.repository.as_ref().map(|it| it.project_id.clone());
         let project_id = project_id.unwrap_or_default();
-        let tab_id = commit_tab_id(oid, &project_id, &file.resource);
+        let commit = CommittedChange::Commit(oid.to_owned());
+        let tab_id = committed_tab_id(&commit, &project_id, &file.resource);
         let is_open = look.open_tab.as_ref() == Some(&tab_id);
-        let (oid, resource) = (oid.to_owned(), file.resource.clone());
-        row(format!("graph-file-{path}"), is_open, p)
+        let resource = file.resource.clone();
+        changed_file_row(format!("graph-file-{path}"), path, is_open, p)
             .labeled(path.clone())
             .pl(px(44.0))
-            .pr(px(6.0))
-            .gap(px(5.0))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let (project_id, resource) = (project_id.clone(), resource.clone());
                 this.state.update(cx, |state, cx| {
-                    let scope = Some(GitDiffScope::Commit(oid.clone()));
-                    state.open_changes_tab(project_id, resource, scope, cx);
+                    let compared = Some(Comparison::Committed(commit.clone()));
+                    state.open_changes_tab(project_id, resource, compared, cx);
                 });
             }))
-            .child(render_file_icon(path, 14.0, &p))
-            .child(div().min_w_0().truncate().child(name.to_owned()))
-            .child(small(folder.to_owned(), p).flex_1())
             .child(
                 div()
                     .w(px(14.0))
@@ -191,7 +186,7 @@ impl CommitGraph {
     }
 }
 
-fn row(id: String, is_selected: bool, p: SagePalette) -> Stateful<Div> {
+pub(super) fn row(id: String, is_selected: bool, p: SagePalette) -> Stateful<Div> {
     let selector = id.clone();
     h_flex()
         .id(SharedString::from(id))
@@ -215,11 +210,27 @@ fn row(id: String, is_selected: bool, p: SagePalette) -> Stateful<Div> {
         })
 }
 
-fn note_row(note: String, p: SagePalette) -> Div {
+/// The icon, name and folder of a changed file. Callers add what follows them.
+pub(super) fn changed_file_row(
+    id: String,
+    path: &str,
+    is_open: bool,
+    p: SagePalette,
+) -> Stateful<Div> {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    row(id, is_open, p)
+        .pr(px(6.0))
+        .gap(px(5.0))
+        .child(render_file_icon(path, 14.0, &p))
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .child(small(folder.to_owned(), p).flex_1())
+}
+
+pub(super) fn note_row(note: String, p: SagePalette) -> Div {
     h_flex().h(px(ROW_HEIGHT)).w_full().child(small(note, p))
 }
 
-fn small(text: String, p: SagePalette) -> Div {
+pub(super) fn small(text: String, p: SagePalette) -> Div {
     div()
         .min_w_0()
         .truncate()
@@ -228,7 +239,7 @@ fn small(text: String, p: SagePalette) -> Div {
         .child(text)
 }
 
-fn ref_name(full: &str) -> &str {
+pub(super) fn ref_name(full: &str) -> &str {
     ["refs/heads/", "refs/remotes/", "refs/tags/"]
         .iter()
         .find_map(|kind| full.strip_prefix(kind))

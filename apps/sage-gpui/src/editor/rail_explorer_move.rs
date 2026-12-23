@@ -1,10 +1,9 @@
 use gpui::{AppContext as _, Context, DragMoveEvent, Entity};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
-use sage_git::diff::GitDiffScope;
 
 use crate::file_actions::full_path;
-use crate::state::WorkbenchState;
+use crate::state::{Comparison, WorkbenchState};
 use crate::ui::toast;
 
 use super::rail::{EditorRail, EditorRailEvent, MovedFile, project_and_runtime};
@@ -29,9 +28,9 @@ impl EditorRail {
             && let Some(original) = &self.explorer.file_to_compare
             && let Some(original) = full_path(&self.state, &project_id, original, cx)
         {
-            let scope = Some(GitDiffScope::File(original));
+            let compared = Some(Comparison::File(original));
             self.state.update(cx, |state, cx| {
-                state.open_changes_tab(project_id, file.clone(), scope, cx);
+                state.open_changes_tab(project_id, file.clone(), compared, cx);
             });
         }
     }

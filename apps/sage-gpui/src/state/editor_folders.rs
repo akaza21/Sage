@@ -2,7 +2,6 @@ use std::collections::{BTreeSet, HashSet};
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
-use sage_git::diff::GitDiffScope;
 use sage_workbench_store::{EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab};
 
 mod closed_tabs;
@@ -17,7 +16,7 @@ use self::sides::EVEN_SHARE;
 pub use self::sides::{EditorSideAt, ShownEditorSide, TabLanding};
 pub use self::unsaved::UnsavedFiles;
 use super::editor_resource_ops::editor_tab_id;
-use super::{EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use super::{Comparison, EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
 
 const FOLDERS_WITH_LIVE_VIEWS: usize = 3;
 
@@ -206,12 +205,15 @@ impl WorkbenchState {
                     let dirty = unsaved.contains(&resource);
                     self.restored_file(project_id, resource, place, dirty)
                 }
-                SavedEditorTab::Diff { resource, commit } => {
+                SavedEditorTab::Diff {
+                    resource,
+                    committed,
+                } => {
                     if !self.is_root_of_active_project(&resource) {
                         continue;
                     }
-                    let scope = commit.map(GitDiffScope::Commit);
-                    self.changes_tab(project_id.to_owned(), resource, scope)
+                    let compared = committed.map(Comparison::Committed);
+                    self.changes_tab(project_id.to_owned(), resource, compared)
                 }
             };
             if active == Some(index) {

@@ -70,6 +70,7 @@ mod rail_git_worktree_rows;
 mod rail_git_worktrees;
 mod rail_outline;
 mod rail_pull_request;
+mod rail_pull_request_files;
 mod rail_rows;
 mod rail_search;
 mod rail_search_filters;

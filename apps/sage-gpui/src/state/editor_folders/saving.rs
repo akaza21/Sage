@@ -1,12 +1,11 @@
 use std::time::Duration;
 
 use gpui::Context;
-use sage_git::diff::GitDiffScope;
 use sage_workbench_store::{SavedEditorSide, SavedEditorTab, SavedEditorTabs};
 
 use super::EditorSide;
 use crate::runtime::BackendRuntime;
-use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
+use crate::state::{Comparison, EditorTab, EditorTabKind, WorkbenchState};
 
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
@@ -84,16 +83,13 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                 place: tab.place,
             },
             EditorTabKind::Diff {
-                scope: Some(GitDiffScope::File(_)),
-                ..
-            } => continue,
-            EditorTabKind::Diff {
-                resource, scope, ..
+                resource, compared, ..
             } => SavedEditorTab::Diff {
                 resource: resource.clone(),
-                commit: match scope {
-                    Some(GitDiffScope::Commit(oid)) => Some(oid.clone()),
-                    _ => None,
+                committed: match compared {
+                    Some(Comparison::File(_)) => continue,
+                    Some(Comparison::Committed(change)) => Some(change.clone()),
+                    None => None,
                 },
             },
             EditorTabKind::Settings | EditorTabKind::Welcome | EditorTabKind::Review { .. } => {

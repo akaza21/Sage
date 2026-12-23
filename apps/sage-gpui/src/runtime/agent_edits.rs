@@ -9,6 +9,20 @@ use super::BackendRuntime;
 const MAX_EDITED_FILES: usize = 2000;
 
 impl BackendRuntime {
+    pub fn file_edits(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        count: usize,
+    ) -> AppResult<Vec<FileEdit>> {
+        let ResourceRef {
+            root_id,
+            relative_path,
+        } = resource;
+        sage_acp_store::file_edits(self.database(), project_id, root_id, relative_path, count)
+            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))
+    }
+
     pub fn uncommitted_agent_edits(
         &self,
         project_id: &str,

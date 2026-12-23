@@ -28,6 +28,7 @@ use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_ent
 use super::diff_syntax::DiffSyntax;
 use super::git_rules::is_safe_discard;
 use super::path_bar::PathBar;
+use super::rail_git_graph_rows::ref_name;
 use super::tab_strip::open_tab_for_project;
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
@@ -106,7 +107,7 @@ impl DiffTabView {
             if next_git != this.last_git_rev || next_save != this.last_save_rev {
                 this.last_git_rev = next_git;
                 this.last_save_rev = next_save;
-                if this.commit().is_none() {
+                if !matches!(this.scope, Some(GitDiffScope::Commit(_))) {
                     this.reload(cx);
                 }
             }
@@ -309,13 +310,6 @@ impl DiffTabView {
         !self.surface.comment_input.read(cx).value().is_empty()
     }
 
-    pub(super) fn commit(&self) -> Option<&str> {
-        match &self.scope {
-            Some(GitDiffScope::Commit(oid)) => Some(oid),
-            _ => None,
-        }
-    }
-
     pub(super) fn is_review(&self) -> bool {
         self.tab_id == EditorTab::REVIEW_ID
     }
@@ -370,9 +364,12 @@ impl DiffHost for DiffTabView {
             .state
             .read(cx)
             .agent_comment_path(&self.project_id, &self.resource);
-        match self.commit() {
-            Some(oid) => format!("{path} (commit {})", short_oid(oid)),
-            None => path,
+        match &self.scope {
+            Some(GitDiffScope::Commit(oid)) => format!("{path} (commit {})", short_oid(oid)),
+            Some(GitDiffScope::SinceBase { base, .. }) => {
+                format!("{path} (compared with {})", ref_name(base))
+            }
+            _ => path,
         }
     }
 
@@ -395,6 +392,9 @@ impl Render for DiffTabView {
             Some(GitDiffScope::Unstaged) => "No unstaged diff hunks for this file.",
             Some(GitDiffScope::Commit(_)) => "The text of this file did not change in this commit.",
             Some(GitDiffScope::File(_)) => "Both files have the same text.",
+            Some(GitDiffScope::SinceBase { .. }) => {
+                "The text of this file did not change, or the base branch already has the change."
+            }
             None => "No working-tree diff hunks for this file.",
         };
         let chrome = DiffListChrome {
