@@ -22,6 +22,8 @@ use sha2::Digest;
 use std::{path::PathBuf, sync::Mutex};
 
 const AGENT: &str = "fn agent() {}\n";
+const SECOND: &str = "fn second() {}\n";
+const THIRD: &str = "fn third() {}\n";
 const BEFORE: &str = "fn before() {}\n";
 const PREVIEWS: &str = "2.1.326";
 
@@ -34,6 +36,36 @@ struct Written {
     locked: PathBuf,
     planned: Vec<PathBuf>,
     undo: TurnUndo,
+    before: &'static str,
+}
+
+fn wrote(history: &history::History, owner: &RuntimeOwner, name: &str, text: &str) {
+    let fixture = &history.fixture;
+    let root = sage_workbench_store::ProjectRegistryStore::root_records(
+        &fixture.database,
+        fixture.project.as_str(),
+    )
+    .unwrap()
+    .remove(0);
+    let mut connection = fixture.database.write_connection().unwrap();
+    let transaction = connection.transaction().unwrap();
+    record_agent_write(
+        &transaction,
+        &AdapterStoreOwner {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            runtime_epoch: owner.runtime_epoch,
+            turn_id: history.turns.last().unwrap().clone(),
+            binding_digest: "c2".repeat(32),
+            external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),
+        },
+        &SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), name).unwrap(),
+        Some(&sha2::Sha256::digest(text.as_bytes()).into()),
+        1,
+    )
+    .unwrap();
+    transaction.commit().unwrap();
 }
 
 fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
@@ -77,28 +109,9 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     let locked = root.absolute_path.join("b.rs");
     std::fs::write(&file, on_disk).unwrap();
     std::fs::write(&locked, AGENT).unwrap();
-    let mut connection = fixture.database.write_connection().unwrap();
-    let transaction = connection.transaction().unwrap();
     for name in ["a.rs", "b.rs"] {
-        record_agent_write(
-            &transaction,
-            &AdapterStoreOwner {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                turn_id: turn.clone(),
-                binding_digest: "c2".repeat(32),
-                external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),
-            },
-            &SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), name).unwrap(),
-            Some(&sha2::Sha256::digest(AGENT.as_bytes()).into()),
-            1,
-        )
-        .unwrap();
+        wrote(&history, &owner, name, AGENT);
     }
-    transaction.commit().unwrap();
-    drop(connection);
     Written {
         history,
         service,
@@ -108,6 +121,7 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
         file,
         locked,
         undo: TurnUndo::from_capability(rewind).unwrap(),
+        before: BEFORE,
     }
 }
 
@@ -128,13 +142,13 @@ impl Written {
                     Ok(NativeRpcReply::FileRewindPlan(
                         self.planned
                             .iter()
-                            .filter(|path| std::fs::read_to_string(path).unwrap() != BEFORE)
+                            .filter(|path| std::fs::read_to_string(path).unwrap() != self.before)
                             .cloned()
                             .collect(),
                     )),
                 ),
                 SessionControl::RewindFiles { .. } => {
-                    std::fs::write(file, BEFORE).unwrap();
+                    std::fs::write(file, self.before).unwrap();
                     ("restore", Ok(NativeRpcReply::Controlled(None)))
                 }
                 SessionControl::RewindConversation { before } => {
@@ -156,9 +170,30 @@ impl Written {
             self.undo,
             mode,
             &mut control,
-            || Ok::<_, String>(None),
+            || Ok::<_, String>(self.cut_at()),
         ));
         (outcome, steps.into_inner().unwrap())
+    }
+
+    fn cut_at(&self) -> Option<String> {
+        (self.history.turns[0] != self.turn).then(|| "00000000-0000-4000-8000-000000000002".into())
+    }
+
+    fn edits_again(&mut self, text: &str) {
+        self.history
+            .turn(Prompt::new("prompt", "edit a.rs again").unwrap(), None);
+        std::fs::write(&self.file, text).unwrap();
+        wrote(&self.history, &self.owner, "a.rs", text);
+    }
+
+    fn undo_edit(&mut self, index: usize, before: &'static str) -> Outcome {
+        self.turn = self.history.turns[index].clone();
+        self.before = before;
+        let outcome = self.rewind(UNDO, CUT).0;
+        if let Ok((command, ..)) = &outcome {
+            sage_acp_store::record_turn_undone(&self.history.fixture.database, command).unwrap();
+        }
+        outcome
     }
 
     fn untouched(&self) {
@@ -272,4 +307,35 @@ fn a_cut_failing_after_files_are_restored_says_the_files_were_restored() {
             if text.as_str() == RESTORED_RECOVERING
     ));
     assert_eq!(steps, ["dry run", "restore", "dry run", "cut"]);
+}
+
+fn edited_three_times() -> Written {
+    let mut written = written(AGENT, PREVIEWS, false);
+    written.edits_again(SECOND);
+    written.edits_again(THIRD);
+    written
+}
+
+#[test]
+fn undoing_turn_after_turn_restores_the_file_they_all_edited() {
+    let mut written = edited_three_times();
+    for (index, before) in [(2, SECOND), (1, AGENT), (0, BEFORE)] {
+        let (_, summary, restored) = written.undo_edit(index, before).unwrap();
+        assert!(restored);
+        assert_eq!(summary.unwrap().as_str(), "Restored 1 file");
+        assert_eq!(written.on_disk(), before);
+    }
+}
+
+#[test]
+fn a_second_undo_keeps_a_file_edited_by_hand_after_the_first() {
+    let mut written = edited_three_times();
+    written.undo_edit(2, SECOND).unwrap();
+    std::fs::write(&written.file, "fn user() {}\n").unwrap();
+    assert!(matches!(
+        written.undo_edit(1, AGENT),
+        Err(SessionControlError::Refused(Some(text)))
+            if text.as_str().starts_with("1 of the files changed since the agent wrote them")
+    ));
+    assert_eq!(written.on_disk(), "fn user() {}\n");
 }

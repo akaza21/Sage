@@ -82,9 +82,47 @@ pub fn record(
     Ok(changed == 1)
 }
 
+pub fn record_restored(
+    database: &Database,
+    session: &str,
+    undone: &str,
+    restored: &[((String, String), [u8; 32])],
+    now_millis: i64,
+) -> Result<(), StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("agent write storage"))?;
+    let transaction = connection.transaction()?;
+    let earlier: Option<String> = transaction
+        .query_row(
+            concat!(
+                "SELECT t.id FROM turns t
+                 WHERE t.session_id=?1
+                   AND t.ordinal < (SELECT ordinal FROM turns WHERE session_id=?1 AND id=?2)
+                   AND ",
+                super::turn_undo::visible_turn!("t.session_id", "t.id"),
+                " ORDER BY t.ordinal DESC LIMIT 1"
+            ),
+            [session, undone],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(earlier) = earlier else {
+        return Ok(());
+    };
+    for ((root, path), digest) in restored {
+        transaction.execute(
+            "UPDATE acp_agent_file_writes SET turn_id=?4, digest=?5, updated_at=?6
+             WHERE session_id=?1 AND root_id=?2 AND relative_path=?3",
+            params![session, root, path, earlier, digest.as_slice(), now_millis],
+        )?;
+    }
+    transaction.commit().map_err(|_| StoreError::CommitUnknown)
+}
+
 /// Every file's latest agent write, from turns still in the conversation, in
-/// one bounded query. A write from a cut turn is absent: nothing older is
-/// kept, so that file cannot be verified.
+/// one bounded query. A write from a cut turn is absent until an undo records
+/// what it restored, so that file cannot be verified.
 pub fn last_writes(database: &Database, session: &str) -> Result<LastWrites, StoreError> {
     let connection = database.connection();
     let mut statement = connection.prepare(concat!(

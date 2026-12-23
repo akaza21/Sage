@@ -91,6 +91,7 @@ pub use store::adapter_batch::{
 };
 pub use store::agent_writes::{
     HEADROOM_PERCENT, LastWrites, last_writes, record as record_agent_write,
+    record_restored as record_restored_files,
 };
 pub use store::browser_operations::write::{
     finish as finish_browser_operation, recover_started as recover_started_browser_operations,
