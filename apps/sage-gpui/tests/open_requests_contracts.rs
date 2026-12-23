@@ -689,10 +689,10 @@ fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) 
     assert!(prompt.contains("The login is done"), "{prompt}");
 }
 
-#[gpui::test]
-fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext) {
-    let mut now = open_now(cx, &[]);
-    install_every_agent(&mut now);
+const ASKED: &str = r#"{"kind":"text","payload":{"role":"user","text":"Fix\nthe login"}}"#;
+
+fn finished_chat(now: &mut NowBench, answer: &str) -> (String, [String; 2]) {
+    install_every_agent(now);
     let (rt, project) =
         (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
     let chat = only_chat(&rt);
@@ -705,16 +705,133 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
     let edit = format!(
         r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
     );
-    let asked = r#"{"kind":"text","payload":{"role":"user","text":"Fix\nthe login"}}"#;
-    let answer = r#"{"kind":"text","payload":{"text":"Fixed"}}"#;
-    for (at, payload) in (11..).zip([asked, &edit, answer]) {
+    let answer = format!(r#"{{"kind":"text","payload":{{"text":"{answer}"}}}}"#);
+    for (at, payload) in (11..).zip([ASKED, &edit, &answer]) {
         seed_item(&rt, &chat, &ids, "completed", payload, at);
     }
     now.state.update(now.cx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.select_chat(chat.clone(), cx);
+        s.handle_backend_event(BackendEvent::Resync, cx);
     });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    (chat, ids)
+}
+
+#[gpui::test]
+fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, &"One more line.\\n\\n".repeat(80));
+    now.state
+        .update(now.cx, |s, cx| s.set_done(&chat, true, cx));
+    now.settle(1_000);
+    let reopen = now.cx.debug_bounds("reopen-work-primary").unwrap().center();
+    now.click("reopen-work-primary");
+    now.settle(100);
+    let review = now.cx.debug_bounds("review-work-primary").unwrap();
+    assert!(review.contains(&reopen), "{review:?} covers {reopen:?}");
+    let button = gpui::MouseButton::Left;
+    now.cx.simulate_event(gpui::MouseDownEvent {
+        button,
+        position: reopen,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    now.cx.simulate_event(gpui::MouseUpEvent {
+        button,
+        position: reopen,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    now.settle(100);
+    let mode = |s: &WorkbenchState, _: &gpui::App| s.window_mode;
+    assert_eq!(
+        now.state.read_with(now.cx, mode),
+        WorkbenchWindowMode::Agent
+    );
+}
+
+#[gpui::test]
+fn work_is_not_ready_for_review_while_a_subagent_runs(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    assert!(now.shows("review-work-primary"));
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let child = rt.create_chat(&project).unwrap();
+    seed_turn(&rt, &project, &child, "running", 20);
+    seed_subagent(&rt, &project, &chat, &child);
+    now.state.update(now.cx, |s, cx| {
+        s.handle_backend_event(
+            BackendEvent::ProjectionChanged {
+                project_id: project.clone(),
+                chat_id: child,
+            },
+            cx,
+        );
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(!now.shows("review-work-primary"));
+}
+
+#[gpui::test]
+fn a_pin_waits_for_the_new_first_message_after_a_rewind(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    now.click("hdr-pin-request-primary");
     now.settle(0);
+    assert!(now.shows("pinned-request-primary"));
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let undone = r#"{"cutAt":null}"#;
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO session_facts SELECT project_id,chat_id,id,1,?2,'turnUndone',?3,length(?3),
+               ?4,1,1 FROM agent_sessions WHERE id=?1",
+            (&ids[0], &ids[1], undone, hex_digest(undone.as_bytes())),
+        )
+        .unwrap();
+    let toasts = now.state.read_with(now.cx, |s, _| s.toasts.len());
+    now.state
+        .update(now.cx, |s, cx| s.reload_pinned_request(&chat, cx));
+    now.settle(0);
+    assert!(!now.shows("pinned-request-primary"));
+    now.state.read_with(now.cx, |s, _| {
+        assert!(s.is_request_pinned(&chat));
+        assert_eq!(s.toasts.len(), toasts, "nobody pressed the pin");
+    });
+
+    let next = [ids[0].clone(), Uuid::new_v4().to_string()];
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             SELECT ?2,project_id,chat_id,session_id,1,2,?2,'completed','correlated',1,30,30,30
+             FROM turns WHERE id=?1",
+            [&ids[1], &next[1]],
+        )
+        .unwrap();
+    seed_item(&rt, &chat, &next, "completed", ASKED, 30);
+    now.state.update(now.cx, |s, cx| {
+        s.reload_chat_page(&project, &chat, cx);
+    });
+    now.settle(1_000);
+    assert!(now.shows("pinned-request-primary"));
+}
+
+#[gpui::test]
+fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
     let file: &'static str = format!("fedit-open-primary-{}-0", ids[1]).leak();
     assert!(now.shows(file), "one changed file is listed at once");
 
