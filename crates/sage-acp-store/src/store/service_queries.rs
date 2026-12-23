@@ -210,7 +210,7 @@ pub fn load_cut_off_turn_texts(
     database: &Database,
     session: &SageAgentSessionId,
     runtime_epoch: RuntimeEpoch,
-) -> Result<Vec<String>, StoreError> {
+) -> Result<Vec<(bool, String)>, StoreError> {
     let connection = database.connection();
     let mut statement = connection.prepare_cached(concat!(
         "WITH latest AS (
@@ -221,10 +221,10 @@ pub fn load_cut_off_turn_texts(
            WHERE current.id=?1 AND ",
         crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
         " ORDER BY s.ordinal DESC,t.ordinal DESC LIMIT 1)
-         SELECT i.payload_json FROM latest
+         SELECT latest.state='cancelled',i.payload_json FROM latest
          JOIN items i ON i.session_id=latest.session_id AND i.turn_id=latest.id
-         WHERE latest.state IN ('failed','deliveryUnknown')
-           AND NOT (latest.session_id=?1 AND latest.runtime_epoch=?2)
+         WHERE (latest.state='cancelled' OR latest.state IN ('failed','deliveryUnknown')
+                AND NOT (latest.session_id=?1 AND latest.runtime_epoch=?2))
            AND i.origin='primary' AND i.kind='text'
            AND i.payload_bytes<=262144
          ORDER BY i.ordinal DESC LIMIT 24"
@@ -232,7 +232,7 @@ pub fn load_cut_off_turn_texts(
     let rows = statement
         .query_map(
             params![session.as_str(), runtime_epoch.get() as i64],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)

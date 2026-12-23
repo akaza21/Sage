@@ -350,6 +350,10 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.adopt_turn_inner(client_message_id, resources)
     }
 
+    fn cancel_unfinished(&self) -> bool {
+        self.bridge.as_ref().is_some_and(SdkBridge::stop_unfinished)
+    }
+
     fn harness_turn_mode(&self) -> Option<&'static str> {
         self.started.as_ref()?;
         self.selected_mode

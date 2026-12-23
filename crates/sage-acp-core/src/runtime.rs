@@ -158,6 +158,7 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
         fn capabilities(&self) -> Option<CapabilitySnapshotV1>;
         fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1>;
         fn defer_cancel(&mut self) -> bool;
+        fn cancel_unfinished(&self) -> bool;
         fn cancel_permission(
             &mut self,
             request_id: &SageServerRequestId,

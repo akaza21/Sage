@@ -55,7 +55,11 @@ impl SdkBridge {
         self.next_stop_step()
     }
 
-    fn next_stop_step(&mut self) -> Result<Value, BridgeError> {
+    pub(in crate::sdk) fn stop_unfinished(&self) -> bool {
+        self.interrupted && !self.stop.plan.is_empty()
+    }
+
+    pub(super) fn next_stop_step(&mut self) -> Result<Value, BridgeError> {
         let (request, pending) = match self.stop.plan.front() {
             Some(StopStep::Withdraw(uuid)) => (
                 json!({"subtype": "cancel_async_message", "message_uuid": uuid}),

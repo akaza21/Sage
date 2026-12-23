@@ -197,6 +197,9 @@ pub trait HarnessAdapter {
     fn defer_cancel(&mut self) -> bool {
         false
     }
+    fn cancel_unfinished(&self) -> bool {
+        false
+    }
     /// Deadline of retained requests that have not opened a visible card yet.
     fn next_request_deadline(&self) -> Option<std::time::Instant> {
         None

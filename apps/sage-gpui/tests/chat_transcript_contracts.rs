@@ -3130,6 +3130,9 @@ rl.on('line', (line) => {{
     }}
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+  }} else if (msg.method === 'turn/interrupt') {{
+    send({{ id: msg.id, result: {{}} }});
+    send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: 'interrupted' }} }} }});
   }} else if (msg.method === 'turn/steer') {{
     send({{ id: msg.id, result: {{ turnId: msg.params.expectedTurnId }} }});
   }} else {{
@@ -3594,6 +3597,43 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert!(matches!(shown, ItemContent::Text { text, .. } if text.as_str() == "second"));
         let _ = std::fs::remove_dir_all(&codex.base);
     }
+}
+
+#[test]
+fn a_message_sent_just_before_stop_reaches_the_agent_with_the_next_one() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.start_unfinished_turn(&rt, &project, &chat);
+    codex.send_during_the_turn(&rt, &project, &chat, "also this");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let turn = &page.turns.as_slice()[0];
+    let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
+    rt.cancel_turn(&project, &chat, session, turn, "codex-app-server")
+        .unwrap();
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while current_session(&rt, &project, &chat).state
+        != sage_acp_protocol::lifecycle::SessionState::Ready
+    {
+        assert!(Instant::now() < deadline, "the turn stopped");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    for (completed, text) in [(2, "second"), (3, "third")] {
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
+        codex.wait_turn_complete(&rt, &project, &chat, completed);
+    }
+    let turns = codex.sent_turns();
+    let carried = turns[2]["input"][0]["text"].as_str().unwrap();
+    assert!(
+        carried.contains("]\nUser: also this\n[") && carried.ends_with("second"),
+        "{carried}"
+    );
+    assert!(!carried.contains("half an answer"), "{carried}");
+    assert_eq!(turns[3]["input"][0]["text"], "third");
+    let _ = std::fs::remove_dir_all(&codex.base);
 }
 
 #[test]

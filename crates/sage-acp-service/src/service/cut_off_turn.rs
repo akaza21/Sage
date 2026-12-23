@@ -9,6 +9,7 @@ const MAX_CARRIED_MESSAGES: usize = 12;
 const MAX_CARRIED_BYTES: usize = 8_192;
 const MAX_MESSAGE_BYTES: usize = 4_000;
 const HEADER: &str = "[Your last answer in this chat was cut off before it finished. This is what was said in it, some of which you may not have received. […] marks a part left out.]";
+const STOPPED_HEADER: &str = "[The user sent this while you were giving your last answer and then stopped it. You may not have received it.]";
 const FOOTER: &str = "[End of carried context. Continue with the user's new message below:]";
 
 pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnCommand) -> Prompt {
@@ -26,25 +27,28 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
     let mut room = MAX_CARRIED_BYTES;
     let mut messages: Vec<String> = newest_first
         .iter()
-        .filter_map(|payload| message_line(payload))
+        .filter_map(|(stopped, payload)| message_line(payload, *stopped))
         .take(MAX_CARRIED_MESSAGES)
         .map_while(|line| {
             room = room.checked_sub(line.len())?;
             Some(line)
         })
         .collect();
-    if newest_first.len() < 2 || messages.is_empty() {
+    let stopped = newest_first.first().is_some_and(|(stopped, _)| *stopped);
+    if !stopped && newest_first.len() < 2 || messages.is_empty() {
         return prompt;
     }
     messages.reverse();
-    let preamble = format!("{HEADER}\n{}\n{FOOTER}", messages.join("\n\n"));
+    let header = if stopped { STOPPED_HEADER } else { HEADER };
+    let preamble = format!("{header}\n{}\n{FOOTER}", messages.join("\n\n"));
     with_preamble(prompt.clone(), &preamble).unwrap_or(prompt)
 }
 
-fn message_line(payload_json: &str) -> Option<String> {
+fn message_line(payload_json: &str, only_sent_during_answer: bool) -> Option<String> {
     let (speaker, text) = match decode_payload(payload_json).ok()? {
-        (NormalizedPayload::UserPrompt { text }, _)
-        | (NormalizedPayload::Text { text, .. }, Some(TextRole::User)) => ("User", text),
+        (NormalizedPayload::UserPrompt { text }, _) => ("User", text),
+        _ if only_sent_during_answer => return None,
+        (NormalizedPayload::Text { text, .. }, Some(TextRole::User)) => ("User", text),
         (NormalizedPayload::Text { text, .. }, _) => ("Assistant", text),
         _ => return None,
     };

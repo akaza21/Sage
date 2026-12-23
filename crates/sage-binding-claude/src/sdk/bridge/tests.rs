@@ -447,6 +447,25 @@ fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
 }
 
 #[test]
+fn quitting_sends_the_whole_stop_without_waiting_for_answers() {
+    let mut bridge = prompted();
+    bridge.steer("one").unwrap();
+    bridge.steer("two").unwrap();
+    let mut steps = vec![bridge.outbound(BridgeCommand::Cancel).unwrap()];
+    while bridge.stop_unfinished() {
+        steps.push(bridge.outbound(BridgeCommand::Cancel).unwrap());
+    }
+    let steps: Vec<_> = steps
+        .iter()
+        .map(|step| &step["request"]["subtype"])
+        .collect();
+    assert_eq!(
+        steps,
+        ["cancel_async_message", "cancel_async_message", "interrupt"]
+    );
+}
+
+#[test]
 fn stopping_withdraws_waiting_messages_before_interrupting() {
     let mut bridge = prompted();
     let (_, first) = bridge.steer("one").unwrap();
