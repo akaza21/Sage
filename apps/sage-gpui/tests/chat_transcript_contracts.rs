@@ -3127,9 +3127,14 @@ rl.on('line', (line) => {{
     const turnId = `turn-${{n}}`;
     send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
     send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
-    if (mode === 'busy') return;
+    if (mode === 'busy') {{
+      send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
+      return;
+    }}
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+  }} else if (msg.method === 'turn/steer') {{
+    send({{ id: msg.id, result: {{ turnId: msg.params.expectedTurnId }} }});
   }} else {{
     send({{ id: msg.id, result: {{}} }});
   }}
@@ -3253,6 +3258,46 @@ rl.on('line', (line) => {{
             assert!(Instant::now() < deadline, "the second turn started");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn send_during_the_turn(&self, rt: &BackendRuntime, project: &str, chat: &str, text: &str) {
+        let items = || {
+            let page = rt.load_chat_page(project, chat).unwrap();
+            page.turns.as_slice()[0].clone()
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while items().items.as_slice().len() < 2 {
+            assert!(Instant::now() < deadline, "the answer started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let turn = items();
+        rt.steer_turn_async(sage_gpui::runtime::SteerTurnRequest {
+            project_id: project.into(),
+            chat_id: chat.into(),
+            session_id: turn.session_id.as_str().into(),
+            turn_id: turn.id.as_str().into(),
+            binding_id: "codex-app-server".into(),
+            queue_id: 1,
+            prompt_text: text.into(),
+            images: Vec::new(),
+        });
+        while items().items.as_slice().len() < 3 {
+            assert!(Instant::now() < deadline, "the message was accepted");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn sent_messages(&self) -> Vec<String> {
+        self.rpc_log()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|rpc| rpc["method"] == "turn/start")
+            .filter_map(|rpc| {
+                rpc["params"]["input"][0]["text"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect()
     }
 
     fn wait_turn_complete(
@@ -3513,6 +3558,7 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
             let _shutdown = ShutdownRuntime(rt.clone());
             let (project, chat) = codex.chat_with_one_turn(&rt);
             codex.start_unfinished_turn(&rt, &project, &chat);
+            codex.send_during_the_turn(&rt, &project, &chat, "also this");
             if crashed {
                 rt.database()
                     .connection()
@@ -3533,6 +3579,18 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert_eq!(codex.count_rpc("thread/start"), 1);
         assert_eq!(codex.count_rpc("thread/resume"), 1);
         assert!(page.session_notices.is_empty());
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "third"));
+        codex.wait_turn_complete(&rt, &project, &chat, 3);
+        let sent = codex.sent_messages();
+        assert!(
+            sent[2].contains("\n\nAssistant: half an")
+                && sent[2].contains("\n\nUser: also this\n")
+                && sent[2].ends_with("second"),
+            "{sent:?}"
+        );
+        assert_eq!(sent[3], "third");
+        let shown = &page.turns.as_slice()[0].items.as_slice()[0].content;
+        assert!(matches!(shown, ItemContent::Text { text, .. } if text.as_str() == "second"));
         let _ = std::fs::remove_dir_all(&codex.base);
     }
 }
@@ -3732,12 +3790,15 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
-#[gpui::test]
-fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext};
+fn show_one_turn(
+    cx: &mut TestAppContext,
+    state: TurnState,
+    contents: Vec<ItemContent>,
+    collapse: bool,
+) -> (std::path::PathBuf, &mut gpui::VisualTestContext) {
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
-    let base = std::env::temp_dir().join(format!("sage-thought-{}", Uuid::new_v4()));
+    let base = std::env::temp_dir().join(format!("sage-one-turn-{}", Uuid::new_v4()));
     let (profile, ws) = (base.join("profile"), base.join("ws"));
     std::fs::create_dir_all(&profile).unwrap();
     std::fs::create_dir_all(&ws).unwrap();
@@ -3745,30 +3806,30 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
     let proj = rt.create_project(&ws).unwrap().project.unwrap();
     let cid = rt.create_chat(&proj.id).unwrap();
     let mut page = rt.load_chat_page(&proj.id, &cid).unwrap();
-    let sid = SageAgentSessionId::parse("sess-thought").unwrap();
-    let tid = SageTurnId::parse("t-thought").unwrap();
-    let thought = |id: &str, ordinal: u64, summary: &str| ItemProjection {
-        id: SageItemId::parse(id).unwrap(),
-        project_id: SageProjectId::parse(&proj.id).unwrap(),
-        chat_id: SageChatId::parse(&cid).unwrap(),
-        session_id: sid.clone(),
-        turn_id: tid.clone(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        ordinal,
-        origin: ItemOrigin::Primary,
-        activity_id: None,
-        lifecycle: ItemLifecycle::Completed,
-        revision: EntityRevision::new(1).unwrap(),
-        created_at: 1_000,
-        updated_at: 4_000,
-        terminal_at: Some(4_000),
-        tool_state: None,
-        content: ItemContent::ThoughtSummary {
-            summary: SafeText::new("thought", summary).unwrap(),
-            duration_ms: Some(3_000),
-            estimated_tokens: None,
-        },
-    };
+    let sid = SageAgentSessionId::parse("sess-one").unwrap();
+    let tid = SageTurnId::parse("t-one").unwrap();
+    let items = contents
+        .into_iter()
+        .enumerate()
+        .map(|(idx, content)| ItemProjection {
+            id: SageItemId::parse(format!("i-{idx}")).unwrap(),
+            project_id: SageProjectId::parse(&proj.id).unwrap(),
+            chat_id: SageChatId::parse(&cid).unwrap(),
+            session_id: sid.clone(),
+            turn_id: tid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: idx as u64 + 1,
+            origin: ItemOrigin::Primary,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at: 4_000,
+            terminal_at: Some(4_000),
+            tool_state: None,
+            content,
+        })
+        .collect();
     page.turns = BoundedVec::new(
         "turns",
         vec![TurnProjection {
@@ -3780,21 +3841,14 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
             session_id: sid.clone(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
             ordinal: 1,
-            state: TurnState::Running,
+            state,
             revision: EntityRevision::new(1).unwrap(),
             created_at: 1_000,
             updated_at: 4_000,
             terminal_at: None,
             usage: None,
             terminal_reason: None,
-            items: BoundedVec::new(
-                "items",
-                vec![
-                    thought("i-th-empty", 1, " \n \n "),
-                    thought("i-th-full", 2, "Weighing the two options."),
-                ],
-            )
-            .unwrap(),
+            items: BoundedVec::new("items", items).unwrap(),
             activities: BoundedVec::default(),
             browser_operations: BoundedVec::default(),
             browser_operations_collapsed: 0,
@@ -3813,7 +3867,7 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
         s.sidebar_collapsed = true;
         s.transcript_display.tool_turn_display = sage_workbench_store::ToolTurnDisplay::Grouped;
         s.transcript_display.auto_expand_reasoning = false;
-        s.transcript_display.collapse_completed_tool_turns = false;
+        s.transcript_display.collapse_completed_tool_turns = collapse;
         s.chat_pages
             .insert(cid.clone(), LoadedChat { page, cache, view });
         s
@@ -3821,33 +3875,46 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
     let st_win = state.clone();
     let (_host, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
-    let settle = |vcx: &mut VisualTestContext| {
-        for _ in 0..4 {
-            vcx.update(|w, cx| w.draw(cx).clear(cx));
-            vcx.run_until_parked();
-        }
-    };
     settle(vcx);
+    (base, vcx)
+}
+
+fn settle(vcx: &mut gpui::VisualTestContext) {
+    for _ in 0..4 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut TestAppContext) {
+    let thought = |summary: &str| ItemContent::ThoughtSummary {
+        summary: SafeText::new("thought", summary).unwrap(),
+        duration_ms: Some(3_000),
+        estimated_tokens: None,
+    };
+    let thoughts = vec![thought(" \n \n "), thought("Weighing the two options.")];
+    let (base, vcx) = show_one_turn(cx, TurnState::Running, thoughts, false);
 
     // (row, chevron, body, toggles): only a Thought with a summary is a disclosure.
     for (row, chev, body, toggles) in [
         (
-            "primary-t-i-th-empty",
-            "primary-t-i-th-empty-chevron",
-            "thought-md-primary-i-th-empty-body",
+            "primary-t-i-0",
+            "primary-t-i-0-chevron",
+            "thought-md-primary-i-0-body",
             false,
         ),
         (
-            "primary-t-i-th-full",
-            "primary-t-i-th-full-chevron",
-            "thought-md-primary-i-th-full-body",
+            "primary-t-i-1",
+            "primary-t-i-1-chevron",
+            "thought-md-primary-i-1-body",
             true,
         ),
     ] {
         let at = vcx.debug_bounds(row).expect(row).center();
         assert_eq!(vcx.debug_bounds(chev).is_some(), toggles, "{chev}");
         assert!(vcx.debug_bounds(body).is_none(), "{body} starts collapsed");
-        vcx.simulate_click(at, Modifiers::default());
+        vcx.simulate_click(at, gpui::Modifiers::default());
         settle(vcx);
         assert_eq!(
             vcx.debug_bounds(body).is_some(),
@@ -3856,4 +3923,69 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
         );
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mut TestAppContext) {
+    let words = |text: &str| SafeText::new("text", text).unwrap();
+    let says = |role, text: &str| ItemContent::Text {
+        role,
+        text: words(text),
+        phase: None,
+    };
+    let thought = || ItemContent::ThoughtSummary {
+        summary: words("Checking"),
+        duration_ms: Some(3_000),
+        estimated_tokens: None,
+    };
+    let contents = vec![
+        says(TextRole::User, "first request"),
+        thought(),
+        says(TextRole::Assistant, "first answer"),
+        ItemContent::UserPrompt {
+            text: words("sent during the answer"),
+        },
+        thought(),
+        thought(),
+        says(TextRole::Assistant, "last answer"),
+    ];
+    let answer = "wmd-primary-i-2";
+    for (state, items, answer, last) in [
+        (
+            TurnState::Running,
+            7,
+            Some(answer),
+            "turn-work-preview-t-one",
+        ),
+        (
+            TurnState::Failed,
+            7,
+            Some(answer),
+            "turn-work-hdr:closed:Worked for 3s · 2 actions",
+        ),
+        (
+            TurnState::Failed,
+            5,
+            None,
+            "turn-work-hdr:closed:Worked for 3s · 1 action",
+        ),
+    ] {
+        let (base, vcx) = show_one_turn(cx, state, contents[..items].to_vec(), true);
+        let mut shown_above = gpui::px(0.0);
+        for part in [
+            Some("user-prompt-primary-i-0"),
+            Some("turn-work-hdr:closed:Worked · 1 action"),
+            answer,
+            Some("user-prompt-primary-i-3"),
+            Some(last),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let top = vcx.debug_bounds(part).expect(part).top();
+            assert!(top > shown_above, "{part} is out of order while {state:?}");
+            shown_above = top;
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
