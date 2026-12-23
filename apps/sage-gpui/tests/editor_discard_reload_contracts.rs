@@ -939,3 +939,69 @@ fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
         assert_eq!(found, expected, "{path}");
     }
 }
+
+#[gpui::test]
+fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContext) {
+    let text = |top: &str, changed: &[usize]| -> String {
+        let line = |n| match changed.contains(&n) {
+            true => format!("new {n}\n"),
+            false => format!("line {n}\n"),
+        };
+        top.to_owned() + &(1..=30).map(line).collect::<String>()
+    };
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "bars", &[("alpha.txt", &text("", &[]))]);
+    let file = repo.join("alpha.txt");
+    fs::write(&file, text("top\n", &[])).unwrap();
+    git(&repo, &["add", "."]);
+    fs::write(&file, text("top\n", &[10, 20])).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let alpha = ResourceRef {
+        root_id,
+        relative_path: "alpha.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    let staged = || {
+        let show = Command::new("git")
+            .current_dir(&repo)
+            .args(["show", ":alpha.txt"])
+            .output()
+            .unwrap();
+        String::from_utf8(show.stdout).unwrap()
+    };
+    let shown = |vcx: &mut VisualTestContext, selector: &'static str, open: bool| {
+        wait_until(vcx, selector, |vcx| {
+            vcx.debug_bounds(selector).is_some() == open
+        });
+    };
+
+    shown(&mut vcx, "change-mark-2", true);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    click(&mut vcx, "Stage Change");
+    assert!(vcx.debug_bounds("change-peek-0").is_some());
+
+    click(&mut vcx, "Show Next Change");
+    shown(&mut vcx, "change-peek-1", true);
+    click(&mut vcx, "Stage Change");
+    shown(&mut vcx, "change-peek-1", false);
+    assert_eq!(staged(), text("top\n", &[10]));
+
+    vcx.simulate_keystrokes("alt-f5");
+    shown(&mut vcx, "change-peek-2", true);
+    click(&mut vcx, "Revert Change");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-peek-undo").is_none());
+    click(&mut vcx, "Revert Change");
+    click(&mut vcx, "change-peek-undo");
+    shown(&mut vcx, "change-peek-2", false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), text("top\n", &[10]));
+    wait_until(&mut vcx, "the undone line under the same cursor", |vcx| {
+        vcx.simulate_keystrokes("shift-down");
+        vcx.simulate_keystrokes(CHORDS.1);
+        vcx.simulate_keystrokes("left");
+        vcx.read_from_clipboard().and_then(|item| item.text()) == Some("line 20\n".into())
+    });
+    let _ = fs::remove_dir_all(&base);
+}

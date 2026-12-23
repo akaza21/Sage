@@ -3,6 +3,9 @@
 //! Subscribes directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates, so
 //! cursor moves do not fan out through `WorkbenchState::notify()`.
 
+mod change_marks;
+mod change_peek;
+mod change_peek_view;
 mod close_question;
 mod code_document;
 mod code_tab;
@@ -11,6 +14,7 @@ mod code_tab_find;
 mod code_tab_find_view;
 mod code_tab_follow;
 mod code_tab_io;
+mod code_tab_keys;
 mod code_tab_place;
 mod code_tab_sync;
 mod diff_blocks;
@@ -75,8 +79,8 @@ use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
-pub(crate) use self::code_tab::{FindInFile, GoToLine, GoToSymbol, ReplaceInFile, SaveFile};
 pub use self::code_tab_io::resolve_post_save_dirty;
+pub(crate) use self::code_tab_keys::{FindInFile, GoToLine, GoToSymbol, ReplaceInFile, SaveFile};
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::frame::PANEL_DEFAULT_HEIGHT_PX;

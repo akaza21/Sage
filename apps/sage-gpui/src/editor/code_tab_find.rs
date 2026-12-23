@@ -12,9 +12,8 @@ use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::state::WorkbenchState;
 
-use super::code_tab::{
-    CodeTabView, FindInFile, FindNext, FindPrevious, ReplaceAllInFile, ReplaceInFile,
-};
+use super::code_tab::CodeTabView;
+use super::code_tab_keys::{FindInFile, FindNext, FindPrevious, ReplaceAllInFile, ReplaceInFile};
 
 pub(super) const MAX_FIND_MATCHES: usize = 5_000;
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
