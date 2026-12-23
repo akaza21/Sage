@@ -251,6 +251,7 @@ impl WorkbenchState {
         let sidebar_enrichment = runtime.sidebar_enrichment();
         let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
+        let restored_drafts = settings.take_unsent_text().unwrap_or_default();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
@@ -363,7 +364,7 @@ impl WorkbenchState {
             queued_prompts: HashMap::new(),
             composer_context_chips: HashMap::new(),
             composer_attachments: HashMap::new(),
-            restored_drafts: HashMap::new(),
+            restored_drafts,
             last_send_errors: HashMap::new(),
             projection_revision: 0,
             artifacts_revision: 0,

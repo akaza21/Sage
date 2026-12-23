@@ -235,7 +235,7 @@ impl Notch {
         self.reply
             .update(cx, |reply, cx| reply.set_value("", window, cx));
         self.state
-            .update(cx, |state, cx| state.keep_unsent_text(chat, text, cx));
+            .update(cx, |state, cx| state.return_typed_text(chat, text, cx));
     }
 
     pub(super) fn on_key_down(

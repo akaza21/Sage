@@ -141,7 +141,7 @@ impl Notch {
         let unsent: Vec<_> = self.kept_replies.extract_if(ended).collect();
         for (_, reply) in unsent {
             self.state.update(cx, |state, cx| {
-                state.keep_unsent_text(reply.chat, reply.text, cx);
+                state.return_typed_text(reply.chat, reply.text, cx);
             });
         }
         fresh

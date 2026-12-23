@@ -39,6 +39,7 @@ mod title_preferences;
 pub(crate) mod transcript_display;
 mod tray_preferences;
 pub(crate) mod ui_appearance;
+mod unsent_text;
 pub(crate) mod voice_preferences;
 pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
@@ -136,6 +137,7 @@ impl SettingsStore {
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
+            unsent_text::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the
             // never-wired Overview section prefs and per-chat open state (now `agent_panel_preferences`).

@@ -246,6 +246,20 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn return_typed_text(
+        &mut self,
+        chat_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "The reply you typed is waiting in the chat's text box.",
+            false,
+        );
+        cx.notify();
+    }
+
     pub(crate) fn keep_unsent_text(
         &mut self,
         chat_id: String,

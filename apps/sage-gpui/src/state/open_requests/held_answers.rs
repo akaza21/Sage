@@ -119,13 +119,25 @@ impl WorkbenchState {
 
     pub fn send_held_answers_before_quit(&mut self) {
         for held in std::mem::take(&mut self.open_requests.held) {
-            if let Some(target) = PermissionTarget::from_item(&held.request.item)
-                && let Err(error) = self
-                    .runtime
-                    .resolve_permission(target.intent(held.decision))
-            {
-                tracing::warn!(%error, "an answer could not be sent before closing");
+            let Some(target) = PermissionTarget::from_item(&held.request.item) else {
+                continue;
+            };
+            let typed = held.typed_text().map(str::to_owned);
+            let answer = target.intent(held.decision);
+            let unsent = match self.runtime.resolve_permission(answer) {
+                Ok(_) => held.follow_up,
+                Err(error) => {
+                    tracing::warn!(%error, "an answer could not be sent before closing");
+                    typed
+                }
+            };
+            if let Some(text) = unsent {
+                self.merge_restored_draft(target.chat_id.as_str().to_owned(), text);
             }
+        }
+        let settings = self.runtime.settings();
+        if let Err(error) = settings.save_unsent_text(&self.restored_drafts) {
+            tracing::warn!(%error, "unsent text could not be saved before closing");
         }
     }
 }

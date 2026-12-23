@@ -256,7 +256,7 @@ impl Notch {
                     .bg(palette.hairline_strong)
                     .with_animation(
                         ("notch-time-left", self.layer.seq),
-                        Animation::new(ANSWER_HOLD).with_max_fps(30.0),
+                        Animation::new(ANSWER_HOLD).with_max_fps(10.0),
                         |bar, time| bar.w(relative(1.0 - time)),
                     ),
             );

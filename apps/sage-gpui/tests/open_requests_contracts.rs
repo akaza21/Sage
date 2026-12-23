@@ -280,6 +280,9 @@ fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
         assert!(hold(s, cx));
         s.send_held_answers_before_quit();
         assert!(s.open_requests.held().is_empty());
+        let reopened = WorkbenchState::new(s.runtime.clone());
+        assert_eq!(reopened.restored_drafts, s.restored_drafts);
+        assert_eq!(s.restored_drafts[&approval], "Use pnpm\n\nUse pnpm");
         assert!(s.undo_answer(id, cx).is_none());
         assert!(hold(s, cx));
         s.runtime
@@ -709,4 +712,6 @@ fn a_reply_put_aside_returns_to_the_chat_when_its_request_ends(cx: &mut TestAppC
     bench.play(SETTLED);
     bench.end_first_request();
     assert_eq!(bench.draft(0), "use");
+    let toast = bench.state.read_with(bench.vcx, |s, _| s.toasts[0].clone());
+    assert!(!toast.is_error, "nobody tried to send it");
 }
