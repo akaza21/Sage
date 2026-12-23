@@ -2,7 +2,9 @@ use gpui::{Context, ScrollHandle};
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::{Peek, PeekEvent};
-use crate::requests::{IGNORE_ANSWERS, RequestCard, RequestChoice, allows, answer_tick, is_cut};
+use crate::requests::{
+    IGNORE_ANSWERS, RequestCard, RequestChoice, allows, answer_tick, is_cut, lasts,
+};
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -55,12 +57,25 @@ impl Peek {
             self.asked_at = cx.background_executor().now();
             return;
         };
+        if by_number && lasts(&choice.decision) {
+            self.selected = Some(index);
+            return;
+        }
+        self.selected = None;
         self.picked = Some((index, choice, by_number));
         let tick = answer_tick(by_number, cx);
         self.pick_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(tick).await;
             let _ = this.update(cx, Self::hold_picked);
         }));
+    }
+
+    pub(in super::super) fn take_selected(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        let selected = self.selected.take();
+        if selected.is_some() {
+            cx.notify();
+        }
+        selected
     }
 
     pub(super) fn hold_picked(&mut self, cx: &mut Context<Self>) {

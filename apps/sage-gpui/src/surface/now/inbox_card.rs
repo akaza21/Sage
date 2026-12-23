@@ -18,8 +18,7 @@ use sage_acp_store::ItemContent;
 use super::model::InboxItem;
 use super::thread_rows::open_thread;
 use crate::agent::{SummaryBox, build_user_input_answers};
-use crate::requests::{IGNORE_ANSWERS, answer_tick};
-use crate::requests::{allows, typed_answer};
+use crate::requests::{IGNORE_ANSWERS, allows, answer_tick, lasts, typed_answer};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
@@ -52,6 +51,7 @@ pub(super) struct InboxCard {
     reply: Entity<InputState>,
     shown_at: Instant,
     turns_in_front: usize,
+    pub(super) selected: Option<usize>,
     chosen: Option<usize>,
     handled: bool,
     pub(super) shows_numbers: bool,
@@ -175,6 +175,7 @@ impl InboxCard {
             reply,
             shown_at: cx.background_executor().now(),
             turns_in_front: 0,
+            selected: None,
             chosen: None,
             handled: false,
             shows_numbers: true,
@@ -187,6 +188,7 @@ impl InboxCard {
     pub(super) fn update_item(&mut self, item: &InboxItem, cx: &mut Context<Self>) {
         if self.item != *item {
             self.choices = choices(item);
+            self.selected = None;
             self.summary = SummaryBox::default();
             self.item = item.clone();
             cx.notify();
@@ -197,6 +199,7 @@ impl InboxCard {
         self.shown_at = cx.background_executor().now();
         self.turns_in_front = self.turns_in_front.wrapping_add(1);
         self.handled = false;
+        self.selected = None;
         self.summary = SummaryBox::default();
         self.shows_numbers = shows_numbers;
         cx.notify();
@@ -224,7 +227,10 @@ impl InboxCard {
     }
 
     pub(super) fn is_in_use(&self, window: &Window, cx: &App) -> bool {
-        self.hovered || self.has_focus(window, cx) || self.unsent_reply(cx).is_some()
+        self.hovered
+            || self.selected.is_some()
+            || self.has_focus(window, cx)
+            || self.unsent_reply(cx).is_some()
     }
 
     pub(super) fn unsent_reply(&self, cx: &App) -> Option<(String, String)> {
@@ -258,6 +264,14 @@ impl InboxCard {
         }
     }
 
+    pub(super) fn take_selected(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        let selected = self.selected.take();
+        if selected.is_some() {
+            cx.notify();
+        }
+        selected
+    }
+
     pub(super) fn choose(&mut self, index: usize, by_number: bool, cx: &mut Context<Self>) {
         if !self.takes_answers(cx) {
             return;
@@ -269,6 +283,11 @@ impl InboxCard {
         else {
             return;
         };
+        if by_number && matches!(&action, Action::Decide(decision) if lasts(decision)) {
+            self.selected = Some(index);
+            return cx.notify();
+        }
+        self.selected = None;
         let decision = match action {
             Action::Decide(decision) => Ok(decision),
             Action::SubmitForm => self.form_answers(cx),

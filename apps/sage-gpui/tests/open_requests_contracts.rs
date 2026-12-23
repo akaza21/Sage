@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
+const LASTING: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once","allow_always"],"alwaysAllowScopes":[]}}"#;
 const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
 const RESULT: &str = r#"{"kind":"text","payload":{"text":"All tests pass"}}"#;
@@ -1549,6 +1550,49 @@ fn only_a_number_on_its_own_answers_in_the_notch_and_peek(cx: &mut TestAppContex
             assert_eq!(bench.held(), answers, "{typed} after {open}");
             let refused = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
             assert_eq!(refused, 0, "{typed} after {open} was sent");
+        }
+    }
+}
+
+const SELECTED_THEN_CONFIRMED: [(&str, bool, usize); 6] = [
+    ("2", true, 0),
+    ("m", false, 0),
+    ("2", true, 0),
+    ("shift-m", false, 0),
+    ("2", true, 0),
+    ("enter", false, 1),
+];
+
+#[gpui::test]
+fn a_number_only_selects_a_lasting_answer_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[LASTING]);
+    for (typed, selected, answers) in SELECTED_THEN_CONFIRMED {
+        now.settle(400);
+        now.press(typed);
+        now.settle(400);
+        assert_eq!(now.shows("confirm-with-enter"), selected, "{typed}");
+        assert_eq!(now.held().len(), answers, "{typed}");
+    }
+    assert_eq!(now.held()[0].1, PermissionDecision::ALLOW_ALWAYS);
+}
+
+#[gpui::test]
+fn a_number_only_selects_a_lasting_answer_in_the_notch_and_peek(cx: &mut TestAppContext) {
+    for open in [label("cmd-i", "ctrl-i"), "home space"] {
+        let mut bench = open_notch(cx, SurfacePage::Threads);
+        bench.ask(0, LASTING);
+        bench.play(SETTLED);
+        bench.press(open);
+        for (typed, selected, answers) in SELECTED_THEN_CONFIRMED {
+            bench.play(SETTLED);
+            bench.press(typed);
+            bench.play(Duration::from_millis(400));
+            let shown = bench.shows("confirm-with-enter");
+            assert_eq!(
+                (shown, bench.held()),
+                (selected, answers),
+                "{typed} after {open}"
+            );
         }
     }
 }

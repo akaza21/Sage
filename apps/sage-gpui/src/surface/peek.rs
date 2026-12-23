@@ -39,6 +39,7 @@ pub(super) struct Peek {
     can_step: [bool; 2],
     shown_at: Instant,
     asked_at: Instant,
+    selected: Option<usize>,
     picked: Option<(usize, RequestChoice, bool)>,
     pick_task: Option<Task<()>>,
     reply: Entity<TextareaState>,
@@ -92,6 +93,7 @@ impl Peek {
             can_step: [false; 2],
             shown_at: now,
             asked_at: now,
+            selected: None,
             picked: None,
             pick_task: None,
             reply,
@@ -328,7 +330,8 @@ impl Peek {
         }
         if before.and_then(Shown::request_id) != shown.request_id() || before.is_none() {
             self.asked_at = cx.background_executor().now();
-            (self.picked, self.pick_task, self.reply_error) = (None, None, None);
+            (self.selected, self.picked) = (None, None);
+            (self.pick_task, self.reply_error) = (None, None);
             self.reading.start_question();
         }
         let chats = shown.chat_ids.clone();
