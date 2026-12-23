@@ -1,12 +1,10 @@
 //! Resolved permission/answer pills, pending approval counting, and question URL banner.
 
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
-    prelude::FluentBuilder as _, px,
+    AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest, UserInputUrl};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
@@ -33,15 +31,19 @@ pub(super) fn pending_question_for_chat(
     chat_id
         .and_then(|id| s.chat_pages.get(id))
         .and_then(latest_pending_permission_item)
-        .and_then(|item| match &item.content {
-            ItemContent::PermissionRequest {
-                user_input: Some(req),
-                ..
-            } if !req.is_confirmation() => {
-                Some(((**req).clone(), PermissionTarget::from_item(item)?))
-            }
-            _ => None,
-        })
+        .and_then(pending_question)
+}
+
+pub(super) fn pending_question(
+    item: &ItemProjection,
+) -> Option<(UserInputRequest, PermissionTarget)> {
+    match &item.content {
+        ItemContent::PermissionRequest {
+            user_input: Some(req),
+            ..
+        } if !req.is_confirmation() => Some(((**req).clone(), PermissionTarget::from_item(item)?)),
+        _ => None,
+    }
 }
 
 pub(super) fn format_resolved_answers(
@@ -264,136 +266,5 @@ pub(crate) fn render_question_url_row(
                     url.url.as_str()
                 )),
         )
-        .into_any_element()
-}
-
-/// Renders a crisp Linear-style keyboard shortcut keycap (`1`, `2`, `3`, ...).
-pub(super) fn render_kbd_badge(
-    label: impl Into<SharedString>,
-    palette: &SagePalette,
-) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .min_w(px(18.0))
-        .h(px(18.0))
-        .px(px(4.5))
-        .rounded(px(4.0))
-        .bg(palette.fill_soft)
-        .border_1()
-        .border_color(palette.hairline)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.text_muted)
-        .child(label.into())
-        .into_any_element()
-}
-
-/// Renders Linear's calm ghost/outline secondary button (`Skip`, `Dismiss`, `Cancel`).
-pub(super) fn render_secondary_action_button(
-    id: String,
-    label: &'static str,
-    palette: &SagePalette,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let hover_bg = palette.row_hover;
-    let hover_border = palette.hairline_strong;
-    let hover_text = palette.text_primary;
-    div()
-        .id(SharedString::from(id))
-        .h(px(28.0))
-        .px(px(11.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(palette.hairline)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.text_secondary)
-        .hover(move |s| {
-            s.bg(hover_bg)
-                .border_color(hover_border)
-                .text_color(hover_text)
-        })
-        .on_click(move |_, win, cx| {
-            cx.stop_propagation();
-            on_click(win, cx);
-        })
-        .child(label)
-        .into_any_element()
-}
-
-/// Renders Linear's refined primary action button with bundled SVG icon (never unicode `↵`).
-pub(super) fn render_primary_submit_button(
-    id: String,
-    label: &'static str,
-    icon: Option<AssetIcon>,
-    palette: &SagePalette,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let sheen = if palette.is_dark {
-        hsla(0.0, 0.0, 1.0, 0.12)
-    } else {
-        hsla(0.0, 0.0, 0.0, 0.12)
-    };
-    let accent_hover = palette.accent_hover;
-    let text_inverse = palette.text_inverse;
-    let is_return_key = icon == Some(AssetIcon::CornerDownLeft);
-    h_flex()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id)
-        .h(px(28.0))
-        .pl(px(12.0))
-        .pr(px(if is_return_key { 8.0 } else { 12.0 }))
-        .gap(px(6.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .bg(palette.accent)
-        .border_1()
-        .border_color(sheen)
-        .cursor_pointer()
-        .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(text_inverse)
-        .hover(move |s| s.bg(accent_hover))
-        .on_click(move |_, win, cx| {
-            cx.stop_propagation();
-            on_click(win, cx);
-        })
-        .child(label)
-        .when_some(icon, |btn, ic| {
-            if is_return_key {
-                btn.child(
-                    h_flex()
-                        .h(px(18.0))
-                        .px(px(4.0))
-                        .rounded(px(4.0))
-                        .bg(hsla(0.0, 0.0, 1.0, 0.14))
-                        .border_1()
-                        .border_color(hsla(0.0, 0.0, 1.0, 0.12))
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new(ic)
-                                .size(px(12.0))
-                                .text_color(text_inverse)
-                                .opacity(0.88),
-                        ),
-                )
-            } else {
-                btn.child(
-                    Icon::new(ic)
-                        .size(px(12.0))
-                        .text_color(text_inverse)
-                        .opacity(0.85),
-                )
-            }
-        })
         .into_any_element()
 }

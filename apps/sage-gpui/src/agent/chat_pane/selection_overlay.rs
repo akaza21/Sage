@@ -353,9 +353,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
     .child(scroll_area);
     div()
         .relative()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .size_full()
         .child(tracker)
         .child(scoped)
         .when_some(popover, |d, pop| d.child(pop))

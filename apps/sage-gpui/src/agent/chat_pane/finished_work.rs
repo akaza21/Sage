@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    App, Div, Entity, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -69,6 +69,16 @@ impl TurnReview {
             s.open_right_pane_lens(RightPaneLens::Changes, cx);
         });
     }
+}
+
+pub(super) fn centered_turn_slot(child: impl IntoElement) -> Div {
+    div()
+        .flex_shrink_0()
+        .w_full()
+        .max_w(px(744.0))
+        .mx_auto()
+        .px(px(16.0))
+        .child(child)
 }
 
 pub(super) fn render_finished_work(
