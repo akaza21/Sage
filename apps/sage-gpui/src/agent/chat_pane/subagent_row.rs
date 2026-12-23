@@ -293,7 +293,7 @@ pub(super) fn render_subagent_row(
                         .text_color(if props.is_followup {
                             palette.text_muted
                         } else {
-                            palette.text_secondary
+                            palette.text_primary
                         })
                         .child(props.role_label.clone().into_owned()),
                 )
