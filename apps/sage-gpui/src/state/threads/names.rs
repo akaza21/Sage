@@ -10,11 +10,6 @@ impl WorkbenchState {
         self.thread_list().row_of_chat(chat_id)
     }
 
-    pub(in crate::state) fn is_side_chat(&self, chat_id: &str) -> bool {
-        self.thread_of_chat(chat_id)
-            .is_some_and(|row| row.side_chats.iter().any(|side| side.chat_id == chat_id))
-    }
-
     pub fn shown_chat_title(&self, chat_id: &str) -> String {
         let listed = || {
             let row = self.thread_of_chat(chat_id)?;

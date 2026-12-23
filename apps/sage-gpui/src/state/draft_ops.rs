@@ -5,7 +5,7 @@ use gpui::Context;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOption};
 use sage_domain::project::AgentRailChat;
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::NewChatDefaults;
+use sage_workbench_store::{NewChatDefaults, SideChatStore as _};
 
 use super::{ChatComposerSelection, DRAFT_CHAT_KEY, WorkbenchState};
 
@@ -185,13 +185,18 @@ impl WorkbenchState {
             .is_some_and(is_reusable_empty_rail_draft)
     }
 
+    fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
+        let main_chat = self.runtime.database().main_chat_of(project_id, chat_id);
+        !matches!(main_chat, Ok(None))
+    }
+
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {
         let mut best: Option<(i64, String, String)> = None;
         for proj in &self.unscoped_chats {
             for chat in &proj.rail_chats {
                 if self.done_chat_ids.contains(&chat.id)
                     || !is_reusable_empty_rail_draft(chat)
-                    || self.is_side_chat(&chat.id)
+                    || self.belongs_to_a_thread(&proj.id, &chat.id)
                 {
                     continue;
                 }
@@ -232,9 +237,13 @@ impl WorkbenchState {
 
     fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         if self.is_active_project_private()
+            && let Some(pid) = self
+                .active_project
+                .as_ref()
+                .map(|project| project.id.clone())
             && let Some(cid) = self.active_chat_id.clone()
             && self.is_unstarted_draft_chat(&cid)
-            && !self.is_side_chat(&cid)
+            && !self.belongs_to_a_thread(&pid, &cid)
         {
             self.subagent_stack.clear();
             self.return_thread = None;

@@ -992,17 +992,16 @@ fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
     let renamed = bench.rt.rename_chat(&private, &main_chat, "Plan a trip");
     renamed.unwrap();
     let side_thread = bench.rt.create_side_thread(&private, &main_chat).unwrap();
-    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
-    bench.chat_changed(&private, &main_chat);
-
-    for opened in [&side_thread, &main_chat] {
-        let new_chat = bench.state.update(bench.vcx, |s, cx| {
-            s.select_chat_in_project(&private, opened.clone(), cx);
-            s.create_projectless_new_chat(cx);
-            s.active_chat_id.clone().unwrap()
-        });
-        assert!(new_chat != side_thread && new_chat != main_chat);
-    }
+    let state_rt = bench.rt.clone();
+    let state = bench.vcx.new(|_| WorkbenchState::new(state_rt));
+    let new_chat = state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.select_chat_in_project(&private, side_thread.clone(), cx);
+        assert!(!s.thread_list().loaded());
+        s.create_projectless_new_chat(cx);
+        s.active_chat_id.clone().unwrap()
+    });
+    assert!(new_chat != side_thread && new_chat != main_chat);
 }
 
 #[gpui::test]
