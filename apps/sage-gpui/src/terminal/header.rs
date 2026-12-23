@@ -188,6 +188,7 @@ fn render_terminal_actions(
             row.child(
                 h_flex()
                     .id("term-other-projects-btn")
+                    .debug_selector(|| "term-other-projects-btn".to_owned())
                     .h(px(20.0))
                     .px(px(6.0))
                     .rounded(px(5.0))

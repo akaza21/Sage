@@ -116,6 +116,7 @@ pub(super) fn render_other_projects_popover(
                         .xsmall()
                         .compact()
                         .label("Close all")
+                        .tab_stop(false)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_all_other_project_tabs(cx);
                         })),

@@ -42,7 +42,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     let projects = rt.bootstrap().unwrap().projects;
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
-        (s.projects, s.active_project, s.window_mode) = (projects, Some(a), Editor);
+        (s.projects, s.active_project, s.window_mode) = (projects, Some(a.clone()), Editor);
         s.terminal_open = true;
         s
     });
@@ -87,6 +87,24 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
         2,
         "agent shell outlives an editor round trip",
     );
+    state.update(vcx, |s, cx| s.set_window_mode(Editor, cx));
+    settle(vcx);
+    let new = vcx.debug_bounds("term-new-session").unwrap();
+    vcx.simulate_click(new.center(), Modifiers::default());
+    step(vcx, None, 3, "a second shell in the project");
+    state.update(vcx, |s, cx| {
+        s.active_project = Some(a);
+        cx.notify();
+    });
+    settle(vcx);
+    let menu = vcx.debug_bounds("term-other-projects-btn").unwrap();
+    vcx.simulate_click(menu.center(), Modifiers::default());
+    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    settle(vcx);
+    step(vcx, None, 2, "the menu's first key press closes one shell");
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
