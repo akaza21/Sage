@@ -3,6 +3,7 @@
 mod file_changes;
 mod replace;
 mod search;
+mod unsaved_text;
 
 pub use self::search::{FileQuery, next_file_search};
 
@@ -17,8 +18,8 @@ use sage_domain::editor::{
 use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
-    EditorPersistence, SaveFormatOptions, discard_document, open_document, rebase_buffer,
-    revert_document, save_document, snapshot_buffer,
+    EditorPersistence, SaveFormatOptions, open_document, rebase_buffer, save_document,
+    snapshot_buffer,
 };
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
@@ -319,27 +320,6 @@ impl BackendRuntime {
         }
         let saved = save_document(&store, &workspace, resource);
         self.after_workspace_edit(project_id, saved)
-    }
-
-    pub fn discard_editor_document(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-    ) -> AppResult<EditorDocument> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let store = DbEditorStore(&self.inner.database);
-        revert_document(&store, &workspace, resource)
-    }
-
-    pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        if let Ok(workspace) = self.workspace_for_root(project_id, &resource.root_id) {
-            let store = DbEditorStore(&self.inner.database);
-            discard_document(&store, &workspace, resource).map(drop)
-        } else {
-            self.inner
-                .database
-                .delete_editor_buffer(project_id, resource)
-        }
     }
 }
 

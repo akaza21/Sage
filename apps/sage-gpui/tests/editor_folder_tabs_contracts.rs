@@ -589,6 +589,62 @@ fn the_keyboard_is_back_in_the_file_after_other_levels_menus_and_the_status_bar(
 }
 
 #[gpui::test]
+fn typed_text_outlasts_a_crash_until_it_is_saved_undone_or_given_up(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    let stored = |name| {
+        let document = rt.open_editor_document(&api.project_id, &api.file(name));
+        document.unwrap().buffer.content
+    };
+    let is_stored = || {
+        let files = rt.database().unsaved_editor_files(&api.project_id);
+        !files.unwrap().is_empty()
+    };
+    let pass = |vcx: &mut VisualTestContext, millis| {
+        vcx.executor().advance_clock(Duration::from_millis(millis));
+        settle(vcx);
+    };
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("home a", &mut vcx);
+    pass(&mut vcx, 900);
+    assert!(!is_stored());
+    pass(&mut vcx, 200);
+    wait_until(&mut vcx, "a copy", |_| stored("one.txt") == "one\na");
+    vcx.simulate_keystrokes("backspace");
+    wait_until(&mut vcx, "no copy of saved text", |_| !is_stored());
+    for _ in 0..6 {
+        vcx.simulate_keystrokes("b");
+        pass(&mut vcx, 900);
+    }
+    wait_until(&mut vcx, "a copy while typing", |_| is_stored());
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the save", |_| !is_stored());
+    vcx.simulate_keystrokes("c");
+    fs::write(api.path.join("one.txt"), "changed\n").unwrap();
+    pass(&mut vcx, 1000);
+    wait_until(&mut vcx, "the last copy", |_| is_stored());
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    let settings = rt.settings();
+    settings.clear_editor_open_tabs(&api.project_id).unwrap();
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    let conflict = "code-overwrite-disk";
+    wait_until(&mut vcx, conflict, |vcx| {
+        vcx.debug_bounds(conflict).is_some()
+    });
+    assert_eq!(copied_text(&mut vcx), "one\nbbbbbbc");
+    assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
+    vcx.simulate_keystrokes("d");
+    vcx.update(|window, cx| {
+        sage_gpui::shell::close_guard::handle_explicit_quit(&state, window, cx);
+    });
+    settle(&mut vcx);
+    click("confirm-quit-stop", &mut vcx);
+    pass(&mut vcx, 5000);
+    assert!(!is_stored());
+}
+
+#[gpui::test]
 fn one_file_on_both_sides_has_one_text(cx: &mut TestAppContext) {
     let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
     let saved = || fs::read_to_string(api.path.join("one.txt")).unwrap();

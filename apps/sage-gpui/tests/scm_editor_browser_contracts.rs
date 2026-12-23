@@ -291,7 +291,7 @@ fn in_flight_edit_preserves_dirty_and_conflict_overwrite_rebases_disk() {
         .rebase_and_save_editor_document(
             &project.id,
             &res,
-            conflict.document.base,
+            conflict.document.disk,
             opened.line_ending,
             conflict.document.buffer.revision + 1,
             "fn v() -> u32 { 3 /* mine */ }\n".into(),

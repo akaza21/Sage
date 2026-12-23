@@ -40,7 +40,7 @@ impl CodeDocument {
                     let baseline = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)
-                            .map(|f| f.content)
+                            .map(|f| f.content.replace("\r\n", "\n"))
                             .unwrap_or_default()
                     } else {
                         doc.buffer.content.clone()
@@ -61,6 +61,7 @@ impl CodeDocument {
                         view.doc_base = Some(doc.base);
                         view.doc_line_ending = doc.line_ending;
                         view.doc_revision = doc.buffer.revision;
+                        view.copy.loaded(doc.buffer.revision, doc.dirty);
                         view.dirty = doc.dirty;
                         view.load_error = None;
                         view.replace_text(doc.buffer.content, cx);
@@ -142,7 +143,7 @@ impl CodeDocument {
         let content = self.text.to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
-        let next_revision = self.doc_revision + 1;
+        let next_revision = self.copy.next_revision();
         let resource = self.resource.clone();
         let saved_to = resource.clone();
         self.saving = true;
@@ -191,7 +192,9 @@ impl CodeDocument {
                     view.save(next_save.map_or(reason, |next| next.max(reason)), cx);
                     return;
                 }
+                view.copy.exists = !is_saved;
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
+                view.keep_copy_soon(cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
                     && (view.dirty || next > reason)
                 {
@@ -203,7 +206,8 @@ impl CodeDocument {
         cx.notify();
     }
 
-    pub(super) fn forget_stored_text(&self, resource: ResourceRef, cx: &mut Context<Self>) {
+    pub(super) fn forget_stored_text(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.copy.next_revision();
         let (pid, runtime) = self.project_and_runtime(cx);
         cx.background_executor()
             .spawn(async move {
@@ -293,6 +297,7 @@ impl CodeDocument {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.confirm_revert = false;
+        self.copy.next_revision();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -322,6 +327,7 @@ impl CodeDocument {
                         view.conflict_disk = None;
                         view.conflict_message = None;
                         view.dirty = false;
+                        view.copy.exists = false;
                         view.sync_tab_dirty(false, cx);
                         view.replace_text(doc.buffer.content, cx);
                         view.refresh_git_gutter(cx);
@@ -335,6 +341,7 @@ impl CodeDocument {
 
     pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.auto_save_task = None;
+        self.copy.next_revision();
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -357,7 +364,10 @@ impl CodeDocument {
         }));
     }
 
-    fn project_and_runtime(&self, cx: &Context<Self>) -> (String, crate::runtime::BackendRuntime) {
+    pub(super) fn project_and_runtime(
+        &self,
+        cx: &Context<Self>,
+    ) -> (String, crate::runtime::BackendRuntime) {
         (self.project_id.clone(), self.state.read(cx).runtime.clone())
     }
 }
