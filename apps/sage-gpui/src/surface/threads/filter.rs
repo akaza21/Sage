@@ -34,6 +34,10 @@ impl ThreadFilter {
         }
     }
 
+    pub(super) fn from_label(label: &str) -> Option<Self> {
+        Self::EACH.into_iter().find(|each| each.label() == label)
+    }
+
     pub(super) const fn selector(self) -> &'static str {
         match self {
             Self::Open => "threads-filter-open",
@@ -69,6 +73,22 @@ pub(in crate::surface) enum ProjectFilter {
 }
 
 impl ProjectFilter {
+    pub(super) fn from_saved(saved: Option<&str>) -> Self {
+        match saved {
+            None => Self::All,
+            Some("") => Self::NoProject,
+            Some(id) => Self::Project(id.to_owned()),
+        }
+    }
+
+    pub(super) fn to_saved(&self) -> Option<String> {
+        match self {
+            Self::All => None,
+            Self::NoProject => Some(String::new()),
+            Self::Project(id) => Some(id.clone()),
+        }
+    }
+
     pub(super) fn shows(&self, thread: &ListedThread) -> bool {
         match self {
             Self::All => true,
@@ -78,6 +98,6 @@ impl ProjectFilter {
     }
 }
 
-pub(super) fn project_label(thread: &ListedThread) -> &str {
+pub(in crate::surface) fn project_label(thread: &ListedThread) -> &str {
     thread.project_name.as_deref().unwrap_or("No project")
 }

@@ -2,12 +2,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
-use super::super::rail::rail_width;
+use super::super::peek::width_beside_page;
+use super::super::{FRAME_PAD_PX, rail::rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
 use super::layout::Layout;
@@ -33,7 +35,9 @@ impl ThreadsPage {
         }
         cx.defer_in(window, |this, window, cx| {
             let overlay: Option<ActiveOverlay> = this.state.read(cx).overlay;
-            if overlay.is_none() && !this.search_focused(window, cx) {
+            let typing =
+                this.search_focused(window, cx) || this.peek.read(cx).is_typing(window, cx);
+            if overlay.is_none() && !typing {
                 window.focus(&this.list_focus, cx);
             }
         });
@@ -164,10 +168,12 @@ impl Render for ThreadsPage {
         let layout = Layout::of_width(width);
         let bounds = Rc::clone(&self.bounds);
         v_flex()
+            .id("surface-page-threads")
             .debug_selector(|| "surface-page-threads".to_owned())
             .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_click(cx.listener(|this, _, window, cx| this.close_peek(window, cx)))
             .child(bounds_tracker(bounds))
             .child(
                 v_flex()
@@ -179,12 +185,19 @@ impl Render for ThreadsPage {
                     .map(|page| {
                         if self.table.items.is_empty() {
                             page.child(self.render_nothing(palette, cx))
+                        } else if self.board.shown {
+                            let inner = width - FRAME_PAD_PX - 2.0 - 2.0 * layout.inset();
+                            let viewport = f32::from(window.viewport_size().width);
+                            let peek = self.peeked(cx).and_then(|_| width_beside_page(viewport));
+                            page.child(self.render_board(layout, inner, peek.unwrap_or(0.0), cx))
+                                .child(self.render_footer(palette, cx))
                         } else {
                             page.child(self.render_table(layout, palette, cx))
                                 .child(self.render_footer(palette, cx))
                         }
                     }),
             )
+            .child(self.peek.clone())
             .children(self.render_menu(&palette, window, cx))
     }
 }

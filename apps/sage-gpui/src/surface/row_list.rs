@@ -359,13 +359,13 @@ impl RowList {
 }
 
 pub(super) fn selectable_row(
-    id: String,
+    id: impl Into<SharedString>,
     height: f32,
     selected: bool,
     focused: bool,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    let id = SharedString::from(id);
+    let id = id.into();
     let selector = id.clone();
     h_flex()
         .id(id.clone())

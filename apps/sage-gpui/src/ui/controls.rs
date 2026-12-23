@@ -278,3 +278,24 @@ pub fn confirm_buttons(
                 }),
         )
 }
+
+pub fn text_button(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let (hover, text) = (palette.row_selected, text.into());
+    h_flex()
+        .id(id)
+        .flex_shrink_0()
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(move |button| button.bg(hover))
+        .role(Role::Button)
+        .aria_label(text.clone())
+        .font_medium()
+        .text_color(palette.text_primary)
+        .child(text)
+}

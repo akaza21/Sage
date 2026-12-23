@@ -8,6 +8,7 @@ use super::super::thread_menu::{
     MENU_EDGE, MENU_ROW_H, MENU_W, PageMenu, THREAD_MENU_SIZE, menu_item, thread_menu,
 };
 use super::ThreadsPage;
+use super::board::Grouping;
 use super::filter::ProjectFilter;
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, popover_surface,
@@ -19,6 +20,8 @@ const MAX_PROJECTS_H: f32 = 300.0;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum OpenMenu {
+    SavedViews,
+    Grouping,
     Projects,
     Thread {
         thread_id: String,
@@ -27,8 +30,10 @@ pub(super) enum OpenMenu {
 }
 
 impl OpenMenu {
-    fn popover_id(&self) -> String {
+    pub(super) fn popover_id(&self) -> String {
         match self {
+            Self::SavedViews => "threads-pop-saved-views".to_owned(),
+            Self::Grouping => "threads-pop-grouping".to_owned(),
             Self::Projects => "threads-pop-projects".to_owned(),
             Self::Thread { thread_id, .. } => format!("threads-pop-{thread_id}"),
         }
@@ -93,6 +98,19 @@ impl ThreadsPage {
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let (content, height, anchor) = match menu {
+            OpenMenu::SavedViews => {
+                return Some(self.render_saved_views(self.bounds.get()?.size, palette, window, cx));
+            }
+            OpenMenu::Grouping => {
+                let bounds = self.grouping_button.get()?;
+                (
+                    popover_surface(palette)
+                        .w(px(MENU_W))
+                        .child(self.render_grouping_rows(palette, cx)),
+                    Grouping::EACH.len() as f32 * MENU_ROW_H + MENU_EDGE,
+                    anchor_from_button_bounds(&self.grouping_button, bounds.center()),
+                )
+            }
             OpenMenu::Projects => {
                 let rows = self.table.projects.len() + 1;
                 let bounds = self.project_button.get()?;
@@ -125,6 +143,19 @@ impl ThreadsPage {
             close: Self::close_menu,
         }
         .render(content, window, cx)
+    }
+
+    fn render_grouping_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
+        let rows = Grouping::EACH.into_iter().enumerate();
+        let rows = rows.map(|(index, grouping)| {
+            let label = grouping.label();
+            let row = MenuRow::new(format!("threads-grouping-{label}"), label)
+                .checked(grouping == self.board.grouping);
+            menu_item(row, index, palette, cx, move |this, cx| {
+                this.set_grouping(grouping, cx);
+            })
+        });
+        v_flex().children(rows).into_any_element()
     }
 
     fn render_project_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {

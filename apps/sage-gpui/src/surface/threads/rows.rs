@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
-    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _,
+    IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -36,9 +36,26 @@ impl ThreadsPage {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let look = self.row_look(self.table.key(index), layout, window, cx);
+        match &self.table.items[index] {
+            Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
+            Item::Subagent { details, line, .. } => {
+                let last = line + 1 == details.subagents.len();
+                render_subagent(&details.subagents[*line], last, &look, cx)
+            }
+        }
+    }
+
+    pub(super) fn row_look(
+        &self,
+        key: &str,
+        layout: Layout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> RowLook {
         let state = self.state.read(cx);
-        let selected = self.selected.as_deref() == Some(self.table.key(index));
-        let look = RowLook {
+        let selected = self.selected.as_deref() == Some(key);
+        RowLook {
             layout,
             palette: state.palette(),
             host: state.local_device_name().to_owned().into(),
@@ -47,13 +64,6 @@ impl ThreadsPage {
             focused: selected
                 && self.list_focus.is_focused(window)
                 && window.last_input_was_keyboard(),
-        };
-        match &self.table.items[index] {
-            Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
-            Item::Subagent { details, line, .. } => {
-                let last = line + 1 == details.subagents.len();
-                render_subagent(&details.subagents[*line], last, &look, cx)
-            }
         }
     }
 
@@ -67,23 +77,12 @@ impl ThreadsPage {
         let id = &thread.row.thread.thread_id;
         let details = self.details.get(id);
         let subagents = details.map_or(&[][..], |details| &details.subagents);
-        let menu_id = id.clone();
         let place = format!("{} · {}", thread.project, look.host);
         let age = format_relative_age(Some(thread.row.thread.updated_at), look.now_ms);
         row_shell(id, THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    let at = event.position;
-                    let menu = OpenMenu::Thread {
-                        thread_id: menu_id.clone(),
-                        anchor: PopoverAnchor::Cursor(f32::from(at.x), f32::from(at.y)),
-                    };
-                    this.toggle_menu(menu, window, cx);
-                }),
-            )
+            .on_mouse_down(MouseButton::Right, thread_menu_at_pointer(id, cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -207,7 +206,7 @@ impl ThreadsPage {
         } else {
             (AssetIcon::CircleCheck, "Done")
         };
-        let (done_id, menu_id) = (id.clone(), id.clone());
+        let done_id = id.clone();
         h_flex()
             .flex_shrink_0()
             .justify_end()
@@ -217,6 +216,7 @@ impl ThreadsPage {
                     .invisible()
                     .group_hover(row_group(id), |style| style.visible())
             })
+            .child(render_peek_button(id, look, cx))
             .child(
                 row_action(
                     format!("thread-done-{id}"),
@@ -232,24 +232,65 @@ impl ThreadsPage {
                     }
                 })),
             )
-            .child(
-                row_action(
-                    format!("thread-more-{id}"),
-                    AssetIcon::Ellipsis,
-                    "More",
-                    look.selected,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, event, window, cx| {
-                    cx.stop_propagation();
-                    this.toggle_thread_menu(&menu_id, event, window, cx);
-                })),
-            )
+            .child(render_more_button(id, look, cx))
     }
 }
 
-fn row_group(key: &str) -> String {
-    format!("thread-row-{key}")
+pub(super) fn thread_menu_at_pointer(
+    thread_id: &str,
+    cx: &Context<ThreadsPage>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let thread_id = thread_id.to_owned();
+    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+        let at = event.position;
+        let menu = OpenMenu::Thread {
+            thread_id: thread_id.clone(),
+            anchor: PopoverAnchor::Cursor(f32::from(at.x), f32::from(at.y)),
+        };
+        this.toggle_menu(menu, window, cx);
+    })
+}
+
+pub(super) fn render_peek_button(
+    thread_id: &str,
+    look: &RowLook,
+    cx: &Context<ThreadsPage>,
+) -> Stateful<Div> {
+    let id = thread_id.to_owned();
+    row_action(
+        format!("thread-peek-{thread_id}"),
+        AssetIcon::Eye,
+        "Peek",
+        look.selected,
+        look.palette,
+    )
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        this.toggle_peek(&id, window, cx);
+    }))
+}
+
+pub(super) fn render_more_button(
+    thread_id: &str,
+    look: &RowLook,
+    cx: &Context<ThreadsPage>,
+) -> Stateful<Div> {
+    let id = thread_id.to_owned();
+    row_action(
+        format!("thread-more-{thread_id}"),
+        AssetIcon::Ellipsis,
+        "More",
+        look.selected,
+        look.palette,
+    )
+    .on_click(cx.listener(move |this, event, window, cx| {
+        cx.stop_propagation();
+        this.toggle_thread_menu(&id, event, window, cx);
+    }))
+}
+
+pub(super) fn row_group(key: &str) -> SharedString {
+    format!("thread-row-{key}").into()
 }
 
 pub(super) fn row_shell(
@@ -263,10 +304,9 @@ pub(super) fn row_shell(
     selectable_row(id, height, look.selected, look.focused, look.palette)
         .px(px(8.0))
         .gap(px(look.layout.columns().gap))
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if event.click_count() <= 1 {
-                this.open_item(&key, cx);
-            }
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.click_item(&key, window, cx);
         }))
 }
 

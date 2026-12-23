@@ -89,7 +89,7 @@ impl WorkbenchState {
             });
     }
 
-    fn dispatch_queued_entry(
+    pub(super) fn dispatch_queued_entry(
         &mut self,
         project_id: Option<String>,
         chat_id: String,

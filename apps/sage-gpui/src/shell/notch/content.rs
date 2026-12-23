@@ -2,17 +2,18 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 
 use super::shape::NotchRoom;
 use super::{FADE_OUT, Layer, Mode, Notch};
 use crate::platform::label;
+use crate::requests::tick;
 use crate::state::{ANSWER_HOLD, ActiveOverlay};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, Status, icon_button};
+use crate::ui::{Labeled as _, Status, text_button};
 
 const ROW_DELAY_MS: u64 = 90;
 const ROW_STEP_MS: u64 = 20;
@@ -294,49 +295,4 @@ impl Notch {
                 )
             })
     }
-}
-
-pub(super) fn tick(on_light: bool, palette: &SagePalette) -> Icon {
-    let color = if on_light {
-        palette.text_inverse
-    } else {
-        palette.success
-    };
-    Icon::new(IconName::Check)
-        .size(px(14.0))
-        .flex_shrink_0()
-        .text_color(color)
-}
-
-pub(super) fn quiet_button(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    palette: &SagePalette,
-) -> Stateful<Div> {
-    let hover = palette.row_selected;
-    icon_button(id, Icon::new(icon).size(px(14.0)), label)
-        .text_color(palette.text_secondary)
-        .hover(move |button| button.bg(hover))
-}
-
-pub(super) fn text_button(
-    id: &'static str,
-    text: impl Into<SharedString>,
-    palette: &SagePalette,
-) -> Stateful<Div> {
-    let (hover, text) = (palette.row_selected, text.into());
-    h_flex()
-        .id(id)
-        .flex_shrink_0()
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |button| button.bg(hover))
-        .role(Role::Button)
-        .aria_label(text.clone())
-        .font_medium()
-        .text_color(palette.text_primary)
-        .child(text)
 }

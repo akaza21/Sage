@@ -2,6 +2,7 @@ mod apps;
 mod archive;
 mod now;
 mod page;
+mod peek;
 mod projects;
 mod rail;
 mod recents;

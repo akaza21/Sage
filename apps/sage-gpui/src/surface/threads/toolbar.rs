@@ -1,19 +1,20 @@
 use gpui::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-    transparent_black,
+    Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::page::search_field;
 use super::ThreadsPage;
+use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
 use super::menus::OpenMenu;
 use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
-use crate::ui::icon_button;
+use crate::ui::{icon_button, segmented_bar};
 
 impl ThreadsPage {
     pub(super) fn render_header(
@@ -26,9 +27,8 @@ impl ThreadsPage {
         h_flex()
             .h(px(38.0))
             .flex_shrink_0()
-            .gap(px(16.0))
+            .gap(px(14.0))
             .items_center()
-            .justify_between()
             .child(
                 div()
                     .text_size(px(30.0))
@@ -37,6 +37,18 @@ impl ThreadsPage {
                     .text_color(palette.text_primary)
                     .child("Threads"),
             )
+            .child(
+                render_menu_button(
+                    "threads-saved-views",
+                    AssetIcon::Layers,
+                    "Saved views".into(),
+                    layout,
+                    palette,
+                )
+                .aria_label("Saved views")
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_saved_views(window, cx))),
+            )
+            .child(div().flex_1())
             .child(
                 search_field(&self.search, palette)
                     .debug_selector(|| "threads-search".to_owned())
@@ -49,6 +61,55 @@ impl ThreadsPage {
                         )
                     }),
             )
+            .child(self.render_layout_toggle(layout, palette, cx))
+    }
+
+    fn render_layout_toggle(
+        &self,
+        layout: Layout,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let choices = [
+            ("threads-as-list", "List", AssetIcon::ListTree, false),
+            ("threads-as-board", "Board", AssetIcon::Columns2, true),
+        ];
+        segmented_bar(palette)
+            .flex_shrink_0()
+            .flex_nowrap()
+            .h(px(34.0))
+            .rounded(px(9.0))
+            .children(choices.map(|(id, label, icon, board)| {
+                let active = self.board.shown == board;
+                h_flex()
+                    .id(id)
+                    .debug_selector(move || id.to_owned())
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .aria_toggled(active.into())
+                    .tab_index(0)
+                    .h_full()
+                    .px(px(10.0))
+                    .gap(px(7.0))
+                    .items_center()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_secondary)
+                    .when(active, |choice| {
+                        choice
+                            .bg(palette.row_selected)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                    })
+                    .hover(move |style| style.text_color(palette.text_primary))
+                    .focus_visible(move |style| style.border_color(palette.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_board(board, cx)))
+                    .child(Icon::new(icon).size(px(14.0)))
+                    .when(layout != Layout::Narrow, |choice| choice.child(label))
+            }))
     }
 
     pub(super) fn render_filters(
@@ -111,7 +172,31 @@ impl ThreadsPage {
                     .overflow_x_scroll()
                     .children(tabs),
             )
-            .child(self.render_project_button(layout, palette, cx))
+            .when(self.board.shown, |filters| {
+                let name = self.board.grouping.label();
+                let icon = AssetIcon::Columns2;
+                filters.child(
+                    render_menu_button("threads-grouping", icon, name.into(), layout, palette)
+                        .aria_label(format!("Columns: {name}"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_menu(OpenMenu::Grouping, window, cx);
+                        }))
+                        .child(bounds_tracker(self.grouping_button.clone())),
+                )
+            })
+            .child({
+                let name = self.table.project_name(&self.project);
+                let label = format!("Project: {name}");
+                render_menu_button("threads-project", AssetIcon::Folder, name, layout, palette)
+                    .when(self.project != ProjectFilter::All, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_menu(OpenMenu::Projects, window, cx);
+                    }))
+                    .child(bounds_tracker(self.project_button.clone()))
+            })
             .child(
                 icon_button(
                     "threads-collapse-all",
@@ -134,53 +219,6 @@ impl ThreadsPage {
             )
     }
 
-    fn render_project_button(
-        &self,
-        layout: Layout,
-        palette: SagePalette,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let name = self
-            .table
-            .projects
-            .iter()
-            .find(|(project, _)| *project == self.project)
-            .map_or_else(|| "All projects".into(), |(_, name)| name.clone());
-        h_flex()
-            .id("threads-project")
-            .debug_selector(|| "threads-project".to_owned())
-            .relative()
-            .tab_index(0)
-            .h(px(30.0))
-            .px(px(9.0))
-            .gap(px(7.0))
-            .flex_shrink_0()
-            .items_center()
-            .rounded(px(7.0))
-            .border_1()
-            .border_color(transparent_black())
-            .cursor_pointer()
-            .text_size(px(12.5))
-            .text_color(if self.project == ProjectFilter::All {
-                palette.text_secondary
-            } else {
-                palette.text_primary
-            })
-            .hover(move |style| style.bg(palette.row_hover))
-            .focus_visible(move |style| style.border_color(palette.accent))
-            .role(Role::Button)
-            .aria_label(format!("Project: {name}"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.toggle_menu(OpenMenu::Projects, window, cx);
-            }))
-            .child(bounds_tracker(self.project_button.clone()))
-            .child(Icon::new(IconName::Folder).size(px(13.0)))
-            .when(layout != Layout::Narrow, |button| {
-                button.child(div().max_w(px(180.0)).truncate().child(name))
-            })
-            .child(Icon::new(IconName::ChevronDown).size(px(12.0)))
-    }
-
     pub(super) fn render_footer(
         &self,
         palette: SagePalette,
@@ -196,11 +234,17 @@ impl ThreadsPage {
             let (first, last) = (items.first()?.thread() + 1, items.last()?.thread() + 1);
             Some(format!("{first}–{last} of {total}"))
         });
+        let range = range.filter(|_| !self.board.shown);
+        let count = self.board.shown.then(|| match total {
+            1 => "1 thread".to_owned(),
+            total => format!("{total} threads"),
+        });
         let error = self.state.read(cx).thread_list().error();
         let hint = match error {
             Some(error) => format!("Couldn't refresh threads: {error}"),
+            None if self.board.shown => self.board_hint(),
             None => format!(
-                "Enter to open · {} to switch threads",
+                "Space to peek · Enter to open · {} to switch threads",
                 crate::platform::label("⌘K", "Ctrl+K")
             ),
         };
@@ -219,6 +263,7 @@ impl ThreadsPage {
                     .when(error.is_some(), |hint| hint.text_color(palette.danger))
                     .child(hint),
             )
+            .children(count)
             .children(range.map(|range| {
                 h_flex()
                     .debug_selector(|| "threads-range".to_owned())
@@ -229,6 +274,15 @@ impl ThreadsPage {
                     .child(self.render_page_button(-1.0, top > px(0.0), palette, cx))
                     .child(self.render_page_button(1.0, more_below, palette, cx))
             }))
+    }
+
+    fn board_hint(&self) -> String {
+        let grouped = match self.board.grouping {
+            Grouping::Status => "Grouped by status",
+            Grouping::Project => "Grouped by project",
+        };
+        let keys = self.board_move_hint().unwrap_or_default();
+        format!("{grouped} · Enter to open{keys}")
     }
 
     fn render_page_button(
@@ -263,4 +317,37 @@ impl ThreadsPage {
                 .on_click(cx.listener(move |this, _, _, cx| this.scroll_page(direction, cx)))
         })
     }
+}
+
+fn render_menu_button(
+    id: &'static str,
+    icon: AssetIcon,
+    name: SharedString,
+    layout: Layout,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .relative()
+        .tab_index(0)
+        .h(px(30.0))
+        .px(px(9.0))
+        .gap(px(7.0))
+        .flex_shrink_0()
+        .items_center()
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(transparent_black())
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(palette.text_secondary)
+        .hover(move |style| style.bg(palette.row_hover))
+        .focus_visible(move |style| style.border_color(palette.accent))
+        .role(Role::Button)
+        .child(Icon::new(icon).size(px(13.0)))
+        .when(layout != Layout::Narrow, |button| {
+            button.child(div().max_w(px(180.0)).truncate().child(name))
+        })
+        .child(Icon::new(IconName::ChevronDown).size(px(12.0)))
 }
