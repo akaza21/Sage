@@ -717,9 +717,15 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
         ("a.txt", "one foo\r\nfoo two\r\n"),
         ("changed.txt", "foo\n"),
         ("unsaved.txt", "foo\n"),
+        ("read-only.txt", "foo\n"),
     ];
     let (base, repo, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "files", &files);
     let on_disk = |name: &str| fs::read_to_string(repo.join(name)).unwrap();
+    let mut read_only = fs::metadata(repo.join("read-only.txt"))
+        .unwrap()
+        .permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(repo.join("read-only.txt"), read_only).unwrap();
     let unsaved = ResourceRef {
         root_id: root_id.clone(),
         relative_path: "unsaved.txt".into(),
@@ -751,9 +757,13 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     assert_eq!(on_disk("a.txt"), files[0].1, "it asks first");
     click(&mut vcx, "search-replace-confirm");
     wait_until(&mut vcx, "the skipped files are named", |vcx| {
-        ["search-skipped-changed.txt", "search-skipped-unsaved.txt"]
-            .into_iter()
-            .all(|skipped| vcx.debug_bounds(skipped).is_some())
+        [
+            "search-skipped-changed.txt",
+            "search-skipped-unsaved.txt",
+            "search-skipped-read-only.txt",
+        ]
+        .into_iter()
+        .all(|skipped| vcx.debug_bounds(skipped).is_some())
     });
     assert_eq!(on_disk("a.txt"), "one foo\r\nbar two\r\n");
     assert_eq!(on_disk("changed.txt"), "foo changed\n");
@@ -766,5 +776,25 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     wait_until(&mut vcx, "Undo puts the file back", |_| {
         on_disk("a.txt") == files[0].1
     });
+    assert_eq!(on_disk("read-only.txt"), "foo\n");
+
+    wait_until(&mut vcx, "the results are back", |vcx| {
+        vcx.debug_bounds(first).is_some()
+    });
+    let second: &'static str = format!("search-match-{root_id}:a.txt:2:1").leak();
+    for (row, pause) in [(first, 300), (second, 0)] {
+        let hovered = vcx.debug_bounds(row).unwrap().center();
+        vcx.simulate_mouse_move(hovered, None, Modifiers::default());
+        settle(&mut vcx);
+        click(&mut vcx, format!("replace-{row}").leak());
+        vcx.executor().advance_clock(Duration::from_millis(pause));
+        settle(&mut vcx);
+        let one_replaced = "one bar\r\nfoo two\r\n";
+        assert_eq!(
+            on_disk("a.txt"),
+            one_replaced,
+            "a double click replaces one"
+        );
+    }
     let _ = fs::remove_dir_all(&base);
 }

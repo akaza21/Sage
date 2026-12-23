@@ -212,23 +212,25 @@ impl Replacer {
         let mut text = String::new();
         match self.query.pattern() {
             Some(pattern) if self.use_regex => {
-                match pattern.captures_at(line, start) {
-                    Some(captures) if captures.get(0).map(|m| m.start()) == Some(start) => {
-                        // Every group lies inside the match, so this bounds
-                        // the expansion before it is built.
-                        let references = self.replacement.matches('$').count();
-                        let matched_len = captures.get(0).map_or(0, |m| m.len());
-                        let most = self
-                            .replacement
-                            .len()
-                            .saturating_add(references.saturating_mul(matched_len));
-                        if most > budget {
-                            return Err(too_large());
-                        }
-                        captures.expand(&self.replacement, &mut text);
-                    }
-                    _ => text.push_str(&self.replacement),
+                let captures = pattern.captures_at(line, start).filter(|captures| {
+                    captures.get(0).map(|found| found.range()) == Some(start..end)
+                });
+                let Some(captures) = captures else {
+                    return Err(AppError::InvalidRequest(
+                        "the line is too short to tell what the match becomes".into(),
+                    ));
+                };
+                // Every group lies inside the match, so this bounds
+                // the expansion before it is built.
+                let references = self.replacement.matches('$').count();
+                let most = self
+                    .replacement
+                    .len()
+                    .saturating_add(references.saturating_mul(matched.len()));
+                if most > budget {
+                    return Err(too_large());
                 }
+                captures.expand(&self.replacement, &mut text);
             }
             _ => text.push_str(&self.replacement),
         }

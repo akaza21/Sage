@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
     AnyElement, Context, Div, Entity, FocusHandle, KeyDownEvent, Task, Window, anchored, black,
     deferred, div, point, prelude::*, px,
@@ -22,12 +24,14 @@ use super::rail_search_results::ResultScope;
 
 type Cx<'a> = Context<'a, EditorRail>;
 
+const DOUBLE_CLICK_GUARD: Duration = Duration::from_millis(500);
 const UNSAVED_REASON: &str = "it has unsaved changes in the editor";
 
 pub(super) struct ReplaceState {
     pub(super) open: bool,
     pub(super) input: Entity<InputState>,
     task: Option<Task<()>>,
+    single_replaced_at: Option<Instant>,
     question: Option<ReplaceQuestion>,
     question_focus: FocusHandle,
     last: Option<LastReplace>,
@@ -53,6 +57,7 @@ impl ReplaceState {
             open: false,
             input: cx.new(|cx| InputState::new(window, cx).placeholder("Replace")),
             task: None,
+            single_replaced_at: None,
             question: None,
             question_focus: cx.focus_handle(),
             last: None,
@@ -110,7 +115,13 @@ impl EditorRail {
         let Some(spec) = search.replace_spec(cx).filter(|_| search.can_replace()) else {
             return;
         };
+        let now = cx.background_executor().now();
+        let clicked_before = search.replace.single_replaced_at;
+        if clicked_before.is_some_and(|at| now - at < DOUBLE_CLICK_GUARD) {
+            return;
+        }
         if let ResultScope::Match(..) = scope {
+            self.search.replace.single_replaced_at = Some(now);
             return self.replace_results(&scope, spec, cx);
         }
         let results = counted_results(search.results.count(&scope));
@@ -239,7 +250,8 @@ impl EditorRail {
     }
 
     fn undo_replace(&mut self, cx: &mut Cx) {
-        let Some(last) = self.search.replace.last.take() else {
+        let replace = &mut self.search.replace;
+        let Some(last) = replace.last.take_if(|_| replace.task.is_none()) else {
             return;
         };
         let state = self.state.read(cx);
@@ -321,15 +333,22 @@ impl SearchState {
                     h_flex()
                         .gap(px(4.0))
                         .child(div().flex_1().min_w_0().child(last.message.clone()))
-                        .when(!last.undo.is_empty(), |row| {
-                            row.child(
-                                text_button("search-undo-replace", "Undo", &palette)
-                                    .debug_selector(|| "search-undo-replace".to_owned())
-                                    .tab_index(0)
-                                    .focus_visible(move |button| button.bg(palette.row_selected))
-                                    .on_click(cx.listener(|rail, _, _, cx| rail.undo_replace(cx))),
-                            )
-                        })
+                        .when(
+                            !last.undo.is_empty() && self.replace.task.is_none(),
+                            |row| {
+                                row.child(
+                                    text_button("search-undo-replace", "Undo", &palette)
+                                        .debug_selector(|| "search-undo-replace".to_owned())
+                                        .tab_index(0)
+                                        .focus_visible(move |button| {
+                                            button.bg(palette.row_selected)
+                                        })
+                                        .on_click(
+                                            cx.listener(|rail, _, _, cx| rail.undo_replace(cx)),
+                                        ),
+                                )
+                            },
+                        )
                         .child(
                             ghost_icon_button("search-last-close", IconName::Close, "Dismiss")
                                 .on_click(cx.listener(|rail, _, _, cx| {
