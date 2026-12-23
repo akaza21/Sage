@@ -21,8 +21,8 @@ use super::diff_tab::DiffTabView;
 use super::review_bar::{SHRINKS_FIRST, words};
 use super::side_actions::with_keys;
 
-const NAME_CHAR_WIDTH: f32 = 6.5;
-const NAME_EDGES: f32 = 48.0;
+const NAME_CHAR_WIDTH: f32 = 7.0;
+const NAME_EDGES: f32 = 56.0;
 const FOLDERS_SHRINK: f32 = 1e4;
 
 fn change_totals(view: &DiffTabView) -> (usize, usize, usize) {

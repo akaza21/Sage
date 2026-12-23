@@ -94,8 +94,10 @@ impl SearchState {
     }
 
     pub(super) fn focus_input(&self, window: &mut Window, cx: &mut Cx) {
-        self.search_input
-            .update(cx, |inp, cx| inp.focus(window, cx));
+        self.search_input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     }
 
     /// Cancels the running or pending search so its result can never land.

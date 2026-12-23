@@ -76,7 +76,7 @@ use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
 use crate::settings::EditorSettingsTab;
-use crate::state::{EditorSideAt, TabLanding, WorkbenchState};
+use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 pub(crate) use self::active_code::ActiveCode;
@@ -221,6 +221,9 @@ impl EditorView {
         if self.review_chat.as_ref() != review_chat {
             self.review_chat = review_chat.cloned();
             self.unfinished_reviews.clear();
+            let is_review = |tab: &SideTab| tab.1 == EditorTab::REVIEW_ID;
+            self.diff_tabs.retain(|tab, _| !is_review(tab));
+            self.focused_diff_tab.take_if(|tab| is_review(tab));
         }
         let open = state.editor_tabs_with_live_views();
         let at = state.active_editor_side();

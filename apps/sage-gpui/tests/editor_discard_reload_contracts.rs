@@ -1277,6 +1277,28 @@ fn a_review_keeps_unsent_comments_and_ends_when_nothing_of_it_is_shown(cx: &mut 
         assert!(sent.ends_with("half a thought"), "{sent}");
     });
 
+    click(&mut vcx, "diff-cmt-0");
+    comment_box(&mut vcx, true);
+    vcx.simulate_input("for the first chat");
+    let other_chat = rt.create_chat(&pid).unwrap();
+    let review = |file: &ResourceRef, vcx: &mut VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            let chat = Some(other_chat.clone());
+            s.enter_editor_review_for_file_in_chat(chat, None, file.clone(), cx);
+        });
+        settle(vcx);
+    };
+    let second = ResourceRef {
+        relative_path: files[1].into(),
+        ..first.clone()
+    };
+    review(&second, &mut vcx);
+    click(&mut vcx, "review-previous-file");
+    wait_until(&mut vcx, "the first file again", |vcx| {
+        vcx.debug_bounds("diff-cmt-0").is_some()
+    });
+    comment_box(&mut vcx, false);
+
     let is_reviewing =
         |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.editor_review.session.is_some());
     state.update(&mut vcx, |s, cx| s.close_resource_tabs(&pid, &first, cx));
@@ -1337,5 +1359,57 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     vcx.executor().advance_clock(Duration::from_millis(300));
     settle(&mut vcx);
     assert!(vcx.debug_bounds("outline-sym-L5").is_some());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext) {
+    let text = "one\ntwo\nthree\nfour\n";
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "cursors", &[("notes.txt", text)]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == text
+    });
+    state.update(&mut vcx, |s, cx| {
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    settle(&mut vcx);
+    let both_at = |vcx: &mut VisualTestContext, why: &str, places: [&'static str; 2]| {
+        wait_until(vcx, why, |vcx| {
+            places.iter().all(|place| vcx.debug_bounds(place).is_some())
+        });
+    };
+    vcx.simulate_keystrokes("pageup down f6");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("pageup down down");
+    both_at(
+        &mut vcx,
+        "a cursor on each side",
+        ["code-tab-cursor-2-1", "code-tab-cursor-3-1"],
+    );
+
+    fs::write(repo.join("notes.txt"), format!("zero\n{text}")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    both_at(
+        &mut vcx,
+        "both on their line",
+        ["code-tab-cursor-3-1", "code-tab-cursor-4-1"],
+    );
+
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("two");
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("zero");
+    vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+    let searched = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(searched.as_deref(), Some("zero"));
     let _ = fs::remove_dir_all(&base);
 }
