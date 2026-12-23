@@ -3085,6 +3085,7 @@ rl.on('line', (line) => {{
     const turnId = `turn-${{n}}`;
     send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
     send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
+    if (mode === 'busy') return;
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
   }} else {{
@@ -3304,6 +3305,99 @@ fn a_message_after_the_agent_stopped_while_idle_continues_the_same_conversation(
     assert_eq!(codex.count_rpc("thread/resume"), 1);
     assert!(page.session_notices.is_empty());
     let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_conversation() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let project = rt
+        .create_project(&codex.base.join("repo"))
+        .unwrap()
+        .project
+        .unwrap()
+        .id;
+    let chat = rt.create_chat(&project).unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "first"));
+    codex.wait_turn_complete(&rt, &project, &chat, 1);
+
+    std::fs::write(codex.mode_file(), "busy").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "interrupted"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rt
+        .load_chat_page(&project, &chat)
+        .unwrap()
+        .sessions
+        .as_slice()[0]
+        .state
+        != sage_acp_protocol::lifecycle::SessionState::Active
+        || codex.count_rpc("turn/start") < 2
+    {
+        assert!(Instant::now() < deadline, "the second turn started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(codex.mode_file(), "stopped").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rt
+        .load_chat_page(&project, &chat)
+        .unwrap()
+        .sessions
+        .as_slice()[0]
+        .residency
+        != sage_acp_protocol::lifecycle::Residency::Cold
+    {
+        assert!(Instant::now() < deadline, "the stopped agent was released");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.count_rpc("thread/start"), 1);
+    assert_eq!(codex.count_rpc("thread/resume"), 1);
+    assert!(page.session_notices.is_empty());
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn a_chat_whose_agent_failed_before_an_update_continues_the_same_conversation() {
+    for gone in [false, true] {
+        let codex = FakeCodex::install();
+        let (project, chat) = {
+            let rt = codex.open_runtime();
+            let _shutdown = ShutdownRuntime(rt.clone());
+            let project = rt
+                .create_project(&codex.base.join("repo"))
+                .unwrap()
+                .project
+                .unwrap()
+                .id;
+            let chat = rt.create_chat(&project).unwrap();
+            rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "first"));
+            codex.wait_turn_complete(&rt, &project, &chat, 1);
+            (project, chat)
+        };
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        rt.database()
+            .write_connection()
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM chat_session_heads;
+                 UPDATE agent_sessions SET state='failed',terminal_at=updated_at;",
+            )
+            .unwrap();
+        if gone {
+            std::fs::write(codex.mode_file(), "gone").unwrap();
+        }
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
+        let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+        assert_eq!(codex.count_rpc("thread/resume"), 1);
+        assert_eq!(codex.count_rpc("thread/start"), 1 + usize::from(gone));
+        assert_eq!(page.session_notices.len(), usize::from(gone));
+        let _ = std::fs::remove_dir_all(&codex.base);
+    }
 }
 
 #[test]

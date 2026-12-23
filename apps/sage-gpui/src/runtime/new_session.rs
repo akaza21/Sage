@@ -130,42 +130,45 @@ impl BackendRuntime {
         project_root: &BindingProjectRoot,
         page: AcpChatPage,
     ) -> AppResult<RuntimeOwner> {
-        let had_messages = !page.turns.is_empty();
         let admitted = self.resolve_binding_or_heal(binding).await?;
         let (page, session_id, runtime_epoch) = self
             .start_new_session(req, admitted, roots, project_root, page, true)
             .await?;
-        let owner = self
-            .activate_cold_session(ColdActivateRequest {
-                binding,
-                admitted: None,
-                project_id: &page.project_id,
-                chat_id: &page.chat_id,
-                projection_revision: page.projection_revision,
-                session_id: &session_id,
-                runtime_epoch,
-                want_full_access: req.access_mode == SessionAccessMode::FullAccess,
-            })
-            .await
-            .map_err(|error| match error {
-                ColdActivateError::Session(error) => {
-                    format_activation_error(self, &req.binding_id, error)
-                }
-                ColdActivateError::Setup(error) => error,
-            })?;
-        if had_messages {
-            let harness = self
-                .harness_definitions()
-                .into_iter()
-                .find(|h| h.binding_id.as_deref() == Some(&req.binding_id))
-                .map_or_else(|| "The agent".to_owned(), |h| h.name);
-            let text = format!(
-                "{harness} could not reopen this conversation, so it started a new one and does not remember the earlier messages."
-            );
-            if let Err(error) = self.inner.acp.warn_in_chat(&owner, text) {
-                tracing::warn!(?error, "new conversation notice was not recorded");
+        self.activate_cold_session(ColdActivateRequest {
+            binding,
+            admitted: None,
+            project_id: &page.project_id,
+            chat_id: &page.chat_id,
+            projection_revision: page.projection_revision,
+            session_id: &session_id,
+            runtime_epoch,
+            want_full_access: req.access_mode == SessionAccessMode::FullAccess,
+        })
+        .await
+        .map_err(|error| match error {
+            ColdActivateError::Session(error) => {
+                format_activation_error(self, &req.binding_id, error)
             }
+            ColdActivateError::Setup(error) => error,
+        })
+    }
+
+    pub(super) fn warn_if_messages_forgotten(&self, req: &SendPromptRequest, owner: &RuntimeOwner) {
+        if !sage_acp_store::forgets_earlier_messages(&self.inner.database, &owner.session_id)
+            .is_ok_and(|forgotten| forgotten)
+        {
+            return;
         }
-        Ok(owner)
+        let harness = self
+            .harness_definitions()
+            .into_iter()
+            .find(|h| h.binding_id.as_deref() == Some(&req.binding_id))
+            .map_or_else(|| "The agent".to_owned(), |h| h.name);
+        let text = format!(
+            "{harness} could not reopen this conversation, so it started a new one and does not remember the earlier messages."
+        );
+        if let Err(error) = self.inner.acp.warn_in_chat(owner, text) {
+            tracing::warn!(?error, "new conversation notice was not recorded");
+        }
     }
 }

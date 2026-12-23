@@ -242,6 +242,27 @@ fn restart_limit_plus_one_fails_without_recovering_any_tree() {
     assert_eq!(live, trees);
 }
 
+#[test]
+fn a_crash_in_the_middle_of_a_turn_keeps_a_resumable_conversation() {
+    let mut connection = recovery_connection();
+    connection
+        .execute_batch(
+            "UPDATE agent_sessions SET external_session_id='thread-one',
+               capabilities_json='{\"resumeSession\":true}';",
+        )
+        .unwrap();
+    let report = recover_after_restart(&mut connection, 50).unwrap();
+    assert!(report.terminal_turn.is_some());
+    let row: (String, String, i64) = connection
+        .query_row(
+            "SELECT state,residency,(SELECT COUNT(*) FROM chat_session_heads) FROM agent_sessions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("ready".into(), "cold".into(), 1));
+}
+
 fn add_second_live_tree(connection: &Connection) {
     connection
         .execute_batch(

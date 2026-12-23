@@ -241,6 +241,7 @@ impl BackendRuntime {
             (activated, true)
         };
         if record_commands {
+            self.warn_if_messages_forgotten(req, &owner);
             self.spawn_record_live_commands(
                 owner.clone(),
                 req.binding_id.clone(),
