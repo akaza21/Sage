@@ -177,6 +177,12 @@ impl BridgeToolFinish {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::sdk) struct Withdrawal {
+    pub wire_id: String,
+    pub tool_goes_on: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::sdk) enum BridgeEvent {
     Initialized {
@@ -232,7 +238,7 @@ pub(in crate::sdk) enum BridgeEvent {
     },
     ToolFinish(Box<BridgeToolFinish>),
     PermissionAsk(Box<PermissionAsk>),
-    PermissionWithdrawn(String),
+    PermissionWithdrawn(Withdrawal),
     Usage {
         used: u64,
         size: Option<u64>,
