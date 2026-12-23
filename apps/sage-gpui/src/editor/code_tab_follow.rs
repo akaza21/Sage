@@ -20,6 +20,7 @@ impl CodeTabView {
             return;
         }
         let read_again = std::mem::replace(&mut self.shown_load, loads) > 0;
+        self.match_decorations.set(Vec::new(), cx);
         self.editor.update(cx, |editor, cx| {
             let (old, new) = changed_ranges(&editor.value(), &text);
             let (cursor, scroll_top) = (editor.selected_range().end, editor.scroll_y_f64());

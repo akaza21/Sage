@@ -91,6 +91,7 @@ const COMMANDS: &[Command] = &[
         EVERYWHERE,
     ),
     command("Sage: Show What Needs You", &OpenInbox, EVERYWHERE),
+    command("Search: Find in Files", &SearchInFiles, &[Editor]),
     command("Search: Quick Search", &SearchAllText, EVERYWHERE),
     command("Select All", &SelectAll, EVERYWHERE),
     command("Undo", &Undo, EVERYWHERE),

@@ -1,32 +1,25 @@
-//! Async bounded multi-root workspace search panel with Case / Whole-Word / Regex toggles,
-//! VS Code-style include/exclude details, a debounced search-as-you-type that cancels the
-//! superseded search, a live `Searching… N matches` count, and filename-first file groups.
-
-use std::collections::HashSet;
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Entity, Subscription, Task, Window, div, prelude::*};
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui::{Context, Entity, Subscription, Task, UniformListScrollHandle, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use sage_workspace::search::SearchControl;
 
 use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
+use super::code_tab_keys::ensure_code_editor_keybindings;
 use super::rail::EditorRail;
-use super::rail_rows::side_bar_title;
-use super::rail_search_filters::{SearchFilters, input_shell, status_label};
-use super::rail_search_model::{SearchFileGroup, SearchQueryOptions, group_search_hits};
-use super::rail_search_rows::{render_file_group_header, render_match_row};
-use crate::ui::{Labeled as _, ghost_icon_button};
+use super::rail_search_filters::SearchFilters;
+use super::rail_search_model::SearchQueryOptions;
+use super::rail_search_replace::ReplaceState;
+use super::rail_search_results::{ResultScope, SearchResults};
 
 /// Typing pause before a search-as-you-type run starts.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 /// How often the live match count repaints while a search runs.
 const PROGRESS_TICK: Duration = Duration::from_millis(100);
+
+pub(super) const SEARCH_KEY_CONTEXT: &str = "EditorSearch";
 
 type Cx<'a> = Context<'a, EditorRail>;
 type State = Entity<WorkbenchState>;
@@ -35,18 +28,20 @@ pub(super) struct SearchState {
     pub(super) search_input: Entity<InputState>,
     pub(super) filters: SearchFilters,
     /// Match Case, Match Whole Word, Use Regular Expression.
-    flags: [bool; 3],
-    active_query: Option<SearchQueryOptions>,
-    hit_count: usize,
-    groups: Vec<SearchFileGroup>,
-    collapsed_files: HashSet<String>,
-    truncated: bool,
-    capped: bool,
-    ran: bool,
-    loading: bool,
-    error: Option<String>,
-    seq: u64,
-    control: SearchControl,
+    pub(super) flags: [bool; 3],
+    pub(super) active_query: Option<SearchQueryOptions>,
+    pub(super) results: SearchResults,
+    pub(super) selected: Option<ResultScope>,
+    pub(super) hovered: Option<ResultScope>,
+    pub(super) scroll: UniformListScrollHandle,
+    pub(super) replace: ReplaceState,
+    pub(super) truncated: bool,
+    pub(super) capped: bool,
+    pub(super) ran: bool,
+    pub(super) loading: bool,
+    pub(super) error: Option<String>,
+    pub(super) seq: u64,
+    pub(super) control: SearchControl,
     search_task: Option<Task<()>>,
     progress_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -54,14 +49,20 @@ pub(super) struct SearchState {
 
 impl SearchState {
     pub(super) fn new(window: &mut Window, cx: &mut Cx) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search workspace…"));
+        ensure_code_editor_keybindings(cx);
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let filters = SearchFilters::new(window, cx);
         let inputs = [
             &search_input,
             &filters.include_input,
             &filters.exclude_input,
         ];
+        let replace = ReplaceState::new(window, cx);
+        let replace_sub = cx.subscribe(&replace.input, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.search.refresh_preview(cx);
+            }
+        });
         let subs = inputs.map(|input| {
             cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.search.run_search(&this.state, cx),
@@ -74,9 +75,11 @@ impl SearchState {
             filters,
             flags: [false; 3],
             active_query: None,
-            hit_count: 0,
-            groups: Vec::new(),
-            collapsed_files: HashSet::new(),
+            results: SearchResults::default(),
+            selected: None,
+            hovered: None,
+            scroll: UniformListScrollHandle::new(),
+            replace,
             truncated: false,
             capped: false,
             ran: false,
@@ -86,7 +89,7 @@ impl SearchState {
             control: SearchControl::default(),
             search_task: None,
             progress_task: None,
-            _subs: subs.into(),
+            _subs: subs.into_iter().chain([replace_sub]).collect(),
         }
     }
 
@@ -100,6 +103,7 @@ impl SearchState {
         self.control.cancel();
         self.search_task = None;
         self.progress_task = None;
+        self.replace.clear_question();
         self.seq = self.seq.wrapping_add(1);
         self.seq
     }
@@ -108,22 +112,18 @@ impl SearchState {
         self.supersede();
         self.active_query = None;
         self.set_results(Vec::new(), [false, false], None);
-        self.collapsed_files.clear();
         (self.ran, self.loading) = (false, false);
     }
 
     fn set_results(&mut self, hits: Vec<SearchHit>, flags: [bool; 2], err: Option<String>) {
-        self.hit_count = hits.len();
-        self.groups = group_search_hits(&hits);
+        self.results = SearchResults::new(hits);
+        self.selected = None;
         [self.truncated, self.capped] = flags;
         self.error = err;
     }
 
-    pub(super) fn toggle_file_collapsed(&mut self, key: String, cx: &mut Cx) {
-        if !self.collapsed_files.remove(&key) {
-            self.collapsed_files.insert(key);
-        }
-        cx.notify();
+    pub(super) fn is_searching(&self) -> bool {
+        self.search_task.is_some()
     }
 
     fn query(&self, cx: &Cx) -> String {
@@ -175,7 +175,6 @@ impl SearchState {
         let control = SearchControl::default();
         self.control = control.clone();
         (self.ran, self.loading, self.error) = (true, true, None);
-        self.collapsed_files.clear();
         self.progress_task = Some(cx.spawn(async move |this, cx| {
             while this.update(cx, |_, cx| cx.notify()).is_ok() {
                 cx.background_executor().timer(PROGRESS_TICK).await;
@@ -202,6 +201,7 @@ impl SearchState {
                             truncated && search.control.matches_found() >= MAX_SEARCH_MATCHES;
                         search.set_results(hits, [truncated, capped], None);
                         search.active_query = Some(captured_query);
+                        search.refresh_preview(cx);
                     }
                     Err(err) => {
                         search.active_query = None;
@@ -213,140 +213,11 @@ impl SearchState {
         }));
         cx.notify();
     }
+}
 
-    pub(super) fn render(&self, palette: SagePalette, cx: &mut Cx) -> AnyElement {
-        let mono = cx.theme().mono_font_family.clone();
-        let status = status_label(
-            self.loading.then(|| self.control.matches_found()),
-            self.error.as_deref(),
-            self.ran,
-            [self.hit_count, self.groups.len()],
-            [self.truncated, self.capped],
-        );
-        let status_color = if self.error.is_some() {
-            palette.danger
-        } else if self.truncated && !self.loading {
-            palette.warning
-        } else {
-            palette.text_muted
-        };
-
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let mut hit_idx = 0usize;
-        for (group_idx, group) in self.groups.iter().enumerate() {
-            let collapsed = self.collapsed_files.contains(&group.key);
-            rows.push(render_file_group_header(
-                group_idx, group, collapsed, palette, cx,
-            ));
-            if !collapsed {
-                for hit in &group.matches {
-                    rows.push(render_match_row(
-                        hit_idx,
-                        hit,
-                        self.active_query.as_ref(),
-                        &mono,
-                        palette,
-                        cx,
-                    ));
-                    hit_idx += 1;
-                }
-            }
-        }
-
-        let toggles = [
-            ("srch-case", "Aa", "Match Case"),
-            ("srch-word", "ab", "Match Whole Word"),
-            ("srch-re", ".*", "Use Regular Expression"),
-        ];
-        let toggles = toggles
-            .into_iter()
-            .enumerate()
-            .map(|(idx, (id, text, label))| {
-                let on = self.flags[idx];
-                let btn = Button::new(id)
-                    .xsmall()
-                    .compact()
-                    .label(text)
-                    .labeled(label)
-                    .toggled(on);
-                if on { btn.primary() } else { btn.ghost() }.on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.search.flags[idx] = !this.search.flags[idx];
-                        this.search.rerun_if_ran(&this.state, cx);
-                    },
-                ))
-            });
-        let details_open = self.filters.details_open;
-        let details_btn =
-            ghost_icon_button("srch-details", IconName::Ellipsis, "Toggle Search Details")
-                .selected(details_open)
-                .toggled(details_open)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.search.filters.details_open = !this.search.filters.details_open;
-                    cx.notify();
-                }));
-
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(side_bar_title("Search"))
-            .child(
-                v_flex()
-                    .p_2()
-                    .gap_1p5()
-                    .border_b_1()
-                    .border_color(palette.hairline)
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .child(input_shell(
-                                &self.search_input,
-                                Some(IconName::Search),
-                                [34.0, 13.0],
-                                palette,
-                            ))
-                            .child(
-                                Button::new("rail-search-go")
-                                    .labeled("Search")
-                                    .small()
-                                    .primary()
-                                    .icon(IconName::Search)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.search.run_search(&this.state, cx)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .children(toggles)
-                            .child(div().flex_1())
-                            .child(details_btn),
-                    )
-                    .when(details_open, |el| {
-                        el.child(self.filters.render_details(palette, cx))
-                    }),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(status_color)
-                    .child(status),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .pb_2()
-                    .when(self.loading, |this| this.opacity(0.45))
-                    .children(rows)
-                    .overflow_y_scrollbar()
-                    .id("rail-search-scroll"),
-            )
-            .into_any_element()
+impl EditorRail {
+    pub(super) fn toggle_search_mode(&mut self, index: usize, cx: &mut Cx<'_>) {
+        self.search.flags[index] = !self.search.flags[index];
+        self.search.rerun_if_ran(&self.state, cx);
     }
 }

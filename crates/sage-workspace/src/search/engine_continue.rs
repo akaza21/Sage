@@ -5,7 +5,7 @@ use crate::Workspace;
 use super::{
     contained_file::open_contained_file,
     engine::{RootCounters, SearchBudget, SearchEngine},
-    file_scan::{BINARY_SNIFF_BYTES, LineMatches, ScanQuery, one_based},
+    file_scan::{BINARY_SNIFF_BYTES, LineMatches, ScanQuery, one_based, stamp_fingerprint},
     types::{
         ContinuationCursor, SearchLimitReason, SearchRootReport, SearchRootState,
         WorkspaceSearchMatch, push_reason,
@@ -140,6 +140,7 @@ impl SearchEngine {
         budget.bytes_scanned += bytes.len() as u64;
         counters.files_scanned += 1;
         counters.bytes_scanned += bytes.len() as u64;
+        let first_new = matches.len();
         let skipped = cursor.line_number.saturating_sub(1) as usize;
         for (line_index, raw_line) in content.split('\n').enumerate().skip(skipped) {
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
@@ -147,8 +148,8 @@ impl SearchEngine {
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);
             query
                 .literal
-                .for_each_match(line, query.whole_word, |(start, _)| {
-                    let found_match = found.at(&resource, line_number, start);
+                .for_each_match(line, query.whole_word, |(start, end)| {
+                    let found_match = found.at(&resource, line_number, start..end);
                     if line_number > cursor.line_number
                         || found_match.column_number > cursor.column_number
                     {
@@ -159,9 +160,10 @@ impl SearchEngine {
             if matches.len() == self.limits.max_results {
                 push_reason(&mut budget.reasons, SearchLimitReason::Results);
                 counters.partial = true;
-                return;
+                break;
             }
         }
+        stamp_fingerprint(&mut matches[first_new..], content);
     }
 }
 

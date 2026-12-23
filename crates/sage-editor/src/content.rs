@@ -1,16 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::MAX_EDITABLE_BYTES;
-use sha2::{Digest, Sha256};
-
-pub(crate) fn fingerprint(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        write!(&mut output, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    output
-}
+pub(crate) use sage_workspace::content_fingerprint as fingerprint;
 
 pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
     if matches!(line_ending, "lf" | "crlf" | "none") {

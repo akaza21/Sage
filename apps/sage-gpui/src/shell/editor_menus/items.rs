@@ -14,7 +14,7 @@ use crate::editor::{
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, ToggleSidebar, ToggleTerminal, ToggleTheme,
+    OpenQuickOpen, OpenSettings, SearchInFiles, ToggleSidebar, ToggleTerminal, ToggleTheme,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
@@ -218,7 +218,7 @@ impl Contents<'_> {
             MenuItem::Separator,
             self.action("Find", FindInFile),
             self.action("Replace", ReplaceInFile),
-            self.show_side_bar("Find in Files", EditorRailTab::Search),
+            self.action("Find in Files", SearchInFiles),
         ])
     }
 

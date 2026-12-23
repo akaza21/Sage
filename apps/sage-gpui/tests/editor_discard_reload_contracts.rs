@@ -17,7 +17,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px,
+    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -25,7 +26,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -182,6 +183,10 @@ const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
 const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 #[cfg(target_os = "macos")]
 const REPLACE: &str = "cmd-alt-f";
+#[cfg(target_os = "macos")]
+const SEARCH: &str = "cmd-shift-f";
+#[cfg(not(target_os = "macos"))]
+const SEARCH: &str = "ctrl-shift-f";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
 #[cfg(target_os = "macos")]
@@ -793,6 +798,133 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
     vcx.simulate_input("!");
     assert_eq!(read_active_editor_text(&mut vcx), "!");
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
+    let long_line = format!("foo foo {}\n", "wide ".repeat(40));
+    let files = [("a.txt", long_line.as_str())];
+    let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let [first, second] =
+        [1, 5].map(|column| &*format!("search-match-{root_id}:a.txt:1:{column}").leak());
+    wait_until(&mut vcx, "both matches of the line", |vcx| {
+        vcx.debug_bounds(first).is_some() && vcx.debug_bounds(second).is_some()
+    });
+    click(&mut vcx, second);
+    let dismiss: &str = format!("dismiss-{second}").leak();
+    let side_bar_end = 48.0 + state.read_with(&vcx, |s, _| s.editor_tool_rail_width);
+    assert!(vcx.debug_bounds(dismiss).unwrap().right() < gpui::px(side_bar_end));
+    click(&mut vcx, dismiss);
+    assert!(vcx.debug_bounds(first).is_some());
+    assert!(vcx.debug_bounds(second).is_none());
+    assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_undone(
+    cx: &mut TestAppContext,
+) {
+    let files = [
+        ("a.txt", "one foo\r\nfoo two\r\n"),
+        ("changed.txt", "foo\n"),
+        ("unsaved.txt", "foo\n"),
+        ("read-only.txt", "foo\n"),
+    ];
+    let (base, repo, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "files", &files);
+    let on_disk = |name: &str| fs::read_to_string(repo.join(name)).unwrap();
+    let mut read_only = fs::metadata(repo.join("read-only.txt"))
+        .unwrap()
+        .permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(repo.join("read-only.txt"), read_only).unwrap();
+    let unsaved = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "unsaved.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(unsaved, cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_input("typed ");
+    wait_until(&mut vcx, "the typed text is unsaved", |vcx| {
+        tab_is_dirty(&state, vcx, "unsaved.txt")
+    });
+
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let first: &'static str = format!("search-match-{root_id}:a.txt:1:5").leak();
+    wait_until(&mut vcx, "the results", |vcx| {
+        vcx.debug_bounds(first).is_some()
+    });
+    click(&mut vcx, first);
+    click(&mut vcx, format!("dismiss-{first}").leak());
+    assert!(vcx.debug_bounds(first).is_none());
+    state.update(&mut vcx, |s, cx| {
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    settle(&mut vcx);
+    fs::write(repo.join("changed.txt"), "foo changed\n").unwrap();
+
+    click(&mut vcx, "search-toggle-replace");
+    vcx.simulate_input("bar");
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    assert_eq!(on_disk("a.txt"), files[0].1, "it asks first");
+    click(&mut vcx, "search-replace-confirm");
+    wait_until(&mut vcx, "the skipped files are named", |vcx| {
+        [
+            "search-skipped-changed.txt",
+            "search-skipped-unsaved.txt",
+            "search-skipped-read-only.txt",
+        ]
+        .into_iter()
+        .all(|skipped| vcx.debug_bounds(skipped).is_some())
+    });
+    assert_eq!(on_disk("a.txt"), "one foo\r\nbar two\r\n");
+    assert_eq!(on_disk("changed.txt"), "foo changed\n");
+    assert_eq!(on_disk("unsaved.txt"), "foo\n");
+    wait_until(&mut vcx, "the open file shows the new text", |vcx| {
+        read_active_editor_text(vcx).contains("bar two")
+    });
+    vcx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    vcx.simulate_keystrokes("f6");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+    let other_side = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert!(other_side.is_some_and(|text| text.contains("bar two")));
+
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "Undo puts the file back", |_| {
+        on_disk("a.txt") == files[0].1
+    });
+    assert_eq!(on_disk("read-only.txt"), "foo\n");
+
+    wait_until(&mut vcx, "the results are back", |vcx| {
+        vcx.debug_bounds(first).is_some()
+    });
+    let second: &'static str = format!("search-match-{root_id}:a.txt:2:1").leak();
+    for (row, pause) in [(first, 300), (second, 0)] {
+        let hovered = vcx.debug_bounds(row).unwrap().center();
+        vcx.simulate_mouse_move(hovered, None, Modifiers::default());
+        settle(&mut vcx);
+        click(&mut vcx, format!("replace-{row}").leak());
+        vcx.executor().advance_clock(Duration::from_millis(pause));
+        settle(&mut vcx);
+        let one_replaced = "one bar\r\nfoo two\r\n";
+        assert_eq!(
+            on_disk("a.txt"),
+            one_replaced,
+            "a double click replaces one"
+        );
+    }
     let _ = fs::remove_dir_all(&base);
 }
 
