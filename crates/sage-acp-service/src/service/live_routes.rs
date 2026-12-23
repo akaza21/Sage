@@ -1,11 +1,18 @@
 use std::{sync::Arc, time::Instant};
 
-use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::{
+    contract::RequiredText,
+    intent::session_event::{SessionNotice, SessionNoticeLevel},
+    scheduler::RuntimeOwner,
+};
 use sage_acp_runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptIntent, RuntimeHost};
-use sage_acp_store::{ActivateSessionCommand, CloseSessionCommand};
+use sage_acp_store::{
+    ActivateSessionCommand, CloseSessionCommand, SessionNoticeCommand, StoreError,
+    store_session_notice,
+};
 
-use super::{AcpService, CodexSessionError};
-use sage_acp_core::PromptSendError;
+use super::{AcpService, CodexLaunchSetupError, CodexSessionError, codex_live::recovery_required};
+use sage_acp_core::{ProjectionChangedV1, PromptSendError};
 
 impl AcpService {
     pub async fn activate_session(
@@ -72,8 +79,44 @@ impl AcpService {
             .await?;
         }
         self.restore_session_config(&owner)
-            .map_err(|_| CodexSessionError::Recovery)?;
+            .map_err(|_| recovery_required("the session settings could not be restored"))?;
         Ok(owner)
+    }
+
+    pub fn recover_failed_session(&self, owner: &RuntimeOwner) -> bool {
+        self.lane_for(owner)
+            .is_some_and(|lane| lane.recover_failed_session(owner))
+    }
+
+    pub fn warn_in_chat(&self, owner: &RuntimeOwner, text: String) -> Result<(), StoreError> {
+        let text =
+            RequiredText::new("text", text).map_err(|_| StoreError::Corrupt("session notice"))?;
+        let projection_revision = store_session_notice(
+            &self.database,
+            &SessionNoticeCommand {
+                project_id: owner.project_id.clone(),
+                chat_id: owner.chat_id.clone(),
+                session_id: owner.session_id.clone(),
+                runtime_epoch: owner.runtime_epoch,
+                notice: SessionNotice {
+                    identity: None,
+                    level: SessionNoticeLevel::Warning,
+                    diagnostic: false,
+                    text,
+                    source: None,
+                    usage_limit: None,
+                },
+                now_millis: sage_core::time::now_millis(),
+            },
+        )?;
+        let _ = self.publisher.publish_committed(ProjectionChangedV1 {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            projection_revision,
+            child_projection_epoch: 0,
+        });
+        Ok(())
     }
 
     pub fn send_session_turn(
@@ -227,8 +270,18 @@ impl CodexSessionError {
                     .into()
             }
             Self::Intent => "The chat session changed before sending. Try again.".into(),
+            Self::DeliveryUnknown => {
+                "The harness session reset while sending. The message may have already been delivered, so check the chat before sending it again.".into()
+            }
             Self::SteerOutcomeUnknown => {
                 "The message timed out; it may have already been delivered.".into()
+            }
+            Self::LaunchSetup(
+                CodexLaunchSetupError::RunnerStartSessionResume
+                | CodexLaunchSetupError::RunnerStartSessionLoad,
+            ) => {
+                "The agent could not reopen this conversation. Send again to retry, or start a new chat. A new chat will not remember this one."
+                    .into()
             }
             Self::LaunchFailure(_) | Self::LaunchSetup(_) => {
                 "Could not start the harness process. Check Settings -> Harnesses and try again."

@@ -316,6 +316,22 @@ impl WorkbenchState {
         )
     }
 
+    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+        let nothing_to_restore = PendingSendSnapshot {
+            raw_draft: String::new(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        };
+        let _ = self.dispatch_prompt_with_snapshot(
+            Some(chat_id),
+            prompt,
+            false,
+            Vec::new(),
+            Some(nothing_to_restore),
+            cx,
+        );
+    }
+
     /// Dispatches a prompt using the target chat's own per-chat harness/model/effort/access
     /// selection and retains `snapshot` so async `SendFailed` restores raw draft & images intact.
     pub fn dispatch_prompt_with_snapshot(

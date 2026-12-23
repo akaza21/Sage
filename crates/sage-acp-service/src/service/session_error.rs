@@ -24,6 +24,8 @@ pub enum CodexSessionError {
     PromptRefused(&'static str),
     #[error("Codex live runtime requires recovery")]
     Recovery,
+    #[error("the session failed while sending; the prompt may have been delivered")]
+    DeliveryUnknown,
     #[error("the Steer acknowledgement timed out; the message may have been delivered")]
     SteerOutcomeUnknown,
     #[error("Codex process launch failed: {0:?}")]

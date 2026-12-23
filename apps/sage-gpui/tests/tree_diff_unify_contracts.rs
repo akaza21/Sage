@@ -57,6 +57,7 @@ fn fixture(cx: &mut TestAppContext, mode: WorkbenchWindowMode) -> Fixture {
     fs::write(repo_a.join("src/nested/deep.rs"), "fn deep() {}\n").unwrap();
     fs::write(repo_b.join("b_only.txt"), "b\n").unwrap();
     git(&repo_a, &["init", "-b", "main"]);
+    git(&repo_a, &["config", "core.autocrlf", "false"]);
     git(&repo_a, &["config", "user.name", "Sage Contract"]);
     git(&repo_a, &["config", "user.email", "contracts@sage.local"]);
     git(&repo_a, &["add", "README.md", "src"]);

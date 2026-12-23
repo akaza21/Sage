@@ -58,9 +58,11 @@ mod turn_items;
 mod user_bubble;
 mod user_bubble_body;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::time::Instant;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+    time::Instant,
+};
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,

@@ -10,6 +10,10 @@ where
     R: ResourceMapper,
     T: StdinTransport,
 {
+    pub(crate) fn ready_to_bind(&self) -> bool {
+        self.idle_decoder.is_frame_aligned() || self.parts.native_rpc_pending()
+    }
+
     pub fn accept_idle_stdout_chunk(&mut self, chunk: &[u8]) -> Result<(), AdapterPumpError> {
         self.idle_decoder
             .set_envelope_spec(self.parts.envelope_spec());

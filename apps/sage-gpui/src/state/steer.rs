@@ -168,25 +168,26 @@ impl WorkbenchState {
         if self.pending_sends.contains_key(chat_id) {
             return;
         }
-        let idle =
-            self.chat_pages.get(chat_id).is_some_and(|l| {
-                let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
-                    turn.items.as_slice().iter().any(|item| {
-                        matches!(
-                            item.content,
-                            ItemContent::PermissionRequest {
-                                state: ServerRequestState::Received | ServerRequestState::Asked,
-                                ..
-                            }
-                        )
-                    })
-                });
-                let stopped_or_failed =
-                    l.page.turns.as_slice().first().is_some_and(|t| {
-                        matches!(t.state, TurnState::Cancelled | TurnState::Failed)
-                    });
-                l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
+        let idle = self.chat_pages.get(chat_id).is_some_and(|l| {
+            let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
+                turn.items.as_slice().iter().any(|item| {
+                    matches!(
+                        item.content,
+                        ItemContent::PermissionRequest {
+                            state: ServerRequestState::Received | ServerRequestState::Asked,
+                            ..
+                        }
+                    )
+                })
             });
+            let stopped_or_failed = l.page.turns.as_slice().first().is_some_and(|t| {
+                matches!(
+                    t.state,
+                    TurnState::Cancelled | TurnState::Failed | TurnState::DeliveryUnknown
+                )
+            });
+            l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
+        });
         if !idle {
             return;
         }
@@ -312,8 +313,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {
+        if restore_text.trim().is_empty() {
+            return;
+        }
         if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
-            if !existing.trim().is_empty() && !restore_text.trim().is_empty() {
+            if !existing.trim().is_empty() {
                 existing.push_str("\n\n");
             }
             existing.push_str(&restore_text);

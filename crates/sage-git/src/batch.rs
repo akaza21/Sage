@@ -60,6 +60,9 @@ pub async fn mutate_paths(
             paths.insert(path);
         }
     }
+    if action == GitFileMutationAction::Stage {
+        crate::filters::refuse_filtered_files(workspace, &paths).await?;
+    }
     let mut arguments = match action {
         GitFileMutationAction::Stage => vec!["add"],
         // Path-limited reset also handles an unborn HEAD, without a separate probe.

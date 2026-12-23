@@ -10,7 +10,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_config::{
     ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
 };
-use sage_acp_store::{ActivateSessionCommand, SessionProjection};
+use sage_acp_store::{AcpChatPage, ActivateSessionCommand, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::DirectProjectRoots;
@@ -251,6 +251,32 @@ impl super::BackendRuntime {
             .harnesses
             .known_models(harness_id)
             .unwrap_or_default()
+    }
+
+    pub(super) fn load_page_after_recovery(
+        &self,
+        project_id: &SageProjectId,
+        chat_id: &SageChatId,
+    ) -> AppResult<AcpChatPage> {
+        let load = || {
+            self.inner
+                .acp
+                .load_chat_page(project_id.clone(), chat_id.clone(), None)
+                .map_err(invalid_request)
+        };
+        let page = load()?;
+        let recovered = page.sessions.as_slice().iter().any(|session| {
+            Some(&session.id) == page.current_session_id.as_ref()
+                && session.runtime_epoch.is_some_and(|runtime_epoch| {
+                    self.inner.acp.recover_failed_session(&RuntimeOwner {
+                        project_id: project_id.clone(),
+                        chat_id: chat_id.clone(),
+                        session_id: session.id.clone(),
+                        runtime_epoch,
+                    })
+                })
+        });
+        if recovered { load() } else { Ok(page) }
     }
 
     pub(super) async fn resolve_binding_or_heal(

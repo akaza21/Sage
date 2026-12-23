@@ -99,12 +99,17 @@ pub(super) fn observe_runner(
     });
 }
 
+pub(in crate::service) fn recovery_required(reason: &'static str) -> CodexSessionError {
+    tracing::warn!(reason, "Agent session needs recovery");
+    CodexSessionError::Recovery
+}
+
 pub(super) fn map_gate_error(
     error: sage_binding_codex::CodexDiscoveryRunError,
 ) -> CodexSessionError {
     match error {
         sage_binding_codex::CodexDiscoveryRunError::Busy => CodexSessionError::Capacity,
-        _ => CodexSessionError::Recovery,
+        _ => recovery_required("the agent operation gate is closed"),
     }
 }
 
@@ -112,7 +117,8 @@ pub(super) fn map_slot_error(error: RuntimeSlotError) -> CodexSessionError {
     match error {
         RuntimeSlotError::Occupied => CodexSessionError::Capacity,
         RuntimeSlotError::Foreign => CodexSessionError::Intent,
-        RuntimeSlotError::Stopping | RuntimeSlotError::Recovery => CodexSessionError::Recovery,
+        RuntimeSlotError::Stopping => recovery_required("the runtime slot is shutting down"),
+        RuntimeSlotError::Recovery => recovery_required("the runtime slot awaits recovery"),
     }
 }
 
@@ -121,6 +127,7 @@ pub(super) fn map_host_error(error: HostError) -> CodexSessionError {
         HostError::Capacity => CodexSessionError::Capacity,
         HostError::RepositoryBusy(pause) => CodexSessionError::RepositoryBusy(pause),
         HostError::Intent => CodexSessionError::Intent,
+        HostError::DeliveryUnknown => CodexSessionError::DeliveryUnknown,
         HostError::SteerOutcomeUnknown => CodexSessionError::SteerOutcomeUnknown,
         HostError::SignInRequired => CodexSessionError::SignInRequired,
         HostError::PromptRefused(reason) => CodexSessionError::PromptRefused(reason),
